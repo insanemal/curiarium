@@ -313,13 +313,23 @@ def test_the_api_table_matches_the_client_predicate() -> None:
         ("application/octet-stream", "render.png", "image/png", "image/png", "image/png"),
         ("application/octet-stream", "page.html", "text/html", None, "text/plain; charset=utf-8"),
         ("application/octet-stream", "page.svg", "image/svg+xml", None, None),
-        ("application/octet-stream", "part.stl", "model/stl", None, None),
     ]
 
     for mime, filename, declared, browser, supporting in table:
         assert asset_file_service.declared_media_type(mime, filename) == declared, (mime, filename)
         assert asset_file_service.browser_media_type(mime, filename) == browser, (mime, filename)
         assert asset_file_service.preview_media_type(mime, filename) == supporting, (mime, filename)
+
+    # A model file is never previewable on either route, whatever the guess comes
+    # out as. The DECLARED type is deliberately not pinned here: with an
+    # `application/octet-stream` row it comes from `mimetypes`, which reads
+    # `/etc/mime.types` when the host has one. This dev host maps .stl to
+    # model/stl; the gate runs in python:3.12-slim, which ships no such file and
+    # answers None. The policy is the same either way, so the policy is what is
+    # pinned.
+    for mime in ("application/octet-stream", "model/stl"):
+        assert asset_file_service.browser_media_type(mime, "part.stl") is None
+        assert asset_file_service.preview_media_type(mime, "part.stl") is None
 
     # The markup refusal is the whole point of the second policy, and the set it
     # keys off is exactly the three types a browser executes as a document.
