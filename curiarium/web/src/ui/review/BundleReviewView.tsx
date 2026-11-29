@@ -1,203 +1,44 @@
 import React from "react";
-import { Check } from "lucide-react";
 
-import {
-  ENRICH_MAX_KEYS,
-  type BundleCover,
-  type BundleCreateItem,
-  type BundleCreateResponse,
-  type BundleDetectItem,
-  type BundleMatch,
-  type BundleReport,
-} from "../../lib/api/bundles";
-// Domain module, not the `../../lib/api` barrel: the tests replace that barrel
-// with a fixed object, so a named runtime import from it would throw "No export
-// is defined on the mock". The type is all that is left of this module's surface.
+import { ENRICH_MAX_KEYS, type BundleDetectItem } from "../../lib/api/bundles";
 import type { ArchiveExtractResult } from "../../lib/api/imports";
-import { fileUrl } from "../../lib/api/mediaUrls";
-// The bulk door drives the same ledger the panels do, so its three calls are
-// imported from the domain module for the same reason.
-import {
-  getOperation,
-  planOperation,
-  submitOperation,
-  type OperationReview,
-} from "../../lib/api/operations";
-import { extOf } from "../../lib/assetKinds";
-import { copyText } from "../../lib/clipboard";
 import type { ResolvedTheme } from "../../lib/settings";
-import { notifyError, notifyInfo } from "../../lib/toast";
-import { useFileGrants } from "../../lib/useFileGrants";
-import ArchiveExtractAction from "../archive/ArchiveExtractAction";
 import ArchiveExtractDialog, { type ExtractTarget } from "../archive/ArchiveExtractDialog";
-import type { ArchivePlan } from "../archive/archivePlan";
-import ErrorBoundary from "../ErrorBoundary";
-import { ModelSnapshot } from "../ModelViewer";
+import BundleBulkBar, { visibilityToggle } from "./BundleBulkBar";
+import BundleDetailPanel from "./BundleDetailPanel";
+import { DuplicateArchivesPanel } from "./BundleQueueChrome";
+import BundleQueueList from "./BundleQueueList";
 import {
-  BUNDLE_FILTERS,
-  SHAPE_COMPOUND,
-  actableMode,
-  actableReason,
   activeShape,
-  archiveExtractTitle,
-  archiveLine,
   bulkEnrichNoneLine,
-  bulkEnrichTitle,
-  canExtractAndCreate,
   canOfferEnrich,
-  canOfferRecheck,
-  confidenceLabel,
-  countLabel,
-  countsLine,
-  coverLine,
-  createdProjectLine,
-  enrichSelectionLabel,
-  enrichUnavailableLine,
-  enrichmentLine,
   extractPathFor,
   headline,
   importMatches,
   importShapes,
   isArchiveOnly,
-  isArrangable,
-  isCreatable,
   isEnactable,
   matchesFilter,
   matchesVisibility,
-  needsStorageScan,
-  newPartsLine,
-  rowBucket,
-  rowStateChip,
-  shapeLabel,
-  statusLine,
   typedName,
   type BundleFilter,
 } from "./bundleRows";
-import { primeModelCovers } from "./bundleCovers";
 import {
-  duplicateGroupCount,
-  duplicateGroupLine,
-  duplicateReclaimableBytes,
-  duplicateReportText,
-  duplicateSummaryLine,
-  duplicateToggleLabel,
-  showsDuplicateReport,
-} from "./duplicateArchives";
-import {
-  bulkPhaseLine,
-  bulkPlanLines,
-  bulkStopLine,
-  bulkSummaryLine,
-  bulkVerdictLines,
-  runExtractAndCreateMany,
-  type BulkArchiveTarget,
-  type BulkListedArchive,
-  type BulkPlan,
-  type BulkPlanTotals,
-  type BulkRunResult,
-} from "./extractAndCreate";
-import ExtractAndCreatePanel from "./ExtractAndCreatePanel";
-import GuidedImportPanel from "./GuidedImportPanel";
+  HIDDEN_COPY,
+  HIDDEN_HINT,
+  SETTLE_TIMEOUT_LINE,
+  enrichActionLabel,
+  hiddenReason,
+  selectionCountLine,
+  settlingLine,
+  staleDismissalsLine,
+  truncationLine,
+} from "./bundleQueueCopy";
 import ReviewQueueView from "./ReviewQueueView";
 import ScanFidelityNotice from "./ScanFidelityNotice";
-import ScanStorageAction from "./ScanStorageAction";
-import SplitAndCreatePanel from "./SplitAndCreatePanel";
 import type { BundleDetectState } from "./useBundleDetect";
 import type { LibraryScanState } from "./useLibraryScan";
-import { bundleBadgeCount, describeQueueCount, formatReviewCount } from "./useReviewCounts";
-
-const PRIMARY_BUTTON = "text-xs px-2.5 py-1.5 rounded-md bg-accent disabled:opacity-60";
-const SECONDARY_BUTTON =
-  "text-xs px-2.5 py-1.5 rounded-md border border-panel-strong disabled:opacity-60";
-
-/** The old card's colours, kept so a row's confidence reads the same way here:
- *  high is the vendor telling us, medium is an id we inferred from the folder
- *  name (worth a look), low is a shape guess. */
-function confidenceClass(confidence: string): string {
-  if (confidence === "high") return "text-emerald-400";
-  if (confidence === "medium") return "text-amber-400";
-  return "text-zinc-500";
-}
-
-/** Why a report with rows shows none of them. A project outranks a dismissal,
- *  exactly as `rowBucket` says, so a queue of one kind is never confused with a
- *  queue of the other. */
-type HiddenReason = "created" | "dismissed" | "mixed";
-
-function hiddenReason(rows: BundleDetectItem[]): HiddenReason {
-  if (rows.every(row => rowBucket(row) === "created")) return "created";
-  if (rows.every(row => rowBucket(row) === "dismissed")) return "dismissed";
-  return "mixed";
-}
-
-/** What an empty queue says when the rows exist but are hidden. The mixed state
- *  is not either named one: folding it into one of them would make that branch
- *  lie, so it names both. */
-const HIDDEN_COPY: Record<HiddenReason, string> = {
-  created: "Every detected bundle has a project.",
-  dismissed: "Every detected bundle is dismissed.",
-  mixed: "Every detected bundle is dismissed or already has a project.",
-};
-
-/** The instruction that names the way out; the mixed state names none, so it
- *  shows both toggles instead. */
-const HIDDEN_HINT: Partial<Record<HiddenReason, string>> = {
-  created: "Turn on Show created to see them.",
-  dismissed: "Turn on Show dismissed to see them.",
-};
-
-/** One reveal toggle. Its label is its accessible name, so the operator and a
- *  test read the same words. */
-function visibilityToggle(
-  label: string,
-  checked: boolean,
-  setChecked: (value: boolean) => void,
-): React.ReactElement {
-  return (
-    <label className="review-toggle">
-      <input
-        type="checkbox"
-        checked={checked}
-        onChange={event => setChecked(event.target.checked)}
-      />
-      <span>{label}</span>
-    </label>
-  );
-}
-
-/** The blocked-reason cell has two faces. It is a zip-only row's only door, so
- *  its live face carries the door's own underline and pointer; its shut face is
- *  the same sentence styled as any plain row's, because a cell that still looks
- *  like a door while refusing is the defect the run's write gate exists
- *  against. */
-function blockedReasonClass(live: boolean): string {
-  if (!live) return "review-row-status";
-  return "review-row-status underline decoration-dotted underline-offset-2 hover:text-accent cursor-pointer";
-}
-
-function rowClassName(selected: boolean, active: boolean): string {
-  const classes = ["review-row"];
-  if (selected) classes.push("is-selected");
-  if (active) classes.push("is-current");
-  return classes.join(" ");
-}
-
-/** What the queue says while the scan is still registering an extraction. */
-function settlingLine(results: ArchiveExtractResult[]): string {
-  const label = results.length === 1 ? results[0].path : `${results.length} archives`;
-  return `Extracting ${label} - waiting for the library scan to register the files. This queue updates itself.`;
-}
-
-/** The counts one offered shape would import, said with the one count formatter
- *  so an unknown number is the en dash rather than a plausible-looking zero. */
-function shapeCountsLine(match: BundleMatch): string {
-  return [
-    `${formatReviewCount(match.model_count)} models`,
-    `${formatReviewCount(match.image_count)} images`,
-    `${formatReviewCount(match.text_count)} texts`,
-    `${formatReviewCount(match.other_count)} other`,
-  ].join(", ");
-}
+import { bundleBadgeCount, describeQueueCount } from "./useReviewCounts";
 
 /** The archives the given rows can extract. `extractPathFor` is the one rule, so
  *  the dialog is never handed a row that has no door: a ready row's twin zip is
@@ -207,139 +48,6 @@ function extractTargets(rows: BundleDetectItem[]): ExtractTarget[] {
     const path = extractPathFor(row);
     return path ? [{ path, label: row.title }] : [];
   });
-}
-
-/** The many-archive door's snapshot of the rows it was clicked on: one target per
- *  extractable row, in queue order, carrying the label a verdict has to name and
- *  the operator's typed name (null when they typed nothing). Taken once, at the
- *  click, so the confirm step describes the click that opened it rather than a
- *  selection that moved underneath. */
-function bulkTargets(
-  rows: BundleDetectItem[],
-  names: Record<string, string>,
-): BulkArchiveTarget[] {
-  return rows.flatMap(row => {
-    const path = extractPathFor(row);
-    return path ? [{ path, label: row.title, name: typedName(names, row) || null }] : [];
-  });
-}
-
-/** The many-archive door's three faces, and nothing else is ever in flight. */
-type BulkExtractState =
-  | { phase: "planning"; rows: BundleDetectItem[]; targets: BulkArchiveTarget[]; line: string }
-  | {
-      phase: "confirm";
-      rows: BundleDetectItem[];
-      targets: BulkArchiveTarget[];
-      plan: BulkPlan;
-      lines: string[];
-    }
-  | { phase: "running"; rows: BundleDetectItem[]; targets: BulkArchiveTarget[]; line: string };
-
-/**
- * One archive's plan, said in the shape the bulk confirm narrates (`ArchivePlan`).
- *
- * The file list this door used to read - and then classify - is gone with its
- * route (`GET /import/archive/entries`), so the numbers here are the ones the
- * server itself measured on the `extract` plan: `members` is the file count it
- * would write and each group's `models` is its own model count. Everything the
- * review does not measure - bytes, images, documents, nested archives, the common
- * root - stays at zero, which `bulkPlanLines` reads as "not counted" (its `counted`
- * drops a zero rather than printing one) rather than as a claim that the archive
- * holds none. `excluded` is deliberately not folded into `junk`: it carries every
- * member the extractor would leave out, for its own reasons, and a client guess at
- * which of them are OS metadata would be a word the server never said.
- */
-function censusPlan(review: OperationReview): ArchivePlan {
-  return {
-    files: review.members,
-    bytes: 0,
-    models: review.groups.reduce((sum, group) => sum + group.models, 0),
-    images: 0,
-    documents: 0,
-    nestedArchives: 0,
-    nestedArchivePaths: [],
-    junk: 0,
-    unregistered: 0,
-    root: null,
-    modelsOnlyInsideNestedArchive: false,
-  };
-}
-
-/** The thrown message, or a sentence saying the plan read itself failed. The API
- *  layer already turns the server's `detail` into `Error.message`, so this is the
- *  one place a plan-pass failure is worded - and it paraphrases nothing it did not
- *  decide. */
-function planFailureDetail(err: unknown): string {
-  return err instanceof Error && err.message
-    ? err.message
-    : "the plan could not be read";
-}
-
-/**
- * Step one of the many-archive door: ask the server what each selected archive
- * would write, one plan at a time, and add the census up.
- *
- * The catch is per archive on purpose: one archive the planner refuses (a corrupt
- * zip, an archive a running scan blocks) must not cost the operator the others,
- * and the queue has to be able to name the one that failed rather than say "the
- * plan failed". Nothing is written here - a plan is a dry run - so a confirm that
- * is never made costs one plan per archive and no bytes.
- *
- * Never rejects, for the same reason: a failure is a value (`detail`), and the
- * cosmetic progress line is dropped if it throws. `entries` is the deleted
- * listing's field and nothing downstream reads it (the census rides on `plan`),
- * so it stays empty rather than carrying an invented file list.
- */
-async function planBulkExtract(
-  targets: readonly BulkArchiveTarget[],
-  onProgress?: (line: string) => void,
-): Promise<BulkPlan> {
-  const archives: BulkListedArchive[] = [];
-  const totals: BulkPlanTotals = {
-    files: 0,
-    bytes: 0,
-    models: 0,
-    images: 0,
-    documents: 0,
-    nestedArchives: 0,
-    junk: 0,
-    unregistered: 0,
-  };
-  const total = targets.length;
-
-  for (let index = 0; index < targets.length; index += 1) {
-    const target = targets[index];
-    try {
-      const plan = await planOperation({ workflow: "extract", target: target.path });
-      const census = censusPlan(plan.review);
-      archives.push({ ...target, entries: [], plan: census, detail: null });
-      totals.files += census.files;
-      totals.models += census.models;
-    } catch (err) {
-      archives.push({ ...target, entries: null, plan: null, detail: planFailureDetail(err) });
-    }
-    // 1-based and counting archives *attempted*, so a failed plan still advances
-    // the line: the operator is being told where the pass has got to, not how
-    // much of it succeeded. A cosmetic line that throws is dropped, not fatal.
-    try {
-      onProgress?.(`Reading ${index + 1} of ${total} archive plans…`);
-    } catch {
-      // Nothing to do: the line is decoration on a pass that already worked.
-    }
-  }
-
-  return { archives, totals };
-}
-
-/** The detail pane's one enrichment door: a row with a gap gets the first
- *  pass, and a row the page already answered can only be re-checked. Returns
- *  null when neither applies, so the button is not rendered at all. The bulk
- *  bar's count and its disabled state read the same pair of offer predicates. */
-function enrichActionLabel(row: BundleDetectItem): string | null {
-  if (canOfferEnrich(row)) return "Enrich from source page";
-  if (canOfferRecheck(row)) return "Re-check source page";
-  return null;
 }
 
 type Props = {
@@ -359,26 +67,21 @@ type Props = {
    *  rows and rewrites `storage_path`, so the sidebar tree must reload with the
    *  project list in the same commit. */
   onFoldersChanged?: () => void;
-  /** Land on the one project this click created.
-   *
-   *  Offered only when one click made exactly one project; the bump above is what
-   *  a multi-row create gets, because landing on an arbitrary one of five is
-   *  worse than not landing at all.
-   */
+  /** Land on the one project this click created. */
   onProjectImported?: (projectId: string) => void;
   /** Only reaches the derived cover's renderer, which reads its colours from the
    *  `--mv-*` variables; App does not thread it yet, so light is the default. */
   theme?: ResolvedTheme;
-  /** The shell's single storage-scan instance, so a detection row can start and
+  /** The shell's single read-only storage-scan instance, so a detection row can
    *  follow a scan without a second poller. */
   scan: LibraryScanState;
   /** The CONTRIBUTE rank (`canContribute` in App), the `library-scan` workflow's
    *  own level. Kept a separate prop so a mount can withhold the action even
    *  where the capability holds. */
   canScan: boolean;
-  /** Starts the shell's scan. The report is not auto-refreshed after a scan
-   *  (the queue's own Refresh stays) - a named boundary, not an omission. */
-  onScan: () => void;
+  /** The shell's one change signal, so a scan submitted from a row is adopted by
+   *  the active-work chip. */
+  onScanChanged?: () => void;
   /** The shell's sign-out, forwarded to the split door the same way the hook
    *  that door replaced used to call it: a 401 mid-session still ends on a fresh
    *  sign-in instead of a sentence on an expired session. */
@@ -386,160 +89,25 @@ type Props = {
 };
 
 /**
- * The row's face: a served thumbnail when one exists, otherwise the bundle's own
- * model rendered into one, otherwise nothing at all.
+ * The bundle queue: one list on the left, the active row's details on the right,
+ * and ONE kind of write.
  *
- * Module-level on purpose: a parent re-render must not remount this component,
- * because a remount would start the snapshot job over.
- */
-function CoverThumb({
-  cover,
-  theme,
-}: {
-  cover: BundleCover;
-  theme: ResolvedTheme;
-}): React.ReactElement {
-  // The `<img>`/snapshot re-reads the grant cache on every render, so the cache
-  // has to stay warm while the row is mounted (`preview.tsx`'s idiom, where the
-  // same hook gates the modal's own preview). The result gates the image: the
-  // first request must never be unsigned.
-  const ready = useFileGrants([cover.url, cover.thumb_url]);
-  // A thumbnail saved after mount (the renderer's callback) replaces the served
-  // one without a refetch of the report.
-  const [thumb, setThumb] = React.useState<string | null>(null);
-  // The empty shell, never `null`: the row is a six-track grid, and a null child
-  // reserves no track at all, so a skipped cell would shift every cell after it
-  // one track left. This holds the cell from the first paint too - `useFileGrants`
-  // answers false on a cold cache while the grant is minted.
-  if (!ready) return <span className="review-thumb" aria-hidden="true" />;
-  const path = thumb ?? cover.thumb_url;
-  if (path) {
-    return (
-      <span className="review-thumb" aria-hidden="true">
-        <img src={fileUrl(path)} alt="" aria-hidden="true" className="review-thumb-img" />
-      </span>
-    );
-  }
-  if (cover.reason === "model-preview" && cover.asset_id && cover.url) {
-    return (
-      <span className="review-thumb" aria-hidden="true">
-        <ErrorBoundary compact>
-          <React.Suspense fallback={null}>
-            <ModelSnapshot
-              url={fileUrl(cover.url)}
-              ext={extOf(cover.rel_path ?? "")}
-              assetId={cover.asset_id}
-              theme={theme}
-              // A 2.5rem cell has no room for "Preview budget reached", and the
-              // status is not what the operator is looking at: the face is.
-              showStatus={false}
-              onThumbnailSaved={saved => setThumb(saved.thumb_url ?? null)}
-            />
-          </React.Suspense>
-        </ErrorBoundary>
-      </span>
-    );
-  }
-  // No cover is a real answer (`reason === "none"`), not a broken image: the
-  // empty square keeps the cell, and with it the six-track grid, reserved.
-  return <span className="review-thumb" aria-hidden="true" />;
-}
-
-/** Why the group list can be short even though it is never capped by `limit`. */
-const TRUNCATED_DUPLICATES =
-  "The walk stopped at the report limit, so this list is a lower bound: some duplicate groups may be missing.";
-
-/**
- * The duplicate-archive notice: what the walk found on disk, and its report text
- * to carry out of the app.
+ * Nothing here creates a project directly any more. A create is the shared
+ * operation surface, planned on press and submitted from the review, so this
+ * container only holds the queue's own state: what is filtered, what is selected,
+ * which row is active, and the per-row drafts an operator has typed.
  *
- * Module-level on purpose: a parent re-render must not remount this component,
- * or the operator's expanded list would collapse under them.
- */
-function DuplicateArchivesPanel({ report }: { report: BundleReport }): React.ReactElement | null {
-  const [open, setOpen] = React.useState(false);
-  // No element at all, not an empty shell: this sits in `ReviewQueueView`'s
-  // notices, a flex column which leaves no track for an absent child, so there
-  // is nothing to hold - unlike `CoverThumb` in the six-track row grid.
-  if (!showsDuplicateReport(report)) return null;
-
-  const groups = report.duplicates ?? [];
-  const count = duplicateGroupCount(report);
-  const bytes = duplicateReclaimableBytes(report);
-  const text = duplicateReportText(report);
-
-  // The server's string, not one rebuilt from the groups: two formatters drift.
-  // It arrives as an argument rather than being closed over so the only call
-  // site is the button that proves the text exists.
-  const copyReport = async (reportText: string) => {
-    try {
-      await copyText(reportText);
-      notifyInfo("Copied the duplicate report to the clipboard");
-    } catch {
-      notifyError("Could not copy the duplicate report to the clipboard");
-    }
-  };
-
-  return (
-    <div className="review-panel" data-duplicate-report="">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs font-medium">{duplicateSummaryLine(count, bytes)}</span>
-        {/* Only offered when the server sent text: a copy that copies nothing
-            would only toast a lie. */}
-        {text !== null && (
-          <button type="button" className={SECONDARY_BUTTON} onClick={() => void copyReport(text)}>
-            Copy report
-          </button>
-        )}
-        {groups.length > 0 && (
-          <button
-            type="button"
-            className="review-filter"
-            aria-expanded={open}
-            onClick={() => setOpen(!open)}
-          >
-            {duplicateToggleLabel(groups.length, open, report.truncated)}
-          </button>
-        )}
-      </div>
-      {report.truncated && <p className="review-notice">{TRUNCATED_DUPLICATES}</p>}
-      {open && groups.length > 0 && (
-        <ul className="flex flex-col gap-1 text-[11px]">
-          {groups.map(group => (
-            <li key={group.sha256}>
-              <span className="flex flex-col gap-0.5">
-                <span>{duplicateGroupLine(group)}</span>
-                {group.paths.map(path => (
-                  <span key={path} className="font-mono break-all">
-                    {path}
-                  </span>
-                ))}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-      {/* The notice's whole point: it is a reading aid. Nothing here touches
-          the files, so it says so, and names the only next step there is. */}
-      <p className="text-[11px] opacity-70">
-        Nothing is deleted or moved here: copy the report and act outside the app.
-      </p>
-    </div>
-  );
-}
-
-/**
- * The bundle queue: a dense list on the left, the active row's details on the
- * right. Presentational - every fetch and mutation lives in `useBundleDetect`,
- * so this view only filters rows, holds a selection, a per-row name draft and
- * the active row.
+ * The container also owns the focus-restoration ladder (`lastIndexRef`,
+ * `listHadFocusRef`, `asideHadFocusRef`, `queueRootRef`): a refetch can remove or
+ * reorder the row that held the caret, and DOM removal fires no `focusout`, so
+ * the only way to land on the row's successor is to remember where it was.
  */
 export default function BundleReviewView({
   state,
   canContribute,
   scan,
   canScan,
-  onScan,
+  onScanChanged,
   onProjectsChanged,
   onFoldersChanged,
   onProjectImported,
@@ -562,14 +130,26 @@ export default function BundleReviewView({
   // handler, and it bumps both versions in one commit. A split rewrites
   // `storage_path` and creates `Folder` rows in one server-side operation, so
   // the project list and the folder tree move together or not at all. Neither
-  // door starts a scan, so no scan completion can fire for the same event. That
-  // is also why the guided panel no longer bumps the project list itself: with
-  // both, one landing-with-no-project would bump it twice in the same event.
+  // door starts a scan, so no scan completion can fire for the same event.
   const handleArranged = React.useCallback((): void => {
     void refresh();
     onProjectsChanged?.();
     onFoldersChanged?.();
   }, [refresh, onProjectsChanged, onFoldersChanged]);
+
+  // The create door's ONE completion signal. A landing and a bump are
+  // alternatives: `onProjectImported` bumps the list itself, so bumping here too
+  // would refetch the destination the operator just arrived at.
+  const handleCreated = React.useCallback(
+    (projectId: string | null): void => {
+      // A create writes no folder rows - only a split or a guided import does -
+      // so the tree is not bumped here.
+      void refresh();
+      if (projectId !== null) onProjectImported?.(projectId);
+      else onProjectsChanged?.();
+    },
+    [refresh, onProjectImported, onProjectsChanged],
+  );
 
   // The extract-and-create panel's ONE completion signal. An extraction writes a
   // new tree of files and (usually) one project, so the queue is re-walked and
@@ -596,54 +176,26 @@ export default function BundleReviewView({
   // Which row's guided panel is open, keyed by row AND shape: a stale key simply
   // stops matching, so a row or shape change closes the panel without an effect.
   const [guidedForKey, setGuidedForKey] = React.useState<string | null>(null);
-  // The server's own sentence for a refused AUTO create, shown above the action
-  // row while that row's guided panel is open (the row the attempt belongs to).
-  const [autoFailure, setAutoFailure] = React.useState<string | null>(null);
-  // One dialog serves all three doors (card, blocked row, bulk bar). `returnKey`
-  // is the row to put focus back on when it closes, so a keyboard user who
-  // pressed Enter is not dropped on <body>.
+  // One dialog serves every extraction door (the blocked-reason cell, Enter on a
+  // zip-only row, the bulk bar). `returnKey` is the row to put focus back on when
+  // it closes, so a keyboard user who pressed Enter is not dropped on <body>.
   const [extractRequest, setExtractRequest] = React.useState<{
     targets: ExtractTarget[];
     returnKey: string | null;
   } | null>(null);
   const [settling, setSettling] = React.useState<string | null>(null);
   const [settleTimedOut, setSettleTimedOut] = React.useState(false);
-  // The many-archive door. Planning writes nothing, so the click reads every
-  // listing first and renders the aggregate payload inline in the bulk bar before
-  // anything is queued; confirming then drives one archive at a time through the
-  // operations ledger. `rows` and `targets` are the click's own snapshot, which is
-  // what the stale check below is derived from.
-  const [bulkExtract, setBulkExtract] = React.useState<BulkExtractState | null>(null);
-  // The bulk door's verdicts, at queue level: every successful create hides its
-  // own row, so a per-row notice would vanish with the row it describes.
-  const [bulkNotice, setBulkNotice] = React.useState<{
-    summary: string | null;
-    stop: string | null;
-    verdicts: string[];
-  } | null>(null);
-  // Where the caret goes when the confirm is cancelled: back where the click was.
-  const bulkExtractButtonRef = React.useRef<HTMLButtonElement | null>(null);
-  // Set by the cancel, consumed by the effect below once the lock is gone.
-  const bulkReturnFocus = React.useRef(false);
-  // A confirm step is a door held open on a snapshot, so it holds the queue's
-  // writes exactly as an in-flight run does.
-  const bulkLocking = bulkExtract !== null;
-  // One gate on every MUTATING door in the queue: the five bulk buttons, the bulk
-  // door's own button and its confirm, the detail pane's create/dismiss/enrich,
-  // the detail pane's own extract action, the blocked-reason cell and Enter on a
-  // zip-only row. `bulkLocking` is the many-archive door's rule: planning,
-  // confirming and running all hold the queue, so no other write can land between
-  // the summary the operator read and the writes it described. The controls it
-  // leaves alone are the ones that cannot race the run: the filters, the reveal
-  // toggles, Refresh, `Select all shown` / `Clear selection` and the typed-name
-  // and group-include inputs. The extract-and-create panel narrates a
-  // server-owned operation and owns no client-side write, so it does not lock its
-  // siblings - exactly as the split door does not.
-  const actionsLocked = busy || bulkLocking;
+
+  // One gate on every MUTATING door in the queue: the three bulk doors, the
+  // detail pane's create/dismiss/enrich, that pane's own extract action, the
+  // blocked-reason cell and Enter on a zip-only row. The controls it leaves
+  // alone cannot race a run: the filters, the reveal toggles, Refresh, `Select
+  // all shown` / `Clear selection` and the typed-name and group-include inputs.
+  const actionsLocked = busy;
   const rowRefs = React.useRef(new Map<string, HTMLDivElement>());
   // Where the active row sat before a refetch reordered or removed it. A key
-  // survives a reorder; the remembered index is only the fallback for a row
-  // that vanished, so the operator lands on whatever took its place.
+  // survives a reorder; the remembered index is only the fallback for a row that
+  // vanished, so the operator lands on whatever took its place.
   const lastIndexRef = React.useRef(0);
   // Whether the list owned focus a moment ago. Removing the focused row hands
   // focus to <body> before any effect can observe it, so `document.activeElement`
@@ -668,85 +220,24 @@ export default function BundleReviewView({
     [visible, filter],
   );
   const selected = visible.filter(row => selectedKeys.includes(row.key));
-  const creatableSelected = selected.filter(isCreatable);
   const extractableSelected = selected.filter(isArchiveOnly);
-  // Whether the open confirm still describes the selection it was opened on. It
-  // is derived every render, against the SNAPSHOT's path list, so a selection
-  // that moved underneath cannot be written under an older summary: the confirm
-  // either describes exactly what will be written, or it refuses.
-  const bulkLivePaths = extractableSelected.flatMap(row => {
-    const path = extractPathFor(row);
-    return path ? [path] : [];
-  });
-  const bulkConfirmStale =
-    bulkExtract?.phase === "confirm" &&
-    (bulkLivePaths.length !== bulkExtract.targets.length ||
-      bulkLivePaths.some((path, index) => path !== bulkExtract.targets[index].path));
   // The bulk count, the bulk disabled state and the detail pane's door are one
   // predicate: `canOfferEnrich` is the single answer to "would this row be sent",
   // so a row the bar counts is a row the detail pane offers, and neither drifts.
   const enrichableSelected = selected.filter(canOfferEnrich);
-  // Nothing sendable: the bar says why in the selected rows' own words. Each row's sentence is
-  // decided by the predicates that refused its doors (`enrichUnavailableLine`), and
-  // `bulkEnrichNoneLine` is what turns those per-row lines into ONE bar sentence under two
-  // rules, both inherited from the paragraph this ticket deleted: it speaks ONE cause or it
-  // stays silent (a bar reciting one row's verdict about a selection the same predicate answered
-  // differently is that deleted paragraph in miniature), and it claims no door absent that the
-  // bar is itself holding open (no payload sentence while a selected row can create or extract,
-  // no page sentence while a selected row names a page). A row whose own line is null is not a
-  // cause and never speaks, so a wholly-silent selection renders no sentence at all.
+  // Nothing sendable: the bar says why in the selected rows' own words. Each
+  // row's sentence is decided by the predicates that refused its doors
+  // (`enrichUnavailableLine`), and `bulkEnrichNoneLine` is what turns those
+  // per-row lines into ONE bar sentence under two rules: it speaks ONE cause or
+  // it stays silent, and it claims no door absent that the bar is itself holding
+  // open.
   const enrichNoneLine =
-    selected.length > 0 && enrichableSelected.length === 0
-      ? bulkEnrichNoneLine(selected)
-      : null;
-  // Deliberately `low` only, never `medium`: the bulk bar sends `name_only: true`,
-  // which writes no source URL, and a medium row's whole point is the URL derived
-  // from the id in its folder name. A medium row is created from the detail panel,
-  // where the enrichment is written. Widening this line silently discards that URL.
-  const lowCreatable = visible.filter(row => row.confidence === "low" && isCreatable(row));
+    selected.length > 0 && enrichableSelected.length === 0 ? bulkEnrichNoneLine(selected) : null;
   const stale = report?.stale_dismissals ?? [];
   const activeRow = filtered.find(row => row.key === activeKey) ?? null;
-  // The shape the pane is offering: the operator's choice when the row still
-  // offers it, else the recommendation. The groups come from the CHOSEN shape's
-  // own match, because a manual import has none - a payload from before
-  // `matches` was served has no matches at all, and then the row's own groups
-  // are the only ones there are.
   const activeShapeName = activeRow ? activeShape(activeRow, chosenShape[activeRow.key]) : "";
-  // "This shape needs arranging first" is exactly when the split door is the
-  // right door: the row offers the shape and the server cannot enact it. The
-  // badge's `creatable: false` note, the panel behind it and the create doors'
-  // refusal all read this one predicate (`isArrangable`), so they cannot
-  // disagree about which shapes are in this state. It is a contribute door, so a
-  // viewer is offered neither it nor the panel behind it.
-  const activeArrangable =
-    canContribute && activeRow !== null && isArrangable(activeRow, activeShapeName);
-  const activeMatch = activeRow
-    ? importMatches(activeRow).find(match => match.shape === activeShapeName)
-    : undefined;
-  // A chosen reading the server cannot enact is not a create: the doors refuse
-  // it and the split door beside them is the only way to make it true. The
-  // reason is the server's own note, the same one the radio carries, so the
-  // client still invents no copy.
-  const activeShapeUnenactable = activeMatch !== undefined && !isEnactable(activeMatch);
-  const activeShapeReason = activeShapeUnenactable
-    ? (activeMatch?.note ?? undefined)
-    : undefined;
-  // The bulk create is refused only when the active row's refused choice is
-  // part of the selection it would send: an unrelated active row must not shut
-  // a door for rows whose own shapes are fine.
-  const bulkCreateBlocked =
-    activeShapeUnenactable &&
-    activeRow !== null &&
-    creatableSelected.some(row => row.key === activeRow.key);
-  const activeGroups = activeMatch?.groups ?? activeRow?.groups ?? [];
-  const activeExcluded = activeRow === null ? [] : excludedGroups[activeRow.key] ?? [];
-  const activeArchive = activeRow === null ? null : archiveLine(activeRow);
-  const activeExtractPath = activeRow === null ? null : extractPathFor(activeRow);
-  const activeCreatedLine = activeRow === null ? null : createdProjectLine(activeRow);
-  const activeNewPartsLine = activeRow === null ? null : newPartsLine(activeRow);
-  const activeEnrichmentLine = activeRow === null ? null : enrichmentLine(activeRow);
-  const activeEnrichLabel = activeRow === null ? null : enrichActionLabel(activeRow);
-  const activeEnrichReason = activeRow === null ? null : enrichUnavailableLine(activeRow);
+  // The row-and-shape identity the guided panel is opened under.
+  const guidedKey = activeRow === null ? "" : `${activeRow.key}/${activeShapeName}`;
 
   // The active key, not an index: a refetch reorders rows and an index would
   // silently point at a different bundle after every mutation.
@@ -754,10 +245,10 @@ export default function BundleReviewView({
     const restoreFocus = listHadFocusRef.current || asideHadFocusRef.current;
     if (filtered.length === 0) {
       if (activeKey !== null) setActiveKey(null);
-      // Neither the listbox nor the aside renders a row here, so the queue's
-      // own region is the only honest home. Both flags are consumed: a later
-      // filter chip that empties the list must not have its caret stolen by a
-      // flag left standing.
+      // Neither the listbox nor the aside renders a row here, so the queue's own
+      // region is the only honest home. Both flags are consumed: a later filter
+      // chip that empties the list must not have its caret stolen by a flag left
+      // standing.
       if (restoreFocus) {
         asideHadFocusRef.current = false;
         listHadFocusRef.current = false;
@@ -774,11 +265,11 @@ export default function BundleReviewView({
     const nextKey = filtered[nextIndex].key;
     lastIndexRef.current = nextIndex;
     setActiveKey(nextKey);
-    // The rows are already committed, so this focuses the replacement row
-    // before the state update above re-renders it as the current one. The
-    // aside flag is consumed here because removing the focused element fires
-    // no `focusout`, so this is the only place that can clear a stale `true`;
-    // focusing the row re-sets the list flag through its own focus event.
+    // The rows are already committed, so this focuses the replacement row before
+    // the state update above re-renders it as the current one. The aside flag is
+    // consumed here because removing the focused element fires no `focusout`, so
+    // this is the only place that can clear a stale `true`; focusing the row
+    // re-sets the list flag through its own focus event.
     if (restoreFocus) {
       asideHadFocusRef.current = false;
       rowRefs.current.get(nextKey)?.focus();
@@ -825,94 +316,12 @@ export default function BundleReviewView({
     });
   };
 
-  const createItems = (
-    items: BundleDetectItem[],
-    options: { excludeGroups?: boolean } = {},
-  ): BundleCreateItem[] =>
-    items.map(row => {
-      const name = typedName(names, row);
-      const item: BundleCreateItem = name ? { key: row.key, name } : { key: row.key };
-      // The operator's own choice goes on the wire, and only an actual override:
-      // a row they never touched sends no `shape`, so the server's recommendation
-      // stands. `activeShape` answers with the recommendation when a refetch
-      // stopped offering the stored choice, which is why the stored value is
-      // compared against it rather than trusted.
-      const chosen = chosenShape[row.key];
-      const shape = activeShape(row, chosen);
-      if (chosen !== undefined && shape === chosen) {
-        // The server answers `needs-arrange` and writes nothing for a shape it
-        // cannot enact, so the client must not ask. The pane's create doors are
-        // disabled while such a reading is chosen (the split door is offered
-        // instead), and this guard is the wire's last resort: a race that got
-        // here anyway must still not post a shape the server refuses.
-        const match = importMatches(row).find(entry => entry.shape === shape);
-        if (match === undefined || isEnactable(match)) item.shape = chosen;
-      }
-      const excluded = excludedGroups[row.key] ?? [];
-      // The bulk doors mean "include every group", so they pass no option and
-      // send no field; only the detail pane can carry an exclusion, and only for
-      // a compound create - a manual import of the whole folder has no groups to
-      // leave out, so it must never carry one.
-      if (options.excludeGroups && shape === SHAPE_COMPOUND && excluded.length > 0) {
-        item.exclude_groups = excluded;
-      }
-      return item;
-    });
-
-  /** Reports a bulk create to the owner of the project list, from the server's
-   *  verdict and nothing else.
-   *
-   *  Only `status === "created"` counts. `project_id` is non-null on the
-   *  `already_created` skip too (`bundle_service.py:2990-2996`), so reporting
-   *  anything with an id would append rows - or land the operator on a project -
-   *  this click never made; the name-collision skip at `:2987` answers
-   *  `project_id: null` and is a second reason not to read the id as the verdict.
-   *  `blocked` and `failed` wrote nothing either. A response with no created item
-   *  therefore reports nothing at all: no wasted refetch of a list that cannot
-   *  have changed.
-   *
-   *  Landing is narrower still: one item asked for, one project made. Five rows
-   *  that all created is a real change to the list (so it is bumped) but no
-   *  single project to land on. And when the landing call goes out it is the only
-   *  one: `handleProjectImported` bumps `assetsVersion` itself, so one click
-   *  stays one request.
-   */
-  const reportBulkCreate = (
-    requested: BundleCreateItem[],
-    response: BundleCreateResponse | null,
-  ) => {
-    if (!response) return;
-    const made = response.results.filter(result => result.status === "created");
-    if (made.length === 0) return;
-    const landed = made.length === 1 && requested.length === 1 ? made[0].project_id : null;
-    if (landed) onProjectImported?.(landed);
-    else onProjectsChanged?.();
-  };
-
-  /** One door, one call, one report: the three create doors differ only in which
-   *  rows they turn into items. */
-  const createAndReport = async (items: BundleCreateItem[]): Promise<void> => {
-    reportBulkCreate(items, await state.create(items));
-  };
-
-  const createSelected = () => {
-    // A cover must never block or fail a create: `primeModelCovers` swallows its
-    // own failures and is deliberately not awaited.
-    void primeModelCovers(creatableSelected, { mediaUrl: fileUrl });
-    void createAndReport(createItems(creatableSelected));
-  };
-
-  const createLowAsNameOnly = () => {
-    void primeModelCovers(lowCreatable, { mediaUrl: fileUrl });
-    void createAndReport(lowCreatable.map(row => ({ key: row.key, name_only: true })));
-  };
-
   const dismissSelected = () => {
     void state.dismiss(selected.map(row => row.key), true);
   };
 
-  // The server refuses more than `ENRICH_MAX_KEYS` keys per request, so the
-  // bulk door sends the first ones in row order and its label says so
+  // The server refuses more than `ENRICH_MAX_KEYS` keys per request, so the bulk
+  // door sends the first ones in row order and its label says so
   // (`enrichSelectionLabel`).
   const enrichSelected = () => {
     const keys = enrichableSelected.slice(0, ENRICH_MAX_KEYS).map(row => row.key);
@@ -935,10 +344,10 @@ export default function BundleReviewView({
     openExtract(extractTargets(extractableSelected), activeKey);
   };
 
-  // Shared by the dialog and the detail pane's own `ArchiveExtractAction`, so
-  // the two doors cannot settle, or report, differently. `afterExtract` waits
-  // for the library walk to register the extracted files and then refetches:
-  // the hook owns the refetch, so this view never calls `refresh` for it.
+  // Shared by the dialog and the detail pane's own `ArchiveExtractAction`, so the
+  // two doors cannot settle, or report, differently. `afterExtract` waits for the
+  // library walk to register the extracted files and then refetches: the hook
+  // owns the refetch, so this view never calls `refresh` for it.
   const handleExtracted = (results: ArchiveExtractResult[]) => {
     // `files > 0` is the direct test of "something was written": a junk-only
     // archive answers `files: 0` with `already_present: false`, so filtering on
@@ -958,8 +367,8 @@ export default function BundleReviewView({
         setSettleTimedOut(outcome === "timeout");
       })
       .catch(() => {
-        // A failed settle is indistinguishable from a slow one to the
-        // operator, and leaving it uncaught would be an unhandled rejection.
+        // A failed settle is indistinguishable from a slow one to the operator,
+        // and leaving it uncaught would be an unhandled rejection.
         setSettleTimedOut(true);
       })
       .finally(() => {
@@ -976,338 +385,23 @@ export default function BundleReviewView({
     void state.refresh();
   };
 
-  // The row-and-shape identity the guided panel is opened under.
-  const guidedKey = activeRow === null ? "" : `${activeRow.key}/${activeShapeName}`;
-
-  // The inert button of a row with no door keeps its old handler: a disabled
-  // create must still behave exactly as it always did.
-  const createActive = () => {
-    if (!activeRow) return;
-    void primeModelCovers([activeRow], { mediaUrl: fileUrl });
-    void createAndReport(createItems([activeRow], { excludeGroups: true }));
-  };
-
-  /** The one-step door, with the guided panel as its fallback: the server decides
-   *  whether AUTO landed, and a per-item refusal is a 200, so its sentence is
-   *  surfaced here rather than swallowed. */
-  const createActiveAuto = async (): Promise<void> => {
-    if (!activeRow) return;
-    setAutoFailure(null);
-    void primeModelCovers([activeRow], { mediaUrl: fileUrl });
-    const items = createItems([activeRow], { excludeGroups: true }).map(item => ({
-      ...item,
-      auto: true,
-    }));
-    const response = await state.create(items);
-    reportBulkCreate(items, response);
-    const result = response?.results[0];
-    if (result === undefined || result.status === "created" || result.status === "skipped") return;
-    // The server refused AUTO (a band, a shape, or a plan that needs arranging).
-    // Never a disabled button's silence: say the server's sentence and hand the
-    // operator the guided panel, which is the path that can finish the job.
-    setAutoFailure(result.reason ?? null);
-    setGuidedForKey(guidedKey);
-  };
-
-  // The many-archive door, step one: plan every archive and say what the whole
-  // click would write. Nothing is extracted or created here, so an abandoned
-  // confirm costs one plan per archive and no bytes. The rows and targets are
-  // snapshotted now; the plan pass only ever adds the server's census to them.
-  const startBulkExtractAndCreate = (): void => {
-    if (!canContribute || actionsLocked) return;
-    const rows = extractableSelected.slice();
-    const targets = bulkTargets(rows, names);
-    if (targets.length === 0) return;
-    setBulkNotice(null);
-    setBulkExtract({ phase: "planning", rows, targets, line: "Reading the archives' plans…" });
-    void planBulkExtract(targets, line =>
-      // A function of the current state, so a plan that answered after the
-      // confirm was cancelled never resurrects it.
-      setBulkExtract(current =>
-        current && current.phase === "planning" ? { ...current, line } : current,
-      ),
-    ).then(plan => {
-      setBulkExtract(current =>
-        current && current.phase === "planning"
-          ? { phase: "confirm", rows, targets, plan, lines: bulkPlanLines(plan) }
-          : current,
-      );
-    });
-  };
-
-  const cancelBulkExtractAndCreate = React.useCallback((): void => {
-    bulkReturnFocus.current = true;
-    setBulkExtract(null);
-  }, []);
-
-  // The bulk button is disabled while the confirm is open (`bulkLocking` holds
-  // every mutating door), and a disabled control takes no focus - so the caret is
-  // returned after the commit that clears the lock rather than inside the
-  // handler, where the focus call would be swallowed.
-  React.useEffect(() => {
-    if (bulkExtract !== null || !bulkReturnFocus.current) return;
-    bulkReturnFocus.current = false;
-    bulkExtractButtonRef.current?.focus();
-  }, [bulkExtract]);
-
-  // Escape is the cancel for both open phases of the bulk door: the planning
-  // pass and the confirm. Neither has written anything - planning is N plan
-  // round-trips and the confirm is a snapshot - so leaving is free, which is
-  // exactly why it must be one keystroke. `running` is deliberately not bound:
-  // that run is already writing projects and is not cancellable.
-  React.useEffect(() => {
-    const phase = bulkExtract?.phase;
-    if (phase !== "planning" && phase !== "confirm") return undefined;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      cancelBulkExtractAndCreate();
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [bulkExtract?.phase, cancelBulkExtractAndCreate]);
-
-  // Step two: the confirmed click. One archive at a time, in queue order, each
-  // driven through the operations ledger (plan -> submit -> poll), then ONE
-  // re-walk of the report. The server's own queue serialises the writes, so this
-  // loop never needs to wait on a scan itself.
-  const confirmBulkExtractAndCreate = (): void => {
-    if (bulkExtract?.phase !== "confirm" || bulkConfirmStale) return;
-    const { rows, targets, plan } = bulkExtract;
-    setBulkExtract({
-      phase: "running",
-      rows,
-      targets,
-      line: bulkPhaseLine(1, targets.length, "planning"),
-    });
-    void runExtractAndCreateMany({
-      plan,
-      deps: {
-        plan: planOperation,
-        submit: submitOperation,
-        read: getOperation,
-      },
-      onProgress: line =>
-        setBulkExtract(current =>
-          current && current.phase === "running" ? { ...current, line } : current,
-        ),
-      // Each verdict is said as it lands, so a long queue narrates itself. The
-      // final list below replaces these with the same lines in full.
-      onVerdict: verdict => {
-        const line = bulkVerdictLines([verdict])[0];
-        if (line) {
-          setBulkNotice(current => ({
-            summary: null,
-            stop: null,
-            verdicts: [...(current?.verdicts ?? []), line],
-          }));
-        }
-      },
-    }).then((result: BulkRunResult) => {
-      setBulkExtract(null);
-      setBulkNotice({
-        summary: bulkSummaryLine(result),
-        stop: bulkStopLine(result),
-        verdicts: bulkVerdictLines(result.verdicts),
-      });
-      // A lost session is the shell's news, not a sentence here: sign out and
-      // leave the verdicts already spoken standing.
-      if (result.unauthorized) {
-        onUnauthorized?.();
-        return;
-      }
-      // A landing is single-archive parity: land, no bump, no walk. Anything else
-      // reports the change, and re-walks the queue at most once.
-      if (result.landing !== null && onProjectImported) {
-        onProjectImported(result.landing);
-        return;
-      }
-      if (result.created > 0) onProjectsChanged?.();
-      if (!result.stopped && (result.created > 0 || result.alreadyCreated > 0)) {
-        void state.refresh();
-      }
-    });
-  };
-
   const dismissActive = () => {
     if (activeRow) void state.dismiss([activeRow.key], !activeRow.dismissed);
   };
 
-  // A re-check is a forced refetch of a page that already answered; a first
-  // pass reads the page only to fill the empties. The two branches pass a
-  // different argument count on purpose, so each door's call is what the hook
-  // and its tests see.
+  // A re-check is a forced refetch of a page that already answered; a first pass
+  // reads the page only to fill the empties. The two branches pass a different
+  // argument count on purpose, so each door's call is what the hook and its
+  // tests see.
   const enrichActive = () => {
     if (!activeRow) return;
-    if (canOfferRecheck(activeRow)) {
+    if (enrichActionLabel(activeRow) === "Re-check source page") {
       void state.enrich([activeRow.key], { refresh: true });
       return;
     }
     void state.enrich([activeRow.key]);
   };
 
-  const moveActive = (index: number) => {
-    const row = filtered[index];
-    if (!row) return;
-    lastIndexRef.current = index;
-    setActiveKey(row.key);
-    rowRefs.current.get(row.key)?.focus();
-  };
-
-  // Arrow keys, Home/End, Space and Enter: the mouse's gestures, without one. A
-  // click on the row body moves the detail target; the glyph toggles bulk
-  // selection. Space is the glyph's keyboard equivalent on the active row, and
-  // Enter is the blocked-reason cell's.
-  const handleListKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (filtered.length === 0) return;
-    const last = filtered.length - 1;
-    const current = Math.max(0, filtered.findIndex(row => row.key === activeKey));
-    switch (event.key) {
-      case "ArrowDown":
-        event.preventDefault();
-        moveActive(Math.min(current + 1, last));
-        break;
-      case "ArrowUp":
-        event.preventDefault();
-        moveActive(Math.max(current - 1, 0));
-        break;
-      case "Home":
-        event.preventDefault();
-        moveActive(0);
-        break;
-      case "End":
-        event.preventDefault();
-        moveActive(last);
-        break;
-      case " ":
-        event.preventDefault();
-        if (canContribute && activeKey !== null) toggleSelection(activeKey);
-        break;
-      case "Enter": {
-        // The blocked-reason cell is the mouse's door (it cannot be focusable
-        // inside an option); Enter is its keyboard equivalent, gated on the
-        // same `canContribute && isArchiveOnly` predicate plus the run's write
-        // lock, so the two cannot disagree about who may extract when.
-        event.preventDefault();
-        if (!canContribute || actionsLocked || activeKey === null) break;
-        const row = filtered.find(item => item.key === activeKey);
-        if (row && isArchiveOnly(row)) openExtract(extractTargets([row]), row.key);
-        break;
-      }
-      default:
-        break;
-    }
-  };
-
-  const handleListBlur = (event: React.FocusEvent<HTMLDivElement>) => {
-    const next = event.relatedTarget;
-    if (next instanceof Node && event.currentTarget.contains(next)) return;
-    listHadFocusRef.current = false;
-  };
-
-  // The detail pane owns the other door: its extract trigger (and that
-  // control's own stage buttons) can be removed by the settle refetch, and
-  // DOM removal fires no `focusout`, so the flag has to be consumed at the
-  // ladder instead of cleared here.
-  const handleAsideBlur = (event: React.FocusEvent<HTMLElement>) => {
-    const next = event.relatedTarget;
-    if (next instanceof Node && event.currentTarget.contains(next)) return;
-    asideHadFocusRef.current = false;
-  };
-
-  const renderRow = (row: BundleDetectItem) => {
-    const isSelected = selectedKeys.includes(row.key);
-    const isActive = row.key === activeKey;
-    const chip = rowStateChip(row);
-    // The cell only renders for a contributor; whether its door is live also
-    // needs the archive-only shape and a queue whose writes are not held by the
-    // one-step run.
-    const archiveDoorLive = !actionsLocked && isArchiveOnly(row);
-    return (
-      <div
-        key={row.key}
-        role="option"
-        aria-selected={isSelected}
-        // The row the detail panel describes, not only the row styled as current.
-        aria-current={isActive ? "true" : undefined}
-        // Only the archive-only option advertises Enter, and `aria-keyshortcuts`
-        // is the one way to say so without adding a tab stop. While the run
-        // holds the queue's writes the door is shut, so the shortcut is not
-        // advertised either.
-        aria-keyshortcuts={canContribute && archiveDoorLive ? "Enter" : undefined}
-        data-bundle-row={row.key}
-        tabIndex={isActive ? 0 : -1}
-        className={rowClassName(isSelected, isActive)}
-        ref={element => {
-          if (element) rowRefs.current.set(row.key, element);
-          else rowRefs.current.delete(row.key);
-        }}
-        onClick={() => setActiveKey(row.key)}
-      >
-        <CoverThumb cover={row.cover} theme={theme} />
-        <span className="review-row-name">
-          {/* A plain span, not a checkbox: nothing focusable may live inside an
-              option, or the listbox would have a second tab stop per row. The
-              row body selects the detail target, this glyph selects for bulk
-              actions, and Space is this glyph's keyboard equivalent. */}
-          <span
-            className={isSelected ? "review-check is-selected" : "review-check"}
-            aria-hidden="true"
-            onClick={
-              canContribute
-                ? event => {
-                    event.stopPropagation();
-                    toggleSelection(row.key);
-                  }
-                : undefined
-            }
-          >
-            {isSelected && <Check className="h-3 w-3" />}
-          </span>
-          <span className="truncate">{row.title}</span>
-        </span>
-        <span className="review-row-path" title={row.rel_path}>{row.rel_path}</span>
-        <span
-          className={`review-row-confidence ${confidenceClass(row.confidence)}`}
-          title={actableReason(row) ?? confidenceLabel(row.confidence)}
-        >
-          {row.confidence}
-        </span>
-        {/* For a zip-only row the blocked reason IS the affordance: clicking
-            it extracts the archive in place. Deliberately not a <button>, not
-            `role="button"` and not `tabIndex` - nothing focusable may live
-            inside an option, or the listbox would have a second tab stop per
-            row (see the glyph above). Space is already bulk selection, so
-            Enter on the option is the keyboard equivalent. Every other row,
-            and this cell while a one-step run holds the queue's writes, keeps
-            a plain, inert status cell. */}
-        {canContribute && isArchiveOnly(row) ? (
-          <span
-            className={blockedReasonClass(archiveDoorLive)}
-            title={archiveDoorLive ? archiveExtractTitle(row) : undefined}
-            onClick={event => {
-              // Shut while the run owns the queue's writes. Returning before
-              // `stopPropagation` lets the row's own click move the detail
-              // target, which is a read and never a write.
-              if (!archiveDoorLive) return;
-              event.stopPropagation();
-              openExtract(extractTargets([row]), row.key);
-            }}
-          >
-            {statusLine(row)}
-          </span>
-        ) : (
-          <span className="review-row-status">{statusLine(row)}</span>
-        )}
-        <span className="review-row-state" title={chip.title ?? undefined}>
-          {chip.label}
-        </span>
-      </div>
-    );
-  };
-
-  // Both toggles are the way out of an empty state as well as toolbar controls,
-  // so each is defined once and rendered wherever it is needed.
   const showDismissedToggle = visibilityToggle("Show dismissed", showDismissed, setShowDismissed);
   const showCreatedToggle = visibilityToggle("Show created", showCreated, setShowCreated);
 
@@ -1318,34 +412,12 @@ export default function BundleReviewView({
           {/* The report's own array, not the filtered view: the shortfall this
               sentence names is the server's `limit`, and the filter chips are the
               operator's choice, already said by the summary beside the list. */}
-          {`Showing ${rows.length} of ${report.counts.offered} \u2014 ${report.counts.withheld} bundles are not in this list.`}
+          {truncationLine(rows.length, report.counts.offered, report.counts.withheld)}
         </p>
       )}
-      {stale.length > 0 && (
-        <p className="review-notice">
-          {`${countLabel(stale.length, "dismissal", "dismissals")} no longer match a bundle on disk.`}
-        </p>
-      )}
+      {stale.length > 0 && <p className="review-notice">{staleDismissalsLine(stale.length)}</p>}
       {report && <DuplicateArchivesPanel report={report} />}
       {report && <ScanFidelityNotice report={report} />}
-      {/* The many-archive door's verdicts. ONE live container: the summary, then
-          the named verdicts in queue order, each naming its own archive. Queue
-          level because a successful create hides its own row, so a per-row
-          sentence would vanish with the row it describes. */}
-      {bulkNotice !== null && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="review-notice flex flex-col gap-1"
-          data-bulk-extract-and-create-notice="true"
-        >
-          {bulkNotice.summary !== null && <p>{bulkNotice.summary}</p>}
-          {bulkNotice.stop !== null && <p>{bulkNotice.stop}</p>}
-          {bulkNotice.verdicts.map((line, index) => (
-            <p key={`${index}-${line}`}>{line}</p>
-          ))}
-        </div>
-      )}
     </>
   );
 
@@ -1359,7 +431,7 @@ export default function BundleReviewView({
       body = (
         <div className="review-error" role="alert">
           <p>{error}</p>
-          <button type="button" className={SECONDARY_BUTTON} onClick={refreshNow}>
+          <button type="button" className="review-filter" onClick={refreshNow}>
             Try again
           </button>
         </div>
@@ -1387,194 +459,30 @@ export default function BundleReviewView({
   } else {
     body = (
       <>
-        <div className="review-toolbar">
-          {BUNDLE_FILTERS.map(tab => (
-            <button
-              key={tab.id}
-              type="button"
-              aria-pressed={filter === tab.id}
-              className={filter === tab.id ? "review-filter is-active" : "review-filter"}
-              onClick={() => setFilter(tab.id)}
-            >
-              {tab.label}
-            </button>
-          ))}
-          {showDismissedToggle}
-          {showCreatedToggle}
-          {canContribute && (
-            <>
-              <button
-                type="button"
-                className="review-filter"
-                onClick={() => setSelectedKeys(filtered.map(row => row.key))}
-              >
-                Select all shown
-              </button>
-              <button
-                type="button"
-                className="review-filter"
-                disabled={selectedKeys.length === 0}
-                onClick={() => setSelectedKeys([])}
-              >
-                Clear selection
-              </button>
-            </>
-          )}
-          <span className="review-summary">{`Showing ${filtered.length} of ${visible.length}`}</span>
-        </div>
-        {/* Selection and the bulk bars exist only to feed a write, so a
-            read-only view gets neither rather than disabled buttons that
-            advertise a capability the operator does not have. */}
-        {canContribute && (
-          <div className="review-bulk" role="group" aria-label="Bundle actions">
-            <button
-              type="button"
-              className={PRIMARY_BUTTON}
-              disabled={actionsLocked || creatableSelected.length === 0 || bulkCreateBlocked}
-              title={bulkCreateBlocked ? activeShapeReason : undefined}
-              onClick={createSelected}
-            >
-              {`Create selected (${creatableSelected.length})`}
-            </button>
-            <button
-              type="button"
-              className={SECONDARY_BUTTON}
-              disabled={actionsLocked || lowCreatable.length === 0}
-              onClick={createLowAsNameOnly}
-            >
-              {`Create low as name-only (${lowCreatable.length})`}
-            </button>
-            <button
-              type="button"
-              className={SECONDARY_BUTTON}
-              disabled={actionsLocked || extractableSelected.length === 0}
-              onClick={extractSelected}
-            >
-              {`Extract selected archives (${extractableSelected.length})`}
-            </button>
-            {/* The many-archive form of the same door: it reads the same
-                `extractableSelected` array and the same `actionsLocked`
-                expression, so one predicate decides both buttons' labels,
-                counts and disabled states. */}
-            <button
-              type="button"
-              ref={bulkExtractButtonRef}
-              className={SECONDARY_BUTTON}
-              data-bulk-extract-and-create="true"
-              disabled={actionsLocked || extractableSelected.length === 0}
-              onClick={startBulkExtractAndCreate}
-            >
-              {`Extract and create (${extractableSelected.length})`}
-            </button>
-            <button
-              type="button"
-              className={SECONDARY_BUTTON}
-              data-bundle-enrich-selected="true"
-              title={bulkEnrichTitle(enrichableSelected.length, selected.length)}
-              disabled={actionsLocked || enrichableSelected.length === 0}
-              onClick={enrichSelected}
-            >
-              {enrichSelectionLabel(enrichableSelected.length, selected.length)}
-            </button>
-            <button
-              type="button"
-              className={SECONDARY_BUTTON}
-              disabled={actionsLocked || selected.length === 0}
-              onClick={dismissSelected}
-            >
-              {`Dismiss selected (${selected.length})`}
-            </button>
-            <span className="review-selection" aria-live="polite">
-              {selected.length === 0
-                ? "No bundles selected"
-                : `${countLabel(selected.length, "bundle", "bundles")} selected`}
-            </span>
-            {selected.length > 0 && enrichableSelected.length === 0 && enrichNoneLine !== null && (
-              // A disabled control's title is not reliably surfaced as a
-              // tooltip, and the control is not focusable, so the button's
-              // `title` alone is unreachable and the same sentence is rendered
-              // as text. Last in the row, and `basis-full` gives it a line of
-              // its own with nothing after it. Deliberately NOT a live
-              // region and not `role=alert`: the bar already speaks the count
-              // through `.review-selection`, and a polite region here would
-              // re-announce this same sentence on every selection change.
-              <span className="review-detail-reason basis-full" data-bundle-enrich-none-reason="true">
-                {enrichNoneLine}
-              </span>
-            )}
-            {/* The many-archive door, inline in the bar it was clicked from:
-                the aggregate payload while planning, then the confirm. `basis-full`
-                gives it a line of its own whatever the buttons beside it do. */}
-            {bulkExtract !== null && (
-              <div
-                className="basis-full flex flex-col gap-1"
-                data-bulk-extract-and-create-bar="true"
-              >
-                {bulkExtract.phase === "planning" && (
-                  <span
-                    className="review-detail-reason"
-                    data-bulk-extract-and-create-progress="true"
-                  >
-                    {bulkExtract.line}
-                  </span>
-                )}
-                {bulkExtract.phase === "running" && (
-                  <span
-                    className="review-detail-reason"
-                    data-bulk-extract-and-create-progress="true"
-                    role="status"
-                    aria-live="polite"
-                  >
-                    {bulkExtract.line}
-                  </span>
-                )}
-                {bulkExtract.phase === "confirm" && (
-                  <div
-                    className="basis-full flex flex-col gap-1"
-                    data-bulk-extract-and-create-confirm="true"
-                  >
-                    {bulkExtract.lines.map((line, index) => (
-                      <p key={`${index}-${line}`} className="review-detail-reason">
-                        {line}
-                      </p>
-                    ))}
-                    {/* The summary was built from the snapshot the click made,
-                        so a selection that moved since is refused rather than
-                        written under these words. */}
-                    {bulkConfirmStale && (
-                      <p
-                        className="review-detail-reason"
-                        data-bulk-extract-and-create-stale="true"
-                      >
-                        The selection changed since this summary was read - cancel and choose
-                        again.
-                      </p>
-                    )}
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        className={PRIMARY_BUTTON}
-                        disabled={bulkConfirmStale}
-                        onClick={confirmBulkExtractAndCreate}
-                      >
-                        {`Extract and create ${bulkExtract.targets.length} ${bulkExtract.targets.length === 1 ? "project" : "projects"}`}
-                      </button>
-                      <button
-                        type="button"
-                        className={SECONDARY_BUTTON}
-                        onClick={cancelBulkExtractAndCreate}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-        {/* Filtered empty is a third state: the rows exist, the filter hid
-            them. Say so, and give the way back instead of a dead list. */}
+        <BundleBulkBar
+          filter={filter}
+          onFilter={setFilter}
+          showDismissed={showDismissed}
+          showCreated={showCreated}
+          onShowDismissed={setShowDismissed}
+          onShowCreated={setShowCreated}
+          shown={filtered.length}
+          visible={visible.length}
+          canContribute={canContribute}
+          selected={selected}
+          extractableCount={extractableSelected.length}
+          enrichableCount={enrichableSelected.length}
+          enrichNoneLine={enrichNoneLine}
+          actionsLocked={actionsLocked}
+          onSelectAll={() => setSelectedKeys(filtered.map(row => row.key))}
+          onClearSelection={() => setSelectedKeys([])}
+          onExtract={extractSelected}
+          onEnrich={enrichSelected}
+          onDismiss={dismissSelected}
+          selectionCount={selectionCountLine(selected.length)}
+        />
+        {/* Filtered empty is a third state: the rows exist, the filter hid them.
+            Say so, and give the way back instead of a dead list. */}
         {filtered.length === 0 && (
           <div className="review-toolbar">
             <p className="review-empty">No bundles match this filter.</p>
@@ -1588,26 +496,26 @@ export default function BundleReviewView({
             `index.css`. */}
         {(settling || settleTimedOut) && (
           <p role="status" aria-live="polite" className="review-notice">
-            {settling ??
-              "The library scan is taking longer than expected. Refresh the queue when it finishes."}
+            {settling ?? SETTLE_TIMEOUT_LINE}
           </p>
         )}
         <div className="review-layout">
-          <div
-            className="review-list"
-            role="listbox"
-            // A viewer can select rows to read them but has no bulk write to
-            // feed, so the list must not advertise a multi-select it cannot do.
-            aria-multiselectable={canContribute ? true : undefined}
-            aria-label="Bundles to confirm"
-            onKeyDown={handleListKeyDown}
-            onFocus={() => {
-              listHadFocusRef.current = true;
+          <BundleQueueList
+            rows={filtered}
+            selectedKeys={selectedKeys}
+            activeKey={activeKey}
+            canContribute={canContribute}
+            actionsLocked={actionsLocked}
+            theme={theme}
+            rowRefs={rowRefs}
+            lastIndexRef={lastIndexRef}
+            onActivate={setActiveKey}
+            onToggleSelection={toggleSelection}
+            onExtract={row => openExtract(extractTargets([row]), row.key)}
+            onFocusChange={inside => {
+              listHadFocusRef.current = inside;
             }}
-            onBlur={handleListBlur}
-          >
-            {filtered.map(renderRow)}
-          </div>
+          />
           <aside
             className="review-detail"
             aria-label="Bundle details"
@@ -1616,351 +524,48 @@ export default function BundleReviewView({
             onFocus={() => {
               asideHadFocusRef.current = true;
             }}
-            onBlur={handleAsideBlur}
+            onBlur={event => {
+              const next = event.relatedTarget;
+              if (next instanceof Node && event.currentTarget.contains(next)) return;
+              asideHadFocusRef.current = false;
+            }}
           >
-            {activeRow === null ? (
-              <p className="review-empty">Select a bundle to see its details.</p>
-            ) : (
-              <>
-                <h2 className="review-detail-title">{activeRow.title}</h2>
-                <div className="review-detail-facts">
-                  <span>{statusLine(activeRow)}</span>
-                  <span className="font-mono">{activeRow.rel_path}</span>
-                  <span>{countsLine(activeRow)}</span>
-                  <CoverThumb cover={activeRow.cover} theme={theme} />
-                  <span>{coverLine(activeRow)}</span>
-                  {activeArchive && <span>{activeArchive}</span>}
-                  {activeRow.creator && <span>{`Creator ${activeRow.creator}`}</span>}
-                  {activeRow.licence && <span>{`Licence ${activeRow.licence}`}</span>}
-                  {activeRow.source_url && <span>{`Source ${activeRow.source_url}`}</span>}
-                  <span>{`Detected by ${activeRow.detector} (${activeRow.metadata_shape})`}</span>
-                  {/* What the vendor's page supplied, set apart from the
-                      detector's own verdict above so a reader can tell the
-                      two apart. */}
-                  {activeEnrichmentLine && (
-                    <span data-bundle-enrichment="true">{activeEnrichmentLine}</span>
-                  )}
-                  {activeRow.description_excerpt && (
-                    <span className="review-detail-excerpt">{activeRow.description_excerpt}</span>
-                  )}
-                  {activeCreatedLine && <span>{activeCreatedLine}</span>}
-                  {activeNewPartsLine && (
-                    <span data-bundle-new-parts="true">{activeNewPartsLine}</span>
-                  )}
-                </div>
-                {/* An unregistered folder is the one verdict a scan can change,
-                    so this row's action lives in the detail pane: the option in
-                    the list must keep NO focusable control, and the listbox
-                    keeps exactly one tab stop - like the import-shape chooser. */}
-                {canScan && needsStorageScan(activeRow) && (
-                  <ScanStorageAction
-                    state={scan}
-                    canContribute={canScan}
-                    surface="detail"
-                    onScan={onScan}
-                  />
-                )}
-                {/* What this row may be imported as, when there is a choice to
-                    make. One chooser, in the detail pane: the option in the list
-                    must stay free of focusable controls, and the choice belongs
-                    beside the facts it changes. A row the server offers one shape
-                    for is not a question, so nothing renders at all - not an
-                    empty wrapper. */}
-                {importMatches(activeRow).length > 1 && (
-                  <div className="review-detail-facts">
-                    <div
-                      className="flex flex-wrap items-center gap-2"
-                      role="radiogroup"
-                      aria-label="Import as"
-                    >
-                      {importMatches(activeRow).map(match => {
-                        const shape = match.shape;
-                        // A reading the server cannot enact is VISIBLE and
-                        // SELECTABLE: the operator may choose it precisely so
-                        // the split door below can approve the moves that make
-                        // it true. Its radio stays a normal control; only the
-                        // create doors refuse while it stands, and the server's
-                        // own `note` says why.
-                        const blocked = !isEnactable(match);
-                        return (
-                          <div
-                            key={shape}
-                            className="flex flex-wrap items-center gap-2"
-                            data-bundle-shape-blocked={blocked ? "true" : undefined}
-                            title={blocked ? (match.note ?? undefined) : undefined}
-                          >
-                            <label className="review-toggle">
-                              <input
-                                type="radio"
-                                name={`bundle-shape-${activeRow.key}`}
-                                value={shape}
-                                checked={shape === activeShapeName}
-                                disabled={actionsLocked}
-                                onChange={() => chooseShape(activeRow, shape)}
-                              />
-                              <span>{shapeLabel(shape)}</span>
-                            </label>
-                            {blocked && match.note && (
-                              <span className="review-detail-reason">{match.note}</span>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                    {/* What the chosen shape would import, and the server's own
-                        note about it, so the operator can see WHY `manual` is on
-                        offer rather than only that it is. */}
-                    {activeMatch && (
-                      <span data-bundle-shape-counts="true">{shapeCountsLine(activeMatch)}</span>
-                    )}
-                    {activeMatch?.note && (
-                      <span className="review-detail-reason">{activeMatch.note}</span>
-                    )}
-                  </div>
-                )}
-                {/* The compound row's breakdown. Only a row imported AS compound
-                    has groups to decide about - a manual import takes the whole
-                    folder, so the chooser above is the only control that applies
-                    then - and only a row with groups renders it, so every other
-                    pane is exactly as it was; the checkboxes are the operator's
-                    only say in what the project contains, and they exist solely
-                    for a group the server will let us exclude. */}
-                {activeShapeName === SHAPE_COMPOUND && activeGroups.length > 0 && (
-                  <div
-                    className="review-detail-facts"
-                    role="group"
-                    aria-label="Groups in this bundle"
-                  >
-                    {activeGroups.map(group => (
-                      <div key={group.name} className="flex flex-wrap items-center gap-2">
-                        <span>{`${group.name} - ${countLabel(group.model_count, "part", "parts")}`}</span>
-                        {group.foreign && <span className="review-detail-reason">unrelated</span>}
-                        {/* Both gates, because the server refuses either refusal:
-                            `not_a_foreign_group` for the row's own part and
-                            `not_separable_group` for one that was never a row of
-                            its own. A checkbox the server would reject is a trap. */}
-                        {group.foreign && group.separable && canContribute && (
-                          <label className="review-toggle">
-                            <input
-                              type="checkbox"
-                              aria-label={`Include ${group.name}`}
-                              // Checked means "in the project": absence from the
-                              // excluded list is the default, so a fresh row sends
-                              // no `exclude_groups` at all.
-                              checked={!activeExcluded.includes(group.name)}
-                              onChange={event =>
-                                toggleGroupExclusion(
-                                  activeRow.key,
-                                  group.name,
-                                  event.target.checked,
-                                )
-                              }
-                            />
-                            <span>Include</span>
-                          </label>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-                {canContribute && (
-                  <>
-                    {/* An already-created row has nothing to create, so the name
-                        field and the button go rather than sitting disabled. */}
-                    {!activeRow.existing_project_id && (
-                      <label className="review-detail-field">
-                        <span>Project name</span>
-                        <input
-                          type="text"
-                          aria-label={`Name for ${activeRow.title}`}
-                          value={names[activeRow.key] ?? activeRow.name_suggestion}
-                          onChange={event =>
-                            setNames(prev => ({ ...prev, [activeRow.key]: event.target.value }))
-                          }
-                        />
-                      </label>
-                    )}
-                    {autoFailure !== null && guidedForKey === guidedKey && (
-                      // The server refused AUTO: its sentence, verbatim. Gated on
-                      // the panel's key so it never follows the operator to
-                      // another row.
-                      <span className="review-detail-reason" role="alert" data-auto-failure="true">
-                        {autoFailure}
-                      </span>
-                    )}
-                    <div className="review-detail-actions">
-                      {/* One predicate, three renders: AUTO gets the panel's
-                          door, a guided row gets only that door ("do it anyway"
-                          is a review, never a silent auto), and a row with no
-                          door keeps the inert button. */}
-                      {!activeRow.existing_project_id && (
-                        <>
-                          {actableMode(activeRow) === "auto" && (
-                            <>
-                              <button
-                                type="button"
-                                className={PRIMARY_BUTTON}
-                                data-guided-auto="true"
-                                disabled={actionsLocked || activeShapeUnenactable}
-                                title={activeShapeUnenactable ? activeShapeReason : undefined}
-                                onClick={() => void createActiveAuto()}
-                              >
-                                Create project
-                              </button>
-                              <button
-                                type="button"
-                                className={SECONDARY_BUTTON}
-                                data-guided-open="true"
-                                disabled={actionsLocked}
-                                title={actableReason(activeRow) ?? undefined}
-                                onClick={() => setGuidedForKey(guidedKey)}
-                              >
-                                Review first
-                              </button>
-                            </>
-                          )}
-                          {actableMode(activeRow) === "guided" && (
-                            <button
-                              type="button"
-                              className={PRIMARY_BUTTON}
-                              data-guided-open="true"
-                              disabled={actionsLocked}
-                              title={actableReason(activeRow) ?? undefined}
-                              onClick={() => setGuidedForKey(guidedKey)}
-                            >
-                              Review and import
-                            </button>
-                          )}
-                          {actableMode(activeRow) === null && (
-                            <button
-                              type="button"
-                              className={PRIMARY_BUTTON}
-                              disabled={
-                                actionsLocked || !isCreatable(activeRow) || activeShapeUnenactable
-                              }
-                              title={activeShapeUnenactable ? activeShapeReason : undefined}
-                              onClick={createActive}
-                            >
-                              Create project
-                            </button>
-                          )}
-                        </>
-                      )}
-                      <button
-                        type="button"
-                        className={SECONDARY_BUTTON}
-                        disabled={actionsLocked}
-                        onClick={dismissActive}
-                      >
-                        {activeRow.dismissed ? "Undo dismiss" : "Dismiss"}
-                      </button>
-                      {activeEnrichLabel !== null && (
-                        <button
-                          type="button"
-                          className={SECONDARY_BUTTON}
-                          data-bundle-enrich="true"
-                          disabled={actionsLocked}
-                          title="Read the creator and licence from the bundle's source page (only empty fields are filled)"
-                          onClick={enrichActive}
-                        >
-                          {activeEnrichLabel}
-                        </button>
-                      )}
-                      {activeArrangable && (
-                        // The whole door: a shape the server cannot enact yet
-                        // needs its files moved first. The door is ONE action and
-                        // the moves are information - nothing is written until
-                        // the operator presses it. The gate is `activeArrangable`:
-                        // a shape the server cannot enact yet. Keyed by row AND
-                        // shape so a row or shape change resets the door instead
-                        // of painting one bundle's moves under another's title.
-                        <SplitAndCreatePanel
-                          key={`${activeRow.key}/${activeShapeName}`}
-                          bundleKey={activeRow.key}
-                          shape={activeShapeName}
-                          canContribute={canContribute}
-                          onChanged={handleArranged}
-                          onUnauthorized={onUnauthorized}
-                        />
-                      )}
-                      {activeEnrichReason !== null && (
-                        // Deliberately NOT a live region and not `role=alert`:
-                        // the queue already speaks through exactly two polite
-                        // regions (the selection count and the notice, both
-                        // outside this aside), and a third would re-announce
-                        // this same sentence on every ArrowDown.
-                        // It lives inside `canContribute` because it stands where
-                        // the door would: a viewer sees neither the door nor the
-                        // reason why there is none.
-                        <span className="review-detail-reason" data-bundle-enrich-reason="true">
-                          {activeEnrichReason}
-                        </span>
-                      )}
-                    </div>
-                    {/* The extract-and-create door: ONE server-computed plan and
-                        one action, exactly as the split door beside it. Keyed by
-                        the archive path so a row change remounts the panel and
-                        plans the new archive rather than painting the old one's
-                        preview. */}
-                    {canExtractAndCreate(activeRow) && activeExtractPath !== null && (
-                      <ExtractAndCreatePanel
-                        key={activeExtractPath}
-                        archivePath={activeExtractPath}
-                        canContribute={canContribute}
-                        name={typedName(names, activeRow)}
-                        onChanged={handleArchiveCreated}
-                        onUnauthorized={onUnauthorized}
-                      />
-                    )}
-                    {/* The guided door, mounted below the action row beside the
-                        split door so one read can finish the import. A stale key
-                        never matches, so a row or shape change unmounts it. */}
-                    {canContribute && guidedForKey === guidedKey && (
-                      <GuidedImportPanel
-                        key={guidedKey}
-                        row={activeRow}
-                        canContribute={canContribute}
-                        initialName={typedName(names, activeRow)}
-                        onLanded={projectId => {
-                          if (projectId) onProjectImported?.(projectId);
-                        }}
-                        onChanged={handleArranged}
-                        onUnauthorized={onUnauthorized}
-                      />
-                    )}
-                  </>
-                )}
-                {/* The zip-only door. The queue passes the real capability
-                    through, unlike the settings card, which sat behind an
-                    editor-only gate; the component hides itself below
-                    contributor and the route enforces `require_contribute`. */}
-                {activeExtractPath !== null && (
-                  <ArchiveExtractAction
-                    // React reuses this instance across a row change, so a
-                    // mid-stage `stage`/`entries` would survive while `path`
-                    // and `label` move on - the operator would confirm one
-                    // archive and extract another. Keying remounts back to
-                    // idle, and the mount-time focus skip keeps the caret.
-                    key={activeExtractPath}
-                    canContribute={canContribute}
-                    path={activeExtractPath}
-                    label={activeRow.title}
-                    variant="detail"
-                    // A second extract landing while the run's settle is
-                    // pending would run a second settle and a second refetch,
-                    // so this action refuses at every stage while the run owns
-                    // the queue's writes.
-                    disabled={actionsLocked}
-                    // The two doors - this AT-safe button and the dialog the
-                    // blocked-reason cell / Enter / bulk bar open - share
-                    // `handleExtracted`, so neither can refresh differently.
-                    onExtracted={result => {
-                      handleExtracted([result]);
-                    }}
-                  />
-                )}
-              </>
-            )}
+            <BundleDetailPanel
+              row={activeRow}
+              canContribute={canContribute}
+              canScan={canScan}
+              scan={scan}
+              nameValue={
+                activeRow === null ? "" : names[activeRow.key] ?? activeRow.name_suggestion
+              }
+              name={activeRow === null ? "" : typedName(names, activeRow)}
+              shape={activeRow === null ? undefined : chosenShape[activeRow.key]}
+              excluded={activeRow === null ? [] : excludedGroups[activeRow.key] ?? []}
+              guidedOpen={canContribute && guidedForKey === guidedKey}
+              actionsLocked={actionsLocked}
+              theme={theme}
+              onNameChange={value => {
+                if (activeRow === null) return;
+                setNames(prev => ({ ...prev, [activeRow.key]: value }));
+              }}
+              onChooseShape={shape => {
+                if (activeRow === null) return;
+                chooseShape(activeRow, shape);
+              }}
+              onToggleGroupExclusion={(name, include) => {
+                if (activeRow === null) return;
+                toggleGroupExclusion(activeRow.key, name, include);
+              }}
+              onOpenGuided={() => setGuidedForKey(guidedKey)}
+              onDismiss={dismissActive}
+              onEnrich={enrichActive}
+              onExtracted={handleExtracted}
+              onArranged={handleArranged}
+              onArchiveCreated={handleArchiveCreated}
+              onCreated={handleCreated}
+              onScanChanged={onScanChanged}
+              onUnauthorized={onUnauthorized}
+            />
           </aside>
         </div>
       </>
@@ -1985,8 +590,8 @@ export default function BundleReviewView({
       notices={notices}
     >
       {report && error && (
-        // A failed create/dismiss keeps the server's message. There is no
-        // "Try again": the retry is repeating the action, not refetching.
+        // A failed create/dismiss keeps the server's message. There is no "Try
+        // again": the retry is repeating the action, not refetching.
         <div className="review-error" role="alert">
           <p>{error}</p>
         </div>
@@ -2001,8 +606,8 @@ export default function BundleReviewView({
         <ArchiveExtractDialog
           targets={extractRequest.targets}
           canContribute={canContribute}
-          // Close first: that restores focus to the row that opened the
-          // dialog, then the settle starts from there.
+          // Close first: that restores focus to the row that opened the dialog,
+          // then the settle starts from there.
           onExtracted={results => {
             closeExtract();
             handleExtracted(results);

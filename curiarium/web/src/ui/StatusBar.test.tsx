@@ -30,10 +30,10 @@ function makeScanStatus(overrides: Partial<LibraryScanStatus> = {}): LibraryScan
 function makeScanState(overrides: Partial<LibraryScanState> = {}): LibraryScanState {
   return {
     scan: makeScanStatus(),
-    busy: false,
+    running: false,
     error: null,
     loaded: true,
-    run: () => Promise.resolve(),
+    refresh: vi.fn(),
     adopt: () => undefined,
     ...overrides,
   };
@@ -74,7 +74,7 @@ function renderBar(overrides: Partial<StatusBarProps> = {}) {
     apiUp: true,
     libraryScan: makeScanState(),
     canContribute: true,
-    onScan: () => undefined,
+    onScanChanged: () => undefined,
     activeWork: makeWorkState(),
     workOpen: false,
     onToggleWork: () => undefined,

@@ -84,9 +84,16 @@ vi.mock("../lib/api/bundles", () => ({
 // mount (via `ui/operations/useActiveWork`). An empty ledger keeps the network
 // out of this file without stubbing the module's other exports, which the
 // operations queue imports at module scope.
+const operationsApi = vi.hoisted(() => ({
+  planOperation: vi.fn(),
+  submitOperation: vi.fn(),
+  listOperations: vi.fn(),
+}));
 vi.mock("../lib/api/operations", async importOriginal => ({
   ...(await importOriginal<typeof import("../lib/api/operations")>()),
-  listOperations: vi.fn(async () => []),
+  planOperation: operationsApi.planOperation,
+  submitOperation: operationsApi.submitOperation,
+  listOperations: operationsApi.listOperations,
 }));
 
 // The queue's hook imports its pair from the DOMAIN module, while the card's
@@ -160,15 +167,20 @@ import {
   listCreators,
   listFolders,
   listTags,
-  startLibraryScan,
   type Asset,
   type Me,
 } from "../lib/api";
 import {
   getLibraryScanStatus as readQueueScanStatus,
-  startLibraryScan as startQueueScan,
+  startLibraryScan as startCardScan,
   type LibraryScanStatus,
 } from "../lib/api/settings";
+import {
+  planOperation,
+  submitOperation,
+  type Operation,
+  type OperationPlan,
+} from "../lib/api/operations";
 import { storeToken, type Role } from "../lib/auth";
 import { ESTIMATED_ROW_HEIGHT, GRID_GAP_PX, colsForWidth } from "../lib/virtualGrid";
 import { describeQueueCount } from "./review/useReviewCounts";
@@ -182,10 +194,68 @@ const listFoldersMock = vi.mocked(listFolders);
 const deleteAssetMock = vi.mocked(deleteAsset);
 // The queue's own status read (domain module)...
 const getQueueStatusMock = vi.mocked(readQueueScanStatus);
-const startQueueScanMock = vi.mocked(startQueueScan);
+const planOperationMock = vi.mocked(planOperation);
+const submitScanMock = vi.mocked(submitOperation);
 // ...and the card's Re-scan pair (barrel).
 const getCardScanStatusMock = vi.mocked(getLibraryScanStatus);
-const startCardScanMock = vi.mocked(startLibraryScan);
+const startCardScanMock = vi.mocked(startCardScan);
+
+/** The ledger's answer to `useActiveWork` and to every door's in-flight lookup.
+ *  Mutable because the shell only learns a scan is walking once one is
+ *  submitted. */
+let ledgerRows: Operation[] = [];
+
+/** The plan the server issues for a whole-library scan: one step, no counts. */
+function scanPlan(): OperationPlan {
+  return {
+    plan_id: "plan-scan",
+    workflow: "library-scan",
+    target: "",
+    steps: [{ index: 0, op: "scan", summary: "walk 'the library'" }],
+    review: {
+      workflow: "library-scan",
+      target: "",
+      moves: 0,
+      creates: 0,
+      adopts: 0,
+      deletes: 0,
+      members: 0,
+      groups: [],
+      cover: null,
+      excluded: [],
+      existing_project_id: null,
+      existing_project_name: null,
+      move_list: [],
+      projects: [],
+    },
+  };
+}
+
+/** The row a submitted scan leaves on the ledger. */
+function scanRow(): Operation {
+  return {
+    id: "op-scan",
+    workflow: "library-scan",
+    target: "",
+    status: "running",
+    submitted_by: "editor",
+    created_at: "2026-01-01T00:00:00Z",
+    started_at: "2026-01-01T00:00:01Z",
+    finished_at: null,
+    error: null,
+    undo_state: "none",
+    superseded_by: null,
+    steps: [],
+  };
+}
+
+/** Press the queue's scan door and confirm the review it shows. */
+async function startScanFromQueue(): Promise<void> {
+  fireEvent.click(screen.getByRole("button", { name: "Rescan storage folder" }));
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "Scan the whole library" }));
+  await flush();
+}
 
 /** One flagged row: the file is gone but the library entry still points at it. */
 const missingAsset: Asset = {
@@ -428,8 +498,12 @@ beforeEach(() => {
 
   getQueueStatusMock.mockReset();
   getQueueStatusMock.mockResolvedValue(makeStatus());
-  startQueueScanMock.mockReset();
-  startQueueScanMock.mockResolvedValue(makeStatus({ running: true, finished_at: null }));
+  planOperationMock.mockReset();
+  planOperationMock.mockResolvedValue(scanPlan());
+  submitScanMock.mockReset();
+  submitScanMock.mockResolvedValue(scanRow());
+  ledgerRows = [];
+  operationsApi.listOperations.mockImplementation(async () => ledgerRows);
 
   getCardScanStatusMock.mockReset();
   getCardScanStatusMock.mockResolvedValue(makeStatus());
@@ -552,7 +626,6 @@ describe("App missing queue entry policy and pin (Mf-1tx3)", () => {
 
 describe("App missing queue coherence (Mf-1tx3)", () => {
   it("refetches the grid and the counts once when a rescan finishes", async () => {
-    startQueueScanMock.mockResolvedValue(makeStatus({ running: true, finished_at: null }));
     getQueueStatusMock
       // Entry read: a finished scan, so nothing is polling yet.
       .mockResolvedValueOnce(makeStatus({ finished_at: 100, missing: 1 }))
@@ -570,9 +643,13 @@ describe("App missing queue coherence (Mf-1tx3)", () => {
 
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
-      fireEvent.click(screen.getByRole("button", { name: "Rescan storage folder" }));
-      await flush();
-      expect(startQueueScanMock).toHaveBeenCalledTimes(1);
+      await startScanFromQueue();
+      expect(planOperationMock).toHaveBeenCalledWith({
+        workflow: "library-scan",
+        target: "",
+        params: {},
+      });
+      expect(submitScanMock).toHaveBeenCalledTimes(1);
       // The POST landed and the hook poll is armed; advance past POLL_MS.
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1600);
@@ -600,12 +677,13 @@ describe("App missing queue coherence (Mf-1tx3)", () => {
   });
 
   it("refreshes the folder tree when a scan started from the queue finishes while the operator is on the library view (Mf-9hhd)", async () => {
-    startQueueScanMock.mockResolvedValue(makeStatus({ running: true, finished_at: null }));
     getQueueStatusMock
       // Entry read: an EARLIER scan had already finished, so nothing polls yet.
       .mockResolvedValueOnce(makeStatus({ finished_at: 100, missing: 1 }))
-      // The poll after Rescan: the NEW scan finished and registered 3 files, so
-      // it created folders as well as assets.
+      // The read the submitted row triggers: the NEW scan is walking.
+      .mockResolvedValueOnce(makeStatus({ running: true, finished_at: null, missing: 1 }))
+      // The poll after it: the scan finished and registered 3 files, so it
+      // created folders as well as assets.
       .mockResolvedValue(makeStatus({ finished_at: 200, registered: 3, missing: 1 }));
 
     await renderApp();
@@ -625,13 +703,16 @@ describe("App missing queue coherence (Mf-1tx3)", () => {
 
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
-      // The queue's own panel surface: it hands App's `scanFromShell`, which
-      // arms the shell's sticky poll flag BEFORE `run()`, so the poll outlives
-      // the queue. (Before the fix it called `state.run()` directly and the tree
+      // The queue's own panel surface: the submitted row lands on the ledger,
+      // which is what keeps the shell's one poller alive after the queue
+      // unmounts. (Before the fix the queue called its own `run()` and the tree
       // stayed stale - what this test reproduced as `expected '0' to be '1'`.)
-      fireEvent.click(screen.getByRole("button", { name: "Rescan storage folder" }));
-      await flush();
-      expect(startQueueScanMock).toHaveBeenCalledTimes(1);
+      submitScanMock.mockImplementation(async () => {
+        ledgerRows = [scanRow()];
+        return scanRow();
+      });
+      await startScanFromQueue();
+      expect(submitScanMock).toHaveBeenCalledTimes(1);
 
       // Leave the review destination for the library view while the scan walks:
       // the rail's Library link is the address of that destination, and re-
@@ -656,10 +737,11 @@ describe("App missing queue coherence (Mf-1tx3)", () => {
     // exactly-once claim - a double announcement would make it "2".
     expect(sidebar().getAttribute("data-folders-version")).toBe("1");
 
-    // Status reads: the queue's entry read plus the one poll that observed the
-    // finish, taken while the operator was already back on the library view.
+    // Status reads: the queue's entry read, the read the submit triggered and
+    // the one poll that observed the finish - the last two while nothing but
+    // the shell was mounted.
     const readsAfterFinish = getQueueStatusMock.mock.calls.length;
-    expect(readsAfterFinish).toBe(2);
+    expect(readsAfterFinish).toBe(3);
 
     // Both change signals bump in ONE commit, so the counts are refetched once
     // after the app-load read rather than once per signal.
@@ -1134,7 +1216,14 @@ describe("App missing queue empty-state scan action (Mf-7mio)", () => {
     expect(within(block).getAllByRole("button", { name: "Rescan storage folder" })).toHaveLength(1);
 
     fireEvent.click(action);
-    await waitFor(() => expect(startQueueScanMock).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(planOperationMock).toHaveBeenCalledWith({
+        workflow: "library-scan",
+        target: "",
+        params: {},
+      }),
+    );
+    expect(submitScanMock).not.toHaveBeenCalled();
   });
 
   it("shows a viewer the empty-state copy and no scan button", async () => {
@@ -1155,7 +1244,7 @@ describe("App missing queue empty-state scan action (Mf-7mio)", () => {
     expect(block.textContent).toMatch(/No missing files flagged/);
     expect(within(block).queryByRole("button", { name: /rescan storage folder/i })).toBeNull();
     expect(block.querySelector('[data-scan-surface="empty"]')).toBeNull();
-    expect(startQueueScanMock).not.toHaveBeenCalled();
+    expect(submitScanMock).not.toHaveBeenCalled();
   });
 });
 

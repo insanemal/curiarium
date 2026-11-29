@@ -48,11 +48,19 @@ vi.mock("../lib/api", () => ({
   listCreators: vi.fn(async () => []),
   listTags: vi.fn(async () => []),
   setTags: vi.fn(),
-  startLibraryScan: vi.fn(),
   updateAssetFolder: vi.fn(),
   updateAssetMeta: vi.fn(),
   uploadAsset: vi.fn(),
   uploadAssetFile: vi.fn(),
+}));
+
+// The per-card Re-scan reaches `startLibraryScan` through the DOMAIN module: the
+// barrel no longer re-exports it (a scan is started by the operations surface
+// now), so this is the one mock that seam needs.
+const settingsApi = vi.hoisted(() => ({ startLibraryScan: vi.fn() }));
+vi.mock("../lib/api/settings", async importOriginal => ({
+  ...(await importOriginal<typeof import("../lib/api/settings")>()),
+  startLibraryScan: settingsApi.startLibraryScan,
 }));
 
 vi.mock("./ModelViewer", () => ({
@@ -69,6 +77,7 @@ import AssetGrid from "./asset-grid/AssetGrid";
 import { GROUP_CARD_CAP } from "./asset-grid/assetGridMeta";
 import Toaster from "./Toaster";
 import { resetToasts } from "../lib/toast";
+import { startLibraryScan } from "../lib/api/settings";
 import {
   batchDeleteAssets,
   batchMoveAssets,
@@ -90,7 +99,6 @@ import {
   renameAssetFile,
   reorderAssetFiles,
   setTags,
-  startLibraryScan,
   updateAssetFolder,
   updateAssetMeta,
   uploadAsset,

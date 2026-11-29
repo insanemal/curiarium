@@ -5,15 +5,14 @@ import React from "react";
 // would throw "No export is defined on the mock". `useImportRuns` sets the same
 // precedent.
 import { UnauthorizedError } from "../../lib/api/http";
-import { getLibraryScanStatus, startLibraryScan, type LibraryScanStatus } from "../../lib/api/settings";
+import { getLibraryScanStatus, type LibraryScanStatus } from "../../lib/api/settings";
 import { RESCAN_TIMEOUT_MS, type MissingScanOutcome } from "../asset-grid/assetGridMeta";
 
 type Props = {
   /**
-   * The missing queue is open, OR the shell has already armed a scan from a
-   * surface outside the queue (the library header, the queue's own panel or
-   * empty state through `scanFromShell`, a detection row). Nothing is fetched
-   * on app load and nothing polls while idle.
+   * The missing queue is open, OR a scan is on screen and worth following (the
+   * status bar and a detection row both read this one instance). Nothing is
+   * fetched on app load and nothing polls while idle.
    */
   enabled: boolean;
   onUnauthorized?: () => void;
@@ -29,12 +28,20 @@ type Props = {
 
 export type LibraryScanState = {
   scan: LibraryScanStatus | null;
-  busy: boolean;
-  error: string | null;
+  /** Whether a walk holds the scan slot. Derived from the ledger's own row, so
+   *  there is no second in-flight flag to keep in step with it. */
+  running: boolean;
+  /** A host's own line about the scan, when it has one. The hook never invents
+   *  one: a refused plan or submit is the operation door's sentence now, not a
+   *  status read's. */
+  error?: string | null;
+  /** Re-read the status now. The shell calls it when a scan it just submitted is
+   *  adopted, so the panel and the outcome describe the run the operator started
+   *  rather than the one before it. */
+  refresh: () => void;
   /** At least one successful status read this session; the entry read is advisory
    *  and a failure is swallowed, so this is the only way to say "we never knew". */
   loaded: boolean;
-  run: () => Promise<void>;
   /**
    * Accepts a status for a scan somebody else started and polled - the per-card
    * Re-scan - so the panel and `scanOutcome` describe the scan that produced the
@@ -59,26 +66,23 @@ export function scanOutcome(scan: LibraryScanStatus | null): MissingScanOutcome 
 }
 
 /**
- * The storage scan as the Missing files queue needs it: what the last scan said,
- * whether one is walking right now, and the rescan action.
+ * The storage scan as the Missing files queue needs it: what the last scan said
+ * and whether one is walking right now.
  *
- * The SHELL owns the single instance now: one poller, one announcement, one
- * `adopt` target shared by four contribute-gated mounts (the library header, the
- * missing queue's panel, its empty state and a detection row). The entry read is
- * still once per activation and the poll loop is still `enabled`-gated: that
- * entry read is the point of this hook, because the old settings-owned version
- * never fetched an initial status, so the missing-flag set was `unknown` until
- * somebody pressed Rescan.
+ * The hook starts NO scan. A scan is one `library-scan` operation now, so the
+ * door that starts it is the shared operation surface (`ScanStorageAction`) and
+ * the shell follows the queued row through the active-work chip. What is left
+ * here is the READ: one status derived from the ledger's newest
+ * `library-scan` row, re-read while something is walking.
  *
- * The armed flag is now set by the missing queue's panel and empty-state action
- * too, through App's `scanFromShell`, not only by the library header. That is
- * what keeps the poll alive when the operator leaves for the library while the
- * scan walks: a rescan started from the queue used to stop being observed the
- * moment the queue unmounted, and the tree stayed stale after it finished
- * (owner, 2026-11-25).
+ * The SHELL owns the single instance: one poller, one announcement, one `adopt`
+ * target shared by four contribute-gated mounts (the status bar, the missing
+ * queue's panel, its empty state and a detection row). The entry read is still
+ * once per activation and the poll loop is still `enabled`-gated: that entry read
+ * is the point of this hook, because a hook that never fetched an initial status
+ * left the missing-flag set `unknown` until somebody pressed Rescan.
  *
- * Named consequence: the shell's arm flag is sticky, so once a scan has been
- * started from any of those surfaces the hook stays enabled and a later
+ * Named consequence: `enabled` is sticky once the shell turns it on, so a later
  * re-entry into the missing queue does not re-read the status. It keeps the
  * session's last known status, which is fresher-or-equal anyway. Before that
  * first shell use, the queue's re-entry re-read is unchanged.
@@ -114,8 +118,6 @@ export function useLibraryScan({
   onFoldersChanged,
 }: Props): LibraryScanState {
   const [scan, setScan] = React.useState<LibraryScanStatus | null>(null);
-  const [busy, setBusy] = React.useState(false);
-  const [error, setError] = React.useState<string | null>(null);
   const [loaded, setLoaded] = React.useState(false);
   // Keeps the poll chain alive when a read fails and so changes no scan.
   const [pollTick, setPollTick] = React.useState(0);
@@ -221,30 +223,6 @@ export function useLibraryScan({
     onAssetsChanged,
   ]);
 
-  const run = React.useCallback(async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      // This scan IS this hook's to poll and to announce.
-      adopted.current = false;
-      setScan(await startLibraryScan());
-      setLoaded(true);
-    } catch (err) {
-      if (err instanceof UnauthorizedError) {
-        onUnauthorized?.();
-        return;
-      }
-      // A scan that could not take the slot is NOT an error here: the server
-      // accepts the operation and ends it `failed` with
-      // `SCAN_ALREADY_RUNNING`, so `startLibraryScan` resolves with a status the
-      // panel reads as running. Only a refused plan or submit throws, and its
-      // message is what the panel shows.
-      setError(err instanceof Error ? err.message : "Failed to start scan");
-    } finally {
-      setBusy(false);
-    }
-  }, [onUnauthorized]);
-
   const adopt = React.useCallback((next: LibraryScanStatus) => {
     adopted.current = true;
     // The card path already announced this completion by refetching the grid
@@ -257,5 +235,12 @@ export function useLibraryScan({
     setLoaded(true);
   }, []);
 
-  return { scan, busy, error, loaded, run, adopt };
+  // One row read on demand, for the host that just submitted a scan: the same
+  // advisory read the entry activation and the poll use, so nothing here can
+  // word a status differently.
+  const refresh = React.useCallback((): void => {
+    void readStatus();
+  }, [readStatus]);
+
+  return { scan, running: Boolean(scan?.running), loaded, refresh, adopt };
 }

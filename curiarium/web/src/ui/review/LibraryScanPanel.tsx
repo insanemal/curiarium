@@ -12,11 +12,12 @@ type Props = {
    */
   canContribute: boolean;
   /**
-   * Starts the SHELL's scan (App's `scanFromShell`: arm, then run), not this
-   * mount's own copy: the shell owns the one poller, so the finish is observed
-   * from any view - including after the operator leaves the queue.
+   * The shell's one change signal: a scan submitted from here is adopted by the
+   * active-work chip, so a finish is observed from any view - including after
+   * the operator leaves the queue.
    */
-  onScan: () => void;
+  onScanChanged?: () => void;
+  onUnauthorized?: () => void;
 };
 
 /**
@@ -26,11 +27,16 @@ type Props = {
  * the header, the empty state and a detection row, so the wording lives in
  * `ScanStorageAction`.
  *
- * The panel starts the SHELL's scan rather than the hook's own `run`, so a
- * finish is observed from any view: the sticky arm keeps the shell's poll alive
- * while the operator is on the library.
+ * The panel's action IS the shared operation door (`ScanStorageAction`), so the
+ * scan is planned, reviewed and submitted like every other write, and the shell
+ * follows the queued row.
  */
-export default function LibraryScanPanel({ state, canContribute, onScan }: Props) {
+export default function LibraryScanPanel({
+  state,
+  canContribute,
+  onScanChanged,
+  onUnauthorized,
+}: Props) {
   const { scan } = state;
 
   return (
@@ -47,7 +53,8 @@ export default function LibraryScanPanel({ state, canContribute, onScan }: Props
         state={state}
         canContribute={canContribute}
         surface="panel"
-        onScan={onScan}
+        onChanged={onScanChanged}
+        onUnauthorized={onUnauthorized}
       />
       {scan && <LibraryScanFailures failed={scan.failed} errors={scan.errors} />}
     </div>

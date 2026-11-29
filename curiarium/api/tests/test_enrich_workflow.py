@@ -247,6 +247,24 @@ def run_enrich(
     return body
 
 
+def create_bundle(client: TestClient, key: str) -> dict:
+    """Plan, submit and run one confirmed detection row; the create step's result back.
+
+    The deleted `POST /bundles/create` door is this plan plus this submit, so the
+    tests below drive the two routes the client drives and read the step's answer.
+    """
+    response = client.post(
+        "/operations/plan",
+        json={"workflow": "create-project", "target": key, "params": {"bundle": {}}},
+    )
+    assert response.status_code == 200, response.text
+    submitted = submit_of(client, response.json())
+    run_to_completion()
+    body = operation_of(client, submitted["id"])
+    assert body["status"] == "done", body
+    return step_of(body, "create-project")["result"]
+
+
 def undo_of(client: TestClient, operation_id: str) -> dict:
     response = client.post(f"/operations/{operation_id}/undo")
     assert response.status_code == 200, response.text
@@ -394,10 +412,10 @@ def test_the_workflow_fills_only_the_gaps_from_the_page(
         "fields": ["creator", "licence", "licence_url"],
     }
 
-    created = client.post("/bundles/create", json={"items": [{"key": DRAGON_KEY}]})
-    assert created.status_code == 200, created.text
+    created = create_bundle(client, DRAGON_KEY)
+    assert created["created"] is True, created
     project = client.get("/projects").json()
-    marker = {row["id"]: row for row in project}[created.json()["results"][0]["project_id"]]
+    marker = {row["id"]: row for row in project}[created["project_id"]]
     assert marker["creator"] == "P1lotz"
     assert marker["licence"] == "CC BY-NC-SA"
     assert set(marker["metadata_json"]["_bundle"]["enrichment"]) == {
@@ -441,8 +459,8 @@ def test_a_human_creator_is_never_overwritten_and_the_licence_pair_is_never_orph
     assert item["licence"] == "Custom License"
     assert item["licence_url"] is None
 
-    created = client.post("/bundles/create", json={"items": [{"key": "import/Dragon"}]})
-    project_id = created.json()["results"][0]["project_id"]
+    created = create_bundle(client, "import/Dragon")
+    project_id = created["project_id"]
     renamed = client.patch(f"/project/{project_id}", json={"creator": "A Human"})
     assert renamed.status_code == 200, renamed.text
 

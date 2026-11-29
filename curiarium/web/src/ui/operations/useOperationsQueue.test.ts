@@ -69,10 +69,40 @@ async function tick(ms = POLL_MS): Promise<void> {
   });
 }
 
+/** Is this the badge's UNFILTERED count read? It asks for a bare page - no
+ *  filters and no offset - while every page read carries an `offset`. */
+function isCountRead(params: unknown): boolean {
+  const input = params as { offset?: number; state?: string; workflow?: string; submitted_by?: string };
+  return input.offset === undefined && input.state === undefined && input.workflow === undefined;
+}
+
+/** The queue's own page reads, in order: everything except the badge's read, so
+ *  the badge's extra read can never be mistaken for a page. */
+function pageCalls(): unknown[][] {
+  return listOperationsMock.mock.calls.filter(([input]) => !isCountRead(input));
+}
+
+/** The badge's unfiltered reads. */
+function countCalls(): unknown[][] {
+  return listOperationsMock.mock.calls.filter(([input]) => isCountRead(input));
+}
+
+/** What the next page reads answer, in order. The badge's own read is answered
+ *  separately (`countReply`), so a page sequence never shifts under it. */
+let pageReplies: Array<Operation[] | Error | Promise<Operation[]>> = [];
+let countReply: Operation[] | null = [];
+
 beforeEach(() => {
   vi.useFakeTimers();
   vi.resetAllMocks();
-  listOperationsMock.mockResolvedValue([]);
+  pageReplies = [];
+  countReply = [];
+  listOperationsMock.mockImplementation(async input => {
+    if (isCountRead(input)) return countReply ?? [];
+    const next = pageReplies.shift() ?? [];
+    if (next instanceof Error) throw next;
+    return next;
+  });
 });
 
 afterEach(() => {
@@ -96,7 +126,9 @@ describe("useOperationsQueue activation", () => {
     rerender({ enabled: true });
     await settle();
 
-    expect(listOperationsMock).toHaveBeenCalledTimes(1);
+    // One page 0, and one unfiltered read for the badge.
+    expect(pageCalls()).toHaveLength(1);
+    expect(countCalls()).toHaveLength(1);
     expect(listOperationsMock).toHaveBeenCalledWith(
       expect.objectContaining({
         state: "",
@@ -136,10 +168,11 @@ describe("useOperationsQueue pages", () => {
   it("re-reads page 0 and replaces the rows when a filter changes", async () => {
     // Catches a filter change that pages on from the old offset (settling, say,
     // on offset 50 of a completely different query) or appends to the old rows.
-    listOperationsMock
-      .mockResolvedValueOnce(makePage(PAGE_SIZE, "first"))
-      .mockResolvedValueOnce([makeOperation({ id: "op-more" })])
-      .mockResolvedValueOnce([makeOperation({ id: "op-done", status: "done" })]);
+    pageReplies = [
+      makePage(PAGE_SIZE, "first"),
+      [makeOperation({ id: "op-more" })],
+      [makeOperation({ id: "op-done", status: "done" })],
+    ];
     const { result } = renderHook(() => useOperationsQueue({ enabled: true }));
     await settle();
 
@@ -153,7 +186,7 @@ describe("useOperationsQueue pages", () => {
     });
     await settle();
 
-    const calls = listOperationsMock.mock.calls;
+    const calls = pageCalls();
     const lastCall = calls[calls.length - 1]?.[0];
     expect(lastCall).toEqual(expect.objectContaining({ state: "done", offset: 0 }));
     expect(result.current.rows.map(row => row.id)).toEqual(["op-done"]);
@@ -162,9 +195,7 @@ describe("useOperationsQueue pages", () => {
   it("reads offset 50 for Load more and appends rather than replacing", async () => {
     // Catches a Load more that re-reads page 0 (the list jumps back to the top)
     // and one that drops the page the operator was reading.
-    listOperationsMock
-      .mockResolvedValueOnce(makePage(PAGE_SIZE, "first"))
-      .mockResolvedValueOnce(makePage(3, "second"));
+    pageReplies = [makePage(PAGE_SIZE, "first"), makePage(3, "second")];
     const { result } = renderHook(() => useOperationsQueue({ enabled: true }));
     await settle();
     expect(result.current.hasMore).toBe(true);
@@ -173,9 +204,8 @@ describe("useOperationsQueue pages", () => {
       await result.current.loadMore();
     });
 
-    expect(listOperationsMock).toHaveBeenLastCalledWith(
-      expect.objectContaining({ offset: PAGE_SIZE }),
-    );
+    const calls = pageCalls();
+    expect(calls[calls.length - 1]?.[0]).toEqual(expect.objectContaining({ offset: PAGE_SIZE }));
     expect(result.current.rows).toHaveLength(PAGE_SIZE + 3);
     expect(result.current.rows[0].id).toBe("first-0");
     expect(result.current.rows[result.current.rows.length - 1]?.id).toBe("second-2");
@@ -188,30 +218,32 @@ describe("useOperationsQueue polling", () => {
   it("polls only while a row is active, and stops once every row is terminal", async () => {
     // Catches a queue that hammers a settled ledger, and one that freezes while
     // an operation is still moving.
-    listOperationsMock
-      .mockResolvedValueOnce([makeOperation({ id: "op-1", status: "running" })])
-      .mockResolvedValueOnce([makeOperation({ id: "op-1", status: "done", finished_at: "2026-01-01T00:01:00Z" })]);
+    pageReplies = [
+      [makeOperation({ id: "op-1", status: "running" })],
+      [makeOperation({ id: "op-1", status: "done", finished_at: "2026-01-01T00:01:00Z" })],
+    ];
     const { result } = renderHook(() => useOperationsQueue({ enabled: true }));
     await settle();
 
     await tick(POLL_MS - 1);
-    expect(listOperationsMock).toHaveBeenCalledTimes(1);
+    expect(pageCalls()).toHaveLength(1);
 
     await tick(1);
-    expect(listOperationsMock).toHaveBeenCalledTimes(2);
+    expect(pageCalls()).toHaveLength(2);
     expect(result.current.rows[0].status).toBe("done");
 
     await tick(POLL_MS * 4);
-    expect(listOperationsMock).toHaveBeenCalledTimes(2);
+    expect(pageCalls()).toHaveLength(2);
   });
 
   it("re-arms after a failed poll and clears the error on the next success", async () => {
     // Catches a poll chain that dies on the first failure (the queue stuck
     // mid-flight with a sentence nobody can clear) and an error left behind.
-    listOperationsMock
-      .mockResolvedValueOnce([makeOperation({ id: "op-1", status: "running" })])
-      .mockRejectedValueOnce(new Error("the ledger is unavailable right now"))
-      .mockResolvedValueOnce([makeOperation({ id: "op-1", status: "running" })]);
+    pageReplies = [
+      [makeOperation({ id: "op-1", status: "running" })],
+      new Error("the ledger is unavailable right now"),
+      [makeOperation({ id: "op-1", status: "running" })],
+    ];
     const { result } = renderHook(() => useOperationsQueue({ enabled: true }));
     await settle();
 
@@ -219,7 +251,7 @@ describe("useOperationsQueue polling", () => {
     expect(result.current.error).toBe("the ledger is unavailable right now");
 
     await tick(POLL_MS);
-    expect(listOperationsMock).toHaveBeenCalledTimes(3);
+    expect(pageCalls()).toHaveLength(3);
     expect(result.current.error).toBeNull();
   });
 
@@ -228,7 +260,7 @@ describe("useOperationsQueue polling", () => {
     // paint the rows of a filter the operator already left.
     const slow = deferred<Operation[]>();
     const fast = deferred<Operation[]>();
-    listOperationsMock.mockReturnValueOnce(slow.promise).mockReturnValueOnce(fast.promise);
+    pageReplies = [slow.promise, fast.promise];
     const { result } = renderHook(() => useOperationsQueue({ enabled: true }));
     await settle();
 
@@ -236,7 +268,7 @@ describe("useOperationsQueue polling", () => {
       result.current.setFilters({ state: "done" });
     });
     await settle();
-    expect(listOperationsMock).toHaveBeenCalledTimes(2);
+    expect(pageCalls()).toHaveLength(2);
 
     await act(async () => {
       fast.resolve([makeOperation({ id: "op-fast", status: "done" })]);
@@ -267,6 +299,44 @@ describe("useOperationsQueue failures", () => {
     expect(result.current.activeCount).toBeNull();
 
     await tick(POLL_MS * 4);
-    expect(listOperationsMock).toHaveBeenCalledTimes(1);
+    expect(pageCalls()).toHaveLength(1);
+  });
+});
+
+describe("useOperationsQueue active count", () => {
+  it("counts active work from an unfiltered read, not from the filtered page", async () => {
+    // The filter is the operator's reading aid, not the truth about the ledger:
+    // somebody who narrowed the queue to `done` and walked away still needs the
+    // chip to say a build is running.
+    const finished = makeOperation({ id: "op-done", status: "done" });
+    pageReplies = [[finished], [finished]];
+    countReply = [makeOperation({ id: "op-running", status: "running" }), finished];
+
+    const { result } = renderHook(() => useOperationsQueue({ enabled: true }));
+    await settle();
+
+    act(() => {
+      result.current.setFilters({ state: "done" });
+    });
+    await settle();
+
+    // The page on screen holds nothing active...
+    expect(result.current.rows.map(row => row.status)).toEqual(["done"]);
+    // ...and the badge still counts the row the filter hides.
+    expect(result.current.activeCount).toBe(1);
+  });
+
+  it("answers null when the unfiltered page is full", async () => {
+    // A full page is the only end-of-list signal the route leaves us, so a full
+    // page could hold more active rows than it showed. `null` is the dash,
+    // never a plausible-looking undercount.
+    pageReplies = [[]];
+    countReply = makePage(PAGE_SIZE, "busy");
+
+    const { result } = renderHook(() => useOperationsQueue({ enabled: true }));
+    await settle();
+
+    expect(result.current.activeCount).toBeNull();
+    expect(countCalls()).toHaveLength(1);
   });
 });

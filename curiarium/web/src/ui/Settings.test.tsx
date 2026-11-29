@@ -7,7 +7,6 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 // Mocking the domain module keeps a regression observable as "called" rather
 // than a module-resolution failure.
 vi.mock("../lib/api/bundles", () => ({
-  createBundles: vi.fn(),
   getBundleReport: vi.fn(),
   setBundleDismissed: vi.fn(),
 }));
@@ -79,7 +78,7 @@ import {
   updateMountImportSettings,
   updateStorageSettings,
 } from "../lib/api";
-import { createBundles, getBundleReport, setBundleDismissed } from "../lib/api/bundles";
+import { getBundleReport, setBundleDismissed } from "../lib/api/bundles";
 import {
   getLibraryScanStatus,
   getMountImportStatus,
@@ -89,7 +88,6 @@ import { getTrash, purgeTrash } from "../lib/api/trash";
 import type { AppSettings } from "../lib/settings";
 import type { Section } from "./settings/types";
 
-const createBundlesMock = vi.mocked(createBundles);
 const getBundleReportMock = vi.mocked(getBundleReport);
 const setBundleDismissedMock = vi.mocked(setBundleDismissed);
 const getMountImportStatusMock = vi.mocked(getMountImportStatus);
@@ -324,7 +322,6 @@ describe("Settings trash removal", () => {
 
 describe("Settings imports (AC-5)", () => {
   beforeEach(() => {
-    createBundlesMock.mockReset();
     getBundleReportMock.mockReset();
     setBundleDismissedMock.mockReset();
     getMountImportStatusMock.mockReset();

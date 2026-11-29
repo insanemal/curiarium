@@ -145,7 +145,6 @@ function makeState(report: BundleReport | null): BundleDetectState {
     showCreated: false,
     setShowCreated: () => undefined,
     refresh: async () => undefined,
-    create: async () => null,
     dismiss: async () => undefined,
     // Source-page enrichment is the queue view's concern; these fixtures never
     // call it and never show a notice.
@@ -190,6 +189,28 @@ describe("bundleBadgeCount", () => {
 
   it("counts blocked rows", () => {
     expect(bundleBadgeCount(makeReport([makeBundle({ status: "blocked" })]))).toBe(1);
+  });
+
+  it("counts a file-matched refusal in the badge, because the list shows it", () => {
+    // Mf-70eq: the row's files matched a project the app did not make, it is
+    // blocked, and its payload is on disk - so the LIST shows it at the default
+    // toggles, and the badge reads the same predicate. A count that omitted it
+    // would describe a queue the operator cannot see.
+    const fileMatched = makeBundle({
+      existing_project_id: "project-7",
+      existing_project_name: "Moai statue",
+      existing_project_match: "assets",
+      status: "blocked",
+      blocked_reason: "unresolved_directory",
+      assets_total: 8,
+    });
+    expect(bundleBadgeCount(makeReport([fileMatched]))).toBe(1);
+    // The same row as the app's own marker stays out of the count.
+    expect(bundleBadgeCount(makeReport([{ ...fileMatched, existing_project_match: "marker" }]))).toBe(
+      0,
+    );
+    // And the list and the badge agree, row for row.
+    expect(needsDecision(fileMatched)).toBe(true);
   });
 
   it("excludes a dismissed and already-created row exactly once", () => {

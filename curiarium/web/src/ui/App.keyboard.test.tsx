@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import { DRAWER_TABBABLE_SELECTOR, tabbableIn } from "../lib/focusTrap";
 
@@ -21,6 +21,77 @@ import { DRAWER_TABBABLE_SELECTOR, tabbableIn } from "../lib/focusTrap";
 // The width is the one thing these tests switch; everything else is the real
 // shell.
 const { layout } = vi.hoisted(() => ({ layout: { narrow: false } }));
+
+/** The bundle report every mount reads. One row, so the queue renders a listbox
+ *  to walk; a test that needs an empty queue says so. */
+const bundleState = vi.hoisted(() => ({ rows: [] as unknown[] }));
+
+function bundleReport() {
+  return {
+    root: "",
+    truncated: false,
+    counts: {
+      total: bundleState.rows.length,
+      high: bundleState.rows.length,
+      low: 0,
+      ready: bundleState.rows.length,
+      blocked: 0,
+      dismissed: 0,
+      already_created: 0,
+    },
+    bundles: bundleState.rows,
+    stale_dismissals: [],
+  };
+}
+
+/** One detected bundle: a high-confidence, ready row the queue offers a create
+ *  for, so the detail pane has controls of its own to walk to. */
+function bundleRow() {
+  return {
+    key: "import/Moai",
+    rel_path: "import/Moai",
+    title: "Moai",
+    name_suggestion: "Moai statue",
+    creator: null,
+    licence: null,
+    licence_url: null,
+    source_url: null,
+    detector: "engine:one-project",
+    confidence: "high",
+    metadata_shape: "one-project",
+    description_excerpt: null,
+    model_count: 3,
+    image_count: 1,
+    text_count: 0,
+    other_count: 0,
+    archive_count: 0,
+    cover: { asset_id: null, rel_path: null, reason: "none", url: null, thumb_url: null },
+    images: [],
+    status: "ready",
+    blocked_reason: null,
+    groups: [],
+    archive: null,
+    dismissed: false,
+    existing_project_id: null,
+    existing_project_name: null,
+    assets_total: 4,
+    assets_registered: 4,
+    name_only_available: false,
+    matches: [
+      {
+        shape: "one-project",
+        rule: "engine:one-project",
+        confidence: "high",
+        model_count: 3,
+        image_count: 1,
+        text_count: 0,
+        other_count: 0,
+        note: null,
+        creatable: true,
+      },
+    ],
+  };
+}
 
 vi.mock("./useNarrowLayout", () => ({ useNarrowLayout: () => layout.narrow }));
 
@@ -74,14 +145,10 @@ vi.mock("../lib/api/settings", () => ({
   getMountImportStatus: vi.fn(),
 }));
 vi.mock("../lib/api/bundles", () => ({
-  getBundleReport: vi.fn(async () => ({
-    root: "",
-    truncated: false,
-    counts: { total: 0, high: 0, low: 0, ready: 0, blocked: 0, dismissed: 0, already_created: 0 },
-    bundles: [],
-    stale_dismissals: [],
-  })),
-  createBundles: vi.fn(),
+  // A value, not a type: `BundleReviewView` reads the cap to slice the bulk
+  // request, so the mock has to answer it or the queue throws on render.
+  ENRICH_MAX_KEYS: 25,
+  getBundleReport: vi.fn(async () => bundleReport()),
   setBundleDismissed: vi.fn(),
 }));
 vi.mock("../lib/api/trash", () => ({
@@ -261,6 +328,55 @@ describe("the shell's keyboard pass (AC-4)", () => {
     await waitFor(() =>
       expect(document.documentElement.classList.contains("dark")).toBe(true),
     );
+  });
+
+  it("walks tabs -> queue -> row -> panel with one tab stop at each stage", async () => {
+    // The whole point of one queue: the operator Tab reaches the tab strip, then
+    // the listbox, then the row, then the pane's controls - and NOTHING inside a
+    // `role="option"` is a stop of its own, so a queue of a hundred rows never
+    // costs a hundred Tabs.
+    bundleState.rows = [bundleRow()];
+    try {
+      render(<App />);
+      fireEvent.click(await screen.findByRole("link", { name: "Review" }));
+
+      const listbox = await screen.findByRole("listbox", { name: "Bundles to confirm" });
+      const tablist = screen.getByRole("tablist", { name: "Review" });
+      const panel = screen.getByRole("complementary", { name: "Bundle details" });
+
+      // Stage 1 - the tab strip: one roving tab, in the strip.
+      const tabStops = tabbableIn(tablist, DRAWER_TABBABLE_SELECTOR);
+      expect(tabStops).toHaveLength(1);
+      expect(tabStops[0].getAttribute("role")).toBe("tab");
+
+      // Stage 2 - the queue: the listbox itself is not a stop; its roving row is,
+      // and it is the only one. The option is a stop only because it carries
+      // `tabindex="0"`, which is the roving row the selector is asked for.
+      const rowStops = tabbableIn(listbox, `${DRAWER_TABBABLE_SELECTOR}, [role="option"][tabindex="0"]`);
+      expect(rowStops).toHaveLength(1);
+      const options = within(listbox).getAllByRole("option");
+      expect(rowStops[0]).toBe(options.find(option => option.getAttribute("tabindex") === "0"));
+
+      // Nothing focusable inside ANY option, at any depth.
+      for (const option of options) {
+        expect(
+          option.querySelectorAll(
+            'button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])',
+          ),
+        ).toHaveLength(0);
+      }
+
+      // Stage 3 - the pane owns the controls, and every one of them is a real
+      // stop: the name field, the shape radios, the create door and the rest.
+      const panelStops = tabbableIn(panel, DRAWER_TABBABLE_SELECTOR);
+      expect(panelStops.length).toBeGreaterThan(0);
+      expect(panelStops).toContain(screen.getByRole("textbox", { name: "Name for Moai" }));
+      expect(panelStops).toContain(
+        screen.getByRole("button", { name: "Create project from this match" }),
+      );
+    } finally {
+      bundleState.rows = [];
+    }
   });
 
   it("opens the narrow sheet from the toggle and closes it with Escape, returning focus", async () => {

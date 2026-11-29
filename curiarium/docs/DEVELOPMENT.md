@@ -326,8 +326,10 @@ asks the ONE dedupe (`project_create_service.find_existing_project`, four
 identities strongest first) and writes through
 `project_create_service.create_project_from_members`, so the project row and its
 memberships land in one transaction. It writes no audit row and cannot:
-`audit.ACTIONS` has no `project.create`. The door audits - `bundle.create` for the
-detection door, the operation's own lifecycle rows for the operations runner.
+`audit.ACTIONS` has no `project.create`. The operation audits - `operation.submit`
+plus the run's own lifecycle rows - which is the only door a create has now: the
+detection queue confirms a row by planning `create-project` with the row in
+`params.bundle`, and its `bundle.create` action died with its route (ADR 0015).
 
 The verb lives beside the member rule rather than in `project_create_service`, and
 that is a firewall, not taste: the archive-extract door imports
@@ -417,8 +419,13 @@ row are `null`; `isCreatable` is the server's own gate, asked rather than
 re-implemented; `"auto"` needs a HIGH row that is `ready` with a shape in
 `AUTO_SHAPES`; anything else is `"guided"`.
 
-**AUTO is a flag on the existing create route**, not a new one: `POST /bundles/create`
-with `{"items": [{"key": ..., "auto": true}]}`. `bundle_service.AUTO_SHAPES` is
+**AUTO is a field on the confirmed row**, not a workflow of its own: the
+`create-project` plan with `params: {"name": ..., "bundle": {"auto": true}}`.
+`POST /bundles/create` is deleted (ADR 0015), so the row's whole confirmation -
+the shape, the cover, the accepted metadata and the auto flag - travels as the
+plan's `bundle` object, and every refusal below is now a plan-time 409 the
+operator reads BEFORE submitting rather than a `failed` item in a batch response
+nobody reads first. `bundle_service.AUTO_SHAPES` is
 `{"one-project", "git-project"}` - small and explicit, the two shapes the create
 door can enact in place. `add-to-project` is deliberately excluded: it is not in
 `creatable_shapes`, its whole operation is an `adopt` workflow - declared in
@@ -431,11 +438,14 @@ is non-empty (`auto needs arranging first: N move(s)`). Every refusal is a refus
 never a half-auto: the fallback is the guided panel. AUTO writes only the metadata
 facts the engine itself calls `high` (a parsed `medium`/`low` field stays a
 suggestion), takes the engine's cover, and reuses create's `already_created` for
-idempotency. There is no new route, no new `permissions.ROUTE_PERMISSIONS` row and
-no new audit action: the existing `bundle.create` event gained `auto`, `shape`,
-`cover` and `accepted_fields`.
+idempotency. There is no new route and no new `permissions.ROUTE_PERMISSIONS` row:
+a create is `POST /operations/plan` plus `POST /operations`, at the delete
+route's own CONTRIBUTE level, and its record is `operation.submit` plus the run's
+lifecycle rows - the marker's `operator` block carries `auto`, `cover` and the
+accepted fields, which is where a reader now finds the band the deleted
+`bundle.create` event used to carry.
 
-**GUIDED is the same route with a map**: `POST /bundles/create` with
+**GUIDED is the same plan with a map**: `params.bundle` with
 `cover: {"mode": "asset", "asset_id": ...}` or `{"mode": "none"}` and
 `metadata: {field: value | null}`. `bundle_service._metadata_write` reads that map
 BEFORE it would fall back to `_enrichment`: a field absent from the map, or mapped
@@ -468,13 +478,18 @@ fixture.
 
 **Archive rows are not a special case, they are a consequence.** `propose_archive`
 never assigns a band, so every archive option keeps the `Option` default `low`.
-AUTO therefore never runs on a `.zip`; its door stays the Extract route.
-`/bundles/create` refusing a zip auto is the honest reading of that, and nobody
-should "fix" it by inventing a band in the client.
+AUTO therefore never runs on a `.zip`; its door stays the `extract` operation,
+and the `create-project` plan refuses an archive row with `archive_only` - the
+honest reading of that, and nobody should "fix" it by inventing a band in the
+client.
 
 The proofs live in `curiarium/api/tests/test_bundles_api.py` (auto success, refusal
 and idempotency; guided accepted-only metadata; a dismissed licence; an operator
-cover), in `curiarium/api/tests/test_split_and_create.py` for the split itself,
+cover - all of them through the plan and the queue), in
+`curiarium/api/tests/test_create_project_bundle_plan.py` for the bundle mode
+itself (the review's members, roles and exclusions, a plan-time needs-arrange
+refusal, an unknown key, and the param allowlist), in
+`curiarium/api/tests/test_split_and_create.py` for the split itself,
 and in `curiarium/web/src/ui/review/GuidedImportPanel.test.tsx` plus
 `bundleRows.test.ts` for the predicate.
 

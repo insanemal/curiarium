@@ -191,6 +191,19 @@ export function extractExistingLine(review: OperationReview): string {
   return `The project "${name}" already exists, so there is nothing to create.`;
 }
 
+/**
+ * The create's one action, named for the project it will MAKE and the files it
+ * will hold. Both come from the plan the server issued, so the button promises
+ * exactly what the review measured; a nameless project says "a project" rather
+ * than printing nothing, and a plan that measured no files names no count.
+ */
+export function createActionLabel(review: OperationReview): string {
+  const name = (review.projects[0]?.name ?? "").trim();
+  const subject = name ? `'${name}'` : "a project";
+  if (review.members > 0) return `Create ${subject} from ${fileCount(review.members)}`;
+  return `Create ${subject}`;
+}
+
 /** The one action's label, named for the OUTCOME and never for the subsystem.
  *  Counts and the project name come from the plan the server issued, so the
  *  button promises exactly what the review measured. A zero-step plan gets no
@@ -302,7 +315,7 @@ export function actionLabel(
 ): string {
   switch (workflow) {
     case "create-project":
-      return "Create project";
+      return createActionLabel(review);
     case "split-and-create":
       return review.projects.length <= 1
         ? "Split into 1 project"

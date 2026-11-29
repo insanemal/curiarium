@@ -74,7 +74,20 @@ vi.mock("../asset-grid/AssetGrid", async importOriginal => {
   };
 });
 
+const operationsApi = vi.hoisted(() => ({
+  planOperation: vi.fn(),
+  submitOperation: vi.fn(),
+  listOperations: vi.fn(),
+}));
+vi.mock("../../lib/api/operations", async importOriginal => ({
+  ...(await importOriginal<typeof import("../../lib/api/operations")>()),
+  planOperation: operationsApi.planOperation,
+  submitOperation: operationsApi.submitOperation,
+  listOperations: operationsApi.listOperations,
+}));
+
 import { listAssets, listCreators, listTags } from "../../lib/api";
+import { planOperation, submitOperation } from "../../lib/api/operations";
 import type { LibraryScanStatus } from "../../lib/api/settings";
 import MissingFilesReviewView from "./MissingFilesReviewView";
 import ReviewQueueTabs from "./ReviewQueueTabs";
@@ -82,6 +95,8 @@ import { describeQueueCount } from "./useReviewCounts";
 import type { LibraryScanState } from "./useLibraryScan";
 
 const listAssetsMock = vi.mocked(listAssets);
+const planOperationMock = vi.mocked(planOperation);
+const submitOperationMock = vi.mocked(submitOperation);
 const listTagsMock = vi.mocked(listTags);
 const listCreatorsMock = vi.mocked(listCreators);
 
@@ -103,10 +118,10 @@ function makeStatus(overrides: Partial<LibraryScanStatus> = {}): LibraryScanStat
 function makeState(overrides: Partial<LibraryScanState> = {}): LibraryScanState {
   return {
     scan: makeStatus(),
-    busy: false,
+    running: false,
     error: null,
     loaded: true,
-    run: vi.fn(async () => {}),
+    refresh: vi.fn(),
     adopt: vi.fn(),
     ...overrides,
   };
@@ -123,7 +138,7 @@ function viewProps(overrides: Partial<ViewProps> = {}): ViewProps {
     assetsVersion: 0,
     onRefresh: vi.fn(),
     onAssetsFiled: vi.fn(),
-    onScan: vi.fn(),
+    onScanChanged: vi.fn(),
     onFoldersChanged: vi.fn(),
     onUnauthorized: vi.fn(),
     theme: "dark",
@@ -157,6 +172,32 @@ beforeEach(() => {
   listTagsMock.mockResolvedValue([]);
   listCreatorsMock.mockReset();
   listCreatorsMock.mockResolvedValue([]);
+  planOperationMock.mockReset();
+  planOperationMock.mockResolvedValue({
+    plan_id: "plan-scan",
+    workflow: "library-scan",
+    target: "",
+    steps: [{ index: 0, op: "scan", summary: "walk 'the library'" }],
+    review: {
+      workflow: "library-scan",
+      target: "",
+      moves: 0,
+      creates: 0,
+      adopts: 0,
+      deletes: 0,
+      members: 0,
+      groups: [],
+      cover: null,
+      excluded: [],
+      existing_project_id: null,
+      existing_project_name: null,
+      move_list: [],
+      projects: [],
+    },
+  });
+  submitOperationMock.mockReset();
+  operationsApi.listOperations.mockReset();
+  operationsApi.listOperations.mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -217,29 +258,28 @@ describe("MissingFilesReviewView queue", () => {
 });
 
 describe("MissingFilesReviewView scan ownership", () => {
-  it("hands the panel's Rescan to the shell's onScan", async () => {
-    const onScan = vi.fn();
-    renderView({ onScan });
+  it("hands the panel's Rescan to the shared operation door", async () => {
+    renderView();
 
     const panel = document.querySelector<HTMLElement>("[data-library-scan]");
     if (!panel) throw new Error("the scan panel is not rendered");
     fireEvent.click(within(panel).getByRole("button", { name: "Rescan storage folder" }));
 
-    expect(onScan).toHaveBeenCalledTimes(1);
+    // One plan, asked for on press, and nothing written.
+    await waitFor(() => expect(planOperation).toHaveBeenCalledTimes(1));
+    expect(submitOperation).not.toHaveBeenCalled();
   });
 
-  it("hands the empty state's scan to the same onScan, never the hook's own run", async () => {
-    const state = makeState();
-    const onScan = vi.fn();
-    const { container } = renderView({ state, onScan });
+  it("hands the empty state's scan to the same door, never a hook's own run", async () => {
+    const { container } = renderView();
 
     await screen.findByText("Every file an asset points at is on disk.");
     const empty = container.querySelector<HTMLElement>('[data-scan-surface="empty"]');
     if (!empty) throw new Error("the empty-state scan action is not rendered");
     fireEvent.click(within(empty).getByRole("button", { name: "Rescan storage folder" }));
 
-    expect(onScan).toHaveBeenCalledTimes(1);
-    expect(state.run).not.toHaveBeenCalled();
+    await waitFor(() => expect(planOperation).toHaveBeenCalledTimes(1));
+    expect(submitOperation).not.toHaveBeenCalled();
   });
 
   it("hands the grid the same onFoldersChanged", async () => {

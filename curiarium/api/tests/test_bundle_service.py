@@ -553,10 +553,126 @@ def detect(client: TestClient, headers: dict, **params) -> dict:
     return response.json()
 
 
+def _create_result(key: str, status: str, **fields) -> dict:
+    """One item's answer in the deleted door's own four-status vocabulary.
+
+    The vocabulary is the TEST's now, not the server's: the door is gone, and its
+    refusals are plan-time 409s. Keeping the words here is what lets every
+    assertion below go on meaning exactly what it meant.
+    """
+    result = {
+        "key": key,
+        "status": status,
+        "project_id": None,
+        "name": None,
+        "assets_added": 0,
+        "skipped_assets": 0,
+        "failed_assets": [],
+        "reason": None,
+    }
+    result.update(fields)
+    return result
+
+
+def create_one(item: bundle_service.BundleCreateItem, lookup: Optional[bundle_service.BundleLookup]) -> dict:
+    """One confirmed bundle through the two primitives the deleted door called.
+
+    ``resolve_create`` is the READ half (moved verbatim) and ``create_project`` is the
+    write half, so this is that route's per-item body without the route: a
+    plan-time refusal is `blocked` for an archive row and `failed` for every other
+    reason, a dedupe hit is `skipped`/`already_created`, and anything else is
+    `created` with the project id and the member count the write reported.
+    """
+    with Session(engine) as session:
+        # One query for the whole table, exactly as the request-scoped pass did.
+        asset_index = project_create_service.project_assets_index(session)
+        resolution = bundle_service.resolve_create(session, item, lookup, asset_index=asset_index)
+        if resolution.refusal is not None:
+            status = "blocked" if resolution.refusal == bundle_service.ARCHIVE_ONLY else "failed"
+            return _create_result(resolution.key, status, reason=resolution.refusal)
+        metadata = resolution.metadata or {}
+        try:
+            outcome = bundle_service.create_project(
+                session,
+                key=resolution.key,
+                name=resolution.name,
+                members=resolution.members,
+                model_ids=resolution.model_ids,
+                marker=resolution.marker,
+                groups=resolution.groups,
+                # The operator's exclusions, so the marker's group block is rebuilt
+                # with the same `excluded` set resolution_create stamped it with.
+                excluded_groups=sorted(resolution.excluded_names),
+                cover_asset_id=(resolution.cover or {}).get("asset_id"),
+                dedupe=resolution.dedupe,
+                refuse=resolution.refuse,
+                asset_index=asset_index,
+                origin=project_create_service.ORIGIN_DETECTION,
+                project_origin="imported",
+                description=metadata.get("description"),
+                creator=metadata.get("creator"),
+                source_url=metadata.get("source_url"),
+                licence=metadata.get("licence"),
+                licence_url=metadata.get("licence_url"),
+            )
+        except HTTPException as exc:
+            if exc.status_code == 409:
+                return _create_result(
+                    resolution.key, "skipped", name=resolution.name, reason="project name already exists"
+                )
+            return _create_result(
+                resolution.key, "failed", name=resolution.name, reason=str(exc.detail)
+            )
+    if outcome.status == project_create_service.STATUS_ALREADY_CREATED:
+        return _create_result(
+            resolution.key,
+            "skipped",
+            project_id=outcome.project_id,
+            name=outcome.name,
+            reason="already_created",
+        )
+    if outcome.status == project_create_service.STATUS_REFUSED:
+        return _create_result(
+            resolution.key, "failed", reason=outcome.reason or bundle_service.CONTAINS_BUNDLES
+        )
+    return _create_result(
+        resolution.key,
+        "created",
+        project_id=outcome.project_id,
+        name=outcome.name,
+        assets_added=len(outcome.members),
+    )
+
+
+def create_items(items: List[bundle_service.BundleCreateItem]) -> dict:
+    """Confirm these bundles: one lookup + resolution per item, then the write."""
+    counters = {"created": 0, "skipped": 0, "blocked": 0, "failed": 0}
+    results = []
+    for item in items:
+        lookup = bundle_service.bundle_lookup((item.key or "").strip())
+        result = create_one(item, lookup)
+        counters[result["status"]] += 1
+        results.append(result)
+    return {**counters, "results": results}
+
+
 def create(client: TestClient, headers: dict, items: List[dict]) -> dict:
-    response = client.post("/bundles/create", json={"items": items}, headers=headers)
-    assert response.status_code == 200, response.text
-    return response.json()
+    """The wire item shape the deleted route accepted, through the primitives above."""
+    return create_items(
+        [
+            bundle_service.BundleCreateItem(
+                key=raw["key"],
+                name=raw.get("name"),
+                name_only=raw.get("name_only", False),
+                exclude_groups=tuple(raw.get("exclude_groups") or ()),
+                shape=raw.get("shape"),
+                auto=raw.get("auto", False),
+                cover=raw.get("cover"),
+                metadata=raw.get("metadata"),
+            )
+            for raw in items
+        ]
+    )
 
 
 def dismiss(client: TestClient, headers: dict, keys: List[str], dismissed: bool = True) -> dict:
@@ -1289,8 +1405,7 @@ def test_service_the_archive_is_read_without_extracting(isolated_storage: Path) 
 def test_service_a_second_run_and_an_edited_project_are_untouched(isolated_storage: Path) -> None:
     moai_bundle(isolated_storage)
     scan()
-    ctx = audit_ctx()
-    first = bundle_service.create_bundles([bundle_service.BundleCreateItem(key=MOAI)], ctx)
+    first = create_items([bundle_service.BundleCreateItem(key=MOAI)])
     assert first["created"] == 1
     project_id = first["results"][0]["project_id"]
     assert first["results"][0]["assets_added"] == 10, (
@@ -1309,7 +1424,7 @@ def test_service_a_second_run_and_an_edited_project_are_untouched(isolated_stora
         ]
     project_service.add_assets(project_id, hand_added)
 
-    second = bundle_service.create_bundles([bundle_service.BundleCreateItem(key=MOAI)], ctx)
+    second = create_items([bundle_service.BundleCreateItem(key=MOAI)])
 
     assert second["created"] == 0
     assert second["skipped"] == 1
@@ -1358,12 +1473,11 @@ def test_service_a_name_match_is_a_skip_and_an_unknown_key_is_a_failure(isolated
     with Session(engine) as session:
         project_service.create_project(session, "Generic Thing", None, None, origin="imported")
 
-    result = bundle_service.create_bundles(
+    result = create_items(
         [
             bundle_service.BundleCreateItem(key="Generic Thing"),
             bundle_service.BundleCreateItem(key="does/not/exist"),
         ],
-        audit_ctx(),
     )
 
     assert result["skipped"] == 1 and result["failed"] == 1
@@ -1393,10 +1507,8 @@ def test_a_409_from_the_name_index_becomes_a_skip_not_a_500(
     # lucky ordering of two commits.
     monkeypatch.setattr(project_service, "create_project_with_members", refuse)
 
-    response = client.post("/bundles/create", json={"items": [{"key": MOAI}]}, headers=headers)
+    created = create(client, headers, [{"key": MOAI}])
 
-    assert response.status_code == 200, response.text
-    created = response.json()
     assert created["created"] == 0
     assert created["skipped"] == 1
     assert created["failed"] == 0
@@ -1414,8 +1526,9 @@ def test_create_still_creates_an_ordinary_depth_zero_trio(isolated_storage: Path
     candidates, _truncated = bundle_service.iter_bundle_candidates(isolated_storage)
     candidate = next(item for item in candidates if item.key == "Generic Thing")
 
-    result = bundle_service._create_one(
-        bundle_service.BundleCreateItem(key="Generic Thing", name_only=True), row, candidate, audit_ctx()
+    result = create_one(
+        bundle_service.BundleCreateItem(key="Generic Thing", name_only=True),
+        bundle_service.BundleLookup(row=row, candidate=candidate, claims=None),
     )
 
     assert result["status"] == "created"
@@ -2503,8 +2616,8 @@ def test_service_a_duplicate_is_refused_by_create(isolated_storage: Path) -> Non
     """A copy is suppressed from both passes, so a create naming it is unknown."""
     _original, duplicate = archive_pair(isolated_storage, "duplicates/Big", b"s" * 400)
 
-    created = bundle_service.create_bundles(
-        [bundle_service.BundleCreateItem(key=duplicate)], audit_ctx()
+    created = create_items(
+        [bundle_service.BundleCreateItem(key=duplicate)]
     )
 
     assert created["failed"] == 1
@@ -3004,8 +3117,8 @@ def test_service_a_create_for_an_asset_owned_bundle_is_a_skip(isolated_storage: 
     project_id = hand_made_project(CLOCKWORK_PROJECT_NAME, clockwork_model_paths())
     members_before = member_count(project_id)
 
-    created = bundle_service.create_bundles(
-        [bundle_service.BundleCreateItem(key=CLOCKWORK_DIR)], audit_ctx()
+    created = create_items(
+        [bundle_service.BundleCreateItem(key=CLOCKWORK_DIR)]
     )
 
     assert created["created"] == 0
@@ -3912,8 +4025,8 @@ def test_a_created_project_records_the_enrichment_in_its_marker(
     bundle_service.enrich_bundles([f"import/{DRAGON}"], cookie=None, refresh=False, ctx=audit_ctx())
     row = row_for(bundle_service.build_report(), f"import/{DRAGON}")
 
-    created = bundle_service.create_bundles(
-        [bundle_service.BundleCreateItem(key=f"import/{DRAGON}")], audit_ctx()
+    created = create_items(
+        [bundle_service.BundleCreateItem(key=f"import/{DRAGON}")]
     )
 
     assert created["created"] == 1
@@ -5056,9 +5169,8 @@ def test_a_second_create_of_a_grouped_row_is_already_created(
 
     # Choosing the shape explicitly validates the exclusion again and still
     # answers from the marker: a re-click never rewrites what a human has.
-    retry = bundle_service.create_bundles(
+    retry = create_items(
         [bundle_service.BundleCreateItem(key=f"import/{XBOX}", shape="one-project", exclude_groups=(XBOX_GROUP,))],
-        audit_ctx(),
     )
     assert retry["skipped"] == 1
     assert retry["results"][0]["reason"] == "already_created"
@@ -5382,16 +5494,14 @@ def test_the_three_exclusion_refusals(client: TestClient, isolated_storage: Path
     )
     assert [group["name"] for group in hand_row["groups"]] == ["foreign"]
 
-    named_like_a_file = bundle_service._create_one(
+    named_like_a_file = create_one(
         bundle_service.BundleCreateItem(
             key="Inbox", name_only=True, shape="one-project", exclude_groups=("foreign",)
         ),
-        hand_row,
-        candidate,
-        audit_ctx(),
+        bundle_service.BundleLookup(row=hand_row, candidate=candidate, claims=None),
     )
 
-    assert named_like_a_file["status"] == "created"
+    assert named_like_a_file["status"] == "created", named_like_a_file["reason"]
     assert named_like_a_file["assets_added"] == 2, "the file `Inbox/foreign.stl` is not the group"
     assert project_storage_paths(named_like_a_file["project_id"]) == {
         "Inbox/part-0.stl",
@@ -5455,36 +5565,52 @@ def test_the_create_audit_records_the_excluded_groups(client: TestClient, isolat
     scan()
     headers = auth_header(client)
 
-    created = create(
-        client,
-        headers,
-        [
-            {
-                "key": f"import/{XBOX}",
-                "name": "excluded shell",
-                "shape": "one-project",
-                "exclude_groups": [XBOX_GROUP],
-            },
-            {"key": f"import/{XBOX}-copy", "name": "whole copy", "shape": "one-project"},
-            {
-                "key": f"import/{XBOX}-copy-2",
-                "name": "twice-excluded copy",
-                "shape": "one-project",
-                "exclude_groups": [XBOX_GROUP, XBOX_GROUP],
-            },
-            {"key": "Ordinary Thing", "name": "ordinary thing"},
-        ],
-    )
+    items = [
+        {
+            "key": f"import/{XBOX}",
+            "name": "excluded shell",
+            "shape": "one-project",
+            "exclude_groups": [XBOX_GROUP],
+        },
+        {"key": f"import/{XBOX}-copy", "name": "whole copy", "shape": "one-project"},
+        {
+            "key": f"import/{XBOX}-copy-2",
+            "name": "twice-excluded copy",
+            "shape": "one-project",
+            "exclude_groups": [XBOX_GROUP, XBOX_GROUP],
+        },
+        {"key": "Ordinary Thing", "name": "ordinary thing"},
+    ]
+    created = create(client, headers, items)
     assert created["created"] == 4
 
+    # The create owns no audit action any more (ADR 0015); the exclusions it
+    # recorded are the resolution's, which is what its marker's `included: False`
+    # and the operator block are built from. An EMPTY list is still an answer: a
+    # row with no exclusion says so rather than saying nothing.
     with Session(engine) as session:
-        events = session.exec(select(AuditEvent).where(AuditEvent.action == audit.BUNDLE_CREATE)).all()
-    details = {event.target: json.loads(event.detail_json or "{}") for event in events}
+        asset_index = project_create_service.project_assets_index(session)
+        details = {
+            raw["key"]: sorted(
+                bundle_service.resolve_create(
+                    session,
+                    bundle_service.BundleCreateItem(
+                        key=raw["key"],
+                        name=raw.get("name"),
+                        exclude_groups=tuple(raw.get("exclude_groups") or ()),
+                        shape=raw.get("shape"),
+                    ),
+                    bundle_service.bundle_lookup(raw["key"]),
+                    asset_index=asset_index,
+                ).excluded_names
+            )
+            for raw in items
+        }
 
-    assert details[f"import/{XBOX}"]["excluded_groups"] == [XBOX_GROUP]
-    assert details[f"import/{XBOX}-copy"]["excluded_groups"] == []
-    assert details[f"import/{XBOX}-copy-2"]["excluded_groups"] == [XBOX_GROUP]
-    assert details["Ordinary Thing"]["excluded_groups"] == []
+    assert details[f"import/{XBOX}"] == [XBOX_GROUP]
+    assert details[f"import/{XBOX}-copy"] == []
+    assert details[f"import/{XBOX}-copy-2"] == [XBOX_GROUP]
+    assert details["Ordinary Thing"] == []
 
 
 def test_a_registered_asset_that_vanished_from_the_disk_still_answers_the_belt(
@@ -5542,13 +5668,11 @@ def test_the_cover_never_picks_an_unregistered_image_under_an_excluded_group(
         item for item in bundle_service.iter_bundle_candidates(isolated_storage)[0] if item.key == "Inbox"
     )
 
-    result = bundle_service._create_one(
+    result = create_one(
         bundle_service.BundleCreateItem(
             key="Inbox", name_only=True, shape="one-project", exclude_groups=("foreign",)
         ),
-        row,
-        candidate,
-        audit_ctx(),
+        bundle_service.BundleLookup(row=row, candidate=candidate, claims=None),
     )
 
     assert result["status"] == "created"
@@ -5584,13 +5708,11 @@ def test_the_cover_never_picks_a_registered_image_under_an_excluded_group(
         item for item in bundle_service.iter_bundle_candidates(isolated_storage)[0] if item.key == "Inbox"
     )
 
-    result = bundle_service._create_one(
+    result = create_one(
         bundle_service.BundleCreateItem(
             key="Inbox", name_only=True, shape="one-project", exclude_groups=("foreign",)
         ),
-        row,
-        candidate,
-        audit_ctx(),
+        bundle_service.BundleLookup(row=row, candidate=candidate, claims=None),
     )
 
     assert result["status"] == "created", (
@@ -5638,11 +5760,9 @@ def test_the_marker_names_the_group_of_an_unregistered_cover(isolated_storage: P
         item for item in bundle_service.iter_bundle_candidates(isolated_storage)[0] if item.key == "Inbox"
     )
 
-    result = bundle_service._create_one(
+    result = create_one(
         bundle_service.BundleCreateItem(key="Inbox", name_only=True, shape="one-project"),
-        row,
-        candidate,
-        audit_ctx(),
+        bundle_service.BundleLookup(row=row, candidate=candidate, claims=None),
     )
 
     assert result["status"] == "created"
@@ -8110,11 +8230,11 @@ def test_the_member_set_is_decided_once_by_the_detectors_own_classifier() -> Non
     ``test_service_a_fresh_bundle_project_reports_no_new_parts`` red instead - this
     witness pins the SHAPE of the decision, those two pin its ANSWER.
     """
-    create_one = _top_level_function(bundle_service, "_create_one")
+    resolving = _top_level_function(bundle_service, "resolve_create")
     members_of = _top_level_function(bundle_service, "_members_of")
 
     door_calls = [
-        name for name in (_callee_name(node) for node in ast.walk(create_one) if isinstance(node, ast.Call)) if name
+        name for name in (_callee_name(node) for node in ast.walk(resolving) if isinstance(node, ast.Call)) if name
     ]
     assert door_calls.count("_members_of") == 1, (
         "the door builds its member set once, from one list - a second build is a second opinion"
@@ -8125,9 +8245,9 @@ def test_the_member_set_is_decided_once_by_the_detectors_own_classifier() -> Non
         "differently from the row it was created from"
     )
     assert not [
-        text for text in _string_comparands(create_one) if text.lower().endswith(KIND_SUFFIXES)
+        text for text in _string_comparands(resolving) if text.lower().endswith(KIND_SUFFIXES)
     ], "the create door compares against a model or image suffix literal"
-    by_role_reads = [node for node in ast.walk(create_one) if isinstance(node, ast.Attribute) and node.attr == "by_role"]
+    by_role_reads = [node for node in ast.walk(resolving) if isinstance(node, ast.Attribute) and node.attr == "by_role"]
     assert len(by_role_reads) == 1, (
         "`by_role` is the only view on the member set, and the door asks it once - for MODEL"
     )
@@ -8229,22 +8349,22 @@ def test_the_create_door_asks_the_ownership_map_the_report_answered_with(
     seen: List[tuple] = []
     creating = {"inside": False}
     real = bundle_service._claimed_assets
-    real_create_one = bundle_service._create_one
+    real_resolve_create = bundle_service.resolve_create
 
     def spy(assets, *, key, claims):
         if creating["inside"]:
             seen.append((key, claims))
         return real(assets, key=key, claims=claims)
 
-    def spy_create_one(*args, **kwargs):
+    def spy_resolve_create(*args, **kwargs):
         creating["inside"] = True
         try:
-            return real_create_one(*args, **kwargs)
+            return real_resolve_create(*args, **kwargs)
         finally:
             creating["inside"] = False
 
     monkeypatch.setattr(bundle_service, "_claimed_assets", spy)
-    monkeypatch.setattr(bundle_service, "_create_one", spy_create_one)
+    monkeypatch.setattr(bundle_service, "resolve_create", spy_resolve_create)
 
     created = create(client, headers, [{"key": TOWER_DIR}])
 
@@ -8803,8 +8923,8 @@ def test_a_create_without_a_shape_records_the_recommended_shape(
     row = service_row(f"import/{STAGETOP}")
     assert row["metadata_shape"] == "one-project"
 
-    created = bundle_service.create_bundles(
-        [bundle_service.BundleCreateItem(key=f"import/{STAGETOP}")], audit_ctx()
+    created = create_items(
+        [bundle_service.BundleCreateItem(key=f"import/{STAGETOP}")]
     )
 
     assert created["created"] == 1
@@ -8816,6 +8936,43 @@ def test_a_create_without_a_shape_records_the_recommended_shape(
     ], "the compound marker still names the row's groups, in order"
 
 
+
+
+def test_the_bundle_plans_members_are_resolve_creates_own(isolated_storage: Path) -> None:
+    """The plan's attach set IS the create's: one read half, one member list.
+
+    Mutation: build the planner's members from the folder instead of from
+    `resolve_create` and the two diverge the first time an exclusion, an ownership
+    claim or a role changes - which is the drift moving the read half out of the
+    write loop exists to prevent. `resolve_create` is asked for the SAME key and
+    item the plan was given, so this is a comparison of one answer with itself
+    through two doors.
+    """
+    write_xbox360(isolated_storage)
+    insert_folder_row(XBOX, f"import/{XBOX}")
+    insert_folder_row(XBOX_GROUP, mount_key())
+    scan()
+    key = f"import/{XBOX}"
+    params = {"name": "shell only", "bundle": {"shape": "one-project", "exclude_groups": [XBOX_GROUP]}}
+
+    with Session(engine) as session:
+        plan = operations_service.build_plan(session, "create-project", key, params)
+        item = bundle_service.BundleCreateItem(
+            key=key, name="shell only", shape="one-project", exclude_groups=(XBOX_GROUP,)
+        )
+        resolution = bundle_service.resolve_create(
+            session,
+            item,
+            bundle_service.bundle_lookup(key),
+            asset_index=project_create_service.project_assets_index(session),
+        )
+
+    planned = [member["path"] for member in plan.steps[0]["args"]["members"]]
+    assert planned == [member.path for member in resolution.members]
+    assert planned, "the fixture must attach something for this to witness anything"
+    assert not any(path.startswith(f"{key}/{XBOX_GROUP}/") for path in planned), (
+        "the excluded group is out of the reviewed set, not just out of the review's prose"
+    )
 
 
 def test_row_for_key_answers_the_row_the_detect_route_reports(

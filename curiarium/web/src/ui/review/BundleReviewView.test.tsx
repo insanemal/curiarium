@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor, within, type RenderResult } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within, type RenderResult } from "@testing-library/react";
 
 // The cover's derived half renders a snapshot. Hoisted so the props can be
 // asserted (a null renderer would prove nothing), and lazy-resolved the same way
@@ -25,12 +25,10 @@ vi.mock("../ModelViewer", () => ({
 // their calls are mocked there rather than on the barrel. The originals are
 // spread back so the suite's other imports keep working.
 const bundleApi = vi.hoisted(() => ({
-  createBundles: vi.fn(),
   enrichBundles: vi.fn(),
 }));
 vi.mock("../../lib/api/bundles", async importOriginal => ({
   ...(await importOriginal<typeof import("../../lib/api/bundles")>()),
-  createBundles: bundleApi.createBundles,
   enrichBundles: bundleApi.enrichBundles,
 }));
 
@@ -54,8 +52,6 @@ import type { ArchiveExtractResult } from "../../lib/api/imports";
 import type { LibraryScanStatus } from "../../lib/api/settings";
 import {
   ENRICH_MAX_KEYS,
-  type BundleCreateItemResult,
-  type BundleCreateResponse,
   type BundleDetectItem,
   type BundleDuplicateGroup,
   type BundleMatch,
@@ -336,36 +332,6 @@ const betaZip = makeBundle({
 /** A third archive of the identical shape, so the many-archive notice can name
  *  more than two verdicts - and so the three verdicts it names (created,
  *  partial, already-created) are one render's worth of the same door. */
-const GAMMA_KEY = "Gamma.zip";
-const gammaZip = makeBundle({
-  key: GAMMA_KEY,
-  rel_path: GAMMA_KEY,
-  title: "Gamma",
-  name_suggestion: "Gamma",
-  creator: null,
-  licence: null,
-  licence_url: null,
-  source_url: null,
-  detector: "generic-bundle",
-  confidence: "low",
-  metadata_shape: "generic",
-  description_excerpt: null,
-  model_count: 0,
-  image_count: 0,
-  text_count: 0,
-  other_count: 1,
-  cover: {
-    asset_id: null,
-    rel_path: null,
-    reason: "largest-image-unregistered",
-    url: null,
-    thumb_url: null,
-  },
-  assets_total: 1,
-  status: "blocked",
-  blocked_reason: "archive_only",
-  archive: null,
-});
 
 /** A medium row: the folder name carried a Thingiverse id, so the source URL is
  *  derived from it and no creator or licence is known. */
@@ -603,10 +569,6 @@ function makeState(overrides: Partial<BundleDetectState> = {}): BundleDetectStat
     showCreated: false,
     setShowCreated: vi.fn(),
     refresh: vi.fn(async () => {}),
-    // `null` is "the server gave no verdict", which is what the create doors
-    // report nothing from. A fixture that wanted the hand-off to fire passes its
-    // own `create` - see the project list hand-off block.
-    create: vi.fn(async (): Promise<BundleCreateResponse | null> => null),
     dismiss: vi.fn(async () => {}),
     enrich: vi.fn(async () => {}),
     notice: null,
@@ -621,7 +583,7 @@ function renderView(
   canContribute = true,
   options: {
     canScan?: boolean;
-    onScan?: () => void;
+    onScanChanged?: () => void;
     onUnauthorized?: () => void;
     onProjectsChanged?: () => void;
     onFoldersChanged?: () => void;
@@ -633,7 +595,7 @@ function renderView(
       canContribute={canContribute}
       scan={makeScanState()}
       canScan={options.canScan ?? false}
-      onScan={options.onScan ?? vi.fn()}
+      onScanChanged={options.onScanChanged ?? vi.fn()}
       onProjectsChanged={options.onProjectsChanged}
       onFoldersChanged={options.onFoldersChanged}
       onUnauthorized={options.onUnauthorized}
@@ -656,17 +618,52 @@ function makeScanState(): LibraryScanState {
   };
   return {
     scan,
-    busy: false,
+    running: scan.running,
     error: null,
     loaded: true,
-    run: vi.fn(async () => {}),
+    refresh: vi.fn(),
     adopt: vi.fn(),
   };
 }
 
 /** The scan props a direct render needs; `canScan: false`, so no action renders. */
-function scanProps(): { scan: LibraryScanState; canScan: boolean; onScan: () => void } {
-  return { scan: makeScanState(), canScan: false, onScan: vi.fn() };
+function scanProps(): { scan: LibraryScanState; canScan: boolean; onScanChanged: () => void } {
+  return { scan: makeScanState(), canScan: false, onScanChanged: vi.fn() };
+}
+
+/** The create door's ONE trigger, by its outcome label. */
+const CREATE_DOOR = "Create project from this match";
+
+function createDoor(): HTMLButtonElement | null {
+  return screen.queryByRole("button", { name: CREATE_DOOR }) as HTMLButtonElement | null;
+}
+
+/** Every `create-project` plan this view asked for, oldest first. */
+function createPlans(): Array<{ workflow: string; target: string; params?: Record<string, unknown> }> {
+  return planOperationMock.mock.calls
+    .map(([input]) => input as { workflow: string; target: string; params?: Record<string, unknown> })
+    .filter(input => input.workflow === "create-project");
+}
+
+/** Press the create door and hand back the params it planned. Nothing in the
+ *  queue may shape a create body any other way, so every create assertion reads
+ *  this one function. */
+async function pressCreate(): Promise<{ name: string; bundle: Record<string, unknown> }> {
+  const door = createDoor();
+  if (door === null) throw new Error("no create door");
+  fireEvent.click(door);
+  await waitFor(() => expect(createPlans().length).toBeGreaterThan(0));
+  const plans = createPlans();
+  const params = plans[plans.length - 1].params as {
+    name: string;
+    bundle: Record<string, unknown>;
+  };
+  return params;
+}
+
+/** The listbox, when the queue renders one at all. */
+function listboxOrNull(): HTMLElement | null {
+  return screen.queryByRole("listbox", { name: "Bundles to confirm" });
 }
 
 function listbox(): HTMLElement {
@@ -763,6 +760,7 @@ beforeEach(() => {
   planOperationMock.mockImplementation(async input => {
     if (input.workflow === "extract-and-create") return extractPlanFor(input.target);
     if (input.workflow === "extract") return extractOnlyPlanFor(input.target);
+    if (input.workflow === "create-project") return createPlanFor(input.target);
     return makeOperationPlan();
   });
   submitOperationMock.mockReset();
@@ -1140,108 +1138,6 @@ describe("BundleReviewView existing-project chips", () => {
 });
 
 describe("BundleReviewView writes", () => {
-  it("creates the active bundle under the typed name, or with no name when cleared", () => {
-    const state = makeState({ report: makeReport([autoRow()]) });
-    renderView(state);
-
-    const input = screen.getByLabelText("Name for Moai statue") as HTMLInputElement;
-    expect(input.value).toBe("Moai statue");
-
-    fireEvent.change(input, { target: { value: "typed" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create project" }));
-
-    expect(state.create).toHaveBeenCalledTimes(1);
-    // The detail pane's one-step door is AUTO now: the flag rides with the item,
-    // and the server decides whether this band/shape may run unattended.
-    expect(state.create).toHaveBeenCalledWith([{ key: "Moai", name: "typed", auto: true }]);
-
-    vi.mocked(state.create).mockClear();
-    fireEvent.change(input, { target: { value: "" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create project" }));
-
-    expect(state.create).toHaveBeenCalledWith([{ key: "Moai", auto: true }]);
-  });
-
-  it("creates only the creatable selected rows and counts only those", () => {
-    const created = makeBundle({
-      key: "Legacy_created",
-      title: "Legacy created",
-      existing_project_id: "7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
-      existing_project_name: "Legacy created",
-    });
-    const state = makeState({ report: makeReport([moai, cableClip, legacyVase, created]) });
-    renderView(state);
-
-    fireEvent.click(screen.getByRole("button", { name: "Select all shown" }));
-    // REPINNED from `(2)`: `Legacy_vase` is `unresolved_directory`, which no longer
-    // refuses a create - a blocked status is a readiness fact now, and only
-    // `archive_only` names another door. The settled row is still left out.
-    expect(screen.getByRole("button", { name: /^Create selected/ }).textContent).toBe(
-      "Create selected (3)",
-    );
-    // The already-created row is settled, so it is not shown, let alone selected.
-    expect(screen.getByText("3 bundles selected")).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: /^Create selected/ }));
-
-    const items = vi.mocked(state.create).mock.calls[0][0];
-    expect(items.map(item => item.key)).toEqual(["Moai", "Cable_clip", "Legacy_vase"]);
-    // No row carries a shape: the operator never touched the chooser, so the
-    // server's recommendation stands and the body is the one it always was.
-    for (const item of items) expect(item).not.toHaveProperty("shape");
-  });
-
-  it("creates every visible low-confidence creatable row as name-only", () => {
-    const lowButCreated = makeBundle({
-      key: "Low_created",
-      title: "Low created",
-      confidence: "low",
-      existing_project_id: "8d2e3f4a-5b6c-4d7e-9f80-1a2b3c4d5e6f",
-      existing_project_name: "Low created",
-    });
-    const lowReady = makeBundle({ key: "Sword_hilt", title: "Sword hilt", confidence: "low" });
-    const state = makeState({
-      report: makeReport([moai, cableClip, lowReady, legacyVase, moaiZip, lowButCreated]),
-    });
-    renderView(state);
-
-    fireEvent.click(screen.getByRole("button", { name: /^Create low as name-only/ }));
-
-    // Blocked rows (import/Moai.zip) and already-created ones are not creatable, so
-    // the button's count and its payload are the same two rows.
-    expect(state.create).toHaveBeenCalledWith([
-      { key: "Cable_clip", name_only: true },
-      { key: "Sword_hilt", name_only: true },
-    ]);
-  });
-
-  it("never sends a medium row through the low bulk bar", () => {
-    const lowReady = makeBundle({ key: "Sword_hilt", title: "Sword hilt", confidence: "low" });
-    const state = makeState({
-      report: makeReport([moai, cableClip, mediumDragon, lowReady, legacyVase, moaiZip]),
-    });
-    renderView(state);
-
-    // The medium row is ready and creatable, so only the confidence test in
-    // `lowCreatable` keeps it out of the count and the payload.
-    expect(screen.getByRole("button", { name: /^Create low as name-only/ }).textContent).toBe(
-      "Create low as name-only (2)",
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: /^Create low as name-only/ }));
-
-    // The bulk bar sends `name_only: true`, which writes no source URL - and a
-    // medium row's entire point is the URL derived from the id in its folder
-    // name. Such a row is created from the detail panel, where the enrichment is
-    // written, so widening `lowCreatable` would silently throw that URL away.
-    expect(state.create).toHaveBeenCalledWith([
-      { key: "Cable_clip", name_only: true },
-      { key: "Sword_hilt", name_only: true },
-    ]);
-    const items = vi.mocked(state.create).mock.calls[0][0];
-    expect(items.map(item => item.key)).not.toContain("Dragon_5390184");
-  });
-
   it("dismisses the selection, and the detail panel's own row with the true flag", () => {
     const state = makeState({ report: makeReport([moai, cableClip]) });
     renderView(state);
@@ -1390,79 +1286,6 @@ describe("BundleReviewView writes", () => {
   });
 });
 
-describe("BundleReviewView guided import door", () => {
-  /** The server's sentence when it refuses AUTO. */
-  const AUTO_REFUSAL = "auto needs arranging first: 1 move(s); review it instead";
-
-  /** A 200 whose one result refused AUTO: the create door's per-item verdict. */
-  function refusalResponse(): BundleCreateResponse {
-    return {
-      created: 0,
-      skipped: 0,
-      blocked: 0,
-      failed: 1,
-      results: [
-        {
-          key: "Moai",
-          status: "failed",
-          project_id: null,
-          name: null,
-          assets_added: 0,
-          skipped_assets: 0,
-          failed_assets: [],
-          reason: AUTO_REFUSAL,
-        },
-      ],
-    };
-  }
-
-  it("offers Create and Review for a high row", () => {
-    renderView(makeState({ report: makeReport([autoRow()]) }));
-
-    const create = within(detail()).getByRole("button", { name: "Create project" });
-    expect(create.getAttribute("data-guided-auto")).toBe("true");
-    const review = within(detail()).getByRole("button", { name: "Review first" });
-    expect(review.getAttribute("data-guided-open")).toBe("true");
-  });
-
-  it("offers only Review and import for a medium row", () => {
-    renderView(makeState({ report: makeReport([autoRow({ confidence: "medium" })]) }));
-
-    const review = within(detail()).getByRole("button", { name: "Review and import" });
-    expect(review.getAttribute("data-guided-open")).toBe("true");
-    // No plain create for a band the server will not run unattended: "do it
-    // anyway" is the panel, never a silent auto.
-    expect(within(detail()).queryByRole("button", { name: "Create project" })).toBeNull();
-  });
-
-  it("opens the guided panel and sends auto on Create", async () => {
-    const state = makeState({ report: makeReport([autoRow()]) });
-    renderView(state);
-
-    fireEvent.click(within(detail()).getByRole("button", { name: "Review first" }));
-    expect(within(detail()).getByText("What the app parsed")).toBeTruthy();
-
-    fireEvent.click(within(detail()).getByRole("button", { name: "Create project" }));
-
-    await waitFor(() => expect(state.create).toHaveBeenCalledTimes(1));
-    expect(vi.mocked(state.create).mock.calls[0][0][0]).toMatchObject({ key: "Moai", auto: true });
-  });
-
-  it("falls back to the guided panel when the server refuses auto", async () => {
-    const state = makeState({
-      report: makeReport([autoRow()]),
-      create: vi.fn(async () => refusalResponse()),
-    });
-    renderView(state);
-
-    fireEvent.click(within(detail()).getByRole("button", { name: "Create project" }));
-
-    // The refusal is not a silent no-op: the panel that can finish the job is
-    // open and the server's own sentence stands above the action row.
-    await waitFor(() => expect(within(detail()).getByText("What the app parsed")).toBeTruthy());
-    expect(detail().querySelector("[data-auto-failure]")?.textContent).toBe(AUTO_REFUSAL);
-  });
-});
 
 describe("BundleReviewView source-page enrichment", () => {
   const ENRICHED_AT = "2026-11-05T12:00:00+00:00";
@@ -2348,23 +2171,21 @@ describe("BundleReviewView archive extraction", () => {
     expect(within(detail()).queryByRole("button", { name: /^Extract / })).toBeNull();
   });
 
-  it("disables a zero-count primary action, and its click writes nothing", () => {
-    const state = makeState({ report: makeReport([moaiZip]) });
-    renderView(state);
+  it("refuses the zero-count bulk doors and draws no create among them", () => {
+    renderView(makeState({ report: makeReport([moaiZip]) }));
 
-    const create = screen.getByRole("button", { name: "Create selected (0)" }) as HTMLButtonElement;
-    expect(create.disabled).toBe(true);
-    // The primary constant carries a `disabled:` variant, so a zero-count action
-    // reads as shut rather than merely inert. Assert the variant's PRESENCE rather
-    // than copying the constant, and never the exact utility: the point is that
-    // dropping the styling fails a test.
-    expect(create.className.split(" ").some(name => name.startsWith("disabled:"))).toBe(true);
-    fireEvent.click(create);
-    expect(state.create).not.toHaveBeenCalled();
+    // A zip-only row is not creatable, so the detail pane's door is shut...
+    const door = createDoor();
+    expect(door).not.toBeNull();
+    expect(door?.disabled).toBe(true);
+    fireEvent.click(door as HTMLButtonElement);
+    expect(createPlans()).toHaveLength(0);
 
-    // The zero-count secondary action carries the same variant, so the bulk bar
-    // cannot ship one family styled and one merely inert.
-    const extractNone = screen.getByRole("button", {
+    // ...and the bulk bar offers no create at all: the only write it offers for
+    // a selection this size is the extraction that row needs.
+    const actions = screen.getByRole("group", { name: "Bundle actions" });
+    expect(within(actions).queryByRole("button", { name: /create/i })).toBeNull();
+    const extractNone = within(actions).getByRole("button", {
       name: "Extract selected archives (0)",
     }) as HTMLButtonElement;
     expect(extractNone.disabled).toBe(true);
@@ -2378,10 +2199,8 @@ describe("BundleReviewView archive extraction", () => {
     expect(
       (screen.getByRole("button", { name: "Dismiss selected (1)" }) as HTMLButtonElement).disabled,
     ).toBe(false);
-    expect(
-      (screen.getByRole("button", { name: "Create selected (0)" }) as HTMLButtonElement).disabled,
-    ).toBe(true);
   });
+
 
   it("opens the extract flow from the keyboard with Enter on an archive-only row", () => {
     renderView(makeState());
@@ -2887,65 +2706,46 @@ describe("BundleReviewView compound groups", () => {
     expect(screen.queryByRole("checkbox", { name: "Include Gearbox" })).toBeNull();
   });
 
-  it("creates the project without an unchecked foreign group", () => {
-    const state = makeState({ report: makeReport([autoCompound]) });
-    renderView(state);
+  it("plans the project without an unchecked foreign group", async () => {
+    renderView(makeState({ report: makeReport([autoCompound]) }));
 
     fireEvent.click(screen.getByRole("checkbox", { name: "Include Gearbox" }));
-    fireEvent.click(screen.getByRole("button", { name: "Create project" }));
+
+    // No plan is asked for until the door is pressed: the review is the
+    // operator's, not the render's.
+    expect(createPlans()).toHaveLength(0);
+    const params = await pressCreate();
 
     // The name is part of the body as it always was; the exclusion is the only
     // new key, and it carries the group's own name verbatim.
-    expect(state.create).toHaveBeenCalledWith([
-      { key: "StageTop", name: "StageTop Wave One", exclude_groups: ["Gearbox"], auto: true },
-    ]);
+    expect(params).toEqual({
+      name: "StageTop Wave One",
+      bundle: { exclude_groups: ["Gearbox"], auto: true },
+    });
   });
 
-  it("omits exclude_groups entirely when nothing was unchecked", () => {
-    const state = makeState({ report: makeReport([autoCompound]) });
-    renderView(state);
+  it("omits exclude_groups entirely when nothing was unchecked", async () => {
+    renderView(makeState({ report: makeReport([autoCompound]) }));
 
-    fireEvent.click(screen.getByRole("button", { name: "Create project" }));
+    const params = await pressCreate();
 
-    const item = vi.mocked(state.create).mock.calls[0][0][0];
     // Absent, not present-and-empty: the server reads the missing field as
     // "include every group", and the old body stays byte-identical (modulo the
     // AUTO flag this door now carries).
-    expect(item).not.toHaveProperty("exclude_groups");
-    expect(item).toEqual({ key: "StageTop", name: "StageTop Wave One", auto: true });
+    expect(params.bundle).not.toHaveProperty("exclude_groups");
+    expect(params.bundle).toEqual({ auto: true });
   });
 
-  it("renders no group block for an empty list and sends the old body", () => {
-    const state = makeState({ report: makeReport([autoRow({ groups: [] })]) });
-    renderView(state);
+  it("renders no group block for an empty list and plans the old body", async () => {
+    renderView(makeState({ report: makeReport([autoRow({ groups: [] })]) }));
 
     expect(screen.queryByRole("group", { name: "Groups in this bundle" })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Create project" }));
-
-    expect(state.create).toHaveBeenCalledWith([{ key: "Moai", name: "Moai statue", auto: true }]);
-  });
-
-  it("keeps bulk doors on include-every-group even after an exclusion was toggled", () => {
-    const state = makeState({ report: makeReport([compound]) });
-    renderView(state);
-
-    fireEvent.click(screen.getByRole("checkbox", { name: "Include Gearbox" }));
-    fireEvent.click(screen.getByRole("button", { name: "Select all shown" }));
-    fireEvent.click(screen.getByRole("button", { name: /^Create selected/ }));
-
-    const bulkItems = vi.mocked(state.create).mock.calls[0][0];
-    // Bulk create means "include every group": the exclusion lives in the detail
-    // pane, and carrying it here would silently drop a part the operator never
-    // excluded from this door.
-    for (const item of bulkItems) expect(item).not.toHaveProperty("exclude_groups");
-
-    vi.mocked(state.create).mockClear();
-    fireEvent.click(screen.getByRole("button", { name: /^Create low as name-only/ }));
-
-    expect(state.create).toHaveBeenCalledWith([{ key: "StageTop", name_only: true }]);
+    const params = await pressCreate();
+    expect(params).toEqual({ name: "Moai statue", bundle: { auto: true } });
   });
 });
+
 
 describe("BundleReviewView import-as chooser", () => {
   function importAs(): HTMLElement {
@@ -3079,19 +2879,12 @@ describe("BundleReviewView import-as chooser", () => {
       (within(importAs()).getByRole("radio", { checked: true }) as HTMLInputElement).value,
     ).toBe("split-top-folders");
 
-    const create = within(detail()).getByRole("button", {
-      name: "Create project",
-    }) as HTMLButtonElement;
-    expect(create.disabled).toBe(true);
-    expect(create.getAttribute("title")).toBe(SPLIT_NOTE);
+    const door = createDoor() as HTMLButtonElement;
+    expect(door.disabled).toBe(true);
 
-    // The bulk door sends the same row, so it refuses for the same reason.
-    fireEvent.click(screen.getByRole("button", { name: "Select all shown" }));
-    const createSelected = screen.getByRole("button", {
-      name: /^Create selected/,
-    }) as HTMLButtonElement;
-    expect(createSelected.disabled).toBe(true);
-    expect(createSelected.getAttribute("title")).toBe(SPLIT_NOTE);
+    // The bulk bar offers no create at all, so no second door can send it.
+    const actions = screen.getByRole("group", { name: "Bundle actions" });
+    expect(within(actions).queryByRole("button", { name: /create/i })).toBeNull();
 
     // The split door takes the create door's place, and its one action is live
     // once the plan names something to do.
@@ -3099,24 +2892,21 @@ describe("BundleReviewView import-as chooser", () => {
     expect(splitActionButton().disabled).toBe(false);
   });
 
-  it("never sends a shape the server cannot enact", () => {
-    // Catches a createItems that trusts a stored choice: the server answers
-    // `needs-arrange` and writes nothing, so the body must never carry that
+  it("never plans a shape the server cannot enact", async () => {
+    // Catches a door that trusts a stored choice: the server answers
+    // `needs-arrange` and writes nothing, so the request must never carry that
     // shape. The click is made first, so a build that only shades the disabled
     // control is caught here too: a disabled button fires no handler.
-    const state = makeState({ report: makeReport([autoSplitTopFolders]) });
-    renderView(state);
+    renderView(makeState({ report: makeReport([autoSplitTopFolders]) }));
 
     fireEvent.click(
       within(importAs()).getByRole("radio", { name: SHAPE_LABELS["split-top-folders"] }),
     );
-    const create = within(detail()).getByRole("button", {
-      name: "Create project",
-    }) as HTMLButtonElement;
-    expect(create.disabled).toBe(true);
-    fireEvent.click(create);
+    const door = createDoor() as HTMLButtonElement;
+    expect(door.disabled).toBe(true);
+    fireEvent.click(door);
 
-    expect(state.create).not.toHaveBeenCalled();
+    expect(createPlans()).toHaveLength(0);
   });
 
   it("keeps the create door shut when a refetch marks the stored choice unenactable", () => {
@@ -3139,30 +2929,26 @@ describe("BundleReviewView import-as chooser", () => {
       (within(importAs()).getByRole("radio", { checked: true }) as HTMLInputElement).value,
     ).toBe("split-top-folders");
 
-    const refetched = makeState({ report: makeReport([autoSplitTopFolders]) });
     view.rerender(
       <BundleReviewView
-        state={refetched}
+        state={makeState({ report: makeReport([autoSplitTopFolders]) })}
         canContribute
         scan={makeScanState()}
         canScan={false}
-        onScan={vi.fn()}
+        onScanChanged={vi.fn()}
       />,
     );
 
     // The choice is still offered, so it still stands - and the create door
-    // refuses it with the server's own note.
+    // refuses it: no plan is asked for while it is shut.
     expect(
       (within(importAs()).getByRole("radio", { checked: true }) as HTMLInputElement).value,
     ).toBe("split-top-folders");
-    const create = within(detail()).getByRole("button", {
-      name: "Create project",
-    }) as HTMLButtonElement;
-    expect(create.disabled).toBe(true);
-    expect(create.getAttribute("title")).toBe(SPLIT_NOTE);
-    fireEvent.click(create);
+    const door = createDoor() as HTMLButtonElement;
+    expect(door.disabled).toBe(true);
+    fireEvent.click(door);
 
-    expect(refetched.create).not.toHaveBeenCalled();
+    expect(createPlans()).toHaveLength(0);
   });
 
   it("offers manual on every row, high confidence and archive-only included", () => {
@@ -3178,21 +2964,20 @@ describe("BundleReviewView import-as chooser", () => {
     ).toBeTruthy();
   });
 
-  it("sends the chosen shape and never an exclusion when manual is picked", () => {
-    const state = makeState({ report: makeReport([autoCompound]) });
-    renderView(state);
+  it("sends the chosen shape and never an exclusion when manual is picked", async () => {
+    renderView(makeState({ report: makeReport([autoCompound]) }));
 
     // An exclusion the operator made on the recommended compound shape...
     fireEvent.click(screen.getByRole("checkbox", { name: "Include Gearbox" }));
     fireEvent.click(within(importAs()).getByRole("radio", { name: SHAPE_LABELS[SHAPE_MANUAL] }));
-    fireEvent.click(screen.getByRole("button", { name: "Create project" }));
+    const params = await pressCreate();
 
     // ...must not travel with a manual import: there are no groups to leave out.
-    expect(state.create).toHaveBeenCalledWith([
-      { key: "StageTop", name: "StageTop Wave One", shape: SHAPE_MANUAL, auto: true },
-    ]);
-    const item = vi.mocked(state.create).mock.calls[0][0][0];
-    expect(item).not.toHaveProperty("exclude_groups");
+    expect(params).toEqual({
+      name: "StageTop Wave One",
+      bundle: { shape: SHAPE_MANUAL, auto: true },
+    });
+    expect(params.bundle).not.toHaveProperty("exclude_groups");
   });
 
   it("keeps the group chooser only while compound is the chosen shape", () => {
@@ -3268,10 +3053,7 @@ describe("BundleReviewView import-as chooser", () => {
       "zip only - extract the archive in place, then the scan registers it",
     );
     expect(statusCell(moaiZip.key).textContent).not.toContain("Blocked");
-    expect(
-      (within(detail()).getByRole("button", { name: "Create project" }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(true);
+    expect((createDoor() as HTMLButtonElement).disabled).toBe(true);
     expect(within(detail()).getByRole("button", { name: "Extract Moai zip" })).toBeTruthy();
   });
 });
@@ -3782,624 +3564,17 @@ describe("BundleReviewView new parts on an already-created row", () => {
   });
 });
 
-describe("BundleReviewView project list hand-off", () => {
-  // App owns the project list, and these two callbacks are the only way the queue
-  // can say "a project now exists that your list has never seen". The owner's
-  // gesture: create a project from the queue, then find the Projects list
-  // unchanged until a full page reload.
-  //
-  // `POST /bundles/create` answers one result per key, and `project_id` is
-  // non-null on the `already_created` skip too (`bundle_service.py:2990-2996`), so
-  // the doors' filter is on `status === "created"` alone - not on "has an id",
-  // which is the same question asked the wrong way (the name-collision skip at
-  // `:2987` answers `project_id: null`). The skip witnesses below therefore carry
-  // a REAL id: silence about a row that has one is the whole point, and a fixture
-  // that emptied `project_id` would test nothing.
 
-  function createdItem(overrides: Partial<BundleCreateItemResult> = {}): BundleCreateItemResult {
-    return {
-      key: "Moai",
-      status: "created",
-      project_id: "project-moai",
-      name: "Moai statue",
-      assets_added: 3,
-      skipped_assets: 0,
-      failed_assets: [],
-      reason: null,
-      ...overrides,
-    };
-  }
-
-  /** Counters derived from the rows, the way the server counts them, so a
-   *  fixture cannot state a total its own rows contradict. */
-  function createResponse(results: BundleCreateItemResult[]): BundleCreateResponse {
-    const count = (status: string) => results.filter(row => row.status === status).length;
-    return {
-      created: count("created"),
-      skipped: count("skipped"),
-      blocked: count("blocked"),
-      failed: count("failed"),
-      results,
-    };
-  }
-
-  /** Mount the view with the two hand-off props, and hand back the state the
-   *  doors actually hold - the spies have to be the ones the view calls. */
-  function handoff(
-    overrides: Partial<BundleDetectState> = {},
-    props: { onProjectsChanged?: () => void; onProjectImported?: (id: string) => void } = {},
-    report?: BundleReport,
-  ): BundleDetectState {
-    const state = makeState(report ? { report, ...overrides } : overrides);
-    render(
-      <BundleReviewView
-        {...scanProps()}
-        state={state}
-        canContribute
-        onProjectsChanged={props.onProjectsChanged}
-        onProjectImported={props.onProjectImported}
-      />,
-    );
-    return state;
-  }
-
-  function tickRow(index: number): void {
-    fireEvent.keyDown(screen.getAllByRole("option")[index], { key: " " });
-  }
-
-  function createSelectedButton(): HTMLElement {
-    return screen.getByRole("button", { name: /^Create selected/ });
-  }
-
-  /** Let every queued microtask and timer callback run, so "nothing was reported"
-   *  is read after the doors had their turn rather than beside it. */
-  async function flush(): Promise<void> {
-    await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 0));
-    });
-  }
-
-  it("keeps working for a host that passes no callbacks at all", async () => {
-    // Both props are optional: every pre-existing caller (and the ~200 tests
-    // above) mounts without them, so pressing a create door must not throw.
-    const state = handoff({ create: vi.fn(async () => createResponse([createdItem()])) });
-    tickRow(0);
-    expect(createSelectedButton().textContent).toBe("Create selected (1)");
-    fireEvent.click(createSelectedButton());
-
-    await waitFor(() => expect(state.create).toHaveBeenCalledTimes(1));
-    await flush();
-    // The payload is unchanged by the hand-off: one item per ticked row, the
-    // server's suggested name filled in, exactly as the doors sent it before.
-    expect(state.create).toHaveBeenCalledWith([{ key: "Moai", name: "Moai statue" }]);
-    // Re-walking the queue is the hook's own job (its `create` refetches), not the
-    // door's, so the view calls `refresh` for the extract door and never here.
-    expect(state.refresh).not.toHaveBeenCalled();
-  });
-
-  it("lands on the one project the bulk door created", async () => {
-    const onProjectImported = vi.fn();
-    const onProjectsChanged = vi.fn();
-    const state = handoff(
-      { create: vi.fn(async () => createResponse([createdItem()])) },
-      { onProjectImported, onProjectsChanged },
-    );
-    tickRow(0);
-    fireEvent.click(createSelectedButton());
-
-    await waitFor(() => expect(state.create).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(onProjectImported).toHaveBeenCalledTimes(1));
-    expect(onProjectImported).toHaveBeenCalledWith("project-moai");
-    // Landing already bumps `assetsVersion` (App's `handleProjectImported`), so a
-    // click that lands reports once, not twice.
-    expect(onProjectsChanged).not.toHaveBeenCalled();
-  });
-
-  it("lands only when one click made one project: five created is a bump, not a landing", async () => {
-    const onProjectImported = vi.fn();
-    const onProjectsChanged = vi.fn();
-    const state = handoff(
-      {
-        create: vi.fn(async () =>
-          createResponse(
-            ["a", "b", "c", "d", "e"].map(letter =>
-              createdItem({ key: `K_${letter}`, project_id: `project-${letter}` }),
-            ),
-          ),
-        ),
-      },
-      { onProjectImported, onProjectsChanged },
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Select all shown" }));
-    fireEvent.click(createSelectedButton());
-
-    await waitFor(() => expect(state.create).toHaveBeenCalledTimes(1));
-    await flush();
-    await waitFor(() => expect(onProjectsChanged).toHaveBeenCalledTimes(1));
-    // Landing on an arbitrary one of five is worse than not landing at all: the
-    // list changes, the view does not.
-    expect(onProjectImported).not.toHaveBeenCalled();
-  });
-
-  it("asks the verdict, not the request: a create the server refused answers null and reports nothing", async () => {
-    const onProjectImported = vi.fn();
-    const onProjectsChanged = vi.fn();
-    const state = handoff(
-      { create: vi.fn(async () => null) },
-      { onProjectImported, onProjectsChanged },
-    );
-    tickRow(0);
-    fireEvent.click(createSelectedButton());
-
-    await waitFor(() => expect(state.create).toHaveBeenCalledTimes(1));
-    await flush();
-    expect(onProjectImported).not.toHaveBeenCalled();
-    expect(onProjectsChanged).not.toHaveBeenCalled();
-  });
-
-  it("reports nothing the click did not create: skips, blocked and failed rows stay silent", async () => {
-    const onProjectImported = vi.fn();
-    const onProjectsChanged = vi.fn();
-    const state = handoff(
-      {
-        create: vi.fn(async () =>
-          createResponse([
-            // A real `project_id` on the already-created skip, exactly as
-            // `bundle_service.py:2990-2996` answers it: reporting this would append
-            // - or open - a project that already existed before the click.
-            createdItem({
-              status: "skipped",
-              project_id: "project-already-there",
-              reason: "already_created",
-            }),
-            createdItem({
-              key: "Cable_clip",
-              status: "blocked",
-              project_id: null,
-              reason: "unresolved_directory",
-            }),
-            createdItem({
-              key: "Legacy_vase",
-              status: "failed",
-              project_id: null,
-              reason: "the door refused",
-            }),
-          ]),
-        ),
-      },
-      { onProjectImported, onProjectsChanged },
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Select all shown" }));
-    fireEvent.click(createSelectedButton());
-
-    await waitFor(() => expect(state.create).toHaveBeenCalledTimes(1));
-    await flush();
-    expect(onProjectImported).not.toHaveBeenCalled();
-    expect(onProjectsChanged).not.toHaveBeenCalled();
-  });
-
-  it("does not land on a skip that carries an id, even for a single-row click", async () => {
-    const onProjectImported = vi.fn();
-    const onProjectsChanged = vi.fn();
-    const state = handoff(
-      {
-        create: vi.fn(async () =>
-          createResponse([
-            createdItem({ status: "skipped", project_id: "project-already-there" }),
-          ]),
-        ),
-      },
-      { onProjectImported, onProjectsChanged },
-    );
-    tickRow(0);
-    fireEvent.click(createSelectedButton());
-
-    await waitFor(() => expect(state.create).toHaveBeenCalledTimes(1));
-    await flush();
-    expect(onProjectImported).not.toHaveBeenCalled();
-    expect(onProjectsChanged).not.toHaveBeenCalled();
-  });
-
-  it("lands from the detail pane's Create project on the one row it asked for", async () => {
-    const onProjectImported = vi.fn();
-    const state = handoff(
-      { create: vi.fn(async () => createResponse([createdItem()])) },
-      { onProjectImported },
-      makeReport([autoRow()]),
-    );
-    fireEvent.click(within(detail()).getByRole("button", { name: "Create project" }));
-
-    await waitFor(() => expect(state.create).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(onProjectImported).toHaveBeenCalledWith("project-moai"));
-  });
-
-  it("treats the name-only bulk door as a change to the list, never a landing", async () => {
-    const onProjectImported = vi.fn();
-    const onProjectsChanged = vi.fn();
-    const state = handoff(
-      {
-        create: vi.fn(async () =>
-          createResponse([
-            createdItem({ key: "Cable_clip", project_id: "project-cable" }),
-            createdItem({ key: "Sword_hilt", project_id: "project-sword" }),
-          ]),
-        ),
-      },
-      { onProjectImported, onProjectsChanged },
-    );
-    fireEvent.click(screen.getByRole("button", { name: /^Create low as name-only/ }));
-
-    await waitFor(() => expect(state.create).toHaveBeenCalledTimes(1));
-    await flush();
-    await waitFor(() => expect(onProjectsChanged).toHaveBeenCalledTimes(1));
-    expect(onProjectImported).not.toHaveBeenCalled();
-  });
-
-});
-
-describe("BundleReviewView bulk extract and create", () => {
-  /** The two bulk archive doors, read as the operator sees them: the same count
-   *  and the same gate, from the same `extractableSelected` array. */
-  function bothDoors(): { disabled: [boolean, boolean]; counts: [string, string] } {
-    const plain = screen.getByRole("button", {
-      name: /^Extract selected archives \(/,
-    }) as HTMLButtonElement;
-    const bulk = screen.getByRole("button", {
-      name: /^Extract and create \(/,
-    }) as HTMLButtonElement;
-    const count = (node: HTMLButtonElement) => node.textContent?.match(/\((\d+)\)$/)?.[1] ?? "";
-    return { disabled: [plain.disabled, bulk.disabled], counts: [count(plain), count(bulk)] };
-  }
-
-  /** The inline confirm, found by its own attribute: it is not a landmark and not
-   *  a dialog - it lives in the bulk bar it was opened from. */
-  function confirmPanel(): HTMLElement | null {
-    return document.querySelector<HTMLElement>("[data-bulk-extract-and-create-confirm]");
-  }
-
-  /** The queue-level verdicts: one live region holding the summary and the named
-   *  verdicts. */
-  function bulkNotice(): HTMLElement | null {
-    return document.querySelector<HTMLElement>("[data-bulk-extract-and-create-notice]");
-  }
-
-  /** One archive's finished operation, with the create step the server reports. */
-  function createdOperation(
-    target: string,
-    projectId: string,
-    name: string,
-    status = "created",
-  ): Operation {
-    return makeOperation({
-      id: `op:${target}`,
-      target,
-      status: "done",
-      steps: [
-        makeOperationStep({ index: 0, op: "extract" }),
-        makeOperationStep({ index: 1, op: "move" }),
-        makeOperationStep({ index: 2, op: "register" }),
-        makeOperationStep({
-          index: 3,
-          op: "create-project",
-          result: { project_id: projectId, name, status, created: status === "created" },
-        }),
-      ],
-    });
-  }
-
-  it("states the aggregate payload and writes nothing until confirmed", async () => {
-    const state = makeState({ report: makeReport([alphaZip, betaZip]) });
-    renderView(state);
-    // The shared panels' mount read is the in-flight lookup, and their plan READ
-    // is held until it settles: flushing it here clears the detail pane's own
-    // sunk cost before the bulk door's plans are counted, which is what the
-    // assertion below is about (the bulk door plans once per archive, not the
-    // row's panel a second time).
-    await act(async () => {});
-    planOperationMock.mockClear();
-
-    fireEvent.click(selectionCheck(ALPHA_KEY));
-    fireEvent.click(selectionCheck(BETA_KEY));
-
-    const open = screen.getByRole("button", {
-      name: "Extract and create (2)",
-    }) as HTMLButtonElement;
-    expect(open.disabled).toBe(false);
-    fireEvent.click(open);
-
-    await waitFor(() => expect(confirmPanel()).toBeTruthy());
-
-    // ALPHA plans 2 members with 1 model, BETA 3 members with 1 model: one
-    // sentence, from the CENSUS the two extract plans reported. The figures the
-    // review does not measure (images, documents, nested archives) are not
-    // claimed at all - the deleted listing was their only source.
-    expect((confirmPanel() as HTMLElement).textContent).toContain(
-      "Extracting 2 archives: 2 models, 5 files in all.",
-    );
-    // One plan per archive, read once, before anything is queued. (The detail
-    // pane's own panels may have planned for the active row; that is a READ.)
-    expect(plannedExtractTargets()).toEqual([ALPHA_KEY, BETA_KEY]);
-    expect(
-      planOperationMock.mock.calls.filter(([input]) => input.workflow === "extract-and-create"),
-    ).toEqual([]);
-    expect(submitOperationMock).not.toHaveBeenCalled();
-    expect(state.waitAfterExtract).not.toHaveBeenCalled();
-  });
-
-  it("moves both bulk archive buttons together", () => {
-    renderView(makeState({ report: makeReport([moai, moaiZip, cableClip]) }));
-
-    expect(bothDoors()).toEqual({ disabled: [true, true], counts: ["0", "0"] });
-
-    fireEvent.click(selectionCheck(moaiZip.key));
-    expect(bothDoors()).toEqual({ disabled: [false, false], counts: ["1", "1"] });
-
-    // A ready row beside the archive is selected too, but it is not extractable:
-    // the count and the gate follow `isArchiveOnly`, not the selection length.
-    fireEvent.click(selectionCheck(moai.key));
-    expect(bothDoors()).toEqual({ disabled: [false, false], counts: ["1", "1"] });
-
-    // Ready rows alone: the same zero, and the same shut door, on both.
-    fireEvent.click(selectionCheck(moaiZip.key));
-    fireEvent.click(selectionCheck(cableClip.key));
-    expect(bothDoors()).toEqual({ disabled: [true, true], counts: ["0", "0"] });
-  });
-
-  it("gives a viewer neither bulk archive button", () => {
-    renderView(makeState({ report: makeReport([moaiZip]) }), false);
-
-    expect(screen.queryByRole("button", { name: /^Extract selected archives/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: /^Extract and create \(/ })).toBeNull();
-  });
-
-  it("drives one operation per archive and reports Created 2 projects", async () => {
-    submitOperationMock.mockImplementation(async input => {
-      const target = input.planId.replace("plan-extract:", "");
-      return createdOperation(target, target === ALPHA_KEY ? "p-alpha" : "p-beta", target.replace(/\.zip$/, ""));
-    });
-    const onProjectsChanged = vi.fn();
-    const onProjectImported = vi.fn();
-    const state = makeState({ report: makeReport([alphaZip, betaZip]) });
-    render(
-      <BundleReviewView
-        {...scanProps()}
-        state={state}
-        canContribute
-        onProjectsChanged={onProjectsChanged}
-        onProjectImported={onProjectImported}
-      />,
-    );
-
-    fireEvent.click(selectionCheck(ALPHA_KEY));
-    fireEvent.click(selectionCheck(BETA_KEY));
-    fireEvent.click(screen.getByRole("button", { name: "Extract and create (2)" }));
-    await waitFor(() => expect(confirmPanel()).toBeTruthy());
-    // The detail pane's own panel may have planned for the active row already:
-    // what this click drives is what happens from here on.
-    const plannedBefore = planOperationMock.mock.calls.length;
-    fireEvent.click(screen.getByRole("button", { name: "Extract and create 2 projects" }));
-
-    await waitFor(() => expect(bulkNotice()?.textContent).toContain("Created 2 projects."));
-
-    // One plan and one submit per archive, in queue order, each keyed on its own
-    // path - the ledger does the work the dead route used to.
-    expect(
-      planOperationMock.mock.calls
-        .slice(plannedBefore)
-        .filter(([input]) => input.workflow === "extract-and-create")
-        .map(([input]) => input.target),
-    ).toEqual([ALPHA_KEY, BETA_KEY]);
-    expect(submitOperationMock.mock.calls.map(([input]) => input.planId)).toEqual([
-      `plan-extract:${ALPHA_KEY}`,
-      `plan-extract:${BETA_KEY}`,
-    ]);
-    // Two archives is never a landing: there is no single project to land on, so
-    // the list is bumped and the operator stays in the queue.
-    expect(onProjectImported).not.toHaveBeenCalled();
-    expect(onProjectsChanged).toHaveBeenCalledTimes(1);
-    // Exactly one whole-library walk at the end; the bulk path never settles or
-    // extracts through the hook.
-    expect(state.refresh).toHaveBeenCalledTimes(1);
-    expect(state.afterExtract).not.toHaveBeenCalled();
-    expect(state.waitAfterExtract).not.toHaveBeenCalled();
-    expect(state.create).not.toHaveBeenCalled();
-  });
-
-  it("lands on the project when the click named exactly one archive", async () => {
-    submitOperationMock.mockResolvedValue(createdOperation(ALPHA_KEY, "p-alpha", "Alpha"));
-    const onProjectsChanged = vi.fn();
-    const onProjectImported = vi.fn();
-    const state = makeState({ report: makeReport([alphaZip]) });
-    render(
-      <BundleReviewView
-        {...scanProps()}
-        state={state}
-        canContribute
-        onProjectsChanged={onProjectsChanged}
-        onProjectImported={onProjectImported}
-      />,
-    );
-
-    fireEvent.click(selectionCheck(ALPHA_KEY));
-    fireEvent.click(screen.getByRole("button", { name: "Extract and create (1)" }));
-    await waitFor(() => expect(confirmPanel()).toBeTruthy());
-    fireEvent.click(screen.getByRole("button", { name: "Extract and create 1 project" }));
-
-    // Single-archive parity: the id is the create step's own project_id.
-    await waitFor(() => expect(onProjectImported).toHaveBeenCalledWith("p-alpha"));
-    // Landing already bumps the list (`handleProjectImported`), and leaving the
-    // queue would throw a walk away, so neither the bump nor the walk happens.
-    expect(onProjectsChanged).not.toHaveBeenCalled();
-    expect(state.refresh).not.toHaveBeenCalled();
-  });
-
-  it("the notice names every archive it acted on", async () => {
-    planOperationMock.mockImplementation(async input => {
-      if (input.workflow !== "extract-and-create") return extractOnlyPlanFor(input.target);
-      if (input.target === GAMMA_KEY) {
-        // The server's own zero-step answer: this archive already has a project,
-        // so nothing is submitted for it.
-        return makeExtractPlan(GAMMA_KEY, {
-          steps: [],
-          review: {
-            ...makeExtractPlan(GAMMA_KEY).review,
-            moves: 0,
-            creates: 0,
-            existing_project_id: "p-gamma",
-            existing_project_name: "Gamma",
-            move_list: [],
-            projects: [],
-          },
-        });
-      }
-      return extractPlanFor(input.target);
-    });
-    submitOperationMock.mockImplementation(async input => {
-      const target = input.planId.replace("plan-extract:", "");
-      if (target === BETA_KEY) {
-        // The server's own sentence for a run that could not finish.
-        return makeOperation({
-          id: `op:${target}`,
-          target,
-          status: "failed",
-          error: "the archive was deleted mid-run",
-        });
-      }
-      return createdOperation(target, "p-alpha", "Alpha");
-    });
-    const state = makeState({ report: makeReport([alphaZip, betaZip, gammaZip]) });
-    renderView(state);
-
-    fireEvent.click(screen.getByRole("button", { name: "Select all shown" }));
-    fireEvent.click(screen.getByRole("button", { name: "Extract and create (3)" }));
-    await waitFor(() => expect(confirmPanel()).toBeTruthy());
-    fireEvent.click(screen.getByRole("button", { name: "Extract and create 3 projects" }));
-
-    await waitFor(() => expect(bulkNotice()?.textContent).toContain("Created 1 project."));
-
-    // ONE container: a summary, then one line per archive, in queue order - not
-    // one live region per verdict, which would interrupt itself.
-    expect(document.querySelectorAll("[data-bulk-extract-and-create-notice]")).toHaveLength(1);
-    const notice = bulkNotice() as HTMLElement;
-    expect(notice.getAttribute("role")).toBe("status");
-    expect(notice.getAttribute("aria-live")).toBe("polite");
-    // The already-existing verdict wrote nothing, which is a notice, not an alarm.
-    expect(notice.getAttribute("role")).not.toBe("alert");
-
-    const text = notice.textContent ?? "";
-    expect(text).toContain("Alpha - Created project Alpha.");
-    expect(text).toContain(
-      "Beta - The project could not be created: the archive was deleted mid-run. Nothing was rolled back.",
-    );
-    expect(text).toContain(
-      "Gamma - Already created as project Gamma - this run created no second project.",
-    );
-    // Gamma never reached the ledger: the zero-step plan is the server's answer.
-    expect(submitOperationMock.mock.calls.map(([input]) => input.planId)).toEqual([
-      `plan-extract:${ALPHA_KEY}`,
-      `plan-extract:${BETA_KEY}`,
-    ]);
-    expect(state.create).not.toHaveBeenCalled();
-    expect(state.waitAfterExtract).not.toHaveBeenCalled();
-    expect(state.afterExtract).not.toHaveBeenCalled();
-    expect(state.refresh).toHaveBeenCalledTimes(1);
-  });
-
-  it("derives the confirm stale when the selection changes under it", async () => {
-    renderView(makeState({ report: makeReport([alphaZip, betaZip]) }));
-
-    fireEvent.click(selectionCheck(ALPHA_KEY));
-    const bulk = screen.getByRole("button", {
-      name: "Extract and create (1)",
-    }) as HTMLButtonElement;
-    fireEvent.click(bulk);
-    await waitFor(() => expect(confirmPanel()).toBeTruthy());
-
-    expect(document.querySelector("[data-bulk-extract-and-create-stale]")).toBeNull();
-    expect(
-      (screen.getByRole("button", { name: "Extract and create 1 project" }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(false);
-
-    // A second archive ticked under the open summary: the words on screen no
-    // longer describe what the button would write.
-    fireEvent.click(selectionCheck(BETA_KEY));
-
-    expect(document.querySelector("[data-bulk-extract-and-create-stale]")).toBeTruthy();
-    expect(
-      (screen.getByRole("button", { name: "Extract and create 1 project" }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(true);
-
-    // Escape is the confirm's keyboard cancel, and nothing has been written.
-    fireEvent.keyDown(document, { key: "Escape" });
-    await waitFor(() => expect(confirmPanel()).toBeNull());
-    expect(document.activeElement).toBe(bulk);
-    expect(submitOperationMock).not.toHaveBeenCalled();
-  });
-
-  it("does not let Escape abandon a run that is already writing", async () => {
-    // The submit is held open, so the run is mid-flight: the archive may already
-    // be being written and the progress line is the only door state on screen.
-    let finish: (value: Operation) => void = () => {};
-    submitOperationMock.mockReturnValue(
-      new Promise<Operation>(resolve => {
-        finish = resolve;
-      }),
-    );
-    const onProjectImported = vi.fn();
-    const state = makeState({ report: makeReport([alphaZip]) });
-    render(
-      <BundleReviewView
-        {...scanProps()}
-        state={state}
-        canContribute
-        onProjectImported={onProjectImported}
-      />,
-    );
-
-    fireEvent.click(selectionCheck(ALPHA_KEY));
-    fireEvent.click(screen.getByRole("button", { name: "Extract and create (1)" }));
-    await waitFor(() => expect(confirmPanel()).toBeTruthy());
-    fireEvent.click(screen.getByRole("button", { name: "Extract and create 1 project" }));
-
-    await waitFor(() =>
-      expect(document.querySelector("[data-bulk-extract-and-create-progress]")).toBeTruthy(),
-    );
-    // The confirm is gone because the click was answered, not cancelled: there is
-    // no Cancel left in the bar to take the write back.
-    expect(confirmPanel()).toBeNull();
-    const bar = document.querySelector<HTMLElement>("[data-bulk-extract-and-create-bar]");
-    expect(bar).toBeTruthy();
-    expect(within(bar as HTMLElement).queryByRole("button", { name: "Cancel" })).toBeNull();
-    expect(submitOperationMock).toHaveBeenCalledTimes(1);
-
-    // Escape belongs to the confirm and the planning pass; a run that is already
-    // writing projects is deliberately not cancellable.
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(document.querySelector("[data-bulk-extract-and-create-progress]")).toBeTruthy();
-    expect(state.refresh).not.toHaveBeenCalled();
-
-    await act(async () => {
-      finish(createdOperation(ALPHA_KEY, "p-alpha", "Alpha"));
-    });
-    await waitFor(() => expect(bulkNotice()?.textContent).toContain("Created project Alpha."));
-    // One archive is a landing: the id goes to the host and the queue is not
-    // re-walked, exactly as the one-archive bulk landing pins.
-    expect(onProjectImported).toHaveBeenCalledWith("p-alpha");
-    expect(state.refresh).not.toHaveBeenCalled();
-  });
-});
 
 describe("BundleReviewView storage scan on an unresolved row", () => {
   // The row's folder is not registered, so a scan is the one action that can
   // change the verdict. The control lives in the detail pane: the listbox keeps
   // exactly one tab stop and no option gains a focusable control.
-  it("offers the scan in the detail pane for an unregistered folder", () => {
-    const onScan = vi.fn();
+  it("offers the scan in the detail pane for an unregistered folder", async () => {
+    const onScanChanged = vi.fn();
     renderView(makeState({ report: makeReport([legacyVase]) }), true, {
       canScan: true,
-      onScan,
+      onScanChanged,
     });
 
     fireEvent.click(rowElement("Legacy_vase"));
@@ -4410,8 +3585,17 @@ describe("BundleReviewView storage scan on an unresolved row", () => {
       1,
     );
 
+    // The door is the shared operation surface: pressing it asks for the plan
+    // for THIS row's folder, and nothing is submitted.
     fireEvent.click(action);
-    expect(onScan).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(planOperationMock).toHaveBeenCalledWith({
+        workflow: "library-scan",
+        target: "Legacy_vase",
+        params: {},
+      }),
+    );
+    expect(submitOperationMock).not.toHaveBeenCalled();
   });
 
   it("keeps the list row free of controls and the listbox at one tab stop", () => {
@@ -4453,7 +3637,7 @@ describe("BundleReviewView storage scan on an unresolved row", () => {
         canContribute
         scan={makeScanState()}
         canScan={false}
-        onScan={vi.fn()}
+        onScanChanged={vi.fn()}
       />,
     );
 
@@ -4670,6 +3854,34 @@ function extractOnlyPlanFor(target: string): OperationPlan {
       move_list: [],
       projects: [],
     },
+  };
+}
+
+/** The plan a `create-project` door is issued from: one project, and the files
+ *  it will hold. Nothing in this ticket lets a create happen any other way. */
+function createPlanFor(target: string, overrides: Partial<OperationPlan> = {}): OperationPlan {
+  return {
+    plan_id: `plan-create:${target}`,
+    workflow: "create-project",
+    target,
+    steps: [{ index: 0, op: "create-project", summary: "create 1 project" }],
+    review: {
+      workflow: "create-project",
+      target,
+      moves: 0,
+      creates: 1,
+      adopts: 0,
+      deletes: 0,
+      members: 3,
+      groups: [],
+      cover: null,
+      excluded: [],
+      existing_project_id: null,
+      existing_project_name: null,
+      move_list: [],
+      projects: [{ name: "Moai statue", root: target, members: 3 }],
+    },
+    ...overrides,
   };
 }
 
@@ -4906,12 +4118,10 @@ describe("the split door", () => {
     });
 
     // (c) No create was attempted for a shape the server refuses.
-    const create = within(detail()).getByRole("button", {
-      name: "Create project",
-    }) as HTMLButtonElement;
-    expect(create.disabled).toBe(true);
-    fireEvent.click(create);
-    expect(state.create).not.toHaveBeenCalled();
+    const door = createDoor() as HTMLButtonElement;
+    expect(door.disabled).toBe(true);
+    fireEvent.click(door);
+    expect(createPlans()).toHaveLength(0);
   });
 
   it("offers one action labelled with the outcome, not a preview/apply pair", async () => {
@@ -5039,12 +4249,128 @@ describe("the split door", () => {
       (within(importAs).getByRole("radio", { checked: true }) as HTMLInputElement).value,
     ).toBe("generic");
 
-    fireEvent.click(within(detail()).getByRole("button", { name: "Create project" }));
+    const params = await pressCreate();
 
-    expect(state.create).toHaveBeenCalledTimes(1);
-    const items = vi.mocked(state.create).mock.calls[0][0];
-    expect(items[0]).toMatchObject({ key: "Multi", auto: true });
-    expect(items[0]).not.toHaveProperty("shape");
+    expect(createPlans()).toHaveLength(1);
+    expect(params.bundle).toMatchObject({ auto: true });
+    expect(params.bundle).not.toHaveProperty("shape");
+  });
+});
+
+describe("BundleReviewView one queue, one write", () => {
+  it("keeps a marker-matched created row behind Show created", () => {
+    // The app's own marker is the app's record of having made the project, so
+    // the row stays where it always was - unlike a row whose FILES matched, which
+    // the list shows (Mf-70eq).
+    const markerMatched = makeBundle({
+      key: "Marker_created",
+      title: "Marker created",
+      existing_project_id: "7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+      existing_project_name: "Marker created",
+      existing_project_match: "marker",
+      status: "blocked",
+      blocked_reason: "unresolved_directory",
+      assets_total: 4,
+    });
+    render(
+      <VisibilityHarness initial={makeState({ report: makeReport([markerMatched]) })} />,
+    );
+
+    // The default toggles hide it, and the queue says why it is empty.
+    expect(screen.getByText("Every detected bundle has a project.")).toBeTruthy();
+    expect(listboxOrNull()).toBeNull();
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Show created" }));
+
+    expect(rowKeys()).toEqual(["Marker_created"]);
+    expect(statusCell("Marker_created")).toBeTruthy();
+  });
+
+  it("writes nothing except through the operation surface", async () => {
+    // The module surface itself: there is no direct-write call left to make.
+    const bundles = await import("../../lib/api/bundles");
+    expect("createBundles" in bundles).toBe(false);
+
+    const state = makeState({ report: makeReport([moai, cableClip]) });
+    renderView(state);
+
+    // Moving the active row posts nothing: a plan is asked for on PRESS.
+    fireEvent.click(rowElement(cableClip.key));
+    expect(planOperationMock).not.toHaveBeenCalled();
+    expect(submitOperationMock).not.toHaveBeenCalled();
+
+    fireEvent.click(rowElement(moai.key));
+
+    submitOperationMock.mockResolvedValue({
+      id: "op-create",
+      workflow: "create-project",
+      target: moai.key,
+      status: "done",
+      submitted_by: "ada",
+      created_at: "2026-01-01T00:00:00Z",
+      started_at: null,
+      finished_at: "2026-01-01T00:00:01Z",
+      error: null,
+      undo_state: "none",
+      superseded_by: null,
+      steps: [
+        {
+          index: 0,
+          op: "create-project",
+          status: "done",
+          result: { status: "created", name: "Moai statue", project_id: "project-moai" },
+          error: null,
+          started_at: null,
+          finished_at: null,
+        },
+      ],
+    });
+
+    // The ONE create: a plan on the press, and the review's action is the only
+    // thing that submits - and it submits the plan id, nothing else.
+    fireEvent.click(createDoor() as HTMLButtonElement);
+    await waitFor(() => expect(createPlans()).toHaveLength(1));
+    expect(submitOperationMock).not.toHaveBeenCalled();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Create 'Moai statue' from 3 files" }),
+    );
+    await waitFor(() => expect(submitOperationMock).toHaveBeenCalledTimes(1));
+    const [submitted] = submitOperationMock.mock.calls[0];
+    expect(Object.keys(submitted).sort()).toEqual(["idempotencyKey", "planId"]);
+
+    // The other two writes the queue owns are the hook's own, and they are the
+    // hook's: the queue never reaches past it.
+    fireEvent.click(within(detail()).getByRole("button", { name: "Dismiss" }));
+    expect(state.dismiss).toHaveBeenCalledWith([moai.key], true);
+    expect(state.dismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers exactly four bulk doors, none of them a create", async () => {
+    const state = makeState({ report: makeReport([moai, cableClip, moaiZip]) });
+    renderView(state);
+
+    fireEvent.click(screen.getByRole("button", { name: "Select all shown" }));
+
+    const actions = screen.getByRole("group", { name: "Bundle actions" });
+    // Three buttons and the live count, and not one of them makes a project: a
+    // create is one row at a time, through the review the server computed.
+    expect(within(actions).getAllByRole("button").map(button => button.textContent)).toEqual([
+      "Extract selected archives (1)",
+      // Both creatable rows already carry a creator and a licence, so neither
+      // names a page with a gap to fill.
+      "Enrich selected (0 of 3)",
+      "Dismiss selected (3)",
+    ]);
+    expect(within(actions).queryByRole("button", { name: /create/i })).toBeNull();
+    expect(within(actions).getByText("3 bundles selected").getAttribute("aria-live")).toBe(
+      "polite",
+    );
+
+    // The one create door is in the detail pane, and it is a trigger: pressing it
+    // is what asks the server for a plan.
+    expect(createPlans()).toHaveLength(0);
+    fireEvent.click(createDoor() as HTMLButtonElement);
+    await waitFor(() => expect(createPlans()).toHaveLength(1));
   });
 });
 

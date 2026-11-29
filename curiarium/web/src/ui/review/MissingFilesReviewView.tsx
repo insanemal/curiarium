@@ -21,11 +21,11 @@ type Props = {
   onRefresh: () => void;
   onAssetsFiled: () => void;
   /**
-   * App's `scanFromShell`: the shell's sticky arm plus its one `run`. Both doors
-   * in the queue (the panel and the empty state) hand this down, so the poll
-   * stays alive after the operator leaves for the library.
+   * The shell's one change signal. Both doors in the queue (the panel and the
+   * empty state) hand it to the shared scan action, so a submitted scan is
+   * adopted by the active-work chip from any view.
    */
-  onScan: () => void;
+  onScanChanged?: () => void;
   /** App's `handleFoldersChanged`: a card's settled Re-scan creates folders, so
    *  the sidebar tree must refetch. */
   onFoldersChanged: () => void;
@@ -68,8 +68,8 @@ const SCAN_LABELS: Record<MissingScanOutcome, string> = {
  * scan this hook read itself.
  *
  * The queue no longer starts a scan itself: both of its doors (the panel and
- * the empty-state action) hand the shell's `scanFromShell`, so the shell's
- * sticky arm is set before `run()` and the poll keeps running after the operator
+ * the empty-state action) are the shared operation surface, and the shell's
+ * active-work chip follows the queued `library-scan` row after the operator
  * leaves Review for the library.
  */
 export default function MissingFilesReviewView({
@@ -80,7 +80,7 @@ export default function MissingFilesReviewView({
   assetsVersion,
   onRefresh,
   onAssetsFiled,
-  onScan,
+  onScanChanged,
   onFoldersChanged,
   onUnauthorized,
   slicerSettings,
@@ -100,7 +100,12 @@ export default function MissingFilesReviewView({
       lastRefreshedLabel={SCAN_LABELS[missingScan]}
       onRefresh={onRefresh}
     >
-      <LibraryScanPanel state={state} canContribute={canContribute} onScan={onScan} />
+      <LibraryScanPanel
+        state={state}
+        canContribute={canContribute}
+        onScanChanged={onScanChanged}
+        onUnauthorized={onUnauthorized}
+      />
       <AssetGrid
         missingOnly
         missingScan={missingScan}
@@ -113,7 +118,8 @@ export default function MissingFilesReviewView({
               state={state}
               canContribute={canContribute}
               surface="empty"
-              onScan={onScan}
+              onChanged={onScanChanged}
+              onUnauthorized={onUnauthorized}
             />
           ) : undefined
         }

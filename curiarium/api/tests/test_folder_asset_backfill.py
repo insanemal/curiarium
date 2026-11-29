@@ -26,12 +26,12 @@ from sqlmodel import Session, select
 
 import asset_file_service
 import asset_service
-import audit
 import bundle_service
 import db
 import folder_paths
 import library_scan
 import main
+import project_create_service
 import settings_service
 from db import engine
 from migrations import run_migrations
@@ -189,13 +189,37 @@ def scan() -> library_scan.ScanState:
     return state
 
 
-def audit_ctx() -> audit.AuditContext:
-    return audit.AuditContext(
-        actor=audit.Actor(username="admin", role="admin", kind="session"),
-        request_id="test-request",
-        method="POST",
-        path="/bundles/create",
-    )
+def create_bundle(key: str) -> project_create_service.CreateOutcome:
+    """Create the project the row describes: the two primitives the deleted door called.
+
+    `resolve_create` is the read half (the row's refusals, the member set, the
+    dedupe identity and the contains-bundles belt) and `bundle_service.create_project`
+    is the write half; the audit record is the operation's now, so this helper
+    writes none.
+    """
+    item = bundle_service.BundleCreateItem(key=key)
+    with Session(engine) as session:
+        asset_index = project_create_service.project_assets_index(session)
+        resolution = bundle_service.resolve_create(
+            session, item, bundle_service.bundle_lookup(key), asset_index=asset_index
+        )
+        assert resolution.refusal is None, resolution.refusal
+        return bundle_service.create_project(
+            session,
+            key=resolution.key,
+            name=resolution.name,
+            members=resolution.members,
+            model_ids=resolution.model_ids,
+            marker=resolution.marker,
+            groups=resolution.groups,
+            excluded_groups=sorted(resolution.excluded_names),
+            cover_asset_id=(resolution.cover or {}).get("asset_id"),
+            dedupe=resolution.dedupe,
+            refuse=resolution.refuse,
+            asset_index=asset_index,
+            origin=project_create_service.ORIGIN_DETECTION,
+            project_origin="imported",
+        )
 
 
 def auth_header(client: TestClient) -> dict:
@@ -551,11 +575,8 @@ def test_a_rescan_links_a_legacy_folder_and_its_bundle_becomes_creatable(
     assert ready["status"] == "ready"
     assert ready["blocked_reason"] is None
 
-    created = bundle_service.create_bundles(
-        [bundle_service.BundleCreateItem(key=bundle_relative)], audit_ctx()
-    )
-    assert created["created"] == 1, created
-    assert created["blocked"] == 0
+    created = create_bundle(bundle_relative)
+    assert created.status == project_create_service.STATUS_CREATED, created
 
 
 def test_an_ambiguous_legacy_folder_stays_unlinked_and_is_visible(

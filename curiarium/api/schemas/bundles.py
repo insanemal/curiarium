@@ -1,4 +1,4 @@
-"""The bundle detection report and the two confirmed actions (Mf-vwqf).
+"""The bundle detection report and its one confirmed action (Mf-vwqf).
 
 The report is computed from disk on every read, so nothing here is stored: the
 response is a snapshot of what the storage root looks like right now. Every class
@@ -6,21 +6,14 @@ is prefixed `Bundle` because the OpenAPI fixtures pin bare component refs and a
 generic `CountsOut` would collide with a future domain.
 """
 
-from typing import Dict, List, Optional
+from typing import List, Optional
 
 from pydantic import BaseModel, ConfigDict
-
-from .batch import BatchFailure
 
 __all__ = [
   "BundleArchiveOut",
   "BundleCoverCandidateOut",
-  "BundleCoverChoiceIn",
   "BundleCoverOut",
-  "BundleCreateItemIn",
-  "BundleCreateItemOut",
-  "BundleCreateRequest",
-  "BundleCreateResponse",
   "BundleDetectCountsOut",
   "BundleDetectItemOut",
   "BundleDismissRequest",
@@ -332,76 +325,6 @@ class BundleReportOut(BaseModel):
   # Every path the walk refused to offer, one reason each. An empty list is a
   # legitimate answer ("nothing was refused"), never an omission.
   refused: List[BundleRefusalOut] = []
-
-
-class BundleCoverChoiceIn(BaseModel):
-  """The operator's cover decision on the guided panel.
-
-  `mode` is `asset` (set this registered image) or `none` (no cover). OMITTING
-  the whole field means the engine's own choice stands, which is why the field
-  is optional rather than a nullable asset id: an absent choice and a deliberate
-  "no cover" must not be the same request.
-  """
-
-  model_config = ConfigDict(extra="forbid")
-  mode: str
-  asset_id: Optional[str] = None
-
-
-class BundleCreateItemIn(BaseModel):
-  """One confirmed bundle; a key the fresh report does not know is `failed`."""
-
-  model_config = ConfigDict(extra="forbid")
-  key: str
-  name: Optional[str] = None
-  name_only: bool = False
-  # The compound row's foreign groups the operator says are NOT this product.
-  # Additive and defaulted, so a pre-existing payload still validates; each name
-  # must be a group the report marked `separable`, else the item fails.
-  exclude_groups: List[str] = []
-  # One of the row's `matches` shapes; None means the row's recommended shape.
-  # An unoffered shape answers `failed`/`unknown shape`.
-  shape: Optional[str] = None
-  # AUTO (Mf-yz9e): one action, high confidence only. The server refuses every
-  # other band and every shape it cannot do safely; a client never decides a band.
-  auto: bool = False
-  # The cover the operator chose; absent means the engine's choice.
-  cover: Optional[BundleCoverChoiceIn] = None
-  # The metadata the operator ACCEPTED, field -> value (an edit) or None (a
-  # dismiss). When present, fields absent from this map are NEVER written, so a
-  # licence the operator did not accept is never written. Absent = legacy create.
-  metadata: Optional[Dict[str, Optional[str]]] = None
-
-
-class BundleCreateRequest(BaseModel):
-  """The confirmed selection. Partial success is the contract, like `/assets/batch/*`."""
-
-  model_config = ConfigDict(extra="forbid")
-  items: List[BundleCreateItemIn] = []
-
-
-class BundleCreateItemOut(BaseModel):
-  """What happened to one item: created, skipped, blocked or failed."""
-
-  key: str
-  # created | skipped | blocked | failed
-  status: str
-  project_id: Optional[str] = None
-  name: Optional[str] = None
-  assets_added: int = 0
-  skipped_assets: int = 0
-  failed_assets: List[BatchFailure] = []
-  reason: Optional[str] = None
-
-
-class BundleCreateResponse(BaseModel):
-  """Per-status counters plus one result per requested item."""
-
-  created: int = 0
-  skipped: int = 0
-  blocked: int = 0
-  failed: int = 0
-  results: List[BundleCreateItemOut] = []
 
 
 class BundleDismissRequest(BaseModel):

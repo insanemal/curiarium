@@ -348,6 +348,82 @@ def project_by_id(client: TestClient, actor: Actor, project_id: str) -> dict:
     return {project["id"]: project for project in response.json()}[project_id]
 
 
+# The fields a confirmed detection row carries, in ONE place: `key` is the plan's
+# target and `name` is the plan's own param, so everything else is `params.bundle`.
+BUNDLE_ITEM_FIELDS = ("shape", "name_only", "exclude_groups", "auto", "cover", "metadata")
+
+
+def plan_bundle_create(client: TestClient, actor: Actor, item: dict) -> Response:
+    """The `create-project` plan for one confirmed row: the create's review, no write.
+
+    The deleted `POST /bundles/create` door is this plan plus `POST /operations`, so
+    every create case below drives the SAME two routes the client drives. `key` is
+    the target and `name` is the planner's own param; the rest of the item is the
+    confirmable bundle.
+    """
+    params: dict = {}
+    if item.get("name") is not None:
+        params["name"] = item["name"]
+    params["bundle"] = {field: item[field] for field in BUNDLE_ITEM_FIELDS if field in item}
+    return client.post(
+        "/operations/plan",
+        json={"workflow": "create-project", "target": item["key"], "params": params},
+        headers=bearer(actor.token),
+    )
+
+
+def create(client: TestClient, actor: Actor, items: list[dict]) -> dict:
+    """Confirm these rows over HTTP: plan, submit, run, and answer the old wire shape.
+
+    One plan then one submit per item, run to completion. A plan that refuses is
+    that item's `failed` carrying the plan's OWN sentence (the refusals moved from
+    the item to the review), a run whose create answered `already_created` is
+    `skipped`, and anything else is `created` with the step's project id and its
+    member count. Nothing here decides anything: every number is the server's.
+    """
+    body = {"created": 0, "skipped": 0, "blocked": 0, "failed": 0, "results": []}
+    for item in items:
+        planned = plan_bundle_create(client, actor, item)
+        if planned.status_code != 200:
+            body["failed"] += 1
+            body["results"].append(
+                {
+                    "key": item["key"],
+                    "status": "failed",
+                    "project_id": None,
+                    "name": None,
+                    "assets_added": 0,
+                    "reason": planned.json().get("detail"),
+                }
+            )
+            continue
+        submitted = client.post(
+            "/operations",
+            json={"plan_id": planned.json()["plan_id"], "idempotency_key": uuid4().hex},
+            headers=bearer(actor.token),
+        )
+        assert submitted.status_code == 202, submitted.text
+        run_to_completion()
+        response = client.get(f"/operations/{submitted.json()['id']}", headers=bearer(actor.token))
+        assert response.status_code == 200, response.text
+        operation = response.json()
+        assert operation["status"] == "done", operation
+        result = next(step for step in operation["steps"] if step["op"] == "create-project")["result"]
+        created = result["created"]
+        body["created" if created else "skipped"] += 1
+        body["results"].append(
+            {
+                "key": item["key"],
+                "status": "created" if created else "skipped",
+                "project_id": result["project_id"],
+                "name": result["name"],
+                "assets_added": result["members"],
+                "reason": None if created else result["status"],
+            }
+        )
+    return body
+
+
 # --- the acceptance paths ---------------------------------------------------
 
 
@@ -375,10 +451,8 @@ def test_create_from_the_report_returns_one_project(
     assert row["cover"]["rel_path"] == f"{MOAI}/images/3.jpg", "the largest preview is the cover"
     assert row["cover"]["reason"] == "largest-image"
 
-    response = client.post("/bundles/create", json={"items": [{"key": MOAI}]}, headers=bearer(contributor.token))
+    created = create(client, contributor, [{"key": MOAI}])
 
-    assert response.status_code == 200, response.text
-    created = response.json()
     assert created["created"] == 1
     project_id = created["results"][0]["project_id"]
     project = project_by_id(client, contributor, project_id)
@@ -396,7 +470,7 @@ def test_create_from_the_report_returns_one_project(
     # previews AND the two marker documents - the same ten the row above counts, so
     # membership and the row's facts cannot disagree.
     assert len(project_asset_ids(client, contributor, project_id)) == 10
-    assert created["results"][0]["assets_added"] == 10
+    assert created["results"][0]["assets_added"] == 10, "the step's own member count is the wire's"
 
 
 def test_a_viewer_can_read_the_report_but_cannot_create_or_dismiss(
@@ -409,7 +483,11 @@ def test_a_viewer_can_read_the_report_but_cannot_create_or_dismiss(
     assert report_for(client, viewer)["counts"]["total"] == 1
 
     refused = permissions.DENY_DETAIL[permissions.CONTRIBUTE]
-    create = client.post("/bundles/create", json={"items": [{"key": MOAI}]}, headers=bearer(viewer.token))
+    create = client.post(
+        "/operations/plan",
+        json={"workflow": "create-project", "target": MOAI, "params": {"bundle": {}}},
+        headers=bearer(viewer.token),
+    )
     dismiss = client.post(
         "/bundles/dismiss",
         json={"keys": [MOAI], "dismissed": True},
@@ -425,17 +503,13 @@ def test_a_viewer_can_read_the_report_but_cannot_create_or_dismiss(
 
 
 def test_an_unknown_key_creates_nothing_and_never_fails(client: TestClient, contributor: Actor) -> None:
-    """The client's key is never trusted: an unknown one is a per-item failure, not a 500."""
-    response = client.post(
-        "/bundles/create",
-        json={"items": [{"key": "does/not/exist"}]},
-        headers=bearer(contributor.token),
-    )
+    """The client's key is never trusted: an unknown one is refused at the plan, not a 500."""
+    response = plan_bundle_create(client, contributor, {"key": "does/not/exist"})
 
-    assert response.status_code == 200, response.text
-    body = response.json()
-    assert body["created"] == 0 and body["failed"] == 1
-    assert body["results"][0]["reason"] == "unknown bundle"
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == "unknown bundle: does/not/exist", (
+        "the plan's own sentence, the split planner's spelling"
+    )
     assert project_ids(client, contributor) == []
 
 
@@ -692,9 +766,9 @@ def test_the_owners_ice_dragon_gains_creator_and_licence(
     assert after["enrichment"]["source_url"] == DRAGON_URL
     assert after["detector"] == "engine:one-project", "enrichment never rewrites the ranking"
 
-    created = client.post("/bundles/create", json={"items": [{"key": DRAGON_KEY}]}, headers=bearer(contributor.token))
-    assert created.status_code == 200, created.text
-    project_id = created.json()["results"][0]["project_id"]
+    created = create(client, contributor, [{"key": DRAGON_KEY}])
+    assert created["created"] == 1, created
+    project_id = created["results"][0]["project_id"]
     project = project_by_id(client, contributor, project_id)
     assert project["creator"] == "P1lotz"
     assert project["licence"] == "CC BY-NC-SA"
@@ -888,8 +962,8 @@ def test_an_enriched_project_is_never_edited_by_a_later_enrich(
     stub_thing_page(monkeypatch, fixture_html("thing-5390184.json"))
     assert run_enrich(client, [DRAGON_KEY], headers=bearer(contributor.token))["fetched"] == 1
 
-    created = client.post("/bundles/create", json={"items": [{"key": DRAGON_KEY}]}, headers=bearer(contributor.token))
-    project_id = created.json()["results"][0]["project_id"]
+    created = create(client, contributor, [{"key": DRAGON_KEY}])
+    project_id = created["results"][0]["project_id"]
     renamed = client.patch(
         f"/project/{project_id}",
         json={"creator": "A Human"},
@@ -1012,10 +1086,17 @@ def test_the_committed_openapi_fixture_declares_the_group_component() -> None:
         "separable": "boolean",
     }
     assert "groups" in fixture["BundleDetectItemOut"]["properties"]
-    create_item = fixture["BundleCreateItemIn"]
-    assert "exclude_groups" not in create_item.get("required", []), "the field is additive, never required"
-    assert create_item["properties"]["exclude_groups"]["type"] == "array"
-    assert create_item["properties"]["exclude_groups"]["items"]["type"] == "string"
+    # And the confirmed-row models are gone with their door (ADR 0015): the
+    # confirmation is a plan's `params.bundle` now, which no response model
+    # describes, so a component for it would be a wire contract nobody serves.
+    for deleted in (
+        "BundleCoverChoiceIn",
+        "BundleCreateItemIn",
+        "BundleCreateItemOut",
+        "BundleCreateRequest",
+        "BundleCreateResponse",
+    ):
+        assert deleted not in fixture, f"{deleted} outlived the route it described"
 
 
 def test_the_route_serves_the_engines_whole_ranking(client: TestClient, contributor: Actor, isolated_storage: Path) -> None:
@@ -1120,9 +1201,10 @@ def test_the_committed_openapi_fixture_declares_the_match_and_shape_fields() -> 
     assert fixture["BundleDetectItemOut"]["properties"]["matches"]["items"]["$ref"] == (
         "#/components/schemas/BundleMatchOut"
     )
-    create_item = fixture["BundleCreateItemIn"]
-    assert "shape" not in create_item.get("required", []), "the field is additive, never required"
-    assert create_item["properties"]["shape"]["anyOf"] == [{"type": "string"}, {"type": "null"}]
+    # The row's own shape offers are the ENGINE's, served on the row and pinned
+    # above; a per-item `shape` field on a create body no longer exists, so the only
+    # place an operator's choice is described is the plan's review.
+    assert "BundleCreateItemIn" not in fixture
 
 
 # --- the create follows the chosen shape (Mf-ao6r) --------------------------
@@ -1148,14 +1230,8 @@ def test_a_create_over_http_records_the_chosen_shape(
     assert row["metadata_shape"] == "split-top-folders", "the recommendation is the other outcome, not this one"
     assert "one-project" in [match["shape"] for match in row["matches"]]
 
-    response = client.post(
-        "/bundles/create",
-        json={"items": [{"key": COLLECTION_KEY, "shape": "one-project"}]},
-        headers=bearer(contributor.token),
-    )
+    created = create(client, contributor, [{"key": COLLECTION_KEY, "shape": "one-project"}])
 
-    assert response.status_code == 200, response.text
-    created = response.json()
     assert created["created"] == 1 and created["failed"] == 0, created
     project_id = created["results"][0]["project_id"]
     marker = project_by_id(client, contributor, project_id)["metadata_json"]["_bundle"]
@@ -1177,14 +1253,8 @@ def test_a_shape_less_create_over_http_records_the_recommended_shape(
     row = row_for(report_for(client, contributor), STAGETOP_KEY)
     assert row["metadata_shape"] == "one-project"
 
-    response = client.post(
-        "/bundles/create",
-        json={"items": [{"key": STAGETOP_KEY}]},
-        headers=bearer(contributor.token),
-    )
+    created = create(client, contributor, [{"key": STAGETOP_KEY}])
 
-    assert response.status_code == 200, response.text
-    created = response.json()
     assert created["created"] == 1 and created["failed"] == 0, created
     project_id = created["results"][0]["project_id"]
     marker = project_by_id(client, contributor, project_id)["metadata_json"]["_bundle"]
@@ -1199,14 +1269,8 @@ def test_an_unoffered_shape_over_http_fails_and_creates_nothing(
     moai_bundle(isolated_storage)
     scan()
 
-    response = client.post(
-        "/bundles/create",
-        json={"items": [{"key": MOAI, "shape": "bogus"}]},
-        headers=bearer(contributor.token),
-    )
+    body = create(client, contributor, [{"key": MOAI, "shape": "bogus"}])
 
-    assert response.status_code == 200, response.text
-    body = response.json()
     assert body["created"] == 0 and body["failed"] == 1, body
     assert body["results"][0]["status"] == "failed"
     assert body["results"][0]["reason"] == "unknown shape"
@@ -1283,20 +1347,10 @@ def test_creating_a_split_recommendation_fails_with_needs_arrange_and_writes_not
         match["shape"] == "split-top-folders" and match["creatable"] is False for match in row["matches"]
     ), "the fixture must offer the split this test refuses"
 
-    refused = client.post(
-        "/bundles/create",
-        json={"items": [{"key": COLLECTION_KEY, "shape": "split-top-folders"}]},
-        headers=bearer(contributor.token),
-    )
+    planned = plan_bundle_create(client, contributor, {"key": COLLECTION_KEY, "shape": "split-top-folders"})
 
-    assert refused.status_code == 200, refused.text
-    body = refused.json()
-    assert (body["created"], body["failed"]) == (0, 1), body
-    result = body["results"][0]
-    assert result["status"] == "failed"
-    assert result["reason"] == "needs-arrange"
-    assert result["project_id"] is None
-    assert result["assets_added"] == 0
+    assert planned.status_code == 409, planned.text
+    assert planned.json()["detail"] == "needs-arrange", "the reason is the create's own sentence"
     assert project_ids(client, contributor) == [], "a refused shape writes no project"
     with Session(engine) as session:
         markers = [
@@ -1306,12 +1360,8 @@ def test_creating_a_split_recommendation_fails_with_needs_arrange_and_writes_not
         ]
     assert markers == [], "a refused shape writes no marker for a later arrange step to trip over"
 
-    created = client.post(
-        "/bundles/create", json={"items": [{"key": AGREEING_KEY}]}, headers=bearer(contributor.token)
-    )
+    made = create(client, contributor, [{"key": AGREEING_KEY}])
 
-    assert created.status_code == 200, created.text
-    made = created.json()
     assert (made["created"], made["failed"]) == (1, 0), made
     project_id = made["results"][0]["project_id"]
     marker = project_by_id(client, contributor, project_id)["metadata_json"]["_bundle"]
@@ -1438,20 +1488,11 @@ def pdf_pile_bundle(root: Path) -> Path:
     return bundle
 
 
-def create_items(client: TestClient, actor: Actor, items: list[dict]) -> dict:
-    response = client.post("/bundles/create", json={"items": items}, headers=bearer(actor.token))
-    assert response.status_code == 200, response.text
-    return response.json()
-
-
-def bundle_audit_rows(key: str) -> list[dict]:
+def audit_rows_for(action: str) -> list[dict]:
+    """Every audit event of one action, detail decoded. A create's record is `operation.submit` now."""
     with Session(engine) as session:
-        rows = list(
-            session.exec(
-                select(AuditEvent).where(AuditEvent.action == audit.BUNDLE_CREATE)
-            )
-        )
-    return [json.loads(row.detail_json or "{}") for row in rows if row.target == key]
+        rows = list(session.exec(select(AuditEvent).where(AuditEvent.action == action)))
+    return [json.loads(row.detail_json or "{}") for row in rows]
 
 
 def test_the_row_serves_the_metadata_suggestions_provenance_and_cover_faces(
@@ -1502,7 +1543,7 @@ def test_auto_creates_one_project_on_a_high_row(
     vendor_bundle(isolated_storage)
     scan()
 
-    body = create_items(client, contributor, [{"key": VENDOR_KEY, "auto": True}])
+    body = create(client, contributor, [{"key": VENDOR_KEY, "auto": True}])
 
     assert (body["created"], body["failed"]) == (1, 0), body
     project_id = body["results"][0]["project_id"]
@@ -1515,10 +1556,14 @@ def test_auto_creates_one_project_on_a_high_row(
     marker = project["metadata_json"]["_bundle"]
     assert marker["operator"]["auto"] is True
     assert marker["operator"]["cover"] == "engine"
-    audit_rows = bundle_audit_rows(VENDOR_KEY)
-    assert len(audit_rows) == 1
-    assert audit_rows[0]["auto"] is True
-    assert audit_rows[0]["accepted_fields"] == ["creator", "licence", "licence_url", "source_url"]
+    assert marker["operator"]["accepted"] == ["creator", "licence", "licence_url", "source_url"]
+    # The create owns no audit action any more (ADR 0015): the history is the
+    # operation's, one submit per click, naming the workflow that ran.
+    submits = [row for row in audit_rows_for(audit.OPERATION_SUBMIT) if row["target"] == VENDOR_KEY]
+    assert submits, "a create is recorded by its operation's submit, not by an action of its own"
+    assert {row["workflow"] for row in submits} == {"create-project"}, (
+        "and the record names the workflow that ran the click"
+    )
 
 
 def test_auto_is_refused_for_medium_and_low_rows_server_side(
@@ -1533,7 +1578,7 @@ def test_auto_is_refused_for_medium_and_low_rows_server_side(
     pdf_pile_bundle(isolated_storage)
     scan()
 
-    body = create_items(
+    body = create(
         client,
         contributor,
         [{"key": MEDIUM_KEY, "auto": True}, {"key": PILE_KEY, "auto": True}],
@@ -1565,7 +1610,7 @@ def test_auto_refuses_a_high_row_that_needs_arranging(
     moves = proposal_engine.arrange_moves(facts, "one-project")
     assert len(moves) == 1 and moves[0]["action"] == "rename", moves
 
-    body = create_items(client, contributor, [{"key": MOAI, "auto": True}])
+    body = create(client, contributor, [{"key": MOAI, "auto": True}])
 
     assert (body["created"], body["failed"]) == (0, 1), body
     reason = body["results"][0]["reason"]
@@ -1584,10 +1629,10 @@ def test_a_second_auto_run_recognises_the_project_and_says_so(
     vendor_bundle(isolated_storage)
     scan()
 
-    first = create_items(client, contributor, [{"key": VENDOR_KEY, "auto": True}])
+    first = create(client, contributor, [{"key": VENDOR_KEY, "auto": True}])
     assert first["created"] == 1, first
 
-    second = create_items(client, contributor, [{"key": VENDOR_KEY, "auto": True}])
+    second = create(client, contributor, [{"key": VENDOR_KEY, "auto": True}])
 
     assert second["results"][0]["status"] == "skipped", second
     assert second["results"][0]["reason"] == "already_created"
@@ -1610,7 +1655,7 @@ def test_guided_writes_only_the_metadata_the_operator_accepted(
     row = row_for(report_for(client, contributor), VENDOR_KEY)
     assert row["creator"] == "moai_maker" and row["licence_url"] is not None
 
-    body = create_items(
+    body = create(
         client,
         contributor,
         [{"key": VENDOR_KEY, "metadata": {"licence": "CC BY-NC", "creator": None}}],
@@ -1636,7 +1681,7 @@ def test_a_dismissed_licence_is_never_written(
     vendor_bundle(isolated_storage)
     scan()
 
-    body = create_items(
+    body = create(
         client, contributor, [{"key": VENDOR_KEY, "metadata": {"creator": "moai_maker"}}]
     )
 
@@ -1662,7 +1707,7 @@ def test_the_operator_cover_overrides_the_engine_choice(
     smallest = images[f"{VENDOR_KEY}/images/a.jpg"]
     assert row["cover"]["asset_id"] != smallest, "the engine's pick must not be the one chosen here"
 
-    body = create_items(
+    body = create(
         client,
         contributor,
         [{"key": VENDOR_KEY, "cover": {"mode": "asset", "asset_id": smallest}}],
@@ -1689,7 +1734,7 @@ def test_the_operator_may_choose_no_cover_at_all(
     row = row_for(report_for(client, contributor), VENDOR_KEY)
     assert row["cover"]["asset_id"] is not None, "the engine would have picked a face"
 
-    body = create_items(client, contributor, [{"key": VENDOR_KEY, "cover": {"mode": "none"}}])
+    body = create(client, contributor, [{"key": VENDOR_KEY, "cover": {"mode": "none"}}])
 
     assert (body["created"], body["failed"]) == (1, 0), body
     project = project_by_id(client, contributor, body["results"][0]["project_id"])
@@ -1710,7 +1755,7 @@ def test_a_cover_asset_outside_the_bundle_is_refused(
     vendor_bundle(isolated_storage)
     scan()
 
-    body = create_items(
+    body = create(
         client,
         contributor,
         [{"key": VENDOR_KEY, "cover": {"mode": "asset", "asset_id": "not-an-asset"}}],
@@ -1719,3 +1764,30 @@ def test_a_cover_asset_outside_the_bundle_is_refused(
     assert (body["created"], body["failed"]) == (0, 1), body
     assert body["results"][0]["reason"] == "cover asset is not in this bundle"
     assert project_ids(client, contributor) == [], "a refused cover writes no project"
+
+
+# --- the create door is gone (ADR 0015) -------------------------------------
+
+
+def test_the_detection_create_door_is_gone(client: TestClient, contributor: Actor, isolated_storage: Path) -> None:
+    """`POST /bundles/create` does not exist: the confirmed row is an operation now.
+
+    Mutation: leave the route (or a shim in front of it) and the 404/405 below
+    reds; leave the models behind and the OpenAPI assertion reds; leave the
+    permission row or the audit action behind and the matrix sweep in
+    `test_permissions_matrix.py` names it. Nothing is written either way - the
+    route is gone, not merely refusing.
+    """
+    moai_bundle(isolated_storage)
+    scan()
+
+    response = client.post(
+        "/bundles/create", json={"items": [{"key": MOAI}]}, headers=bearer(contributor.token)
+    )
+
+    assert response.status_code in (404, 405), response.text
+    assert project_ids(client, contributor) == [], "a deleted door writes nothing"
+    assert not [path for path in main.app.openapi()["paths"] if path == "/bundles/create"]
+    assert ("POST", "/bundles/create") not in permissions.ROUTE_PERMISSIONS
+    assert ("POST", "/bundles/create") not in audit.ROUTE_ACTIONS
+    assert "bundle.create" not in audit.ACTIONS

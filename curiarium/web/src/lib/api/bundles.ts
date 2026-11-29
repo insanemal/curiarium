@@ -8,7 +8,6 @@
 import { isTerminal } from "../../ui/operations/useOperationRun";
 import { authHeaders } from "../auth";
 import { newIdempotencyKey } from "../uuid";
-import type { BatchFailure } from "./assets";
 import { apiBase } from "./baseUrl";
 import { UnauthorizedError, assertOk, readErrorMessage } from "./http";
 import {
@@ -317,50 +316,6 @@ export type BundleReportQuery = {
   includeDismissed?: boolean;
 };
 
-export type BundleCreateItem = {
-  key: string;
-  /** Absent means "use the server's name suggestion". */
-  name?: string | null;
-  name_only?: boolean;
-  /** Group names to leave out of the project; the server keeps every group when
-   *  the field is absent. OMITTED entirely when nothing is excluded, so every
-   *  existing row's request body stays byte-identical. */
-  exclude_groups?: string[];
-  /** The operator's own choice: one of the row's `matches` shapes. OMITTED when
-   *  the server's recommendation stands, so an untouched row's request body is
-   *  the one it always was. */
-  shape?: string | null;
-  /** AUTO: one action, high confidence only. The server refuses every other band
-   *  and every shape it cannot do safely, so this flag never decides a band. */
-  auto?: boolean;
-  /** The cover the operator chose; OMITTED means the engine's choice stands (a
-   *  deliberate "no cover" is a different request, not a null id). */
-  cover?: { mode: "asset" | "none"; asset_id?: string | null } | null;
-  /** The metadata the operator ACCEPTED: field -> value (an edit) or null (a
-   *  dismiss). Present means nothing outside the map is written, so a licence the
-   *  operator did not accept is never written. */
-  metadata?: Record<string, string | null> | null;
-};
-
-export type BundleCreateItemResult = {
-  key: string;
-  status: string;
-  project_id: string | null;
-  name: string | null;
-  assets_added: number;
-  skipped_assets: number;
-  failed_assets: BatchFailure[];
-  reason: string | null;
-};
-
-export type BundleCreateResponse = {
-  created: number;
-  skipped: number;
-  blocked: number;
-  failed: number;
-  results: BundleCreateItemResult[];
-};
-
 export type BundleDismissResponse = {
   dismissed: string[];
   stale_dismissals: string[];
@@ -403,20 +358,6 @@ export async function getBundleReport(params: BundleReportQuery = {}): Promise<B
   const suffix = qs.toString() ? `?${qs.toString()}` : "";
   const res = await fetch(`${apiBase()}/bundles/detect${suffix}`, { headers: authHeaders() });
   assertOk(res, "Failed to load the bundle report");
-  return res.json();
-}
-
-/** Creates one project per item; partial success is the contract. */
-export async function createBundles(items: BundleCreateItem[]): Promise<BundleCreateResponse> {
-  const res = await fetch(`${apiBase()}/bundles/create`, {
-    method: "POST",
-    headers: authHeaders({ "Content-Type": "application/json" }),
-    body: JSON.stringify({ items }),
-  });
-  if (res.status === 401) throw new UnauthorizedError();
-  if (!res.ok) {
-    throw new Error(await readErrorMessage(res, "Failed to create the selected bundles"));
-  }
   return res.json();
 }
 

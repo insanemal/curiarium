@@ -71,7 +71,6 @@ vi.mock("../lib/api/bundles", () => ({
     bundles: [],
     stale_dismissals: [],
   })),
-  createBundles: vi.fn(),
   setBundleDismissed: vi.fn(),
 }));
 
@@ -81,15 +80,23 @@ vi.mock("../lib/api/settings", () => ({
   getImportRuns: vi.fn(async () => ({ runs: [], total: 0, limit: 1, offset: 0 })),
   getImportRun: vi.fn(),
   getLibraryScanStatus: vi.fn(),
-  startLibraryScan: vi.fn(),
 }));
 
 // The shell's active-work chip is three `GET /operations` reads at every App
 // mount; an empty ledger keeps them off the network. Only `listOperations` is
 // replaced, so the rest of the module keeps its real shapes.
+// The scan door is the shared operation surface now, so the plan and the submit
+// are stubbed here and the ledger answers whatever the test says is walking.
+const operationsApi = vi.hoisted(() => ({
+  planOperation: vi.fn(),
+  submitOperation: vi.fn(),
+  listOperations: vi.fn(),
+}));
 vi.mock("../lib/api/operations", async importOriginal => ({
   ...(await importOriginal<typeof import("../lib/api/operations")>()),
-  listOperations: vi.fn(async () => []),
+  planOperation: operationsApi.planOperation,
+  submitOperation: operationsApi.submitOperation,
+  listOperations: operationsApi.listOperations,
 }));
 
 vi.mock("../lib/settings", async importOriginal => {
@@ -139,11 +146,13 @@ vi.mock("./Login", () => ({ default: () => null }));
 
 import App from "./App";
 import { getAssetCounts, getMe, listAssets, listCreators, listFolders, listTags, type Me } from "../lib/api";
+import { getLibraryScanStatus as readScanStatus, type LibraryScanStatus } from "../lib/api/settings";
 import {
-  getLibraryScanStatus as readScanStatus,
-  startLibraryScan as startShellScan,
-  type LibraryScanStatus,
-} from "../lib/api/settings";
+  planOperation,
+  submitOperation,
+  type Operation,
+  type OperationPlan,
+} from "../lib/api/operations";
 import { storeToken, type Role } from "../lib/auth";
 
 const getAssetCountsMock = vi.mocked(getAssetCounts);
@@ -153,7 +162,8 @@ const listTagsMock = vi.mocked(listTags);
 const listCreatorsMock = vi.mocked(listCreators);
 const listFoldersMock = vi.mocked(listFolders);
 const getScanStatusMock = vi.mocked(readScanStatus);
-const startScanMock = vi.mocked(startShellScan);
+const planOperationMock = vi.mocked(planOperation);
+const submitScanMock = vi.mocked(submitOperation);
 
 function makeStatus(overrides: Partial<LibraryScanStatus> = {}): LibraryScanStatus {
   return {
@@ -218,6 +228,64 @@ async function flush(): Promise<void> {
   });
 }
 
+/** The plan the server issues for a whole-library scan. A scan measures no files
+ *  at plan time, so its review carries no count and no projects. */
+function scanPlan(): OperationPlan {
+  return {
+    plan_id: "plan-scan",
+    workflow: "library-scan",
+    target: "",
+    steps: [{ index: 0, op: "scan", summary: "walk 'the library'" }],
+    review: {
+      workflow: "library-scan",
+      target: "",
+      moves: 0,
+      creates: 0,
+      adopts: 0,
+      deletes: 0,
+      members: 0,
+      groups: [],
+      cover: null,
+      excluded: [],
+      existing_project_id: null,
+      existing_project_name: null,
+      move_list: [],
+      projects: [],
+    },
+  };
+}
+
+/** The row a submitted scan leaves on the ledger. */
+function scanRow(overrides: Partial<Operation> = {}): Operation {
+  return {
+    id: "op-scan",
+    workflow: "library-scan",
+    target: "",
+    status: "running",
+    submitted_by: "editor",
+    created_at: "2026-01-01T00:00:00Z",
+    started_at: "2026-01-01T00:00:01Z",
+    finished_at: null,
+    error: null,
+    undo_state: "none",
+    superseded_by: null,
+    steps: [],
+    ...overrides,
+  };
+}
+
+/** Press the status bar's door and confirm the review it shows. Two gestures on
+ *  purpose: the plan is a READ the operator asks for, and the review is the
+ *  thing they approve. */
+async function startScanFromBar(): Promise<void> {
+  fireEvent.click(screen.getByRole("button", { name: "Scan library" }));
+  await flush();
+  // `getByRole`, not `findByRole`: this helper runs under fake timers, and a
+  // `waitFor` would wait on a clock nobody is advancing.
+  fireEvent.click(screen.getByRole("button", { name: "Scan the whole library" }));
+  await flush();
+}
+
 beforeEach(() => {
   installMemoryStorage();
   // The URL is the only navigation state: every test here starts on the cold
@@ -242,8 +310,12 @@ beforeEach(() => {
 
   getScanStatusMock.mockReset();
   getScanStatusMock.mockResolvedValue(makeStatus());
-  startScanMock.mockReset();
-  startScanMock.mockResolvedValue(makeStatus({ running: true, finished_at: null }));
+  planOperationMock.mockReset();
+  planOperationMock.mockResolvedValue(scanPlan());
+  submitScanMock.mockReset();
+  submitScanMock.mockResolvedValue(scanRow());
+  operationsApi.listOperations.mockReset();
+  operationsApi.listOperations.mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -255,9 +327,10 @@ afterEach(() => {
 describe("App storage scan from the cold library status bar (Mf-7mio)", () => {
   it("starts a scan from the status bar and polls it to the last-scan line", async () => {
     getMeMock.mockResolvedValue(me("editor"));
-    startScanMock.mockResolvedValue(makeStatus({ running: true, finished_at: null }));
     getScanStatusMock
-      // Entry read: the scan just started.
+      // The activation read and the read the submit triggers: the scan is
+      // walking.
+      .mockResolvedValueOnce(makeStatus({ running: true, finished_at: null }))
       .mockResolvedValueOnce(makeStatus({ running: true, finished_at: null }))
       // The poll after POLL_MS: the scan finished.
       .mockResolvedValue(makeStatus({ finished_at: 200, missing: 1 }));
@@ -273,15 +346,23 @@ describe("App storage scan from the cold library status bar (Mf-7mio)", () => {
     // The cold library shows exactly one scan surface - the status bar's.
     expect(screen.queryAllByText("Scan library")).toHaveLength(1);
 
-    // Mutation note for AC-1: dropping `scanArmed` from `enabled` must red BOTH
-    // halves below - the line never leaves "Scan in progress" AND no
-    // "Last scan:" ever appears - because the poll loop never arms.
+    // Mutation note: the ledger is the arm now, so a test whose queue is not
+    // walking reds BOTH halves below - the line never leaves "Scan in progress"
+    // AND no "Last scan:" ever appears - because the poll loop never arms.
+    operationsApi.listOperations.mockResolvedValue([scanRow()]);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       fireEvent.click(barAction);
       await flush();
-
-      expect(startScanMock).toHaveBeenCalledTimes(1);
+      // The plan is a READ the press asks for; the submit is the one write.
+      expect(planOperationMock).toHaveBeenCalledWith({
+        workflow: "library-scan",
+        target: "",
+        params: {},
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Scan the whole library" }));
+      await flush();
+      expect(submitScanMock).toHaveBeenCalledTimes(1);
       // The one line beside the action, inside the bar's own surface.
       expect(
         screen.getByText("Scan in progress").closest('[data-scan-surface="status-bar"]'),
@@ -304,7 +385,6 @@ describe("App storage scan from the cold library status bar (Mf-7mio)", () => {
   });
 
   it("refreshes the folder tree and the grid once when a status-bar-started scan finishes (Mf-9hhd)", async () => {
-    startScanMock.mockResolvedValue(makeStatus({ running: true, finished_at: null }));
     getScanStatusMock
       // Entry read: the scan the status bar started is still walking.
       .mockResolvedValueOnce(makeStatus({ running: true, finished_at: null }))
@@ -321,14 +401,15 @@ describe("App storage scan from the cold library status bar (Mf-7mio)", () => {
 
     const listAssetsBefore = listAssetsMock.mock.calls.length;
 
+    operationsApi.listOperations.mockResolvedValue([scanRow()]);
+    const barAction = screen.getByRole("button", { name: "Scan library" });
+    // The status bar, not the queue's panel: the submitted row is on the
+    // ledger, which is what keeps the poll loop alive without the queue.
+    expect(barAction.closest('[data-scan-surface="status-bar"]')).toBeTruthy();
+
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
-      const barAction = screen.getByRole("button", { name: "Scan library" });
-      // The status bar, not the queue's panel: this path arms `scanArmed`
-      // BEFORE `run()`, which is why the poll loop is alive without the queue.
-      expect(barAction.closest('[data-scan-surface="status-bar"]')).toBeTruthy();
-      fireEvent.click(barAction);
-      await flush();
+      await startScanFromBar();
 
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1600);
@@ -338,10 +419,7 @@ describe("App storage scan from the cold library status bar (Mf-7mio)", () => {
       vi.useRealTimers();
     }
 
-    // The control for the queue-path reproduction below: this half PASSED
-    // BEFORE any Mf-9hhd fix, because `scanFromShell` arms `scanArmed` before
-    // `run()` so the finish is observed from anywhere. "1" is also an
-    // exactly-once claim: a second announcement would make it "2".
+    // "1" is also an exactly-once claim: a second announcement would make it "2".
     expect(tree().getAttribute("data-folders-version")).toBe("1");
 
     // The asset side of the same commit: the grid refetches in place on
@@ -353,10 +431,9 @@ describe("App storage scan from the cold library status bar (Mf-7mio)", () => {
   });
 
   it("keeps polling after the operator leaves the library mid-scan (Mf-9hhd)", async () => {
-    // Arming is sticky and happens before `run()`, so the shell's poll outlives
-    // the library destination - which is exactly what a queue-initiated rescan
-    // used to miss: it stopped being observed the moment its own view unmounted.
-    startScanMock.mockResolvedValue(makeStatus({ running: true, finished_at: null }));
+    // The submitted row is on the ledger, so the shell's poll outlives the
+    // library destination - which is exactly what a queue-initiated rescan used
+    // to miss: it stopped being observed the moment its own view unmounted.
     getScanStatusMock
       // Entry read: the scan the status bar started is still walking.
       .mockResolvedValueOnce(makeStatus({ running: true, finished_at: null }))
@@ -370,11 +447,12 @@ describe("App storage scan from the cold library status bar (Mf-7mio)", () => {
     expect(tree()).toBeTruthy();
     expect(tree().getAttribute("data-folders-version")).toBe("0");
 
+    operationsApi.listOperations.mockResolvedValue([scanRow()]);
+
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
-      fireEvent.click(screen.getByRole("button", { name: "Scan library" }));
-      await flush();
-      expect(startScanMock).toHaveBeenCalledTimes(1);
+      await startScanFromBar();
+      expect(submitScanMock).toHaveBeenCalledTimes(1);
 
       // Navigate to Review while the scan is still walking: the folder tree is
       // a location picker, so it - and the library destination - leaves the
@@ -417,12 +495,12 @@ describe("App storage scan from the cold library status bar (Mf-7mio)", () => {
     expect(barAction.closest('[data-scan-surface="status-bar"]')).toBeTruthy();
     // Mounting reads nothing: the entry read happens when the scan is armed.
     expect(getScanStatusMock).not.toHaveBeenCalled();
-    expect(startScanMock).not.toHaveBeenCalled();
+    expect(planOperationMock).not.toHaveBeenCalled();
+    expect(submitScanMock).not.toHaveBeenCalled();
 
-    fireEvent.click(barAction);
-    await flush();
+    await startScanFromBar();
 
-    expect(startScanMock).toHaveBeenCalledTimes(1);
+    expect(submitScanMock).toHaveBeenCalledTimes(1);
   });
 
   it("gives a viewer no Scan button but does see the last-scan line", async () => {
@@ -436,7 +514,8 @@ describe("App storage scan from the cold library status bar (Mf-7mio)", () => {
     // there is also nothing to report, so the whole surface is absent.
     expect(screen.queryByRole("button", { name: /Scan library|Rescan/ })).toBeNull();
     expect(document.querySelector('[data-scan-surface="status-bar"]')).toBeNull();
-    expect(startScanMock).not.toHaveBeenCalled();
+    expect(planOperationMock).not.toHaveBeenCalled();
+    expect(submitScanMock).not.toHaveBeenCalled();
     expect(getScanStatusMock).not.toHaveBeenCalled();
 
     // A viewer's Review entry resolves to imports; the missing queue is a tab
@@ -455,6 +534,7 @@ describe("App storage scan from the cold library status bar (Mf-7mio)", () => {
     expect(document.querySelector('[data-scan-surface="status-bar"]')).toBeTruthy();
     expect(screen.getByText("Last scan: 3 new, 1 known, 1 missing, 0 failed")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Scan library|Rescan/ })).toBeNull();
-    expect(startScanMock).not.toHaveBeenCalled();
+    expect(planOperationMock).not.toHaveBeenCalled();
+    expect(submitScanMock).not.toHaveBeenCalled();
   });
 });

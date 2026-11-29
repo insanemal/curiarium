@@ -162,6 +162,10 @@ export function wordsFor(workflow: string): OperationWords {
  */
 export function nothingToDo(workflow: string, review: Review): boolean {
   switch (workflow) {
+    case "create-project":
+      // A plan that names no project has nothing to create: the server already
+      // found one for this row, so the review states that and shows no action.
+      return review.projects.length === 0;
     case "split-and-create":
       return review.projects.length === 0;
     case "adopt":
@@ -246,6 +250,11 @@ type Props = {
   /** The trigger button's label, for variant="trigger". */
   triggerLabel?: string;
   onChanged?: () => void;
+  /** Fired once a row THIS door queued appears, before it finishes: the shell's
+   *  active-work chip can adopt the row it just submitted instead of waiting for
+   *  the run to end. The panel owns this signal; the runner's completion signal
+   *  stays `onChanged`. */
+  onSubmitted?: () => void;
   onUnauthorized?: () => void;
   /** Called once per operation that reaches `done`, with the row: the archive
    *  door maps the extract step's report out of it. */
@@ -288,6 +297,7 @@ export default function OperationPanel(props: Props): React.ReactElement | null 
     variant = "always",
     triggerLabel,
     onChanged,
+    onSubmitted,
     onUnauthorized,
     onResult,
     render,
@@ -311,11 +321,15 @@ export default function OperationPanel(props: Props): React.ReactElement | null 
   // runner ADOPTS, and until it answers the review is simply the honest shape.
   const lookup = useInFlightOperation(workflow, target, canContribute, onUnauthorized);
   const inFlight = lookup.operation;
+  // A trigger door plans on PRESS, not on offer: `variant="always"` shows the
+  // review the moment it mounts, and a trigger has nothing to review until the
+  // operator asks for it. Without this gate, moving the active row would post a
+  // plan for every row it passed.
   const run = useOperationRun({
     workflow,
     target,
     params,
-    enabled: canContribute,
+    enabled: canContribute && (variant === "always" || revealed),
     adopt: inFlight,
     onChanged,
     onUnauthorized,
@@ -348,6 +362,17 @@ export default function OperationPanel(props: Props): React.ReactElement | null 
     if (reportedRef.current === operation.id) return;
     reportedRef.current = operation.id;
     onResultRef.current?.(operation);
+  }, [operation]);
+
+  // A submit is news before the run finishes: when a row this panel queued first
+  // appears, the host hears about it once, by ID, so the chip can follow it.
+  const submittedRef = React.useRef<string | null>(null);
+  const onSubmittedRef = React.useRef(onSubmitted);
+  onSubmittedRef.current = onSubmitted;
+  React.useEffect(() => {
+    if (operation === null || submittedRef.current === operation.id) return;
+    submittedRef.current = operation.id;
+    onSubmittedRef.current?.();
   }, [operation]);
 
   const stage =

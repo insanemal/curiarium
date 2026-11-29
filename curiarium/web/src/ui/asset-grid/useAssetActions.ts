@@ -15,11 +15,14 @@ import {
   fileUrl,
   getLibraryScanStatus,
   setTags,
-  startLibraryScan,
   updateAssetFolder,
   updateAssetMeta,
 } from "../../lib/api";
 import type { ArchiveExtractResult } from "../../lib/api/imports";
+// From the domain module, not the `../../lib/api` barrel: the barrel no longer
+// re-exports it (a scan is started by the operations surface now), but this
+// per-card Re-scan keeps its behaviour verbatim and keeps calling it directly.
+import { startLibraryScan } from "../../lib/api/settings";
 import {
   applyFolderLocally,
   applyMetaLocally,

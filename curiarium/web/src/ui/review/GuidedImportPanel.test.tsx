@@ -8,14 +8,6 @@ import type { ComponentProps } from "react";
 // included: enrichment is one `enrich` OPERATION now, and the adapter that plans,
 // submits and polls it is the code under test here, so its own reads are the
 // operations mock below rather than a stubbed function.
-const bundleApi = vi.hoisted(() => ({
-  createBundles: vi.fn(),
-}));
-vi.mock("../../lib/api/bundles", async importOriginal => ({
-  ...(await importOriginal<typeof import("../../lib/api/bundles")>()),
-  createBundles: bundleApi.createBundles,
-}));
-
 // The split door the panel mounts reads its own domain module, so its calls are
 // mocked there. The original is spread back so every other export keeps working.
 const operationsApi = vi.hoisted(() => ({
@@ -34,12 +26,7 @@ vi.mock("../../lib/api/operations", async importOriginal => ({
   listOperations: operationsApi.listOperations,
 }));
 
-import {
-  createBundles,
-  type BundleCreateResponse,
-  type BundleDetectItem,
-  type BundleMatch,
-} from "../../lib/api/bundles";
+import type { BundleDetectItem, BundleMatch } from "../../lib/api/bundles";
 import {
   getOperation,
   listOperations,
@@ -49,11 +36,10 @@ import {
   type OperationPlan,
 } from "../../lib/api/operations";
 import { UnauthorizedError } from "../../lib/api/http";
-import { getToasts, resetToasts } from "../../lib/toast";
+import { resetToasts } from "../../lib/toast";
 import Toaster from "../Toaster";
 import GuidedImportPanel from "./GuidedImportPanel";
 
-const createBundlesMock = vi.mocked(createBundles);
 const planOperationMock = vi.mocked(planOperation);
 const submitOperationMock = vi.mocked(submitOperation);
 const getOperationMock = vi.mocked(getOperation);
@@ -273,22 +259,46 @@ function makeEnrichOperation(overrides: Partial<Operation> = {}): Operation {
   };
 }
 
-function createdResponse(key: string, name: string): BundleCreateResponse {
+/** The plan the server issues for one create: one project and the files it will
+ *  hold. The panel's door is the shared operation surface, so this is the only
+ *  body a create can come from. */
+function makeCreatePlan(target: string): OperationPlan {
+  const base = makePlan();
   return {
-    created: 1,
-    skipped: 0,
-    blocked: 0,
-    failed: 0,
-    results: [
+    ...base,
+    plan_id: `plan-create:${target}`,
+    workflow: "create-project",
+    target,
+    steps: [{ index: 0, op: "create-project", summary: "create 1 project" }],
+    review: {
+      ...base.review,
+      workflow: "create-project",
+      target,
+      moves: 0,
+      creates: 1,
+      members: 3,
+      move_list: [],
+      projects: [{ name: "Renamed Moai", root: target, members: 3 }],
+    },
+  };
+}
+
+/** One `create-project` operation row. */
+function makeCreateOperation(target: string): Operation {
+  return {
+    ...makeEnrichOperation(),
+    id: "op-create",
+    workflow: "create-project",
+    target,
+    steps: [
       {
-        key,
-        status: "created",
-        project_id: "project-1",
-        name,
-        assets_added: 3,
-        skipped_assets: 0,
-        failed_assets: [],
-        reason: null,
+        index: 0,
+        op: "create-project",
+        status: "done",
+        result: { status: "created", name: "Renamed Moai", project_id: "project-1" },
+        error: null,
+        started_at: null,
+        finished_at: null,
       },
     ],
   };
@@ -314,6 +324,21 @@ async function waitForApply(): Promise<void> {
   await waitFor(() => expect(applyButton().disabled).toBe(false));
 }
 
+/** Every `create-project` plan this panel asked for. */
+function createPlans(): Array<{ workflow: string; target: string; params?: Record<string, unknown> }> {
+  return planOperationMock.mock.calls
+    .map(([input]) => input as { workflow: string; target: string; params?: Record<string, unknown> })
+    .filter(input => input.workflow === "create-project");
+}
+
+/** Press the panel's create door and hand back the params it planned. */
+async function pressImport(): Promise<{ name: string; bundle: Record<string, unknown> }> {
+  fireEvent.click(applyButton());
+  await waitFor(() => expect(createPlans().length).toBeGreaterThan(0));
+  const plans = createPlans();
+  return plans[plans.length - 1].params as { name: string; bundle: Record<string, unknown> };
+}
+
 function suggestionBox(field: string): HTMLElement {
   const box = document.querySelector(`[data-suggestion][data-suggestion-field="${field}"]`);
   expect(box).not.toBeNull();
@@ -326,7 +351,9 @@ beforeEach(() => {
   // The split door plans on mount when it is offered, so every test's read must
   // resolve; the shared panels' in-flight lookup is a read too, and nothing is
   // running for a fresh target.
-  planOperationMock.mockResolvedValue(makePlan());
+  planOperationMock.mockImplementation(async input =>
+    input.workflow === "create-project" ? makeCreatePlan(input.target) : makePlan(),
+  );
   listOperationsMock.mockReset();
   listOperationsMock.mockResolvedValue([]);
 });
@@ -368,7 +395,6 @@ describe("GuidedImportPanel", () => {
   });
 
   it("uses an accepted source as the project's source_url", async () => {
-    createBundlesMock.mockResolvedValue(createdResponse("import/Renamed Moai", "Renamed Moai"));
     renderPanel();
     await waitForApply();
 
@@ -376,11 +402,9 @@ describe("GuidedImportPanel", () => {
       target: { value: "https://example.test/thing/1" },
     });
     fireEvent.click(document.querySelector("[data-guided-accept-source]") as HTMLElement);
-    fireEvent.click(applyButton());
+    const params = await pressImport();
 
-    await waitFor(() => expect(createBundlesMock).toHaveBeenCalledTimes(1));
-    const [items] = createBundlesMock.mock.calls[0];
-    expect(items[0].metadata).toEqual({ source_url: "https://example.test/thing/1" });
+    expect(params.bundle.metadata).toEqual({ source_url: "https://example.test/thing/1" });
   });
 
   it("shows a suggestion as accepted after the accept click", async () => {
@@ -397,39 +421,27 @@ describe("GuidedImportPanel", () => {
   });
 
   it("writes only the suggestions the operator accepted", async () => {
-    createBundlesMock.mockResolvedValue(createdResponse("import/Renamed Moai", "Renamed Moai"));
     renderPanel();
     await waitForApply();
 
     // Nothing pre-accepted: an empty metadata map means nothing outside it is written.
-    fireEvent.click(applyButton());
-    await waitFor(() => expect(createBundlesMock).toHaveBeenCalledTimes(1));
-    expect(createBundlesMock).toHaveBeenCalledWith([
-      {
-        key: "import/Renamed Moai",
-        name: "Renamed Moai",
-        shape: "one-project",
-        metadata: {},
-      },
-    ]);
+    const first = await pressImport();
+    // The chosen shape IS the recommendation, so it is omitted: the body stays
+    // byte-identical to the one that never mentioned `shape`.
+    expect(first).toEqual({ name: "Renamed Moai", bundle: { metadata: {} } });
 
     cleanup();
-    createBundlesMock.mockClear();
+    planOperationMock.mockClear();
     renderPanel();
     await waitForApply();
 
     fireEvent.click(suggestionBox("licence").querySelector("[data-suggestion-accept]") as HTMLElement);
-    fireEvent.click(applyButton());
+    const second = await pressImport();
 
-    await waitFor(() => expect(createBundlesMock).toHaveBeenCalledTimes(1));
-    expect(createBundlesMock).toHaveBeenCalledWith([
-      {
-        key: "import/Renamed Moai",
-        name: "Renamed Moai",
-        shape: "one-project",
-        metadata: { licence: "CC BY-NC" },
-      },
-    ]);
+    expect(second).toEqual({
+      name: "Renamed Moai",
+      bundle: { metadata: { licence: "CC BY-NC" } },
+    });
   });
 
   it("applies the operator's cover and shape, not the recommendation", async () => {
@@ -441,7 +453,6 @@ describe("GuidedImportPanel", () => {
         ONE_PROJECT,
       ],
     });
-    createBundlesMock.mockResolvedValue(createdResponse(row.key, row.name_suggestion));
     renderPanel(row);
     await waitForApply();
 
@@ -452,24 +463,21 @@ describe("GuidedImportPanel", () => {
     fireEvent.click(document.querySelector('[data-guided-cover-asset="img-small"]') as HTMLElement);
     await waitForApply();
 
-    fireEvent.click(applyButton());
+    const params = await pressImport();
 
-    await waitFor(() => expect(createBundlesMock).toHaveBeenCalledTimes(1));
-    const [items] = createBundlesMock.mock.calls[0];
-    expect(items).toEqual([
-      {
-        key: "import/Renamed Moai",
-        name: "Renamed Moai",
+    expect(params).toEqual({
+      name: "Renamed Moai",
+      bundle: {
         shape: "one-project",
         cover: { mode: "asset", asset_id: "img-small" },
         metadata: {},
       },
-    ]);
+    });
     // Guided never claims AUTO: that band is the engine's alone.
-    expect(items[0]).not.toHaveProperty("auto");
+    expect(params.bundle).not.toHaveProperty("auto");
   });
 
-  it("hands a split to the split door and never calls createBundles", async () => {
+  it("hands a split to the split door and never plans a create", async () => {
     renderPanel();
     await waitForApply();
 
@@ -498,53 +506,43 @@ describe("GuidedImportPanel", () => {
     // The door that CAN move the bytes is right beside the disabled import.
     expect(document.querySelector("[data-split-action-button]")).toBeTruthy();
     expect(applyButton().disabled).toBe(true);
-    expect(createBundlesMock).not.toHaveBeenCalled();
+    fireEvent.click(applyButton());
+    expect(createPlans()).toHaveLength(0);
   });
 
-  it("says already created on a second run", async () => {
-    const onLanded = vi.fn();
-    createBundlesMock.mockResolvedValue({
-      created: 0,
-      skipped: 1,
-      blocked: 0,
-      failed: 0,
-      results: [
-        {
-          key: "import/Renamed Moai",
-          status: "skipped",
-          project_id: null,
-          name: "Renamed Moai",
-          assets_added: 0,
-          skipped_assets: 0,
-          failed_assets: [],
-          reason: "already_created",
-        },
-      ],
-    });
-    renderPanel(makeRow(), { onLanded });
+  it("narrates the create the operation ran, then offers the door again", async () => {
+    const onChanged = vi.fn();
+    submitOperationMock.mockResolvedValue(makeCreateOperation("import/Renamed Moai"));
+    getOperationMock.mockResolvedValue(makeCreateOperation("import/Renamed Moai"));
+    renderPanel(makeRow(), { onChanged });
     await waitForApply();
 
     fireEvent.click(applyButton());
+    await waitFor(() => expect(createPlans()).toHaveLength(1));
+    fireEvent.click(await screen.findByRole("button", { name: "Create 'Renamed Moai' from 3 files" }));
 
+    // The done line is the operation's own, naming the project it made.
     await waitFor(() =>
-      expect(document.querySelector("[data-guided-already]")?.textContent).toBe(
-        "Already created as Renamed Moai",
-      ),
+      expect(screen.getByText("Done: project 'Renamed Moai' created")).toBeTruthy(),
     );
-    expect(getToasts().some(toast => toast.message === "Already created as Renamed Moai")).toBe(true);
-    expect(onLanded).not.toHaveBeenCalled();
+    // And the host heard about the change.
+    expect(onChanged).toHaveBeenCalled();
+    // The door comes back once the run ended, so the same archive can be
+    // imported again under a different name.
+    await waitFor(() => expect(applyButton()).toBeTruthy());
   });
 
-  it("forwards a 401 to the host", async () => {
+  it("forwards a 401 from the plan read to the host", async () => {
     const onUnauthorized = vi.fn();
-    createBundlesMock.mockRejectedValue(new UnauthorizedError());
+    planOperationMock.mockRejectedValue(new UnauthorizedError());
     renderPanel(makeRow(), { onUnauthorized });
     await waitForApply();
 
     fireEvent.click(applyButton());
 
     await waitFor(() => expect(onUnauthorized).toHaveBeenCalledTimes(1));
-    expect(document.querySelector("[data-guided-failure]")).toBeNull();
+    // The session's news is the shell's; the panel writes no sentence.
+    expect(document.querySelector("[data-guided-import-plan-failure]")).toBeNull();
   });
 
   it("reveals the enrichment operation's review instead of writing, then submits that plan", async () => {
@@ -657,19 +655,16 @@ describe("GuidedImportPanel", () => {
 
   it("runs on the key it was handed, for both twins", async () => {
     for (const row of [makeRow(), makeRenamedTwin()]) {
-      createBundlesMock.mockResolvedValue(createdResponse(row.key, row.name_suggestion));
       renderPanel(row);
       await waitForApply();
 
       fireEvent.click(applyButton());
 
       await waitFor(() =>
-        expect(createBundlesMock).toHaveBeenCalledWith([
-          expect.objectContaining({ key: row.key }),
-        ]),
+        expect(createPlans().map(input => input.target)).toEqual([row.key]),
       );
       cleanup();
-      createBundlesMock.mockClear();
+      planOperationMock.mockClear();
     }
   });
 });
