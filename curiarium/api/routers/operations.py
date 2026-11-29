@@ -84,7 +84,15 @@ def list_operations_route(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ):
-    """Newest-first page of the queue, filtered by status, workflow, target and submitter."""
+    """Newest-first page of the queue, filtered by status, workflow, target and submitter.
+
+    An EMPTY filter is an ABSENT filter for `state`, `workflow` and `submitted_by`:
+    `?submitted_by=` asks for the same page as no filter, and `?state=` is not a
+    400 (the client's own default filters are empty strings). `?target=` keeps
+    meaning the library root, because `""` is a legal target there. The empty
+    string is dropped before the vocabulary check, so an unknown NON-empty
+    `state`/`workflow` is still a 400.
+    """
     with Session(engine) as session:
         rows, _total = operations_service.list_operations(
             session,

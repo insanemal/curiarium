@@ -242,18 +242,43 @@ describe("operations API client", () => {
     expect((error as Error).message).toBe("the operation has already finished");
   });
 
-  it("passes target and submitted_by to the query, including an empty target", async () => {
-    // `""` is the library root, a legal target: `!= null` keeps it in the query
-    // rather than dropping it and widening the read to every target.
+  it("omits empty vocabulary filters and keeps an empty target", async () => {
+    // The queue's own defaults are `{state: "", workflow: "", submitted_by: ""}`,
+    // so a "" read as a VALUE asks the server for a state, a workflow and a
+    // submitter that do not exist - the measured empty queue. `""` means ABSENT
+    // for those three. `target` is the one exception: `""` is the library root,
+    // and dropping it would widen the read to every target instead of narrowing
+    // it, so it stays in the query.
     const fetchMock = installFetch(respond([]));
 
-    await listOperations({ target: "", submitted_by: "u1" });
+    await listOperations({ state: "", workflow: "", submitted_by: "", target: "" });
 
     const { url } = onlyCall(fetchMock);
     const query = new URLSearchParams(url.split("?")[1] ?? "");
+    expect(url).not.toContain("submitted_by=");
+    expect(url).not.toContain("state=");
+    expect(url).not.toContain("workflow=");
     expect(query.has("target")).toBe(true);
     expect(query.get("target")).toBe("");
+  });
+
+  it("sends every populated filter as its own query field", async () => {
+    // Catches a helper that drops a real value along with the empty ones.
+    const fetchMock = installFetch(respond([]));
+
+    await listOperations({
+      state: "failed",
+      workflow: "extract",
+      submitted_by: "u1",
+      target: "Alpha",
+    });
+
+    const { url } = onlyCall(fetchMock);
+    const query = new URLSearchParams(url.split("?")[1] ?? "");
+    expect(query.get("state")).toBe("failed");
+    expect(query.get("workflow")).toBe("extract");
     expect(query.get("submitted_by")).toBe("u1");
+    expect(query.get("target")).toBe("Alpha");
   });
 
   it("omits target and submitted_by when they are undefined", async () => {

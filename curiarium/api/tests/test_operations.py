@@ -1054,6 +1054,58 @@ def test_the_queue_filters_by_submitter(client: TestClient) -> None:
     )
 
 
+def test_an_empty_filter_is_absent_not_a_value(client: TestClient) -> None:
+    """`?submitted_by=`, `?state=` and `?workflow=` are ABSENT filters, and the
+    emptiness is decided BEFORE the vocabulary check.
+
+    False state caught: the queue's own default filters are `{state: "", workflow:
+    "", submitted_by: ""}` (`EMPTY_FILTERS` in `useOperationsQueue.ts`), so every
+    load sends all three. Read as VALUES they ask for a state, a workflow and a
+    submitter that do not exist - a 200 with an empty page, which is the measured
+    "No operations yet" panel. An empty string is not a vocabulary word and not a
+    legal submitter, so it is dropped; it must not be refused with a 400 either,
+    because that would turn the same default load red.
+    """
+    alice = _queue_row(
+        str(uuid4()), workflow="adopt", target="Alpha", submitted_by="alice", created=_iso(1)
+    )
+    bob = _queue_row(
+        str(uuid4()),
+        workflow="create-project",
+        target="",
+        submitted_by="bob",
+        status="queued",
+        created=_iso(2),
+    )
+
+    unfiltered = client.get("/operations")
+
+    assert unfiltered.status_code == 200, unfiltered.text
+    expected = [alice, bob]
+    assert [row["id"] for row in unfiltered.json()] == expected
+
+    for params in (
+        {"submitted_by": ""},
+        {"state": ""},
+        {"workflow": ""},
+        {"state": "", "workflow": "", "submitted_by": ""},
+    ):
+        response = client.get("/operations", params=params)
+        assert response.status_code == 200, response.text
+        assert [row["id"] for row in response.json()] == expected, (
+            f"an empty filter ({params}) answered a different page than no filter"
+        )
+
+    # Emptiness is not a licence to accept the whole vocabulary: a non-empty
+    # unknown value stays the client bug it always was.
+    unknown_state = client.get("/operations", params={"state": "nope"})
+    assert unknown_state.status_code == 400
+    assert unknown_state.json()["detail"] == "unknown state"
+    unknown_workflow = client.get("/operations", params={"workflow": "nope"})
+    assert unknown_workflow.status_code == 400
+    assert unknown_workflow.json()["detail"] == "unknown workflow"
+
+
 def test_the_new_filters_compose_with_state_and_the_page(client: TestClient) -> None:
     """Filters narrow BEFORE the page, and the empty string is the library root.
 
@@ -1114,6 +1166,13 @@ def test_the_new_filters_compose_with_state_and_the_page(client: TestClient) -> 
 
     assert root.status_code == 200, root.text
     assert [row["id"] for row in root.json()] == [root_row]
+
+    # The submitter twin, and the OTHER way round: `""` is not a legal submitter,
+    # so `?submitted_by=` is the ABSENT filter - the same page as no filter. A
+    # truthiness fix applied to `target` as well would answer the empty page here.
+    assert [row["id"] for row in client.get("/operations?submitted_by=").json()] == [
+        row["id"] for row in client.get("/operations").json()
+    ], "an empty submitter filtered instead of being absent"
 
 
 # --- retention ---------------------------------------------------------------

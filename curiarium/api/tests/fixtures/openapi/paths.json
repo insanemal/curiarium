@@ -2903,7 +2903,7 @@
   },
   "/operations": {
     "get": {
-      "description": "Newest-first page of the queue, filtered by status, workflow, target and submitter.",
+      "description": "Newest-first page of the queue, filtered by status, workflow, target and submitter.\n\nAn EMPTY filter is an ABSENT filter for `state`, `workflow` and `submitted_by`:\n`?submitted_by=` asks for the same page as no filter, and `?state=` is not a\n400 (the client's own default filters are empty strings). `?target=` keeps\nmeaning the library root, because `\"\"` is a legal target there. The empty\nstring is dropped before the vocabulary check, so an unknown NON-empty\n`state`/`workflow` is still a 400.",
       "operationId": "list_operations_route_operations_get",
       "parameters": [
         {

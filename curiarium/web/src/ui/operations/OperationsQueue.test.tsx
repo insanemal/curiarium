@@ -23,7 +23,7 @@ import {
 } from "../../lib/api/operations";
 import OperationsQueue from "./OperationsQueue";
 import { isActiveStatus, queueRows, statusLabel } from "./operationView";
-import type { OperationsQueueState } from "./useOperationsQueue";
+import { useOperationsQueue, type OperationsQueueState } from "./useOperationsQueue";
 
 const undoOperationMock = vi.mocked(undoOperation);
 const cancelOperationMock = vi.mocked(cancelOperation);
@@ -108,7 +108,10 @@ beforeEach(() => {
   cancelOperationMock.mockResolvedValue(makeOperation({ status: "cancelled" }));
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe("OperationsQueue rows", () => {
   it("renders every status with its submitter's username", () => {
@@ -349,5 +352,87 @@ describe("OperationsQueue states", () => {
 
     expect(screen.getByText("Loading operations...")).toBeTruthy();
     expect(screen.queryByText("No operations yet")).toBeNull();
+  });
+});
+
+/** One row exactly as `operations_service.operation_payload` emits it: the same
+ *  keys and the same types, nothing renamed for a test's convenience. */
+const wireRow: Operation = {
+  id: "op-scan",
+  workflow: "library-scan",
+  target: "",
+  status: "done",
+  submitted_by: "alice",
+  created_at: "2026-01-01T00:00:00Z",
+  started_at: "2026-01-01T00:00:01Z",
+  finished_at: "2026-01-01T00:05:00Z",
+  error: null,
+  undo_state: "none",
+  superseded_by: null,
+  steps: [
+    {
+      index: 0,
+      op: "scan",
+      status: "done",
+      result: { assets: 3 },
+      error: null,
+      started_at: "2026-01-01T00:00:01Z",
+      finished_at: "2026-01-01T00:05:00Z",
+    },
+  ],
+};
+
+/** The ledger the way the SERVER answers it: one row for a query that means what
+ *  it says, and the empty page for a query carrying an empty filter - which is
+ *  the measured `GET /operations?submitted_by=` (200 with `[]`). */
+function serveLedger(): ReturnType<typeof vi.fn> {
+  return vi.fn(async (url: string) => {
+    const query = new URLSearchParams(url.split("?")[1] ?? "");
+    let emptied = false;
+    query.forEach(value => {
+      if (value === "") emptied = true;
+    });
+    return {
+      ok: true,
+      status: 200,
+      json: async () => (emptied ? [] : [wireRow]),
+    };
+  });
+}
+
+/** The real hook driving the real component, so the URL `listOperations` builds
+ *  is the one the queue's own read issues. */
+function LiveQueue(): React.ReactElement {
+  const state = useOperationsQueue({ enabled: true });
+  return <OperationsQueue state={state} me="alice" canContribute={false} />;
+}
+
+describe("OperationsQueue wire seam", () => {
+  it("renders the row the server returns for the URL the queue actually builds", async () => {
+    // The seam neither side's suite held: the hook's tests mock `listOperations`,
+    // so the request SHAPE is never asserted, and the API's tests never see the
+    // client's URL. False state caught: the queue's default filters
+    // (`{state:"", workflow:"", submitted_by:""}`) sent as VALUES, which the
+    // server answers with an empty page - the measured "No operations yet" panel
+    // over a healthy endpoint.
+    const fetchMock = serveLedger();
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<LiveQueue />);
+
+    await waitFor(() =>
+      expect(document.querySelector("[data-operations-row='op-scan']")).toBeTruthy(),
+    );
+    expect(document.querySelector("[data-operations-empty]")).toBeNull();
+    expect(
+      document.querySelector("[data-operations-workflow='library-scan']"),
+    ).toBeTruthy();
+    expect(screen.getByText("by alice")).toBeTruthy();
+
+    const url = String(fetchMock.mock.calls[0]?.[0] ?? "");
+    const query = new URLSearchParams(url.split("?")[1] ?? "");
+    for (const key of ["state", "workflow", "submitted_by"]) {
+      expect(query.has(key)).toBe(false);
+    }
   });
 });

@@ -246,7 +246,10 @@ export async function getOperation(operationId: string): Promise<Operation> {
  *  latest scan operation" or "the operation for THIS target" is one query
  *  rather than a client scan of a truncated page. A READ like `getOperation`,
  *  and the same rule applies: the rows are what the runner wrote, so a caller
- *  reads a status off them rather than inventing one. */
+ *  reads a status off them rather than inventing one.
+ *
+ *  An empty filter is an ABSENT filter (see the two helpers below); `target` is
+ *  the one field where `""` is a value. */
 export async function listOperations(
   input: {
     workflow?: string;
@@ -258,12 +261,10 @@ export async function listOperations(
   } = {},
 ): Promise<Operation[]> {
   const qs = new URLSearchParams();
-  if (input.workflow) qs.set("workflow", input.workflow);
-  if (input.state) qs.set("state", input.state);
-  // `!= null`, never truthiness: `""` is a legal target (the library root), and
-  // dropping it would widen the query to every target instead of narrowing it.
-  if (input.target != null) qs.set("target", input.target);
-  if (input.submitted_by != null) qs.set("submitted_by", input.submitted_by);
+  setVocabularyFilter(qs, "workflow", input.workflow);
+  setVocabularyFilter(qs, "state", input.state);
+  setVocabularyFilter(qs, "submitted_by", input.submitted_by);
+  setRootedFilter(qs, "target", input.target);
   if (input.limit != null) qs.set("limit", String(input.limit));
   if (input.offset != null) qs.set("offset", String(input.offset));
   const query = qs.toString();
@@ -272,6 +273,23 @@ export async function listOperations(
   });
   assertOk(res, "Failed to load operations");
   return res.json();
+}
+
+/** One query field where `""` means "no filter". The queue's own default filters
+ *  are `{state: "", workflow: "", submitted_by: ""}`, so sending an empty value
+ *  asks the server for a state, a workflow or a submitter that does not exist -
+ *  an empty page over a healthy endpoint. `null`/`undefined` are the same
+ *  absence. A new filter calls THIS one unless its `""` is a legal value. */
+function setVocabularyFilter(qs: URLSearchParams, key: string, value?: string | null): void {
+  if (value != null && value !== "") qs.set(key, value);
+}
+
+/** One query field where `""` is a VALUE: `target` is the library root, so
+ *  dropping the empty string would widen the read to every target instead of
+ *  narrowing it to one. `target` is the only such filter today, and a new one
+ *  joins it only if its `""` names a real thing. */
+function setRootedFilter(qs: URLSearchParams, key: string, value?: string | null): void {
+  if (value != null) qs.set(key, value);
 }
 
 /** Folds one finished operation back. The request carries no body at all: the id

@@ -2533,7 +2533,18 @@ def list_operations(
     submitter answers `[]`, the honest answer, and neither can become an existence
     oracle: this route is READ and `GET /operations/{operation_id}` already
     answers the same question to the same caller.
+
+    An EMPTY filter is an ABSENT filter: `""` for `state`, `workflow` or
+    `submitted_by` means "no filter" and is dropped BEFORE the vocabulary check
+    below, so `?state=` and `?workflow=` answer the unfiltered page instead of a
+    400. The client's own default filters are `""` for all three, and an empty
+    submitter is not a legal value, so refusing them would turn a blank queue red
+    where a third-party client passing an empty select value would break.
+    `?target=` is the one exception and keeps meaning the library root.
     """
+    state = state or None
+    workflow = workflow or None
+    submitted_by = submitted_by or None
     if state is not None and state not in STATUSES:
         raise HTTPException(status_code=400, detail="unknown state")
     if workflow is not None and workflow not in KNOWN_WORKFLOWS:
@@ -2546,7 +2557,7 @@ def list_operations(
     # `is not None`, never truthiness: `""` is the library root, a legal target.
     if target is not None:
         filters.append(Operation.target == target)
-    if submitted_by is not None:
+    if submitted_by:
         filters.append(Operation.submitted_by == submitted_by)
     total = session.exec(select(func.count()).select_from(Operation).where(*filters)).one()
     statement = (
