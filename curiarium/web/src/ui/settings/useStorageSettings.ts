@@ -27,11 +27,25 @@ export type StorageSettingsState = {
 };
 
 export function useStorageSettings({ section, onUnauthorized, enabled }: Props): StorageSettingsState {
-  const [storageTemplate, setStorageTemplate] = React.useState("{folder}/{model}/{filename}");
+  const [serverTemplate, setServerTemplate] = React.useState("{folder}/{model}/{filename}");
   const [storageInitial, setStorageInitial] = React.useState("{folder}/{model}/{filename}");
   const [storageTokens, setStorageTokens] = React.useState<string[]>([]);
   const [storageSample, setStorageSample] = React.useState("");
   const [storageStatus, setStorageStatus] = React.useState<string | null>(null);
+
+  /**
+   * The operator's unsaved typing, kept apart from the server value.
+   *
+   * Gating the load on "is dirty" instead would re-fetch the moment the section
+   * is re-entered and blank the save confirmation that is still on screen, and
+   * writing the draft back into the server state would make a load overwrite it.
+   * Two states, one of which only a save clears, has neither problem.
+   */
+  const [draft, setDraft] = React.useState<string | null>(null);
+  const serverTemplateRef = React.useRef(serverTemplate);
+  serverTemplateRef.current = serverTemplate;
+
+  const template = draft ?? serverTemplate;
 
   const { loading } = useSettingsSection({
     section,
@@ -41,7 +55,8 @@ export function useStorageSettings({ section, onUnauthorized, enabled }: Props):
       return getStorageSettings();
     },
     onLoaded: data => {
-      setStorageTemplate(data.template);
+      // A load refreshes the server value; the draft is the operator's and stays.
+      setServerTemplate(data.template);
       setStorageInitial(data.template);
       setStorageTokens(data.allowed_tokens || []);
       setStorageSample(data.sample_path || "");
@@ -55,19 +70,29 @@ export function useStorageSettings({ section, onUnauthorized, enabled }: Props):
     onError: err => setStorageStatus(err instanceof Error ? err.message : "Failed to save storage settings."),
   });
 
+  /** Both forms `StorageSection` uses: a value, and an updater over the draft. */
+  const setTemplate: React.Dispatch<React.SetStateAction<string>> = React.useCallback(update => {
+    setDraft(previous => {
+      const current = previous ?? serverTemplateRef.current;
+      return typeof update === "function" ? update(current) : update;
+    });
+  }, []);
+
   const save = async () => {
     setStorageStatus(null);
-    const data = await runSave(() => updateStorageSettings({ template: storageTemplate }));
+    const data = await runSave(() => updateStorageSettings({ template }));
     if (!data) return;
-    setStorageTemplate(data.template);
+    setServerTemplate(data.template);
     setStorageInitial(data.template);
     setStorageTokens(data.allowed_tokens || []);
     setStorageSample(data.sample_path || "");
+    // The save took the draft, so the field now shows the server's answer.
+    setDraft(null);
     setStorageStatus("Storage structure saved. New uploads and imports use this template; existing files are never moved.");
   };
 
   return {
-    template: storageTemplate,
+    template,
     initial: storageInitial,
     tokens: storageTokens,
     sample: storageSample,
@@ -75,7 +100,7 @@ export function useStorageSettings({ section, onUnauthorized, enabled }: Props):
     loading,
     saving,
     canManage: enabled,
-    setTemplate: setStorageTemplate,
+    setTemplate,
     setStatus: setStorageStatus,
     save,
   };

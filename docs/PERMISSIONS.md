@@ -847,12 +847,16 @@ sessions stay valid.
   viewers read it through `GET /operations` (`read`), which grants no new
   action.
 * **Settings reads are admin**, and the client no longer makes a non-admin pay
-  for it: the Storage Structure card is hidden from the settings menu and the
-  mount-import card from the Import sources section below `admin`, and the
-  reads behind them are never issued (`settings/Settings.tsx` passes
-  `enabled: isAdmin` to `useStorageSettings`/`useMountImportSettings`). The storage section still
-  renders a not-permitted state if reached directly, but the menu does not offer
-  it. That is honest: they cannot change it either.
+  for it: the Storage Structure, Import sources and Users rows are absent from
+  the Settings index below `admin`, and the reads behind them are never issued
+  (`settings/Settings.tsx` passes `enabled: isAdmin` to
+  `useStorageSettings`/`useMountImportSettings`). Reaching one of those sections
+  directly renders a not-permitted state instead of the section, so the index
+  offers nothing the API would refuse and a below-admin deep link issues no
+  request. That is honest: they cannot change it either. The cookie workarounds
+  are not in that group - they moved to Settings -> Enrichment sources, which
+  every role may open, because a cookie is per-browser configuration and not an
+  API write (`Mf-qiaf`).
 * **A contributor cannot retag a folder.** `PATCH /folder/{folder_id}` carries
   the name, the parent and the tags in one body, and renaming or moving a folder
   is `write`, so the whole route is `write` and the tag half goes with it. A
@@ -865,8 +869,8 @@ sessions stay valid.
   handlers (the level stays `write`). A contributor acts on every asset too.
 * **The web client** maps a 403 to "Your role does not allow this action."
   (`lib/api/http.ts`, `assertOk`) and gates the admin-only surfaces on the role
-  `GET /me` reports: the rail's **Audit** destination, the Storage Structure
-  settings entry and the mount-import card in the Import sources section are
+  `GET /me` reports: the rail's **Audit** destination, the Settings index's
+  Storage Structure, Import sources and Users rows and their sections are
   hidden below `admin`, as is the Empty trash control in REVIEW → Trash, and a
   direct visit to `/audit` renders a not-permitted
   state instead of the raw 403 (`lib/auth.ts` `roleAtLeast`,
@@ -959,9 +963,11 @@ sessions stay valid.
   is the queue's job (`ui/ActiveWorkChip.tsx`,
   `ui/operations/useActiveWork.ts`). Nothing contribute-only or write-only is a
   view of its own, so the admin destination is the only one a role can be
-  refused. Settings → Import sources is configuration only (mount-import
-  settings and the cookie cards), so nothing in Settings mixes thresholds any
-  more; the mixed surfaces are REVIEW → Imports running, which hides the
+  refused. Settings is configuration only and, since `Mf-qiaf`, it is split by
+  threshold rather than mixing them: `Import sources` is the admin-only server
+  mount configuration, while `Enrichment sources` (the remember-cookies toggle
+  and the two cookie cards) is open to every role because it writes nothing but
+  this browser's settings; the mixed surfaces are REVIEW → Imports running, which hides the
   folder-scan panel below `editor` while the read-only mount-import history (the
   newest `mount-import` operation row) stays for every role that may read
   `GET /operations`, and REVIEW → Trash, which is readable by every role that

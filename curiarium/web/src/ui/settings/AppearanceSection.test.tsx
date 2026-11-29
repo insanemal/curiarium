@@ -2,8 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
-import ThemeSection from "./ThemeSection";
-import { loadSettings, resetSettingsCache } from "../../lib/settings";
+import AppearanceSection from "./AppearanceSection";
+import { THEME_OPTIONS, loadSettings, resetSettingsCache } from "../../lib/settings";
 import type { AppSettings } from "../../lib/settings";
 
 /**
@@ -46,7 +46,7 @@ function optionRow(label: string): HTMLElement {
 
 function renderSection(settings: AppSettings): Mock<(next: AppSettings) => void> {
   const onChange = vi.fn<(next: AppSettings) => void>();
-  render(<ThemeSection settings={settings} onChange={onChange} onBack={vi.fn()} />);
+  render(<AppearanceSection settings={settings} onChange={onChange} onBack={vi.fn()} />);
   return onChange;
 }
 
@@ -60,7 +60,7 @@ afterEach(() => {
   cleanup();
 });
 
-describe("ThemeSection default theme", () => {
+describe("AppearanceSection theme", () => {
   it("marks the default option as Default exactly once", () => {
     const settings = loadSettings();
 
@@ -79,9 +79,7 @@ describe("ThemeSection default theme", () => {
     expect(optionRow("Neon Purple").textContent).toContain("Default");
     expect(optionRow("Neon Green").textContent).not.toContain("Default");
   });
-});
 
-describe("ThemeSection selection", () => {
   it("hands the picked theme back on the settings object", () => {
     const settings = loadSettings();
     const onChange = renderSection(settings);
@@ -94,5 +92,30 @@ describe("ThemeSection selection", () => {
     // Only the theme moves: every other setting is carried over untouched.
     expect(next.slicer).toEqual(settings.slicer);
     expect(next.previews).toEqual(settings.previews);
+  });
+});
+
+describe("AppearanceSection themes and previews", () => {
+  // The two per-browser policies merged into one section; this case is the
+  // acceptance guard that neither list was dropped on the way in.
+  it("offers all six theme choices and the three preview modes in one section", () => {
+    const settings = loadSettings();
+    const onChange = renderSection(settings);
+
+    for (const option of THEME_OPTIONS) {
+      expect(screen.getByRole("radio", { name: new RegExp(option.label) })).toBeTruthy();
+    }
+    expect(screen.getByRole("radio", { name: /Automatic/ })).toBeTruthy();
+    expect(screen.getByRole("radio", { name: /On demand/ })).toBeTruthy();
+    expect(screen.getByRole("radio", { name: /Disabled/ })).toBeTruthy();
+    expect(screen.getAllByText("Default")).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("radio", { name: /On demand/ }));
+
+    expect(onChange).toHaveBeenCalledTimes(1);
+    const next = onChange.mock.calls[0][0];
+    expect(next.previews.mode).toBe("on-demand");
+    // Picking a preview mode writes only `previews`: the theme is untouched.
+    expect(next.theme).toEqual(settings.theme);
   });
 });

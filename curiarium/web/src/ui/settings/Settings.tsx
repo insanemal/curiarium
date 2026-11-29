@@ -1,17 +1,18 @@
 import React from "react";
 import { roleAtLeast, type Role } from "../../lib/auth";
 import type { AppSettings } from "../../lib/settings";
+import ConfirmDialog from "../ConfirmDialog";
 import NotPermitted from "../NotPermitted";
-import EngravingSection from "./EngravingSection";
+import AppearanceSection from "./AppearanceSection";
+import ConnectedAppsSection from "./ConnectedAppsSection";
+import { dirtyDrafts, type Draft } from "./drafts";
+import EnrichmentSection from "./EnrichmentSection";
 import ImportsSection from "./ImportsSection";
 import MfaSection from "./MfaSection";
 import NetworkSection from "./NetworkSection";
-import PreviewsSection from "./PreviewsSection";
 import SessionsSection from "./SessionsSection";
 import SettingsRootMenu from "./SettingsRootMenu";
-import SlicerSection from "./SlicerSection";
 import StorageSection from "./StorageSection";
-import ThemeSection from "./ThemeSection";
 import UsersSection from "./UsersSection";
 import { isSection, type Section } from "./types";
 import { useMountImportSettings } from "./useMountImportSettings";
@@ -26,13 +27,40 @@ type Props = {
   /** `null` until `/me` answers; admin-only sections stay hidden until then. */
   role?: Role | null;
   username?: string | null;
-  kind?: string | null;
-  /** The section the URL names. `null` is the root menu. */
+  /** The section the URL names. `null` is the Settings index. */
   section: string | null;
   /** Ask the host to navigate: `null` = the Settings root. The host turns it
    *  into a `replace` navigation when the current section token is unknown. */
   onSectionChange: (section: Section | null) => void;
 };
+
+/**
+ * Where a cancelled exit puts the caret: the control that holds the replaced
+ * section's draft. The field components are outside this slice's touch set, so
+ * the screen names the control rather than asking each field to carry an
+ * attribute; `enrichment` prefers an unlocked textarea, because a cookie draft
+ * only exists while its card is being edited (`readOnly` follows `editing`).
+ */
+function draftFieldSelector(section: Section): string {
+  switch (section) {
+    case "network":
+      return 'input[type="text"]';
+    case "enrichment":
+      return "textarea:not([readonly])";
+    case "storage":
+      return "input:not([type])";
+    default:
+      return "input, textarea";
+  }
+}
+
+/** "the Reverse-proxy URL and the Storage template" — readable in a dialog body. */
+function describeDrafts(drafts: readonly Draft[]): string {
+  const names = drafts.map(draft => `the ${draft.label}`);
+  if (names.length === 0) return "these changes";
+  if (names.length === 1) return names[0];
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
 
 export default function Settings({
   settings,
@@ -40,14 +68,13 @@ export default function Settings({
   onUnauthorized,
   role = null,
   username = null,
-  kind = null,
   section: sectionToken,
   onSectionChange,
 }: Props) {
   const isAdmin = roleAtLeast(role, "admin");
   // The URL carries the section token verbatim (`lib/route.ts` does not know
   // the section set), so this screen is the only place it is validated. An
-  // unknown token shows the root menu while the host replaces the URL, and the
+  // unknown token shows the index while the host replaces the URL, and the
   // ref makes that replacement fire once per token rather than on every render.
   const section: Section =
     sectionToken !== null && isSection(sectionToken) ? sectionToken : "root";
@@ -70,22 +97,15 @@ export default function Settings({
   const [makerworldEditing, setMakerworldEditing] = React.useState(!settings.makerworld.cookie);
   const [thingiverseEditing, setThingiverseEditing] = React.useState(!settings.thingiverse.cookie);
   const [networkDraft, setNetworkDraft] = React.useState(settings.network.publicUrl);
-
-  React.useEffect(() => {
-    if (section !== "imports") return;
-    setMakerworldDraft(settings.makerworld.cookie || "");
-    setThingiverseDraft(settings.thingiverse.cookie || "");
-    setMakerworldEditing(!settings.makerworld.cookie);
-    setThingiverseEditing(!settings.thingiverse.cookie);
-  }, [section, settings.makerworld.cookie, settings.thingiverse.cookie]);
+  /** The move a draft would abandon, held as an object so `next: null` (the
+   *  index) is representable and distinguishable from "no pending exit". */
+  const [pendingExit, setPendingExit] = React.useState<{ next: Section | null } | null>(null);
+  const rootRef = React.useRef<HTMLDivElement>(null);
+  /** The control that asked to leave, so staying can put the caret back on it
+   *  when the draft's own field is gone (a Save button has nothing to re-focus). */
+  const openerRef = React.useRef<Element | null>(null);
 
   const mount = useMountImportSettings({ section, onUnauthorized, enabled: isAdmin });
-
-  React.useEffect(() => {
-    if (section !== "network") return;
-    setNetworkDraft(settings.network.publicUrl || "");
-  }, [section, settings.network.publicUrl]);
-
   const storage = useStorageSettings({ section, onUnauthorized, enabled: isAdmin });
 
   React.useEffect(() => {
@@ -100,7 +120,16 @@ export default function Settings({
     }
   }, [settings.thingiverse.cookie, thingiverseEditing]);
 
-  const updateNetwork = (patch: Partial<AppSettings["network"]>) => {
+  const drafts = dirtyDrafts({
+    settings,
+    role,
+    networkDraft,
+    makerworld: { draft: makerworldDraft, editing: makerworldEditing },
+    thingiverse: { draft: thingiverseDraft, editing: thingiverseEditing },
+    storage: { template: storage.template, initial: storage.initial },
+  });
+
+  function updateNetwork(patch: Partial<AppSettings["network"]>): void {
     onChange({
       ...settings,
       network: {
@@ -108,109 +137,160 @@ export default function Settings({
         ...patch,
       },
     });
+  }
+
+  /** Leave this section; if a draft would be abandoned, ask first. */
+  function requestExit(next: Section | null): void {
+    if (drafts.length === 0) {
+      onSectionChange(next);
+      return;
+    }
+    openerRef.current = document.activeElement;
+    setPendingExit({ next });
+  }
+
+  /** Stay: put the caret back where the draft is. */
+  function cancelExit(): void {
+    setPendingExit(null);
+    const field = rootRef.current?.querySelector<HTMLElement>(draftFieldSelector(section));
+    const opener = openerRef.current;
+    if (field) field.focus();
+    else if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+  }
+
+  /**
+   * The operator chose to throw the drafts away: reset them to the saved values,
+   * then move. Resetting before the move means a return to the section shows the
+   * saved value, not the abandoned typing.
+   */
+  function resetDrafts(): void {
+    setNetworkDraft(settings.network.publicUrl || "");
+    setMakerworldDraft(settings.makerworld.cookie || "");
+    setMakerworldEditing(!settings.makerworld.cookie);
+    setThingiverseDraft(settings.thingiverse.cookie || "");
+    setThingiverseEditing(!settings.thingiverse.cookie);
+    storage.setTemplate(storage.initial);
+  }
+
+  function confirmExit(): void {
+    if (!pendingExit) return;
+    resetDrafts();
+    setPendingExit(null);
+    onSectionChange(pendingExit.next);
+  }
+
+  const makerworld = {
+    draft: makerworldDraft,
+    editing: makerworldEditing,
+    setDraft: setMakerworldDraft,
+    setEditing: setMakerworldEditing,
+  };
+  const thingiverse = {
+    draft: thingiverseDraft,
+    editing: thingiverseEditing,
+    setDraft: setThingiverseDraft,
+    setEditing: setThingiverseEditing,
   };
 
-  if (section === "slicer") {
-    return <SlicerSection settings={settings} onChange={onChange} onBack={() => onSectionChange(null)} />;
-  }
-
-  if (section === "engraving") {
-    return <EngravingSection settings={settings} onChange={onChange} onBack={() => onSectionChange(null)} />;
-  }
-
-  if (section === "theme") {
-    return <ThemeSection settings={settings} onChange={onChange} onBack={() => onSectionChange(null)} />;
-  }
-
-  if (section === "network") {
-    return (
-      <NetworkSection
-        settings={settings}
-        networkDraft={networkDraft}
-        setNetworkDraft={setNetworkDraft}
-        updateNetwork={updateNetwork}
-        onBack={() => onSectionChange(null)}
-      />
-    );
-  }
-
-  if (section === "storage" && !isAdmin) {
-    return <NotPermitted />;
-  }
-
-  if (section === "storage") {
-    return (
-      <StorageSection
-        storage={storage}
-        onUnauthorized={onUnauthorized}
-        onBack={() => onSectionChange(null)}
-      />
-    );
-  }
-
-  if (section === "users" && !isAdmin) {
-    return <NotPermitted />;
-  }
-
-  if (section === "users") {
-    return (
-      <UsersSection
-        username={username}
-        onBack={() => onSectionChange(null)}
-        onUnauthorized={onUnauthorized}
-      />
-    );
-  }
-
-  if (section === "previews") {
-    return <PreviewsSection settings={settings} onChange={onChange} onBack={() => onSectionChange(null)} />;
-  }
-
-  if (section === "sessions") {
-    return (
-      <SessionsSection onBack={() => onSectionChange(null)} onUnauthorized={onUnauthorized} />
-    );
-  }
-
-  if (section === "mfa") {
-    return (
-      <MfaSection
-        role={role}
-        onBack={() => onSectionChange(null)}
-        onUnauthorized={onUnauthorized}
-      />
-    );
-  }
-
-  if (section === "imports") {
-    return (
-      <ImportsSection
-        settings={settings}
-        onChange={onChange}
-        mount={mount}
-        isAdmin={isAdmin}
-        makerworld={{
-          draft: makerworldDraft,
-          editing: makerworldEditing,
-          setDraft: setMakerworldDraft,
-          setEditing: setMakerworldEditing,
-        }}
-        thingiverse={{
-          draft: thingiverseDraft,
-          editing: thingiverseEditing,
-          setDraft: setThingiverseDraft,
-          setEditing: setThingiverseEditing,
-        }}
-        onBack={() => onSectionChange(null)}
-      />
-    );
+  function sectionBody(): React.ReactElement {
+    switch (section) {
+      case "appearance":
+        return (
+          <AppearanceSection settings={settings} onChange={onChange} onBack={() => requestExit(null)} />
+        );
+      case "apps":
+        return (
+          <ConnectedAppsSection
+            settings={settings}
+            onChange={onChange}
+            onBack={() => requestExit(null)}
+          />
+        );
+      case "network":
+        return (
+          <NetworkSection
+            settings={settings}
+            networkDraft={networkDraft}
+            setNetworkDraft={setNetworkDraft}
+            updateNetwork={updateNetwork}
+            onBack={() => requestExit(null)}
+          />
+        );
+      case "enrichment":
+        return (
+          <EnrichmentSection
+            settings={settings}
+            onChange={onChange}
+            makerworld={makerworld}
+            thingiverse={thingiverse}
+            onBack={() => requestExit(null)}
+          />
+        );
+      case "imports":
+        if (!isAdmin) return <NotPermitted />;
+        return <ImportsSection mount={mount} onBack={() => requestExit(null)} />;
+      case "storage":
+        if (!isAdmin) return <NotPermitted />;
+        return (
+          <StorageSection
+            storage={storage}
+            onUnauthorized={onUnauthorized}
+            onBack={() => requestExit(null)}
+          />
+        );
+      case "users":
+        if (!isAdmin) return <NotPermitted />;
+        return (
+          <UsersSection
+            username={username}
+            onBack={() => requestExit(null)}
+            onUnauthorized={onUnauthorized}
+          />
+        );
+      case "sessions":
+        return (
+          <SessionsSection onBack={() => requestExit(null)} onUnauthorized={onUnauthorized} />
+        );
+      case "mfa":
+        return (
+          <MfaSection
+            role={role}
+            onBack={() => requestExit(null)}
+            onUnauthorized={onUnauthorized}
+          />
+        );
+      default:
+        return (
+          <SettingsRootMenu
+            role={role}
+            onRowClick={(event, next) => {
+              // The row already stopped the plain click; the `void` keeps the
+              // handler signature honest without re-preventing the default.
+              void event;
+              requestExit(next);
+            }}
+            drafts={drafts}
+            onResume={next => onSectionChange(next)}
+            onDiscard={resetDrafts}
+          />
+        );
+    }
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      <SettingsRootMenu
-        username={username}
-        kind={kind} onOpen={onSectionChange} role={role} />
+    <div ref={rootRef} className="flex flex-col gap-4">
+      {sectionBody()}
+      {pendingExit && (
+        <ConfirmDialog
+          title="Discard unsaved changes?"
+          body={`Leaving will discard ${describeDrafts(drafts)}.`}
+          confirmLabel="Discard"
+          cancelLabel="Keep editing"
+          danger
+          onConfirm={confirmExit}
+          onCancel={cancelExit}
+        />
+      )}
     </div>
   );
 }
