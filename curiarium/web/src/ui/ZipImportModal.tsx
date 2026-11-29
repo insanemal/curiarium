@@ -232,8 +232,9 @@ function ZipImportModal({
   const junkCount = entryCount - payloadCount;
   const visibleEntries = entries.filter(entry => showJunk || !entry.junk);
   const title = useMemo(() => (stage === "choice" ? "Import zip" : "Choose files"), [stage]);
-  // Four prompts can coexist (the UploadBar, grid and Sidebar uploaders plus
-  // the project attacher), so the ids naming this dialog must be per-instance.
+  // Two prompts can coexist (the grid's uploader, which the Library's Add files
+  // entry shares, and the project attacher), so the ids naming this dialog must
+  // be per-instance.
   const id = useId();
   const titleId = `${id}-title`;
   const labelId = `${id}-label`;

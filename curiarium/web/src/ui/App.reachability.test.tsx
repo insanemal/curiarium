@@ -97,7 +97,6 @@ vi.mock("./AuditLog", async () => {
   const react = await import("react");
   return { default: () => react.createElement("div", { "data-testid": "audit-view" }, "Audit view") };
 });
-vi.mock("./UploadBar", () => ({ default: () => null }));
 vi.mock("./UploadQueuePanel", () => ({ default: () => null }));
 vi.mock("./Login", () => ({ default: () => null }));
 

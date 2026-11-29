@@ -411,10 +411,6 @@ describe("Sidebar write controls by role", () => {
     cleanup();
   });
 
-  function makeDrop(files: File[]) {
-    return { types: ["Files"], items: [], files, dropEffect: "copy" };
-  }
-
   /** The open `<details>` menu for a folder, so items can be queried inside it. */
   function folderMenu(folderName: string): HTMLElement {
     const summary = screen.getByLabelText(`Actions for ${folderName}`);
@@ -497,172 +493,47 @@ describe("Sidebar write controls by role", () => {
     expect(await screen.findByRole("button", { name: "Create your first folder" })).toBeTruthy();
   });
 
-  it("a viewer's drop on a folder row starts no upload and shows no drop target", async () => {
-    render(<Sidebar {...navProps} selectedId={null} role="viewer" />);
-    await screen.findByText("Keep");
+  // The rail is a location picker and nothing else: adding files happens through
+  // the Library's one Add files entry, which prints where the bytes land. A drop
+  // on the rail therefore starts nothing - for every role, on every target.
+  describe("a rail drop starts no upload, for every role", () => {
+    function makeDrop(files: File[]) {
+      return { types: ["Files"], items: [], files, dropEffect: "copy" };
+    }
 
-    const row = treeRow("f1");
-    expect(row.getAttribute("data-drop-destination")).toBe("folder");
-    const dataTransfer = makeDrop([new File(["content"], "dropped.stl")]);
-    fireEvent.dragOver(row, { dataTransfer });
-    expect(row.className).not.toContain("is-drop-target");
+    /** A folder row, the Unfiled row and the rail's own background. */
+    function dropTargets(): HTMLElement[] {
+      return [
+        treeRow("f1"),
+        screen.getByRole("link", { name: "Unfiled" }),
+        screen.getByRole("complementary", { name: "Main" }),
+      ];
+    }
 
-    fireEvent.drop(row, { dataTransfer });
+    it.each(["viewer", "contributor", "editor"] as const)(
+      "%s: a file dragged onto the rail uploads nothing and leaves no drop target",
+      async role => {
+        render(<Sidebar {...navProps} selectedId={null} role={role} />);
+        await screen.findByText("Keep");
 
-    expect(uploadEntriesMock).not.toHaveBeenCalled();
-    expect(row.className).not.toContain("is-drop-target");
-  });
+        for (const target of dropTargets()) {
+          const dataTransfer = makeDrop([new File(["content"], "dropped.stl")]);
 
-  it("an editor's drop on a folder row shows the target and uploads there", async () => {
-    render(<Sidebar {...navProps} selectedId={null} role="editor" />);
-    await screen.findByText("Keep");
+          expect(fireEvent.dragEnter(target, { dataTransfer })).toBe(true);
+          expect(fireEvent.dragOver(target, { dataTransfer })).toBe(true);
+          // An uncancelled drop is the refusal: nothing accepted it.
+          expect(fireEvent.drop(target, { dataTransfer })).toBe(true);
 
-    const row = treeRow("f1");
-    expect(row.getAttribute("data-drop-destination")).toBe("folder");
-    const dataTransfer = makeDrop([new File(["content"], "dropped.stl")]);
-    fireEvent.dragOver(row, { dataTransfer });
-    expect(row.className).toContain("is-drop-target");
+          expect(target.className).not.toContain("is-drop-target");
+        }
 
-    fireEvent.drop(row, { dataTransfer });
-
-    await waitFor(() => expect(uploadEntriesMock).toHaveBeenCalledTimes(1));
-    expect(uploadEntriesMock.mock.calls[0][1]).toBe("f1");
-  });
-
-  // Dropping files creates assets, which is a contribute: the contributor
-  // persona must keep the drop target the editor has.
-  it("a contributor's drop on a folder row shows the target and uploads there", async () => {
-    render(<Sidebar {...navProps} selectedId={null} role="contributor" />);
-    await screen.findByText("Keep");
-
-    const row = treeRow("f1");
-    expect(row.getAttribute("data-drop-destination")).toBe("folder");
-    const dataTransfer = makeDrop([new File(["content"], "dropped.stl")]);
-    fireEvent.dragOver(row, { dataTransfer });
-    expect(row.className).toContain("is-drop-target");
-
-    fireEvent.drop(row, { dataTransfer });
-
-    await waitFor(() => expect(uploadEntriesMock).toHaveBeenCalledTimes(1));
-    expect(uploadEntriesMock.mock.calls[0][1]).toBe("f1");
-  });
-
-  it("All files is a result scope, so a drop there is not accepted", async () => {
-    render(<Sidebar {...navProps} selectedId={null} role="editor" />);
-    await screen.findByText("Keep");
-
-    const allFiles = screen.getByRole("link", { name: "All files" });
-    const dataTransfer = makeDrop([new File(["content"], "dropped.stl")]);
-
-    fireEvent.dragEnter(allFiles, { dataTransfer });
-    expect(allFiles.className).not.toContain("is-drop-target");
-    // `fireEvent` reports whether the DOM event ended up cancelled. An accepted
-    // drop calls preventDefault, so an uncancelled dragover/drop is the refusal.
-    expect(fireEvent.dragOver(allFiles, { dataTransfer })).toBe(true);
-    expect(allFiles.className).not.toContain("is-drop-target");
-
-    expect(fireEvent.drop(allFiles, { dataTransfer })).toBe(true);
-    expect(uploadEntriesMock).not.toHaveBeenCalled();
-    expect(allFiles.className).not.toContain("is-drop-target");
-  });
-
-  it.each(["contributor", "editor"] as const)(
-    "Unfiled is the root upload destination and is highlighted before the drop (%s)",
-    async role => {
-      render(<Sidebar {...navProps} selectedId={null} role={role} />);
-      await screen.findByText("Keep");
-
-      const unfiled = screen.getByRole("link", { name: "Unfiled" });
-      expect(unfiled.getAttribute("data-drop-destination")).toBe("unfiled");
-
-      const dataTransfer = makeDrop([new File(["content"], "dropped.stl")]);
-      fireEvent.dragOver(unfiled, { dataTransfer });
-      // The highlight exists before any drop, so the user can see the target.
-      expect(unfiled.className).toContain("is-drop-target");
-
-      // An accepted drop cancels the event; this is the same signal the
-      // All-files refusal case reads in the opposite direction.
-      expect(fireEvent.drop(unfiled, { dataTransfer })).toBe(false);
-
-      await waitFor(() => expect(uploadEntriesMock).toHaveBeenCalledTimes(1));
-      // Unfiled uploads to the library root: a null folder id.
-      expect(uploadEntriesMock.mock.calls[0][1]).toBeNull();
-    },
-  );
-
-  it("a viewer's drop on Unfiled shows no target and uploads nothing", async () => {
-    render(<Sidebar {...navProps} selectedId={null} role="viewer" />);
-    await screen.findByText("Keep");
-
-    const unfiled = screen.getByRole("link", { name: "Unfiled" });
-    const dataTransfer = makeDrop([new File(["content"], "dropped.stl")]);
-
-    fireEvent.dragEnter(unfiled, { dataTransfer });
-    fireEvent.dragOver(unfiled, { dataTransfer });
-    expect(unfiled.className).not.toContain("is-drop-target");
-
-    fireEvent.drop(unfiled, { dataTransfer });
-    expect(uploadEntriesMock).not.toHaveBeenCalled();
-    expect(unfiled.className).not.toContain("is-drop-target");
-  });
-
-  it("the ambiguous rail background refuses with a reason", async () => {
-    render(<Sidebar {...navProps} selectedId={null} role="editor" />);
-    await screen.findByText("Keep");
-
-    const aside = screen.getByRole("complementary", { name: "Main" });
-    const dataTransfer = makeDrop([new File(["content"], "dropped.stl")]);
-
-    fireEvent.dragEnter(aside, { dataTransfer });
-    // Neither dragover nor drop is cancelled on the background: no destination.
-    expect(fireEvent.dragOver(aside, { dataTransfer })).toBe(true);
-
-    const hint = document.querySelector("[data-rail-drop-hint]");
-    expect(hint).not.toBeNull();
-    expect(hint?.textContent).toMatch(/Unfiled/);
-    expect(hint?.textContent).toMatch(/folder/);
-
-    expect(fireEvent.drop(aside, { dataTransfer })).toBe(true);
-    expect(uploadEntriesMock).not.toHaveBeenCalled();
-    // The refusal stands: the drop was not a destination, so the hint survives.
-    expect(document.querySelector("[data-rail-drop-hint]")).not.toBeNull();
-
-    // Leaving from a child (currentTarget is the aside, target is the child)
-    // must not clear the hint; only leaving the rail itself does.
-    const searchBox = within(aside).getByLabelText("Search folders");
-    fireEvent.dragLeave(searchBox, { dataTransfer });
-    expect(document.querySelector("[data-rail-drop-hint]")).not.toBeNull();
-
-    fireEvent.dragLeave(aside, { dataTransfer });
-    expect(document.querySelector("[data-rail-drop-hint]")).toBeNull();
-
-    // Re-entering the background refuses again, and reaching a real
-    // destination row replaces the hint instead of flashing it.
-    fireEvent.dragEnter(aside, { dataTransfer });
-    expect(document.querySelector("[data-rail-drop-hint]")).not.toBeNull();
-    fireEvent.dragEnter(screen.getByRole("link", { name: "Unfiled" }), { dataTransfer });
-    expect(document.querySelector("[data-rail-drop-hint]")).toBeNull();
-    expect(screen.getByRole("link", { name: "Unfiled" }).className).toContain("is-drop-target");
-
-    // A bare drop on the rail, with no row ever targeted, has no upload path.
-    fireEvent.dragLeave(screen.getByRole("link", { name: "Unfiled" }), { dataTransfer });
-    expect(fireEvent.drop(aside, { dataTransfer })).toBe(true);
-    expect(uploadEntriesMock).not.toHaveBeenCalled();
-  });
-
-  it("a viewer never sees the rail refusal hint", async () => {
-    render(<Sidebar {...navProps} selectedId={null} role="viewer" />);
-    await screen.findByText("Keep");
-
-    const aside = screen.getByRole("complementary", { name: "Main" });
-    const dataTransfer = makeDrop([new File(["content"], "dropped.stl")]);
-
-    fireEvent.dragEnter(aside, { dataTransfer });
-    fireEvent.dragOver(aside, { dataTransfer });
-    expect(document.querySelector("[data-rail-drop-hint]")).toBeNull();
-
-    expect(fireEvent.drop(aside, { dataTransfer })).toBe(true);
-    expect(uploadEntriesMock).not.toHaveBeenCalled();
+        expect(uploadEntriesMock).not.toHaveBeenCalled();
+        expect(document.querySelector("[data-rail-drop-hint]")).toBeNull();
+        // No row advertises a destination it would not honour.
+        expect(document.querySelectorAll("[data-drop-destination]")).toHaveLength(0);
+        expect(document.querySelectorAll(".is-drop-target")).toHaveLength(0);
+      },
+    );
   });
 });
 

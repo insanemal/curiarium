@@ -226,6 +226,13 @@ describe("grouped (type-sort) grid density", () => {
 
     // Base 2731ec9: 992 document nodes / 247 interactive / 144 card buttons /
     // 48 card selects / 24 card file inputs. After: 448 / 55 / 24 / 0 / 0.
+    // Mf-wvvg re-measured this document: 421 nodes / 57 interactive, i.e. 419/56
+    // without the closed `Add files` entry and +2/+1 with it (its wrapper and
+    // trigger). The node count fell below 448 through changes in the listing
+    // chrome since that line was written. Both measured values sit inside the
+    // recorded budgets (nodes 520 = 448 + 72 headroom; interactive 64 = 55 + 9
+    // headroom), so the budgets are kept and the measurement is recorded rather
+    // than the assertion loosened.
     expect(cards).toHaveLength(24);
     expect(documentNodes).toBeLessThanOrEqual(520);
     expect(documentInteractive).toBeLessThanOrEqual(64);

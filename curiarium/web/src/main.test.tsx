@@ -58,7 +58,6 @@ vi.mock("./ui/asset-grid/AssetGrid", () => ({ default: () => null }));
 vi.mock("./ui/ProjectView", () => ({ default: () => null }));
 vi.mock("./ui/settings/Settings", () => ({ default: () => null }));
 vi.mock("./ui/AuditLog", () => ({ default: () => null }));
-vi.mock("./ui/UploadBar", () => ({ default: () => null }));
 vi.mock("./ui/UploadQueuePanel", () => ({ default: () => null }));
 vi.mock("./ui/Login", () => ({ default: () => null }));
 vi.mock("./ui/review/BundleReviewView", () => ({ default: () => null }));

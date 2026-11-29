@@ -388,6 +388,11 @@ type HarnessProps = {
   onAssetsFiled?: () => void;
 };
 
+/** Whether `later` comes after `earlier` in document order. */
+function isFollowedBy(earlier: Node, later: Node): boolean {
+  return (earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+}
+
 /**
  * Renders the grid inside a real scroll container and gives jsdom the two
  * numbers a browser would provide: a 768px-tall scroller (`clientHeight`) and
@@ -1244,6 +1249,45 @@ describe("Files-scope labels and empty states (Mf-qmhx)", () => {
     expect(note?.textContent).toMatch(/library root/);
     // The note sits beside the link landmark, never inside it.
     expect(nav.querySelector("[data-scope-note]")).toBeNull();
+  });
+
+  it("clears the selection when the Library scope changes but not when the listing is refetched", async () => {
+    listAssetsMock.mockResolvedValue({ items: assets, hasMore: false });
+    const { rerenderGrid } = renderHarness();
+    await screen.findByText("Calibration cube");
+
+    const box = cardCheckboxes()[0];
+    fireEvent.click(box);
+    expect(box.checked).toBe(true);
+
+    // A refetch of the SAME listing is not a scope change: the selection stays.
+    rerenderGrid({ assetsVersion: 1 });
+    await waitFor(() => expect(screen.queryByText("Loading...")).toBeNull());
+    expect(cardCheckboxes()[0].checked).toBe(true);
+
+    // Moving to another folder is: the rows on screen are a different listing,
+    // even when the same assets appear in it, so the bar must start empty.
+    rerenderGrid({ folderId: "p", assetsVersion: 1 });
+    await waitFor(() => expect(screen.queryByText("Loading...")).toBeNull());
+    expect(cardCheckboxes().every(candidate => !candidate.checked)).toBe(true);
+    // The bar is null at zero, so its absence is the cleared selection.
+    expect(screen.queryByTestId("bulk-action-bar")).toBeNull();
+  });
+
+  it("keeps the Add files entry after the breadcrumbs and before the toolbar", async () => {
+    listAssetsMock.mockResolvedValue({ items: assets, hasMore: false });
+    renderHarness();
+    await screen.findByText("Calibration cube");
+
+    const breadcrumbs = document.querySelector("[data-folder-breadcrumbs]");
+    const addFiles = document.querySelector("[data-add-files]");
+    const toolbar = screen.getByPlaceholderText("Search title, filename, notes...");
+    if (!breadcrumbs || !addFiles) throw new Error("breadcrumbs or Add files not rendered");
+
+    // DOM order is tab order: the location, then the one way to add to it, then
+    // the listing's own controls.
+    expect(isFollowedBy(breadcrumbs, addFiles)).toBe(true);
+    expect(isFollowedBy(addFiles, toolbar)).toBe(true);
   });
 });
 
@@ -3194,10 +3238,16 @@ describe("folder cards", () => {
       if (!found) throw new Error("breadcrumbs not rendered");
       return found;
     });
-    expect(within(nav).getByRole("button", { name: "All files" })).toBeTruthy();
-    const current = within(nav).getByRole("button", { name: "Parts" });
+    // Every crumb is a real link, so the trail is inspectable and the current
+    // one is a URL rather than a dead button.
+    expect(within(nav).queryAllByRole("button")).toEqual([]);
+    expect(within(nav).getByRole("link", { name: "All files" }).getAttribute("href")).toBe(
+      "/library",
+    );
+    const current = within(nav).getByRole("link", { name: "Parts" });
+    expect(current.getAttribute("href")).toBe("/library/folders/p");
     expect(current.getAttribute("aria-current")).toBe("page");
-    expect(within(nav).getAllByRole("button").map(b => b.textContent)).toEqual([
+    expect(within(nav).getAllByRole("link").map(link => link.textContent)).toEqual([
       "All files",
       "Parts",
     ]);

@@ -117,7 +117,6 @@ vi.mock("./asset-grid/AssetGrid", () => ({ default: () => <p>grid</p> }));
 vi.mock("./ProjectView", () => ({ default: () => <p>projects</p> }));
 vi.mock("./settings/Settings", () => ({ default: () => <p>settings</p> }));
 vi.mock("./AuditLog", () => ({ default: () => <p>audit log</p> }));
-vi.mock("./UploadBar", () => ({ default: () => <p>upload bar</p> }));
 vi.mock("./UploadQueuePanel", () => ({ default: () => null }));
 vi.mock("./Login", () => ({ default: () => null }));
 

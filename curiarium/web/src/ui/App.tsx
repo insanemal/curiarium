@@ -1,5 +1,4 @@
 import React from "react";
-import UploadBar from "./UploadBar";
 import AssetGrid from "./asset-grid/AssetGrid";
 import Sidebar from "./Sidebar";
 import ProjectView from "./ProjectView";
@@ -777,18 +776,6 @@ export default function App() {
           <ErrorBoundary key={routeKey(route)}>
             {route.name === "library" && (
               <>
-                {/* The Library's contribute row is part of the Library
-                    destination, not of a page header: it uploads into the
-                    folder the URL names. `Mf-wvvg` gives Library its single
-                    `Add files` entry; this only moves the existing bar. */}
-                <div className="mb-4">
-                  <UploadBar
-                    canContribute={canContribute}
-                    folderId={folderId}
-                    onUploaded={handleAssetsChanged}
-                    onUnauthorized={handleUnauthorized}
-                  />
-                </div>
                 {/* Only the current destination's screen is mounted: hidden-but-
                     mounted panes went with the mode, so a round trip through
                     another destination resets this one's filters (per-

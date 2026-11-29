@@ -21,11 +21,9 @@ import { ROOT_GROUP, childrenIndex, descendantIds, flattenFolderTree, folderPath
 import { saveResponseToDisk } from "../lib/download";
 import { navigate } from "../lib/navigation";
 import { folderHref, libraryHref, unfiledHref } from "../lib/route";
-import { entriesFromDataTransfer } from "../lib/uploadTree";
 import { notifyError } from "../lib/toast";
 import Link from "./Link";
 import TagInput from "./TagInput";
-import { useUpload } from "./useUpload";
 import FolderDeleteDialog from "./FolderDeleteDialog";
 import FolderPicker from "./FolderPicker";
 
@@ -44,7 +42,6 @@ type Props = {
   role?: Role | null;
 };
 
-const DROP_UNFILED_ID = "__unfiled";
 /** Create cannot invalidate its own destination, so nothing is excluded there. */
 const NO_EXCLUSIONS: ReadonlySet<string> = new Set();
 
@@ -76,74 +73,9 @@ export default function Sidebar({
   const [editName, setEditName] = useState("");
   const [editTags, setEditTags] = useState<string[]>([]);
   const [editParent, setEditParent] = useState<string | null>(null);
-  const [dropTargetId, setDropTargetId] = useState<string | null>(null);
-  // The rail background is not a drop destination; this drives the hint that
-  // says so. A destination row takes over as soon as the pointer reaches it.
-  const [railDropRefused, setRailDropRefused] = useState(false);
-  const [dropUploading, setDropUploading] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string } | null>(null);
   const [query, setQuery] = useState("");
   const [activeFolderId, setActiveFolderId] = useState<string | null>(selectedId ?? null);
-  const uploader = useUpload({
-    onUnauthorized,
-    onUploaded: () => onAssetsChanged?.(),
-  });
-
-  const isFileDrag = (e: React.DragEvent<HTMLElement>) => {
-    const types = Array.from(e.dataTransfer?.types || []);
-    return types.includes("Files");
-  };
-
-  // One handler for dragenter and dragover: both must light the target and
-  // clear a rail refusal that a previous hop left behind.
-  const handleDragOverTarget = (targetId: string) => (e: React.DragEvent<HTMLElement>) => {
-    if (!isFileDrag(e)) return;
-    e.preventDefault();
-    e.stopPropagation();
-    setRailDropRefused(false);
-    if (!dropUploading) {
-      setDropTargetId(targetId);
-    }
-    e.dataTransfer.dropEffect = "copy";
-  };
-
-  const handleDropFiles = (folderId: string | null) => async (
-    e: React.DragEvent<HTMLElement>
-  ) => {
-    if (!isFileDrag(e)) return;
-    e.preventDefault();
-    e.stopPropagation();
-    if (dropUploading) return;
-    setDropTargetId(null);
-    setDropUploading(true);
-    const entries = await entriesFromDataTransfer(e.dataTransfer);
-    if (!entries.length) {
-      setDropUploading(false);
-      return;
-    }
-    await uploader.upload(entries, { folderId });
-    setDropUploading(false);
-  };
-
-  // A file drag over any non-destination part of the rail cancels nothing: no
-  // preventDefault and no dropEffect, so the drop is refused. The hint is the
-  // only feedback, because a silent refusal looks like a broken drag.
-  const handleSidebarDragRefusal = (e: React.DragEvent<HTMLElement>) => {
-    if (!isFileDrag(e)) return;
-    setRailDropRefused(true);
-    setDropTargetId(null);
-  };
-
-  const handleSidebarDragLeave = (e: React.DragEvent<HTMLElement>) => {
-    if (!isFileDrag(e)) return;
-    // A child-to-child move inside the rail also fires dragleave on the aside,
-    // with a different target; clearing there would flicker the hint.
-    if (e.currentTarget !== e.target) return;
-    e.preventDefault();
-    setRailDropRefused(false);
-    setDropTargetId(null);
-  };
-
   const handleError = (err: unknown, message: string) => {
     if (err instanceof UnauthorizedError) {
       onUnauthorized?.();
@@ -432,13 +364,12 @@ export default function Sidebar({
     const isSelected = selectedId === folder.id;
     const isOpen = isFolderOpen(folder.id);
     const hasChildren = children.length > 0;
-    const isDropTarget = dropTargetId === folder.id;
     return (
       // `role="none"`: the wrapper only carries indentation, so the treeitem
       // stays directly owned by the tree/group.
       <div key={folder.id} role="none" className="sidebar-tree-node">
         <div
-          className={`sidebar-tree-row ${isSelected ? "is-selected" : ""} ${isDropTarget ? "is-drop-target" : ""}`}
+          className={`sidebar-tree-row ${isSelected ? "is-selected" : ""}`}
           style={{ paddingLeft: 10 }}
           role="treeitem"
           aria-level={depth + 1}
@@ -446,12 +377,8 @@ export default function Sidebar({
           aria-selected={isSelected}
           aria-current={isSelected ? "page" : undefined}
           data-tree-row={folder.id}
-          data-drop-destination="folder"
           tabIndex={folder.id === rovingFolderId ? 0 : -1}
           ref={setRowElement(folder.id)}
-          onDragEnter={canContribute ? handleDragOverTarget(folder.id) : undefined}
-          onDragOver={canContribute ? handleDragOverTarget(folder.id) : undefined}
-          onDrop={canContribute ? handleDropFiles(folder.id) : undefined}
         >
           {hasChildren ? (
             <button
@@ -538,18 +465,9 @@ export default function Sidebar({
 
   return (
     // It is no longer a Files-mode rail: the destinations sit above it in the
-    // same rail, and this landmark is the library's location picker.
-    <aside
-      className="sidebar-shell"
-      aria-label="Main"
-      onDragEnter={canContribute ? handleSidebarDragRefusal : undefined}
-      onDragOver={canContribute ? handleSidebarDragRefusal : undefined}
-      onDragLeave={canContribute ? handleSidebarDragLeave : undefined}
-    >
-      {/* No `onDrop` on the rail on purpose: every destination row owns its drop
-          and stops propagation, so a drop reaching the rail is on the
-          background - it has no destination, so nothing is cancelled and nothing
-          is uploaded. */}
+    // same rail, and this landmark is the library's location picker. It owns no
+    // uploader and no drop target on purpose.
+    <aside className="sidebar-shell" aria-label="Main">
       <div className="sidebar-header">
         <div className="min-w-0">
           <p className="sidebar-eyebrow">Curiarium</p>
@@ -583,10 +501,9 @@ export default function Sidebar({
 
       <nav className="sidebar-navigation" aria-label="Library folders">
         {/* Every row here is a link to a real destination: the URL is the
-            selection (ADR 0012). "Unfiled" is the root upload destination
-            (folder_id IS NULL); "All files" spans every folder, so it is a
-            result scope and refuses a drop rather than guessing which folder
-            could own it. */}
+            selection (ADR 0012). The rail only navigates - adding files happens
+            through the Library's one Add files entry, which names where it
+            lands, so a drop here starts nothing for any role. */}
         <Link
           to={libraryHref()}
           className={`sidebar-all-items ${!selectedId && !unfiled ? "is-selected" : ""}`}
@@ -605,18 +522,14 @@ export default function Sidebar({
 
         <Link
           to={unfiledHref()}
-          className={`sidebar-all-items ${!selectedId && unfiled ? "is-selected" : ""} ${dropTargetId === DROP_UNFILED_ID ? "is-drop-target" : ""}`}
+          className={`sidebar-all-items ${!selectedId && unfiled ? "is-selected" : ""}`}
           aria-label="Unfiled"
           aria-current={!selectedId && unfiled ? "page" : undefined}
-          data-drop-destination="unfiled"
           onKeyDown={event => {
             if (event.key !== "ArrowDown") return;
             event.preventDefault();
             focusTreeRow(treeRows[0]?.id ?? null);
           }}
-          onDragEnter={canContribute ? handleDragOverTarget(DROP_UNFILED_ID) : undefined}
-          onDragOver={canContribute ? handleDragOverTarget(DROP_UNFILED_ID) : undefined}
-          onDrop={canContribute ? handleDropFiles(null) : undefined}
         >
           <span className="sidebar-all-icon"><Inbox className="h-4 w-4" /></span>
           <span className="flex-1 text-left">Unfiled</span>
@@ -651,14 +564,6 @@ export default function Sidebar({
           )}
         </div>
       </nav>
-
-      {/* The structural guard keeps entering a destination row from flashing the
-          refusal: that row already cleared `railDropRefused`. */}
-      {canContribute && railDropRefused && !dropTargetId && (
-        <p data-rail-drop-hint className="px-2 py-1 text-sm opacity-70">
-          Drop files on Unfiled or a folder. The rail background has no destination.
-        </p>
-      )}
 
       {/* Wrapped too: a demotion mid-edit must not leave a Create/Save dialog
           on screen whose submit the API will refuse. */}
@@ -747,7 +652,6 @@ export default function Sidebar({
           onUnauthorized={onUnauthorized}
         />
       )}
-      {uploader.modal}
     </aside>
   );
 }

@@ -20,9 +20,11 @@ import type { TrashList } from "../lib/api/trash";
 // ONE spy serves both the barrel and the domain module: App imports
 // `listProjects` from the barrel while the destination effect is the only
 // caller, and two spies would let one of the calls hide from an assertion.
-const { listProjectsSpy, exchangeSpy } = vi.hoisted(() => ({
+const { listProjectsSpy, exchangeSpy, gridRenders } = vi.hoisted(() => ({
   listProjectsSpy: vi.fn(),
   exchangeSpy: vi.fn(),
+  /** What the grid stand-in was handed, in order, plus how often it mounted. */
+  gridRenders: { props: [] as { folderId: string; unfiled: boolean }[], mounts: 0 },
 }));
 
 vi.mock("../lib/api", () => ({
@@ -132,11 +134,14 @@ vi.mock("../lib/settings", async importOriginal => ({
 // the Library destination" is observable.
 vi.mock("./Sidebar", async () => {
   const react = await import("react");
+  // A REAL link, so a click is the shell's own navigation and not a stub.
+  const { default: Link } = await import("./Link");
   function SidebarStandIn({ unfiled }: { unfiled?: boolean }) {
     const [query, setQuery] = react.useState("");
     return react.createElement(
       "aside",
       { "aria-label": "Main", "data-unfiled": String(Boolean(unfiled)) },
+      react.createElement(Link, { to: "/library/unfiled" }, "Unfiled"),
       react.createElement("input", {
         "aria-label": "Folder search stand-in",
         value: query,
@@ -153,6 +158,16 @@ vi.mock("./asset-grid/AssetGrid", async () => {
     // The grid carries state on purpose: the "a round trip resets the grid"
     // decision is only observable if the stand-in keeps something.
     const [query, setQuery] = react.useState("");
+    // Every distinct props combination, with consecutive repeats collapsed: a
+    // scope change is proven to re-render without remounting.
+    const rendered = { folderId: folderId ?? "", unfiled: Boolean(unfiled) };
+    const previous = gridRenders.props[gridRenders.props.length - 1];
+    if (!previous || previous.folderId !== rendered.folderId || previous.unfiled !== rendered.unfiled) {
+      gridRenders.props.push(rendered);
+    }
+    react.useEffect(() => {
+      gridRenders.mounts += 1;
+    }, []);
     return react.createElement(
       "div",
       {
@@ -191,7 +206,6 @@ vi.mock("./settings/Settings", async () => {
 });
 
 vi.mock("./AuditLog", () => ({ default: () => <p>audit log</p> }));
-vi.mock("./UploadBar", () => ({ default: () => <p>upload bar</p> }));
 vi.mock("./UploadQueuePanel", () => ({ default: () => null }));
 vi.mock("./Login", () => ({ default: () => null }));
 vi.mock("./review/BundleReviewView", () => ({ default: () => <p>bundle queue</p> }));
@@ -241,6 +255,8 @@ function pathname(): string {
 
 beforeEach(() => {
   installMemoryStorage();
+  gridRenders.props = [];
+  gridRenders.mounts = 0;
   listProjectsSpy.mockReset();
   listProjectsSpy.mockResolvedValue([]);
   exchangeSpy.mockReset();
@@ -262,6 +278,30 @@ describe("App destinations are URLs (AC-1)", () => {
     expect(grid.getAttribute("data-folder-id")).toBe("12");
     expect(grid.getAttribute("data-unfiled")).toBe("false");
     expect(pathname()).toBe("/library/folders/12");
+  });
+
+  it("moves the Library scope through the URL without remounting the screen", async () => {
+    startAt("/library/folders/12");
+    render(<App />);
+    const grid = await screen.findByTestId("asset-grid");
+    expect(grid.getAttribute("data-folder-id")).toBe("12");
+
+    // A real rail link, so the click is the shell's own navigation.
+    fireEvent.click(screen.getByRole("link", { name: "Unfiled" }));
+    await waitFor(() => expect(pathname()).toBe("/library/unfiled"));
+
+    // jsdom dispatches `popstate` asynchronously, so Back is awaited like any
+    // other history move.
+    window.history.back();
+    await waitFor(() => expect(pathname()).toBe("/library/folders/12"));
+
+    expect(gridRenders.props).toEqual([
+      { folderId: "12", unfiled: false },
+      { folderId: "", unfiled: true },
+      { folderId: "12", unfiled: false },
+    ]);
+    // One screen, three scopes: the route key is per destination, not per URL.
+    expect(gridRenders.mounts).toBe(1);
   });
 
   it("renders the Unfiled scope, which never carries a folder id", async () => {

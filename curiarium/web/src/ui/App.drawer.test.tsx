@@ -126,7 +126,6 @@ vi.mock("./review/BundleReviewView", () => ({ default: () => null }));
 vi.mock("./review/ImportsReviewView", () => ({ default: () => null }));
 vi.mock("./review/MissingFilesReviewView", () => ({ default: () => null }));
 vi.mock("./review/TrashQueue", () => ({ default: () => null }));
-vi.mock("./UploadBar", () => ({ default: () => null }));
 vi.mock("./UploadQueuePanel", () => ({ default: () => null }));
 vi.mock("./Login", () => ({ default: () => null }));
 
@@ -673,8 +672,10 @@ describe("App folder drawer", () => {
 
     const newFolder = document.querySelector<HTMLElement>(".sidebar-new-button")!;
     const searchInput = document.querySelector<HTMLElement>('input[aria-label="Search folders"]')!;
-    const allFiles = screen.getByRole("link", { name: "All files" });
-    const unfiled = screen.getByRole("link", { name: "Unfiled" });
+    // Scoped to the rail: the grid's breadcrumbs are links too, and they are
+    // outside this Tab cycle.
+    const allFiles = within(root).getByRole("link", { name: "All files" });
+    const unfiled = within(root).getByRole("link", { name: "Unfiled" });
     const rowA = treeRow("folder-a");
     const summaryA = summaryOf(rowA);
     const summaryChild = summaryOf(treeRow("folder-a-1"));

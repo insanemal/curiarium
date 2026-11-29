@@ -147,7 +147,6 @@ vi.mock("./settings/Settings", async () => {
   return { default: () => react.createElement("div", null, "Settings view") };
 });
 vi.mock("./AuditLog", () => ({ default: () => null }));
-vi.mock("./UploadBar", () => ({ default: () => null }));
 vi.mock("./UploadQueuePanel", () => ({ default: () => null }));
 vi.mock("./Login", () => ({ default: () => null }));
 

@@ -3,7 +3,9 @@ import { ChevronRight, Folder as FolderIcon } from "lucide-react";
 
 import type { Folder } from "../lib/api";
 import { childFolders, folderPath } from "../lib/folderTree";
+import { folderHref, libraryHref, unfiledHref } from "../lib/route";
 import { filesScope } from "./filesScope";
+import Link from "./Link";
 
 type FolderNavProps = {
   folders: readonly Folder[];
@@ -11,14 +13,11 @@ type FolderNavProps = {
   onNavigate: (id: string | null) => void;
 };
 
-type FolderBreadcrumbsProps = FolderNavProps & {
+type FolderBreadcrumbsProps = {
+  folders: readonly Folder[];
+  folderId: string | null;
   /** The library-root scope is the active one, so the trail names it. */
   unfiled?: boolean;
-  /**
-   * AssetGrid has no unfiled-selecting callback yet: the current "Unfiled"
-   * crumb only becomes a working control once a caller wires this up.
-   */
-  onSelectUnfiled?: () => void;
 };
 
 const crumbBaseClass = "px-2 py-1 rounded-md border border-panel-strong text-sm";
@@ -31,17 +30,15 @@ const NO_DIRECTORY_NOTE = "No directory on disk - files are grouped by metadata 
 
 /**
  * The Files-scope trail: the current scope, plus its ancestors when a folder is
- * open. Navigation only: the caller owns the folder state, so every folder
- * crumb is a plain button (no links, no history entries). The label, the note
- * and the drop policy all come from `filesScope`, so the trail cannot describe a
- * different scope than the sidebar accepts drops for.
+ * open. Every crumb is a real `Link` to the URL that names it, so it is
+ * inspectable and copyable and there is no such thing as an inert crumb. The
+ * label, the note and the drop policy all come from `filesScope`, so the trail
+ * cannot describe a different scope than the grid accepts drops for.
  */
 export default function FolderBreadcrumbs({
   folders,
   folderId,
-  onNavigate,
   unfiled = false,
-  onSelectUnfiled,
 }: FolderBreadcrumbsProps) {
   const scope = filesScope({ folderId, unfiled, folders });
   const segments = folderId ? folderPath(folders, folderId) : [];
@@ -52,40 +49,36 @@ export default function FolderBreadcrumbs({
 
   let trail: ReactNode;
   if (scope.kind === "all") {
-    // A button that navigates to the scope you are already in is a dead
-    // control, so the single crumb states the scope and does nothing.
+    // A link to the scope you are already in: the shell's `navigate` no-ops on
+    // the current path, so it costs no history entry and stays inspectable.
     trail = (
-      <span data-scope-current aria-current="page" className={crumbBaseClass}>
+      <Link to={libraryHref()} data-scope-current aria-current="page" className={crumbBaseClass}>
         {scope.label}
-      </span>
+      </Link>
     );
   } else if (scope.kind === "unfiled") {
     trail = (
       <>
-        <button type="button" className={crumbLinkClass} onClick={() => onNavigate(null)}>
+        <Link to={libraryHref()} className={crumbLinkClass}>
           All files
-        </button>
+        </Link>
         <ChevronRight className="h-4 w-4 opacity-60" aria-hidden="true" />
-        {/* A button for the same reason a folder's current crumb is one, and
-            inert until a caller wires `onSelectUnfiled`: App owns scope
-            selection, so the grid has no unfiled destination to give yet. */}
-        <button
-          type="button"
+        <Link
+          to={unfiledHref()}
           data-scope-current
           aria-current="page"
           className={crumbLinkClass}
-          onClick={onSelectUnfiled}
         >
           {scope.label}
-        </button>
+        </Link>
       </>
     );
   } else {
     trail = (
       <>
-        <button type="button" className={crumbLinkClass} onClick={() => onNavigate(null)}>
+        <Link to={libraryHref()} className={crumbLinkClass}>
           All files
-        </button>
+        </Link>
         {segments.map((segment, index) => {
           const isCurrent = index === segments.length - 1;
           // Title is the full trail up to this crumb, which disambiguates
@@ -94,16 +87,15 @@ export default function FolderBreadcrumbs({
           return (
             <Fragment key={segment.id}>
               <ChevronRight className="h-4 w-4 opacity-60" aria-hidden="true" />
-              <button
-                type="button"
+              <Link
+                to={folderHref(segment.id)}
                 data-folder-crumb={segment.id}
                 title={title}
                 aria-current={isCurrent ? "page" : undefined}
                 className={crumbLinkClass}
-                onClick={() => onNavigate(segment.id)}
               >
                 {segment.name}
-              </button>
+              </Link>
             </Fragment>
           );
         })}

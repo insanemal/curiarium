@@ -8,7 +8,8 @@ const FOCUS_VISIBLE =
   "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2";
 const BUTTON_SECONDARY = `inline-flex items-center gap-1.5 rounded-md border border-panel-strong px-3 py-2 text-sm transition-colors hover:bg-panel-soft disabled:opacity-60 ${FOCUS_VISIBLE}`;
 
-// Same list as `UploadBar`'s file input: everything the library accepts.
+// Same list as `ui/library/uploadInputs.ts`'s `UPLOAD_ACCEPT`: everything the
+// library accepts.
 const ACCEPT = ".png,.jpg,.jpeg,.webp,.bmp,.gif,.svg,.stl,.step,.stp,.3mf,.lbrn,.lbrn2,.zip";
 
 type Props = {
@@ -25,7 +26,8 @@ export default function AttachFilesControl({ attacher }: Props): ReactElement {
   const folderRef = useRef<HTMLInputElement | null>(null);
 
   // `webkitdirectory`/`directory` are not React props; set them on the node the
-  // way `UploadBar` does so the picker browses folders instead of files.
+  // way `ui/library/uploadInputs.ts` does so the picker browses folders instead
+  // of files.
   useEffect(() => {
     if (!folderRef.current) return;
     folderRef.current.setAttribute("webkitdirectory", "");

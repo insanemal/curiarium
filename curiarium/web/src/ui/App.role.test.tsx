@@ -78,16 +78,6 @@ vi.mock("./AuditLog", async () => {
   const react = await import("react");
   return { default: () => react.createElement("div", null, "Audit view") };
 });
-// The real UploadBar hides itself when it receives `canContribute: false`, so
-// the mock does the same: the marker is present only when App threaded a
-// contribute capability down. (UploadQueuePanel is gated by App itself.)
-vi.mock("./UploadBar", async () => {
-  const react = await import("react");
-  return {
-    default: ({ canContribute }: { canContribute: boolean }) =>
-      canContribute ? react.createElement("div", null, "Upload bar") : null,
-  };
-});
 vi.mock("./UploadQueuePanel", async () => {
   const react = await import("react");
   return { default: () => react.createElement("div", null, "Upload queue") };
@@ -282,7 +272,6 @@ describe("App write gating by role", () => {
 
     const grid = await screen.findByTestId("asset-grid");
     const snapshot = {
-      uploadBar: screen.queryByText("Upload bar") !== null,
       uploadQueue: screen.queryByText("Upload queue") !== null,
       gridContribute: grid.dataset.canContribute,
       gridDelete: grid.dataset.canDelete,
@@ -302,7 +291,6 @@ describe("App write gating by role", () => {
 
     const snapshot = await capabilitySnapshot("viewer");
 
-    expect(snapshot.uploadBar).toBe(false);
     expect(snapshot.uploadQueue).toBe(false);
     expect(snapshot.gridContribute).toBe("false");
     expect(snapshot.gridDelete).toBe("false");
@@ -319,7 +307,6 @@ describe("App write gating by role", () => {
 
     const snapshot = await capabilitySnapshot("contributor");
 
-    expect(snapshot.uploadBar).toBe(true);
     expect(snapshot.uploadQueue).toBe(true);
     expect(snapshot.gridContribute).toBe("true");
     expect(snapshot.gridDelete).toBe("false");
@@ -327,12 +314,11 @@ describe("App write gating by role", () => {
     expect(snapshot.projectDelete).toBe("false");
   });
 
-  it("gives an editor the upload bar, the upload queue panel and write capability", async () => {
+  it("gives an editor the upload queue panel and write capability", async () => {
     getMeMock.mockResolvedValue(me("editor"));
 
     const snapshot = await capabilitySnapshot("editor");
 
-    expect(snapshot.uploadBar).toBe(true);
     expect(snapshot.uploadQueue).toBe(true);
     expect(snapshot.gridContribute).toBe("true");
     expect(snapshot.gridDelete).toBe("true");
@@ -358,7 +344,6 @@ describe("App permission honesty in the shell (AC-3)", () => {
     // The Library's route region: its upload control is contribute-gated, so
     // nothing is there to upload with.
     expect(screen.queryByRole("button", { name: /^Upload/ })).toBeNull();
-    expect(screen.queryByText("Upload bar")).toBeNull();
     // The active-work chip exists (there is work), and it is read-only: a status
     // that links to the queue, never a Cancel or an Undo.
     const chip = await screen.findByRole("link", { name: /^Work: 1 active operation/ });

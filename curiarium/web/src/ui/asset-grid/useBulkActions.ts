@@ -33,6 +33,12 @@ import { useStableCallback } from "../../lib/useStableCallback";
 
 type BulkActionsOptions = {
   folderId?: string | null;
+  /**
+   * Identity of the listing the selection belongs to (`all`, `unfiled`,
+   * `folder:<id>`, `project:<id>`, `missing`). A change clears the selection: the
+   * bar would otherwise act on rows the operator is no longer looking at.
+   */
+  scopeKey: string;
   activeTags: string[];
   activeCreator?: string | null;
   items: Asset[];
@@ -93,6 +99,7 @@ export type BulkActionsApi = {
  */
 export function useBulkActions({
   folderId,
+  scopeKey,
   activeTags,
   activeCreator,
   items,
@@ -115,6 +122,13 @@ export function useBulkActions({
     const present = new Set(items.map(i => i.id));
     setSelectedIds(prev => new Set([...prev].filter(id => present.has(id))));
   }, [items]);
+
+  // A scope change is not a refetch: rows selected in the listing just left are
+  // gone even when they happen to be present in the new one. An in-flight bulk
+  // request keeps its frozen snapshot, so this cannot corrupt a running run.
+  useEffect(() => {
+    setSelectedIds(new Set());
+  }, [scopeKey]);
 
   const bulkFailureLabels = useMemo(
     () => failureLines(bulkFailures ?? [], items),

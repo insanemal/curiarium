@@ -34,25 +34,21 @@ function folderTiles(): HTMLElement {
 afterEach(cleanup);
 
 describe("FolderBreadcrumbs", () => {
-  it("shows the All-files scope as one non-interactive current crumb", () => {
-    const { container } = render(
-      <FolderBreadcrumbs folders={folders} folderId={null} onNavigate={vi.fn()} />,
-    );
+  it("shows the All-files scope as one current link to its own URL", () => {
+    const { container } = render(<FolderBreadcrumbs folders={folders} folderId={null} />);
 
     const nav = breadcrumbsNav();
     expect(nav.getAttribute("aria-label")).toBe("Files scope");
-    // No button at all: the only crumb is the scope you are already in, so a
-    // button here would navigate nowhere.
+    // No button at all: the trail is made of links now, each naming its URL.
     expect(within(nav).queryAllByRole("button")).toEqual([]);
-    const current = container.querySelector<HTMLElement>("[data-scope-current]");
-    expect(current?.textContent).toBe("All files");
-    expect(current?.getAttribute("aria-current")).toBe("page");
+    const current = within(nav).getByRole("link", { name: "All files" });
+    expect(current.getAttribute("href")).toBe("/library");
+    expect(current).toBe(container.querySelector("[data-scope-current]"));
+    expect(current.getAttribute("aria-current")).toBe("page");
   });
 
   it("says what each scope contains, in a note outside the nav landmark", () => {
-    const { container } = render(
-      <FolderBreadcrumbs folders={folders} folderId={null} onNavigate={vi.fn()} />,
-    );
+    const { container } = render(<FolderBreadcrumbs folders={folders} folderId={null} />);
 
     const nav = breadcrumbsNav();
     const note = container.querySelector<HTMLElement>("[data-scope-note]");
@@ -63,106 +59,76 @@ describe("FolderBreadcrumbs", () => {
   });
 
   it("names Unfiled as the current scope and offers All files as the way back", () => {
-    const onNavigate = vi.fn();
-    render(
-      <FolderBreadcrumbs
-        folders={folders}
-        folderId={null}
-        unfiled
-        onNavigate={onNavigate}
-        onSelectUnfiled={vi.fn()}
-      />,
-    );
+    render(<FolderBreadcrumbs folders={folders} folderId={null} unfiled />);
 
     const nav = within(breadcrumbsNav());
-    expect(nav.getAllByRole("button").map(button => button.textContent)).toEqual([
+    expect(nav.queryAllByRole("button")).toEqual([]);
+    expect(nav.getAllByRole("link").map(link => link.textContent)).toEqual([
       "All files",
       "Unfiled",
     ]);
-    expect(nav.getByRole("button", { name: "Unfiled" }).getAttribute("aria-current")).toBe(
-      "page",
-    );
+    expect(nav.getByRole("link", { name: "All files" }).getAttribute("href")).toBe("/library");
+    const current = nav.getByRole("link", { name: "Unfiled" });
+    expect(current.getAttribute("href")).toBe("/library/unfiled");
+    expect(current.getAttribute("aria-current")).toBe("page");
     expect(document.querySelector("[data-scope-note]")?.textContent).toBe(
       "Files at the library root: no folder owns them.",
     );
-
-    fireEvent.click(nav.getByRole("button", { name: "All files" }));
-    expect(onNavigate).toHaveBeenLastCalledWith(null);
-  });
-
-  it("leaves the Unfiled crumb inert when its caller wires no unfiled selection", () => {
-    const onNavigate = vi.fn();
-    render(
-      <FolderBreadcrumbs folders={folders} folderId={null} unfiled onNavigate={onNavigate} />,
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "Unfiled" }));
-    expect(onNavigate).not.toHaveBeenCalled();
-  });
-
-  it("calls onSelectUnfiled from the current Unfiled crumb when a caller wires it", () => {
-    const onSelectUnfiled = vi.fn();
-    render(
-      <FolderBreadcrumbs
-        folders={folders}
-        folderId={null}
-        unfiled
-        onNavigate={vi.fn()}
-        onSelectUnfiled={onSelectUnfiled}
-      />,
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "Unfiled" }));
-    expect(onSelectUnfiled).toHaveBeenCalledTimes(1);
   });
 
   it("hides the trail while a selected folder's path cannot be resolved", () => {
-    const { container } = render(
-      <FolderBreadcrumbs folders={folders} folderId="ghost" onNavigate={vi.fn()} />,
-    );
+    const { container } = render(<FolderBreadcrumbs folders={folders} folderId="ghost" />);
     expect(container.querySelector("[data-folder-breadcrumbs]")).toBeNull();
     expect(container.querySelector("[data-scope-note]")).toBeNull();
   });
 
   it("lists every ancestor in root → current order with aria-current on the last", () => {
-    render(<FolderBreadcrumbs folders={folders} folderId="corners" onNavigate={vi.fn()} />);
+    render(<FolderBreadcrumbs folders={folders} folderId="corners" />);
 
     const nav = within(breadcrumbsNav());
-    expect(nav.getAllByRole("button").map(button => button.textContent)).toEqual([
+    expect(nav.queryAllByRole("button")).toEqual([]);
+    expect(nav.getAllByRole("link").map(link => link.textContent)).toEqual([
       "All files",
       "Parts",
       "Brackets",
       "Corners",
     ]);
-    expect(nav.getByRole("button", { name: "All files" }).getAttribute("aria-current")).toBeNull();
-    expect(
-      nav.getByRole("button", { name: "Brackets" }).getAttribute("aria-current"),
-    ).toBeNull();
-    expect(nav.getByRole("button", { name: "Corners" }).getAttribute("aria-current")).toBe(
-      "page",
+    expect(nav.getByRole("link", { name: "All files" }).getAttribute("href")).toBe("/library");
+    expect(nav.getByRole("link", { name: "Parts" }).getAttribute("href")).toBe(
+      "/library/folders/parts",
     );
-    // The current folder crumb stays a button: the caller navigates from it.
+    expect(nav.getByRole("link", { name: "All files" }).getAttribute("aria-current")).toBeNull();
+    expect(nav.getByRole("link", { name: "Brackets" }).getAttribute("aria-current")).toBeNull();
+    const current = nav.getByRole("link", { name: "Corners" });
+    expect(current.getAttribute("href")).toBe("/library/folders/corners");
+    expect(current.getAttribute("aria-current")).toBe("page");
     expect(document.querySelector("[data-scope-note]")?.textContent).toBe(
       "Direct contents of Corners. Subfolders are tiles, not included here.",
     );
   });
 
   it("titles each crumb with the full path up to it", () => {
-    render(<FolderBreadcrumbs folders={folders} folderId="corners" onNavigate={vi.fn()} />);
-    expect(
-      document.querySelector<HTMLElement>('[data-folder-crumb="corners"]')?.title,
-    ).toBe("Parts / Brackets / Corners");
+    render(<FolderBreadcrumbs folders={folders} folderId="corners" />);
+    const crumb = document.querySelector<HTMLElement>('[data-folder-crumb="corners"]');
+    expect(crumb?.title).toBe("Parts / Brackets / Corners");
+    expect(crumb?.getAttribute("href")).toBe("/library/folders/corners");
   });
 
-  it("navigates to a middle segment and to the root", () => {
-    const onNavigate = vi.fn();
-    render(<FolderBreadcrumbs folders={folders} folderId="corners" onNavigate={onNavigate} />);
+  it("gives every crumb its own destination URL instead of a callback", () => {
+    render(<FolderBreadcrumbs folders={folders} folderId="corners" />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Brackets" }));
-    expect(onNavigate).toHaveBeenLastCalledWith("brackets");
-
-    fireEvent.click(screen.getByRole("button", { name: "All files" }));
-    expect(onNavigate).toHaveBeenLastCalledWith(null);
+    const hrefs = Array.from(
+      document.querySelectorAll<HTMLAnchorElement>("[data-folder-breadcrumbs] a"),
+    ).map(link => link.getAttribute("href"));
+    expect(hrefs).toEqual([
+      "/library",
+      "/library/folders/parts",
+      "/library/folders/brackets",
+      "/library/folders/corners",
+    ]);
+    // The current crumb is still identifiable, and it is a real link too.
+    expect(document.querySelectorAll("[data-scope-current]")).toHaveLength(0);
+    expect(document.querySelectorAll('[data-folder-crumb="brackets"]')).toHaveLength(1);
   });
 });
 
