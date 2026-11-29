@@ -207,11 +207,6 @@ export default function App() {
   // `aria-modal` or whether an off-screen rail stays focusable.
   const narrow = useNarrowLayout();
   const [drawerOpen, setDrawerOpen] = React.useState(false);
-  // Sticky once the shell starts a scan from a surface outside the missing
-  // queue (the status bar or a detection row). This is load-bearing: the poll
-  // loop is `enabled`-gated, so a bar-started scan would never be polled and the
-  // status line would sit on "Scan in progress" forever.
-  const [scanArmed, setScanArmed] = React.useState(false);
   const [settings, setSettings] = React.useState<AppSettings>(() => loadSettings());
   const [confirmingLogout, setConfirmingLogout] = React.useState(false);
   // The work chip's disclosure. App owns it because the panel is appended after
@@ -392,26 +387,34 @@ export default function App() {
   // target shared by four contribute-gated mounts. Reading the scan's operation
   // row is READ, so a viewer may read the queue and the status; only the rescan
   // is CONTRIBUTE and every mount hides it below contributor. The entry read
-  // happens once per activation - opening the missing queue or arming a shell
-  // scan - never on app load, and the poll loop runs only while a scan is
-  // walking.
+  // happens once per activation - opening the missing queue or the ledger naming
+  // a run - never on app load, and the poll loop runs only while a scan is
+  // walking. STARTING a scan is the shared operation door, and the shell adopts
+  // the row it queues through the active-work chip (`refreshActiveWork`), so
+  // there is no client-side arm flag and no second poller.
+  //
+  // The ledger is the arm: a `library-scan` row that is still moving keeps the
+  // one poller alive, so a scan started from the status bar or a detection row
+  // is still observed - and still announces its finish - after the operator
+  // leaves the missing queue (Mf-9hhd). Nothing client-side is sticky.
+  const scanInFlight = activeWork.active.some(operation => operation.workflow === "library-scan");
   const libraryScan = useLibraryScan({
-    enabled: canRead && ((reviewOpen && resolvedQueue === "missing") || scanArmed),
+    enabled:
+      canRead && ((reviewOpen && resolvedQueue === "missing") || scanInFlight),
     onUnauthorized: handleUnauthorized,
     onAssetsChanged: handleAssetsChanged,
     onFoldersChanged: handleFoldersChanged,
   });
 
-  // Held in a local so the callback depends on the hook's stable `run` rather
-  // than on a member expression of a fresh object each render.
-  const runLibraryScan = libraryScan.run;
-  const scanFromShell = React.useCallback(() => {
-    // Arming is sticky and happens BEFORE run(): the poll loop only exists while
-    // `enabled`, and the bar/detail mounts are outside the missing queue.
-    setScanArmed(true);
-    void runLibraryScan();
+  // What every scan door tells the shell: the row it submitted is news for the
+  // active-work chip, and the scan hook re-reads the ledger's newest row so the
+  // status line follows the run the operator just started.
+  const refreshScan = libraryScan.refresh;
+  const handleScanChanged = React.useCallback(() => {
+    refreshScan();
     refreshActiveWork();
-  }, [runLibraryScan, refreshActiveWork]);
+  }, [refreshScan, refreshActiveWork]);
+
 
   // Whole-library counts for the sidebar's rows and the review badges: total,
   // root and flagged-missing. Deliberately unfiltered,
@@ -511,8 +514,12 @@ export default function App() {
 
   // A website import that created or joined a project lands the user on it: the
   // project's own URL, which is what makes the landing survive a reload.
+  //
+  // The landing bumps the COUNTS only. The destination it opens reads the project
+  // list itself, so bumping `assetsVersion` here as well would refetch the very
+  // list the navigation is already fetching - two reads for one arrival.
   const handleProjectImported = React.useCallback((createdProjectId: string) => {
-    setAssetsVersion(n => n + 1);
+    setCountsVersion(v => v + 1);
     navigate(projectHref(createdProjectId));
   }, []);
 
@@ -736,7 +743,8 @@ export default function App() {
         apiUp={apiUp}
         libraryScan={libraryScan}
         canContribute={canContribute}
-        onScan={scanFromShell}
+        onScanChanged={handleScanChanged}
+        onUnauthorized={handleUnauthorized}
         activeWork={activeWork}
         workOpen={workOpen}
         onToggleWork={() => setWorkOpen(current => !current)}
@@ -913,7 +921,7 @@ export default function App() {
                         canContribute={canContribute}
                         scan={libraryScan}
                         canScan={canContribute}
-                        onScan={scanFromShell}
+                        onScanChanged={handleScanChanged}
                         onProjectsChanged={handleAssetsChanged}
                         onFoldersChanged={handleFoldersChanged}
                         onProjectImported={handleProjectImported}
@@ -937,7 +945,7 @@ export default function App() {
                         canDelete={canDelete}
                         missingCount={counts ? counts.missing : null}
                         assetsVersion={assetsVersion}
-                        onScan={scanFromShell}
+                        onScanChanged={handleScanChanged}
                         onFoldersChanged={handleFoldersChanged}
                         onRefresh={handleAssetsChanged}
                         onAssetsFiled={handleAssetsFiled}

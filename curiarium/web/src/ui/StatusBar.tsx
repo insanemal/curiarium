@@ -26,8 +26,10 @@ type Props = {
   apiUp: boolean | null;
   libraryScan: LibraryScanState;
   canContribute: boolean;
-  /** The shell's scan entry point: it arms the shell poll before starting. */
-  onScan: () => void;
+  /** The shell's one change signal, so a submitted scan is adopted by the
+   *  active-work chip instead of a second poller. */
+  onScanChanged?: () => void;
+  onUnauthorized?: () => void;
   activeWork: ActiveWorkState;
   workOpen: boolean;
   onToggleWork: () => void;
@@ -123,7 +125,8 @@ export default function StatusBar(props: Props): ReactElement {
     apiUp,
     libraryScan,
     canContribute,
-    onScan,
+    onScanChanged,
+    onUnauthorized,
     activeWork,
     workOpen,
     onToggleWork,
@@ -159,7 +162,8 @@ export default function StatusBar(props: Props): ReactElement {
         state={libraryScan}
         canContribute={canContribute}
         surface="status-bar"
-        onScan={onScan}
+        onChanged={onScanChanged}
+        onUnauthorized={onUnauthorized}
       />
       <ThemePicker value={themeId} onChange={onThemeChange} />
       {(username || role) && (

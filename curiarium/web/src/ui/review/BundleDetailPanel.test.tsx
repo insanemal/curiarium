@@ -1,0 +1,422 @@
+// @vitest-environment jsdom
+import React from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+
+// The cover cell asks the grant cache for a signature and derives a url;
+// neither is what this suite is about, so both are stubbed at their modules.
+vi.mock("../../lib/useFileGrants", () => ({ useFileGrants: () => true }));
+vi.mock("../../lib/api/mediaUrls", () => ({ fileUrl: (rel: string) => `/${rel}` }));
+vi.mock("../ModelViewer", () => ({
+  ModelSnapshot: () => React.createElement("span", { "data-model-snapshot": "" }),
+  generateModelSnapshot: vi.fn(),
+}));
+
+// The door's two calls are the only writes this pane may make, so they are
+// mocked at their domain module.
+const operationsApi = vi.hoisted(() => ({
+  planOperation: vi.fn(),
+  submitOperation: vi.fn(),
+  getOperation: vi.fn(),
+  undoOperation: vi.fn(),
+  listOperations: vi.fn(),
+}));
+vi.mock("../../lib/api/operations", async importOriginal => ({
+  ...(await importOriginal<typeof import("../../lib/api/operations")>()),
+  planOperation: operationsApi.planOperation,
+  submitOperation: operationsApi.submitOperation,
+  getOperation: operationsApi.getOperation,
+  undoOperation: operationsApi.undoOperation,
+  listOperations: operationsApi.listOperations,
+}));
+
+import type { BundleDetectItem } from "../../lib/api/bundles";
+import type { Operation, OperationPlan } from "../../lib/api/operations";
+import BundleDetailPanel from "./BundleDetailPanel";
+import type { LibraryScanState } from "./useLibraryScan";
+
+const planOperationMock = vi.mocked(operationsApi.planOperation);
+const submitOperationMock = vi.mocked(operationsApi.submitOperation);
+
+const CREATE_DOOR = "Create project from this match";
+
+function makeRow(overrides: Partial<BundleDetectItem> = {}): BundleDetectItem {
+  return {
+    key: "import/Moai",
+    rel_path: "import/Moai",
+    title: "Moai",
+    name_suggestion: "Moai statue",
+    creator: "sculpteo",
+    licence: "CC BY",
+    licence_url: "https://creativecommons.org/licenses/by/4.0/",
+    source_url: "https://www.thingiverse.com/thing:2493386",
+    detector: "engine:one-project",
+    confidence: "high",
+    metadata_shape: "one-project",
+    description_excerpt: "A carved head.",
+    model_count: 3,
+    image_count: 1,
+    text_count: 2,
+    other_count: 0,
+    archive_count: 0,
+    cover: { asset_id: null, rel_path: "moai.stl", reason: "first-model", url: null, thumb_url: null },
+    images: [],
+    status: "ready",
+    blocked_reason: null,
+    groups: [],
+    archive: null,
+    dismissed: false,
+    existing_project_id: null,
+    existing_project_name: null,
+    assets_total: 6,
+    matches: [
+      {
+        shape: "one-project",
+        rule: "engine:one-project",
+        confidence: "high",
+        model_count: 3,
+        image_count: 1,
+        text_count: 2,
+        other_count: 0,
+        note: null,
+        creatable: true,
+      },
+      {
+        shape: "manual",
+        rule: "manual",
+        confidence: "low",
+        model_count: 3,
+        image_count: 1,
+        text_count: 2,
+        other_count: 0,
+        note: null,
+        creatable: true,
+      },
+    ],
+    ...overrides,
+  };
+}
+
+type Props = React.ComponentProps<typeof BundleDetailPanel>;
+
+function makeScanState(): LibraryScanState {
+  return {
+    scan: {
+      running: false,
+      started_at: 1_700_000_000,
+      finished_at: 1_700_000_010,
+      registered: 3,
+      known: 1,
+      ignored: 0,
+      missing: 0,
+      failed: 0,
+      errors: [],
+    },
+    running: false,
+    error: null,
+    loaded: true,
+    refresh: vi.fn(),
+    adopt: vi.fn(),
+  };
+}
+
+function createPlan(target: string, name = "Moai statue"): OperationPlan {
+  return {
+    plan_id: `plan-create:${target}`,
+    workflow: "create-project",
+    target,
+    steps: [{ index: 0, op: "create-project", summary: "create 1 project" }],
+    review: {
+      workflow: "create-project",
+      target,
+      moves: 0,
+      creates: 1,
+      adopts: 0,
+      deletes: 0,
+      members: 6,
+      groups: [],
+      cover: null,
+      excluded: [],
+      existing_project_id: null,
+      existing_project_name: null,
+      move_list: [],
+      projects: [{ name, root: target, members: 6 }],
+    },
+  };
+}
+
+function createdOperation(target: string): Operation {
+  return {
+    id: `op-create:${target}`,
+    workflow: "create-project",
+    target,
+    status: "done",
+    submitted_by: "ada",
+    created_at: "2026-01-01T00:00:00Z",
+    started_at: "2026-01-01T00:00:01Z",
+    finished_at: "2026-01-01T00:00:02Z",
+    error: null,
+    undo_state: "none",
+    superseded_by: null,
+    steps: [
+      {
+        index: 0,
+        op: "create-project",
+        status: "done",
+        result: { status: "created", name: "Moai statue", project_id: "project-moai" },
+        error: null,
+        started_at: null,
+        finished_at: null,
+      },
+    ],
+  };
+}
+
+function renderPanel(overrides: Partial<Props> = {}) {
+  const handlers = {
+    onNameChange: vi.fn(),
+    onChooseShape: vi.fn(),
+    onToggleGroupExclusion: vi.fn(),
+    onOpenGuided: vi.fn(),
+    onDismiss: vi.fn(),
+    onEnrich: vi.fn(),
+    onExtracted: vi.fn(),
+    onArranged: vi.fn(),
+    onArchiveCreated: vi.fn(),
+    onCreated: vi.fn(),
+    onScanChanged: vi.fn(),
+    onUnauthorized: vi.fn(),
+  };
+  const props: Props = {
+    row: makeRow(),
+    canContribute: true,
+    canScan: false,
+    scan: makeScanState(),
+    nameValue: "Moai statue",
+    name: "Moai statue",
+    shape: undefined,
+    excluded: [],
+    guidedOpen: false,
+    actionsLocked: false,
+    theme: "light",
+    ...handlers,
+    ...overrides,
+  };
+  const view = render(<BundleDetailPanel {...props} />);
+  return { ...view, ...handlers };
+}
+
+/** Every `create-project` plan this pane asked for. */
+function createPlans(): unknown[] {
+  return planOperationMock.mock.calls.filter(
+    ([input]) => (input as { workflow: string }).workflow === "create-project",
+  );
+}
+
+function createDoor(): HTMLButtonElement {
+  return screen.getByRole("button", { name: CREATE_DOOR }) as HTMLButtonElement;
+}
+
+beforeEach(() => {
+  planOperationMock.mockReset();
+  planOperationMock.mockImplementation(async input => createPlan(input.target));
+  submitOperationMock.mockReset();
+  submitOperationMock.mockImplementation(async () => createdOperation("import/Moai"));
+  operationsApi.listOperations.mockReset();
+  operationsApi.listOperations.mockResolvedValue([]);
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+describe("BundleDetailPanel facts", () => {
+  it("renders the whole row: counts, cover, metadata, licence and excerpt", () => {
+    renderPanel();
+
+    expect(screen.getByRole("heading", { name: "Moai" })).toBeTruthy();
+    expect(screen.getByText("import/Moai")).toBeTruthy();
+    // The counts line and the chosen shape's census both state the files.
+    expect(screen.getAllByText(/3 models/).length).toBeGreaterThan(0);
+    expect(screen.getByText("Creator sculpteo")).toBeTruthy();
+    expect(screen.getByText("Licence CC BY")).toBeTruthy();
+    expect(screen.getByText("A carved head.")).toBeTruthy();
+    expect(screen.getByText(/Detected by engine:one-project/)).toBeTruthy();
+  });
+
+  it("asks for a selection when there is no active row", () => {
+    renderPanel({ row: null });
+
+    expect(screen.getByText("Select a bundle to see its details.")).toBeTruthy();
+    // No row, no controls at all.
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+  });
+
+  it("names the row a project holds, and offers it no create", () => {
+    renderPanel({
+      row: makeRow({ existing_project_id: "p-1", existing_project_name: "Moai statue" }),
+    });
+
+    expect(screen.getByText("Already created as project Moai statue")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: CREATE_DOOR })).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  it("keeps the name field and the shape chooser beside the facts", () => {
+    const panel = renderPanel();
+
+    const name = screen.getByRole("textbox", { name: "Name for Moai" }) as HTMLInputElement;
+    expect(name.value).toBe("Moai statue");
+    fireEvent.change(name, { target: { value: "Renamed" } });
+    expect(panel.onNameChange).toHaveBeenCalledWith("Renamed");
+
+    const chooser = screen.getByRole("radiogroup", { name: "Import as" });
+    expect(within(chooser).getAllByRole("radio")).toHaveLength(2);
+    fireEvent.click(within(chooser).getAllByRole("radio")[1]);
+    expect(panel.onChooseShape).toHaveBeenCalledWith("manual");
+  });
+
+  it("offers no checkbox for a group the server would refuse to exclude", () => {
+    renderPanel({
+      row: makeRow({
+        metadata_shape: "compound",
+        groups: [
+          { name: "Gearbox", model_count: 1, foreign: true, separable: true },
+          { name: "Body", model_count: 2, foreign: false, separable: true },
+        ],
+        matches: [
+          {
+            shape: "compound",
+            rule: "engine:compound",
+            confidence: "high",
+            model_count: 3,
+            image_count: 1,
+            text_count: 2,
+            other_count: 0,
+            note: null,
+            creatable: true,
+          },
+        ],
+      }),
+    });
+
+    const block = screen.getByRole("group", { name: "Groups in this bundle" });
+    // Only the foreign, separable group can be left out.
+    expect(within(block).getAllByRole("checkbox")).toHaveLength(1);
+    expect(within(block).getByRole("checkbox", { name: "Include Gearbox" })).toBeTruthy();
+  });
+});
+
+describe("BundleDetailPanel create door", () => {
+  it("asks for a create-project plan on press, shows the review, and submits only the plan id", async () => {
+    const panel = renderPanel();
+
+    // Nothing is planned on mount: moving the active row must never post a plan
+    // the operator did not ask for.
+    expect(planOperationMock).not.toHaveBeenCalled();
+    expect(submitOperationMock).not.toHaveBeenCalled();
+
+    fireEvent.click(createDoor());
+
+    await waitFor(() => expect(planOperationMock).toHaveBeenCalledTimes(1));
+    expect(planOperationMock).toHaveBeenCalledWith({
+      workflow: "create-project",
+      target: "import/Moai",
+      params: { name: "Moai statue", bundle: { auto: true } },
+    });
+
+    // The review the server computed, with one action named for the outcome.
+    const review = await screen.findByRole("group", { name: "Create a project review" });
+    expect(within(review).getByText("create 1 project")).toBeTruthy();
+    expect(submitOperationMock).not.toHaveBeenCalled();
+
+    fireEvent.click(
+      within(review).getByRole("button", { name: "Create 'Moai statue' from 6 files" }),
+    );
+
+    // ONE submit, and the plan id is the whole approval.
+    await waitFor(() => expect(submitOperationMock).toHaveBeenCalledTimes(1));
+    const [submitted] = submitOperationMock.mock.calls[0];
+    expect(Object.keys(submitted).sort()).toEqual(["idempotencyKey", "planId"]);
+    expect(submitted.planId).toBe("plan-create:import/Moai");
+
+    // The host hears the project the create step named, once.
+    await waitFor(() => expect(panel.onCreated).toHaveBeenCalledWith("project-moai"));
+    expect(panel.onCreated).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks for nothing at all from a row that is not creatable", async () => {
+    renderPanel({
+      row: makeRow({
+        status: "blocked",
+        blocked_reason: "archive_only",
+        archive: { rel_path: "import/Moai.zip", twin_verified: false },
+      }),
+    });
+
+    expect(createDoor().disabled).toBe(true);
+    fireEvent.click(createDoor());
+
+    expect(createPlans()).toHaveLength(0);
+    // The row's own door is still there, which is why the create is refused.
+    expect(screen.getByRole("button", { name: /^Extract / })).toBeTruthy();
+  });
+
+  it("shuts the door while a write owns the queue, and plans nothing", () => {
+    renderPanel({ actionsLocked: true });
+
+    expect(createDoor().disabled).toBe(true);
+    fireEvent.click(createDoor());
+    expect(planOperationMock).not.toHaveBeenCalled();
+  });
+
+  it("gives a viewer the facts and no door", () => {
+    renderPanel({ canContribute: false });
+
+    expect(screen.getByRole("heading", { name: "Moai" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: CREATE_DOOR })).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("radiogroup", { name: "Import as" })).toBeTruthy();
+  });
+});
+
+describe("BundleDetailPanel other doors", () => {
+  it("hands Dismiss and Enrich to the host", () => {
+    // A source page and a gap: the enrichment door is offered only when both hold.
+    const panel = renderPanel({ row: makeRow({ licence: null, licence_url: null }) });
+
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(panel.onDismiss).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Enrich from source page" }));
+    expect(panel.onEnrich).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens the guided panel from the review button", () => {
+    // A medium row is a guided import rather than a one-step AUTO, which is the
+    // door that reads "Review and import".
+    const panel = renderPanel({ row: makeRow({ confidence: "medium" }) });
+
+    fireEvent.click(screen.getByRole("button", { name: "Review and import" }));
+
+    expect(panel.onOpenGuided).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers Review first beside the one-step door on a high row", () => {
+    const panel = renderPanel();
+
+    fireEvent.click(screen.getByRole("button", { name: "Review first" }));
+
+    expect(panel.onOpenGuided).toHaveBeenCalledTimes(1);
+  });
+
+  it("says why a row offers no enrichment, instead of a dead button", () => {
+    // No source page AND a gap to fill: the sentence is the row's own refusal.
+    renderPanel({
+      row: makeRow({ source_url: null, licence: null, licence_url: null }),
+    });
+
+    expect(screen.queryByRole("button", { name: /Enrich|Re-check/ })).toBeNull();
+    expect(document.querySelector("[data-bundle-enrich-reason]")).toBeTruthy();
+  });
+});

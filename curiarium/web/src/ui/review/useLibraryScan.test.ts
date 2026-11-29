@@ -4,7 +4,6 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const getStatus = vi.fn();
-const startScan = vi.fn();
 
 // The hook imports from the domain modules, not the `lib/api` barrel, so these
 // are the two mocks that matter. `UnauthorizedError` is mocked to one class and
@@ -22,7 +21,6 @@ vi.mock("../../lib/api/http", () => ({
 
 vi.mock("../../lib/api/settings", () => ({
   getLibraryScanStatus: () => getStatus(),
-  startLibraryScan: () => startScan(),
 }));
 
 import { UnauthorizedError } from "../../lib/api/http";
@@ -31,11 +29,6 @@ import { RESCAN_TIMEOUT_MS } from "../asset-grid/assetGridMeta";
 import { scanOutcome, useLibraryScan } from "./useLibraryScan";
 
 const FINISHED_AT = 1_700_000_010;
-
-/** The server's sentence for a scan that could not take the slot. Spelled here
- *  because this file mocks `lib/api/settings`, whose own `SCAN_ALREADY_RUNNING`
- *  the hook never imports. */
-const REFUSAL = "A library scan is already running";
 
 function makeStatus(overrides: Partial<LibraryScanStatus> = {}): LibraryScanStatus {
   return {
@@ -65,15 +58,6 @@ function readReturns(status: () => LibraryScanStatus): void {
   getStatus.mockImplementation(async () => status());
 }
 
-/** A promise the test resolves by hand, so a pending request can be observed. */
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>(res => {
-    resolve = res;
-  });
-  return { promise, resolve };
-}
-
 /** Flush the microtask queue inside act, so a settled read lands in state. */
 async function settle(): Promise<void> {
   await act(async () => {});
@@ -89,7 +73,6 @@ async function tick(ms = 1_600): Promise<void> {
 beforeEach(() => {
   vi.useFakeTimers();
   getStatus.mockReset();
-  startScan.mockReset();
 });
 
 afterEach(() => {
@@ -257,13 +240,10 @@ describe("useLibraryScan announcements", () => {
   it("announces a finished scan once to both change signals", async () => {
     getStatus.mockImplementationOnce(async () => runningStatus());
     readReturns(finishedStatus);
-    startScan.mockImplementation(async () => finishedStatus());
     const onAssetsChanged = vi.fn();
     const onFoldersChanged = vi.fn();
 
-    const { result } = renderHook(() =>
-      useLibraryScan({ enabled: true, onAssetsChanged, onFoldersChanged }),
-    );
+    renderHook(() => useLibraryScan({ enabled: true, onAssetsChanged, onFoldersChanged }));
     await settle();
     expect(onFoldersChanged).not.toHaveBeenCalled();
 
@@ -277,11 +257,10 @@ describe("useLibraryScan announcements", () => {
     expect(onFoldersChanged).toHaveBeenCalledTimes(1);
     expect(onAssetsChanged).toHaveBeenCalledTimes(1);
 
-    // Refetching the SAME finished scan (a manual rescan reporting the same
-    // `finished_at`) must not announce it a second time.
-    await act(async () => {
-      await result.current.run();
-    });
+    // A manual rescan reporting the SAME `finished_at` must not announce it a
+    // second time: `finished_at` is the identity of a completion.
+    readReturns(() => finishedStatus());
+    await tick();
     await settle();
 
     expect(onFoldersChanged).toHaveBeenCalledTimes(1);
@@ -358,7 +337,9 @@ describe("useLibraryScan failure handling", () => {
     const { result } = renderHook(() => useLibraryScan({ enabled: true }));
     await settle();
 
-    expect(result.current.error).toBeNull();
+    // No line of its own: the read is advisory, and the outcome says "unknown"
+    // rather than claiming a clean disk.
+    expect(result.current.error).toBeUndefined();
     expect(result.current.loaded).toBe(false);
     expect(result.current.scan).toBeNull();
     expect(scanOutcome(result.current.scan)).toBe("unknown");
@@ -376,84 +357,12 @@ describe("useLibraryScan failure handling", () => {
     await tick();
 
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
-    expect(result.current.error).toBeNull();
+    expect(result.current.error).toBeUndefined();
     expect(result.current.loaded).toBe(false);
     expect(getStatus).toHaveBeenCalledTimes(1);
   });
 });
 
-describe("useLibraryScan run", () => {
-  it("reports a refused scan as a scan that already holds the slot", async () => {
-    readReturns(finishedStatus);
-    // The server no longer refuses the START: it accepts the operation and ends
-    // it `failed` with its own sentence, so `startLibraryScan` RESOLVES with a
-    // status that says a scan is already running. Spelling that here as a
-    // resolved status (not a rejection) is the assertion: the hook must not
-    // invent an error line for a scan that is demonstrably walking.
-    startScan.mockResolvedValue(
-      makeStatus({
-        running: true,
-        started_at: null,
-        finished_at: null,
-        errors: [REFUSAL],
-      }),
-    );
-
-    const { result } = renderHook(() => useLibraryScan({ enabled: true }));
-    await settle();
-
-    await act(async () => {
-      await result.current.run();
-    });
-
-    expect(startScan).toHaveBeenCalledTimes(1);
-    expect(result.current.error).toBeNull();
-    expect(result.current.scan?.running).toBe(true);
-    expect(result.current.scan?.errors).toEqual([REFUSAL]);
-    expect(result.current.busy).toBe(false);
-  });
-
-  it("shows the message when the plan or the submit is refused", async () => {
-    readReturns(finishedStatus);
-    startScan.mockRejectedValue(new Error("Failed to plan the operation"));
-
-    const { result } = renderHook(() => useLibraryScan({ enabled: true }));
-    await settle();
-
-    await act(async () => {
-      await result.current.run();
-    });
-
-    expect(result.current.error).toBe("Failed to plan the operation");
-    expect(result.current.busy).toBe(false);
-    expect(startScan).toHaveBeenCalledTimes(1);
-  });
-
-  it("sets busy for the start request only", async () => {
-    readReturns(runningStatus);
-    const pending = deferred<LibraryScanStatus>();
-    startScan.mockReturnValue(pending.promise);
-
-    const { result } = renderHook(() => useLibraryScan({ enabled: true }));
-    await settle();
-
-    // A status read is not a user action: it must never flip the button label.
-    await tick();
-    expect(result.current.busy).toBe(false);
-
-    let started: Promise<void> = Promise.resolve();
-    act(() => {
-      started = result.current.run();
-    });
-    expect(result.current.busy).toBe(true);
-
-    await act(async () => {
-      pending.resolve(finishedStatus());
-      await started;
-    });
-    expect(result.current.busy).toBe(false);
-  });
-});
 
 describe("adopt (a scan the card's Re-scan started)", () => {
   it("adopts a status the card read, so the outcome follows that scan", async () => {

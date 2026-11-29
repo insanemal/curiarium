@@ -660,6 +660,63 @@ describe("matchesVisibility", () => {
     expect(matchesVisibility(created, { showDismissed: true, showCreated: true })).toBe(true);
   });
 
+  it("reveals a blocked row matched by its files, and only that row", () => {
+    // Mf-70eq: the walk matched this row's FILES to a project that is not the
+    // app's own marker, the row is blocked, and its payload is on disk. That is
+    // work the operator has to see, so the defaults keep it.
+    const fileMatched = makeBundle({
+      existing_project_id: "project-7",
+      existing_project_name: "Moai statue",
+      existing_project_match: "assets",
+      status: "blocked",
+      blocked_reason: "unresolved_directory",
+      assets_total: 8,
+    });
+    expect(matchesVisibility(fileMatched, { showDismissed: false, showCreated: false })).toBe(true);
+    expect(needsDecision(fileMatched)).toBe(true);
+    // It does NOT become creatable: a project already holds these files.
+    expect(isCreatable(fileMatched)).toBe(false);
+
+    // The same row without its payload is not revealed: an empty match is not a
+    // payload, and there is nothing on disk to act on.
+    const noPayload = { ...fileMatched, assets_total: 0 };
+    expect(matchesVisibility(noPayload, { showDismissed: false, showCreated: false })).toBe(false);
+
+    // A row that is not blocked is not revealed either: the payload predicate is
+    // the pair (blocked, on disk), not the id alone.
+    const notBlocked = { ...fileMatched, status: "ready" as const, blocked_reason: null };
+    expect(matchesVisibility(notBlocked, { showDismissed: false, showCreated: false })).toBe(false);
+
+    // And a DISMISSED one still needs its own toggle: the reveal is per toggle.
+    const dismissedToo = { ...fileMatched, dismissed: true };
+    expect(matchesVisibility(dismissedToo, { showDismissed: false, showCreated: false })).toBe(false);
+    expect(matchesVisibility(dismissedToo, { showDismissed: true, showCreated: false })).toBe(true);
+  });
+
+  it("keeps a marker-matched created row behind Show created", () => {
+    // The app's own marker is the app's record of HAVING made the project, so it
+    // stays where it was: behind the toggle.
+    const markerMatched = makeBundle({
+      existing_project_id: "project-7",
+      existing_project_name: "Moai statue",
+      existing_project_match: "marker",
+      status: "blocked",
+      blocked_reason: "unresolved_directory",
+      assets_total: 8,
+    });
+
+    expect(matchesVisibility(markerMatched, { showDismissed: false, showCreated: false })).toBe(
+      false,
+    );
+    expect(matchesVisibility(markerMatched, { showDismissed: false, showCreated: true })).toBe(true);
+
+    // A payload that does not say HOW it matched is not evidence either.
+    const unknownMatch = { ...markerMatched, existing_project_match: undefined };
+    expect(matchesVisibility(unknownMatch, { showDismissed: false, showCreated: false })).toBe(
+      false,
+    );
+  });
+
   it("needs both toggles for a row that is dismissed and already created", () => {
     expect(matchesVisibility(both, { showDismissed: false, showCreated: false })).toBe(false);
     expect(matchesVisibility(both, { showDismissed: true, showCreated: false })).toBe(false);

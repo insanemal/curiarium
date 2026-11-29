@@ -966,9 +966,11 @@ def test_audit_the_snapshot_actions_are_declared_and_carried_by_their_routes() -
     # entries read (never audited), so 45 = 47 - 2. Part 4/4 deletes
     # POST /bundles/enrich but keeps `bundle.enrich` in ACTIONS: the enrich step
     # still emits it under the runner's context, so only the route key goes,
-    # 44 = 45 - 1.
-    assert len(audit.ACTIONS) == 58
-    assert len(audit.ROUTE_ACTIONS) == 44
+    # 44 = 45 - 1. Mf-a7q2 deletes POST /bundles/create WITH its action and
+    # audience - a confirmed detection row is the `create-project` operation, so
+    # `operation.submit` is the record - so 57 = 58 - 1 and 43 = 44 - 1.
+    assert len(audit.ACTIONS) == 57
+    assert len(audit.ROUTE_ACTIONS) == 43
     assert audit.assert_audit_coverage() == audit.ROUTE_ACTIONS
 
 
@@ -1003,13 +1005,13 @@ def test_audit_docs_describe_the_snapshot_actions() -> None:
     path = _repo_path("docs", "AUDIT.md")
 
     text = path.read_text(encoding="utf-8")
-    assert "exactly these 58 strings" in text
+    assert "exactly these 57 strings" in text
     for needle in ("snapshot.create", "snapshot.prune", "snapshot.delete", "snapshot.restore", "snapshot.schedule.skipped", "snapshot.schedule.failed"):
         assert needle in text
     # The prose is hard-wrapped, so the sentence is pinned with its whitespace
     # normalised: the words are byte-for-byte, the wrap points are not.
     assert (
-        "The matrix has 99 routes, 40 of them `GET`; the remaining 59 split into 44 audited keys and 15 exempt keys."
+        "The matrix has 98 routes, 40 of them `GET`; the remaining 58 split into 43 audited keys and 15 exempt keys."
         in " ".join(text.split())
     )
     assert "fail-loud" in text

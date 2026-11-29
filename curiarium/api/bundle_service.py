@@ -209,10 +209,6 @@ COVER_MODEL_PREVIEW = "model-preview"
 # model a cover can never be rendered from, so it is never offered as one.
 PREVIEW_SUFFIXES = frozenset({".stl", ".3mf", ".step", ".stp"})
 
-CREATE_CREATED = "created"
-CREATE_SKIPPED = "skipped"
-CREATE_BLOCKED = "blocked"
-CREATE_FAILED = "failed"
 # The one band AUTO runs at. The band is the ENGINE's, never a client's word.
 AUTO_NEEDS_HIGH = "auto requires high confidence"
 
@@ -231,8 +227,8 @@ NEEDS_ARRANGE = "needs-arrange"
 CLOSE_CALL_POINTS = 15
 
 # A create-time refusal: the candidate's assets include another bundle's. This is
-# a reason on CREATE_FAILED, never a blocked_reason - `blocked` means database
-# readiness only (Mf-um7x).
+# the plan's 409 sentence (the door's old `failed` reason), never a
+# blocked_reason - `blocked` means database readiness only (Mf-um7x).
 CONTAINS_BUNDLES = "contains_bundles"
 
 # Which of the four identities found an existing project. Reported because they
@@ -1162,6 +1158,11 @@ def create_project(
     asset_index: Optional[Mapping[str, Tuple[str, ...]]] = None,
     origin: str = project_create_service.ORIGIN_DETECTION,
     project_origin: str = "own",
+    description: Optional[str] = None,
+    creator: Optional[str] = None,
+    source_url: Optional[str] = None,
+    licence: Optional[str] = None,
+    licence_url: Optional[str] = None,
 ) -> project_create_service.CreateOutcome:
     """Create the project a library PATH describes, once, whatever the caller re-tries.
 
@@ -1177,6 +1178,12 @@ def create_project(
     archive door's discriminator and its `Project.origin` is the door's own. Both
     default to what every pre-existing caller already got, so a caller that does
     not name them is byte-identical to before.
+
+    `description`/`creator`/`source_url`/`licence`/`licence_url` are the five
+    project metadata values a door may write, forwarded as-is to the primitive.
+    They are keyword-only and default to None, which is exactly what a caller that
+    never named them wrote before - so the detection door's metadata accept is the
+    only caller that changes anything by naming them.
 
     The order is the contract:
 
@@ -1217,7 +1224,12 @@ def create_project(
         model_ids = [entry.asset.id for entry in entries if entry.role == library_scan.MODEL]
     model_ids = list(model_ids or ())
 
-    prefixes = tuple(f"{key}/{group}" for group in excluded_groups if group)
+    # A group is a DIRECTORY, so its prefix carries a trailing slash - the same rule
+    # `_exclusion_prefixes` states and for the same reason: a FILE literally named
+    # ``<key>/<group>`` (``Inbox/foreign.stl`` beside ``Inbox/foreign/``) is not the
+    # group, and a prefix without the slash would silently drop it from the member
+    # set the door handed in. The filter is idempotent over an already-filtered list.
+    prefixes = tuple(f"{key}/{group}/" for group in excluded_groups if group)
     if prefixes:
         members = [member for member in members if not member.path.startswith(prefixes)]
         kept = {member.asset_id for member in members}
@@ -1250,6 +1262,11 @@ def create_project(
         refuse=refuse,
         asset_index=asset_index,
         project_origin=project_origin,
+        description=description,
+        creator=creator,
+        source_url=source_url,
+        licence=licence,
+        licence_url=licence_url,
     )
 
 
@@ -1512,7 +1529,7 @@ def _excluded_keys(scope: str, *, known: Optional[AbstractSet[str]] = None) -> F
     """The marker keys under ``scope``, expressed as WALK-relative subtrees.
 
     This is the ONE derivation both doors call - ``build_report`` for the report
-    and ``create_bundles`` for the create - because a second derivation is exactly
+    and ``bundle_lookup`` for a create - because a second derivation is exactly
     how a create answers ``unknown bundle`` for a row its own report offered.
     ``known`` lets a caller that already read the marker keys pass them in, so a
     report reads them once (``_marker_keys``) rather than twice.
@@ -1777,7 +1794,7 @@ def _cover_entry(facts) -> Optional[str]:
 def _cover(assets: Sequence[RegisteredAsset], facts) -> dict:
     """`cover_for_registered` with the engine's facts: the report's one call.
 
-    A one-line delegate on purpose. `_create_one` names the anti-fix it must not
+    A one-line delegate on purpose. `resolve_create` names the anti-fix it must not
     grow - "a second rule here would be free to disagree with the report's" - and
     the same reasoning binds this module to one implementation of the preference.
     """
@@ -1821,7 +1838,7 @@ def _claim_owners(candidates: Sequence[BundleCandidate], *, scope: str) -> Dict[
       file under the key, so a project certainly holds previews, documents and
       nested archives. Say what a claim is FOR: this map settles which row's PARTS
       a path is. A preview is a product's face, not one of its parts, and the MODEL
-      answer ``_create_one`` reads off the member set as ``model_assets`` (one
+      answer ``resolve_create`` reads off the member set as ``model_assets`` (one
       ``by_role`` call) is what ``attached``, the marker's per-group counts and
       ``Dedupe.containment`` are asked with. Letting an image into the map makes two
       rows contest a cover, which re-opens the ``Mf-quv4`` ownership bound this
@@ -2038,8 +2055,9 @@ def _report_row(
     # ``assets_total`` and the cover are read out of the same key the operator can
     # see on disk (ADR 0010 Decision 7).
     assets = registered_assets(session, key)
-    # The ONE ownership expression, shared with the create door (``_create_one``):
-    # the row's own subtree listing, narrowed by the report-wide one-owner map.
+    # The ONE ownership expression, shared with the create's read half
+    # (``resolve_create``): the row's own subtree listing, narrowed by the
+    # report-wide one-owner map.
     own_assets = _own_assets(assets, key=key, candidate=candidate)
     owned_assets = _claimed_assets(own_assets, key=key, claims=claims)
     models = [asset for asset in owned_assets if _suffix(asset.path) in library_scan.MODEL_SUFFIXES]
@@ -2178,20 +2196,40 @@ def _marker_keys() -> FrozenSet[str]:
         return known_project_keys(session)
 
 
-def row_for_key(key: str) -> Optional[dict]:
-    """One detection row by storage-relative key, computed exactly as a create is.
+class BundleLookup(NamedTuple):
+    """One walk's whole answer about one key: the row, its candidate, its owners.
 
-    The planner's read: a plan needs the row's own verdict about the folder it is
-    about to act on - ``detector``, ``confidence``, the ``matches`` a shape's
-    ``rule`` comes from, the ``archive`` twin, and ``blocked_reason`` - and it must
-    be the SAME row ``GET /bundles/detect`` shows, or the plan would act on a
-    folder the operator was told something else about. One walk serves the lookup,
-    through the same exclusions the create door uses, so a key a create recognises
-    is a key a plan recognises too.
+    ``row`` is what ``GET /bundles/detect`` showed, ``candidate`` is the engine's
+    own measurement of the same folder (the facts the auto gate and the cover leg
+    read), and ``claims`` is the report-wide one-owner map built from the SAME
+    scan - so a create and the report cannot disagree about who owns a model.
+    """
 
-    The arrange service used to own this as a private ``_report_rows``; it is a
-    public read here because the operations planner has to ask it and a private
-    name reached across a module boundary is the drift this promotion ends.
+    row: Optional[dict]
+    candidate: Optional[BundleCandidate]
+    claims: Mapping[str, str]
+
+
+def bundle_lookup(key: str) -> Optional[BundleLookup]:
+    """Everything one key's create needs from disk, from ONE walk. None if unknown.
+
+    The planner's read and the create's read are this one function: a plan needs
+    the row's own verdict about the folder it is about to act on - ``detector``,
+    ``confidence``, the ``matches`` a shape's ``rule`` comes from, the ``archive``
+    twin, and ``blocked_reason`` - and it must be the SAME row
+    ``GET /bundles/detect`` shows, or the plan would act on a folder the operator
+    was told something else about. The exclusion set is derived exactly as
+    ``build_report`` derives it, and the one-owner map is built from this walk's
+    own candidates, so a key a report offered is a key a create resolves and a
+    container never attaches a child's models.
+
+    A key the walk offered no row for answers None: a duplicate archive is
+    suppressed from the row set and from the candidate lookup alike, so it is
+    ``unknown bundle`` by construction rather than by a second opinion.
+
+    The arrange service used to own the row read as a private ``_report_rows``; it
+    is a public read here because the operations planners have to ask it and a
+    private name reached across a module boundary is the drift this ends.
     """
     known = _marker_keys()
     scan = scan_bundles(
@@ -2206,7 +2244,28 @@ def row_for_key(key: str) -> Optional[dict]:
         limit=MAX_SCAN_ENTRIES,
         include_dismissed=True,
     )
-    return {row["key"]: row for row in report["bundles"]}.get(key)
+    row = {row["key"]: row for row in report["bundles"]}.get(key)
+    if row is None:
+        return None
+    return BundleLookup(
+        row=row,
+        candidate=scan.by_key.get(key),
+        # The same report-wide one-owner map the report rows were stamped with,
+        # built from the SAME scan.
+        claims=_claim_owners(scan.candidates, scope=""),
+    )
+
+
+def row_for_key(key: str) -> Optional[dict]:
+    """One detection row by storage-relative key, computed exactly as a create is.
+
+    The thin read over ``bundle_lookup``: the row the detect route shows, or None.
+    A caller that needs the candidate or the owner map asks ``bundle_lookup``
+    itself; this name stays because a plan that only needs the row should not have
+    to unpack three fields to get it.
+    """
+    lookup = bundle_lookup(key)
+    return lookup.row if lookup else None
 
 
 def build_report(*, path: str = "", limit: int = DEFAULT_LIMIT, include_dismissed: bool = False) -> dict:
@@ -2220,7 +2279,7 @@ def build_report(*, path: str = "", limit: int = DEFAULT_LIMIT, include_dismisse
     ``MAX_SCAN_ENTRIES``, and a reclaimable-bytes total that stopped at a page
     boundary would be a number the operator could not act on.
 
-    This door and ``create_bundles`` are the only two that derive
+    This door and ``bundle_lookup`` are the only two that derive
     ``excluded_keys``: every other scan keeps the default, so no other caller
     silently changes what it offers.
     """
@@ -2388,27 +2447,46 @@ class BundleCreateItem:
     metadata: Optional[Mapping[str, Optional[str]]] = None
 
 
-def _result(
-    key: str,
-    status: str,
-    *,
-    project_id: Optional[str] = None,
-    name: Optional[str] = None,
-    assets_added: int = 0,
-    skipped_assets: int = 0,
-    failed_assets: Optional[List[dict]] = None,
-    reason: Optional[str] = None,
-) -> dict:
-    return {
-        "key": key,
-        "status": status,
-        "project_id": project_id,
-        "name": name,
-        "assets_added": assets_added,
-        "skipped_assets": skipped_assets,
-        "failed_assets": failed_assets or [],
-        "reason": reason,
-    }
+class CreateResolution(NamedTuple):
+    """Everything one confirmed bundle resolved to, read from disk and the rows.
+
+    The READ half of a bundle create, moved here rather than rewritten: the member
+    set a click attaches is decided in ``resolve_create`` and nowhere else, so the
+    operation that enacts it and any later door that offers it cannot disagree
+    about who is in the product. Nothing here writes.
+
+    ``refusal`` is the answer the create would have given as a failed/blocked item
+    - unknown bundle, an unmet auto gate, a malformed metadata map, an unoffered
+    shape, a shape that needs arranging, an exclusion that cannot be honoured, an
+    archive row whose only door is Extract. The planner that holds a refusal raises
+    with it, which is what makes every one of them a PLAN-TIME answer instead of a
+    failure discovered halfway through a run. When it is set the other fields are
+    populated only as far as the read got.
+
+    ``dedupe`` and ``refuse`` are the two identities the create primitive asks and
+    then honours; the door that enacts this resolution hands them over verbatim so
+    the dedupe question and the contains-bundles belt are the bundle door's own.
+    """
+
+    key: str
+    refusal: Optional[str] = None
+    name: Optional[str] = None
+    # The shape the create is made from, and the rule that offered that shape.
+    shape: Optional[str] = None
+    rule: Optional[str] = None
+    # The CHOSEN match's groups: the one source for exclusion validation and for
+    # the marker's group block.
+    groups: Tuple[Mapping, ...] = ()
+    excluded_names: FrozenSet[str] = frozenset()
+    # The excluded groups as storage-relative prefixes, trailing slash included.
+    prefixes: Tuple[str, ...] = ()
+    members: Tuple[project_create_service.MemberCandidate, ...] = ()
+    model_ids: Tuple[str, ...] = ()
+    marker: Optional[dict] = None
+    cover: Optional[Mapping[str, Optional[str]]] = None
+    metadata: Optional[Mapping[str, Optional[str]]] = None
+    dedupe: Optional[project_create_service.Dedupe] = None
+    refuse: Optional[str] = None
 
 
 def _enrichment(row: Mapping, name_only: bool) -> dict:
@@ -2564,33 +2642,59 @@ def _cover_group(rel_path: Optional[str], key: str, groups: Sequence[Mapping]) -
     return None
 
 
-def _create_one(
+def resolve_create(
+    session: Session,
     item: BundleCreateItem,
-    row: Optional[Mapping],
-    candidate: Optional[BundleCandidate],
-    ctx: audit.AuditContext,
+    lookup: Optional[BundleLookup],
     *,
     asset_index: Optional[Mapping[str, Tuple[str, ...]]] = None,
-    claims: Optional[Mapping[str, str]] = None,
-) -> dict:
+) -> CreateResolution:
+    """What this confirmed bundle resolves to, read from disk and the rows. Writes nothing.
+
+    The read half of a bundle create, in one function and in one order, so the
+    operation that enacts it attaches exactly the files the operator was shown:
+
+      1. the door's own refusals, before anything is read: an unknown key, then the
+         auto gate (`_auto_refusal`), the metadata map (`_metadata_write`), the cover
+         request (`_cover_write`), the archive row whose only door is Extract, a
+         shape the row never offered, and a shape the engine cannot enact yet;
+      2. the exclusions (`_exclusion_prefixes`), validated against the CHOSEN
+         match's own groups - the one source, so a create can never validate against
+         groups the chosen shape does not have;
+      3. the name, the marker the project will carry, and the operator block;
+      4. the member set: this row's registered files, narrowed by the report-wide
+         one-owner map, minus every excluded group's prefix, with one role per file
+         from the scan's own classifier (`_members_of`);
+      5. the cover, the contains-bundles belt, and the two identities the write half
+         asks - `Dedupe` and `refuse`.
+
+    Every refusal is returned as ``refusal`` rather than raised: the caller decides
+    the status code, and a planner that raises at plan time is the whole point of
+    moving this half out of a per-item write loop. The member expressions are the
+    door's own, copied rather than re-derived - a "cleaned up" membership test here
+    would be a second answer to who is in a product.
+    """
     key = (item.key or "").strip()
+    row = lookup.row if lookup is not None else None
+    candidate = lookup.candidate if lookup is not None else None
+    claims = lookup.claims if lookup is not None else None
     if row is None or candidate is None:
-        return _result(key, CREATE_FAILED, reason="unknown bundle")
+        return CreateResolution(key=key, refusal="unknown bundle")
     refusal = _auto_refusal(item, row, candidate)
     if refusal is not None:
-        return _result(key, CREATE_FAILED, reason=refusal)
+        return CreateResolution(key=key, refusal=refusal)
     metadata_values, metadata_refusal = _metadata_write(item, row, candidate)
     if metadata_refusal is not None:
-        return _result(key, CREATE_FAILED, reason=metadata_refusal)
+        return CreateResolution(key=key, refusal=metadata_refusal)
     cover_choice, cover_refusal = _cover_write(item)
     if cover_refusal is not None:
-        return _result(key, CREATE_FAILED, reason=cover_refusal)
+        return CreateResolution(key=key, refusal=cover_refusal)
     # ``blocked`` still means database readiness (Mf-um7x) and the Extract door
     # still keys on ``archive_only`` - but a shape or scan mismatch is not a
     # refusal. A `.zip` row is blocked/archive_only because its only door is
     # Extract: the create was never going to make a project from an archive.
     if row["blocked_reason"] == ARCHIVE_ONLY:
-        return _result(key, CREATE_BLOCKED, reason=row["blocked_reason"] or ARCHIVE_ONLY)
+        return CreateResolution(key=key, refusal=row["blocked_reason"] or ARCHIVE_ONLY)
     # The create follows the operator's chosen shape, not the row's recommendation:
     # every create carries the shape it was made from, so a split row arranged into
     # one project and a plain one-project row are distinguishable by their markers.
@@ -2601,7 +2705,7 @@ def _create_one(
     offered = [match["shape"] for match in matches] or [recommended_shape]
     chosen = item.shape or recommended_shape
     if chosen not in offered:
-        return _result(key, CREATE_FAILED, reason="unknown shape")
+        return CreateResolution(key=key, refusal="unknown shape")
     match = next((candidate_match for candidate_match in matches if candidate_match["shape"] == chosen), None)
     if match is None:
         match = {"shape": recommended_shape, "rule": row["detector"], "groups": row.get("groups") or []}
@@ -2612,8 +2716,8 @@ def _create_one(
     # from a clean row. A hand-built row carries no `matches`, so its synthesised
     # match has no `creatable` at all and `.get(...) is False` is False for it.
     if match.get("creatable") is False:
-        return _result(key, CREATE_FAILED, reason=NEEDS_ARRANGE)
-    # Validation runs before anything that touches the session, and before
+        return CreateResolution(key=key, refusal=NEEDS_ARRANGE)
+    # Validation runs before anything that touches the rows, and before
     # `find_existing_project` on purpose: an already-created row whose group list
     # moved answers a validation reason, never `already_created`. The chosen
     # match's groups are the ONE source for exclusion validation and for the
@@ -2623,7 +2727,7 @@ def _create_one(
     groups = match.get("groups") or []
     prefixes, refusal = _exclusion_prefixes(key, groups, item.exclude_groups)
     if refusal is not None:
-        return _result(key, CREATE_FAILED, reason=refusal)
+        return CreateResolution(key=key, refusal=refusal)
     excluded_names = set(item.exclude_groups)
     name = (item.name or "").strip() or row["name_suggestion"]
     marker = {
@@ -2649,282 +2753,163 @@ def _create_one(
             "cover": "engine" if cover_choice is None else cover_choice["mode"],
             "accepted": sorted(f for f, value in metadata_values.items() if value is not None),
         }
-    with Session(engine) as session:
-        # The same set the report used: the files this bundle's snapshot names,
-        # never a nested child bundle's models under the recursive prefix. Hoisted
-        # so the existing-project check and the create-time belt read one query.
-        assets = registered_assets(session, key)
-        # THE ownership expression, the one `_report_row` reads: this row's own
-        # snapshot, narrowed by the report-wide one-owner map. Two rows can name
-        # one model and the map settled which row the deepest-first walk gave it
-        # to; a create that asked its OWN question instead is how a parent and its
-        # child became two projects over one set of files (Mf-quv4's hand-off).
-        own_assets = _own_assets(assets, key=key, candidate=candidate)
-        # The ATTACH set, filtered: an excluded group's parts stay registered and
-        # stay in the row's own paths, they are simply not this product's. The
-        # empty case is a no-op because `startswith(())` is False.
-        included_assets = [asset for asset in own_assets if not asset.path.startswith(prefixes)]
-        owned_assets = _claimed_assets(included_assets, key=key, claims=claims)
-        # THE MEMBER SET, decided once: every registered asset this row owns (the
-        # excluded groups already filtered out above) is a member, and its ROLE comes
-        # from the scan's own classifier inside `_members_of`. There is no suffix
-        # table anywhere in this path and no `kinds=` hand-down any more - the attach
-        # question ("who is in the project") and the role question ("what IS that
-        # file") are one expression, so a project and the row it came from cannot
-        # disagree about either.
-        member_set = _members_of(key, owned_assets)
-        members = [
-            project_create_service.MemberCandidate(entry.asset.id, entry.asset.path)
-            for entry in member_set.entries
-        ]
-        # `model_assets` is STILL the MODEL answer, read off the same member set: it is
-        # the printed parts, and it feeds `attached`, `models_by_group` below and
-        # `Dedupe.containment` on the create call. It is a VIEW of the member set, never
-        # a second membership test - the roles came from `classify_entry` once, in
-        # `_members_of`, and this body holds no `classify_entry` call at all.
-        model_assets = [entry.asset.id for entry in member_set.by_role(library_scan.MODEL)]
-        # Bucket the attach set by group once, so `attached` below is a lookup
-        # rather than a prefix scan repeated for every group. `attached_by_group`
-        # is the same bucketing the adopt path asks, so a created project and an
-        # adopted one count their groups with one implementation.
-        models_by_group = attached_by_group(key, members, model_assets)
-        key_prefix = f"{key}/"
-        cover = row["cover"]
-        if cover_choice is not None and cover_choice["mode"] == "none":
-            cover = _cover_none_fields(None, COVER_NONE)
-        elif cover_choice is not None:
-            chosen_asset = next(
-                (asset for asset in owned_assets if asset.id == cover_choice["asset_id"]), None
-            )
-            if chosen_asset is None:
-                return _result(key, CREATE_FAILED, reason="cover asset is not in this bundle")
-            cover = _cover_of(chosen_asset, "operator")
-        if prefixes and cover_choice is None:
-            # Same cover rule, re-asked over the INCLUDED parts of the OWNED set: a
-            # second rule here would be free to disagree with the report's, and a
-            # wider set than `owned_assets` would be free to disagree with the
-            # project. `owned_assets` is the own-and-claimed set minus every excluded
-            # group's prefix, so an excluded group's image can still never win the
-            # face - it was filtered out two lines above, not here.
-            # A facts-level cover under an excluded prefix names the very thing
-            # the operator said is not part of this product, so it is dropped
-            # rather than allowed to win the unregistered-image leg. The engine's
-            # cover entry is BUNDLE-relative while a prefix is storage-relative,
-            # so the key is prepended before comparing - without that the two
-            # spaces never intersect and the leg wins.
-            entry = _cover_entry(candidate.facts)
-            if entry and f"{key}/{entry}".startswith(prefixes):
-                entry = None
-            cover = cover_for_registered(owned_assets, entry)
-        # `_cover`'s legs do not share a key space: the registered legs name a
-        # storage-relative asset path, the unregistered leg a bundle-relative
-        # entry. Settle one storage-relative path here so the marker never
-        # records two spaces for one field.
-        cover_rel_path = cover["rel_path"]
-        if cover_rel_path and not cover_rel_path.startswith(key_prefix):
-            cover_rel_path = f"{key_prefix}{cover_rel_path}"
-        # Neither `assets` nor `own_assets` is filtered by the exclusion: the belt
-        # asks whether the row's registered subtree holds MORE than the row owns,
-        # and filtering either list would make that true for every excluded create
-        # - so every exclusion would answer `failed`/`contains_bundles`.
-        #
-        # What moved is WHERE the answer is given: the reason is settled here and
-        # handed to the primitive, which asks it AFTER the dedupe and BEFORE the
-        # write. A row that both already exists and would be refused therefore
-        # still answers `already_created` - the operator has the project, and that
-        # is the more useful sentence than one about a create that never happens.
-        belt = (
-            CONTAINS_BUNDLES
-            if row["confidence"] != "high" and len(assets) > len(own_assets)
-            else None
+    # The same set the report used: the files this bundle's snapshot names,
+    # never a nested child bundle's models under the recursive prefix. Hoisted
+    # so the belt below reads one query.
+    assets = registered_assets(session, key)
+    # THE ownership expression, the one `_report_row` reads: this row's own
+    # snapshot, narrowed by the report-wide one-owner map. Two rows can name
+    # one model and the map settled which row the deepest-first walk gave it
+    # to; a create that asked its OWN question instead is how a parent and its
+    # child became two projects over one set of files (Mf-quv4's hand-off).
+    own_assets = _own_assets(assets, key=key, candidate=candidate)
+    # The ATTACH set, filtered: an excluded group's parts stay registered and
+    # stay in the row's own paths, they are simply not this product's. The
+    # empty case is a no-op because `startswith(())` is False.
+    included_assets = [asset for asset in own_assets if not asset.path.startswith(prefixes)]
+    owned_assets = _claimed_assets(included_assets, key=key, claims=claims)
+    # THE MEMBER SET, decided once: every registered asset this row owns (the
+    # excluded groups already filtered out above) is a member, and its ROLE comes
+    # from the scan's own classifier inside `_members_of`. There is no suffix
+    # table anywhere in this path and no `kinds=` hand-down any more - the attach
+    # question ("who is in the project") and the role question ("what IS that
+    # file") are one expression, so a project and the row it came from cannot
+    # disagree about either.
+    member_set = _members_of(key, owned_assets)
+    members = [
+        project_create_service.MemberCandidate(entry.asset.id, entry.asset.path)
+        for entry in member_set.entries
+    ]
+    # `model_assets` is STILL the MODEL answer, read off the same member set: it is
+    # the printed parts, and it feeds `attached`, `models_by_group` below and
+    # `Dedupe.containment` on the create call. It is a VIEW of the member set, never
+    # a second membership test - the roles came from `classify_entry` once, in
+    # `_members_of`, and this body holds no `classify_entry` call at all.
+    model_assets = [entry.asset.id for entry in member_set.by_role(library_scan.MODEL)]
+    # Bucket the attach set by group once, so `attached` below is a lookup
+    # rather than a prefix scan repeated for every group. `attached_by_group`
+    # is the same bucketing the adopt path asks, so a created project and an
+    # adopted one count their groups with one implementation.
+    models_by_group = attached_by_group(key, members, model_assets)
+    key_prefix = f"{key}/"
+    cover = row["cover"]
+    if cover_choice is not None and cover_choice["mode"] == "none":
+        cover = _cover_none_fields(None, COVER_NONE)
+    elif cover_choice is not None:
+        chosen_asset = next(
+            (asset for asset in owned_assets if asset.id == cover_choice["asset_id"]), None
         )
-        # The group marker runs when the CHOSEN match HAS groups, not on a shape
-        # name: the operator's choice decides what the project records, and the
-        # groups come from that match (the one source of truth) while `attached`
-        # still comes from `models_by_group` - the files this create actually
-        # attaches. Members are never decided by the shape:
-        # `owned_assets`/`members`/`model_assets`/`cover`/`belt` read the same
-        # expressions whatever the choice is.
-        if groups:
-            # The guard uses the walk's own verdict, not the row's: in-process both
-            # come from ONE `scan`, so they cannot disagree.
-            # `model_count` is what the SCAN registers, and `attached` is how many
-            # registered MODEL assets of the group are in the attach set. Since
-            # Mf-94od the count asks the scanner's own basename predicate, so a
-            # `._*` AppleDouble sidecar names no model and the two numbers agree on
-            # a whole group; they differ only by an EXCLUSION, which `attached`
-            # carries alone. That agreement is a property of the two doors asking
-            # the same hidden-name rule: the storage scan and the engine both run
-            # with hidden names skipped (the default). Opening the MOUNT door with
-            # `IMPORT_MOUNT_INCLUDE_HIDDEN=1` makes it register the sidecars the
-            # detector still refuses, which separates the numbers again - named in
-            # ADR 0010 Decision 25, off by default and untested.
-            marker["groups"] = marker_groups(groups, attached=models_by_group, excluded=excluded_names)
-            marker["cover"] = {
-                "asset_id": cover["asset_id"],
-                "rel_path": cover_rel_path,
-                "reason": cover["reason"],
-                "group": _cover_group(cover_rel_path, key, groups),
-            }
+        if chosen_asset is None:
+            return CreateResolution(key=key, name=name, refusal="cover asset is not in this bundle")
+        cover = _cover_of(chosen_asset, "operator")
+    if prefixes and cover_choice is None:
+        # Same cover rule, re-asked over the INCLUDED parts of the OWNED set: a
+        # second rule here would be free to disagree with the report's, and a
+        # wider set than `owned_assets` would be free to disagree with the
+        # project. `owned_assets` is the own-and-claimed set minus every excluded
+        # group's prefix, so an excluded group's image can still never win the
+        # face - it was filtered out two lines above, not here.
+        # A facts-level cover under an excluded prefix names the very thing
+        # the operator said is not part of this product, so it is dropped
+        # rather than allowed to win the unregistered-image leg. The engine's
+        # cover entry is BUNDLE-relative while a prefix is storage-relative,
+        # so the key is prepended before comparing - without that the two
+        # spaces never intersect and the leg wins.
+        entry = _cover_entry(candidate.facts)
+        if entry and f"{key}/{entry}".startswith(prefixes):
+            entry = None
+        cover = cover_for_registered(owned_assets, entry)
+    # `_cover`'s legs do not share a key space: the registered legs name a
+    # storage-relative asset path, the unregistered leg a bundle-relative
+    # entry. Settle one storage-relative path here so the marker never
+    # records two spaces for one field.
+    cover_rel_path = cover["rel_path"]
+    if cover_rel_path and not cover_rel_path.startswith(key_prefix):
+        cover_rel_path = f"{key_prefix}{cover_rel_path}"
+    # Neither `assets` nor `own_assets` is filtered by the exclusion: the belt
+    # asks whether the row's registered subtree holds MORE than the row owns,
+    # and filtering either list would make that true for every excluded create
+    # - so every exclusion would answer `failed`/`contains_bundles`.
+    #
+    # What moved is WHERE the answer is given: the reason is settled here and
+    # handed to the primitive, which asks it AFTER the dedupe and BEFORE the
+    # write. A row that both already exists and would be refused therefore
+    # still answers `already_created` - the operator has the project, and that
+    # is the more useful sentence than one about a create that never happens.
+    belt = (
+        CONTAINS_BUNDLES
+        if row["confidence"] != "high" and len(assets) > len(own_assets)
+        else None
+    )
+    # The group marker runs when the CHOSEN match HAS groups, not on a shape
+    # name: the operator's choice decides what the project records, and the
+    # groups come from that match (the one source of truth) while `attached`
+    # still comes from `models_by_group` - the files this create actually
+    # attaches. Members are never decided by the shape:
+    # `owned_assets`/`members`/`model_assets`/`cover`/`belt` read the same
+    # expressions whatever the choice is.
+    if groups:
+        # The guard uses the walk's own verdict, not the row's: in-process both
+        # come from ONE `scan`, so they cannot disagree.
+        # `model_count` is what the SCAN registers, and `attached` is how many
+        # registered MODEL assets of the group are in the attach set. Since
+        # Mf-94od the count asks the scanner's own basename predicate, so a
+        # `._*` AppleDouble sidecar names no model and the two numbers agree on
+        # a whole group; they differ only by an EXCLUSION, which `attached`
+        # carries alone. That agreement is a property of the two doors asking
+        # the same hidden-name rule: the storage scan and the engine both run
+        # with hidden names skipped (the default). Opening the MOUNT door with
+        # `IMPORT_MOUNT_INCLUDE_HIDDEN=1` makes it register the sidecars the
+        # detector still refuses, which separates the numbers again - named in
+        # ADR 0010 Decision 25, off by default and untested.
+        marker["groups"] = marker_groups(groups, attached=models_by_group, excluded=excluded_names)
+        marker["cover"] = {
+            "asset_id": cover["asset_id"],
+            "rel_path": cover_rel_path,
+            "reason": cover["reason"],
+            "group": _cover_group(cover_rel_path, key, groups),
+        }
+    return CreateResolution(
+        key=key,
+        name=name,
+        shape=chosen,
+        rule=match.get("rule") or row["detector"],
+        groups=tuple(groups),
+        excluded_names=frozenset(excluded_names),
+        prefixes=prefixes,
+        members=tuple(members),
+        model_ids=tuple(model_assets),
+        marker=marker,
+        cover=cover,
+        metadata=metadata_values,
         # One dedupe, one write, one transaction. The primitive asks
         # `find_existing_project` with the identities THIS door holds - the bundle
         # key, the twin archive this row pairs with (so a project the Extract door
         # already made from that `.zip` is seen from here), the vendor URL and the
-        # name - and then writes the project and every member in the SAME commit,
-        # so nothing here strands a project that holds no files.
-        try:
-            outcome = project_create_service.create_project_from_members(
-                session,
-                name=name,
-                origin=project_create_service.ORIGIN_DETECTION,
-                members=members,
-                marker=marker,
-                dedupe=project_create_service.Dedupe(
-                    key=key,
-                    archive=(row["archive"] or {}).get("rel_path"),
-                    source_url=metadata_values["source_url"],
-                    name=name,
-                    # Containment is this door's identity to hold: it is asking about a
-                    # folder a scan registered, and a hand-made project over those same
-                    # files IS the answer. The extract-and-create workflow deliberately
-                    # does not ask this leg: what it holds is one click on one archive,
-                    # and letting a project that happens to hold the same files swallow
-                    # that click would answer a question the operator never asked.
-                    assets=True,
-                    # ... and it is asked with the MODEL set, not with the (wider) set
-                    # the project is about to hold: "does a project already hold this
-                    # bundle's files" is the same question `_report_row` answers with
-                    # its `containment`, which is `models` - so the row and the create
-                    # agree, and a hand-made project of models still stops a duplicate
-                    # create (Mf-yhjo). Ask this with the member set and every re-click
-                    # over a human's project writes a second project.
-                    containment=tuple(model_assets),
-                ),
-                cover_asset_id=cover["asset_id"],
-                refuse=belt,
-                description=metadata_values["description"],
-                creator=metadata_values["creator"],
-                source_url=metadata_values["source_url"],
-                project_origin="imported",
-                licence=metadata_values["licence"],
-                licence_url=metadata_values["licence_url"],
-                asset_index=asset_index,
-            )
-        except HTTPException as exc:
-            if exc.status_code == 409:
-                # `_clean_name` runs before the NOCASE index, so a typed name that
-                # cleans to an existing one slips the pre-check: a skip, never a 500.
-                return _result(key, CREATE_SKIPPED, name=name, reason="project name already exists")
-            return _result(key, CREATE_FAILED, name=name, reason=str(exc.detail))
-        if outcome.status == project_create_service.STATUS_ALREADY_CREATED:
-            return _result(
-                key,
-                CREATE_SKIPPED,
-                project_id=outcome.project_id,
-                name=outcome.name,
-                reason="already_created",
-            )
-        if outcome.status == project_create_service.STATUS_REFUSED:
-            # Nothing was written: a refusal is the primitive's word for "I did not
-            # even insert", which is the case the belt exists to catch. No `name`, as
-            # before - a refused create names nothing, and an item that never existed
-            # in the database must not start carrying a name on the wire now that the
-            # answer comes from a different module.
-            return _result(key, CREATE_FAILED, reason=outcome.reason or CONTAINS_BUNDLES)
-        project_id = outcome.project_id
-        project_name = outcome.name
-        assets_added = len(outcome.members)
-
-    audit.record(
-        audit.Event(
-            audit.BUNDLE_CREATE,
-            key,
-            {
-                "project_id": project_id,
-                "created": True,
-                "assets_added": assets_added,
-                "assets_failed": 0,
-                "detector": row["detector"],
-                "confidence": row["confidence"],
-                "name_only": bool(item.name_only),
-                "auto": bool(item.auto),
-                "shape": chosen,
-                "cover": "engine" if cover_choice is None else cover_choice["mode"],
-                "accepted_fields": sorted(
-                    f for f, value in metadata_values.items() if value is not None
-                ),
-                # Always present, `[]` when nothing was excluded, so a reader can
-                # tell "no exclusion" from a row that predates the field.
-                "excluded_groups": [group["name"] for group in groups if group["name"] in excluded_names],
-            },
+        # name - and then writes the project and every member in the SAME commit.
+        dedupe=project_create_service.Dedupe(
+            key=key,
+            archive=(row["archive"] or {}).get("rel_path"),
+            source_url=metadata_values["source_url"],
+            name=name,
+            # Containment is this door's identity to hold: it is asking about a
+            # folder a scan registered, and a hand-made project over those same
+            # files IS the answer. The extract-and-create workflow deliberately
+            # does not ask this leg: what it holds is one click on one archive,
+            # and letting a project that happens to hold the same files swallow
+            # that click would answer a question the operator never asked.
+            assets=True,
+            # ... and it is asked with the MODEL set, not with the (wider) set
+            # the project is about to hold: "does a project already hold this
+            # bundle's files" is the same question `_report_row` answers with
+            # its `containment`, which is `models` - so the row and the create
+            # agree, and a hand-made project of models still stops a duplicate
+            # create (Mf-yhjo). Ask this with the member set and every re-click
+            # over a human's project writes a second project.
+            containment=tuple(model_assets),
         ),
-        ctx=ctx,
+        refuse=belt,
     )
-    # `skipped_assets` and `failed_assets` are kept on the wire at 0 / `[]`, and
-    # they are structurally constant now: the create is one commit, so a member is
-    # never "already a member" of a project that does not exist yet and an unknown
-    # asset id refuses the whole request before the insert (404) rather than
-    # failing per id after it. They are not deleted because they are declared
-    # fields of `BundleCreateItemOut` and of the serialised OpenAPI fixture, and
-    # removing a wire field is a contract change this ticket did not ask for.
-    return _result(
-        key,
-        CREATE_CREATED,
-        project_id=project_id,
-        name=project_name,
-        assets_added=assets_added,
-        skipped_assets=0,
-        failed_assets=[],
-    )
-
-
-def create_bundles(items: Sequence[BundleCreateItem], ctx: audit.AuditContext) -> dict:
-    """Create one project per confirmed bundle; never a duplicate, never a clobber.
-
-    The report is recomputed first and every item is looked up in it: a key the
-    client sent is never trusted on its own, and a bundle that turned
-    ``archive_only`` since the report was rendered creates nothing - ``blocked``
-    alone is a database-readiness answer now, never a shape gate (Mf-z643). One walk serves
-    both the report and the candidate lookup, so a duplicate archive is refused
-    as ``unknown bundle`` by construction: it is suppressed from both.
-
-    The scope here is the whole storage root, and the exclusion set is derived the
-    same way ``build_report`` derives it - one derivation, so a create can never
-    answer ``unknown bundle`` for a row its own report offered.
-    """
-    known = _marker_keys()
-    scan = scan_bundles(STORAGE, excluded_keys=_excluded_keys("", known=known), project_keys=known)
-    report = _report_from_scan(scan, root=STORAGE, scope="", limit=MAX_SCAN_ENTRIES, include_dismissed=True)
-    rows = {row["key"]: row for row in report["bundles"]}
-    by_key = scan.by_key
-    # One query for the whole create pass, so a create is never O(items) queries.
-    with Session(engine) as session:
-        asset_index = project_create_service.project_assets_index(session)
-    # The same report-wide one-owner map the report rows were stamped with, built
-    # from the SAME scan, so the create door and the report cannot disagree about
-    # which row owns a model.
-    claims = _claim_owners(scan.candidates, scope="")
-    counters = {CREATE_CREATED: 0, CREATE_SKIPPED: 0, CREATE_BLOCKED: 0, CREATE_FAILED: 0}
-    results: List[dict] = []
-    for item in items:
-        key = (item.key or "").strip()
-        result = _create_one(
-            item,
-            rows.get(key),
-            by_key.get(key),
-            ctx,
-            asset_index=asset_index,
-            claims=claims,
-        )
-        counters[result["status"]] += 1
-        results.append(result)
-    return {
-        "created": counters[CREATE_CREATED],
-        "skipped": counters[CREATE_SKIPPED],
-        "blocked": counters[CREATE_BLOCKED],
-        "failed": counters[CREATE_FAILED],
-        "results": results,
-    }
 
 
 def _enrich_result(
@@ -2968,8 +2953,8 @@ def enrich_bundles(keys: Sequence[str], *, cookie: Optional[str], refresh: bool,
     settings write per item and a lost entry under concurrency.
 
     A refusal is a per-item status, not a failed request: the same bulk
-    partial-success contract as ``create_bundles``, because one rate-limited
-    thing must not discard the nine pages that answered.
+    partial-success contract as ``enrich_bundles``' own report, because one
+    rate-limited thing must not discard the nine pages that answered.
     """
     cleaned: List[str] = []
     for key in keys:
@@ -2980,7 +2965,7 @@ def enrich_bundles(keys: Sequence[str], *, cookie: Optional[str], refresh: bool,
         raise HTTPException(status_code=400, detail=f"enrich at most {ENRICH_MAX_KEYS} bundles at a time")
     if not cleaned:
         return {"fetched": 0, "cached": 0, "refused": 0, "unavailable": 0, "unknown": 0, "results": []}
-    # The `create_bundles` shape: a client key is never trusted, so every key is
+    # The bulk-report shape: a client key is never trusted, so every key is
     # looked up in a report recomputed from disk right now. One snapshot of the
     # cache serves both the report and the merge below, so a bulk enrich cannot
     # read the map twice and see two different answers.

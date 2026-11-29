@@ -482,7 +482,9 @@ def test_a_contributor_action_is_audited_with_the_contributor_role(client: TestC
     # in-library archive POSTs (both audited), so the 47 is 45. Part 4/4 deletes
     # POST /bundles/enrich but keeps `bundle.enrich` (the enrich step still emits
     # it under the runner's context), so only its route key goes: the 45 is 44.
+    # Mf-a7q2 deletes POST /bundles/create and its action with the door (ADR 0015),
+    # so the 44 is 43.
     assert audit.ROUTE_ACTIONS[("POST", "/upload")] == (audit.ASSET_CREATE,)
     assert audit.assert_audit_coverage() is audit.ROUTE_ACTIONS
-    assert len(audit.ROUTE_ACTIONS) == 44
+    assert len(audit.ROUTE_ACTIONS) == 43
     assert len(audit.EXEMPT_ROUTES) == 15

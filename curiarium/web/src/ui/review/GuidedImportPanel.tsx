@@ -5,16 +5,13 @@ import React from "react";
 // would come back `undefined` there (`useBundleDetect.ts` documents the same
 // rule).
 import {
-  createBundles,
   type BundleCoverCandidate,
-  type BundleCreateItem,
   type BundleDetectItem,
   type BundleSuggestion,
 } from "../../lib/api/bundles";
-import { UnauthorizedError } from "../../lib/api/http";
 import { loadSettings } from "../../lib/settings";
-import { notifyInfo } from "../../lib/toast";
 import OperationPanel from "../operations/OperationPanel";
+import { type BundleCreateCover, bundleCreateParams } from "./bundleCreate";
 import SplitAndCreatePanel from "./SplitAndCreatePanel";
 import {
   METADATA_FIELDS,
@@ -32,26 +29,16 @@ type Props = {
   canContribute: boolean;
   /** The pane's typed name, when the operator already typed one. */
   initialName?: string;
-  /** The operator landed on a project: the host decides where that is. */
-  onLanded?: (projectId: string) => void;
   /** The host's refetch signal. */
   onChanged?: () => void;
   /** Session expiry is the host's news. */
   onUnauthorized?: () => void;
 };
 
-const PRIMARY_BUTTON = "text-xs px-2.5 py-1.5 rounded-md bg-accent disabled:opacity-60";
 const SECONDARY_BUTTON =
   "text-xs px-2.5 py-1.5 rounded-md border border-panel-strong disabled:opacity-60";
 const SUGGESTION_BOX =
   "rounded-md border border-dashed border-panel-strong px-2 py-1 flex flex-col gap-1";
-
-/** The thrown message, or a neutral fallback when the throw was not an Error.
- *  The API layer already turns the server's `detail` into `Error.message`, so
- *  this is the one place a failure sentence is chosen. */
-function failureDetail(err: unknown, fallback: string): string {
-  return err instanceof Error && err.message ? err.message : fallback;
-}
 
 /**
  * The vendor cookie saved in Settings, read at CALL time.
@@ -82,7 +69,6 @@ export default function GuidedImportPanel({
   row,
   canContribute,
   initialName,
-  onLanded,
   onChanged,
   onUnauthorized,
 }: Props): React.ReactElement | null {
@@ -103,15 +89,6 @@ export default function GuidedImportPanel({
   // of a hundred rows must not cost a hundred reads. The click is the only thing
   // that opens it.
   const [enrichOpen, setEnrichOpen] = React.useState(false);
-  const [busy, setBusy] = React.useState(false);
-  const [failure, setFailure] = React.useState<string | null>(null);
-  const [already, setAlready] = React.useState<string | null>(null);
-
-  // The host may hand this panel a fresh callback identity every render, so the
-  // callbacks the write reads are kept in refs: a WRITE must not run again
-  // because a parent re-rendered.
-  const unauthorizedRef = React.useRef(onUnauthorized);
-  unauthorizedRef.current = onUnauthorized;
 
   if (!canContribute) return null;
 
@@ -144,7 +121,7 @@ export default function GuidedImportPanel({
   // button must not fire for one. The split door beside it is the only thing that
   // can make the shape true.
   const needsArranging = chosenMatch?.creatable === false;
-  const applyDisabled = busy || chosenMatch?.creatable === false;
+  const applyDisabled = chosenMatch?.creatable === false;
 
   /** A field the operator said yes to: it shows as accepted and is no longer
    *  dismissed, so the two markers never disagree. */
@@ -244,43 +221,24 @@ export default function GuidedImportPanel({
     setSources(prev => (prev.length === 0 ? ["", ""] : [...prev, ""]));
   }
 
-  async function apply(): Promise<void> {
-    setBusy(true);
-    setFailure(null);
-    setAlready(null);
-    try {
-      // Only what the operator accepted: an accepted edit is a value, a dismiss
-      // is a null, and everything else is absent so it is never written.
-      const metadata: Record<string, string | null> = {};
-      for (const field of METADATA_FIELDS) {
-        if (accepted[field] !== undefined) metadata[field] = accepted[field];
-        else if (dismissed.has(field)) metadata[field] = null;
-      }
-      const item: BundleCreateItem = { key: row.key, name: name.trim(), shape, metadata };
-      if (cover === "none") item.cover = { mode: "none" };
-      else if (cover !== "engine") item.cover = { mode: "asset", asset_id: cover };
-      const response = await createBundles([item]);
-      const result = response.results[0];
-      if (result?.status === "created") {
-        notifyInfo(`Created: ${result.name ?? name}`);
-        onLanded?.(result.project_id ?? "");
-        onChanged?.();
-      } else if (result?.status === "skipped" && result.reason === "already_created") {
-        notifyInfo(`Already created as ${result.name ?? name}`);
-        setAlready(`Already created as ${result.name ?? name}`);
-      } else {
-        setFailure(result?.reason ?? "The create did not land.");
-      }
-    } catch (err) {
-      if (err instanceof UnauthorizedError) {
-        onUnauthorized?.();
-        return;
-      }
-      setFailure(failureDetail(err, "The create did not land."));
-    } finally {
-      setBusy(false);
-    }
+  // Only what the operator accepted: an accepted edit is a value, a dismiss is
+  // a null, and everything else is absent so it is never written.
+  const metadata: Record<string, string | null> = {};
+  for (const field of METADATA_FIELDS) {
+    if (accepted[field] !== undefined) metadata[field] = accepted[field];
+    else if (dismissed.has(field)) metadata[field] = null;
   }
+  const chosenCover: BundleCreateCover | null =
+    cover === "engine" ? null : cover === "none" ? { mode: "none" } : { mode: "asset", asset_id: cover };
+  // The ONE create body: the same door, the same shaping module, as the queue's
+  // own create. Nothing here builds a payload of its own.
+  const createParams = bundleCreateParams(row, {
+    name,
+    shape,
+    cover: chosenCover,
+    metadata,
+  });
+
 
   // The enrichment door's params, built at render so the cookie is read at CALL
   // time (see `savedThingiverseCookie`): an empty cookie is omitted rather than
@@ -592,22 +550,22 @@ export default function GuidedImportPanel({
       </fieldset>
 
       <div className="review-detail-actions">
-        <button
-          type="button"
-          className={PRIMARY_BUTTON}
-          data-guided-apply="true"
+        {/* The SAME create door the detail pane offers: a trigger that plans on
+            press, shows the review the server computed, and submits only the
+            plan id. Nothing here can write on its own. */}
+        <OperationPanel
+          workflow="create-project"
+          target={row.key}
+          params={createParams as unknown as Record<string, unknown>}
+          canContribute={canContribute}
+          variant="trigger"
+          triggerLabel="Import project"
+          dataPrefix="guided-import"
           disabled={applyDisabled}
-          onClick={() => void apply()}
-        >
-          Import project
-        </button>
+          onChanged={onChanged}
+          onUnauthorized={onUnauthorized}
+        />
       </div>
-      {failure !== null && (
-        <span className="review-detail-reason text-red-500" role="alert" data-guided-failure="true">
-          {failure}
-        </span>
-      )}
-      {already !== null && <span data-guided-already="true">{already}</span>}
       {needsArranging && (
         <SplitAndCreatePanel
           bundleKey={row.key}

@@ -632,6 +632,13 @@ def _create_project(operation_id: str, step_index: int, args: dict) -> dict:
     groups. `create_origin`/`project_origin` pick the door's marker discriminator
     and the `Project.origin` column; both default to what every other caller
     already got.
+
+    `metadata`, `dedupe` and `refuse` are the confirmed detection row's, handed over
+    by the `create-project` planner: the five values the operator accepted, the
+    dedupe identity the bundle door holds (asked exactly as the review described it,
+    so a run that is predicted to dedupe does) and the contains-bundles belt. The
+    `asset_index` the assets leg needs is loaded HERE, and only when the dedupe asks
+    for that leg - the containment question is the only one that reads it.
     """
     resolve_from = args.get("resolve_from")
     provenance = args.get("provenance")
@@ -696,7 +703,26 @@ def _create_project(operation_id: str, step_index: int, args: dict) -> dict:
             dedupe = project_create_service.Dedupe(
                 key=args["key"], archive=args["archive"]
             )
-
+        planned_dedupe = args.get("dedupe")
+        asset_index = None
+        if planned_dedupe:
+            # The identity the bundle door holds, rebuilt from the review's own dict:
+            # the key, the twin archive, the vendor URL, the name, and the MODEL set
+            # the containment leg is asked with.
+            dedupe = project_create_service.Dedupe(
+                key=planned_dedupe.get("key"),
+                archive=planned_dedupe.get("archive"),
+                source_url=planned_dedupe.get("source_url"),
+                name=planned_dedupe.get("name"),
+                assets=bool(planned_dedupe.get("assets")),
+                containment=tuple(planned_dedupe.get("containment") or ()),
+            )
+            if dedupe.assets:
+                # The containment question is the only one that reads the index, and
+                # it is one query for the whole table.
+                asset_index = project_create_service.project_assets_index(session)
+        # What the operator accepted, field for field; absent for every other door.
+        metadata = args.get("metadata") or {}
         outcome = bundle_service.create_project(
             session,
             key=args["key"],
@@ -708,10 +734,18 @@ def _create_project(operation_id: str, step_index: int, args: dict) -> dict:
             model_ids=args.get("model_ids") or None,
             marker=marker,
             groups=args.get("groups") or (),
+            excluded_groups=args.get("excluded_groups") or (),
             cover_asset_id=cover_asset_id,
             dedupe=dedupe,
+            refuse=args.get("refuse"),
+            asset_index=asset_index,
             origin=args.get("create_origin") or project_create_service.ORIGIN_DETECTION,
             project_origin=args.get("project_origin") or "own",
+            description=metadata.get("description"),
+            creator=metadata.get("creator"),
+            source_url=metadata.get("source_url"),
+            licence=metadata.get("licence"),
+            licence_url=metadata.get("licence_url"),
         )
     if outcome.status == project_create_service.STATUS_REFUSED:
         raise RuntimeError(f"create refused: {outcome.reason}")

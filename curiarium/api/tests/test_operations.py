@@ -61,6 +61,7 @@ from sqlmodel import Session, delete, select
 
 import audit
 import auth
+import bundle_service
 import db
 import library_scan
 import main
@@ -296,6 +297,108 @@ def test_a_create_project_review_carries_empty_move_and_project_lists(
     # additive, not a replacement for `groups`/`cover`.
     assert review["groups"]
     assert review["cover"] is not None
+
+
+# --- AC-9: a confirmed detection row is a create-project plan ----------------
+
+
+KIT = "import/Kit"
+KIT_GROUP = "grip-5461913"
+KIT_TREE = {
+    f"{KIT}/body.stl": b"solid body\nendsolid body\n",
+    f"{KIT}/lid.stl": b"solid lid\nendsolid lid\n",
+    f"{KIT}/{KIT_GROUP}/README.txt": (
+        b"Grip\nCreated by Thingiverse user somebody\nLicensed under CC BY-NC\n"
+    ),
+    f"{KIT}/{KIT_GROUP}/grip.stl": b"solid grip\nendsolid grip\n",
+}
+KIT_OWN = {f"{KIT}/body.stl", f"{KIT}/lid.stl"}
+
+
+def bundle_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A compound product on its own temp root: one row, one foreign weight group.
+
+    MEASURED: `split-top-folders` recommended (not enactable) with `one-project` as
+    the enactable alternative, and one group - `grip-5461913` - that carries another
+    vendor's id and its own README, so it is BOTH `foreign` and `separable` and a
+    legal exclusion.
+    """
+    root = tmp_path / "bundle-root"
+    for relative, body in KIT_TREE.items():
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(body)
+    for module, attribute, value in (
+        (db, "STORAGE", root),
+        (library_scan, "STORAGE", root),
+        (bundle_service, "STORAGE", root),
+    ):
+        monkeypatch.setattr(module, attribute, value)
+    state = library_scan.scan_storage_root()
+    assert state.failed == 0, state.errors
+    return root
+
+
+def test_a_confirmed_rows_review_names_its_members_roles_and_exclusions(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC-9. The review is the door's own evidence, and the run attaches exactly it.
+
+    A confirmed detection row is the `create-project` operation now: the plan runs
+    the create's READ half, so the review names the member count, the role census,
+    the group breakdown and every exclusion WITH ITS REASON - and the run attaches
+    the member set `resolve_create` decided, which is the set the operator approved.
+
+    Mutation: build the review's member list from the folder instead of from the
+    resolution and the excluded group's files land in the project; drop `by_role`
+    and the operator cannot see the mix they are approving; attach the resolution's
+    members WITHOUT the prefix filter and the exclusion becomes cosmetic.
+    """
+    bundle_root(tmp_path, monkeypatch)
+
+    response = client.post(
+        "/operations/plan",
+        json={
+            "workflow": "create-project",
+            "target": KIT,
+            "params": {
+                "name": "Kit project",
+                "bundle": {"shape": "one-project", "exclude_groups": [KIT_GROUP]},
+            },
+        },
+    )
+    assert response.status_code == 200, response.text
+    plan = response.json()
+    review = plan["review"]
+
+    assert review["workflow"] == "create-project"
+    assert review["target"] == KIT
+    assert review["members"] == len(KIT_OWN)
+    assert review["adopts"] == len(KIT_OWN)
+    assert review["by_role"]["model"] == len(KIT_OWN)
+    assert sum(review["by_role"].values()) == review["members"]
+    assert {group["name"] for group in review["groups"]} == {""}
+    assert [(entry["path"], bool(entry["reason"])) for entry in review["excluded"]] == [
+        (f"{KIT}/{KIT_GROUP}", True)
+    ], "an exclusion is named with its own path AND a reason, never a bare silences"
+
+    operation = operation_of(client, submit_of(client, plan)["id"])
+    while operation["status"] not in {"done", "failed"}:
+        run_to_completion()
+        operation = operation_of(client, operation["id"])
+    assert operation["status"] == "done", operation
+
+    with Session(engine) as session:
+        project = session.exec(select(Project).where(Project.name == "Kit project")).one()
+        attached = {
+            asset.storage_path
+            for asset in session.exec(
+                select(Asset)
+                .join(ProjectAsset, ProjectAsset.asset_id == Asset.id)
+                .where(ProjectAsset.project_id == project.id)
+            )
+        }
+    assert attached == KIT_OWN, "the run attached the reviewed set, exclusions and all"
 
 
 def test_a_plan_excludes_a_child_directory_that_is_already_its_own_project(

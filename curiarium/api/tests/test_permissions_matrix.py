@@ -928,16 +928,13 @@ def call_remove_project_assets(client: TestClient, headers: dict[str, str], ids:
 
 
 # The bundle routes (Mf-vwqf). Detection is a read of the temp storage root, so
-# the report is empty and the same under every role. Creation and dismissal name
-# a key that is not a live bundle: create answers 200 with zeros and writes
-# nothing, and the dismissal toggle is idempotent, so repeated role sweeps cannot
-# change what a later sweep sees.
+# the report is empty and the same under every role. Dismissal names a key that
+# is not a live bundle and the toggle is idempotent, so repeated role sweeps
+# cannot change what a later sweep sees. There is no create route here any more
+# (ADR 0015): a confirmed row is the `create-project` operation, whose two routes
+# this matrix already measures.
 def call_bundle_report(client: TestClient, headers: dict[str, str], ids: Ids, monkeypatch: pytest.MonkeyPatch) -> Response:
     return client.get("/bundles/detect", headers=headers)
-
-
-def call_create_bundles(client: TestClient, headers: dict[str, str], ids: Ids, monkeypatch: pytest.MonkeyPatch) -> Response:
-    return client.post("/bundles/create", json={"items": [{"key": "no/such/bundle"}]}, headers=headers)
 
 
 def call_dismiss_bundles(client: TestClient, headers: dict[str, str], ids: Ids, monkeypatch: pytest.MonkeyPatch) -> Response:
@@ -1259,7 +1256,6 @@ CALLS: dict[tuple[str, str], CallSpec] = {
     ("POST", "/project/{project_id}/assets"): call_add_project_assets,
     ("DELETE", "/project/{project_id}/assets"): call_remove_project_assets,
     ("GET", "/bundles/detect"): call_bundle_report,
-    ("POST", "/bundles/create"): call_create_bundles,
     ("POST", "/bundles/dismiss"): call_dismiss_bundles,
     ("POST", "/operations/plan"): call_plan_operation,
     ("POST", "/operations"): call_submit_operation,
@@ -1379,7 +1375,6 @@ EXPECTED_STATUS: dict[tuple[str, str], int] = {
     ("POST", "/project/{project_id}/assets"): 200,
     ("DELETE", "/project/{project_id}/assets"): 200,
     ("GET", "/bundles/detect"): 200,
-    ("POST", "/bundles/create"): 200,
     ("POST", "/bundles/dismiss"): 200,
     # Mf-5t30: the plan is computed for the seeded library's own directory key and
     # writes nothing; the submit queues it (202) and the three id-routes answer the
@@ -1515,7 +1510,7 @@ def test_a_route_declared_on_the_app_instead_of_a_router_is_caught() -> None:
 
 
 def test_the_matrix_is_the_documented_size() -> None:
-    """The matrix is pinned at 99 routes - 11 public / 36 read / 22 contribute / 12 write / 18 admin.
+    """The matrix is pinned at 98 routes - 11 public / 36 read / 21 contribute / 12 write / 18 admin.
 
     A new route means updating this pin and docs/PERMISSIONS.md together. The
     per-level counts are pinned as well as the total on purpose: a route that
@@ -1542,17 +1537,20 @@ def test_the_matrix_is_the_documented_size() -> None:
     row now, read through GET /operations. So the total fell 100 -> 98 and read
     37 -> 35. Mf-yj5s adds the one asset-detail read, GET /asset/{asset_id}: the
     total rose 98 -> 99 and read 35 -> 36, because the client's /asset/<id> page
-    needs one row by id and GET /assets' q filter never matches Asset.id.
+    needs one row by id and GET /assets' q filter never matches Asset.id. This
+    ticket deletes POST /bundles/create (contribute) with its door, so the total
+    fell 99 -> 98 and contribute 22 -> 21: a confirmed detection row is the
+    `create-project` operation now, whose plan and submit are already counted.
     """
     counts = {
         level: len(keys_at(level))
         for level in (permissions.PUBLIC, permissions.READ, permissions.CONTRIBUTE, permissions.WRITE, permissions.ADMIN)
     }
-    assert len(permissions.ROUTE_PERMISSIONS) == 99, counts
+    assert len(permissions.ROUTE_PERMISSIONS) == 98, counts
     assert counts == {
         permissions.PUBLIC: 11,
         permissions.READ: 36,
-        permissions.CONTRIBUTE: 22,
+        permissions.CONTRIBUTE: 21,
         permissions.WRITE: 12,
         permissions.ADMIN: 18,
     }, counts
@@ -1799,7 +1797,10 @@ def test_the_measured_levels_do_not_drift() -> None:
     for key in (
         ("POST", "/projects"),
         ("POST", "/project/{project_id}/assets"),
-        ("POST", "/bundles/create"),
+        # A confirmed detection row is the create-project operation now, and its
+        # two routes are the contributor's own.
+        ("POST", "/operations/plan"),
+        ("POST", "/operations"),
     ):
         assert matrix[key] == permissions.CONTRIBUTE, key
 

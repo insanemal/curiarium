@@ -461,14 +461,83 @@ def _excluded_members(
     return [entry for entry in after_missing if entry.asset.id not in member_removed], excluded
 
 
+# The whole param surface of `create-project`: the project's name, and the
+# detection row's own fields when the operator confirmed a bundle. A parameter
+# this planner never reads must not become part of the reviewed digest, so an
+# unknown key is refused rather than carried.
+CREATE_PROJECT_PARAMS = frozenset({"name", "bundle"})
+# The bundle fields the deleted `POST /bundles/create` item used to declare, in one
+# place: the plan door is where a client's confirmation arrives now, so this is
+# where each one is checked to be the type the create reads.
+BUNDLE_ITEM_FIELDS = frozenset({"shape", "name_only", "exclude_groups", "auto", "cover", "metadata"})
+
+
+def _bundle_item_params(bundle: object) -> dict:
+    """The confirmed bundle's own fields, validated as a request, or a 400 naming it.
+
+    The deleted route validated these through a pydantic item; this door takes
+    `params` as opaque JSON, so the same shape has to be checked here - a cover that
+    is not an object is a malformed request, never a 500 from a `.get` on a string.
+    """
+    if not isinstance(bundle, dict):
+        raise HTTPException(
+            status_code=400,
+            detail=f"create-project's bundle must be an object of the row's own fields, not {type(bundle).__name__}",
+        )
+    unknown = sorted(set(bundle) - BUNDLE_ITEM_FIELDS)
+    if unknown:
+        raise HTTPException(
+            status_code=400,
+            detail=f"a bundle takes only {sorted(BUNDLE_ITEM_FIELDS)}: {unknown} are not part of this workflow",
+        )
+    cover = bundle.get("cover")
+    if cover is not None and not isinstance(cover, dict):
+        raise HTTPException(
+            status_code=400, detail="a bundle's cover must be an object: {mode, asset_id} or absent"
+        )
+    metadata = bundle.get("metadata")
+    if metadata is not None and not isinstance(metadata, dict):
+        raise HTTPException(
+            status_code=400,
+            detail="a bundle's metadata must be an object of field -> value, or absent",
+        )
+    exclude_groups = bundle.get("exclude_groups")
+    if exclude_groups is not None and not isinstance(exclude_groups, list):
+        raise HTTPException(
+            status_code=400, detail="a bundle's exclude_groups must be a list of group names"
+        )
+    return bundle
+
+
 def _plan_create_project(session: Session, target: str, params: dict) -> Tuple[list, dict, List[str]]:
-    """The `create-project` planner: one library-relative directory key in, three steps out."""
+    """The `create-project` planner: one library-relative directory key in, three steps out.
+
+    Two modes over one key. The DIRECTORY mode is the original: every registered
+    file under the folder is a member unless the member rule excludes it, the name
+    comes from `params["name"]` or the folder, and the cover is the engine's pick.
+    The BUNDLE mode (`params["bundle"]`) is the confirmed detection row: the whole
+    read half of the deleted `POST /bundles/create` door runs at plan time, so its
+    refusals - an archive row, an unmet auto gate, an unoffered shape, an exclusion
+    that cannot be honoured - are 409s the operator reads BEFORE submitting, and the
+    members the run attaches are the ones the review named.
+    """
+    # A parameter this planner never reads must not become part of the reviewed
+    # digest: the library-scan planner refuses unknown fields for the same reason.
+    unknown = sorted(set(params) - CREATE_PROJECT_PARAMS)
+    if unknown:
+        raise HTTPException(
+            status_code=400,
+            detail=f"create-project takes only name and bundle: {unknown} are not part of this workflow",
+        )
     key = (target or "").strip().strip("/")
     if not key:
         raise HTTPException(
             status_code=409,
             detail="the target must be a library-relative directory key (not the library root)",
         )
+    if params.get("bundle") is not None:
+        return _plan_create_project_from_bundle(session, key, params)
+
     assets = bundle_service.registered_assets(session, key)
     if not assets:
         raise HTTPException(status_code=409, detail=f"no registered files under {key!r}")
@@ -550,6 +619,181 @@ def _plan_create_project(session: Session, target: str, params: dict) -> Tuple[l
         "excluded": excluded,
         "existing_project_id": existing.project.id if existing else None,
         "existing_project_name": existing.project.name if existing else None,
+    }
+    return steps, review, [key]
+
+
+def _plan_create_project_from_bundle(session: Session, key: str, params: dict) -> Tuple[list, dict, List[str]]:
+    """The confirmed-detection-row mode of `create-project`: the click, without its door.
+
+    Every refusal is the create's own, raised at PLAN time: ``resolve_create`` reads
+    the row, the auto gate, the metadata map, the cover request, the exclusions and
+    the member set exactly as the deleted route did, and its ``refusal`` becomes this
+    plan's 409. Nothing is written by planning, and the run executes the member list
+    the review named - the operator approves a file set, not a folder to re-read.
+
+    The steps are the directory mode's steps with the bundle's own facts handed in:
+    `model_ids`, `groups` and `marker` are what the row measured, `metadata` is what
+    the operator accepted, `dedupe` is the identity this door holds (the key, the
+    twin archive, the vendor URL, the name and the MODEL containment set) and
+    `refuse` is the contains-bundles belt. `create_origin`/`project_origin` are the
+    detection door's pair, so a project made here is the project the deleted route
+    made.
+    """
+    bundle = _bundle_item_params(params.get("bundle"))
+    item = bundle_service.BundleCreateItem(
+        key=key,
+        name=params.get("name"),
+        shape=bundle.get("shape"),
+        name_only=bool(bundle.get("name_only")),
+        exclude_groups=tuple(bundle.get("exclude_groups") or ()),
+        auto=bool(bundle.get("auto")),
+        cover=bundle.get("cover"),
+        metadata=bundle.get("metadata"),
+    )
+    lookup = bundle_service.bundle_lookup(key)
+    if lookup is None:
+        # The split planner's own sentence: a key no row names is not a folder to
+        # plan against, whatever the client typed.
+        raise HTTPException(status_code=409, detail=f"unknown bundle: {key}")
+    asset_index = project_create_service.project_assets_index(session)
+    resolution = bundle_service.resolve_create(session, item, lookup, asset_index=asset_index)
+    if resolution.refusal is not None:
+        raise HTTPException(status_code=409, detail=resolution.refusal)
+
+    name = resolution.name or ""
+    existing = project_create_service.find_existing_project(session, key=key, name=name)
+
+    # The census is the member rule's own answer, over exactly the files the
+    # resolution kept: `resolution.members` decides WHO, `members_of` names WHAT each
+    # one is, and the two cannot disagree because the second call classifies the very
+    # rows the first one selected.
+    entries = {
+        entry.asset.id: entry
+        for entry in bundle_service.members_of(
+            key, bundle_service.registered_assets(session, key)
+        ).entries
+    }
+    groups: dict = {}
+    by_role = {
+        role: 0
+        for role in (
+            library_scan.MODEL,
+            library_scan.IMAGE,
+            library_scan.TEXT,
+            library_scan.ARCHIVE,
+            library_scan.OTHER,
+        )
+    }
+    for member in resolution.members:
+        entry = entries.get(member.asset_id)
+        if entry is None:  # pragma: no cover - both sides read the same rows
+            raise RuntimeError(
+                f"the plan resolved member {member.path!r} that the member rule does not register"
+            )
+        group_name = _group_of(entry.rel_path)
+        group = groups.setdefault(group_name, {"name": group_name, "members": 0, "models": 0})
+        group["members"] += 1
+        if entry.role == library_scan.MODEL:
+            group["models"] += 1
+        by_role[entry.role] = by_role.get(entry.role, 0) + 1
+    group_list = list(groups.values())
+    count = len(resolution.members)
+    if sum(group["members"] for group in group_list) != count or sum(by_role.values()) != count:
+        raise RuntimeError(
+            f"the bundle review census diverged: {count} members against "
+            f"{sum(group['members'] for group in group_list)} grouped and "
+            f"{sum(by_role.values())} by role"
+        )
+
+    # Every group the operator excluded, named with its reason. The create will not
+    # attach it and no project will hold it: it stays a bundle ROW of its own, which
+    # is what makes the exclusion meaningful rather than a deletion.
+    excluded = [
+        {
+            "path": f"{key}/{group_name}",
+            "reason": "excluded by the operator, so it stays a bundle row of its own",
+        }
+        for group_name in sorted(resolution.excluded_names)
+    ]
+
+    members = [
+        {"asset_id": member.asset_id, "path": member.path} for member in resolution.members
+    ]
+    cover_asset_id = (resolution.cover or {}).get("asset_id")
+    dedupe = resolution.dedupe
+    steps = [
+        {
+            "index": 0,
+            "op": "create-project",
+            "summary": f"create project {name!r} from {count} member file(s)",
+            "args": {
+                "key": key,
+                "name": name,
+                "members": members,
+                # What the row measured, handed in rather than re-read: the marker's
+                # `attached` counts and the group block are only honest when both
+                # come from the reviewed plan.
+                "model_ids": list(resolution.model_ids),
+                "marker": resolution.marker,
+                # The group list and the operator's exclusions, so the marker's group
+                # block is rebuilt from the SAME two inputs `resolve_create` stamped
+                # it with - the excluded names are what make `included: False`
+                # survive the verb's own group merge.
+                "groups": list(resolution.groups),
+                "excluded_groups": sorted(resolution.excluded_names),
+                "cover_asset_id": cover_asset_id,
+                "metadata": resolution.metadata,
+                # The dedupe identity, JSON-safe: the runner rebuilds the same
+                # `Dedupe` from it, so the run asks the question the review described.
+                "dedupe": {
+                    "key": dedupe.key if dedupe else None,
+                    "archive": dedupe.archive if dedupe else None,
+                    "source_url": dedupe.source_url if dedupe else None,
+                    "name": dedupe.name if dedupe else None,
+                    "assets": True,
+                    "containment": list(dedupe.containment or ()) if dedupe else [],
+                },
+                "refuse": resolution.refuse,
+                "create_origin": project_create_service.ORIGIN_DETECTION,
+                "project_origin": "imported",
+            },
+        },
+        {
+            "index": 1,
+            "op": "verify-members",
+            "summary": f"verify {count} member file(s) landed in the project",
+            "args": {"project_step": 0, "asset_ids": [member["asset_id"] for member in members]},
+        },
+        {
+            "index": 2,
+            "op": "verify-cover",
+            "summary": "verify the project's cover",
+            "args": {"project_step": 0, "cover_asset_id": cover_asset_id},
+        },
+    ]
+    review = {
+        "workflow": "create-project",
+        "target": key,
+        "moves": 0,
+        "creates": 0 if existing else 1,
+        "adopts": count,
+        "deletes": 0,
+        "members": count,
+        "groups": group_list,
+        "by_role": by_role,
+        "cover": {
+            "asset_id": (resolution.cover or {}).get("asset_id"),
+            "rel_path": (resolution.cover or {}).get("rel_path"),
+            "reason": (resolution.cover or {}).get("reason"),
+        }
+        if cover_asset_id
+        else None,
+        "excluded": excluded,
+        "existing_project_id": existing.project.id if existing else None,
+        "existing_project_name": existing.project.name if existing else None,
+        "move_list": [],
+        "projects": [],
     }
     return steps, review, [key]
 

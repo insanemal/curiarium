@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import {
   SCAN_ALREADY_RUNNING,
@@ -8,6 +8,20 @@ import {
   type LibraryScanStatus,
 } from "../../lib/api/settings";
 import type { Operation } from "../../lib/api/operations";
+
+const operationsApi = vi.hoisted(() => ({
+  planOperation: vi.fn(),
+  submitOperation: vi.fn(),
+  listOperations: vi.fn(),
+}));
+vi.mock("../../lib/api/operations", async importOriginal => ({
+  ...(await importOriginal<typeof import("../../lib/api/operations")>()),
+  planOperation: operationsApi.planOperation,
+  submitOperation: operationsApi.submitOperation,
+  listOperations: operationsApi.listOperations,
+}));
+
+import { planOperation, submitOperation } from "../../lib/api/operations";
 import LibraryScanPanel from "./LibraryScanPanel";
 import type { LibraryScanState } from "./useLibraryScan";
 
@@ -59,10 +73,10 @@ function refusedScanRow(): Operation {
 function makeState(overrides: Partial<LibraryScanState> = {}): LibraryScanState {
   return {
     scan: makeStatus(),
-    busy: false,
+    running: false,
     error: null,
     loaded: true,
-    run: vi.fn(async () => {}),
+    refresh: vi.fn(),
     adopt: vi.fn(),
     ...overrides,
   };
@@ -71,10 +85,45 @@ function makeState(overrides: Partial<LibraryScanState> = {}): LibraryScanState 
 function renderPanel(
   state: LibraryScanState = makeState(),
   canContribute = true,
-  onScan: () => void = vi.fn(),
+  onScanChanged: () => void = vi.fn(),
 ) {
-  return render(<LibraryScanPanel state={state} canContribute={canContribute} onScan={onScan} />);
+  return render(
+    <LibraryScanPanel
+      state={state}
+      canContribute={canContribute}
+      onScanChanged={onScanChanged}
+    />,
+  );
 }
+
+beforeEach(() => {
+  operationsApi.planOperation.mockReset();
+  operationsApi.planOperation.mockResolvedValue({
+    plan_id: "plan-scan",
+    workflow: "library-scan",
+    target: "",
+    steps: [{ index: 0, op: "scan", summary: "walk 'the library'" }],
+    review: {
+      workflow: "library-scan",
+      target: "",
+      moves: 0,
+      creates: 0,
+      adopts: 0,
+      deletes: 0,
+      members: 0,
+      groups: [],
+      cover: null,
+      excluded: [],
+      existing_project_id: null,
+      existing_project_name: null,
+      move_list: [],
+      projects: [],
+    },
+  });
+  operationsApi.submitOperation.mockReset();
+  operationsApi.listOperations.mockReset();
+  operationsApi.listOperations.mockResolvedValue([]);
+});
 
 afterEach(() => {
   cleanup();
@@ -108,15 +157,23 @@ describe("LibraryScanPanel", () => {
     expect(screen.queryByText(/Last scan:/)).toBeNull();
   });
 
-  it("starts the shell's scan once on click, never the hook's own run", () => {
-    const state = makeState();
-    const onScan = vi.fn();
-    renderPanel(state, true, onScan);
+  it("hands the rescan to the shared operation door, and starts nothing by itself", async () => {
+    const onScanChanged = vi.fn();
+    renderPanel(makeState(), true, onScanChanged);
 
     fireEvent.click(screen.getByRole("button", { name: "Rescan storage folder" }));
 
-    expect(onScan).toHaveBeenCalledTimes(1);
-    expect(state.run).not.toHaveBeenCalled();
+    // The press asks for a plan; the panel itself submits nothing.
+    await waitFor(() =>
+      expect(planOperation).toHaveBeenCalledWith({
+        workflow: "library-scan",
+        target: "",
+        params: {},
+      }),
+    );
+    expect(submitOperation).not.toHaveBeenCalled();
+    // The host's signal rides on the submit, so the chip adopts the row.
+    expect(onScanChanged).not.toHaveBeenCalled();
   });
 
   it("shows the error line the hook reports", () => {
@@ -177,12 +234,14 @@ describe("LibraryScanPanel", () => {
 
   // The contributor is the role the ticket exists for: the rescan moved down to
   // it, so the panel must offer the control to a capability that cannot delete.
-  it("offers the rescan to a contributor", () => {
-    const onScan = vi.fn();
-    renderPanel(makeState(), true, onScan);
+  it("offers the rescan to a contributor", async () => {
+    renderPanel(makeState(), true);
 
     fireEvent.click(screen.getByRole("button", { name: "Rescan storage folder" }));
 
-    expect(onScan).toHaveBeenCalledTimes(1);
+    // The door is real and it plans on press; nothing is written until the
+    // review's own action is pressed.
+    await waitFor(() => expect(planOperation).toHaveBeenCalledTimes(1));
+    expect(submitOperation).not.toHaveBeenCalled();
   });
 });

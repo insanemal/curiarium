@@ -31,7 +31,7 @@ unknown or blank ranks as `public`, i.e. it is denied even reads - fail closed.
 | Add a supporting file, generate a thumbnail          |  yes  |  yes   |     yes     |   no   |
 | Rename or reorder supporting files (display only)    |  yes  |  yes   |     yes     |   no   |
 | Create folders                                       |  yes  |  yes   |     yes     |   no   |
-| Create a project, edit its details, add/remove members |  yes  |  yes   |     yes     |   no   |
+| Create a project (a folder's files, or a confirmed detection row - both through the `create-project` plan), edit its details, add/remove members |  yes  |  yes   |     yes     |   no   |
 | Read the operations queue                            |  yes  |  yes   |     yes     |  yes   |
 | Plan an operation (a review; writes nothing)         |  yes  |  yes   |     yes     |   no   |
 | Submit or cancel a planned operation                 |  yes  |  yes   |     yes     |   no   |
@@ -259,8 +259,8 @@ are in
 
 ## The route matrix
 
-Paths are FastAPI templates exactly as declared. 99 routes: 11 public, 36 read,
-22 contribute, 12 write, 18 admin.
+Paths are FastAPI templates exactly as declared. 98 routes: 11 public, 36 read,
+21 contribute, 12 write, 18 admin.
 
 The collection/instance templates are deliberately asymmetric: the collection is
 `/projects` while one project is `/project/{project_id}`, exactly like `/folders`
@@ -351,7 +351,6 @@ data; an operation row is not library content.
 | PATCH  | `/project/{project_id}`                     | rename / describe / set the cover of a project: its rows, not its assets |
 | POST   | `/project/{project_id}/assets`              | add project memberships |
 | DELETE | `/project/{project_id}/assets`              | removes a membership row, not an asset; the bytes stay (the one DELETE with a JSON body) |
-| POST   | `/bundles/create`                           | creates one project per confirmed bundle from that report; idempotent, and a blocked bundle creates nothing |
 | POST   | `/bundles/dismiss`                          | hides bundles from the report, or undoes a dismissal: one appconfig value, and it removes nothing from the library |
 | POST   | `/operations/plan`                          | computes a plan and writes nothing: the step list, the counts and every exclusion with its reason. The `plan_id` it returns is the only thing a submit may name |
 | POST   | `/operations`                               | queues a plan this server issued, under an idempotency key; writes a row and answers 202, the in-process runner does the work. The request body has no steps field, so a client cannot invent a step list, and the plan is recomputed at submit so a stale one is a 409. Contributing is enough because the handler refuses a data-removing workflow to a contributor (`operations_service.WORKFLOW_LEVELS`) |
@@ -487,7 +486,26 @@ path. That is why the missing queue's per-card Re-scan scans the file's own
 folder. A restore's or an extract's own re-scan does not come through the
 planner at all, so it is never refused. The level is the workflow's
 (`WORKFLOW_LEVELS`), enforced at submit, cancel and undo, and the two deleted
-routes are gone from the matrix above.
+routes are gone from the matrix above. A scan an operator asks for now reviews
+through the shared operation panel like every other workflow, and the only two
+machine scans left - the post-extract re-kick in `lib/scanSettle.ts` and the
+per-card Re-scan in `useAssetActions.ts` - owe no review UI because each is a
+follow-up to an operation the operator already confirmed.
+
+**A confirmed detection row is `create-project`'s `bundle` param, and it is
+CONTRIBUTE.** `POST /bundles/create` is gone: the row a click confirms travels to
+`POST /operations/plan` as `{"workflow": "create-project", "target": <key>,
+"params": {"name": ..., "bundle": {...}}}` and the server runs that row's own read
+half at review time, so every refusal the old door answered per item - an archive
+row, an unmet auto gate, an unoffered shape, a shape that needs arranging, an
+exclusion that cannot be honoured - is a 409 the operator reads before submitting,
+and the members the review names are the members the run attaches. The param
+surface is exactly `name` and `bundle`, and `bundle` itself takes only the row's
+own fields (`shape`, `name_only`, `exclude_groups`, `auto`, `cover`, `metadata`):
+anything else is a 400, because a parameter the planner never reads must not join
+the reviewed digest. The level is the same as the deleted route's and the same as
+`POST /projects`' - it is still a create - which is why the matrix simply loses
+one `contribute` row and gains no new level.
 
 **`mount-import` is a SYSTEM operation, declared for cancel and undo
 (Mf-i9ko).** The server submits it at boot - `submitted_by: "system"`,

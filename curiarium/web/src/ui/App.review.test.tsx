@@ -39,7 +39,6 @@ vi.mock("../lib/api/bundles", () => ({
   // request, so the mock has to answer it or the render throws.
   ENRICH_MAX_KEYS: 25,
   getBundleReport: vi.fn(),
-  createBundles: vi.fn(),
   setBundleDismissed: vi.fn(),
 }));
 
@@ -57,6 +56,8 @@ vi.mock("../lib/api/bundles", () => ({
 const operationsApi = vi.hoisted(() => ({
   queueReads: vi.fn(),
   activeWorkProbes: vi.fn(async () => [] as unknown[]),
+  planOperation: vi.fn(),
+  submitOperation: vi.fn(),
   // Inlined rather than shared with the hook: a module-level const is still in
   // its temporal dead zone when this hoisted factory first runs.
   activeWorkStates: ["queued", "running", "cancelling"],
@@ -67,6 +68,8 @@ vi.mock("../lib/api/operations", async importOriginal => ({
     params?.state && operationsApi.activeWorkStates.includes(params.state)
       ? operationsApi.activeWorkProbes()
       : operationsApi.queueReads(params),
+  planOperation: operationsApi.planOperation,
+  submitOperation: operationsApi.submitOperation,
 }));
 
 // A viewer's Review entry resolves to the imports queue, so its run read has to
@@ -227,20 +230,19 @@ vi.mock("./Login", () => ({ default: () => null }));
 import App from "./App";
 import { getAssetCounts, getMe } from "../lib/api";
 import type { Project } from "../lib/api/projects";
+import { getBundleReport, setBundleDismissed, type BundleDetectItem, type BundleReport } from "../lib/api/bundles";
+import { getTrash } from "../lib/api/trash";
 import {
-  createBundles,
-  getBundleReport,
-  setBundleDismissed,
-  type BundleCreateItemResult,
-  type BundleCreateResponse,
-  type BundleDetectItem,
-  type BundleReport,
-} from "../lib/api/bundles";
-import type { Operation } from "../lib/api/operations";
+  planOperation,
+  submitOperation,
+  type Operation,
+  type OperationPlan,
+} from "../lib/api/operations";
 import { storeToken } from "../lib/auth";
 
 const getBundleReportMock = vi.mocked(getBundleReport);
-const createBundlesMock = vi.mocked(createBundles);
+const planOperationMock = vi.mocked(planOperation);
+const submitOperationMock = vi.mocked(submitOperation);
 const setBundleDismissedMock = vi.mocked(setBundleDismissed);
 /** The shell's whole-library counts read: the one thing a `onProjectsChanged`
  *  notification still moves that the `/projects` destination does not move by
@@ -249,6 +251,20 @@ const getAssetCountsMock = vi.mocked(getAssetCounts);
 /** The queue's own ledger reads. The shell's active-work probes go to their own
  *  spy (see the module mock), so this count is the queue's and nothing else's. */
 const listOperationsMock = operationsApi.queueReads;
+
+/** The queue's own page reads: everything with an `offset`. */
+function pageReads(): unknown[][] {
+  return listOperationsMock.mock.calls.filter(
+    ([params]) => (params as { offset?: number } | undefined)?.offset !== undefined,
+  );
+}
+
+/** The badge's unfiltered read: a bare page, no filters and no offset. */
+function countReads(): unknown[][] {
+  return listOperationsMock.mock.calls.filter(
+    ([params]) => (params as { offset?: number } | undefined)?.offset === undefined,
+  );
+}
 
 /** jsdom may resolve `window.localStorage` to undefined; install a real one. */
 function installMemoryStorage(): void {
@@ -422,18 +438,66 @@ function clickPickerAppend(): void {
 
 /** One `POST /bundles/create` answer, shaped the way the wire answers: counters
  *  plus one result per key, with the `project_id` the server sends. */
-function createResponseFor(items: Array<{ key: string }>): BundleCreateResponse {
-  const results: BundleCreateItemResult[] = items.map(item => ({
-    key: item.key,
-    status: "created",
-    project_id: `project-${item.key.toLowerCase()}`,
-    name: "Moai statue",
-    assets_added: 2,
-    skipped_assets: 0,
-    failed_assets: [],
-    reason: null,
-  }));
-  return { created: results.length, skipped: 0, blocked: 0, failed: 0, results };
+/** The plan a `create-project` door is issued from: the one project it will make
+ *  and the files it will hold. */
+function createPlan(target: string, name = "Moai statue"): OperationPlan {
+  return {
+    plan_id: `plan-create:${target}`,
+    workflow: "create-project",
+    target,
+    steps: [{ index: 0, op: "create-project", summary: "create 1 project" }],
+    review: {
+      workflow: "create-project",
+      target,
+      moves: 0,
+      creates: 1,
+      adopts: 0,
+      deletes: 0,
+      members: 3,
+      groups: [],
+      cover: null,
+      excluded: [],
+      existing_project_id: null,
+      existing_project_name: null,
+      move_list: [],
+      projects: [{ name, root: target, members: 3 }],
+    },
+  };
+}
+
+/** One finished `create-project` row: what the runner leaves behind, with the
+ *  project it made in the create step's own result. */
+function createOperation(target: string, projectId: string | null): Operation {
+  return {
+    id: `op-create:${target}`,
+    workflow: "create-project",
+    target,
+    status: "done",
+    submitted_by: "contributor",
+    created_at: "2026-01-01T00:00:00Z",
+    started_at: "2026-01-01T00:00:01Z",
+    finished_at: "2026-01-01T00:00:02Z",
+    error: null,
+    undo_state: "none",
+    superseded_by: null,
+    steps: [
+      {
+        index: 0,
+        op: "create-project",
+        status: "done",
+        result: { status: "created", name: "Moai statue", project_id: projectId },
+        error: null,
+        started_at: null,
+        finished_at: null,
+      },
+    ],
+  };
+}
+
+/** The detail pane's create door: press the trigger, then approve the review. */
+async function createActiveRow(): Promise<void> {
+  fireEvent.click(screen.getByRole("button", { name: "Create project from this match" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Create 'Moai statue' from 3 files" }));
 }
 
 /** The bundle rows of the open queue. Scoped to the panel because the status
@@ -441,12 +505,6 @@ function createResponseFor(items: Array<{ key: string }>): BundleCreateResponse 
  *  choices. */
 function bundleRows(): HTMLElement[] {
   return within(screen.getByRole("listbox", { name: "Bundles to confirm" })).getAllByRole("option");
-}
-
-/** Tick the row at `index` and press the bulk door. */
-function createSelectedRow(index = 0): void {
-  fireEvent.keyDown(bundleRows()[index], { key: " " });
-  fireEvent.click(screen.getByRole("button", { name: /^Create selected/ }));
 }
 
 function openQueueLink(): HTMLElement {
@@ -498,14 +556,10 @@ beforeEach(() => {
   listProjectsSpy.mockResolvedValue([]);
   getBundleReportMock.mockReset();
   getBundleReportMock.mockResolvedValue(FIRST_REPORT);
-  createBundlesMock.mockReset();
-  createBundlesMock.mockResolvedValue({
-    created: 1,
-    skipped: 0,
-    blocked: 0,
-    failed: 0,
-    results: [],
-  });
+  planOperationMock.mockReset();
+  planOperationMock.mockImplementation(async input => createPlan(input.target));
+  submitOperationMock.mockReset();
+  submitOperationMock.mockImplementation(async () => createOperation("Moai", "project-moai"));
   setBundleDismissedMock.mockReset();
   setBundleDismissedMock.mockResolvedValue({ dismissed: ["Moai"], stale_dismissals: [] });
   // The queue's ledger reads are empty unless a witness says otherwise, so
@@ -567,13 +621,19 @@ describe("App review destination", () => {
     await screen.findByRole("listbox", { name: "Bundles to confirm" });
     await waitFor(() => expect(badgeText()).toBe("1"));
 
-    fireEvent.click(screen.getByRole("button", { name: "Create project" }));
+    // A create whose own step names NO project (the server's name-collision skip
+    // is answered that way), so the queue stays where it is: this witness is
+    // about the refetch and the badge, not the landing.
+    submitOperationMock.mockImplementation(async () => createOperation("Moai", null));
+    await createActiveRow();
 
-    await waitFor(() => expect(createBundlesMock).toHaveBeenCalledTimes(1));
-    // The detail pane's one-step door is AUTO now: the flag rides with the item.
-    expect(createBundlesMock.mock.calls[0][0]).toEqual([
-      { key: "Moai", name: "Moai statue", auto: true },
-    ]);
+    // ONE write, through the shared operation surface: planner then runner.
+    await waitFor(() => expect(submitOperationMock).toHaveBeenCalledTimes(1));
+    expect(planOperationMock).toHaveBeenCalledWith({
+      workflow: "create-project",
+      target: "Moai",
+      params: { name: "Moai statue", bundle: { auto: true } },
+    });
     await waitFor(() => expect(getBundleReportMock).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(badgeText()).toBe("0"));
     // Both remaining rows are settled - one created, one dismissed - and the
@@ -799,16 +859,15 @@ describe("App project list hand-off", () => {
     // and the card never appears.
     listProjectsSpy.mockResolvedValue([seed(), created()]);
     await openQueue();
-    createBundlesMock.mockResolvedValue(createResponseFor([{ key: "Moai" }]));
     // jsdom will not let a test redefine `location.reload`, so the instrument is
     // the document itself: a real reload replaces every node in it.
     const mainBefore = document.querySelector("main");
     const bodyBefore = document.body;
     expect(mainBefore).not.toBeNull();
 
-    createSelectedRow();
+    await createActiveRow();
 
-    await waitFor(() => expect(createBundlesMock).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(submitOperationMock).toHaveBeenCalledTimes(1));
     // The landing is a DESTINATION opening, so it is also when the list is read:
     // exactly once, with no arguments - it is the plain `GET /projects` the
     // destination's effect issues.
@@ -836,10 +895,9 @@ describe("App project list hand-off", () => {
     // WHY the read-outs below are readable at all.
     listProjectsSpy.mockResolvedValue([seed(), created()]);
     await openQueue();
-    createBundlesMock.mockResolvedValue(createResponseFor([{ key: "Moai" }]));
 
-    createSelectedRow();
-    await waitFor(() => expect(createBundlesMock).toHaveBeenCalledTimes(1));
+    await createActiveRow();
+    await waitFor(() => expect(submitOperationMock).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(listProjectsSpy).toHaveBeenCalledTimes(1));
 
     expect(screen.queryByRole("heading", { name: "Bundles to confirm" })).toBeNull();
@@ -859,11 +917,12 @@ describe("App project list hand-off", () => {
     expect(listProjectsSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("a multi-row create from the queue reaches the Projects list too, without landing", async () => {
-    // The OTHER half of the queue's notification, and the half that the single-row
-    // tests cannot reach: a multi-row create bumps `assetsVersion` through App's
-    // `onProjectsChanged` instead of landing through `onProjectImported`, because
-    // landing on an arbitrary one of two is worse than not landing at all.
+  it("a create the operation reports without a project id bumps the list, without landing", async () => {
+    // The OTHER half of the queue's notification, and the half the landing test
+    // cannot reach: a finished create whose step names NO project (the server's
+    // name-collision skip is answered that way) bumps `assetsVersion` through
+    // App's `onProjectsChanged` instead of landing - because there is no project
+    // to land on.
     //
     // Named boundary: with the URL as the only state, the bump is no longer what
     // makes the row appear - opening `/projects` reads the list either way. What
@@ -872,18 +931,14 @@ describe("App project list hand-off", () => {
     // are on screen with no project open and no reload - and the notification
     // itself still reaches the shell, as exactly one whole-library counts re-read.
     listProjectsSpy.mockResolvedValue([seed(), created(), made("project-cable", "Cable clip")]);
+    submitOperationMock.mockImplementation(async () => createOperation("Moai", null));
     await openQueue();
     const countsReadsBefore = getAssetCountsMock.mock.calls.length;
-    createBundlesMock.mockResolvedValue(
-      createResponseFor([{ key: "Moai" }, { key: "Cable_clip" }]),
-    );
 
-    // Both creatable rows, by the bulk bar's own select-all.
-    fireEvent.click(screen.getByRole("button", { name: "Select all shown" }));
-    fireEvent.click(screen.getByRole("button", { name: /^Create selected/ }));
+    await createActiveRow();
 
-    await waitFor(() => expect(createBundlesMock).toHaveBeenCalledTimes(1));
-    // Bumped, not landed: two projects were made and neither is "the" one.
+    await waitFor(() => expect(submitOperationMock).toHaveBeenCalledTimes(1));
+    // Bumped, not landed: the row names no project to land on.
     expect(pathname()).toBe("/review/bundles");
     expect(screen.getByRole("listbox", { name: "Bundles to confirm" })).toBeTruthy();
     // The notification reached the shell: the queue's `onProjectsChanged` is
@@ -946,6 +1001,73 @@ describe("the Review queue is part of the address (AC-1)", () => {
     });
     return renderApp();
   }
+
+  /** The count a queue's OWN header announces.
+   *
+   *  Four queues reuse `ReviewQueueView`, whose `.review-queue-count` prints the
+   *  same `formatReviewCount` the tab does. The Operations pane is the odd leg:
+   *  it announces a sentence ("3 operations -- 2 in flight"), so its number is
+   *  read out of that line rather than a bare count span. */
+  function queueHeaderCount(key: (typeof KEYS)[number]): string {
+    if (key === "operations") {
+      const line = document.querySelector('[data-operations-count="true"]')?.textContent ?? "";
+      return line.match(/^\d+/)?.[0] ?? "\u2013";
+    }
+    const title = {
+      bundles: "Bundles to confirm",
+      imports: "Imports running",
+      missing: "Missing files",
+      trash: "Trash",
+    }[key];
+    const region = screen.getByRole("region", { name: title });
+    return region.querySelector(".review-queue-count")?.textContent ?? "";
+  }
+
+  it("gives each of the five queues a tab whose count is the number that queue announces", async () => {
+    // The ticket's item 1: ONE number used in two places, not five plausible
+    // numbers. So every leg is given a DIFFERENT value, and the assertion is
+    // equality between the tab's count and the queue header's own - five zeroes
+    // agreeing by accident would prove nothing.
+    //
+    // The legs whose number is a fetch-on-entry read are set here: `missing`
+    // rides the `/assets/counts` read App already makes, `trash` is known only
+    // after the queue is opened, and `operations` counts what the unfiltered
+    // ledger says is in flight. `bundles` needs no walk of its own: the report is
+    // mocked, so opening the tab costs no library scan.
+    getAssetCountsMock.mockResolvedValue({ total: 0, unfiled: 0, missing: 2 });
+    vi.mocked(getTrash).mockResolvedValue({
+      entries: [
+        { path: "a", name: "a", size: 1, mtime: "2026-01-01T00:00:00Z" },
+        { path: "b", name: "b", size: 1, mtime: "2026-01-01T00:00:00Z" },
+        { path: "c", name: "c", size: 1, mtime: "2026-01-01T00:00:00Z" },
+      ],
+      total_size: 3,
+    });
+    listOperationsMock.mockResolvedValue([
+      makeOperation({ id: "op-one" }),
+      makeOperation({ id: "op-two" }),
+    ]);
+
+    await renderAsAdmin();
+    fireEvent.click(openQueueLink());
+    await screen.findByRole("listbox", { name: "Bundles to confirm" });
+
+    for (const key of KEYS) {
+      fireEvent.click(queueTab(key));
+      await waitFor(() => expect(pathname()).toBe(`/review/${key}`));
+      // Wait for the leg to KNOW its number: every queue here except `missing`
+      // is a fetch-on-entry read, so the tab and the header both settle a moment
+      // after the panel mounts. `waitFor` is on the header because it is the
+      // queue's own answer, not the badge's.
+      await waitFor(() => expect(queueHeaderCount(key)).not.toBe(""));
+
+      // Where a leg genuinely cannot know yet, BOTH say `\u2013`: the dash is one
+      // answer shared by tab and header, never a zero invented by one of them.
+      // No leg reaches that state inside this test - each is opened before it is
+      // read - and that is the point of the loop.
+      expect(queueBadgeText(key)).toBe(queueHeaderCount(key));
+    }
+  });
 
   it("every queue is addressable at /review/:queue and the URL follows the tab", async () => {
     // What replaced `Back to files`/`Back to projects`: the control between
@@ -1082,18 +1204,24 @@ describe("App operations queue (B3)", () => {
 
     fireEvent.click(operationsTab());
 
-    await waitFor(() => expect(listOperationsMock).toHaveBeenCalledTimes(1));
-    // Page 0 of the full filter set: a second read on entry fails here, and so
-    // does a page that starts anywhere but the top.
-    expect(listOperationsMock.mock.calls[0][0]).toMatchObject({
+    // Exactly two reads on entry: page 0 of the queue, and the badge's
+    // UNFILTERED read. Nothing else - a second page read fails here.
+    await waitFor(() => expect(pageReads()).toHaveLength(1));
+    await waitFor(() => expect(countReads()).toHaveLength(1));
+    // Page 0 of the full filter set: a page that started anywhere but the top
+    // fails here.
+    expect(pageReads()[0][0]).toMatchObject({
       state: "",
       workflow: "",
       submitted_by: "",
       limit: 50,
       offset: 0,
     });
+    // The badge's read carries no filters and no offset at all.
+    expect(countReads()[0][0]).toEqual({ limit: 50 });
     await settle(30);
-    expect(listOperationsMock).toHaveBeenCalledTimes(1);
+    expect(pageReads()).toHaveLength(1);
+    expect(countReads()).toHaveLength(1);
   });
 
   it("resumes the same running row on a fresh mount, because the queue is the server's", async () => {

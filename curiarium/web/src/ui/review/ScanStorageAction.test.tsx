@@ -1,15 +1,32 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import {
   SCAN_ALREADY_RUNNING,
   scanStatusFromOperation,
   type LibraryScanStatus,
 } from "../../lib/api/settings";
-import type { Operation } from "../../lib/api/operations";
+import type { Operation, OperationPlan } from "../../lib/api/operations";
 import ScanStorageAction from "./ScanStorageAction";
 import type { LibraryScanState } from "./useLibraryScan";
+
+const operationsApi = vi.hoisted(() => ({
+  planOperation: vi.fn(),
+  submitOperation: vi.fn(),
+  listOperations: vi.fn(),
+}));
+vi.mock("../../lib/api/operations", async importOriginal => ({
+  ...(await importOriginal<typeof import("../../lib/api/operations")>()),
+  planOperation: operationsApi.planOperation,
+  submitOperation: operationsApi.submitOperation,
+  listOperations: operationsApi.listOperations,
+}));
+
+import { planOperation, submitOperation } from "../../lib/api/operations";
+
+const planOperationMock = vi.mocked(planOperation);
+const submitOperationMock = vi.mocked(submitOperation);
 
 function makeStatus(overrides: Partial<LibraryScanStatus> = {}): LibraryScanStatus {
   return {
@@ -55,18 +72,103 @@ function refusedScanRow(): Operation {
   };
 }
 
+/** The plan the server issues for a scan. A scan measures no counts at plan time,
+ *  which is why its review carries no fact line; the six excluded reasons are the
+ *  walk's own rules and the step summaries are its one step. */
+function scanPlanFor(target: string): OperationPlan {
+  return {
+    plan_id: `plan-scan:${target}`,
+    workflow: "library-scan",
+    target,
+    steps: [{ index: 0, op: "scan", summary: `walk '${target || "the library"}'` }],
+    review: {
+      workflow: "library-scan",
+      target,
+      moves: 0,
+      creates: 0,
+      adopts: 0,
+      deletes: 0,
+      members: 0,
+      groups: [],
+      cover: null,
+      excluded: [
+        { path: "import/notes.psd", reason: "not a 3D model" },
+        { path: "import/.DS_Store", reason: "system metadata" },
+        { path: "import/Thumbs.db", reason: "system metadata" },
+        { path: "import/readme.txt", reason: "text, not a model" },
+        { path: "import/.git", reason: "a hidden directory" },
+        { path: "import/partial.stl.part", reason: "an unfinished download" },
+      ],
+      existing_project_id: null,
+      existing_project_name: null,
+      move_list: [],
+      projects: [],
+    },
+  };
+}
+
+function scanOperation(): Operation {
+  return {
+    id: "op-scan-1",
+    workflow: "library-scan",
+    target: "",
+    status: "queued",
+    submitted_by: "u1",
+    created_at: "2026-01-01T00:00:00Z",
+    started_at: null,
+    finished_at: null,
+    error: null,
+    undo_state: "none",
+    superseded_by: null,
+    steps: [
+      {
+        index: 0,
+        op: "scan",
+        status: "pending",
+        result: null,
+        error: null,
+        started_at: null,
+        finished_at: null,
+      },
+    ],
+  };
+}
+
 /** The whole hook state, so a test states only the field it is about. */
 function makeState(overrides: Partial<LibraryScanState> = {}): LibraryScanState {
   return {
     scan: makeStatus(),
-    busy: false,
+    running: false,
     error: null,
     loaded: true,
-    run: vi.fn(async () => {}),
+    refresh: vi.fn(),
     adopt: vi.fn(),
     ...overrides,
   };
 }
+
+function renderAction(
+  state: LibraryScanState,
+  props: { surface?: "status-bar" | "panel" | "empty" | "detail"; canContribute?: boolean; scope?: string } = {},
+) {
+  return render(
+    <ScanStorageAction
+      state={state}
+      canContribute={props.canContribute ?? true}
+      surface={props.surface ?? "empty"}
+      scope={props.scope}
+    />,
+  );
+}
+
+beforeEach(() => {
+  planOperationMock.mockReset();
+  planOperationMock.mockImplementation(async input => scanPlanFor(input.target));
+  submitOperationMock.mockReset();
+  submitOperationMock.mockResolvedValue(scanOperation());
+  operationsApi.listOperations.mockReset();
+  operationsApi.listOperations.mockResolvedValue([]);
+});
 
 afterEach(() => {
   cleanup();
@@ -74,30 +176,13 @@ afterEach(() => {
 
 describe("ScanStorageAction", () => {
   it("gives a contributor the button, because the scan is CONTRIBUTE", () => {
-    const onScan = vi.fn();
-    render(
-      <ScanStorageAction
-        state={makeState()}
-        canContribute
-        surface="empty"
-        onScan={onScan}
-      />,
-    );
+    renderAction(makeState());
 
-    fireEvent.click(screen.getByRole("button", { name: "Rescan storage folder" }));
-    expect(onScan).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Rescan storage folder" })).toBeTruthy();
   });
 
   it("names the library on the status-bar surface and carries its surface", () => {
-    const onScan = vi.fn();
-    const { container } = render(
-      <ScanStorageAction
-        state={makeState()}
-        canContribute
-        surface="status-bar"
-        onScan={onScan}
-      />,
-    );
+    const { container } = renderAction(makeState(), { surface: "status-bar" });
 
     // The shell's one global mount is the status bar, and it names the library
     // rather than "the storage folder": the queue's three surfaces keep the
@@ -105,30 +190,89 @@ describe("ScanStorageAction", () => {
     const button = screen.getByRole("button", { name: "Scan library" });
     expect(button.textContent).toBe("Scan library");
     expect(container.querySelector('[data-scan-surface="status-bar"]')).toBeTruthy();
-
-    fireEvent.click(button);
-    expect(onScan).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the queue surfaces' own wording", () => {
-    render(
-      <ScanStorageAction state={makeState()} canContribute surface="detail" onScan={vi.fn()} />,
-    );
+    renderAction(makeState(), { surface: "detail" });
 
     expect(screen.getByRole("button", { name: "Rescan storage folder" }).textContent).toBe(
       "Rescan storage folder",
     );
   });
 
-  it("reads Scanning... and disables the button while a scan runs", () => {
+  it("plans the scan on press and shows its scope and pruning rules before it submits", async () => {
+    const onChanged = vi.fn();
     render(
       <ScanStorageAction
-        state={makeState({ scan: makeStatus({ running: true, finished_at: null }) })}
+        state={makeState()}
         canContribute
-        surface="panel"
-        onScan={vi.fn()}
+        surface="detail"
+        scope="import/Moai"
+        onChanged={onChanged}
       />,
     );
+
+    // Nothing is planned before the press: a mounted door costs no request.
+    expect(planOperationMock).not.toHaveBeenCalled();
+    expect(submitOperationMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Rescan storage folder" }));
+
+    await waitFor(() =>
+      expect(planOperationMock).toHaveBeenCalledWith({
+        workflow: "library-scan",
+        target: "import/Moai",
+        params: {},
+      }),
+    );
+    expect(planOperationMock).toHaveBeenCalledTimes(1);
+
+    // The review the operator reads: the step summary, and every rule the walk
+    // leaves files out by. A scan measures no files at plan time, so there is NO
+    // count fact to print - an empty fact list is the honest answer.
+    await waitFor(() => expect(screen.getByText("What will happen")).toBeTruthy());
+    expect(screen.getByText("walk 'import/Moai'")).toBeTruthy();
+    expect(screen.getByText("What is excluded")).toBeTruthy();
+    const excluded = document.querySelectorAll("[data-scan-excluded]");
+    expect(excluded).toHaveLength(6);
+    expect(screen.queryByText(/^1 file$/)).toBeNull();
+    expect(document.querySelector("[data-scan-fact]")).toBeNull();
+
+    // Still nothing written: the review is a READ.
+    expect(submitOperationMock).not.toHaveBeenCalled();
+
+    const actions = screen.getByRole("group", { name: "Library scan review" });
+    fireEvent.click(within(actions).getByRole("button", { name: "Scan 'import/Moai'" }));
+
+    await waitFor(() => expect(submitOperationMock).toHaveBeenCalledTimes(1));
+    expect(submitOperationMock).toHaveBeenCalledWith({
+      planId: "plan-scan:import/Moai",
+      idempotencyKey: expect.any(String),
+    });
+    // The shell hears about the submit so its chip adopts the row.
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+  });
+
+  it("asks for the whole library when no scope is given", async () => {
+    renderAction(makeState(), { surface: "status-bar" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Scan library" }));
+
+    await waitFor(() =>
+      expect(planOperationMock).toHaveBeenCalledWith({
+        workflow: "library-scan",
+        target: "",
+        params: {},
+      }),
+    );
+    expect(screen.getByText("walk 'the library'")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Scan the whole library" })).toBeTruthy();
+  });
+
+  it("reads Scanning... and disables the button while a scan runs", () => {
+    renderAction(makeState({ scan: makeStatus({ running: true, finished_at: null }), running: true }), {
+      surface: "panel",
+    });
 
     const button = screen.getByRole("button", { name: "Scanning..." }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
@@ -137,34 +281,18 @@ describe("ScanStorageAction", () => {
   });
 
   it("prints the last-scan line byte-identically", () => {
-    render(
-      <ScanStorageAction
-        state={makeState({
-          scan: makeStatus({ registered: 3, known: 1, missing: 1, failed: 0 }),
-        })}
-        canContribute
-        surface="empty"
-        onScan={vi.fn()}
-      />,
-    );
+    renderAction(makeState({ scan: makeStatus({ registered: 3, known: 1, missing: 1, failed: 0 }) }));
 
     expect(screen.getByText("Last scan: 3 new, 1 known, 1 missing, 0 failed")).toBeTruthy();
   });
 
-  it("shows the error line the hook reports", () => {
-    render(
-      <ScanStorageAction
-        state={makeState({ error: "Failed to plan the operation" })}
-        canContribute
-        surface="detail"
-        onScan={vi.fn()}
-      />,
-    );
+  it("shows the error line the host reports", () => {
+    renderAction(makeState({ error: "Failed to plan the operation" }), { surface: "detail" });
 
     expect(screen.getByText("Failed to plan the operation")).toBeTruthy();
-    expect(
-      document.querySelector('[data-scan-surface="detail"]')?.textContent,
-    ).toContain("Failed to plan the operation");
+    expect(document.querySelector('[data-scan-surface="detail"]')?.textContent).toContain(
+      "Failed to plan the operation",
+    );
   });
 
   it("shows a row-carried refusal as a scan already holding the slot", () => {
@@ -172,14 +300,7 @@ describe("ScanStorageAction", () => {
     // 409: what the operator must see is that a scan IS running, and the
     // server's sentence must still reach this surface through the row.
     const scan = scanStatusFromOperation(refusedScanRow());
-    render(
-      <ScanStorageAction
-        state={makeState({ scan })}
-        canContribute
-        surface="detail"
-        onScan={vi.fn()}
-      />,
-    );
+    renderAction(makeState({ scan, running: true }), { surface: "detail" });
 
     const button = screen.getByRole("button", { name: "Scanning..." }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
@@ -189,14 +310,7 @@ describe("ScanStorageAction", () => {
   });
 
   it("gives a viewer the read line but no button", () => {
-    const { container } = render(
-      <ScanStorageAction
-        state={makeState()}
-        canContribute={false}
-        surface="panel"
-        onScan={vi.fn()}
-      />,
-    );
+    const { container } = renderAction(makeState(), { surface: "panel", canContribute: false });
 
     expect(screen.queryByRole("button", { name: /Rescan storage folder/ })).toBeNull();
     expect(container.querySelectorAll("button")).toHaveLength(0);
@@ -204,14 +318,10 @@ describe("ScanStorageAction", () => {
   });
 
   it("renders nothing when it has nothing to show", () => {
-    const { container } = render(
-      <ScanStorageAction
-        state={makeState({ scan: null, loaded: false })}
-        canContribute={false}
-        surface="status-bar"
-        onScan={vi.fn()}
-      />,
-    );
+    const { container } = renderAction(makeState({ scan: null, loaded: false }), {
+      surface: "status-bar",
+      canContribute: false,
+    });
 
     expect(container.firstChild).toBeNull();
     expect(container.querySelector("[data-scan-surface]")).toBeNull();

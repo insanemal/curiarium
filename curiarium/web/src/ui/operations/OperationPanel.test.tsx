@@ -220,6 +220,57 @@ describe("OperationPanel", () => {
     await waitFor(() => expect(onUnauthorized).toHaveBeenCalledTimes(1));
   });
 
+  it("shows no action when the plan creates nothing because the project already exists", async () => {
+    // A create whose plan names NO project is the server saying the work is
+    // already done. The review still states it; a button over it would promise a
+    // create that will not happen.
+    planOperationMock.mockResolvedValue(
+      makePlan({
+        workflow: "create-project",
+        target: "import/Moai",
+        steps: [],
+        review: makeReview({
+          workflow: "create-project",
+          target: "import/Moai",
+          moves: 0,
+          creates: 0,
+          members: 0,
+          move_list: [],
+          projects: [],
+          existing_project_id: "project-7",
+          existing_project_name: "Moai statue",
+        }),
+      }),
+    );
+    const { container } = renderPanel({
+      workflow: "create-project",
+      target: "import/Moai",
+      params: { name: "Moai statue", bundle: {} },
+      dataPrefix: "create",
+    });
+
+    // The review is there, and it names the project that stopped the create...
+    expect(await screen.findByText("What will happen")).toBeTruthy();
+    expect(screen.getByText(/already exists, so there is nothing to create/)).toBeTruthy();
+    // ...and there is no action at all, not merely a disabled one.
+    expect(container.querySelector("[data-create-action-button]")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Create/ })).toBeNull();
+    expect(submitOperationMock).not.toHaveBeenCalled();
+  });
+
+  it("plans a trigger door on press, not on mount", async () => {
+    // Catches a two-stage door that posts a plan for every row the operator
+    // passes: the trigger must be the only thing that asks.
+    renderPanel({ variant: "trigger", triggerLabel: "Create project from this match" });
+
+    expect(screen.getByRole("button", { name: "Create project from this match" })).toBeTruthy();
+    expect(planOperationMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Create project from this match" }));
+
+    await waitFor(() => expect(planOperationMock).toHaveBeenCalledTimes(1));
+  });
+
   it("hides the review behind its trigger until the trigger is pressed", async () => {
     // Catches a two-stage door that shows the review (and its action) before the
     // operator asked to see it.

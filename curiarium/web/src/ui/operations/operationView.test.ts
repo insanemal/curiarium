@@ -434,8 +434,19 @@ describe("extractResult", () => {
 });
 
 describe("actionLabel", () => {
-  it("labels create-project for its outcome", () => {
-    expect(actionLabel("create-project", review())).toBe("Create project");
+  it("labels a create with the project it will make and what it will hold", () => {
+    // The outcome, not the subsystem: the button promises the project the plan
+    // named and the files it measured.
+    expect(
+      actionLabel(
+        "create-project",
+        review({ members: 5, projects: [{ name: "Moai statue", root: "import/Moai", members: 5 }] }),
+      ),
+    ).toBe("Create 'Moai statue' from 5 files");
+    // A plan that names no project still has an outcome to say.
+    expect(actionLabel("create-project", review({ members: 1 }))).toBe("Create a project from 1 file");
+    // And one that measured no files names no count.
+    expect(actionLabel("create-project", review())).toBe("Create a project");
   });
 
   it("labels split-and-create from the plan's project count", () => {

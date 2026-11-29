@@ -61,7 +61,9 @@ export type OperationsQueueState = {
   /** The last page came back full - the route drops its `total`, so this is the
    *  only honest end-of-list signal there is. */
   hasMore: boolean;
-  /** Null until a read succeeded; active rows on the loaded pages. */
+  /** Null until an unfiltered read succeeded, null again when that page came
+   *  back FULL (there may be more active rows than it showed), and otherwise the
+   *  active rows the whole ledger holds. */
   activeCount: number | null;
 };
 
@@ -202,6 +204,36 @@ export function useOperationsQueue({ enabled, onUnauthorized }: Props): Operatio
 
   const view = React.useMemo(() => queueRows(rows), [rows]);
 
+  // The badge counts the WHOLE ledger, never the filtered window on screen: an
+  // operator who filtered the queue to `done` and walked away still needs the
+  // chip to say work is running. One unfiltered read of page 0, re-issued when
+  // the hook arms and whenever the shown window changes.
+  const [activeCount, setActiveCount] = React.useState<number | null>(null);
+  const activeSeq = React.useRef(0);
+  React.useEffect(() => {
+    if (!enabled) return;
+    const id = ++activeSeq.current;
+    listOperations({ limit: PAGE_SIZE })
+      .then(page => {
+        if (id !== activeSeq.current) return;
+        // A full page is the only end-of-list signal the route leaves us, so a
+        // full page could hold more active rows than it showed: `null` is the
+        // dash, never a plausible-looking undercount.
+        if (page.length === PAGE_SIZE) {
+          setActiveCount(null);
+          return;
+        }
+        setActiveCount(page.filter(row => isActiveStatus(row.status)).length);
+      })
+      .catch(() => {
+        // A failed badge read is not the queue's news: the page reads below own
+        // both the error sentence and the 401, so a second sign-out from here
+        // would be the same revocation reported twice. The dash is the answer.
+        if (id !== activeSeq.current) return;
+        setActiveCount(null);
+      });
+  }, [enabled, rows.length]);
+
   return {
     rows,
     view,
@@ -213,7 +245,7 @@ export function useOperationsQueue({ enabled, onUnauthorized }: Props): Operatio
     refresh,
     loadMore,
     hasMore,
-    // `null` until a read succeeded: the badge's `–` is not `0`.
-    activeCount: loaded ? rows.filter(row => isActiveStatus(row.status)).length : null,
+    // `null` until the unfiltered read succeeded: the badge's `–` is not `0`.
+    activeCount,
   };
 }

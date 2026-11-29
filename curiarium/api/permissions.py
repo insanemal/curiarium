@@ -311,8 +311,6 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     ("POST", "/asset/{asset_id}/meta"): CONTRIBUTE,
     ("POST", "/folders"): CONTRIBUTE,
     ("POST", "/projects"): CONTRIBUTE,
-    # One project per confirmed bundle: the same power as `POST /projects`, in bulk.
-    ("POST", "/bundles/create"): CONTRIBUTE,
     # A dismissal is a reversible report filter, not a library edit.
     ("POST", "/bundles/dismiss"): CONTRIBUTE,
     ("PATCH", "/project/{project_id}"): CONTRIBUTE,

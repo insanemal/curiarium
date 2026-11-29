@@ -1,4 +1,15 @@
+// One storage-scan action, one wording, four surfaces: the status bar, the
+// missing queue's panel, that queue's empty state and an unresolved detection
+// row. The `data-scan-surface` attribute is test-only metadata, not styling.
+//
+// The door is the shared operation surface now: `library-scan` is a workflow like
+// any other, so a press asks for a plan, the plan is REVIEWED (its steps and the
+// reasons files are left out), and the confirm queues the one operation. Nothing
+// here starts a scan directly and no client-side poller is armed - the shell
+// follows the queued row through the active-work chip.
+
 import { type LibraryScanStatus } from "../../lib/api/settings";
+import OperationPanel from "../operations/OperationPanel";
 import type { LibraryScanState } from "./useLibraryScan";
 
 /** Where a mount lives, so a test can tell the surfaces apart. Test-only
@@ -15,11 +26,17 @@ type Props = {
    *  reaches the operator. */
   canContribute: boolean;
   surface: ScanSurface;
-  /** The queue's entry point: every mount passes the shell's `scanFromShell`,
-   *  which arms the shell's poll before starting; this component never calls
-   *  `state.run`. The arm is sticky, so the poll outlives this mount: a rescan
-   *  started here is still followed from any view, the library included. */
-  onScan: () => void;
+  /**
+   * What the scan walks: "" is the whole library, anything else is a
+   * library-relative folder. The status bar and the missing queue's surfaces name
+   * no scope because they are library-wide entries; a detection row passes its
+   * own folder key so the plan names what it will walk.
+   */
+  scope?: string;
+  /** The shell's one change signal, so a submitted scan is adopted by the
+   *  active-work chip without a second poller. */
+  onChanged?: () => void;
+  onUnauthorized?: () => void;
 };
 
 /** What the last scan reported, in one line; the action never invents a number. */
@@ -28,13 +45,24 @@ function scanLine(scan: LibraryScanStatus): string {
   return `Last scan: ${scan.registered} new, ${scan.known} known, ${scan.missing} missing, ${scan.failed} failed`;
 }
 
-/**
- * One storage-scan action, one wording, four surfaces: the status bar, the
- * missing queue's panel, that queue's empty state and an unresolved detection
- * row. The `data-scan-surface` attribute is test-only metadata, not styling.
- */
-export default function ScanStorageAction({ state, canContribute, surface, onScan }: Props) {
-  const { scan, busy, error } = state;
+/** The trigger's own words, per surface. The status bar is the library-wide entry
+ *  point, so it names the library; the queue's three surfaces keep their queue
+ *  wording. */
+function triggerLabel(surface: ScanSurface, running: boolean): string {
+  if (running) return "Scanning...";
+  return surface === "status-bar" ? "Scan library" : "Rescan storage folder";
+}
+
+export default function ScanStorageAction({
+  state,
+  canContribute,
+  surface,
+  scope = "",
+  onChanged,
+  onUnauthorized,
+}: Props) {
+  const { scan } = state;
+  const error = state.error ?? null;
 
   // Nothing to say: no control for this role and no read to report.
   if (!canContribute && !scan && !error) return null;
@@ -42,19 +70,20 @@ export default function ScanStorageAction({ state, canContribute, surface, onSca
   return (
     <div className="flex items-center gap-3 flex-wrap" data-scan-surface={surface}>
       {canContribute && (
-        <button
-          className="text-sm px-3 py-2 rounded-md border border-panel-strong disabled:opacity-60"
-          disabled={busy || Boolean(scan?.running)}
-          onClick={onScan}
-        >
-          {scan?.running
-            ? "Scanning..."
-            : /* The status bar is the library-wide entry point, so it names the
-                 library; the queue's three surfaces keep their queue wording. */
-              surface === "status-bar"
-              ? "Scan library"
-              : "Rescan storage folder"}
-        </button>
+        <OperationPanel
+          workflow="library-scan"
+          target={scope}
+          canContribute={canContribute}
+          variant="trigger"
+          triggerLabel={triggerLabel(surface, Boolean(scan?.running))}
+          dataPrefix="scan"
+          // A walk already holds the slot, so the door refuses rather than
+          // queueing a second one the server would only refuse.
+          disabled={Boolean(scan?.running)}
+          onChanged={onChanged}
+          onSubmitted={onChanged}
+          onUnauthorized={onUnauthorized}
+        />
       )}
       {scan && <span className="text-xs opacity-80">{scanLine(scan)}</span>}
       {error && <span className="text-xs text-red-400">{error}</span>}

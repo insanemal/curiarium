@@ -392,12 +392,34 @@ export type VisibilityOptions = {
   showCreated: boolean;
 };
 
+/**
+ * Whether a row the file walk matched to an existing project is REFUSED a create
+ * but still holds its payload on disk (Mf-70eq).
+ *
+ * The row is not creatable and never becomes so: a project already holds these
+ * files, and a second create would duplicate it. What it is, is a row the
+ * operator has to SEE - the queue holds it, the walk found its files, and hiding
+ * it behind "Show created" hides work on disk. So the reveal toggles keep it
+ * visible at their defaults while every create door stays shut, exactly as the
+ * server's `existing_project_id` says.
+ *
+ * A `marker`-matched row is deliberately NOT here: that identity is the app's own
+ * record of having made the project, so an already-created row keeps its place
+ * behind the toggle.
+ */
+export function refusedButOnDisk(row: BundleDetectItem): boolean {
+  return row.existing_project_match === "assets" && isBlocked(row) && payloadOnDisk(row);
+}
+
 /** Whether a row survives the queue's reveal toggles. The list and the badge
- *  both call this one rule, so they cannot describe the queue two ways. */
+ *  both call this one rule, so they cannot describe the queue two ways. A
+ *  file-matched refusal is shown at the defaults because the list shows it
+ *  (`refusedButOnDisk`), and the badge reads the same predicate - so the count
+ *  and the rows cannot drift. */
 export function matchesVisibility(row: BundleDetectItem, options: VisibilityOptions): boolean {
   return (
     (options.showDismissed || !row.dismissed) &&
-    (options.showCreated || !row.existing_project_id)
+    (options.showCreated || !row.existing_project_id || refusedButOnDisk(row))
   );
 }
 
