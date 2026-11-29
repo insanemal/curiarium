@@ -4,6 +4,7 @@ import {
   AUDIT_PATH,
   HOME_PATH,
   REVIEW_QUEUE_KEYS,
+  assetHref,
   folderHref,
   libraryHref,
   parseRoute,
@@ -129,6 +130,9 @@ describe("href formatters", () => {
       [projectHref("abc"), { name: "projects", projectId: "abc" }],
       [settingsHref(), { name: "settings", section: null }],
       [settingsHref("theme"), { name: "settings", section: "theme" }],
+      [assetHref("abc"), { name: "asset", assetId: "abc" }],
+      // An id may contain the separator, the same way a folder id may.
+      [assetHref("a/b"), { name: "asset", assetId: "a/b" }],
       [AUDIT_PATH, { name: "audit" }],
     ];
     for (const key of QUEUE_KEYS) rows.push([reviewHref(key), { name: "review", queue: key }]);
@@ -141,6 +145,23 @@ describe("href formatters", () => {
   it("covers exactly the five review queues", () => {
     expect(REVIEW_QUEUE_KEYS).toEqual(QUEUE_KEYS);
     for (const key of QUEUE_KEYS) expect(reviewHref(key)).toBe(`/review/${key}`);
+  });
+
+  it("the asset href round-trips and the bundle prefix is not a page", () => {
+    // The detail page lives under the SINGULAR prefix: `/assets/` is nginx's
+    // `location /assets/` for the hashed bundle, so `/assets/<id>` would answer
+    // 404 outside the app (see `assetHref` and ADR 0013).
+    expect(assetHref("abc")).toBe("/asset/abc");
+    expect(parseRoute(assetHref("abc"))).toEqual({ name: "asset", assetId: "abc" });
+
+    // `/assets/...` and a page with no id or a second segment are all notFound.
+    for (const pathname of ["/assets/abc", "/asset", "/asset/a/b"]) {
+      expect(parseRoute(pathname)).toEqual({ name: "notFound", pathname });
+    }
+
+    // Two asset pages are one destination: jumping between rows must not
+    // remount the screen that shows them.
+    expect(routeKey(parseRoute("/asset/abc"))).toBe(routeKey(parseRoute("/asset/xyz")));
   });
 });
 
@@ -159,13 +180,16 @@ describe("routeKey", () => {
     const settings = routeKey(parseRoute("/settings"));
     expect(routeKey(parseRoute("/settings/theme"))).toBe(settings);
     expect(routeKey(parseRoute("/settings/users"))).toBe(settings);
+
+    const asset = routeKey(parseRoute("/asset/abc"));
+    expect(routeKey(parseRoute("/asset/xyz"))).toBe(asset);
   });
 
-  it("names the five destinations with five distinct keys", () => {
-    const keys = ["/library", "/projects", "/review", "/settings", "/audit"].map(pathname =>
-      routeKey(parseRoute(pathname)),
+  it("gives every destination a key of its own", () => {
+    const keys = ["/library", "/projects", "/review", "/settings", "/audit", "/asset/abc"].map(
+      pathname => routeKey(parseRoute(pathname)),
     );
-    expect(keys).toEqual(["library", "projects", "review", "settings", "audit"]);
+    expect(keys).toEqual(["library", "projects", "review", "settings", "audit", "asset"]);
     expect(new Set(keys).size).toBe(keys.length);
   });
 

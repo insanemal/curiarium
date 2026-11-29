@@ -60,6 +60,11 @@ function destinationText(route: Route, resolvedQueue: ReviewQueueKey | null): st
       return "Settings";
     case "audit":
       return "Audit";
+    case "asset":
+      // The asset page is a page INSIDE the Library destination - it is reached
+      // from a card and Back returns to the folder - so the bar names the
+      // destination, and the page's own `<h1>` names the row.
+      return "Library";
     case "notFound":
       return "Not found";
   }

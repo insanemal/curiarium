@@ -1,6 +1,5 @@
 import type { Asset } from "../../lib/api";
 import type { PreviewSettings, ResolvedTheme } from "../../lib/settings";
-import type { DetailSection } from "./AssetDetailsEditor";
 
 export type AssetCardProps = {
   item: Asset;
@@ -14,8 +13,6 @@ export type AssetCardProps = {
    * `canContribute` because the API splits CONTRIBUTE from WRITE.
    */
   canDelete: boolean;
-  onPreview: (asset: Asset | null) => void;
-  onOpenDetails: (asset: Asset, section: DetailSection) => void;
   onDownloadSingle: (asset: Asset) => void;
   onDownloadByTag: (tag: string) => void;
   downloading: boolean;

@@ -211,6 +211,43 @@ done
 
 assert_header "http://localhost:$web_port/runtime-config.js" cache-control no-store
 
+# The client builds the asset detail page at the SINGULAR `/asset/<id>`, and
+# nginx has no location for it: `location /` answers `index.html` with
+# `Cache-Control: no-cache`. The plural `/assets/` is the Vite bundle's own
+# prefix and stays `try_files $uri =404`, so a link that drifted into it answers
+# 404 outside the app. That difference is invisible on the Vite dev server,
+# which serves its SPA fallback for ANY unknown path (200 with the app's own
+# "Not found" page), so only the built bundle behind this repo's nginx.conf can
+# prove the prefix. The id is fixed and well formed on purpose: the page needs
+# no API call to be served, so this step depends on no seeded row.
+asset_deep_link="http://localhost:$web_port/asset/00000000-0000-0000-0000-000000000001"
+if ! asset_body=$(curl --fail --silent --show-error "$asset_deep_link"); then
+  echo "Smoke test failed: could not fetch $asset_deep_link, so the /asset/<id> client route was not checked" >&2
+  exit 1
+fi
+case "$asset_body" in
+  *'<div id="root"'*) ;;
+  *)
+    echo "Smoke test failed: $asset_deep_link did not serve the SPA shell, so the /asset/<id> client route is not served" >&2
+    exit 1
+    ;;
+esac
+assert_header "$asset_deep_link" content-type text/html
+assert_header "$asset_deep_link" cache-control no-cache
+
+# The negative half. The plural prefix belongs to the immutable Vite bundle and
+# must stay a 404 for a path that is not a built file; a 200 there would mean the
+# SPA fallback had swallowed the bundle prefix, answering an HTML document to a
+# request for a script. No --fail: a 404 is the expected answer.
+asset_shadow_url="http://localhost:$web_port/assets/00000000-0000-0000-0000-000000000001"
+asset_shadow_status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "$asset_shadow_url" || true)
+if [ "$asset_shadow_status" != "404" ]; then
+  echo "Smoke test failed: $asset_shadow_url answered '$asset_shadow_status', expected exactly 404. The plural /assets/ prefix belongs to the immutable Vite bundle; a 200 means the SPA fallback swallowed the bundle prefix." >&2
+  exit 1
+fi
+
+echo "Asset deep-link check passed: /asset/<id> serves the SPA shell and /assets/<id> stays a 404."
+
 expected_schema=$(sed -n 's/^ *Migration(\([0-9][0-9]*\),.*/\1/p' "$app_dir/api/migrations.py" | sort -n | tail -1)
 if [ -z "$expected_schema" ]; then
   echo "Smoke test failed: could not determine expected schema version from api/migrations.py" >&2

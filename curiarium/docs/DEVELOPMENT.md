@@ -199,6 +199,34 @@ well above 0 (the last rows, near 15), the last rendered index is 15 and the
 an error. If the last report still says `first: 0` and there is no 47th card,
 the listener is dead again.
 
+### The asset detail page (a client route, proven outside jsdom)
+
+`/asset/<id>` is a client route: it is `index.html` plus a pathname, so no test
+in jsdom can say whether a deployed Curiarium answers it. The Vite dev server is
+no evidence either, and this is the part worth remembering: it serves its SPA
+fallback for **any** unknown path, so `/assets/<id>` answers 200 there with the
+app's own `NotFound` page, while the real `web/nginx.conf` matches
+`location /assets/ { try_files $uri =404; }` first and answers 404 outside the
+app. A page URL that drifted into the plural prefix would therefore pass a green
+dev run and 404 on every hard refresh in production.
+
+Two layers prove the route instead, and both run in `make verify`:
+
+- `curiarium/scripts/container-smoke.sh`'s "asset deep link" step, in
+  `make verify-smoke`: the production bundle behind this repo's `nginx.conf`
+  must answer `/asset/<a fixed uuid>` with `text/html`, `Cache-Control:
+  no-cache` and the SPA shell in the body, and `/assets/<the same uuid>` with
+  exactly 404. The page needs no API call to be served, so the step depends on
+  no seeded row.
+- `curiarium/api/tests/test_web_asset_route_prefix.py`, a host-only config
+  guard (the API image builds from `curiarium/api`, so it skips itself there):
+  it parses `web/nginx.conf` and fails if `location /assets/` loses
+  `try_files $uri =404` or its immutable cache header, if `location /` loses
+  its `/index.html` fallback or its `no-cache` header, or if any `/asset/`
+  location appears; it also parses `web/src/lib/route.ts` and fails if
+  `assetHref` stops formatting the singular prefix or an href is built under
+  `/assets/`.
+
 ## The proposal engine (one implementation behind the CLI and the API)
 
 `curiarium/api/proposal_engine.py` is the only copy of the rules that answer "what

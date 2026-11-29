@@ -1,7 +1,10 @@
 import React from "react";
 
 import type { Asset } from "../../lib/api";
+import { navigate } from "../../lib/navigation";
+import { assetHref } from "../../lib/route";
 import { useFileGrants } from "../../lib/useFileGrants";
+import Link from "../Link";
 import TagBadge from "../TagBadge";
 import CardMenu, { type CardMenuItem, type CardMenuSection } from "./CardMenu";
 import { ENGRAVING_EXTS, MODEL_EXTS, extOf } from "./assetGridMeta";
@@ -21,8 +24,6 @@ const AssetCard = React.memo(function AssetCard({
   item,
   canContribute,
   canDelete,
-  onPreview,
-  onOpenDetails,
   onDownloadSingle,
   onDownloadByTag,
   downloading,
@@ -62,7 +63,7 @@ const AssetCard = React.memo(function AssetCard({
   const sections: CardMenuSection[] = [
     {
       items: [
-        { label: "Open preview", onSelect: () => onPreview(item) },
+        { label: "Open", onSelect: () => navigate(assetHref(item.id)) },
         { label: "Download", onSelect: () => onDownloadSingle(item), disabled: downloading },
       ],
     },
@@ -83,10 +84,11 @@ const AssetCard = React.memo(function AssetCard({
   // old card and as the bulk bar still gates it.
   if (canContribute) {
     toolItems.push({ label: "Add to project…", onSelect: () => onAddToProject(item) });
-    // The same predicate the preview footer uses (`ui/asset-grid/preview.tsx:404`):
-    // `storage_path` is filled in by a scan or an upload but is absent on
-    // mount/reference rows, whose file is not the library's own copy. A
-    // reference-row `.zip` therefore gets no item rather than a wrong path.
+    // The same predicate the asset page's footer uses
+    // (`ui/asset-page/AssetPage.tsx`): `storage_path` is filled in by a scan or
+    // an upload but is absent on mount/reference rows, whose file is not the
+    // library's own copy. A reference-row `.zip` therefore gets no item rather
+    // than a wrong path.
     if (ext === "zip" && item.storage_path) {
       toolItems.push({ label: "Extract archive…", onSelect: () => onExtractArchive(item) });
     }
@@ -100,20 +102,6 @@ const AssetCard = React.memo(function AssetCard({
   if (toolItems.length) {
     sections.push({ items: toolItems });
   }
-
-  const editItems: CardMenuItem[] = [];
-  if (canDelete) {
-    editItems.push({ label: "Rename…", onSelect: () => onOpenDetails(item, "rename") });
-  }
-  if (canContribute) {
-    editItems.push({ label: "Edit tags…", onSelect: () => onOpenDetails(item, "tags") });
-    editItems.push({ label: "Edit details…", onSelect: () => onOpenDetails(item, "details") });
-  }
-  editItems.push({
-    label: `Supporting files (${item.supporting_file_count})…`,
-    onSelect: () => onOpenDetails(item, "files"),
-  });
-  sections.push({ items: editItems });
 
   if (onRemoveFromProject) {
     // Its own labelled group, never the danger group and never the slot Delete
@@ -158,10 +146,15 @@ const AssetCard = React.memo(function AssetCard({
       className="rounded-lg border border-panel overflow-hidden bg-panel-soft"
       data-asset-id={item.id}
     >
+      {/* ONE door, and it is the address. The title is a real `<a href>` (so it
+          is copyable, openable in a new tab and readable by a link-aware app),
+          and the double-click and the menu item push the same URL. No fragment,
+          no query and no side-channel store: the URL is the only navigation
+          state, which is what makes a card shareable (ADR 0012/0013). */}
       <div
         className="h-40 relative cursor-pointer"
-        onDoubleClick={() => onPreview(item)}
-        title="Double-click to open large preview"
+        onDoubleClick={() => navigate(assetHref(item.id))}
+        title="Double-click to open"
         onClick={event => event.stopPropagation()}
       >
         {renderPreviewContent(item, "card", theme, previewMode, onAssetChanged)}
@@ -176,9 +169,13 @@ const AssetCard = React.memo(function AssetCard({
       )}
       <div className="p-3 flex flex-col gap-2">
         {item.prepared_print && <PreparedPrintSummary prepared={item.prepared_print} />}
-        <div className="text-sm font-medium truncate" title={`${item.name} · ${item.filename}`}>
+        <Link
+          to={assetHref(item.id)}
+          className="truncate text-sm font-medium"
+          title={`${item.name} · ${item.filename}`}
+        >
           {item.name}
-        </div>
+        </Link>
         <div className="text-[11px] truncate text-subtle" data-card-facts>
           {cardFacts(item).join(" · ")}
         </div>

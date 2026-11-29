@@ -349,13 +349,14 @@ describe("extracting an archive from the card kebab", () => {
 
   it("hides the extract menu item from a viewer", async () => {
     // Extracting writes new bytes into the library, so it is a contribute
-    // capability: a viewer's kebab must not carry the item. `Open preview` is
-    // the always-present first entry, so it proves the menu really opened.
+    // capability: a viewer's kebab must not carry the item. `Open` is the
+    // always-present first entry (the card's one door to the asset page since
+    // the preview modal was deleted), so it proves the menu really opened.
     render(<AssetGrid canContribute={false} canDelete={false} theme="dark" />);
     await screen.findByText("Moai");
 
     openKebab();
     expect(screen.queryByRole("menuitem", { name: "Extract archive…" })).toBeNull();
-    expect(screen.getByRole("menuitem", { name: "Open preview" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Open" })).toBeTruthy();
   });
 });

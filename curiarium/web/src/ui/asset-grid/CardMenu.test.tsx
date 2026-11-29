@@ -4,6 +4,21 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 import CardMenu, { type CardMenuSection } from "./CardMenu";
 
+// The asset card renders through the shared preview renderer, which reads
+// `fileUrl` from the barrel, and `assetGridMeta` imports the two listing
+// clients at module scope. Replacing the barrel also leaves no grant minter
+// installed, so `useFileGrants` stays inert: this file is about the menu, not
+// about the wire.
+vi.mock("../../lib/api", () => ({
+  fileUrl: (rel: string) => rel,
+  listAssets: vi.fn(),
+  listProjectAssets: vi.fn(),
+}));
+
+import type { Asset } from "../../lib/api";
+import AssetCard from "./AssetCard";
+import type { AssetCardProps } from "./assetCardProps";
+
 /**
  * Mirrors of the module-private constants in `CardMenu.tsx`. They are not
  * exported, which is deliberate: the assertions below are exact pixel values, so
@@ -618,5 +633,87 @@ describe("CardMenu scroll and resize lifetime", () => {
     fireEvent(panel, new Event("scroll"));
 
     expect(screen.queryByRole("menu")).toBe(panel);
+  });
+});
+
+/** A card with a thumbnail, so the preview dispatcher never reaches Three.js. */
+function cardAsset(): Asset {
+  return {
+    id: "a1",
+    name: "Model a1",
+    filename: "a1.png",
+    mime: "image/png",
+    size: 2048,
+    tags: [],
+    url: "/file/a1/a1.png",
+    thumb_url: "/thumb/a1.jpg",
+    supporting_file_count: 0,
+  };
+}
+
+/** The widest card: both capabilities, so neither menu item is filtered out. */
+function cardProps(): AssetCardProps {
+  return {
+    item: cardAsset(),
+    canContribute: true,
+    canDelete: true,
+    onDownloadSingle: vi.fn(),
+    onDownloadByTag: vi.fn(),
+    downloading: false,
+    onDelete: vi.fn(),
+    onAddToProject: vi.fn(),
+    selected: false,
+    onToggleSelected: vi.fn(),
+    slicerEnabled: false,
+    slicerLabel: "Orca",
+    onOpenInSlicer: vi.fn(),
+    engravingEnabled: false,
+    engraverLabel: "LightBurn",
+    onOpenInEngraving: vi.fn(),
+    theme: "dark",
+    previewMode: "automatic",
+    onAssetChanged: vi.fn(),
+    onForgetMissing: vi.fn(),
+    onRescanMissing: vi.fn(),
+    onExtractArchive: vi.fn(),
+    rescanning: false,
+    onClearPreparedPrint: vi.fn(),
+    preparedClearing: false,
+  };
+}
+
+describe("the asset card's menu", () => {
+  afterEach(() => {
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("the asset menu opens the page and offers no modal", () => {
+    window.history.replaceState(null, "", "/library/folders/7");
+    // Spied after the address is set, so a `replaceState` in an assertion below
+    // can only come from the code under test.
+    const pushState = vi.spyOn(window.history, "pushState");
+    const replaceState = vi.spyOn(window.history, "replaceState");
+
+    render(<AssetCard {...cardProps()} />);
+    openMenu();
+
+    const labels = screen.getAllByRole("menuitem").map(item => item.textContent);
+    expect(labels[0]).toBe("Open");
+    expect(labels).not.toContain("Open preview");
+    // The four section jumps that named a field in the deleted modal. The page's
+    // own editor and supporting-files panel are that surface now, so a card menu
+    // that still offered them would be a second door to a dialog that is gone.
+    expect(labels).not.toContain("Rename…");
+    expect(labels).not.toContain("Edit tags…");
+    expect(labels).not.toContain("Edit details…");
+    expect(labels.some(label => label?.startsWith("Supporting files ("))).toBe(false);
+
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open" }));
+
+    expect(window.location.pathname).toBe("/asset/a1");
+    expect(pushState).toHaveBeenCalled();
+    expect(replaceState).not.toHaveBeenCalled();
+    // Nothing opened on top of the grid: the card has no dialog any more.
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

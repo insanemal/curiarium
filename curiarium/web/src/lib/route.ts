@@ -52,6 +52,7 @@ export type Route =
   | { name: "review"; queue: ReviewQueueKey | null }
   | { name: "settings"; section: string | null }
   | { name: "audit" }
+  | { name: "asset"; assetId: string }
   | { name: "notFound"; pathname: string };
 
 /** Where `/` lands. `/` is not a destination of its own; it redirects here. */
@@ -85,6 +86,22 @@ export function reviewHref(key: ReviewQueueKey): string {
 
 export function settingsHref(section?: string | null): string {
   return section ? `/settings/${encodeURIComponent(section)}` : "/settings";
+}
+
+/**
+ * One asset's detail page, under the SINGULAR prefix. That is a measured
+ * decision rather than a typo, and it is the opposite of the API's own
+ * `/assets` collection:
+ *
+ * the web bundle is served from `nginx.conf`'s `location /assets/` - the hashed
+ * Vite output, cached `immutable` for a year - so `/assets/:id` would be
+ * shadowed by the bundle and answered 404 outside the app. `/asset/<id>` matches
+ * no location at all and falls through to `location /`'s SPA fallback
+ * (`try_files $uri $uri/ /index.html`), so this page costs zero nginx lines and
+ * zero bytes re-downloaded. ADR 0013 records the reasoning.
+ */
+export function assetHref(id: string): string {
+  return `/asset/${encodeURIComponent(id)}`;
 }
 
 function isReviewQueueKey(token: string): token is ReviewQueueKey {
@@ -153,6 +170,15 @@ export function parseRoute(pathname: string): Route {
       if (second === undefined) return { name: "audit" };
       return { name: "notFound", pathname };
 
+    case "asset":
+      // Exactly one segment is the page. Note that `/assets/...` is NOT one and
+      // never reaches this case: that prefix belongs to the served bundle (see
+      // `assetHref`), so such a path stays `notFound` - it names a hashed build
+      // artifact, not a row in the library.
+      if (second === undefined) return { name: "notFound", pathname };
+      if (third === undefined) return { name: "asset", assetId: second };
+      return { name: "notFound", pathname };
+
     default:
       return { name: "notFound", pathname };
   }
@@ -161,13 +187,18 @@ export function parseRoute(pathname: string): Route {
 /**
  * The `ErrorBoundary` key.
  *
- * Keyed per DESTINATION, not per URL: the five rail destinations - Library,
- * Projects, Review, Settings, Audit - are the units a screen belongs to, so a
- * rejected lazy chunk is recoverable by leaving the destination and coming back,
- * while moving inside one destination (`/library` -> `/library/folders/12`,
- * `/settings/theme` -> `/settings/users`) does NOT remount its screen. That
- * matters for the grid: remounting it would throw away search, sort, selection
- * and loaded pages on a folder click.
+ * Keyed per DESTINATION, not per URL: the rail destinations - Library,
+ * Projects, Review, Settings, Audit - and the asset detail page are the units a
+ * screen belongs to, so a rejected lazy chunk is recoverable by leaving the
+ * destination and coming back, while moving inside one destination (`/library`
+ * -> `/library/folders/12`, `/settings/theme` -> `/settings/users`) does NOT
+ * remount its screen. That matters for the grid: remounting it would throw away
+ * search, sort, selection and loaded pages on a folder click.
+ *
+ * Every asset page shares the one `asset` key for the same reason: jumping from
+ * one asset to the next is a move inside one screen, so `/asset/a` -> `/asset/b`
+ * must not remount the boundary - it is the DESTINATION that is keyed, not the
+ * row it is showing.
  */
 export function routeKey(route: Route): string {
   switch (route.name) {
@@ -176,6 +207,7 @@ export function routeKey(route: Route): string {
     case "review":
     case "settings":
     case "audit":
+    case "asset":
       return route.name;
     case "notFound":
       return `notFound:${route.pathname}`;

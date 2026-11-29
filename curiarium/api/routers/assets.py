@@ -377,6 +377,30 @@ def batch_delete_assets(
     return BatchDeleteOut(deleted=deleted, failed=failed)
 
 
+@router.get("/asset/{asset_id}", response_model=AssetOut)
+def get_asset(asset_id: str, _: Optional[AuthContext] = Depends(require_read)):
+    """Read one asset row by id.
+
+    The deep-link door for the client's `/asset/<id>` page: that page is one
+    row, and the listing cannot answer it. `GET /assets`' `q` filter is matched
+    against name/filename/title/notes/creator/collection and never against
+    `Asset.id` (`asset_helpers.apply_asset_filters`), and
+    `GET /assets/delete-preview` is aggregate-only, so the only alternative is
+    paginating `GET /assets` (limit <= 1000) until the id appears - ceil(N/1000)
+    full-row round trips per deep link on a library of N rows.
+
+    READ: a pure SELECT on one row, so it writes no audit event (docs/AUDIT.md:
+    a GET route is out of scope by construction). An id the library does not
+    hold is a 404, never a 403: the route is open to every authenticated role,
+    and 403 would say the caller lacked a level rather than that the row is gone.
+    """
+    with Session(engine) as s:
+        asset = s.get(Asset, asset_id)
+        if not asset:
+            raise HTTPException(status_code=404, detail="Asset not found")
+        return to_out(asset)
+
+
 @router.post("/asset/{asset_id}/tags", response_model=AssetOut)
 def set_tags(asset_id: str, body: TagUpdate, _: Optional[AuthContext] = Depends(require_contribute)):
     with Session(engine) as s:

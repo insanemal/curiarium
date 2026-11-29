@@ -88,8 +88,6 @@ function cardProps(item: Asset): AssetCardProps {
     item,
     canContribute: true,
     canDelete: true,
-    onPreview: vi.fn(),
-    onOpenDetails: vi.fn(),
     onDownloadSingle: vi.fn(),
     onDownloadByTag: vi.fn(),
     downloading: false,
@@ -129,7 +127,9 @@ function measure(card: HTMLElement) {
 const BARE = makeAsset("bare");
 
 // Base 2731ec9: 39 element nodes / 11 interactive controls (2 select, 1 file
-// input). After: 14 / 2, no select and no file input.
+// input). After: 14 / 2, no select and no file input. The title became a real
+// `<a href>` (straight swap for the `<div>` it used to be), so the measured
+// after-value is 14 / 3: same element count, one more interactive control.
 const TAGGED = makeAsset("tagged", {
   tags: ["pla", "strong", "gift"],
   creator: "Grace Hopper",
@@ -137,7 +137,7 @@ const TAGGED = makeAsset("tagged", {
   notes: "A long note about this model that would previously have rendered a Model details panel.",
   supporting_file_count: 2,
 });
-// Base: 47 / 11. After: 19 / 2.
+// Base: 47 / 11. After: 19 / 2, i.e. 19 / 3 with the title link.
 
 const PREPARED = makeAsset("prepared", {
   filename: "prepared.3mf",
@@ -152,17 +152,17 @@ const PREPARED = makeAsset("prepared", {
   },
   supporting_file_count: 1,
 });
-// Base: 44 / 12. After: 18 / 2.
+// Base: 44 / 12. After: 18 / 2, i.e. 18 / 3 with the title link.
 
 const MISSING = makeAsset("missing", { missing_since: "2026-10-27T11:31:34+00:00" });
-// Base: 45 / 13. After: 16 / 2.
+// Base: 45 / 13. After: 16 / 2, i.e. 16 / 3 with the title link.
 
 const cardCases = [
   // name / fixture / budget / base nodes+interactive -> after nodes+interactive
-  { name: "bare", asset: BARE, budget: 16 }, // 39/11 -> 14/2
-  { name: "tagged", asset: TAGGED, budget: 22 }, // 47/11 -> 19/2
-  { name: "prepared-print", asset: PREPARED, budget: 20 }, // 44/12 -> 18/2
-  { name: "missing", asset: MISSING, budget: 18 }, // 45/13 -> 16/2
+  { name: "bare", asset: BARE, budget: 16 }, // 39/11 -> 14/3
+  { name: "tagged", asset: TAGGED, budget: 22 }, // 47/11 -> 19/3
+  { name: "prepared-print", asset: PREPARED, budget: 20 }, // 44/12 -> 18/3
+  { name: "missing", asset: MISSING, budget: 18 }, // 45/13 -> 16/3
 ];
 
 describe("AssetCard per-variant density", () => {
@@ -181,7 +181,9 @@ describe("AssetCard per-variant density", () => {
       // Budget carries headroom over the measured after-value; the base->after
       // pair for this variant is recorded next to its fixture above.
       expect(counts.nodes).toBeLessThanOrEqual(budget);
-      expect(counts.interactive).toBeLessThanOrEqual(2);
+      // 3 = the Select checkbox, the kebab trigger and the title's `<a href>`.
+      // The +1 over the old 2 is the title link, measured rather than assumed.
+      expect(counts.interactive).toBeLessThanOrEqual(3);
 
       // The two per-card controls the console needed are gone outright.
       expect(counts.selects).toBe(0);
@@ -233,9 +235,15 @@ describe("grouped (type-sort) grid density", () => {
     // recorded budgets (nodes 520 = 448 + 72 headroom; interactive 64 = 55 + 9
     // headroom), so the budgets are kept and the measurement is recorded rather
     // than the assertion loosened.
+    // Mf-yj5s re-measured with the card's title as a real `<a href>`: 421 nodes
+    // / 81 interactive. The element count did NOT move - the anchor replaced the
+    // title `<div>` one-for-one - and the interactive count rose by exactly 24,
+    // one per card. So the node budget stays 520 (Mf-wvvg's, already above 421)
+    // and the interactive budget moves 64 -> 88, which is +24 and keeps the same
+    // 7 of headroom rather than loosening the probe.
     expect(cards).toHaveLength(24);
     expect(documentNodes).toBeLessThanOrEqual(520);
-    expect(documentInteractive).toBeLessThanOrEqual(64);
+    expect(documentInteractive).toBeLessThanOrEqual(88);
     expect(perCardTotals("select")).toBe(0);
     expect(perCardTotals('input[type="file"]')).toBe(0);
     expect(perCardTotals("textarea")).toBe(0);

@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { useState, type ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import type { AssetFile } from "../../lib/api";
+import { PDF_INLINE_MAX_BYTES } from "../../lib/documentPreview";
 import ConfirmDialog from "../ConfirmDialog";
 import AssetFilePreview from "./AssetFilePreview";
 
@@ -86,6 +87,40 @@ function Stacked({
     </>
   );
 }
+
+/**
+ * A PDF one byte over the inline cap. The browser's viewer is the renderer, so
+ * over the cap the modal must not hand it the bytes at all - a tab that stalls
+ * rasterising a 32 MiB manual is worse than a download.
+ */
+const OVERSIZE_PDF: AssetFile = {
+  id: "sf2",
+  filename: "manual.pdf",
+  mime: "application/pdf",
+  size: PDF_INLINE_MAX_BYTES + 1,
+  position: 0,
+  url: "/asset/a1/files/sf2",
+};
+
+describe("AssetFilePreview inline caps", () => {
+  it("a PDF over the inline cap offers the download", async () => {
+    const { container } = render(
+      <AssetFilePreview assetId="a1" file={OVERSIZE_PDF} onClose={vi.fn()} />,
+    );
+
+    // Wait for the grant gate to settle first: before it does the body is the
+    // placeholder, and "no iframe yet" would prove nothing.
+    await waitFor(() => expect(screen.queryByText("Preparing preview...")).toBeNull());
+
+    // No iframe at all: the cap decides BEFORE a URL is handed to the viewer.
+    expect(container.querySelector("iframe")).toBeNull();
+
+    // The replacement is a named link, not "click here": out of context it has
+    // to say which file, how big and what type.
+    const link = screen.getByRole("link", { name: /manual\.pdf/ });
+    expect(link.textContent).toBe("manual.pdf (32.0 MB, PDF)");
+  });
+});
 
 describe("AssetFilePreview Escape ownership", () => {
   it("one Escape closes only the innermost surface", async () => {

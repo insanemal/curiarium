@@ -1,52 +1,11 @@
 import { useEffect, useId, useState, type MouseEvent, type ReactElement } from "react";
 
 import { assetFilePreviewUrl, type AssetFile } from "../../lib/api";
+import { documentPreviewLabel, documentPreviewState } from "../../lib/documentPreview";
 import { useFileGrants } from "../../lib/useFileGrants";
 import FileDownloadLink from "../FileDownloadLink";
 import { extOf } from "./assetGridMeta";
 import Markdown from "../Markdown";
-
-const MAX_INLINE_TEXT_BYTES = 1_000_000;
-
-const IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"]);
-const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp"]);
-const TEXT_EXTS = new Set([
-  "txt",
-  "md",
-  "markdown",
-  "csv",
-  "log",
-  "json",
-  "html",
-  "htm",
-  "xml",
-  "yaml",
-  "yml",
-]);
-
-type PreviewKind = "pdf" | "image" | "text" | "unsupported";
-
-/** Mime first, then the extension: servers often report `application/octet-stream`. */
-function previewKind(file: AssetFile): PreviewKind {
-  const mime = file.mime.toLowerCase();
-  if (mime === "application/pdf") return "pdf";
-  if (IMAGE_MIMES.has(mime)) return "image";
-  if (
-    mime.startsWith("text/") ||
-    mime === "application/json" ||
-    mime === "application/xml" ||
-    mime === "application/yaml" ||
-    mime === "application/x-yaml"
-  ) {
-    return "text";
-  }
-
-  const ext = extOf(file.filename);
-  if (ext === "pdf") return "pdf";
-  if (IMAGE_EXTS.has(ext)) return "image";
-  if (TEXT_EXTS.has(ext)) return "text";
-  return "unsupported";
-}
 
 type Props = {
   assetId: string;
@@ -61,9 +20,11 @@ type Props = {
  */
 export default function AssetFilePreview({ assetId, file, onClose }: Props): ReactElement {
   const titleId = useId();
-  const kind = previewKind(file);
+  // The kind and its cap come from `lib/documentPreview`, the same predicate the
+  // asset detail page asks, so a supporting PDF and a PDF's own file agree about
+  // whether they preview and at what size they stop.
+  const { kind, tooLarge } = documentPreviewState(file);
   const isMarkdown = kind === "text" && ["md", "markdown"].includes(extOf(file.filename));
-  const tooLarge = kind === "text" && file.size > MAX_INLINE_TEXT_BYTES;
   // Prime before the fetch/iframe/image goes out, so none of them is unsigned.
   const ready = useFileGrants([file.url]);
 
@@ -114,6 +75,23 @@ export default function AssetFilePreview({ assetId, file, onClose }: Props): Rea
 
   const renderBody = () => {
     if (kind === "pdf") {
+      if (tooLarge) {
+        // Over the inline cap: a named download instead of an iframe. The browser
+        // viewer would eventually rasterise the whole document, and a tab that
+        // stalls is worse than one extra click a file this size costs anyway.
+        return (
+          <p className="text-sm opacity-70">
+            <FileDownloadLink
+              className="underline"
+              rel={file.url}
+              filename={file.filename}
+            >
+              {documentPreviewLabel(file, kind)}
+            </FileDownloadLink>{" "}
+            is too large to preview inline. Download it instead.
+          </p>
+        );
+      }
       // No sandbox: Chrome's PDF viewer refuses embedded rendering inside one.
       // The server sends nosniff and refuses SVG, so the iframe stays inert.
       return (

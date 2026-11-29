@@ -55,6 +55,8 @@ export const FILE_GRANT_ALLOWLIST: Record<string, string> = {
     "The slicer/engraver OS handoff: it `await primeGrants([...])` immediately before assigning `window.location.href` (ADR 0005 §7/§10), so it primes at click time and renders nothing.",
   "lib/api/downloads.ts":
     "`downloadAsset` is a real `fetch` that sends `authHeaders()`; it is not a render site and needs no keeper.",
+  "ui/asset-grid/preview.tsx":
+    "`renderPreviewContent` is a pure dispatcher that RETURNS a tree; a render function cannot call a hook. Every caller that mounts the tree - `AssetCard` and the asset page - holds `useFileGrants` over the same `url`/`thumb_url` rels, and the dialog that used to hold one here is gone (ADR 0013).",
 };
 
 /**
@@ -134,10 +136,20 @@ describe("fileUrl render sites keep their grants warm", () => {
     }
   });
 
-  it("the asset preview is already a hooked render site and is not exempt", () => {
-    expect(FILES).toContain("ui/asset-grid/preview.tsx");
-    expect(importsKeeper(read("ui/asset-grid/preview.tsx"))).toBe(true);
-    expect(Object.keys(FILE_GRANT_ALLOWLIST)).not.toContain("ui/asset-grid/preview.tsx");
+  it("the shared preview renderer is exempt and every caller that mounts it holds a keeper", () => {
+    // `renderPreviewContent` only RETURNS a tree, so it cannot call a hook. The
+    // keeper belongs to the component that owns the mount, and both of those
+    // still hold one - so the exemption is not a hole in the rule, it is the
+    // rule applied one level up.
+    expect(Object.keys(FILE_GRANT_ALLOWLIST)).toContain("ui/asset-grid/preview.tsx");
+    expect(FILE_URL_CALL.test(read("ui/asset-grid/preview.tsx"))).toBe(true);
+    expect(importsKeeper(read("ui/asset-grid/preview.tsx"))).toBe(false);
+
+    for (const caller of ["ui/asset-grid/AssetCard.tsx", "ui/asset-page/AssetPage.tsx"]) {
+      expect(FILES).toContain(caller);
+      expect(importsKeeper(read(caller))).toBe(true);
+      expect(Object.keys(FILE_GRANT_ALLOWLIST)).not.toContain(caller);
+    }
   });
 
   it("skips the fileUrl definition itself rather than treating it as a call site", () => {

@@ -49,7 +49,11 @@ function linkClass(selected: boolean): string {
  * rejected.
  */
 export default function DestinationNav({ role, route, resolvedQueue }: Props): ReactElement {
-  const current = route.name;
+  // An asset page is a page inside the Library destination, so Library stays
+  // marked. That is also what makes App's route-change focus fallback
+  // (`focusRailDestination`, which looks for `a[aria-current="page"]`) land
+  // somewhere instead of on `<body>` when the clicked card unmounts.
+  const current = route.name === "asset" ? "library" : route.name;
   // `null` is "no proven session": below every threshold, so nothing but
   // Library (which every session, named or not, may read) is offered.
   const signedIn = role !== null;

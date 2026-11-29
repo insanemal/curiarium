@@ -244,7 +244,7 @@ are in
 
 ## The route matrix
 
-Paths are FastAPI templates exactly as declared. 98 routes: 11 public, 35 read,
+Paths are FastAPI templates exactly as declared. 99 routes: 11 public, 36 read,
 22 contribute, 12 write, 18 admin.
 
 The collection/instance templates are deliberately asymmetric: the collection is
@@ -288,6 +288,7 @@ vs `/folder/{folder_id}`. Match on the template, not on the noun.
 | GET    | `/thumb/{asset_id}.jpg`                 | thumbnail |
 | POST   | `/file-grants`                          | mints a short-lived read-only signed file grant; nothing mutates |
 | GET    | `/assets`                               | list assets; `missing=true` scopes the listing to the rows a scan flagged (`missing_since IS NOT NULL`), the filter behind REVIEW → Missing files |
+| GET    | `/asset/{asset_id}`                     | one asset by id: the deep link behind the client's `/asset/<id>` page; `GET /assets`' `q` never matches an id, so no listing filter can answer it |
 | GET    | `/assets/delete-preview`                | pure SELECT that counts a bulk delete, and reports whether a pre-delete snapshot will be taken |
 | GET    | `/assets/counts`                        | pure SELECT: the whole library, the library-root and the flagged-missing counts the sidebar labels show |
 | GET    | `/tags`                                 | list tags; the same `missing=true` scopes the facet to the queue's own set, so a chip cannot count a different set than the grid beside it |
