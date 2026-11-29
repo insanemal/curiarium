@@ -875,7 +875,6 @@ export default function App() {
                   onUnauthorized={handleUnauthorized}
                   role={role}
                   username={identity.username}
-                  kind={identity.kind}
                   // The section is the URL. `Settings` asks for the root with a
                   // `replace` when the token is not a section it knows, so a
                   // stale bookmark lands on `/settings` instead of a blank pane.

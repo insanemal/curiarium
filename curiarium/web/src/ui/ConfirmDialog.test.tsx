@@ -121,4 +121,46 @@ describe("ConfirmDialog", () => {
     fireEvent.click(working);
     expect(props.onConfirm).not.toHaveBeenCalled();
   });
+
+  // AC-9a: the dialog is an `aria-modal` surface, so Tab cycles inside it
+  // exactly as the drawer's does, and it has to work in both directions.
+  it("wraps Tab from the last control to the first and Shift+Tab back", () => {
+    renderDialog();
+    const dialog = screen.getByRole("dialog");
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    const confirm = screen.getByRole("button", { name: "Confirm" });
+
+    confirm.focus();
+    const forward = createEvent.keyDown(dialog, { key: "Tab" });
+    fireEvent(dialog, forward);
+
+    expect(forward.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(cancel);
+
+    const back = createEvent.keyDown(dialog, { key: "Tab", shiftKey: true });
+    fireEvent(dialog, back);
+
+    expect(back.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(confirm);
+  });
+
+  // A dialog opened on top of another surface owns Tab while it is up: it
+  // preventDefaults first, and `wrapTab` returns on `defaultPrevented` so the
+  // outer trap does not also wrap.
+  it("does not wrap Tab when a nested surface already claimed it", () => {
+    renderDialog();
+    const dialog = screen.getByRole("dialog");
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    const confirm = screen.getByRole("button", { name: "Confirm" });
+
+    confirm.focus();
+    const event = createEvent.keyDown(dialog, { key: "Tab" });
+    event.preventDefault();
+    fireEvent(dialog, event);
+
+    expect(event.defaultPrevented).toBe(true);
+    // Focus stayed where the nested surface put it, not on the wrap target.
+    expect(document.activeElement).toBe(confirm);
+    expect(document.activeElement).not.toBe(cancel);
+  });
 });

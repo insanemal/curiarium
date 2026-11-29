@@ -1,4 +1,6 @@
-import type { KeyboardEvent, ReactElement, ReactNode } from "react";
+import { useRef, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
+
+import { DRAWER_TABBABLE_SELECTOR, wrapTab } from "../lib/focusTrap";
 
 /**
  * A deferred confirmation: the grid stores one of these and renders a single
@@ -44,13 +46,26 @@ export default function ConfirmDialog({
   onConfirm,
   onCancel,
 }: Props): ReactElement {
+  const rootRef = useRef<HTMLDivElement>(null);
+
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
-    if (event.key !== "Escape") return;
-    // An in-tree `onKeyDown` runs before the document bubble listener, so
-    // `defaultPrevented` is how this aria-modal surface claims the key, busy or not.
-    event.preventDefault();
-    if (busy) return;
-    onCancel();
+    if (event.key === "Escape") {
+      // An in-tree `onKeyDown` runs before the document bubble listener, so
+      // `defaultPrevented` is how this aria-modal surface claims the key, busy or not.
+      event.preventDefault();
+      if (busy) return;
+      onCancel();
+      return;
+    }
+    if (event.key !== "Tab") return;
+    // The same Tab cycle the folder drawer and `FolderPicker` use, because this
+    // is an `aria-modal` surface too: Tab must wrap instead of walking out into
+    // the page behind it. A nested dialog's own in-tree handler preventDefaults
+    // first, and `wrapTab` returns on `defaultPrevented`, so the innermost
+    // surface keeps the key.
+    const root = rootRef.current;
+    if (!root) return;
+    wrapTab(root, DRAWER_TABBABLE_SELECTOR, event);
   };
 
   const confirmClasses = danger
@@ -63,6 +78,7 @@ export default function ConfirmDialog({
 
   return (
     <div
+      ref={rootRef}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
       role="dialog"
       aria-modal="true"

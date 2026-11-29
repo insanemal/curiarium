@@ -1,9 +1,11 @@
-import type { AppSettings } from "../../lib/settings";
-import ImportCookiesCard from "./ImportCookiesCard";
+import type { ReactElement } from "react";
+
 import MountImportCard from "./MountImportCard";
 import SectionHeader from "./SectionHeader";
 import type { MountImportSettingsState } from "./useMountImportSettings";
 
+/** The draft each cookie card holds, owned by `Settings.tsx` so a section move
+ *  can report it instead of silently re-seeding it. */
 export type CookieDraft = {
   draft: string;
   editing: boolean;
@@ -12,104 +14,24 @@ export type CookieDraft = {
 };
 
 type Props = {
-  settings: AppSettings;
-  onChange: (next: AppSettings) => void;
   mount: MountImportSettingsState;
-  isAdmin: boolean;
-  makerworld: CookieDraft;
-  thingiverse: CookieDraft;
   onBack: () => void;
 };
 
-/** Import sources are configuration only: the run history and the folder scan
- *  are work and live in REVIEW → Imports running. */
-export default function ImportsSection({
-  settings,
-  onChange,
-  mount,
-  isAdmin,
-  makerworld,
-  thingiverse,
-  onBack,
-}: Props) {
-  const updateMakerWorld = (patch: Partial<AppSettings["makerworld"]>) => {
-    onChange({
-      ...settings,
-      makerworld: {
-        ...settings.makerworld,
-        ...patch,
-      },
-    });
-  };
-  const updateImports = (patch: Partial<AppSettings["imports"]>) => {
-    onChange({
-      ...settings,
-      imports: {
-        ...settings.imports,
-        ...patch,
-      },
-    });
-  };
-  const updateThingiverse = (patch: Partial<AppSettings["thingiverse"]>) => {
-    onChange({
-      ...settings,
-      thingiverse: {
-        ...settings.thingiverse,
-        ...patch,
-      },
-    });
-  };
-
+/** Import sources are admin-only configuration: the run history and the folder
+ *  scan are work and live in REVIEW → Imports running, and the cookie
+ *  workarounds live next door in Enrichment sources, where every role can set
+ *  their own. */
+export default function ImportsSection({ mount, onBack }: Props): ReactElement {
   return (
     <div className="flex flex-col gap-4">
       <SectionHeader
         title="Import sources"
-        subtitle="Mount-import settings and the optional import-cookie workarounds."
+        subtitle="Mount-import options the server reads at startup."
         onBack={onBack}
       />
 
-      {isAdmin && <MountImportCard {...mount} />}
-
-      <div className="rounded-lg border border-panel bg-panel-soft p-4 flex flex-col gap-2">
-        <label className="text-xs flex items-center gap-2">
-          <input
-            type="checkbox"
-            checked={settings.imports.rememberCookies}
-            onChange={e => updateImports({ rememberCookies: e.target.checked })}
-            className="accent-current"
-          />
-          Remember import cookies on this device
-        </label>
-        <p className="text-xs opacity-70">
-          {settings.imports.rememberCookies
-            ? "Stored in this browser until you clear it."
-            : "Forgotten when you close this tab."}
-        </p>
-      </div>
-
-      <ImportCookiesCard
-        label="MakerWorld"
-        summary="Optional rate-limit workaround for free MakerWorld models."
-        description="Paste the Cookie header from a logged-in makerworld.com request only to skip anonymous download limits on free models. Never used for paid content - paid or account-gated files are yours to supply, not ours to fetch."
-        placeholder="example: mw_session=...; mw_token=...;"
-        draft={makerworld.draft}
-        editing={makerworld.editing}
-        setDraft={makerworld.setDraft}
-        setEditing={makerworld.setEditing}
-        onSave={cookie => updateMakerWorld({ cookie })}
-      />
-
-      <ImportCookiesCard
-        label="Thingiverse"
-        summary="Optional rate-limit workaround for free Thingiverse models, on import and enrich."
-        description="Paste your Thingiverse Cookie header only to get past the anonymous rate limit when importing or enriching free models. Never used for paid content - paid or account-gated files are yours to supply, not ours to fetch."
-        placeholder="example: cf_clearance=...; PHPSESSID=...;"
-        draft={thingiverse.draft}
-        editing={thingiverse.editing}
-        setDraft={thingiverse.setDraft}
-        setEditing={thingiverse.setEditing}
-        onSave={cookie => updateThingiverse({ cookie })}
-      />
+      <MountImportCard {...mount} />
     </div>
   );
 }

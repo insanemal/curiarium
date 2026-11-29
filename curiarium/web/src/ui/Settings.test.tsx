@@ -61,12 +61,19 @@ vi.mock("../lib/api", () => ({
 }));
 
 // The section is stubbed: its own flows are covered in MfaSection.test.tsx, so
-// this file only proves Settings routes the card to it and passes the role.
+// this file only proves Settings routes the card to it and passes the role. The
+// heading is part of the stub so the "every section renders a heading" table
+// below is honest about `mfa` instead of matching the stub's bare `<div>`.
 vi.mock("./settings/MfaSection", async () => {
   const react = await import("react");
   return {
     default: ({ role }: { role?: string | null }) =>
-      react.createElement("div", { "data-testid": "mfa-section" }, `role:${role ?? "none"}`),
+      react.createElement(
+        react.Fragment,
+        null,
+        react.createElement("h2", null, "Two-factor authentication"),
+        react.createElement("div", { "data-testid": "mfa-section" }, `role:${role ?? "none"}`),
+      ),
   };
 });
 
@@ -114,6 +121,7 @@ const settings: AppSettings = {
 
 type HarnessProps = {
   role?: "admin" | "editor" | "contributor" | "viewer" | null;
+  username?: string | null;
   onChange?: (next: AppSettings) => void;
   /** The section token the URL would name; `null` is the Settings root. */
   initialSection?: string | null;
@@ -123,7 +131,13 @@ type HarnessProps = {
 /** The section is a route now, so `Settings` is controlled. This wrapper is the
  *  smallest host that turns `onSectionChange` into a real state change: every
  *  section-navigation test below still drives the component's public API. */
-function Harness({ role, onChange, initialSection = null, onSectionChange }: HarnessProps) {
+function Harness({
+  role,
+  username,
+  onChange,
+  initialSection = null,
+  onSectionChange,
+}: HarnessProps) {
   const [section, setSection] = useState<string | null>(initialSection);
 
   function handleSectionChange(next: Section | null): void {
@@ -136,6 +150,7 @@ function Harness({ role, onChange, initialSection = null, onSectionChange }: Har
       settings={settings}
       onChange={onChange ?? (() => {})}
       role={role}
+      username={username}
       section={section}
       onSectionChange={handleSectionChange}
     />
@@ -151,11 +166,11 @@ const storedStorage = {
   skipped: 0,
 };
 
-/** Render Settings and navigate from the root menu into the storage section. */
+/** Render Settings and navigate from the index into the storage section. */
 async function renderStorageSection() {
   render(<Harness onChange={() => {}} role="admin" />);
 
-  fireEvent.click(await screen.findByRole("button", { name: /Storage Structure/ }));
+  fireEvent.click(await screen.findByRole("link", { name: /Storage Structure/ }));
 
   const input = await screen.findByDisplayValue("{folder}/{model}/{filename}");
   return input as HTMLInputElement;
@@ -242,20 +257,20 @@ describe("Settings storage scan removal", () => {
     render(<Harness onChange={() => {}} role={role} />);
 
     if (role === "admin") {
-      fireEvent.click(await screen.findByRole("button", { name: /Storage Structure/ }));
+      fireEvent.click(await screen.findByRole("link", { name: /Storage Structure/ }));
       // Positive control: the section really mounted, so "no rescan surface"
       // below is a statement about rendered content, not about an empty page.
       await screen.findByDisplayValue("{folder}/{model}/{filename}");
     } else {
       // The storage section is admin-only, so a non-admin cannot reach it at
-      // all. The honest proof for them is that the root menu offers no way to
-      // it and the section they CAN open shows no rescan either.
-      await screen.findByRole("button", { name: /Import sources/ });
-      expect(screen.queryByRole("button", { name: /Storage Structure/ })).toBeNull();
+      // all. The honest proof for them is that the index offers no way to it
+      // and the section they CAN open shows no rescan either.
+      await screen.findByRole("link", { name: /Enrichment sources/ });
+      expect(screen.queryByRole("link", { name: /Storage Structure/ })).toBeNull();
       expectNoScanSurface();
 
-      fireEvent.click(screen.getByRole("button", { name: /Import sources/ }));
-      // Positive control: the import section settled.
+      fireEvent.click(screen.getByRole("link", { name: /Enrichment sources/ }));
+      // Positive control: the enrichment section settled.
       await screen.findByText(/Remember import cookies on this device/);
     }
 
@@ -301,18 +316,17 @@ describe("Settings trash removal", () => {
     render(<Harness onChange={() => {}} role={role} />);
 
     if (role === "admin") {
-      fireEvent.click(await screen.findByRole("button", { name: /Storage Structure/ }));
+      fireEvent.click(await screen.findByRole("link", { name: /Storage Structure/ }));
       // Positive control: the section really mounted, so "no trash surface"
       // below is a statement about rendered content, not about an empty page.
       await screen.findByDisplayValue("{folder}/{model}/{filename}");
     } else {
       // The storage section is admin-only, so a non-admin cannot reach it at
       // all. The honest proof for them is the section they CAN open.
-      await screen.findByRole("button", { name: /Import sources/ });
+      await screen.findByRole("link", { name: /Enrichment sources/ });
       expectNoTrashSurface();
 
-      fireEvent.click(screen.getByRole("button", { name: /Import sources/ }));
-      // Positive control: the import section settled.
+      fireEvent.click(screen.getByRole("link", { name: /Enrichment sources/ }));
       await screen.findByText(/Remember import cookies on this device/);
     }
 
@@ -338,13 +352,21 @@ describe("Settings imports (AC-5)", () => {
     cleanup();
   });
 
-  /** Render Settings and open the Import sources section for the given role. */
+  /**
+   * Open the section that holds this role's import work. Import sources is
+   * admin-only now: a below-admin role's cookie workarounds live in Enrichment
+   * sources, which is open to everyone, and the mount card is the server's.
+   */
   async function renderImports(role: "admin" | "editor" | "contributor" | "viewer") {
     render(<Harness onChange={() => {}} role={role} />);
-    fireEvent.click(await screen.findByRole("button", { name: /Import sources/ }));
-    // Positive control: the section has settled (the cookie copy rendered), so
-    // the "never called" assertions below cannot pass on a not-yet-run effect.
-    await screen.findByText(/Remember import cookies on this device/);
+    if (role === "admin") {
+      fireEvent.click(await screen.findByRole("link", { name: /Import sources/ }));
+      // Positive control: the section has settled (the mount card rendered).
+      await screen.findByText("Mount import (server)");
+    } else {
+      fireEvent.click(await screen.findByRole("link", { name: /Enrichment sources/ }));
+      await screen.findByText(/Remember import cookies on this device/);
+    }
   }
 
   /** The run history and the folder scan are work surfaces, not configuration. */
@@ -373,17 +395,17 @@ describe("Settings imports (AC-5)", () => {
   });
 
   it("keeps the section labelled Import sources", async () => {
-    await renderImports("viewer");
+    await renderImports("admin");
 
-    expect(screen.getByText("Import sources")).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "Import sources" })).toBeTruthy();
     expect(screen.queryByText("Imports & Folder Scan")).toBeNull();
   });
 
   it("scopes the cookie copy to rate limits and reports the remember opt-in", async () => {
     const onChange = vi.fn();
-    render(<Harness onChange={onChange} role="admin" />);
+    render(<Harness onChange={onChange} role="viewer" />);
 
-    fireEvent.click(await screen.findByRole("button", { name: /Import sources/ }));
+    fireEvent.click(await screen.findByRole("link", { name: /Enrichment sources/ }));
 
     // Both cards state that the cookie is never used for paid content.
     expect((await screen.findAllByText(/Never used for paid content/)).length).toBe(2);
@@ -399,11 +421,11 @@ describe("Settings imports (AC-5)", () => {
     expect(next.imports.rememberCookies).toBe(true);
   });
 
-  it("lets an editor toggle remember-cookies in Import sources", async () => {
+  it("lets an editor toggle remember-cookies in Enrichment sources", async () => {
     const onChange = vi.fn();
     render(<Harness onChange={onChange} role="editor" />);
 
-    fireEvent.click(await screen.findByRole("button", { name: /Import sources/ }));
+    fireEvent.click(await screen.findByRole("link", { name: /Enrichment sources/ }));
     fireEvent.click(await screen.findByLabelText(/Remember import cookies on this device/));
 
     const lastCall = onChange.mock.calls[onChange.mock.calls.length - 1];
@@ -479,15 +501,15 @@ describe("Settings role gating", () => {
   it("hides the admin-only storage section from a viewer", async () => {
     render(<Harness onChange={() => {}} role="viewer" />);
 
-    await screen.findByRole("button", { name: /Import sources/ });
-    expect(screen.queryByRole("button", { name: /Storage Structure/ })).toBeNull();
+    await screen.findByRole("link", { name: /Enrichment sources/ });
+    expect(screen.queryByRole("link", { name: /Storage Structure/ })).toBeNull();
   });
 
   it("replaces the storage section with a notice when a non-admin opens it", async () => {
     const { rerender } = render(
       <Harness onChange={() => {}} role="admin" />,
     );
-    fireEvent.click(await screen.findByRole("button", { name: /Storage Structure/ }));
+    fireEvent.click(await screen.findByRole("link", { name: /Storage Structure/ }));
     await screen.findByDisplayValue("{folder}/{model}/{filename}");
 
     rerender(<Harness onChange={() => {}} role="viewer" />);
@@ -500,7 +522,7 @@ describe("Settings role gating", () => {
     const { rerender } = render(
       <Harness onChange={() => {}} role="admin" />,
     );
-    fireEvent.click(await screen.findByRole("button", { name: /Users/ }));
+    fireEvent.click(await screen.findByRole("link", { name: /Users/ }));
     await screen.findByText("Accounts that can sign in to this vault.");
 
     // The menu entry is hidden for non-admins, so a rerender at the same URL is
@@ -525,7 +547,7 @@ describe("Settings sessions", () => {
   it("opens the sessions section for a viewer and loads the device list once", async () => {
     render(<Harness onChange={() => {}} role="viewer" />);
 
-    fireEvent.click(await screen.findByRole("button", { name: /Sessions/ }));
+    fireEvent.click(await screen.findByRole("link", { name: /Sessions/ }));
 
     expect(await screen.findByText("Devices signed in to this account.")).toBeTruthy();
     expect(listSessionsMock).toHaveBeenCalledTimes(1);
@@ -541,14 +563,120 @@ describe("Settings two-factor", () => {
     render(<Harness onChange={() => {}} role="editor" />);
 
     // The card is not admin-gated: any account may enrol itself.
-    fireEvent.click(await screen.findByRole("button", { name: /Two-factor authentication/ }));
+    fireEvent.click(await screen.findByRole("link", { name: /Two-factor authentication/ }));
 
     expect((await screen.findByTestId("mfa-section")).textContent).toBe("role:editor");
   });
 });
 
+// The identity panel is the shell's: it lives beside Log out in the sidebar, and
+// a second copy on Settings answered the same question with a different value
+// for the moment between two `/me` reads. AC-5 keeps it deleted.
+describe("Settings identity (AC-5)", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("renders no signed-in panel even when the session is named", () => {
+    render(<Harness onChange={() => {}} role="admin" username="mal" />);
+
+    expect(screen.queryByTestId("settings-username")).toBeNull();
+    expect(screen.queryByTestId("settings-role")).toBeNull();
+    expect(screen.queryByText(/Signed in as/)).toBeNull();
+  });
+});
+
+// AC-6: Import sources is the server's mount configuration and is admin-only;
+// the cookie workarounds are per-browser and open to every role.
+describe("Settings section split (AC-6)", () => {
+  beforeEach(() => {
+    getMountImportSettingsMock.mockReset();
+    getMountImportSettingsMock.mockResolvedValue({ enabled: false, copy_files: true, path: null });
+    updateMountImportSettingsMock.mockReset();
+    updateMountImportSettingsMock.mockResolvedValue({ enabled: false, copy_files: true, path: null });
+    getStorageSettingsMock.mockReset();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("gives a contributor NotPermitted on /settings/imports", async () => {
+    render(<Harness initialSection="imports" role="contributor" />);
+
+    expect(await screen.findByText("Administrator access required.")).toBeTruthy();
+    expect(screen.queryByText("Mount import (server)")).toBeNull();
+    expect(getMountImportSettingsMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps the mount-import card in Import sources and out of Enrichment sources", async () => {
+    render(<Harness initialSection="imports" role="admin" />);
+
+    expect(await screen.findByText("Mount import (server)")).toBeTruthy();
+    expect(getMountImportSettingsMock).toHaveBeenCalledTimes(1);
+
+    // Back to the index, then into the cookie section: the mount card and its
+    // read belong to Import sources alone.
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    fireEvent.click(await screen.findByRole("link", { name: /Enrichment sources/ }));
+
+    expect(screen.queryByText("Mount import (server)")).toBeNull();
+    expect(getMountImportSettingsMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets an editor paste a cookie and toggle remember-cookies in Enrichment sources", async () => {
+    const onChange = vi.fn();
+    render(<Harness initialSection="enrichment" role="editor" onChange={onChange} />);
+
+    fireEvent.click(await screen.findByLabelText(/Remember import cookies on this device/));
+    const afterToggle = onChange.mock.calls[onChange.mock.calls.length - 1]?.[0] as AppSettings;
+    expect(afterToggle.imports.rememberCookies).toBe(true);
+
+    // The MakerWorld card is the first one; scope to it so the Thingiverse Save
+    // button cannot answer for it.
+    const makerworld = screen.getByText("MakerWorld").closest(".rounded-lg");
+    if (!makerworld) throw new Error("No MakerWorld card");
+    fireEvent.change(within(makerworld as HTMLElement).getByRole("textbox"), {
+      target: { value: "mw_session=abc" },
+    });
+    fireEvent.click(within(makerworld as HTMLElement).getByRole("button", { name: "Save" }));
+
+    const afterSave = onChange.mock.calls[onChange.mock.calls.length - 1]?.[0] as AppSettings;
+    expect(afterSave.makerworld.cookie).toBe("mw_session=abc");
+  });
+});
+
+// AC-7: the reverse-proxy URL is per-browser configuration, so a viewer may set
+// it, and Save writes that one key and nothing else.
+describe("Settings reverse proxy (AC-7)", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("is reachable for a viewer and Save writes only network.publicUrl", async () => {
+    const onChange = vi.fn();
+    render(<Harness role="viewer" onChange={onChange} />);
+
+    // Reachable from the INDEX, not only by typing the address: the row is the
+    // door a viewer actually has, so the row and the section are one claim.
+    fireEvent.click(await screen.findByRole("link", { name: /Reverse Proxy/ }));
+
+    const input = (await screen.findByPlaceholderText(
+      "https://curiarium.local",
+    )) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "https://curiarium.local" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange.mock.calls[0][0]).toEqual({
+      ...settings,
+      network: { publicUrl: "https://curiarium.local" },
+    });
+  });
+});
+
 // The section is a route now: the URL names it, and an unknown token is not a
-// screen but a typo the host replaces with the Settings root.
+// screen but a typo the host replaces with the Settings index.
 describe("Settings as a route", () => {
   beforeEach(() => {
     getStorageSettingsMock.mockReset();
@@ -563,8 +691,8 @@ describe("Settings as a route", () => {
     render(<Harness initialSection="users" role="admin" />);
 
     expect(await screen.findByText("Accounts that can sign in to this vault.")).toBeTruthy();
-    // Proof the section really mounted instead of the root menu.
-    expect(screen.queryByRole("button", { name: /Storage Structure/ })).toBeNull();
+    // Proof the section really mounted instead of the index.
+    expect(screen.queryByRole("link", { name: /Storage Structure/ })).toBeNull();
   });
 
   it("an unknown section replaces the URL with /settings", async () => {
@@ -576,7 +704,62 @@ describe("Settings as a route", () => {
 
     await waitFor(() => expect(onSectionChange).toHaveBeenCalledTimes(1));
     expect(onSectionChange).toHaveBeenCalledWith(null);
-    // The root menu is what renders meanwhile.
-    expect(await screen.findByRole("button", { name: /Import sources/ })).toBeTruthy();
+    // The index is what renders meanwhile.
+    expect(await screen.findByRole("link", { name: /Enrichment sources/ })).toBeTruthy();
+  });
+
+  // AC-11: every surviving token is addressable and renders its own heading, so
+  // a deep link never lands on an empty pane.
+  it.each([
+    ["appearance", "Appearance", "viewer"],
+    ["apps", "Connected apps", "viewer"],
+    ["network", "Reverse Proxy", "viewer"],
+    ["enrichment", "Enrichment sources", "viewer"],
+    ["imports", "Import sources", "admin"],
+    ["sessions", "Sessions", "viewer"],
+    ["mfa", "Two-factor authentication", "viewer"],
+    ["storage", "Storage Structure", "admin"],
+    ["users", "Users", "admin"],
+  ] as const)("routes /settings/%s to its own section", async (token, heading, role) => {
+    getStorageSettingsMock.mockReset();
+    getStorageSettingsMock.mockResolvedValue(storedStorage);
+    getMountImportSettingsMock.mockReset();
+    getMountImportSettingsMock.mockResolvedValue({ enabled: false, copy_files: true, path: null });
+    listSessionsMock.mockReset();
+    listSessionsMock.mockResolvedValue([]);
+
+    render(<Harness initialSection={token} role={role} />);
+
+    expect(await screen.findByRole("heading", { level: 2, name: heading })).toBeTruthy();
+    // The body is never blank, and the index really went away.
+    expect((document.body.textContent || "").trim().length).toBeGreaterThan(0);
+    expect(screen.queryByRole("heading", { level: 1, name: "Settings" })).toBeNull();
+  });
+
+  // The four retired tokens are not screens any more: a bookmark for one is an
+  // unknown token, which the screen replaces with the index.
+  it.each(["theme", "previews", "slicer", "engraving"])(
+    "replaces the retired /settings/%s with /settings",
+    async token => {
+      const onSectionChange = vi.fn();
+
+      render(<Harness initialSection={token} onSectionChange={onSectionChange} role="admin" />);
+
+      await waitFor(() => expect(onSectionChange).toHaveBeenCalledTimes(1));
+      expect(onSectionChange).toHaveBeenCalledWith(null);
+      expect(await screen.findByRole("heading", { level: 1, name: "Settings" })).toBeTruthy();
+    },
+  );
+
+  // Audit is its own destination with its own gates; it is deliberately not a
+  // Settings section, so the token is unknown here too.
+  it("has no audit section: /settings/audit replaces to /settings", async () => {
+    const onSectionChange = vi.fn();
+
+    render(<Harness initialSection="audit" onSectionChange={onSectionChange} role="admin" />);
+
+    await waitFor(() => expect(onSectionChange).toHaveBeenCalledTimes(1));
+    expect(onSectionChange).toHaveBeenCalledWith(null);
+    expect(await screen.findByRole("heading", { level: 1, name: "Settings" })).toBeTruthy();
   });
 });

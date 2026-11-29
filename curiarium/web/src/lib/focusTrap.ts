@@ -1,5 +1,8 @@
 /**
- * The Tab cycle shared by the modal surfaces that contain one.
+ * The Tab cycle shared by every modal surface that contains one: the folder
+ * drawer, `FolderPicker`, `ZipImportModal` and the app's own `ConfirmDialog`.
+ * It began life as the drawer's and is now the one ring they all reuse, so a
+ * surface that traps Tab and a surface that does not can never drift apart.
  *
  * The member list is the set of controls a browser would actually stop on,
  * which is not the same as "every element the selector matches": a `<summary>`
@@ -11,10 +14,11 @@
  */
 
 /**
- * Everything the folder drawer cycles through, in DOM order. The tree
+ * Everything a trapped surface cycles through, in DOM order. The tree
  * contributes only its single roving `[tabindex="0"]` row (APG one-tab-stop);
  * the other rows are deliberately excluded because they are not natively
- * tabbable.
+ * tabbable. The name keeps its historic `DRAWER_` prefix because the drawer is
+ * where this list started; `ConfirmDialog` and the pickers use the same one.
  */
 export const DRAWER_TABBABLE_SELECTOR =
   'input:not([tabindex="-1"]), button:not([tabindex="-1"]), summary:not([tabindex="-1"]), a[href]:not([tabindex="-1"]), [role="treeitem"][tabindex="0"]';
@@ -78,8 +82,9 @@ export function tabbableIn(root: Element, selector: string): HTMLElement[] {
 
 /**
  * Manual wrap: focus must never leave the surface, even when it is nested
- * inside another one. `FolderPicker` owns this exact semantics; the drawer
- * reuses it with its own selector.
+ * inside another one. `FolderPicker` owns this exact semantics; every other
+ * trapped surface - the drawer, `ZipImportModal`, `ConfirmDialog` - reuses it
+ * with this same selector.
  */
 export function wrapTab(
   root: Element,
