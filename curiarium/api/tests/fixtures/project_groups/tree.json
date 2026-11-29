@@ -1,0 +1,76 @@
+{
+  "root": "import/Wave One",
+  "members": [
+    {
+      "id": "027f30adef1950b38312f2eacce14982",
+      "storage_path": "import/Wave One/Core/part-a.stl",
+      "size": 12,
+      "is_model": true
+    },
+    {
+      "id": "133c5e2d908b582185e467fba76f94e4",
+      "storage_path": "import/Wave One/Core/Accessories/part-b.stl",
+      "size": 12,
+      "is_model": true
+    },
+    {
+      "id": "05da1a3c4b0e52b590427a3ee7aed969",
+      "storage_path": "import/Wave One/Legs/part-c.stl",
+      "size": 12,
+      "is_model": true
+    },
+    {
+      "id": "cdaacf931f015ac0905b97fb504e7361",
+      "storage_path": "import/Wave One/loose.stl",
+      "size": 12,
+      "is_model": true
+    },
+    {
+      "id": "854ea20b12045ad38993d3037b2183da",
+      "storage_path": "import/Wave One/Core/cover.jpg",
+      "size": 12,
+      "is_model": false
+    },
+    {
+      "id": "97cb8677216159c4b4f7b865e5db5993",
+      "storage_path": "import/Elsewhere/stray.stl",
+      "size": 12,
+      "is_model": true
+    }
+  ],
+  "groups": [
+    {
+      "name": "Core",
+      "path": "Core",
+      "models": 2,
+      "members": 2,
+      "foreign": false,
+      "separable": false,
+      "truncated": false,
+      "children": [
+        {
+          "name": "Accessories",
+          "path": "Core/Accessories",
+          "models": 1,
+          "members": 1,
+          "foreign": false,
+          "separable": false,
+          "truncated": false,
+          "children": []
+        }
+      ]
+    },
+    {
+      "name": "Legs",
+      "path": "Legs",
+      "models": 1,
+      "members": 1,
+      "foreign": false,
+      "separable": false,
+      "truncated": false,
+      "children": []
+    }
+  ],
+  "root_members": 1,
+  "truncated": false
+}

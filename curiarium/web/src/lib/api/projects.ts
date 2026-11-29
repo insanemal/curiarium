@@ -178,15 +178,41 @@ export async function removeProjectAssets(
   return res.json();
 }
 
+/** One node of the detection engine's group tree, as the server serves it.
+ *  `path` is walk-root-relative, `models` the engine's on-disk subtree count,
+ *  `members` THIS project's held model count for the node. */
+export type ProjectGroupNode = {
+  name: string;
+  path: string;
+  models: number;
+  members: number;
+  foreign: boolean;
+  separable: boolean;
+  truncated: boolean;
+  children: ProjectGroupNode[];
+};
+
 /** What the server says about a bundle folder that may have grown since its
  *  project was created. `state` is the server's word for which of the three
  *  cases this is; `count` is null unless `state` is "known", and
  *  `count === asset_ids.length` whenever it is - the number and the action
- *  cannot disagree. */
+ *  cannot disagree.
+ *
+ *  `root`/`groups` are the detection engine's group tree. It is measured on
+ *  READ, never backfilled into the marker, so it is empty unless
+ *  `state === "known"` - the same walk that answers "how many parts are new"
+ *  answers "which folders are they in". */
 export type ProjectBundleDrift = {
   state: string; // known | unknown | not_applicable
   count: number | null;
   asset_ids: string[];
+  /** The folder the served tree hangs off; null when nothing could be walked. */
+  root: string | null;
+  groups: ProjectGroupNode[];
+  /** Members held directly at the walk root rather than in a named group. */
+  root_members: number;
+  /** The walk hit its budget, so `groups` describes only part of the folder. */
+  truncated: boolean;
 };
 
 /**

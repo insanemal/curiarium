@@ -43,8 +43,14 @@ export type MissingScanOutcome = "unknown" | "clean" | "failed";
 
 /**
  * One bucket of a grouped sort (a folder or a file type). `path` is the
- * root→leaf folder trail for a folder bucket; the project's sectioned view
- * derives its depth from it. Absent for type buckets and the unassigned pile.
+ * root→leaf folder trail for a folder bucket, built by `useAssetSorting`.
+ * Absent for type buckets and the unassigned pile.
+ *
+ * Nothing reads `path` any more: the deleted path-derived project view was its
+ * only consumer, and the project page's structure now comes from the server's
+ * group tree. It stays because `useAssetSorting` still builds it (that hook is
+ * outside this change), and a field a caller may still want is not worth a
+ * half-migrated type.
  */
 export type GroupBucket = {
   id: string;

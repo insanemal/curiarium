@@ -758,3 +758,43 @@ def test_the_engine_provider_table_agrees_with_url_utils_source_key() -> None:
     assert proposal_engine._classify_url(
         "https://www.myminifactory.com/users/Zeta3d"
     ) == (None, None)
+
+
+def test_a_groups_only_walk_reads_no_file_content_and_answers_the_same_groups(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`read_documents=False` is the groups-only door: same tree, zero file reads.
+
+    The project page's contents view needs the engine's group tree and nothing else,
+    so it must not pay a document read per page open. Both arms of the flag are
+    pinned here: the default walk still reads the documents (`full.documents` is
+    populated), and the groups-only walk opens no content at all - the two readers
+    are monkeypatched to RAISE, so any read is a red, not a quietly slower walk.
+
+    Mutation: gate `_build_groups` (or twin/cover) on the flag and the tree diverges
+    from the full walk; read one document on the groups-only side and the monkeypatch
+    raises.
+    """
+    product = tmp_path / "Product"
+    write_models(product / "Group One", 2)
+    write_models(product / "Group Two" / "Sub", 1)
+    write(product / "info.json", json.dumps({"title": "Documented", "author": "Ada"}))
+    write(product / "README.txt", "A wall bracket.\nLicensed under cc_by\n")
+    write_bytes(product / "manual.pdf", make_pdf("Manual by Ada\nLicensed under cc_by\n"))
+
+    full = proposal_engine.measure(str(product), "Product")
+    assert full.documents, "the default walk reads the documents it finds"
+
+    def explode(*_args: object, **_kwargs: object) -> int:
+        raise AssertionError("a groups-only walk must open no file content")
+
+    monkeypatch.setattr(proposal_engine, "_read_text_suggestions", explode)
+    monkeypatch.setattr(proposal_engine, "_pdf_suggestions", explode)
+    groups_only = proposal_engine.measure(str(product), "Product", read_documents=False)
+
+    assert groups_only.documents == []
+    assert groups_only.groups == full.groups
+    assert groups_only.model_dirs == full.model_dirs
+    assert groups_only.dir_product_docs == full.dir_product_docs
+    assert groups_only.truncated == full.truncated
+    assert groups_only.twin == full.twin
+    assert groups_only.cover == full.cover

@@ -4,6 +4,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within, type RenderResult 
 import { createRef } from "react";
 
 import type { Asset, Folder, Project } from "../lib/api";
+import type { ProjectGroupNode } from "../lib/api/projects";
+import type { ProjectGroupTree } from "../lib/projectGroups";
 
 vi.mock("../lib/api", () => ({
   UnauthorizedError: class UnauthorizedError extends Error {},
@@ -125,6 +127,10 @@ type ProjectGridProps = {
   canDelete?: boolean;
   onProjectsChanged?: () => void;
   scrollElementRef?: React.RefObject<HTMLElement | null>;
+  /** The served group tree, when a case exercises the nested view. */
+  groupTree?: ProjectGroupTree | null;
+  /** The project row's asset_count, for the loaded-vs-total line. */
+  projectAssetCount?: number;
 };
 
 /** Props-driven project render, so each test can choose its role. */
@@ -138,6 +144,8 @@ function renderProjectGrid(props: ProjectGridProps = {}) {
       projectName="Hydra"
       onProjectsChanged={props.onProjectsChanged}
       scrollElementRef={props.scrollElementRef}
+      groupTree={props.groupTree}
+      projectAssetCount={props.projectAssetCount}
     />,
   );
 }
@@ -170,13 +178,14 @@ function expectNoWriteCalls(): void {
   expect(uploadAssetMock).not.toHaveBeenCalled();
 }
 
+/** A model member: the only kind the virtualized grid carries in project mode. */
 function makeSyntheticAsset(index: number): Asset {
   const id = `asset-${index}`;
   return {
     id,
     name: `Asset ${index}`,
-    filename: `asset-${index}.png`,
-    mime: "image/png",
+    filename: `asset-${index}.stl`,
+    mime: "model/stl",
     size: 1000,
     tags: [],
     url: `/api/assets/${id}/file`,
@@ -211,6 +220,17 @@ const stagetopFolders: Folder[] = [
   { id: "f-wave15", name: "Wave 1.5", tags: [], parent_id: "f-top" },
 ];
 
+/** The walk root the Stagetop fixture's bytes live under. */
+const STAGETOP_ROOT = "/library/Stagetop";
+/** Each folder's walk-root-relative directory, as the engine's nodes declare it. */
+const STAGETOP_DIRS: Record<string, string> = {
+  "f-core": "StageTop Wave One - Personal Use/Core",
+  "f-acc": "StageTop Wave One - Personal Use/Accessories",
+  "f-legs": "StageTop Wave One - Personal Use/Legs",
+  "f-play": "StageTop Wave One - Personal Use/PlayTiles",
+  "f-wave15": "Wave 1.5",
+};
+
 /** One project member filed in `folderId`, with a stable, searchable id. */
 function memberIn(folderId: string, index: number): Asset {
   const id = `${folderId}-${index}`;
@@ -225,6 +245,48 @@ function memberIn(folderId: string, index: number): Asset {
     thumb_url: `/api/assets/${id}/thumb`,
     supporting_file_count: 0,
     folder_id: folderId,
+    storage_path: `${STAGETOP_ROOT}/${STAGETOP_DIRS[folderId]}/${id}.stl`,
+  };
+}
+
+function treeNode(
+  name: string,
+  path: string,
+  members: number,
+  children: ProjectGroupNode[] = [],
+): ProjectGroupNode {
+  return {
+    name,
+    path,
+    models: members,
+    members,
+    foreign: false,
+    separable: false,
+    truncated: false,
+    children,
+  };
+}
+
+/**
+ * The engine's tree for the Stagetop shape: two waves, the first with four
+ * children. `members` is each node's SERVED subtree count (the engine's own
+ * shape), so the first wave reports its 45 children while its own bucket is
+ * empty; the loaded cards still total the 60 parts exactly once.
+ */
+function stagetopTree(): ProjectGroupTree {
+  return {
+    root: STAGETOP_ROOT,
+    root_members: 0,
+    truncated: false,
+    groups: [
+      treeNode("StageTop Wave One - Personal Use", "StageTop Wave One - Personal Use", 45, [
+        treeNode("Accessories", "StageTop Wave One - Personal Use/Accessories", 9),
+        treeNode("Core", "StageTop Wave One - Personal Use/Core", 12),
+        treeNode("Legs", "StageTop Wave One - Personal Use/Legs", 6),
+        treeNode("PlayTiles", "StageTop Wave One - Personal Use/PlayTiles", 18),
+      ]),
+      treeNode("Wave 1.5", "Wave 1.5", 15),
+    ],
   };
 }
 
@@ -257,20 +319,38 @@ function sortSelect(): HTMLSelectElement {
   return select as HTMLSelectElement;
 }
 
-/** The project section with this exact aria-label, or null. */
-function projectSection(label: string): HTMLElement | null {
-  return (
-    Array.from(document.querySelectorAll<HTMLElement>("[data-project-section]")).find(
-      section => section.getAttribute("aria-label") === label,
-    ) ?? null
+/** The file-kind section, or null when it renders nothing. */
+function kindSection(kind: string): HTMLElement | null {
+  return document.querySelector<HTMLElement>(`[data-project-kind="${kind}"]`);
+}
+
+/** The asset ids of the cards rendered inside one element, in DOM order. */
+function cardIdsWithin(element: HTMLElement): string[] {
+  return Array.from(element.querySelectorAll<HTMLElement>("[data-asset-id]")).map(
+    card => card.dataset.assetId as string,
   );
 }
 
-/** The asset ids of the cards rendered inside one section, in DOM order. */
-function sectionIds(section: HTMLElement): string[] {
-  return Array.from(section.querySelectorAll<HTMLElement>("[data-asset-id]")).map(
-    element => element.dataset.assetId as string,
+/** Every rendered group header, in DOM (= served) order. */
+function groupHeaders(): HTMLElement[] {
+  return Array.from(document.querySelectorAll<HTMLElement>("[data-group-header]"));
+}
+
+/** One group header by its node name. */
+function groupHeader(name: string): HTMLElement {
+  const header = groupHeaders().find(
+    element => element.querySelector("span")?.textContent === name,
   );
+  if (!header) throw new Error(`group ${name} is not rendered`);
+  return header;
+}
+
+/** The name/count pair every header shows. */
+function groupSummary(): { name: string | null; count: string | null }[] {
+  return groupHeaders().map(header => ({
+    name: header.querySelector("span")?.textContent ?? null,
+    count: header.querySelector("[data-group-count]")?.textContent ?? null,
+  }));
 }
 
 /** The Stagetop shape with the Core members loaded in a deliberately reversed order. */
@@ -304,7 +384,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("AssetGrid in project mode", () => {
-  it("lists project assets through listProjectAssets and reads the folder tree for sectioning", async () => {
+  it("lists project assets through listProjectAssets and reads the folder tree for the group tree", async () => {
     projectGrid();
 
     await screen.findByText("Calibration cube");
@@ -317,8 +397,9 @@ describe("AssetGrid in project mode", () => {
     });
     expect(listAssetsMock).not.toHaveBeenCalled();
     // Mf-aaqi reverses the old "never touches folders" invariant on purpose:
-    // project mode reads the tree to section the members, and the tree never
-    // scopes the listing (membership does).
+    // project mode reads the tree for the grouped sorts, and the tree never
+    // scopes the listing (membership does). The nested view now comes from the
+    // served group tree, not from this folder list.
     expect(listFoldersMock).toHaveBeenCalled();
     // Tag chips follow the open project now (Mf-o4vi), so they carry its id.
     expect(listTagsMock).toHaveBeenCalledWith({
@@ -334,57 +415,59 @@ describe("AssetGrid in project mode", () => {
     });
   });
 
-  it("sections a project's parts by folder and filters by wave", async () => {
-    renderStagetopProject();
+  it("groups a project's parts into the served group tree, one header per node", async () => {
+    renderStagetopProject({ groupTree: stagetopTree() });
 
-    await waitFor(() =>
-      expect(document.querySelectorAll("[data-project-section]")).toHaveLength(5),
-    );
-    // All 60 parts arrive in ONE page: the sections count the loaded rows, so
-    // a screenful-sized first page would under-report every section count.
+    await waitFor(() => expect(groupHeaders().length).toBeGreaterThan(0));
+    // All 60 parts arrive in ONE page: the headers count the loaded rows, so a
+    // screenful-sized first page would under-report every group.
     expect(listProjectAssetsMock.mock.calls[0][0]).toMatchObject({ limit: 1000 });
-    // And all 60 render, because every section fits under the 24-card cap.
-    expect(document.querySelectorAll("[data-asset-id]")).toHaveLength(60);
 
-    const sections = Array.from(document.querySelectorAll<HTMLElement>("[data-project-section]"));
-    const summary = sections.map(section => ({
-      label: section.getAttribute("aria-label"),
-      count: section.querySelector("[data-section-count]")?.textContent,
-    }));
-    expect(summary).toEqual([
-      { label: "StageTop Wave One - Personal Use . Accessories", count: "9" },
-      { label: "StageTop Wave One - Personal Use . Core", count: "12" },
-      { label: "StageTop Wave One - Personal Use . Legs", count: "6" },
-      { label: "StageTop Wave One - Personal Use . PlayTiles", count: "18" },
-      { label: "Wave 1.5", count: "15" },
+    // Collapsed top level: the served order, and each node's served subtree
+    // count - the first wave reports everything inside it even when collapsed.
+    expect(groupSummary()).toEqual([
+      { name: "StageTop Wave One - Personal Use", count: "45" },
+      { name: "Wave 1.5", count: "15" },
     ]);
 
-    const listingCalls = listProjectAssetsMock.mock.calls.length;
-    fireEvent.click(screen.getByRole("radio", { name: "Wave 1.5 15" }));
+    // Expanding reveals the children in served order, with their own counts.
+    fireEvent.click(groupHeader("StageTop Wave One - Personal Use"));
+    expect(groupSummary()).toEqual([
+      { name: "StageTop Wave One - Personal Use", count: "45" },
+      { name: "Accessories", count: "9" },
+      { name: "Core", count: "12" },
+      { name: "Legs", count: "6" },
+      { name: "PlayTiles", count: "18" },
+      { name: "Wave 1.5", count: "15" },
+    ]);
 
-    expect(document.querySelectorAll("[data-asset-id]")).toHaveLength(15);
-    // Filtering is a predicate over the loaded members: no refetch, no request.
+    // Opening a group is local state: it renders that node's cards and asks the
+    // server for nothing.
+    const listingCalls = listProjectAssetsMock.mock.calls.length;
+    fireEvent.click(groupHeader("Core"));
+    fireEvent.click(groupHeader("Wave 1.5"));
+    expect(document.querySelectorAll("[data-asset-id]")).toHaveLength(27);
     expect(listProjectAssetsMock).toHaveBeenCalledTimes(listingCalls);
-    expect(screen.getByText("Showing 15 of 60 parts in Wave 1.5")).toBeTruthy();
   });
 
-  it("announces a partially loaded project as loaded and pages by the 1000-part page size", async () => {
+  it("states the loaded total against the project total and pages by the 1000-part page size", async () => {
     const loaded = stagetopMembers();
     const extra = memberIn("f-core", 13);
-    listFoldersMock.mockResolvedValue(stagetopFolders);
     listProjectAssetsMock.mockResolvedValueOnce({ items: loaded, hasMore: true });
     listProjectAssetsMock.mockResolvedValueOnce({ items: [extra], hasMore: false });
 
-    renderProjectGrid();
+    renderProjectGrid({ projectAssetCount: 2500 });
 
     await waitFor(() =>
-      expect(document.querySelectorAll("[data-project-section]")).toHaveLength(5),
+      expect(document.querySelector("[data-kind-loaded-of]")).toBeTruthy(),
     );
 
-    // The counts are the loaded page, and the live line says so rather than
+    // The counts are the loaded page, and the heading says so rather than
     // presenting the loaded total as the whole project.
-    const live = document.querySelector<HTMLElement>("[data-project-visible-count]");
-    expect(live?.textContent).toBe("Showing 60 of 60 loaded parts - more to load");
+    expect(document.querySelector("[data-kind-count]")?.textContent).toBe("60");
+    expect(document.querySelector("[data-kind-loaded-of]")?.textContent).toBe(
+      "60 of 2500 files loaded",
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "Load more" }));
 
@@ -397,39 +480,38 @@ describe("AssetGrid in project mode", () => {
       offset: 60,
     });
 
-    // The appended part renders inside its own section, and the fully loaded
-    // project drops the "loaded ... more to load" qualifier.
-    await waitFor(() => {
-      const core = projectSection("StageTop Wave One - Personal Use . Core");
-      expect(core).toBeTruthy();
-      expect(core?.querySelector('[data-asset-id="f-core-13"]')).toBeTruthy();
-    });
+    // The appended part is in the loaded listing, and the now-complete listing
+    // drops the loaded-vs-total qualifier instead of keeping a stale one.
     await waitFor(() =>
-      expect(
-        document.querySelector<HTMLElement>("[data-project-visible-count]")?.textContent,
-      ).toBe("Showing 61 of 61 parts"),
+      expect(document.querySelector("[data-kind-count]")?.textContent).toBe("61"),
     );
+    expect(document.querySelector("[data-kind-loaded-of]")).toBeNull();
   });
 
-  it("keeps the toolbar's sort order inside a section", async () => {
+  it("keeps the loaded order inside a group across a sort refetch", async () => {
     const loaded = stagetopMembersReversedCore();
-    listFoldersMock.mockResolvedValue(stagetopFolders);
     listProjectAssetsMock.mockResolvedValue({ items: loaded, hasMore: false });
 
-    renderProjectGrid();
+    renderProjectGrid({ groupTree: stagetopTree() });
 
-    const coreLabel = "StageTop Wave One - Personal Use . Core";
-    await waitFor(() => expect(projectSection(coreLabel)).toBeTruthy());
+    const corePath = "StageTop Wave One - Personal Use/Core";
+    await waitFor(() => expect(groupHeaders()).toHaveLength(2));
+    fireEvent.click(groupHeader("StageTop Wave One - Personal Use"));
+    fireEvent.click(groupHeader("Core"));
+
+    const coreCards = () => {
+      const node = document.querySelector<HTMLElement>(`[data-group-node="${corePath}"]`);
+      if (!node) throw new Error("Core group vanished");
+      return node;
+    };
 
     const loadedCoreIds = loaded
       .filter(item => item.folder_id === "f-core")
       .map(item => item.id);
-    const initial = projectSection(coreLabel);
-    if (!initial) throw new Error("Core section not rendered");
     // The DOM follows the loaded (server) order, not the alphabetical filename
-    // order the bucket itself carries.
-    expect(sectionIds(initial)).toEqual(loadedCoreIds);
-    expect(sectionIds(initial)).not.toEqual(
+    // order.
+    expect(cardIdsWithin(coreCards())).toEqual(loadedCoreIds);
+    expect(cardIdsWithin(coreCards())).not.toEqual(
       [...loadedCoreIds].sort((a, b) => a.localeCompare(b)),
     );
 
@@ -442,38 +524,32 @@ describe("AssetGrid in project mode", () => {
         expect.objectContaining({ sort: "size" }),
       ),
     );
-    await waitFor(() => {
-      const updated = projectSection(coreLabel);
-      if (!updated) throw new Error("Core section disappeared");
-      expect(sectionIds(updated)).toEqual(
+    await waitFor(() =>
+      expect(cardIdsWithin(coreCards())).toEqual(
         reversed.filter(item => item.folder_id === "f-core").map(item => item.id),
-      );
-    });
+      ),
+    );
   });
 
   it("keeps the File type sort in a project on the grouped type branch", async () => {
-    renderStagetopProject();
+    renderStagetopProject({ groupTree: stagetopTree() });
 
-    await waitFor(() =>
-      expect(document.querySelectorAll("[data-project-section]")).toHaveLength(5),
-    );
+    await waitFor(() => expect(kindSection("models")).toBeTruthy());
 
     fireEvent.change(sortSelect(), { target: { value: "type" } });
 
-    await waitFor(() => expect(document.querySelector("[data-project-section]")).toBeNull());
-    // The sectioned view (and its live count line) is gone: the type guard held.
-    expect(document.querySelector("[data-project-visible-count]")).toBeNull();
-    expect(document.querySelector("[data-project-sections]")).toBeNull();
-    // The grouped File type branch renders instead, under its own STL heading.
+    // The five kind sections (and the group tree inside Models) are gone: the
+    // server-sort guard held, and the grouped File type branch renders instead
+    // under its own STL heading.
+    await waitFor(() => expect(document.querySelector("[data-project-kind]")).toBeNull());
+    expect(document.querySelector("[data-group-tree]")).toBeNull();
     expect(await screen.findByText("STL")).toBeTruthy();
   });
 
-  it("card checkboxes still drive the bulk bar in the sectioned view", async () => {
+  it("card checkboxes still drive the bulk bar in the kind sections", async () => {
     renderStagetopProject({ canContribute: true, canDelete: false });
 
-    await waitFor(() =>
-      expect(document.querySelectorAll("[data-project-section]")).toHaveLength(5),
-    );
+    await screen.findByText("f-core part 1");
 
     fireEvent.click(checkboxFor("f-core-1"));
 
@@ -498,11 +574,12 @@ describe("AssetGrid in project mode", () => {
     expect(await screen.findByText("Asset 3")).toBeTruthy();
     expect(screen.getByText("Asset 1")).toBeTruthy();
     expect(document.querySelectorAll("[data-asset-id]")).toHaveLength(3);
-    expect(document.querySelector("[data-project-section]")).toBeNull();
+    // No measured tree means no hierarchy: the Models section keeps the grid.
+    expect(document.querySelector("[data-group-tree]")).toBeNull();
     expect(screen.queryByRole("radiogroup", { name: "Filter by folder" })).toBeNull();
   });
 
-  it("falls back to the flat grid when the project's folder tree cannot be read", async () => {
+  it("falls back to the flat grid when the project's folder tree cannot be read and no group tree was served", async () => {
     // `handleApiError` reports the failure through console.error; keep the
     // output clean while still letting the toast assertion see the report.
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -522,10 +599,10 @@ describe("AssetGrid in project mode", () => {
         ).toBe(true),
       );
 
-      expect(document.querySelector("[data-project-section]")).toBeNull();
+      expect(document.querySelector("[data-group-tree]")).toBeNull();
       expect(screen.queryByRole("radiogroup", { name: "Filter by folder" })).toBeNull();
-      // The unchanged flat branch still renders the loaded members.
-      expect(document.querySelector("[data-virtual-grid]")).not.toBeNull();
+      // The flat Models grid still renders the loaded members.
+      expect(kindSection("models")?.querySelector("[data-virtual-grid]")).not.toBeNull();
     } finally {
       consoleError.mockRestore();
     }

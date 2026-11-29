@@ -662,7 +662,11 @@ class Facts:
 
 
 def measure(
-    path: str, rel_prefix: str = "", *, max_entries: Optional[int] = None
+    path: str,
+    rel_prefix: str = "",
+    *,
+    max_entries: Optional[int] = None,
+    read_documents: bool = True,
 ) -> Facts:
     """Walk one candidate folder once and measure it.
 
@@ -676,6 +680,16 @@ def measure(
     gets classified, and a single listing is the smallest step there is. ``None`` -
     every CLI caller - leaves the walk unbounded, byte-identical to before the
     budget existed.
+
+    ``read_documents`` is the groups-only door (Mf-9ooc). ``True`` - the default,
+    and every caller before this flag existed - preserves today's behaviour byte
+    for byte: ``_collect_facts`` opens each metadata document and reads its
+    suggestions. ``False`` still runs the ONE bounded ``read_dir`` walk (which is
+    what fills ``model_dirs``/``meta``/``dir_product_docs``) but opens no file
+    content at all, so a reader that only needs the group tree - the project
+    page's contents view - pays no document read. ``groups``, ``twin`` and ``cover``
+    are built from the walk either way, so a groups-only walk answers the same
+    groups and cannot change twin or cover.
     """
     facts = Facts(os.path.basename(path.rstrip(os.sep)) or path, path, rel_prefix)
     stack: List[Tuple[str, str]] = [(".", path)]
@@ -718,7 +732,7 @@ def measure(
         for name in dirs:
             stack.append((name if rel_dir == "." else os.path.join(rel_dir, name),
                           os.path.join(absolute, name)))
-    _collect_facts(facts)
+    _collect_facts(facts, read_documents=read_documents)
     return facts
 
 
@@ -1159,60 +1173,66 @@ def _read_text_suggestions(abs_path: str, rel: str, kind: str,
     return len(text)
 
 
-def _collect_facts(facts: Facts) -> None:
+def _collect_facts(facts: Facts, *, read_documents: bool = True) -> None:
     """Read the folder's documents in a deterministic order and build every fact.
 
     Reading order is `(depth, path casefolded)`: root documents first, then the
     shallowest, so two runs over the same tree give one answer. A document over its
     cap is recorded as skipped rather than dropped, and a parse failure is a
     DOCUMENT (`skipped: "unreadable"`), never an exception out of `measure`.
+
+    ``read_documents=False`` skips the document loop entirely (Mf-9ooc): no file
+    content is opened and ``facts.documents`` stays empty. The three builders below
+    run either way, because they read the ``read_dir`` walk's own bookkeeping -
+    ``model_dirs``, ``meta``, ``dir_product_docs`` - and never a document's bytes.
     """
-    candidates: List[Tuple[int, str, str]] = []
-    for rel_dir, names in facts.meta.items():
-        for name in names:
-            rel = name if rel_dir == "." else f"{rel_dir}/{name}"
-            candidates.append((rel.count("/"), rel.casefold(), rel))
-    candidates.sort()
-    read_so_far = 0
-    for _depth, _folded, rel in candidates:
-        abs_path = os.path.join(facts.path, rel)
-        kind = _document_kind(os.path.splitext(rel)[1].lower())
-        if kind is None:
-            continue
-        try:
-            size = os.path.getsize(abs_path)
-        except OSError:
-            size = 0
-        record = {"path": rel, "kind": kind, "bytes": size,
-                  "read": False, "skipped": None, "chars": 0}
-        if kind == "pdf" and not PDF_DOCUMENTS_ENABLED:
-            record["skipped"] = "disabled"
+    if read_documents:
+        candidates: List[Tuple[int, str, str]] = []
+        for rel_dir, names in facts.meta.items():
+            for name in names:
+                rel = name if rel_dir == "." else f"{rel_dir}/{name}"
+                candidates.append((rel.count("/"), rel.casefold(), rel))
+        candidates.sort()
+        read_so_far = 0
+        for _depth, _folded, rel in candidates:
+            abs_path = os.path.join(facts.path, rel)
+            kind = _document_kind(os.path.splitext(rel)[1].lower())
+            if kind is None:
+                continue
+            try:
+                size = os.path.getsize(abs_path)
+            except OSError:
+                size = 0
+            record = {"path": rel, "kind": kind, "bytes": size,
+                      "read": False, "skipped": None, "chars": 0}
+            if kind == "pdf" and not PDF_DOCUMENTS_ENABLED:
+                record["skipped"] = "disabled"
+                facts.documents.append(record)
+                continue
+            limit = PDF_MAX_BYTES if kind == "pdf" else TEXT_MAX_BYTES
+            if size > limit:
+                record["skipped"] = "too-large"
+                facts.documents.append(record)
+                continue
+            if read_so_far >= DOCS_MAX_PER_FOLDER:
+                record["skipped"] = "cap"
+                facts.documents.append(record)
+                continue
+            read_so_far += 1
+            try:
+                if kind == "pdf":
+                    chars = _pdf_suggestions(abs_path, rel, facts.metadata, facts.provenance)
+                else:
+                    chars = _read_text_suggestions(
+                        abs_path, rel, kind, facts.metadata, facts.provenance
+                    )
+            except Exception:
+                record["skipped"] = "unreadable"
+                facts.documents.append(record)
+                continue
+            record["read"] = True
+            record["chars"] = chars
             facts.documents.append(record)
-            continue
-        limit = PDF_MAX_BYTES if kind == "pdf" else TEXT_MAX_BYTES
-        if size > limit:
-            record["skipped"] = "too-large"
-            facts.documents.append(record)
-            continue
-        if read_so_far >= DOCS_MAX_PER_FOLDER:
-            record["skipped"] = "cap"
-            facts.documents.append(record)
-            continue
-        read_so_far += 1
-        try:
-            if kind == "pdf":
-                chars = _pdf_suggestions(abs_path, rel, facts.metadata, facts.provenance)
-            else:
-                chars = _read_text_suggestions(
-                    abs_path, rel, kind, facts.metadata, facts.provenance
-                )
-        except Exception:
-            record["skipped"] = "unreadable"
-            facts.documents.append(record)
-            continue
-        record["read"] = True
-        record["chars"] = chars
-        facts.documents.append(record)
 
     facts.groups = _build_groups(facts)
     facts.twin = _build_twin(facts)

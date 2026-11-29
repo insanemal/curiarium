@@ -1,6 +1,7 @@
-import { useMemo, type ReactNode, type RefObject } from "react";
+import { type ReactNode, type RefObject } from "react";
 
 import { type Asset, type Folder } from "../../lib/api";
+import type { ProjectGroupTree } from "../../lib/projectGroups";
 import { GRID_GAP_PX } from "../../lib/virtualGrid";
 import { type FilesScopeKind } from "../filesScope";
 import type { VirtualRowsResult } from "../useVirtualRows";
@@ -11,8 +12,7 @@ import {
   type MissingScanOutcome,
   type SortKey,
 } from "./assetGridMeta";
-import ProjectFolderSections from "./ProjectFolderSections";
-import { projectSectionModel } from "./projectSections";
+import ProjectContents from "./ProjectContents";
 
 type AssetGridBodyProps = {
   /** Virtualization result from the root; its refs are attached verbatim. */
@@ -27,6 +27,10 @@ type AssetGridBodyProps = {
   toggleGroup: (id: string) => void;
   toggleGroupExpanded: (id: string) => void;
   isProject: boolean;
+  /** The served group tree for this project, or null when none could be measured. */
+  groupTree?: ProjectGroupTree | null;
+  /** The project row's asset_count, for the Models heading's loaded-vs-total line. */
+  projectAssetCount?: number;
   /** The Files scope on screen, derived once by `filesScope`; the body only picks copy. */
   scopeKind: FilesScopeKind;
   /** Pinned missing-files mode; only affects the empty-state copy here. */
@@ -52,11 +56,11 @@ type AssetGridBodyProps = {
 };
 
 /**
- * The result area: the project's folder-sectioned view, grouped sections for
- * the grouped sorts, or the virtualized flat grid otherwise, plus the empty
- * hints and the "Load more" control. Owns no effects and no state; every value
- * comes from the root (the project filter's own state lives in its child, and
- * the section model is a `useMemo` derivation, not state).
+ * The result area: the project's five file-kind sections (its Models section
+ * carrying either the served group tree or the virtualized flat grid), grouped
+ * sections for the grouped sorts, or the virtualized flat grid otherwise, plus
+ * the empty hints and the "Load more" control. Owns no effects and no state;
+ * every value comes from the root.
  */
 export default function AssetGridBody({
   virtual,
@@ -70,6 +74,8 @@ export default function AssetGridBody({
   toggleGroup,
   toggleGroupExpanded,
   isProject,
+  groupTree,
+  projectAssetCount,
   scopeKind,
   missingOnly,
   missingScan,
@@ -104,19 +110,47 @@ export default function AssetGridBody({
   const allFilesScope = filesActive && scopeKind === "all";
   const settled = !loading && !items.length && !error;
 
-  // A project's parts section by folder, two levels deep, from the folder tree
-  // the listing hook fetched for this mode. The second argument is the loaded
-  // order, so each section keeps the server sort the toolbar asked for. One
-  // group means there is nothing to filter between (a folder-less project
-  // included), so the flat grid keeps it.
-  const sections = useMemo(() => projectSectionModel(folderGroups, items), [folderGroups, items]);
-  // The sectioned view is the project's structure layered on a server-ordered
-  // listing, so it applies exactly to the server-backed sorts. The grouped
-  // sorts (`folder`, `type`) keep their own branches below: `File type` is
-  // offered in project mode's toolbar and renders today's grouped branch, not
-  // the folder sections.
-  const sectionedProject =
-    isProject && sections.groups.length >= 2 && SERVER_SORT_KEYS.includes(sortKey);
+  // The project's five kind sections are the answer for the server-backed
+  // sorts (the default): the listing is already ordered, so the page only
+  // partitions it. The grouped sorts (`folder`, `type`) keep their own branch
+  // below - a grouped sort is that sort's own answer, and `File type` is
+  // offered in project mode's toolbar.
+  const kindSections = isProject && SERVER_SORT_KEYS.includes(sortKey);
+
+  // The virtualized flat grid. One node used twice: the Files-mode flat branch
+  // and the Models section of a project, so the two can never drift.
+  const flatGrid = (
+    <div
+      ref={virtual.setGridWrapRef}
+      data-virtual-grid
+      style={{ display: "flex", flexDirection: "column", gap: GRID_GAP_PX }}
+    >
+      {virtual.startRow > 0 && (
+        <div data-virtual-spacer="top" aria-hidden="true" style={{ height: virtual.topSpacer }} />
+      )}
+      {renderedRows.map((row, offset) => {
+        const rowIndex = virtual.startRow + offset;
+        return (
+          <div
+            key={rowIndex}
+            data-row-index={rowIndex}
+            ref={virtual.setRowRef(rowIndex)}
+            className="grid gap-4"
+            style={{ gridTemplateColumns: `repeat(${virtual.cols}, minmax(0, 1fr))` }}
+          >
+            {row.map(item => renderCard(item))}
+          </div>
+        );
+      })}
+      {virtual.endRow >= 0 && virtual.endRow < virtual.rowCount - 1 && (
+        <div
+          data-virtual-spacer="bottom"
+          aria-hidden="true"
+          style={{ height: virtual.bottomSpacer }}
+        />
+      )}
+    </div>
+  );
 
   return (
     <>
@@ -244,11 +278,14 @@ export default function AssetGridBody({
         </div>
       )}
 
-      {sectionedProject ? (
-        <ProjectFolderSections
-          groups={sections.groups}
+      {kindSections ? (
+        <ProjectContents
+          members={items}
+          tree={groupTree ?? null}
+          modelsGrid={flatGrid}
           renderCard={renderCard}
           hasMore={hasMore}
+          projectAssetCount={projectAssetCount ?? 0}
         />
       ) : ["folder", "type"].includes(sortKey) ? (
         <div className="space-y-4">
@@ -300,36 +337,7 @@ export default function AssetGridBody({
           })}
         </div>
       ) : (
-        <div
-          ref={virtual.setGridWrapRef}
-          data-virtual-grid
-          style={{ display: "flex", flexDirection: "column", gap: GRID_GAP_PX }}
-        >
-          {virtual.startRow > 0 && (
-            <div data-virtual-spacer="top" aria-hidden="true" style={{ height: virtual.topSpacer }} />
-          )}
-          {renderedRows.map((row, offset) => {
-            const rowIndex = virtual.startRow + offset;
-            return (
-              <div
-                key={rowIndex}
-                data-row-index={rowIndex}
-                ref={virtual.setRowRef(rowIndex)}
-                className="grid gap-4"
-                style={{ gridTemplateColumns: `repeat(${virtual.cols}, minmax(0, 1fr))` }}
-              >
-                {row.map(item => renderCard(item))}
-              </div>
-            );
-          })}
-          {virtual.endRow >= 0 && virtual.endRow < virtual.rowCount - 1 && (
-            <div
-              data-virtual-spacer="bottom"
-              aria-hidden="true"
-              style={{ height: virtual.bottomSpacer }}
-            />
-          )}
-        </div>
+        flatGrid
       )}
       {hasMore && (
         <div className="flex justify-center pt-2">

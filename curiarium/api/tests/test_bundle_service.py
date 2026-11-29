@@ -5757,7 +5757,30 @@ def test_service_a_grown_bundle_row_reports_the_new_parts(
     assert grown["bundle_drift_state"] == "known"
     assert grown["bundle_drift_count"] == 1
     drift = project_drift_out(client, headers, project_id)
-    assert drift == {"state": "known", "count": 1, "asset_ids": [new_id]}
+    # The widened body (Mf-9ooc): the same drift trio, plus the layout measured
+    # from disk. The xbox folder holds one group of four models and every other
+    # model directly at its root, so the project - which holds everything - is
+    # 4 in the group and 27 at the root.
+    assert drift == {
+        "state": "known",
+        "count": 1,
+        "asset_ids": [new_id],
+        "root": f"import/{XBOX}",
+        "groups": [
+            {
+                "name": XBOX_GROUP,
+                "path": XBOX_GROUP,
+                "models": 4,
+                "members": 4,
+                "foreign": True,
+                "separable": True,
+                "truncated": False,
+                "children": [],
+            }
+        ],
+        "root_members": 27,
+        "truncated": False,
+    }
     assert drift["count"] == len(drift["asset_ids"])
 
     # AC-7: the marker still owns the key, so create is never re-offered.
@@ -5778,6 +5801,21 @@ def test_service_a_grown_bundle_row_reports_the_new_parts(
         "state": "known",
         "count": 0,
         "asset_ids": [],
+        "root": f"import/{XBOX}",
+        "groups": [
+            {
+                "name": XBOX_GROUP,
+                "path": XBOX_GROUP,
+                "models": 4,
+                "members": 4,
+                "foreign": True,
+                "separable": True,
+                "truncated": False,
+                "children": [],
+            }
+        ],
+        "root_members": 28,
+        "truncated": False,
     }
 
 
@@ -5826,10 +5864,41 @@ def test_service_a_fresh_bundle_project_reports_no_new_parts(
     row = service_row(key)
     assert row["bundle_drift_state"] == "known"
     assert row["bundle_drift_count"] == 0
-    assert project_drift_out(client, headers, project_id) == {
+    drift = project_drift_out(client, headers, project_id)
+    assert drift == {
         "state": "known",
         "count": 0,
         "asset_ids": [],
+        "root": key,
+        "groups": [
+            {
+                "name": edition,
+                "path": edition,
+                "models": 4,
+                # A subtree count: the edition's own bucket is empty, and its
+                # two `members: 2` parts roll up to 4.
+                "members": 4,
+                "foreign": False,
+                "separable": False,
+                "truncated": False,
+                "children": [
+                    {
+                        "name": part,
+                        "path": f"{edition}/{part}",
+                        "models": 2,
+                        "members": 2,
+                        "foreign": False,
+                        "separable": False,
+                        "truncated": False,
+                        "children": [],
+                    }
+                    for part in ("Part 0", "Part 1")
+                ],
+            }
+            for edition in (STAGETOP_WAVE_ONE, STAGETOP_WAVE)
+        ],
+        "root_members": 0,
+        "truncated": False,
     }
 
 
@@ -5867,7 +5936,29 @@ def test_service_an_excluded_group_is_not_drift(
     assert row["bundle_drift_state"] == "known"
     assert row["bundle_drift_count"] == 0
     drift = project_drift_out(client, headers, project_id)
-    assert drift == {"state": "known", "count": 0, "asset_ids": []}
+    # The tree reads 0 in the excluded group because its models are genuinely NOT
+    # held, which is the same fact the drift set subtracts; the 27 models the
+    # create did attach are the root's own.
+    assert drift == {
+        "state": "known",
+        "count": 0,
+        "asset_ids": [],
+        "root": f"import/{XBOX}",
+        "groups": [
+            {
+                "name": XBOX_GROUP,
+                "path": XBOX_GROUP,
+                "models": 4,
+                "members": 0,
+                "foreign": True,
+                "separable": True,
+                "truncated": False,
+                "children": [],
+            }
+        ],
+        "root_members": 27,
+        "truncated": False,
+    }
     assert not any(path.startswith(excluded_prefix) for path in project_storage_paths(project_id))
 
 
@@ -7142,7 +7233,28 @@ def test_a_project_created_from_the_archive_is_the_project_its_twin_folder_would
     assert len(project_rows()) == 1, "TWO rows is the live complaint this ticket closes"
     assert member_count(project_id) == 20, "a skip touches neither the project nor its members"
 
-    assert bundle_drift_of(client, headers, project_id) == {"state": "known", "count": 0, "asset_ids": []}, (
+    assert bundle_drift_of(client, headers, project_id) == {
+        "state": "known",
+        "count": 0,
+        "asset_ids": [],
+        # The layout the widened route serves (Mf-9ooc): the tower's one group
+        # holds all 15 models, and this project holds all of them.
+        "root": TOWER_DIR,
+        "groups": [
+            {
+                "name": TOWER_ROOT,
+                "path": TOWER_ROOT,
+                "models": 15,
+                "members": 15,
+                "foreign": False,
+                "separable": False,
+                "truncated": False,
+                "children": [],
+            }
+        ],
+        "root_members": 0,
+        "truncated": False,
+    }, (
         "the route answers the same question the row answered, and `known` with no "
         "parts is a real answer here - not `not_applicable`, which is what a project "
         "this door never made would have to say"
@@ -7457,7 +7569,26 @@ def test_an_archive_created_projects_drift_answer_is_membership_not_a_snapshot(
 
     assert body["status"] == "created"
     project_id = body["project"]["id"]
-    assert bundle_drift_of(client, headers, project_id) == {"state": "known", "count": 0, "asset_ids": []}, (
+    assert bundle_drift_of(client, headers, project_id) == {
+        "state": "known",
+        "count": 0,
+        "asset_ids": [],
+        "root": TOWER_DIR,
+        "groups": [
+            {
+                "name": TOWER_ROOT,
+                "path": TOWER_ROOT,
+                "models": 15,
+                "members": 15,
+                "foreign": False,
+                "separable": False,
+                "truncated": False,
+                "children": [],
+            }
+        ],
+        "root_members": 0,
+        "truncated": False,
+    }, (
         "the zero before the late model, so the number below is a change and not a coincidence"
     )
 

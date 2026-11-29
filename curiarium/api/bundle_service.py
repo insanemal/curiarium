@@ -1589,9 +1589,12 @@ def wire_groups(groups: Sequence[Mapping]) -> List[dict]:
     The engine's groups are hierarchical (`children`), and the wire's
     `BundleGroupOut` is the flat three-field shape the queue renders and the
     create validates its exclusions against, so the TOP level is mapped
-    field-for-field and the hierarchy stays in the artifact. `separable` is the
-    engine's own answer - "could this group stand as its own project" - which is
-    exactly what an exclusion needs to be honest.
+    field-for-field and the hierarchy stays in the artifact, where the report
+    reads it. The project page's contents view is the one reader that needs the
+    hierarchy on the wire; it asks `group_tree` below, which serves the engine's
+    nodes as they are, so this function is not lying and does not have to change.
+    `separable` is the engine's own answer - "could this group stand as its own
+    project" - which is exactly what an exclusion needs to be honest.
     """
     return [
         {
@@ -1602,6 +1605,59 @@ def wire_groups(groups: Sequence[Mapping]) -> List[dict]:
         }
         for group in groups
     ]
+
+
+def group_tree(groups: Sequence[Mapping]) -> List[dict]:
+    """The engine's nested groups in the project-contents wire shape (Mf-9ooc).
+
+    Field-for-field off the engine's node - ``name``, ``path``, ``models``,
+    ``foreign``, ``separable``, ``children``, plus the node's own ``truncated``
+    when the child or depth cap bit - so the group vocabulary still has one
+    author: ``proposal_engine._build_groups``. Nothing here decides a flag, a
+    count or a boundary.
+
+    ``members`` is deliberately ABSENT: that is this project's held count for the
+    node, which only ``bundle_drift.attribute_tree`` can answer because it needs
+    the membership rows. A tree built here is unattributed on purpose, and the
+    served schema makes ``members`` required so an unattributed tree fails loudly
+    instead of reading as a false zero.
+    """
+    return [
+        {
+            "name": node["name"],
+            "path": node["path"],
+            "models": int(node["models"]),
+            "foreign": bool(node["foreign"]),
+            "separable": bool(node["separable"]),
+            **({"truncated": True} if node.get("truncated") else {}),
+            "children": group_tree(node.get("children") or ()),
+        }
+        for node in groups
+    ]
+
+
+def project_groups(root: str) -> dict:
+    """The engine's group tree for one project's walk root, measured on read.
+
+    ``{"groups": [...], "truncated": bool}`` - the walk budget is
+    ``MAX_SCAN_ENTRIES`` and ``Facts.truncated`` is surfaced so a partial tree
+    says so instead of reading as the whole layout.
+
+    Measured from DISK on every read, never from the marker: a Vault or Stagetop
+    marker already exists as the flat six-key list, a GET may not write, and a
+    project that has not drifted has no other moment to re-measure. So the
+    marker's ``groups`` is never consulted here and nothing is backfilled. The
+    walk is ``read_documents=False`` - this door wants the tree, not the
+    documents - and ``rel_prefix`` is the walk root, matching the adopt review's
+    own measurement (``operations_service``).
+    """
+    facts = proposal_engine.measure(
+        str(Path(STORAGE) / root),
+        root,
+        max_entries=MAX_SCAN_ENTRIES,
+        read_documents=False,
+    )
+    return {"groups": group_tree(facts.groups), "truncated": bool(facts.truncated)}
 
 
 def marker_groups(

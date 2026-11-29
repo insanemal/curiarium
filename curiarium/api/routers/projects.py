@@ -7,6 +7,7 @@ from sqlmodel import Session, select
 
 import audit
 import bundle_drift
+import bundle_service
 import project_create_service
 import project_service
 from auth import AuthContext
@@ -169,11 +170,31 @@ def project_bundle_drift(project_id: str, _: Optional[AuthContext] = Depends(req
     A read, and only a read: it never attaches the parts it names. The one action
     is the existing `POST /project/{id}/assets` with exactly `asset_ids`, which is
     why `count` is that list's length whenever the state is `known`.
+
+    This route also serves the project page's CONTENTS layout - `root`, `groups`,
+    `root_members`, `truncated` - and the name stays `bundle-drift` on purpose. A
+    second route would be a second answer to "what is this bundle folder", on the
+    same project, costing a second request and a second statement for a page that
+    always opens both; and the tree is measured from the same folder the drift
+    set is measured in. So the one route widens rather than multiplying: every
+    route count, permission and audit rule is unchanged, because nothing here
+    writes.
     """
     with Session(engine) as s:
         project = project_service.get_project(s, project_id)
-        state, count, asset_ids = bundle_drift.project_drift(s, project)
-    return ProjectDriftOut(state=state, count=count, asset_ids=asset_ids)
+        state, count, asset_ids, tree = bundle_drift.project_drift(
+            s, project, groups_of=bundle_service.project_groups
+        )
+    tree = tree or {}
+    return ProjectDriftOut(
+        state=state,
+        count=count,
+        asset_ids=asset_ids,
+        root=tree.get("root"),
+        groups=tree.get("groups") or [],
+        root_members=tree.get("root_members") or 0,
+        truncated=bool(tree.get("truncated")),
+    )
 
 
 @router.post("/project/{project_id}/assets", response_model=ProjectMembersOut)

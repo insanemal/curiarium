@@ -36,6 +36,7 @@ What is authoritative, what is historical, and what to read when.
 | [0010](adr/0010-vendor-bundle-detection.md) | Vendor bundles are detected from disk as a dry run and become one project each, with no migration and no stored candidate set |
 | [0011](adr/0011-review-is-a-destination-for-work-queues.md) | Work queues live in a REVIEW destination shared by both modes, with one count coordinator and an unknown count shown as a dash |
 | [0012](adr/0012-client-routes-for-destinations.md) | Destinations are URLs, parsed by a hand-rolled router: one status bar, navigation in the rail, and no routing dependency |
+| [0014](adr/0014-project-contents-are-the-engines-groups.md) | A project's contents are the detection engine's nested groups, measured on read from the one route that already reads the marker and the disk |
 
 ## Historical — kept for provenance, describes an earlier project
 

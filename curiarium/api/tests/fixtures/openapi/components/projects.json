@@ -14,7 +14,7 @@
     "type": "object"
   },
   "ProjectDriftOut": {
-    "description": "Whether a bundle project's folder has grown, and the parts it would add.\n\n`state` is one of three exhaustive cases, never a number by itself:\n\n* `not_applicable` - the project carries no `_bundle` marker (a hand-made\n  project, or malformed metadata): no question, so `count` is `null`;\n* `known` - the marker names a folder this server may walk, so `count` is the\n  honest number and `asset_ids` is exactly the set it counts. A `0` here means\n  the folder has nothing new and the client shows no notice at all - it never\n  renders a zero;\n* `unknown` - the marker's key is an identity (`zip-project:<url>`) with no\n  path to walk: `count` is `null` and the client renders an en dash.\n\n`count` is `len(asset_ids)` whenever the state is `known`, so the number and\nthe `POST /project/{id}/assets` action cannot disagree about what is new.",
+    "description": "Whether a bundle project's folder has grown, and the parts it would add.\n\n`state` is one of three exhaustive cases, never a number by itself:\n\n* `not_applicable` - the project carries no `_bundle` marker (a hand-made\n  project, or malformed metadata): no question, so `count` is `null`;\n* `known` - the marker names a folder this server may walk, so `count` is the\n  honest number and `asset_ids` is exactly the set it counts. A `0` here means\n  the folder has nothing new and the client shows no notice at all - it never\n  renders a zero;\n* `unknown` - the marker's key is an identity (`zip-project:<url>`) with no\n  path to walk: `count` is `null` and the client renders an en dash.\n\n`count` is `len(asset_ids)` whenever the state is `known`, so the number and\nthe `POST /project/{id}/assets` action cannot disagree about what is new.\n\nThe same route carries the project's CONTENTS layout. `root` is the\nstorage-relative folder the marker names, and `groups` is the detection\nengine's own nested group tree for that folder, with `members` on every node\nbeing this project's held model count for it. The tree is MEASURED FROM DISK\nON EVERY READ - never read out of the marker - so a `_bundle` marker written\nbefore this change (Vault and Stagetop carry the flat six-key group list)\nstill answers a nested tree, and a GET writes nothing back to it. `groups` is\nempty unless `state` is `known`, because a project with no marker, or with a\nroot this server cannot walk, has no layout to show. A node's `members` is its\nOWN bucket - not its subtree's - so the counts at every depth, summed, plus\n`root_members` are the held model assets under `root`; a member held from\noutside the root is in neither, and `truncated` says the walk or an engine cap\nstopped short of the whole tree.",
     "properties": {
       "asset_ids": {
         "default": [],
@@ -35,15 +35,96 @@
         ],
         "title": "Count"
       },
+      "groups": {
+        "default": [],
+        "items": {
+          "$ref": "#/components/schemas/ProjectGroupNodeOut"
+        },
+        "title": "Groups",
+        "type": "array"
+      },
+      "root": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Root"
+      },
+      "root_members": {
+        "default": 0,
+        "title": "Root Members",
+        "type": "integer"
+      },
       "state": {
         "title": "State",
         "type": "string"
+      },
+      "truncated": {
+        "default": false,
+        "title": "Truncated",
+        "type": "boolean"
       }
     },
     "required": [
       "state"
     ],
     "title": "ProjectDriftOut",
+    "type": "object"
+  },
+  "ProjectGroupNodeOut": {
+    "description": "One node of the engine's group tree, with this project's held count.\n\n`path` is the engine's walk-root-relative path and `models` is the engine's\non-disk subtree count, so a node says what the folder holds. `members` is THIS\nproject's held model count for the node - attributed by\n`bundle_drift.attribute_tree`, never invented here - and it is deliberately\nREQUIRED: an unattributed tree must fail loudly at the boundary rather than\nserve a false `0`. `truncated` says an engine cap (children or depth) hid part\nof this node's subtree.",
+    "properties": {
+      "children": {
+        "default": [],
+        "items": {
+          "$ref": "#/components/schemas/ProjectGroupNodeOut"
+        },
+        "title": "Children",
+        "type": "array"
+      },
+      "foreign": {
+        "title": "Foreign",
+        "type": "boolean"
+      },
+      "members": {
+        "title": "Members",
+        "type": "integer"
+      },
+      "models": {
+        "title": "Models",
+        "type": "integer"
+      },
+      "name": {
+        "title": "Name",
+        "type": "string"
+      },
+      "path": {
+        "title": "Path",
+        "type": "string"
+      },
+      "separable": {
+        "title": "Separable",
+        "type": "boolean"
+      },
+      "truncated": {
+        "default": false,
+        "title": "Truncated",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "name",
+      "path",
+      "models",
+      "members",
+      "foreign",
+      "separable"
+    ],
+    "title": "ProjectGroupNodeOut",
     "type": "object"
   },
   "ProjectIn": {
