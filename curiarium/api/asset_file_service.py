@@ -19,13 +19,17 @@ from prepared_print import inspect_prepared_print, is_prepared_print_filename, p
 
 log = logging.getLogger(__name__)
 
-# Inline previews are deliberately narrow: the browser renders exactly these
-# types and nothing else. Text-ish types are served as `text/plain` so a stored
-# `.html` or `.svg` can never become script in this origin (see
-# `preview_media_type`).
+# There is ONE media-type classification table and TWO route policies over it
+# (see `browser_media_type` for the pair and why they differ). The table is the
+# narrow set of types this API is willing to have a browser render, and the text
+# half of it is always downgraded to `text/plain`, so a stored `.html`, `.svg` or
+# JSON document can never execute in this origin.
 PREVIEW_IMAGE_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"})
 PREVIEW_TEXT_TYPES = frozenset({"application/json", "application/xml", "text/xml", "application/x-yaml"})
 PREVIEW_TEXT_MEDIA_TYPE = "text/plain; charset=utf-8"
+# Markup: types a browser executes as document, script included, when it renders
+# them as a top-level document from this origin.
+MARKUP_MEDIA_TYPES = frozenset({"text/html", "application/xhtml+xml", "image/svg+xml"})
 UNPREVIEWABLE_DETAIL = "This file type cannot be previewed"
 
 MAX_SUPPORTING_FILENAME_LENGTH = 200
@@ -380,19 +384,36 @@ def supporting_file_limits(asset_id: str) -> dict:
     }
 
 
-def preview_media_type(record: AssetFile) -> Optional[str]:
-    """The media type to serve this record inline with, or None when it is not previewable.
+def declared_media_type(mime: str, filename: str) -> Optional[str]:
+    """The type a row claims to be: its stored `mime`, else the name's extension.
 
     The decision keys off the stored `mime` first, because that is what the
     uploader declared and what the row will keep; the extension is only a
-    fallback for a row stored as `application/octet-stream`. Everything outside
-    the allow-list - SVG above all - is refused, and text-ish types are served
-    as `text/plain` so a stored document cannot execute in this origin.
+    fallback for a row stored as `application/octet-stream` (or as nothing at
+    all). Parameters are stripped and the value is lowercased, so
+    `Text/CSV; charset=utf-8` and `text/csv` classify alike.
     """
-    media_type = (record.mime or "").split(";")[0].strip().lower()
+    media_type = (mime or "").split(";")[0].strip().lower()
     if not media_type or media_type == "application/octet-stream":
-        guessed, _ = mimetypes.guess_type(record.filename or "")
+        guessed, _ = mimetypes.guess_type(filename or "")
         media_type = (guessed or "").split(";")[0].strip().lower()
+    return media_type or None
+
+
+def preview_media_type(mime: str, filename: str) -> Optional[str]:
+    """The media type to serve a supporting file inline with, or None when it is not previewable.
+
+    This is the SHIPPED supporting-file policy and it has not changed: PDF and
+    the `PREVIEW_IMAGE_TYPES` render as themselves, every `text/*` and
+    `PREVIEW_TEXT_TYPES` entry downgrades to `PREVIEW_TEXT_MEDIA_TYPE`
+    (`text/plain`), and everything else - SVG above all - is refused with 415.
+    The reader is `download_supporting_file`, which `fetch`es the bytes and
+    writes them into a `<pre>`, so a downgrade to text is a complete defence
+    there: nothing is ever parsed as a document.
+    """
+    media_type = declared_media_type(mime, filename)
+    if media_type is None:
+        return None
     if media_type == "application/pdf":
         return media_type
     if media_type in PREVIEW_IMAGE_TYPES:
@@ -400,6 +421,27 @@ def preview_media_type(record: AssetFile) -> Optional[str]:
     if media_type.startswith("text/") or media_type in PREVIEW_TEXT_TYPES:
         return PREVIEW_TEXT_MEDIA_TYPE
     return None
+
+
+def browser_media_type(mime: str, filename: str) -> Optional[str]:
+    """The media type `/file/` may render inline, or None to send it as an attachment.
+
+    Same table as `preview_media_type`, a different reader - these are two
+    policies over one classification, not two allow-lists. The consumer here is
+    a browser FRAME loading `/file/{asset_id}/{name}` directly from the API's
+    own origin, so markup served inline is same-origin stored XSS: a stored
+    `text/html`, `application/xhtml+xml` or `image/svg+xml` file could read this
+    origin's storage and call its API. `MARKUP_MEDIA_TYPES` is therefore refused
+    outright, and the route falls back to an attachment (200 with the declared
+    type), never a new error path.
+
+    The sibling route `download_supporting_file` is the reader that KEEPS the
+    `text/plain` downgrade - it renders into a `<pre>` after a `fetch`, never
+    into a frame - so it rightly still previews the text-ish half of the table.
+    """
+    if declared_media_type(mime, filename) in MARKUP_MEDIA_TYPES:
+        return None
+    return preview_media_type(mime, filename)
 
 
 def delete_supporting_file(asset_id: str, file_id: str, *, audit_ctx: Optional[audit.AuditContext]) -> Asset:

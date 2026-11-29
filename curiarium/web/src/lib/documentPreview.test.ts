@@ -6,6 +6,8 @@ import {
   PDF_INLINE_MAX_BYTES,
   documentPreviewLabel,
   documentPreviewState,
+  documentServesInline,
+  isMarkupDocument,
 } from "./documentPreview";
 
 /** A supporting file, i.e. the shape the preview modal holds. */
@@ -96,6 +98,119 @@ describe("documentPreviewState", () => {
     expect(documentPreviewState({ filename: "model.stl", mime: "application/octet-stream", size: 10 })).toEqual(
       { kind: "unsupported", tooLarge: false, limitBytes: null },
     );
+  });
+});
+
+describe("isMarkupDocument", () => {
+  it("believes the declared mime over the extension, like the server does", () => {
+    // The markup types are the ones a FRAME would execute: html, xhtml, svg.
+    expect(isMarkupDocument({ filename: "page.html", mime: "text/html" })).toBe(true);
+    expect(isMarkupDocument({ filename: "page.xhtml", mime: "application/xhtml+xml" })).toBe(true);
+    expect(isMarkupDocument({ filename: "drawing.svg", mime: "image/svg+xml" })).toBe(true);
+
+    // A mime that SAYS something decides, whatever the name looks like...
+    expect(isMarkupDocument({ filename: "notes.txt", mime: "text/html" })).toBe(true);
+    expect(isMarkupDocument({ filename: "drawing.svg", mime: "image/png" })).toBe(false);
+  });
+
+  it("falls back to the extension only when the mime says nothing", () => {
+    // `application/octet-stream` is what an uploader stores when it could not
+    // name the type, so the server re-guesses from the filename - and so does
+    // this, or an octet-stream `.html` would be framed as markup.
+    expect(isMarkupDocument({ filename: "page.htm", mime: "application/octet-stream" })).toBe(true);
+    expect(isMarkupDocument({ filename: "drawing.svg", mime: "" })).toBe(true);
+    expect(isMarkupDocument({ filename: "manual.pdf", mime: "application/octet-stream" })).toBe(false);
+  });
+});
+
+/**
+ * The client's mirror of the server's two inline policies. The `"file"` route
+ * feeds a frame from the API's own origin (markup there would be same-origin
+ * stored XSS), the `"supporting-file"` route feeds a `<pre>` after a `fetch`.
+ */
+describe("documentServesInline", () => {
+  const table: Array<{
+    name: string;
+    file: { filename: string; mime: string };
+    fileRoute: boolean;
+    supporting: boolean;
+  }> = [
+    {
+      name: "html is inline ONLY on the supporting-file route",
+      file: { filename: "page.html", mime: "text/html" },
+      fileRoute: false,
+      supporting: true,
+    },
+    {
+      name: "an octet-stream .html is still markup (extension fallback)",
+      file: { filename: "page.html", mime: "application/octet-stream" },
+      fileRoute: false,
+      supporting: true,
+    },
+    {
+      // Markup, AND off the preview table: the supporting route serves markup as
+      // `text/plain` only when the table has an entry for it, and neither
+      // `application/xhtml+xml` nor `image/svg+xml` is on that table, so neither
+      // route serves these two at all.
+      name: "xhtml is markup: inline on neither route (off the preview table)",
+      file: { filename: "page.xhtml", mime: "application/xhtml+xml" },
+      fileRoute: false,
+      supporting: false,
+    },
+    {
+      name: "svg is markup: inline on neither route (off the preview table)",
+      file: { filename: "drawing.svg", mime: "image/svg+xml" },
+      fileRoute: false,
+      supporting: false,
+    },
+    {
+      name: "a pdf is inline on both",
+      file: { filename: "manual.pdf", mime: "application/pdf" },
+      fileRoute: true,
+      supporting: true,
+    },
+    {
+      name: "a png is inline on both",
+      file: { filename: "shot.png", mime: "image/png" },
+      fileRoute: true,
+      supporting: true,
+    },
+    {
+      name: "text is inline on both (downgraded to text/plain on /file/)",
+      file: { filename: "notes.txt", mime: "text/plain" },
+      fileRoute: true,
+      supporting: true,
+    },
+    {
+      name: "an unknown type is inline on NEITHER",
+      file: { filename: "model.skp", mime: "application/octet-stream" },
+      fileRoute: false,
+      supporting: false,
+    },
+  ];
+
+  for (const row of table) {
+    it(row.name, () => {
+      expect(documentServesInline(row.file, "file")).toBe(row.fileRoute);
+      expect(documentServesInline(row.file, "supporting-file")).toBe(row.supporting);
+    });
+  }
+
+  it("pins the application/yaml divergence instead of letting it drift", () => {
+    // The client's `previewKind` calls `application/yaml` text; the server's
+    // `PREVIEW_TEXT_TYPES`/`text/*` check does NOT (only `application/x-yaml` is
+    // on it). The client keeps the tolerant answer so the supporting-file modal
+    // keeps previewing the files it already previews - pinned here so nobody
+    // "fixes" one side into a mismatch.
+    const yaml = { filename: "config.yaml", mime: "application/yaml" };
+    expect(documentPreviewState({ ...yaml, size: 10 }).kind).toBe("text");
+    expect(documentServesInline(yaml, "file")).toBe(true);
+    expect(documentServesInline(yaml, "supporting-file")).toBe(true);
+
+    // `application/x-yaml` is on BOTH lists, so it is not part of the divergence.
+    const xYaml = { filename: "config.yaml", mime: "application/x-yaml" };
+    expect(documentPreviewState({ ...xYaml, size: 10 }).kind).toBe("text");
+    expect(documentServesInline(xYaml, "file")).toBe(true);
   });
 });
 

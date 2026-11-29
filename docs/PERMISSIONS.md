@@ -168,7 +168,22 @@ grantable (`api/routers/asset_files.py`, `_FILE_GRANT_TEMPLATES`), each is
 existence-checked against the database before it is signed, and anything else -
 a path outside the four, an empty batch, more than 50 paths, an unknown query
 key, `inline` on a route that does not take it - is a 400; an unknown asset or
-file is a 404. `POST /file-grants` is in `ROUTE_PERMISSIONS` as READ and in
+file is a 404.
+
+`inline` is taken by the **asset-file** (`GET /file/{asset_id}/{name}`) and
+**supporting-file** (`GET /asset/{asset_id}/files/{file_id}`) templates and
+refused on `thumb` and `prepared-print`; its value must be exactly `1`, so
+`inline=yes` is a 400 whichever route names it (Mf-wtk1). The flag selects a
+*rendering*, never a permission: the claim is already bound to that exact path,
+and the disposition stays server-decided, so a caller gains no reach it did not
+have with a plain grant. The two routes read one media-type table with two
+policies over it (`api/asset_file_service.py`: `preview_media_type` for the
+supporting-file reader that fetches into a `<pre>`, `browser_media_type` for the
+`/file/` frame). Markup - `text/html`, `application/xhtml+xml`, `image/svg+xml` -
+is never `inline` on `/file/`, because a browser rendering it from the API's own
+origin is same-origin stored XSS; `inline=1` on one of those answers 200 with
+`Content-Disposition: attachment` and the declared type, not an error, since a
+frame cannot recover from an error document. `POST /file-grants` is in `ROUTE_PERMISSIONS` as READ and in
 `audit.EXEMPT_ROUTES` with the reason "mints a short-lived read-only file grant;
 mutates nothing". It also answers 200 when `AUTH_ENABLED` is false, minting with
 `sid=None`, unlike the token endpoints that 503.

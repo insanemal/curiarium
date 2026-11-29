@@ -47,6 +47,18 @@ export type DocumentPreviewState = {
   limitBytes: number | null;
 };
 
+/**
+ * The types a browser FRAME would parse as a document instead of drawing it:
+ * HTML, XHTML and SVG. These are exactly the types the API refuses to serve
+ * inline from `/file/`, because that route loads into a same-origin frame - the
+ * server's `MARKUP_MEDIA_TYPES`, refused by `browser_media_type` in
+ * `curiarium/api/asset_file_service.py`.
+ */
+export const MARKUP_MIMES = new Set(["text/html", "application/xhtml+xml", "image/svg+xml"]);
+
+/** The same markup set by extension, for a row whose mime says nothing. */
+export const MARKUP_EXTS = new Set(["html", "htm", "xhtml", "svg"]);
+
 const IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"]);
 const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp"]);
 const TEXT_EXTS = new Set([
@@ -97,6 +109,74 @@ function previewKind(file: { filename: string; mime: string }): DocumentPreviewK
   if (IMAGE_EXTS.has(ext)) return "image";
   if (TEXT_EXTS.has(ext)) return "text";
   return "unsupported";
+}
+
+/**
+ * The mime the ROW DECLARES, lowercased and with any `; charset=` parameters
+ * dropped, or "" when it declares nothing.
+ *
+ * `application/octet-stream` counts as nothing: that is what an uploader stores
+ * when it could not name the type, and the server treats it the same way (its
+ * `preview_media_type` re-guesses from the filename). Keeping the two in step is
+ * the point - a `.html` stored as octet-stream is markup on both sides.
+ */
+function declaredMediaType(file: { filename: string; mime: string }): string {
+  const mediaType = (file.mime || "").split(";")[0].trim().toLowerCase();
+  return mediaType === "application/octet-stream" ? "" : mediaType;
+}
+
+/**
+ * Is this file a MARKUP document - HTML, XHTML or SVG - that a browser frame
+ * would execute rather than merely draw?
+ *
+ * The mime decides first and the extension is only a fallback for a row whose
+ * mime says nothing, which is the order the server uses (`declared_media_type`,
+ * via `browser_media_type` in `curiarium/api/asset_file_service.py`): a `.svg`
+ * declared `image/png` is NOT markup, and a `.html` stored as
+ * `application/octet-stream` IS.
+ */
+export function isMarkupDocument(file: { filename: string; mime: string }): boolean {
+  const mime = declaredMediaType(file);
+  if (mime) return MARKUP_MIMES.has(mime);
+  return MARKUP_EXTS.has(extOf(file.filename));
+}
+
+/**
+ * Will the API serve this file INLINE on `route` - may the client hand its bytes
+ * to a browser surface at all?
+ *
+ * Two policies over ONE table. The table is the preview allow-list (PDF, the
+ * image types, the text-ish types), owned jointly by `browser_media_type` and
+ * `preview_media_type` in `curiarium/api/asset_file_service.py`; this function
+ * mirrors both. The routes differ in exactly one respect - the markup set above:
+ *
+ * - `"file"` (`/file/{asset_id}/{name}`) feeds a browser FRAME from the API's
+ *   own origin, so an inline `text/html` or `image/svg+xml` there would be
+ *   same-origin stored XSS. Markup is therefore never inline on this route: the
+ *   server answers an `attachment` with the declared type even when `inline=1`
+ *   asks otherwise (a frame cannot recover from that, so the client must simply
+ *   not frame it). A type outside the table is an attachment too.
+ * - `"supporting-file"` (`/asset/{asset_id}/files/{file_id}`) feeds a `<pre>`
+ *   after a `fetch` - the text is text there, never parsed - so markup the table
+ *   covers is inline like any other text-ish document (`text/html` is; `xhtml`
+ *   and `svg` are markup the table does not cover, so both routes attach them).
+ *
+ * KNOWN PRE-EXISTING DIVERGENCE, kept deliberately: the client's `previewKind`
+ * treats `application/yaml` as text while the server's `PREVIEW_TEXT_TYPES`/
+ * `text/*` check does not (only `application/x-yaml` is on its list). The client
+ * keeps the TOLERANT answer - an `application/yaml` row still previews as text -
+ * so `AssetFilePreview`'s behaviour does not change. Do not "fix" either side
+ * into the other: a stricter client would silently stop previewing files the
+ * server still serves as `text/plain`.
+ */
+export function documentServesInline(
+  file: { filename: string; mime: string },
+  route: "file" | "supporting-file",
+): boolean {
+  if (previewKind(file) === "unsupported") return false;
+  // The supporting-file route is the permissive policy: markup included.
+  if (route === "supporting-file") return true;
+  return !isMarkupDocument(file);
 }
 
 /** The cap a kind renders under, or null when it has none. */
