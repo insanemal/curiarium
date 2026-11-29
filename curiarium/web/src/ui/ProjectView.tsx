@@ -21,6 +21,7 @@ import type {
 import { notifyError } from "../lib/toast";
 import { useFileGrants } from "../lib/useFileGrants";
 import LicenceChip from "./LicenceChip";
+import NotFound from "./NotFound";
 import ProjectLanding from "./ProjectLanding";
 
 type Props = {
@@ -138,6 +139,17 @@ function ProjectCardGrid({ projects, onOpenProject }: ProjectCardGridProps): Rea
  * was opened (or to the search box when a live filter hides that card), and a
  * create/delete/missing-id outcome lands on a card or on the notice, never on
  * `<body>`.
+ *
+ * An open id the list does not carry is TWO different events, and they must not
+ * share an answer:
+ *
+ * - an id some list HAS carried and no longer does is a project that vanished
+ *   while it was open (deleted here or in another tab), so the pane closes back
+ *   to the index with "That project no longer exists.";
+ * - an id NO list has ever carried is a cold deep link to something that never
+ *   existed, so the pane renders `NotFound` inside this wrapper - the rail, the
+ *   status bar and `activeRoute` are the app shell's and stay exactly as they
+ *   were - and it neither closes the project nor claims it once existed.
  */
 export default function ProjectView({
   canContribute,
@@ -174,6 +186,16 @@ export default function ProjectView({
   const [submitting, setSubmitting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
+  // Every id a non-null list has carried. Accumulated during render because the
+  // answer is needed in the SAME render the list arrives: a cold deep link must
+  // never paint the index first. The write is a union of what props said, so it
+  // is idempotent - a re-render or an abandoned one cannot change what "was
+  // listed" means.
+  const seenIds = useRef<Set<string>>(new Set());
+  if (projects !== null) {
+    for (const project of projects) seenIds.current.add(project.id);
+  }
+
   /** The card for `id`, found the one way every focus path looks it up. */
   const cardFor = useCallback((id: string): HTMLElement | null => {
     const cards = containerRef.current?.querySelectorAll<HTMLElement>("[data-project-card]");
@@ -209,11 +231,15 @@ export default function ProjectView({
     searchInputRef.current?.focus();
   }, [selectedProjectId, cardFor, backButton]);
 
-  // A project deleted elsewhere cannot stay open: the detail view would be a
-  // dead end. The list owns the truth, so close back to it.
+  // A project that WAS listed and has vanished (deleted here or elsewhere)
+  // cannot stay open: the detail view would be a dead end. The list owns the
+  // truth, so close back to it. An id no list ever carried is not this event -
+  // it is a cold deep link, and the render below answers it with `NotFound`
+  // rather than closing a project that never existed.
   useEffect(() => {
     if (!selectedProjectId || projects === null) return;
     if (projects.some(project => project.id === selectedProjectId)) return;
+    if (!seenIds.current.has(selectedProjectId)) return;
     // Not a dead pane: land on the index with a notice a screen reader announces.
     setNotice("That project no longer exists.");
     onCloseProject();
@@ -351,6 +377,19 @@ export default function ProjectView({
           theme={theme}
           scrollElementRef={scrollElementRef}
         />
+      </div>
+    );
+  }
+
+  // The id is absent from a list that HAS arrived, and no list ever carried it:
+  // a cold deep link to a project that never existed. Inside this wrapper - the
+  // app shell is rendered outside every screen - the pane says so, exactly as
+  // `AssetPage` does for an unknown asset id. No close, no notice, no index, and
+  // deliberately no Escape handler: there is no open project to close.
+  if (selectedProjectId !== null && !seenIds.current.has(selectedProjectId)) {
+    return (
+      <div ref={containerRef} className="flex flex-col gap-4">
+        <NotFound pathname={`/projects/${encodeURIComponent(selectedProjectId)}`} />
       </div>
     );
   }

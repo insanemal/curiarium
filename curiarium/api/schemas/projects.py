@@ -9,6 +9,7 @@ from .batch import BatchFailure
 __all__ = [
   "ProjectAssetsRequest",
   "ProjectDriftOut",
+  "ProjectGroupNodeOut",
   "ProjectIn",
   "ProjectMembersOut",
   "ProjectOut",
@@ -103,6 +104,28 @@ class ProjectRemovalOut(BaseModel):
   failed: List[BatchFailure] = []
 
 
+class ProjectGroupNodeOut(BaseModel):
+  """One node of the engine's group tree, with this project's held count.
+
+  `path` is the engine's walk-root-relative path and `models` is the engine's
+  on-disk subtree count, so a node says what the folder holds. `members` is THIS
+  project's held model count for the node - attributed by
+  `bundle_drift.attribute_tree`, never invented here - and it is deliberately
+  REQUIRED: an unattributed tree must fail loudly at the boundary rather than
+  serve a false `0`. `truncated` says an engine cap (children or depth) hid part
+  of this node's subtree.
+  """
+
+  name: str
+  path: str
+  models: int
+  members: int
+  foreign: bool
+  separable: bool
+  truncated: bool = False
+  children: List["ProjectGroupNodeOut"] = []
+
+
 class ProjectDriftOut(BaseModel):
   """Whether a bundle project's folder has grown, and the parts it would add.
 
@@ -119,8 +142,26 @@ class ProjectDriftOut(BaseModel):
 
   `count` is `len(asset_ids)` whenever the state is `known`, so the number and
   the `POST /project/{id}/assets` action cannot disagree about what is new.
+
+  The same route carries the project's CONTENTS layout. `root` is the
+  storage-relative folder the marker names, and `groups` is the detection
+  engine's own nested group tree for that folder, with `members` on every node
+  being this project's held model count for it. The tree is MEASURED FROM DISK
+  ON EVERY READ - never read out of the marker - so a `_bundle` marker written
+  before this change (Vault and Stagetop carry the flat six-key group list)
+  still answers a nested tree, and a GET writes nothing back to it. `groups` is
+  empty unless `state` is `known`, because a project with no marker, or with a
+  root this server cannot walk, has no layout to show. A node's `members` is its
+  OWN bucket - not its subtree's - so the counts at every depth, summed, plus
+  `root_members` are the held model assets under `root`; a member held from
+  outside the root is in neither, and `truncated` says the walk or an engine cap
+  stopped short of the whole tree.
   """
 
   state: str
   count: Optional[int] = None
   asset_ids: List[str] = []
+  root: Optional[str] = None
+  groups: List[ProjectGroupNodeOut] = []
+  root_members: int = 0
+  truncated: bool = False

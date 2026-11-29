@@ -36,6 +36,7 @@ from sqlmodel import Session, select
 import asset_file_service
 import asset_service
 import audit
+import bundle_service
 import db
 import library_scan
 import main
@@ -66,6 +67,9 @@ def isolated_storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(asset_service, "STORAGE", storage)
     monkeypatch.setattr(asset_service, "THUMBS", storage / "thumbs")
     monkeypatch.setattr(asset_file_service, "STORAGE", storage)
+    # The drift route measures the project's group tree from `bundle_service.STORAGE`
+    # on every read (Mf-9ooc), so the temp root has to be the one it walks.
+    monkeypatch.setattr(bundle_service, "STORAGE", storage)
     # The schema is created by the app lifespan; a single-file run needs it first.
     run_migrations(engine)
     template_before = settings_service.get_storage_template()
@@ -1338,7 +1342,17 @@ def test_a_grown_bundle_folder_reports_the_parts_that_are_not_in_the_project(iso
         add_members(client, headers, project["id"], members)
         set_bundle_marker(project["id"], {"key": "import/Alpha", "rel_dir": "import/Alpha"})
 
-        assert bundle_drift(client, headers, project["id"]) == {"state": "known", "count": 0, "asset_ids": []}
+        assert bundle_drift(client, headers, project["id"]) == {
+            "state": "known",
+            "count": 0,
+            "asset_ids": [],
+            # Both parts sit directly in the walk root, so the engine declares no
+            # group and the project's two held models are the root's own.
+            "root": "import/Alpha",
+            "groups": [],
+            "root_members": 2,
+            "truncated": False,
+        }
 
         write_file(folder / "part-c.stl")
         scan()
@@ -1346,13 +1360,29 @@ def test_a_grown_bundle_folder_reports_the_parts_that_are_not_in_the_project(iso
 
         grown = bundle_drift(client, headers, project["id"])
 
-        assert grown == {"state": "known", "count": 1, "asset_ids": [new_id]}
+        assert grown == {
+            "state": "known",
+            "count": 1,
+            "asset_ids": [new_id],
+            "root": "import/Alpha",
+            "groups": [],
+            "root_members": 2,
+            "truncated": False,
+        }
         assert grown["count"] == len(grown["asset_ids"]), "the count and the action are one set"
 
         added = add_members(client, headers, project["id"], grown["asset_ids"])
 
         assert added == {"added": [new_id], "skipped": [], "failed": []}
-        assert bundle_drift(client, headers, project["id"]) == {"state": "known", "count": 0, "asset_ids": []}
+        assert bundle_drift(client, headers, project["id"]) == {
+            "state": "known",
+            "count": 0,
+            "asset_ids": [],
+            "root": "import/Alpha",
+            "groups": [],
+            "root_members": 3,
+            "truncated": False,
+        }
         # The plan's cost, measured: the caller's auth lookup, the project
         # row and one prefix read - nothing per part, nothing per project
         # beyond the two the route needs.
@@ -1417,7 +1447,82 @@ def test_a_fresh_bundle_project_has_nothing_to_report(isolated_storage: Path) ->
         assert len(naive) == 8 == len(model_ids)
         assert not any(path.endswith(".stl") for path in naive)
 
-        assert bundle_drift(client, headers, project["id"]) == {"state": "known", "count": 0, "asset_ids": []}
+        assert bundle_drift(client, headers, project["id"]) == {
+            "state": "known",
+            "count": 0,
+            "asset_ids": [],
+            "root": "import/Compound",
+            # The nested tree the marker's flat six-key list never carried, from
+            # disk: two editions, each holding two parts, `models` the engine's
+            # subtree count and `members` this project's subtree count (each
+            # edition reports the two parts it contains; it holds none of its own).
+            "groups": [
+                {
+                    "name": "Edition One",
+                    "path": "Edition One",
+                    "models": 4,
+                    "members": 4,
+                    "foreign": False,
+                    "separable": False,
+                    "truncated": False,
+                    "children": [
+                        {
+                            "name": "Part 0",
+                            "path": "Edition One/Part 0",
+                            "models": 2,
+                            "members": 2,
+                            "foreign": False,
+                            "separable": False,
+                            "truncated": False,
+                            "children": [],
+                        },
+                        {
+                            "name": "Part 1",
+                            "path": "Edition One/Part 1",
+                            "models": 2,
+                            "members": 2,
+                            "foreign": False,
+                            "separable": False,
+                            "truncated": False,
+                            "children": [],
+                        },
+                    ],
+                },
+                {
+                    "name": "Edition Two",
+                    "path": "Edition Two",
+                    "models": 4,
+                    "members": 4,
+                    "foreign": False,
+                    "separable": False,
+                    "truncated": False,
+                    "children": [
+                        {
+                            "name": "Part 0",
+                            "path": "Edition Two/Part 0",
+                            "models": 2,
+                            "members": 2,
+                            "foreign": False,
+                            "separable": False,
+                            "truncated": False,
+                            "children": [],
+                        },
+                        {
+                            "name": "Part 1",
+                            "path": "Edition Two/Part 1",
+                            "models": 2,
+                            "members": 2,
+                            "foreign": False,
+                            "separable": False,
+                            "truncated": False,
+                            "children": [],
+                        },
+                    ],
+                },
+            ],
+            "root_members": 0,
+            "truncated": False,
+        }
 
 
 def test_a_hand_made_project_reports_no_drift_question() -> None:
@@ -1440,6 +1545,12 @@ def test_a_hand_made_project_reports_no_drift_question() -> None:
             "state": "not_applicable",
             "count": None,
             "asset_ids": [],
+            # No marker means no layout either: `root` is null and nothing is
+            # fabricated to fill the shape.
+            "root": None,
+            "groups": [],
+            "root_members": 0,
+            "truncated": False,
         }
         # The honest-zero-of-another-kind: no marker means the route never builds
         # a prefix, so it runs the caller's auth lookup and the project row and
@@ -1474,6 +1585,10 @@ def test_a_zip_identity_marker_reports_unknown_rather_than_zero() -> None:
             "state": "unknown",
             "count": None,
             "asset_ids": [],
+            "root": None,
+            "groups": [],
+            "root_members": 0,
+            "truncated": False,
         }
         # `unknown` must cost the same as `not_applicable`: the identity key is
         # never prefix-queried, so there is no third statement to run.
@@ -1510,7 +1625,15 @@ def test_a_renamed_bundle_folder_reports_unknown_rather_than_a_false_zero(isolat
         add_members(client, headers, project["id"], members)
         set_bundle_marker(project["id"], {"key": "import/Alpha", "rel_dir": "import/Alpha"})
 
-        assert bundle_drift(client, headers, project["id"]) == {"state": "known", "count": 0, "asset_ids": []}
+        assert bundle_drift(client, headers, project["id"]) == {
+            "state": "known",
+            "count": 0,
+            "asset_ids": [],
+            "root": "import/Alpha",
+            "groups": [],
+            "root_members": 2,
+            "truncated": False,
+        }
 
         with Session(engine) as session:
             folder_row = session.exec(select(Folder).where(Folder.storage_path == "import/Alpha")).one()
@@ -1527,7 +1650,15 @@ def test_a_renamed_bundle_folder_reports_unknown_rather_than_a_false_zero(isolat
 
         stale = bundle_drift(client, headers, project["id"])
 
-        assert stale == {"state": "unknown", "count": None, "asset_ids": []}
+        assert stale == {
+            "state": "unknown",
+            "count": None,
+            "asset_ids": [],
+            "root": None,
+            "groups": [],
+            "root_members": 0,
+            "truncated": False,
+        }
         assert registered_rows_under("import/AlphaTwo/"), "the parts moved with the folder"
         assert registered_rows_under("import/Alpha/") == [], "nothing is registered under the old prefix"
         # The stale root costs the same three statements `known` does: the one

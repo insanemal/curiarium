@@ -907,7 +907,17 @@ def test_a_marker_with_no_walk_root_is_refused_and_the_notice_agrees(
 
     notice = client.get(f"/project/{project_id}/bundle-drift")
     assert notice.status_code == 200, notice.text
-    assert notice.json() == {"state": "unknown", "count": None, "asset_ids": []}
+    assert notice.json() == {
+        "state": "unknown",
+        "count": None,
+        "asset_ids": [],
+        # No walk root means no layout: the widened route still answers the
+        # question, and fabricates no tree to fill the shape (Mf-9ooc).
+        "root": None,
+        "groups": [],
+        "root_members": 0,
+        "truncated": False,
+    }
 
     status, detail = refused_plan(client, "adopt", project_id)
     assert status == 409

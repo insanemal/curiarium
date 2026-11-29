@@ -65,6 +65,20 @@ excluded. This is deliberately STRICTER than ``find_existing_project``'s
 containment, which ignores the exclusion; the divergence is pinned by its own
 test rather than left to be discovered.
 
+**The layout is the same rows, decorated (Mf-9ooc).** ``attribute_tree`` puts this
+project's ``members`` count on each of the engine's nodes and returns the root's
+own count, from the rows ``project_drift`` already read - no second query, and
+the node's ``models`` stays the engine's on-disk subtree count. ``members`` is a
+SUBTREE count too - the node's own attributed members plus every descendant's -
+so a collapsed node's header is honest about everything inside it. A member is
+attributed to the DEEPEST declared ancestor of its walk-root-relative directory,
+so each held model is in exactly one bucket and nothing is counted twice; a
+member at the walk root is ``root_members``; a member held from outside the walk
+root is in neither (the client names it). Because the attribution is one bucket
+per member, ``sum(top-level members) + root_members`` is the held model assets
+under the root. The tree is measured from disk by the injected ``groups_of``,
+never from the marker, and is empty for every state but ``known``.
+
 Pure except for ``project_drift``, the one DB door: literals in, an ordered set
 out, so every rule above is testable without a database.
 """
@@ -226,8 +240,13 @@ def drift_asset_ids(
     return [asset_id for _, asset_id in sorted(keep)]
 
 
-def project_drift(session: Session, project: Project) -> Tuple[str, Optional[int], List[str]]:
-    """``(state, count, asset ids)`` for one project: the route's one DB door.
+def project_drift(
+    session: Session,
+    project: Project,
+    *,
+    groups_of: Optional[Callable[[str], dict]] = None,
+) -> Tuple[str, Optional[int], List[str], Optional[dict]]:
+    """``(state, count, asset ids, tree)`` for one project: the route's one DB door.
 
     The marker is read from the project row the caller already holds, so the
     non-``known`` states cost no statement at all. ONE prefix SELECT answers both
@@ -244,6 +263,19 @@ def project_drift(session: Session, project: Project) -> Tuple[str, Optional[int
     statements (the caller's auth lookup, the project row, one prefix SELECT),
     ``not_applicable`` and ``unknown``-with-no-root are 2, and a STALE root is 3
     and answers ``unknown`` - the same SELECT the presence probe reads.
+
+    ``tree`` is the project-contents layout (Mf-9ooc), and ``None`` unless the
+    state is ``known``: a project with no marker, or with a root this server
+    cannot walk, has no layout to show. When it is known, ``tree`` is
+    ``{"root", "groups", "root_members", "truncated"}``: the engine's nodes,
+    decorated with this project's ``members`` subtree counts by
+    ``attribute_tree``, from the rows the one SELECT already read - so the tree
+    adds NO statement.
+    ``groups_of`` is the injected disk measurement (``bundle_service.project_groups``
+    in the route) because this module is the one ``bundle_service`` imports, not
+    the other way round. ``None`` yields an EMPTY tree rather than a fabricated
+    one: a caller that did not ask for the layout must not be handed an invented
+    one.
     """
     marker = project_service.bundle_marker_of(project.metadata_json)
     rows: List[Tuple[str, str, int, bool]] = []
@@ -276,7 +308,7 @@ def project_drift(session: Session, project: Project) -> Tuple[str, Optional[int
 
     state, root = classify(marker, root_present=root_present)
     if state != DRIFT_KNOWN or root is None:
-        return state, None, []
+        return state, None, [], None
     registered = [(asset_id, storage_path, size) for asset_id, storage_path, size, _member in rows]
     members = {asset_id for asset_id, _storage_path, _size, is_member in rows if is_member}
     asset_ids = drift_asset_ids(
@@ -285,4 +317,102 @@ def project_drift(session: Session, project: Project) -> Tuple[str, Optional[int
         prefixes=excluded_prefixes(root, marker),
         is_member=members.__contains__,
     )
-    return DRIFT_KNOWN, len(asset_ids), asset_ids
+    if groups_of is None:
+        tree: dict = {"root": root, "groups": [], "root_members": 0, "truncated": False}
+    else:
+        measured = groups_of(root)
+        decorated, root_members = attribute_tree(measured.get("groups") or [], rows, root=root)
+        tree = {
+            "root": root,
+            "groups": decorated,
+            "root_members": root_members,
+            "truncated": bool(measured.get("truncated")),
+        }
+    return DRIFT_KNOWN, len(asset_ids), asset_ids, tree
+
+
+def attribute_tree(
+    nodes: Sequence[Mapping],
+    registered: Iterable[Tuple[str, str, int, bool]],
+    *,
+    root: str,
+) -> Tuple[List[dict], int]:
+    """Decorate the engine's nodes with ``members``, and count the root's own.
+
+    ``registered`` is ``(asset id, storage path, size, is_member)`` - the rows
+    ``project_drift`` already read. A row counts only when it is a member AND
+    ``library_scan.is_counted_model`` calls it a model (the same predicate the
+    drift set uses, so the tree and the notice cannot disagree about what a model
+    is). A member is attributed to the DEEPEST declared ancestor of its
+    walk-root-relative directory - the node itself when the directory declares
+    one - so every held model sits in exactly one bucket; a member whose
+    directory declares no node climbs to its nearest declared ancestor.
+
+    Returns ``(decorated_nodes, root_members)``; every node carries ``members``
+    (0 when nothing is attributed to it anywhere in its subtree). ``members`` is
+    a SUBTREE count - the node's own bucket plus every descendant's - the same
+    shape as the engine's ``models``, so a collapsed node's header is honest
+    about everything inside it. That roll-up is safe because each member is
+    attributed to exactly ONE node (the deepest declared ancestor), so the
+    identity ``sum(top-level members) + root_members == held model assets under
+    root`` holds by summing ONLY the top level; nothing is counted twice. A
+    member directly at the walk root is ``root_members``; a member held from
+    OUTSIDE the walk root is in no node at all (membership is independent of
+    location) - the client names it, server-side it is nothing.
+    """
+    declared = _declared_paths(nodes)
+    counts: dict = {}
+    root_members = 0
+    prefix = root + "/"
+    for _asset_id, storage_path, size, is_member in registered:
+        if not is_member:
+            continue
+        if not isinstance(storage_path, str) or not storage_path.startswith(prefix):
+            continue
+        if not library_scan.is_counted_model(storage_path, int(size or 0)):
+            continue
+        relative = storage_path[len(prefix):]
+        if "/" not in relative:
+            root_members += 1
+            continue
+        owner = _deepest_declared(relative.rsplit("/", 1)[0], declared)
+        if owner is None:
+            # No declared ancestor at all (a row whose directory the tree no
+            # longer carries): it is under the root and in no node, so the root
+            # bucket is where it keeps the count honest.
+            root_members += 1
+            continue
+        counts[owner] = counts.get(owner, 0) + 1
+    return [_decorate(node, counts) for node in nodes], root_members
+
+
+def _declared_paths(nodes: Sequence[Mapping]) -> set:
+    """Every walk-root-relative path the engine's nodes declare, at any depth."""
+    paths = set()
+    for node in nodes:
+        path = node.get("path")
+        if isinstance(path, str):
+            paths.add(path)
+        paths.update(_declared_paths(node.get("children") or ()))
+    return paths
+
+
+def _deepest_declared(rel_dir: str, declared: set) -> Optional[str]:
+    """``rel_dir`` itself if it declares a node, else its nearest declared ancestor."""
+    parts = rel_dir.split("/") if rel_dir else []
+    while parts:
+        candidate = "/".join(parts)
+        if candidate in declared:
+            return candidate
+        parts.pop()
+    return None
+
+
+def _decorate(node: Mapping, counts: Mapping[str, int]) -> dict:
+    """One engine node with its project-held subtree count, children included."""
+    children = [_decorate(child, counts) for child in node.get("children") or ()]
+    decorated = {key: value for key, value in node.items() if key != "children"}
+    own = int(counts.get(str(node.get("path")), 0))
+    decorated["members"] = own + sum(child["members"] for child in children)
+    decorated["children"] = children
+    return decorated

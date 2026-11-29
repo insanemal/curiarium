@@ -750,18 +750,67 @@ describe("ProjectView", () => {
 
   it("closes a project that vanished from the refreshed list, and says so", () => {
     const onCloseProject = vi.fn();
-    render(
-      <Harness initial={[projects[1]]} openId="p1" onCloseProject={onCloseProject} />,
+    const { rerender } = render(
+      <ProjectView
+        {...viewProps({ selectedProjectId: "p1", projects, onCloseProject })}
+      />,
+    );
+    // The first list carried p1, so the project is one the operator has seen.
+    expect(screen.getByTestId("project-landing").textContent).toBe("landing:p1");
+
+    // The refetch drops it - deleted in another tab, say - while the id is still
+    // open. That is the vanished event, not a cold link.
+    rerender(
+      <ProjectView
+        {...viewProps({ selectedProjectId: "p1", projects: [projects[1]], onCloseProject })}
+      />,
     );
 
     expect(onCloseProject).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId("project-landing")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Not found" })).toBeNull();
     expect(screen.getByRole("heading", { name: "Projects" })).toBeTruthy();
 
     const notice = screen.getByRole("status");
     // A silent close would look like a crash: the project simply disappeared.
     expect(notice.textContent).toBe("That project no longer exists.");
     expect(document.activeElement).toBe(notice);
+  });
+
+  it("a cold deep link to an id the list never had renders NotFound inside the shell", () => {
+    // The list arrived and never carried "ghost": this is not a project that
+    // vanished, so it must not close or claim it once existed - it must say the
+    // address is not a page. The app shell (rail, status bar, `activeRoute`) is
+    // rendered by App outside this view, so what this case can own is the pane's
+    // own wrapper and its refusal to close.
+    const onCloseProject = vi.fn();
+    const { container } = render(
+      <ProjectView {...viewProps({ selectedProjectId: "ghost", onCloseProject })} />,
+    );
+
+    expect(screen.getByRole("heading", { name: "Not found" })).toBeTruthy();
+    expect(screen.getByText("/projects/ghost")).toBeTruthy();
+    // No close, no notice, no index: the id was never a project here.
+    expect(onCloseProject).not.toHaveBeenCalled();
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Projects" })).toBeNull();
+    expect(screen.queryByTestId("project-landing")).toBeNull();
+    // The wrapper is ProjectView's own container, so the pane keeps its layout.
+    expect(container.firstElementChild?.className).toContain("flex flex-col gap-4");
+  });
+
+  it("a cold deep link renders no index while the list is still loading", () => {
+    // `projects === null` is Loading, never NotFound: the answer is not in yet.
+    const onCloseProject = vi.fn();
+    render(
+      <ProjectView
+        {...viewProps({ selectedProjectId: "ghost", projects: null, onCloseProject })}
+      />,
+    );
+
+    expect(screen.getByText("Loading projects…")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Not found" })).toBeNull();
+    expect(onCloseProject).not.toHaveBeenCalled();
   });
 
   it("lands on the search box, not <body>, when the filter hides the project just closed", () => {

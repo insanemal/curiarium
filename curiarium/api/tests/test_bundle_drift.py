@@ -257,3 +257,179 @@ def test_the_accounting_of_the_fake_rows_is_what_the_ticket_measured() -> None:
 
     assert honest == [], "an attached model and two support files are an honest zero"
     assert set(honest) < set(naive), "the naive difference is a strict superset where support files exist"
+
+
+# --- the project contents tree (Mf-9ooc) ------------------------------------
+#
+# `attribute_tree` is the ONE place a held model is attributed to a node, so the
+# project page's per-group counts and the drift set are computed from the same
+# rows by the same predicate. Literals only: the engine's nodes in, the decorated
+# nodes and the root's own count out.
+
+
+def node(path: str, children: Tuple[dict, ...] = (), **fields: object) -> dict:
+    """One engine node, as `proposal_engine._build_groups` writes it."""
+    record = {
+        "name": path.rsplit("/", 1)[-1],
+        "path": path,
+        "models": 1,
+        "foreign": False,
+        "separable": False,
+        "children": list(children),
+    }
+    record.update(fields)
+    return record
+
+
+def wave_tree() -> List[dict]:
+    """The fixture shape: `Core` with a nested `Accessories`, and `Legs` beside it."""
+    return [node("Core", (node("Core/Accessories"),)), node("Legs")]
+
+
+def members_by_path(decorated: List[dict]) -> Dict[str, int]:
+    """Every decorated node's `members`, keyed by path, children included."""
+    counts: Dict[str, int] = {}
+    for record in decorated:
+        counts[record["path"]] = record["members"]
+        counts.update(members_by_path(record["children"]))
+    return counts
+
+
+def test_a_member_is_attributed_to_the_deepest_declared_ancestor() -> None:
+    """Only the deepest declared ancestor owns a member; the reported count rolls up.
+
+    `Core/Accessories/part-b.stl` is inside `Core` as well, so attributing to the
+    first declared ancestor would count it twice; a directory BELOW a declared node
+    climbs to it, so `Core/Accessories/deep` is `Core/Accessories` and not the root.
+    The reported `members` is that ONE bucket plus every descendant's: `Core` holds
+    one of its own and its child holds two, so `Core` reports 3 while nothing is
+    counted twice (the top-level sum plus the root is still every held model).
+
+    Mutation: attribute to the top-level group (or to every ancestor) and the
+    per-node counts double-count; drop `members` from an unattributed node and the
+    page cannot tell zero from missing; report only the own bucket and `Core`
+    under-reports the two models its child holds.
+    """
+    rows: List[Tuple[str, str, int, bool]] = [
+        ("a", "import/Wave One/Core/part-a.stl", 12, True),
+        ("b", "import/Wave One/Core/Accessories/part-b.stl", 12, True),
+        ("c", "import/Wave One/Core/Accessories/deep/part-c.stl", 12, True),
+        ("d", "import/Wave One/Legs/Extra/part-d.stl", 12, True),
+    ]
+
+    decorated, root_members = bundle_drift.attribute_tree(
+        wave_tree(), rows, root="import/Wave One"
+    )
+
+    # `Core/Accessories` owns part-b and deep/part-c; `Core` owns part-a and then
+    # rolls its child up; `Legs` owns part-d through its undeclared `Extra`.
+    assert members_by_path(decorated) == {"Core": 3, "Core/Accessories": 2, "Legs": 1}
+    assert root_members == 0
+    assert sum(record["members"] for record in decorated) + root_members == 4, (
+        "the top-level sum is every attributed member exactly once"
+    )
+    assert all("members" in record for record in decorated)
+    assert all("members" not in record for record in wave_tree()), (
+        "the engine's own nodes carry no members - that count is this module's to add"
+    )
+
+
+def test_a_member_at_the_walk_root_is_a_root_member() -> None:
+    """A model directly at the walk root has no node, and an undeclared directory climbs to it.
+
+    The walk root is the last ancestor standing: a member in a directory the tree no
+    longer carries (a row registered before a hand-moved file, say) is a root member
+    too, because it is under the root and in no declared node.
+
+    Mutation: drop root members on the floor and `sum(members) + root_members` stops
+    equalling the held models under the root.
+    """
+    decorated, root_members = bundle_drift.attribute_tree(
+        wave_tree(),
+        [
+            ("loose", "import/Wave One/loose.stl", 12, True),
+            ("undeclared", "import/Wave One/Undeclared/x.stl", 12, True),
+        ],
+        root="import/Wave One",
+    )
+
+    assert root_members == 2
+    assert set(members_by_path(decorated).values()) == {0}
+
+
+def test_a_member_outside_the_walk_root_is_in_no_node() -> None:
+    """Membership is independent of location: held from elsewhere means named by the client only.
+
+    `import/Elsewhere/stray.stl` is genuinely held (it is a member row), but it is
+    not under the walk root, so it is in no node and in no root count - the tree
+    must not invent a home for it. A non-member under the root is not counted
+    either: the tree counts MEMBERS, not registered files.
+
+    Mutation: attribute by suffix (or drop the root prefix check) and a held file
+    from another folder is reported inside this project's tree.
+    """
+    decorated, root_members = bundle_drift.attribute_tree(
+        wave_tree(),
+        [
+            ("elsewhere", "import/Elsewhere/stray.stl", 12, True),
+            ("stranger", "import/Wave One/Core/not-mine.stl", 12, False),
+        ],
+        root="import/Wave One",
+    )
+
+    assert root_members == 0
+    assert set(members_by_path(decorated).values()) == {0}
+
+
+def test_a_non_model_member_never_reaches_the_tree() -> None:
+    """The tree counts models by the scan's own rule, so a cover and an AppleDouble copy are nothing.
+
+    `library_scan.is_counted_model` is the predicate the drift set already uses, so
+    the page's per-group count and the drift notice cannot disagree about what a
+    model is. An AppleDouble `._a.stl` is a `.stl` by suffix and still not a model.
+
+    Mutation: count every member row and a group's badge is inflated by the
+    `cover.jpg` the create door never attached.
+    """
+    decorated, root_members = bundle_drift.attribute_tree(
+        wave_tree(),
+        [
+            ("cover", "import/Wave One/Core/cover.jpg", 12, True),
+            ("appledouble", "import/Wave One/Core/._part-a.stl", 12, True),
+            ("part", "import/Wave One/Core/part-a.stl", 12, True),
+        ],
+        root="import/Wave One",
+    )
+
+    assert members_by_path(decorated) == {"Core": 1, "Core/Accessories": 0, "Legs": 0}
+    assert root_members == 0
+
+
+def test_the_engines_own_keys_survive_the_decorating() -> None:
+    """The decorated node is the engine's node plus `members`, never a re-spelling.
+
+    `bundle_service.group_tree` is the one author of the wire vocabulary; this
+    function may only ADD the project's count. A node that hit the engine's child or
+    depth cap keeps its `truncated`, and every other field is copied untouched.
+
+    Mutation: rebuild the record here (or drop `truncated`) and the served tree
+    loses the engine's own warning about a partial subtree.
+    """
+    engine_nodes = [
+        node("Core", (node("Core/Accessories", truncated=True),), truncated=True, models=7, foreign=True)
+    ]
+
+    decorated, _root = bundle_drift.attribute_tree(
+        engine_nodes, [("a", "import/Wave One/Core/part-a.stl", 12, True)],
+        root="import/Wave One",
+    )
+
+    assert set(decorated[0]) == set(engine_nodes[0]) | {"members"}, (
+        "the node is the engine's, plus one added count"
+    )
+    assert decorated[0]["truncated"] is True
+    assert decorated[0]["models"] == 7
+    assert decorated[0]["foreign"] is True
+    assert decorated[0]["children"][0]["truncated"] is True
+    assert decorated[0]["children"][0]["members"] == 0
+    assert set(decorated[0]["children"][0]) == set(engine_nodes[0]["children"][0]) | {"members"}

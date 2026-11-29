@@ -2,8 +2,10 @@ import React, { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { type Asset, type BatchFailure, type BatchMetaChange, type LibraryScanStatus, type Project, UnauthorizedError, deleteAsset, removeProjectAssets } from "../../lib/api";
 import { AssetNotFoundError } from "../../lib/api/assets";
+import { classifyMemberRole } from "../../lib/assetKinds";
 import { dropIds, failureLines } from "../../lib/bulkUi";
 import { chunkRows, colsForWidth } from "../../lib/virtualGrid";
+import type { ProjectGroupTree } from "../../lib/projectGroups";
 import { previewQueue } from "../../lib/previewQueue";
 import { EngravingSettings, PreviewSettings, ResolvedTheme, SlicerSettings, engraverLabelFor, slicerLabelFor } from "../../lib/settings";
 import { notifyError } from "../../lib/toast";
@@ -55,6 +57,17 @@ type Props = {
   projectId?: string | null;
   /** Display-only context for project mode (the caller renders the heading). */
   projectName?: string | null;
+  /**
+   * The served group tree for `projectId`, or null when the server could not
+   * measure one. Optional so files mode (and a project whose drift never
+   * loaded) keep the flat grid; `treeOf` is what decides.
+   */
+  groupTree?: ProjectGroupTree | null;
+  /**
+   * The project row's asset_count, for the Models heading's loaded-vs-total
+   * line. The listing is one page, so a page short of the project says so.
+   */
+  projectAssetCount?: number;
   foldersVersion?: number;
   assetsVersion?: number;
   /**
@@ -117,6 +130,8 @@ export default function AssetGrid({
   missingEmptyAction,
   projectId,
   projectName,
+  groupTree,
+  projectAssetCount,
   foldersVersion = 0,
   assetsVersion = 0,
   // App passes its counts generation down; the grid itself refetches nothing on
@@ -520,17 +535,28 @@ export default function AssetGrid({
     setSortDir,
   });
 
-  // Flat-grid virtualization: chunk `sortedItems` into rows and render only
+  // Flat-grid virtualization: chunk the grid's items into rows and render only
   // those covering the viewport. `colsForWidth(window.innerWidth)` is the seed;
   // the hook refines it from the container's measured width when it can.
+  //
+  // In project mode the virtualized grid IS the Models section: every other kind
+  // has its own section in `ProjectContents`, so feeding it the whole listing
+  // would list an image or a PDF twice. Files mode is unchanged.
+  const gridItems = useMemo(
+    () =>
+      isProject
+        ? sortedItems.filter(item => classifyMemberRole(item) === "model")
+        : sortedItems,
+    [isProject, sortedItems],
+  );
   const virtual = useVirtualRows({
     scrollElementRef,
-    items: sortedItems,
+    items: gridItems,
     cols: colsForWidth(typeof window === "undefined" ? 0 : window.innerWidth),
   });
   const virtualRows = useMemo(
-    () => chunkRows(sortedItems, virtual.cols),
-    [sortedItems, virtual.cols],
+    () => chunkRows(gridItems, virtual.cols),
+    [gridItems, virtual.cols],
   );
   const renderedRows = virtualRows.slice(virtual.startRow, virtual.endRow + 1);
 
@@ -711,6 +737,8 @@ export default function AssetGrid({
         toggleGroup={toggleGroup}
         toggleGroupExpanded={toggleGroupExpanded}
         isProject={isProject}
+        groupTree={groupTree}
+        projectAssetCount={projectAssetCount}
         subfolders={subfolders}
         loading={loading}
         error={error}

@@ -87,7 +87,8 @@ import {
   uploadAssetFile,
 } from "../lib/api";
 import { saveResponseToDisk } from "../lib/download";
-import { getProjectBundleDrift, type ProjectBundleDrift } from "../lib/api/projects";
+import { getProjectBundleDrift, type ProjectBundleDrift, type ProjectGroupNode } from "../lib/api/projects";
+import { treeOf } from "../lib/projectGroups";
 import {
   getOperation,
   planOperation,
@@ -242,11 +243,7 @@ beforeEach(() => {
   addProjectAssetsMock.mockResolvedValue({ added: [], skipped: [], failed: [] });
   // Default: a project with no folder identity. Most fixtures carry no
   // `_bundle` marker, so this answer is never even asked for.
-  getProjectBundleDriftMock.mockResolvedValue({
-    state: "unknown",
-    count: null,
-    asset_ids: [],
-  });
+  getProjectBundleDriftMock.mockResolvedValue(driftAnswer());
   uploadAssetMock.mockImplementation(async (uploadedFile: File) =>
     makeAsset({ id: "new1", name: "Widget", filename: uploadedFile.name, size: uploadedFile.size }),
   );
@@ -1042,18 +1039,24 @@ describe("ProjectLanding attach-own-files", () => {
 });
 
 describe("ProjectLanding documents and kind mix", () => {
-  it("shows the per-kind line once the member window covers the project", async () => {
+  // Mf-9ooc moved the five file-kind sections into the grid's contents
+  // (`ui/asset-grid/ProjectContents.tsx`, whose own suite now carries the
+  // section counts): the landing forwards the member total and the served tree
+  // and renders no count of its own, because repeating one the contents already
+  // show is exactly what the IA forbids.
+  it("the grid's section headings are the per-kind line now, so the landing renders none", async () => {
     renderLanding();
     await screen.findByRole("img", { name: "Photo one" });
 
-    // The fixtures' three members are one model and two images, and
-    // `members.length === asset_count`, so the whole-project mix may be said.
-    expect(screen.getByTestId("project-kind-mix").textContent).toBe(
-      "1 model, 2 images, 0 documents, 0 other files",
-    );
+    expect(screen.queryByTestId("project-kind-mix")).toBeNull();
+    expect(screen.queryByText(/models?,.*images?/)).toBeNull();
+    // The counts the old line carried are `ProjectContents.test.tsx`'s
+    // "renders Models, Images, Documents, Archives and Other in that order".
+    // What this page owes the grid is the project's own total.
+    expect(gridState.received?.projectAssetCount).toBe(3);
   });
 
-  it("lists a document member under Documents and counts it in the kind mix", async () => {
+  it("a document member is a Documents row in the grid, not a landing section", async () => {
     const withDocument = [
       ...members,
       makeAsset({
@@ -1071,21 +1074,17 @@ describe("ProjectLanding documents and kind mix", () => {
     renderLanding({ project: makeProject({ asset_count: 4 }) });
     await screen.findByRole("img", { name: "Photo one" });
 
-    const documents = screen.getByRole("heading", { name: "Documents" }).closest("section");
-    if (!documents) throw new Error("missing Documents section");
-    const link = within(documents).getByRole("link", { name: /manual\.pdf/ });
-    expect(link.getAttribute("href")).toBe("/assets/a4/file");
-    expect(link.textContent).toContain("4.0 KB");
-
-    expect(screen.getByTestId("project-kind-mix").textContent).toBe(
-      "1 model, 2 images, 1 document, 0 other files",
-    );
+    // `ProjectContents.test.tsx`: "a document member is a Documents row linking
+    // to /asset/:id". Nothing here may duplicate that row or its heading.
+    expect(screen.queryByRole("heading", { name: "Documents" })).toBeNull();
+    expect(screen.queryByRole("link", { name: /manual\.pdf/ })).toBeNull();
+    expect(gridState.received?.projectAssetCount).toBe(4);
   });
 
-  it("counts a .obj member as an other file, never as a model", async () => {
-    // `.obj` opens in a slicer, but the backend's role table calls it `other`.
-    // The line must read like the rows the project was created from, so the
-    // member lands in neither Documents nor the model count.
+  it("a .obj member is the grid's Other row, never a landing model count", async () => {
+    // `ProjectContents.test.tsx`: "a .obj member is in Other, never in Models".
+    // The landing states no role at all any more, so `.obj` exists only as the
+    // row the grid paints.
     const withObj = [
       ...members,
       makeAsset({
@@ -1103,9 +1102,8 @@ describe("ProjectLanding documents and kind mix", () => {
     renderLanding({ project: makeProject({ asset_count: 4 }) });
     await screen.findByRole("img", { name: "Photo one" });
 
-    expect(screen.getByTestId("project-kind-mix").textContent).toBe(
-      "1 model, 2 images, 0 documents, 1 other file",
-    );
+    expect(screen.queryByTestId("project-kind-mix")).toBeNull();
+    expect(screen.queryByText(/other file/)).toBeNull();
     expect(screen.queryByRole("heading", { name: "Documents" })).toBeNull();
   });
 
@@ -1114,16 +1112,23 @@ describe("ProjectLanding documents and kind mix", () => {
     await screen.findByRole("img", { name: "Photo one" });
 
     expect(screen.queryByRole("heading", { name: "Documents" })).toBeNull();
+    // `ProjectContents.test.tsx`: "a section with no members renders nothing at
+    // all (no wrapper, no heading)". This page renders no kind section at all.
+    expect(document.querySelector("[data-project-kind]")).toBeNull();
   });
 
-  it("renders no per-kind line for a partial member window", async () => {
-    // Two members loaded out of a three-file project: the window's mix is not
-    // the project's, so the line must stay hidden rather than undercount.
+  it("forwards the project's total, never the partial member window, to the grid", async () => {
+    // Two members loaded out of a three-file project. The landing has no count
+    // to understate any more: it forwards the project row's own total, and the
+    // grid's Models heading is what names a short listing against it
+    // (`ProjectContents.test.tsx`: "the Models heading states the loaded total
+    // against the project total when the listing has more").
     listProjectAssetsMock.mockResolvedValue({ items: members.slice(0, 2), hasMore: false });
     renderLanding({ project: makeProject({ asset_count: 3 }) });
     await screen.findByRole("img", { name: "Photo one" });
 
     expect(screen.queryByTestId("project-kind-mix")).toBeNull();
+    expect(gridState.received?.projectAssetCount).toBe(3);
   });
 });
 
@@ -1187,6 +1192,70 @@ function driftNotice(): HTMLElement | null {
 }
 
 const BUNDLE_MARKER = { key: "Hydra", groups: [{ name: "Hydra", model_count: 3 }] };
+
+/** One engine group node, everything defaulted so a case states only what it means. */
+function groupNode(
+  seed: { name: string; path: string; members?: number; children?: ProjectGroupNode[] },
+): ProjectGroupNode {
+  const members = seed.members ?? 0;
+  return {
+    name: seed.name,
+    path: seed.path,
+    models: members,
+    members,
+    foreign: false,
+    separable: false,
+    truncated: false,
+    children: seed.children ?? [],
+  };
+}
+
+/** Two top-level groups: the shape `usesGroupTree` calls real structure. */
+function hydraGroups(): ProjectGroupNode[] {
+  return [
+    groupNode({
+      name: "Wave One",
+      path: "Wave One",
+      children: [groupNode({ name: "Core", path: "Wave One/Core", members: 2 })],
+    }),
+    groupNode({ name: "Wave Two", path: "Wave Two", members: 1 }),
+  ];
+}
+
+/**
+ * A drift answer, everything defaulted so a case states only what it means.
+ * `root`/`groups`/`root_members`/`truncated` are the served tree and are
+ * required on the wire, so every stub answers them; `treeOf` is what decides
+ * whether the page may render them.
+ */
+function driftAnswer(overrides: Partial<ProjectBundleDrift> = {}): ProjectBundleDrift {
+  return {
+    state: "unknown",
+    count: null,
+    asset_ids: [],
+    root: null,
+    groups: [],
+    root_members: 0,
+    truncated: false,
+    ...overrides,
+  };
+}
+
+/** A measured tree: the drift state that carries a root and two groups. */
+function measuredDrift(
+  overrides: Partial<ProjectBundleDrift> = {},
+): ProjectBundleDrift {
+  return driftAnswer({
+    state: "known",
+    count: 3,
+    asset_ids: ["a", "b", "c"],
+    root: "/library/Hydra",
+    groups: hydraGroups(),
+    root_members: 0,
+    truncated: false,
+    ...overrides,
+  });
+}
 
 /**
  * Plain-http looks exactly like this: the API is absent, so `typeof
@@ -1308,11 +1377,9 @@ describe("ProjectLanding bundle drift", () => {
     // server's plan, and the manual picker must stay untouched by it.
     planOperationMock.mockResolvedValue(makeAdoptPlan());
     submitOperationMock.mockReturnValue(new Promise<Operation>(() => {}));
-    getProjectBundleDriftMock.mockResolvedValue({
-      state: "known",
-      count: 3,
-      asset_ids: ["a", "b", "c"],
-    });
+    getProjectBundleDriftMock.mockResolvedValue(
+      driftAnswer({ state: "known", count: 3, asset_ids: ["a", "b", "c"] }),
+    );
     renderLanding({
       project: makeProject({ metadata_json: { _bundle: BUNDLE_MARKER } }),
     });
@@ -1339,7 +1406,9 @@ describe("ProjectLanding bundle drift", () => {
   });
 
   it("shows no notice at all for a fresh project, not a zero", async () => {
-    getProjectBundleDriftMock.mockResolvedValue({ state: "known", count: 0, asset_ids: [] });
+    getProjectBundleDriftMock.mockResolvedValue(
+      driftAnswer({ state: "known", count: 0, asset_ids: [] }),
+    );
     renderLanding({ project: makeProject({ metadata_json: { _bundle: BUNDLE_MARKER } }) });
 
     await waitFor(() => expect(getProjectBundleDriftMock).toHaveBeenCalled());
@@ -1350,7 +1419,9 @@ describe("ProjectLanding bundle drift", () => {
   });
 
   it("renders an en dash when the server cannot tell, never a zero", async () => {
-    getProjectBundleDriftMock.mockResolvedValue({ state: "unknown", count: null, asset_ids: [] });
+    getProjectBundleDriftMock.mockResolvedValue(
+      driftAnswer({ state: "unknown", count: null, asset_ids: [] }),
+    );
     renderLanding({ project: makeProject({ metadata_json: { _bundle: BUNDLE_MARKER } }) });
 
     const line = await screen.findByText("\u2013 parts in this folder are not in the project");
@@ -1373,9 +1444,10 @@ describe("ProjectLanding bundle drift", () => {
       // the third is the refetch after the undo, when the delta is back. The
       // second answer is the one that used to unmount the control - and with it
       // the result line and the undo - mid-run.
-      if (reads === 1) return { state: "known", count: 3, asset_ids: ["a", "b", "c"] };
-      if (reads === 2) return { state: "known", count: 0, asset_ids: [] };
-      return { state: "known", count: 3, asset_ids: ["a", "b", "c"] };
+      if (reads === 1)
+        return driftAnswer({ state: "known", count: 3, asset_ids: ["a", "b", "c"] });
+      if (reads === 2) return driftAnswer({ state: "known", count: 0, asset_ids: [] });
+      return driftAnswer({ state: "known", count: 3, asset_ids: ["a", "b", "c"] });
     });
     planOperationMock.mockResolvedValue(makeAdoptPlan());
     submitOperationMock.mockResolvedValue(makeAdoptOperation({ status: "queued" }));
@@ -1429,11 +1501,9 @@ describe("ProjectLanding bundle drift", () => {
   });
 
   it("still shows the notice to a viewer, with no button to press", async () => {
-    getProjectBundleDriftMock.mockResolvedValue({
-      state: "known",
-      count: 3,
-      asset_ids: ["a", "b", "c"],
-    });
+    getProjectBundleDriftMock.mockResolvedValue(
+      driftAnswer({ state: "known", count: 3, asset_ids: ["a", "b", "c"] }),
+    );
     renderLanding({
       project: makeProject({ metadata_json: { _bundle: BUNDLE_MARKER } }),
       canContribute: false,
@@ -1481,7 +1551,9 @@ describe("ProjectLanding bundle drift", () => {
           resolveFirst = resolve;
         }),
     );
-    getProjectBundleDriftMock.mockResolvedValueOnce({ state: "known", count: 3, asset_ids: ["a", "b", "c"] });
+    getProjectBundleDriftMock.mockResolvedValueOnce(
+      driftAnswer({ state: "known", count: 3, asset_ids: ["a", "b", "c"] }),
+    );
     const view = renderLanding({
       project: makeProject({ id: "p1", metadata_json: { _bundle: BUNDLE_MARKER } }),
     });
@@ -1498,7 +1570,7 @@ describe("ProjectLanding bundle drift", () => {
     expect(await screen.findByText("3 parts in this folder are not in the project")).toBeTruthy();
 
     await act(async () => {
-      resolveFirst({ state: "known", count: 5, asset_ids: ["v", "w", "x", "y", "z"] });
+      resolveFirst(driftAnswer({ state: "known", count: 5, asset_ids: ["v", "w", "x", "y", "z"] }));
     });
 
     // The stale answer painted nothing: the notice still carries p2's count.
@@ -1512,11 +1584,9 @@ describe("ProjectLanding bundle drift", () => {
     // notice still offers no split door - a second plan request this page cannot
     // narrate - and no split panel is mounted beside it.
     planOperationMock.mockResolvedValue(makeAdoptPlan());
-    getProjectBundleDriftMock.mockResolvedValue({
-      state: "known",
-      count: 3,
-      asset_ids: ["a", "b", "c"],
-    });
+    getProjectBundleDriftMock.mockResolvedValue(
+      driftAnswer({ state: "known", count: 3, asset_ids: ["a", "b", "c"] }),
+    );
     renderLanding({
       project: makeProject({
         metadata_json: { _bundle: { rel_dir: "Hydra", shape: "split-top-folders" } },
@@ -1543,11 +1613,9 @@ describe("ProjectLanding bundle drift", () => {
     // Catches the adopt action replacing the picker: the two doors answer
     // different questions - the whole delta versus chosen files - so both must
     // be on the page.
-    getProjectBundleDriftMock.mockResolvedValue({
-      state: "known",
-      count: 3,
-      asset_ids: ["a", "b", "c"],
-    });
+    getProjectBundleDriftMock.mockResolvedValue(
+      driftAnswer({ state: "known", count: 3, asset_ids: ["a", "b", "c"] }),
+    );
     planOperationMock.mockResolvedValue(makeAdoptPlan());
     renderLanding({ project: makeProject({ metadata_json: { _bundle: BUNDLE_MARKER } }) });
 
@@ -1563,11 +1631,9 @@ describe("ProjectLanding bundle drift", () => {
     // drift could not be opened at all: the panel threw and took the page with it.
     withoutRandomUUID();
     try {
-      getProjectBundleDriftMock.mockResolvedValue({
-        state: "known",
-        count: 3,
-        asset_ids: ["a", "b", "c"],
-      });
+      getProjectBundleDriftMock.mockResolvedValue(
+        driftAnswer({ state: "known", count: 3, asset_ids: ["a", "b", "c"] }),
+      );
       planOperationMock.mockResolvedValue(makeAdoptPlan());
       submitOperationMock.mockReturnValue(new Promise<Operation>(() => {}));
       render(<DriftHarness project={makeProject({ metadata_json: { _bundle: BUNDLE_MARKER } })} />);
@@ -1578,5 +1644,123 @@ describe("ProjectLanding bundle drift", () => {
     } finally {
       restoreRandomUUID();
     }
+  });
+});
+
+describe("ProjectLanding Mf-9ooc: the notice, the tree and the identity", () => {
+  it("the notice offers exactly one action, labelled by the plan outcome", async () => {
+    // The notice is a prompt, not a toolbox: one action, and its label is the
+    // outcome the server's plan promises ("Add 3 files in 1 group"), never the
+    // subsystem's name.
+    planOperationMock.mockResolvedValue(makeAdoptPlan());
+    submitOperationMock.mockReturnValue(new Promise<Operation>(() => {}));
+    getProjectBundleDriftMock.mockResolvedValue(measuredDrift());
+    renderLanding({ project: makeProject({ metadata_json: { _bundle: BUNDLE_MARKER } }) });
+
+    expect(await screen.findByText("3 parts in this folder are not in the project")).toBeTruthy();
+
+    const notice = driftNotice();
+    if (!notice) throw new Error("no drift notice");
+    await waitFor(() => expect(notice.querySelectorAll("button")).toHaveLength(1));
+    expect(notice.querySelectorAll("button")[0].textContent).toBe("Add 3 files in 1 group");
+    expect(screen.getAllByRole("button", { name: "Add 3 files in 1 group" })).toHaveLength(1);
+  });
+
+  it("no marker means no plan request and no tree", async () => {
+    // A hand-made project has no folder identity: no drift read, no plan, and
+    // the grid gets no tree - it renders the five flat sections instead.
+    renderLanding();
+    await screen.findByRole("img", { name: "Photo one" });
+
+    expect(getProjectBundleDriftMock).not.toHaveBeenCalled();
+    expect(planOperationMock).not.toHaveBeenCalled();
+    expect(gridState.received?.groupTree).toBeNull();
+    expect(gridState.received?.projectAssetCount).toBe(3);
+  });
+
+  it("a viewer sees no Set cover, no Add files, no Delete, no drift action and no enrichment control", async () => {
+    // The tree is forwarded in the SAME render: a role below contributor reads
+    // the structure and the files, and gets no write control of any kind.
+    getProjectBundleDriftMock.mockResolvedValue(measuredDrift());
+    renderLanding({
+      canContribute: false,
+      canDelete: false,
+      project: makeProject({ metadata_json: { _bundle: BUNDLE_MARKER } }),
+    });
+
+    expect(await screen.findByText("3 parts in this folder are not in the project")).toBeTruthy();
+
+    expect(screen.queryByRole("button", { name: /as cover/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add files" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Add \d/ })).toBeNull();
+    // The proposal's control renders nothing at all for a viewer: no wrapper, no
+    // disabled button, no gap in the Details panel.
+    expect(document.querySelector("[data-project-enrich]")).toBeNull();
+    expect(document.querySelector("[data-project-enrich-panel]")).toBeNull();
+
+    // The read surfaces stay, and the served tree reached the grid.
+    expect(screen.getByRole("heading", { level: 1, name: "Hydra" })).toBeTruthy();
+    expect(gridState.received?.groupTree).toEqual(treeOf(measuredDrift()));
+  });
+
+  it("an unknown drift read renders the en dash and the flat sections, never a tree", async () => {
+    // `unknown` is "the server could not measure it", which is not a hierarchy:
+    // the tree is null and the grid keeps the five flat sections.
+    getProjectBundleDriftMock.mockResolvedValue(
+      driftAnswer({ state: "unknown", count: null, asset_ids: [] }),
+    );
+    renderLanding({ project: makeProject({ metadata_json: { _bundle: BUNDLE_MARKER } }) });
+
+    const line = await screen.findByText("\u2013 parts in this folder are not in the project");
+    expect(line.textContent).toContain("\u2013");
+    expect(gridState.received?.groupTree).toBeNull();
+    expect(gridState.received?.projectAssetCount).toBe(3);
+  });
+
+  it("a project with no creator renders an absence, never a username", async () => {
+    // The page owes an absence, not a guess: nothing here may fill the gap with
+    // a session identity or the word "local" from the project's origin column.
+    renderLanding({ project: makeProject({ creator: null, metadata_json: {} }) });
+    await screen.findByRole("img", { name: "Photo one" });
+
+    expect(screen.getByRole("heading", { level: 1, name: "Hydra" })).toBeTruthy();
+    expect(screen.queryByText(/^By /)).toBeNull();
+    expect(screen.queryByText("local")).toBeNull();
+    // A project with no marker has nothing to enrich from either.
+    expect(document.querySelector("[data-project-enrich]")).toBeNull();
+  });
+
+  it("an auth-disabled project page issues the same requests with no identity header it fabricated", async () => {
+    // There is no session in this suite, exactly as on an auth-disabled
+    // install: the page must still ask its two questions, addressed by project
+    // id alone, and must invent no identity to put in them.
+    getProjectBundleDriftMock.mockResolvedValue(measuredDrift());
+    renderLanding({
+      project: makeProject({ creator: null, metadata_json: { _bundle: BUNDLE_MARKER } }),
+    });
+
+    await waitFor(() => expect(getProjectBundleDriftMock).toHaveBeenCalledWith("p1"));
+    expect(listProjectAssetsMock).toHaveBeenCalledWith({ projectId: "p1", limit: 1000 });
+    expect(getProjectBundleDriftMock).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/^By /)).toBeNull();
+  });
+
+  it("mounts the enrichment door in the Details panel, never the hero or the Files toolbar", async () => {
+    // The provenance region is where a blank creator/licence lives, so it is
+    // where the one door belongs.
+    renderLanding({
+      project: makeProject({ licence: null, licence_url: null, metadata_json: { _bundle: { key: "Hydra" } } }),
+    });
+    await screen.findByRole("img", { name: "Photo one" });
+
+    const control = document.querySelector("[data-project-enrich]");
+    expect(control).not.toBeNull();
+    const details = screen.getByRole("heading", { name: "Details" }).closest("section");
+    expect(details?.contains(control)).toBe(true);
+    const files = screen.getByRole("heading", { name: "Files" }).closest("section");
+    expect(files?.contains(control)).toBe(false);
+    const hero = screen.getByRole("heading", { level: 1, name: "Hydra" }).closest("header");
+    expect(hero?.contains(control)).toBe(false);
   });
 });

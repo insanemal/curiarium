@@ -44,13 +44,11 @@ import { saveResponseToDisk } from "../lib/download";
 import { getProjectBundleDrift, type ProjectBundleDrift } from "../lib/api/projects";
 import { primeGrants } from "../lib/fileGrants";
 import { formatBytes, formatDate } from "../lib/format";
-import {
-  classifyMemberRole,
-  is3mfAsset,
-  isImageAsset,
-  isModelAsset,
-  typeLabelFor,
-} from "../lib/assetKinds";
+// The served group tree: `treeOf` decides whether the Models section renders
+// the engine's groups, and `idleDrift` is the one builder of the pre-answer
+// state. Both live in `lib/` so the page can be tested without mounting.
+import { idleDrift, treeOf } from "../lib/projectGroups";
+import { is3mfAsset, isImageAsset, isModelAsset, typeLabelFor } from "../lib/assetKinds";
 import { sourceHostLabel } from "../lib/provenance";
 import {
   slicerLabelFor,
@@ -60,12 +58,7 @@ import {
   type SlicerSettings,
 } from "../lib/settings";
 import { notifyError, notifyInfo } from "../lib/toast";
-import {
-  DRIFT_KNOWN,
-  DRIFT_NOT_APPLICABLE,
-  DRIFT_UNKNOWN,
-  driftNoticeLine,
-} from "./projectBundleDrift";
+import { DRIFT_KNOWN, driftNoticeLine } from "./projectBundleDrift";
 import { useFileGrants, useLiveFileGrants } from "../lib/useFileGrants";
 import ConfirmDialog, { type ConfirmRequest } from "./ConfirmDialog";
 import AssetGrid from "./asset-grid/AssetGrid";
@@ -74,6 +67,7 @@ import AttachFilesControl from "./project-attach/AttachFilesControl";
 import AdoptGrownParts from "./project-attach/AdoptGrownParts";
 import { useAttachDrop } from "./project-attach/useAttachDrop";
 import { useAttachToProject } from "./project-attach/useAttachToProject";
+import ProjectEnrichControl from "./project-enrich/ProjectEnrichControl";
 import Markdown from "./Markdown";
 import MarkdownEditor from "./project-editor/MarkdownEditor";
 import TagBadge from "./TagBadge";
@@ -142,18 +136,6 @@ const KNOWN_METADATA_LABELS: Record<string, string> = {
 
 type MetadataEntry = { key: string; label: string; value: string };
 
-/** The drift state before (or without) a server answer: `unknown` for a project
- *  that carries a folder marker, so the not-yet-fetched case reads as the en
- *  dash rather than a false zero; `not_applicable` for one that carries no
- *  marker, which has no question to answer and renders nothing at all. */
-function idleDrift(hasMarker: boolean): ProjectBundleDrift {
-  return {
-    state: hasMarker ? DRIFT_UNKNOWN : DRIFT_NOT_APPLICABLE,
-    count: null,
-    asset_ids: [],
-  };
-}
-
 /**
  * Flattens `metadata_json` into display rows. Known keys get pretty labels,
  * unknown primitives become generic key/value rows, and arrays/objects are
@@ -173,13 +155,6 @@ function metadataEntries(metadata: Record<string, unknown>): MetadataEntry[] {
       else value = String(raw);
       return { key, label, value };
     });
-}
-
-/** The per-kind line's nouns: the same singular/plural rule the review queue's
- *  `countLabel` uses. Kept local on purpose - this page must not depend on the
- *  review queue. */
-function kindCount(value: number, one: string, many: string): string {
-  return `${value} ${value === 1 ? one : many}`;
 }
 
 const FOCUS_VISIBLE =
@@ -210,23 +185,6 @@ function GalleryLink({ rel, children }: { rel: string; children: ReactNode }): R
       className={`block rounded-md ${FOCUS_VISIBLE}`}
     >
       {children}
-    </a>
-  );
-}
-
-/** A document's link to its file. Same live-grant keeper as `GalleryLink`: an
- *  `<a href>` holds the signed URL string itself, so a re-mint must repaint it. */
-function DocumentLink({ asset }: { asset: Asset }): ReactElement {
-  useLiveFileGrants([asset.url]);
-  return (
-    <a
-      href={fileUrl(asset.url)}
-      target="_blank"
-      rel="noopener noreferrer"
-      className={`inline-flex min-w-0 items-center gap-2 text-sm text-accent hover:underline ${FOCUS_VISIBLE}`}
-    >
-      <span className="truncate">{asset.filename}</span>
-      <span className="shrink-0 text-muted">{formatBytes(asset.size)}</span>
     </a>
   );
 }
@@ -373,41 +331,11 @@ export default function ProjectLanding({
 
   const imageMembers = useMemo(() => members.filter(isImageAsset), [members]);
 
-  // The backend's TEXT role, through the same classifier as the count below -
-  // `isDocumentAsset` would answer the same today, but one reader is what keeps
-  // the list and the count from ever disagreeing.
-  const documentMembers = useMemo(
-    () => members.filter(member => classifyMemberRole(member) === "text"),
-    [members],
-  );
-
-  // The per-kind line is only honest when the loaded member window IS the whole
-  // project: the grid pages independently, so a partial window would report its
-  // first page's mix as the project's. Roles come from the backend's own
-  // classifier (`classifyMemberRole`, extension-only), so the line agrees with
-  // the rows the same project was created from. An `archive` member folds into
-  // the fourth part: the line has four parts, and an archive is a supporting
-  // file, not a model, image or document.
-  const kindMixLine = useMemo(() => {
-    if (members.length !== project.asset_count) return null;
-    let models = 0;
-    let images = 0;
-    let documents = 0;
-    let other = 0;
-    for (const member of members) {
-      const role = classifyMemberRole(member);
-      if (role === "model") models += 1;
-      else if (role === "image") images += 1;
-      else if (role === "text") documents += 1;
-      else other += 1;
-    }
-    return [
-      kindCount(models, "model", "models"),
-      kindCount(images, "image", "images"),
-      kindCount(documents, "document", "documents"),
-      kindCount(other, "other file", "other files"),
-    ].join(", ");
-  }, [members, project.asset_count]);
+  // The tree the grid's Models section may render. Null for anything the server
+  // could not measure - a project with no marker stays `not_applicable` and
+  // issues no request at all - so the page falls back to the five flat sections
+  // rather than guessing a hierarchy.
+  const groupTree = useMemo(() => treeOf(drift), [drift]);
 
   // Gallery order: the cover first, then the API's order (the sort only
   // compares the cover flag, so it is stable for everything else).
@@ -1107,6 +1035,18 @@ export default function ProjectLanding({
           <dd className="min-w-0">{formatDate(project.updated_at)}</dd>
         </dl>
 
+        {/* The provenance region is where a blank creator/licence lives, so this
+            is where the page's one enrichment door belongs - not the hero and
+            not the Files toolbar. It renders null (no wrapper, no gap) for a
+            viewer, for a complete project and for a project with no `_bundle`
+            marker. */}
+        <ProjectEnrichControl
+          project={project}
+          canContribute={canContribute}
+          onProjectUpdated={onProjectUpdated}
+          onUnauthorized={onUnauthorized}
+        />
+
         {filesUserSupplied && (
           <p className="mt-3 text-sm text-muted">
             Imported details only — the files for this model are gated behind an
@@ -1194,11 +1134,6 @@ export default function ProjectLanding({
             <span className="text-xs text-muted">
               {project.asset_count} file{project.asset_count === 1 ? "" : "s"} in this project
             </span>
-            {kindMixLine !== null && (
-              <span className="text-xs text-muted" data-testid="project-kind-mix">
-                {kindMixLine}
-              </span>
-            )}
             {canContribute && <AttachFilesControl attacher={attacher} />}
           </div>
         </div>
@@ -1210,7 +1145,10 @@ export default function ProjectLanding({
         )}
 
         {/* The grid owns the member listing, its empty state and every per-file
-            control (including the unlink, which is a contribute write). */}
+            control (including the unlink, which is a contribute write). It also
+            owns the five file-kind sections: the served tree is what its Models
+            section renders when the folder has real structure, and the project's
+            own count is the honest total a short listing is named against. */}
         <div className="mt-2">
           <AssetGrid
             projectId={project.id}
@@ -1218,6 +1156,8 @@ export default function ProjectLanding({
             canContribute={canContribute}
             canDelete={canDelete}
             assetsVersion={assetsVersion}
+            groupTree={groupTree}
+            projectAssetCount={project.asset_count}
             onProjectsChanged={onAssetsChanged}
             scrollElementRef={scrollElementRef}
             slicerSettings={slicerSettings}
@@ -1227,25 +1167,6 @@ export default function ProjectLanding({
           />
         </div>
       </section>
-
-      {/* Documents are the TEXT-role members. Deliberately after Files and
-          deliberately NOT a drop target: they are readable here, not attachable.
-          A project with no documents renders no node at all, so no layout and no
-          existing region/heading lookup is disturbed. */}
-      {documentMembers.length > 0 && (
-        <section aria-labelledby="project-documents-heading" className="min-w-0">
-          <h2 id="project-documents-heading" className={EYEBROW}>
-            Documents
-          </h2>
-          <ul className="mt-2 space-y-1">
-            {documentMembers.map(member => (
-              <li key={member.id} className="min-w-0">
-                <DocumentLink asset={member} />
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
 
       {confirm && (
         <ConfirmDialog

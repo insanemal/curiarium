@@ -5,14 +5,18 @@
 // The notice's ONE action is `project-attach/AdoptGrownParts`, which brings its
 // own outcome-worded label; this module owns the sentence only.
 
+import {
+  DRIFT_KNOWN,
+  DRIFT_NOT_APPLICABLE,
+  DRIFT_UNKNOWN,
+} from "../lib/projectGroups";
 import { formatReviewCount } from "./review/useReviewCounts";
 
-/** The bundle folder still holds parts the project does not have. */
-export const DRIFT_KNOWN = "known";
-/** The server cannot tell: the marker's identity is not a path to walk. */
-export const DRIFT_UNKNOWN = "unknown";
-/** The project has no `_bundle` marker, so the question does not apply. */
-export const DRIFT_NOT_APPLICABLE = "not_applicable";
+// The three wire states are defined ONCE, beside the tree they gate in
+// `lib/projectGroups`, and re-exported here for the notice's own callers and
+// tests. A second copy is how the notice and the tree would end up disagreeing
+// about which state carries a measurement.
+export { DRIFT_KNOWN, DRIFT_NOT_APPLICABLE, DRIFT_UNKNOWN };
 
 const DRIFT_TAIL = "parts in this folder are not in the project";
 
