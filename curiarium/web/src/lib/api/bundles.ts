@@ -7,6 +7,7 @@
 // second opinion about when to stop polling.
 import { isTerminal } from "../../ui/operations/useOperationRun";
 import { authHeaders } from "../auth";
+import { newIdempotencyKey } from "../uuid";
 import type { BatchFailure } from "./assets";
 import { apiBase } from "./baseUrl";
 import { UnauthorizedError, assertOk, readErrorMessage } from "./http";
@@ -530,7 +531,7 @@ export async function enrichBundles(
     planId: plan.plan_id,
     // One key per click, minted here because this function IS the intent: two
     // clicks enqueue two runs, while a retry of this one replays its row.
-    idempotencyKey: crypto.randomUUID(),
+    idempotencyKey: newIdempotencyKey(),
   });
   const finished = isTerminal(submitted.status) ? submitted : await readUntilTerminal(submitted);
   return enrichResponse(finished);

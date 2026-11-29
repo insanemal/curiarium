@@ -5047,3 +5047,45 @@ describe("the split door", () => {
     expect(items[0]).not.toHaveProperty("shape");
   });
 });
+
+describe("BundleReviewView on a plain-http origin", () => {
+  /**
+   * Plain-http looks exactly like this: the API is absent, so `typeof
+   * crypto.randomUUID === "function"` is false and a bare call throws TypeError.
+   * jsdom ships randomUUID, so a test that does not shadow it proves nothing.
+   */
+  function withoutRandomUUID(): void {
+    Object.defineProperty(globalThis.crypto, "randomUUID", {
+      configurable: true,
+      value: undefined,
+    });
+  }
+
+  function restoreRandomUUID(): void {
+    Reflect.deleteProperty(globalThis.crypto, "randomUUID");
+  }
+
+  afterEach(() => {
+    restoreRandomUUID();
+  });
+
+  it("renders the queue and the extract door where randomUUID is undefined", async () => {
+    // The defect this pins: the extract door mounts `useOperationRun`, which
+    // mints its key on the first render - so on a plain-http origin the whole
+    // Review view threw before it painted and no operation could be submitted.
+    withoutRandomUUID();
+
+    renderView(makeState({ report: makeReport([alphaZip]) }));
+
+    // The queue is on screen with its row, and the detail pane is the row's own.
+    expect(rowKeys()).toEqual([ALPHA_KEY]);
+    expect(within(detail()).getByRole("heading", { name: "Alpha" })).toBeTruthy();
+
+    // The door the mount would have taken with it.
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Extract and create 'Alpha' from 2 files" }),
+      ).toBeTruthy(),
+    );
+  });
+});

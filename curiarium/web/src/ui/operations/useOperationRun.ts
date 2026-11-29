@@ -15,6 +15,7 @@ import {
   type OperationUndo,
 } from "../../lib/api/operations";
 import { UnauthorizedError } from "../../lib/api/http";
+import { newIdempotencyKey } from "../../lib/uuid";
 
 /**
  * One state machine, two doors. The split panel and the project page's adopt
@@ -141,7 +142,7 @@ export function useOperationRun(options: OperationRunOptions): OperationRun {
   // second mint would let a double-click queue a second operation, while a replay
   // of this key answers the operation the first click already queued.
   const idempotencyKey = React.useRef<string>();
-  if (!idempotencyKey.current) idempotencyKey.current = crypto.randomUUID();
+  if (!idempotencyKey.current) idempotencyKey.current = newIdempotencyKey();
   const submitKey = idempotencyKey.current;
 
   // The params object is read through a ref, while only its serialisation is part

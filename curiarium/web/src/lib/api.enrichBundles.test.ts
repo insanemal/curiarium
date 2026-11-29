@@ -149,7 +149,24 @@ function planBodyOf(fetchMock: MockFetch): Record<string, unknown> {
   return bodyOf(planCall);
 }
 
+/**
+ * Plain-http looks exactly like this: the API is absent, so `typeof
+ * crypto.randomUUID === "function"` is false and a bare call throws TypeError.
+ * jsdom ships randomUUID, so a test that does not shadow it proves nothing.
+ */
+function withoutRandomUUID(): void {
+  Object.defineProperty(globalThis.crypto, "randomUUID", {
+    configurable: true,
+    value: undefined,
+  });
+}
+
+function restoreRandomUUID(): void {
+  Reflect.deleteProperty(globalThis.crypto, "randomUUID");
+}
+
 afterEach(() => {
+  restoreRandomUUID();
   vi.unstubAllGlobals();
 });
 
@@ -178,6 +195,21 @@ describe("enrichBundles", () => {
     const submit = bodyOf(callsTo(fetchMock, "/operations")[0]);
     expect(submit).toEqual({ plan_id: "plan-enrich.1", idempotency_key: expect.any(String) });
     expect(submit.idempotency_key).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it("sends a v4 idempotency key on a plain-http origin, where randomUUID is gone", async () => {
+    // The defect this pins: `crypto.randomUUID` is secure-context-only, so on a
+    // LAN deployment served over plain http the submit threw before a byte left
+    // the browser. The key is still a v4 UUID the server can replay.
+    withoutRandomUUID();
+    const fetchMock = installFetch();
+
+    await enrichBundles(["Moai statue"]);
+
+    const submit = bodyOf(callsTo(fetchMock, "/operations")[0]);
+    expect(submit.idempotency_key).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
   });
 
   it("sends the saved cookie trimmed in the plan body", async () => {
