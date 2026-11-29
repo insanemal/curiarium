@@ -2,6 +2,7 @@
 // `../settings`, the client-side settings cache.
 
 import { authHeaders } from "../auth";
+import { newIdempotencyKey } from "../uuid";
 import { apiBase } from "./baseUrl";
 import { UnauthorizedError, assertOk, readErrorMessage } from "./http";
 import {
@@ -233,7 +234,7 @@ export async function startLibraryScan(scope = ""): Promise<LibraryScanStatus> {
   const plan = await planOperation({ workflow: "library-scan", target: scope });
   const operation = await submitOperation({
     planId: plan.plan_id,
-    idempotencyKey: crypto.randomUUID(),
+    idempotencyKey: newIdempotencyKey(),
   });
   return scanStatusFromOperation(operation);
 }

@@ -27,6 +27,7 @@
 import type { ArchiveEntry } from "../../lib/api/imports";
 import { UnauthorizedError } from "../../lib/api/http";
 import type { Operation, OperationPlan } from "../../lib/api/operations";
+import { newIdempotencyKey } from "../../lib/uuid";
 import { planArchive, type ArchivePlan } from "../archive/archivePlan";
 
 /** The three statuses a runner never leaves: the poll stops on one of them. Kept
@@ -226,7 +227,7 @@ export async function runExtractAndCreate(run: {
   notify(() => run.onPhase?.("running"));
   let submitted: Operation;
   try {
-    const newKey = deps.newKey ?? (() => crypto.randomUUID());
+    const newKey = deps.newKey ?? newIdempotencyKey;
     submitted = await deps.submit({ planId: plan.plan_id, idempotencyKey: newKey() });
   } catch (err) {
     if (err instanceof UnauthorizedError) throw err;

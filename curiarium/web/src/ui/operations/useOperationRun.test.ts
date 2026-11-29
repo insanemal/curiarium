@@ -51,6 +51,9 @@ const REFUSAL =
 const READ_REFUSAL = "the operation ledger is unavailable right now";
 const UNDO_REFUSAL = "this operation was already undone by another operator";
 
+/** A v4 UUID: version nibble 4, RFC 4122 variant, lowercase hex. */
+const V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
 /** A review's optional fields (`by_role`) are omitted on purpose: a client built
  *  against an older API must still read a review without the census. */
 function makeReview(overrides: Partial<OperationReview> = {}): OperationReview {
@@ -164,6 +167,22 @@ async function flush(): Promise<void> {
     await Promise.resolve();
     await Promise.resolve();
   });
+}
+
+/**
+ * Plain-http looks exactly like this: the API is absent, so `typeof
+ * crypto.randomUUID === "function"` is false and a bare call throws TypeError.
+ * jsdom ships randomUUID, so a test that does not shadow it proves nothing.
+ */
+function withoutRandomUUID(): void {
+  Object.defineProperty(globalThis.crypto, "randomUUID", {
+    configurable: true,
+    value: undefined,
+  });
+}
+
+function restoreRandomUUID(): void {
+  Reflect.deleteProperty(globalThis.crypto, "randomUUID");
 }
 
 /** The steps out of index order in the payload, in order in the hook's view. */
@@ -316,6 +335,31 @@ describe("useOperationRun submit", () => {
     expect(result.current.submitFailure).toBe(submitRefusal);
     expect(result.current.operation).toBeNull();
     expect(result.current.busy).toBe(false);
+  });
+});
+
+describe("useOperationRun submit on a plain-http origin", () => {
+  afterEach(() => {
+    restoreRandomUUID();
+  });
+
+  it("mints a v4 key where randomUUID is undefined, and reuses it for a second click", async () => {
+    // The defect this pins: the key is minted on the first RENDER, so a mount on
+    // a plain-http origin threw before the panel (or its submit button) ever
+    // painted. The fallback key is still one per mount.
+    withoutRandomUUID();
+    const { result } = renderRun();
+    await waitFor(() => expect(result.current.plan).not.toBeNull());
+
+    await act(async () => {
+      await result.current.submit();
+      await result.current.submit();
+    });
+
+    const keys = submitOperationMock.mock.calls.map(([input]) => input.idempotencyKey);
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toMatch(V4);
+    expect(keys[1]).toBe(keys[0]);
   });
 });
 

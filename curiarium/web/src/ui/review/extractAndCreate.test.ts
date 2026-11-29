@@ -26,6 +26,26 @@ const ARCHIVE = "import/01_Fates End - Wizard Tower.zip";
 const TWIN = "import/01_Fates End - Wizard Tower";
 const PROJECT = "01_Fates End - Wizard Tower";
 
+/** A v4 UUID: version nibble 4, RFC 4122 variant, lowercase hex. */
+const V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+/**
+ * Plain-http looks exactly like this: the API is absent, so `typeof
+ * crypto.randomUUID === "function"` is false and a bare call throws TypeError.
+ * The runtime also ships randomUUID, so a test that does not shadow it proves
+ * nothing.
+ */
+function withoutRandomUUID(): void {
+  Object.defineProperty(globalThis.crypto, "randomUUID", {
+    configurable: true,
+    value: undefined,
+  });
+}
+
+function restoreRandomUUID(): void {
+  Reflect.deleteProperty(globalThis.crypto, "randomUUID");
+}
+
 function archiveEntries(count: number): ArchiveEntry[] {
   return Array.from({ length: count }, (_unused, index) => ({
     path: `01_Wizard/part-${index}.stl`,
@@ -495,6 +515,35 @@ describe("runExtractAndCreate", () => {
 
     expect(submits).toEqual([{ planId: `plan:${ARCHIVE}`, idempotencyKey: "key-1" }]);
     expect(outcome).toEqual({ kind: "created", project_id: "p1", name: PROJECT });
+  });
+
+  it("mints a v4 key when the deps inject none and randomUUID is undefined", async () => {
+    // The defect this pins: `crypto.randomUUID` is secure-context-only, so a
+    // plain-http origin threw between the plan and the submit. The injected-key
+    // seam is unchanged - this is the DEFAULT minter under that shadow.
+    withoutRandomUUID();
+    const submits: { planId: string; idempotencyKey: string }[] = [];
+    try {
+      await runExtractAndCreate({
+        archivePath: ARCHIVE,
+        name: PROJECT,
+        deps: {
+          plan: async input => operationPlan({ target: input.target }),
+          submit: async input => {
+            submits.push(input);
+            return operation({ status: "queued", steps: [] });
+          },
+          read: async () => operation(),
+          pause: async () => {},
+          // No `newKey`: the module's own default minter is what is under test.
+        },
+      });
+    } finally {
+      restoreRandomUUID();
+    }
+
+    expect(submits).toHaveLength(1);
+    expect(submits[0].idempotencyKey).toMatch(V4);
   });
 
   it("polls the row until the runner reaches a terminal status", async () => {

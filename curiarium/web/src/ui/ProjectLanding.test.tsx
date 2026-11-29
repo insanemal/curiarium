@@ -1188,6 +1188,22 @@ function driftNotice(): HTMLElement | null {
 
 const BUNDLE_MARKER = { key: "Hydra", groups: [{ name: "Hydra", model_count: 3 }] };
 
+/**
+ * Plain-http looks exactly like this: the API is absent, so `typeof
+ * crypto.randomUUID === "function"` is false and a bare call throws TypeError.
+ * jsdom ships randomUUID, so a test that does not shadow it proves nothing.
+ */
+function withoutRandomUUID(): void {
+  Object.defineProperty(globalThis.crypto, "randomUUID", {
+    configurable: true,
+    value: undefined,
+  });
+}
+
+function restoreRandomUUID(): void {
+  Reflect.deleteProperty(globalThis.crypto, "randomUUID");
+}
+
 /** The adopt plan the page asks for on a grown folder: 3 models in one real
  *  group, plus the root bucket the server keeps so its sum stays checkable. The
  *  label it promises is "Add 3 files in 1 group". */
@@ -1539,5 +1555,28 @@ describe("ProjectLanding bundle drift", () => {
     expect(screen.getByRole("button", { name: "Attach files" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Attach folder" })).toBeTruthy();
     expect(addProjectAssetsMock).not.toHaveBeenCalled();
+  });
+
+  it("mounts the adopt panel on a plain-http origin, where randomUUID is undefined", async () => {
+    // The defect this pins: the adopt panel mounts `useOperationRun`, which mints
+    // its key on the first render - so on a plain-http LAN origin a project with
+    // drift could not be opened at all: the panel threw and took the page with it.
+    withoutRandomUUID();
+    try {
+      getProjectBundleDriftMock.mockResolvedValue({
+        state: "known",
+        count: 3,
+        asset_ids: ["a", "b", "c"],
+      });
+      planOperationMock.mockResolvedValue(makeAdoptPlan());
+      submitOperationMock.mockReturnValue(new Promise<Operation>(() => {}));
+      render(<DriftHarness project={makeProject({ metadata_json: { _bundle: BUNDLE_MARKER } })} />);
+
+      expect(await screen.findByText("3 parts in this folder are not in the project")).toBeTruthy();
+      expect(driftNotice()).not.toBeNull();
+      expect(screen.getAllByRole("button", { name: "Add 3 files in 1 group" })).toHaveLength(1);
+    } finally {
+      restoreRandomUUID();
+    }
   });
 });
