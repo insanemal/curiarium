@@ -3,7 +3,7 @@ import React from "react";
 import type { AssetCounts } from "../../lib/api/assets";
 import type { BundleReport } from "../../lib/api/bundles";
 import type { TrashList } from "../../lib/api/trash";
-import type { ReviewQueueKey } from "../views";
+import type { ReviewQueueKey } from "../../lib/route";
 import { needsDecision } from "./bundleRows";
 import type { BundleDetectState } from "./useBundleDetect";
 import type { MountImportState } from "./useMountImport";

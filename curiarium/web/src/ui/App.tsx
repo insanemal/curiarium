@@ -3,13 +3,16 @@ import UploadBar from "./UploadBar";
 import AssetGrid from "./asset-grid/AssetGrid";
 import Sidebar from "./Sidebar";
 import ProjectView from "./ProjectView";
-import WorkspaceHeader from "./WorkspaceHeader";
 import FolderDrawer from "./FolderDrawer";
+import StatusBar from "./StatusBar";
+import DestinationNav from "./DestinationNav";
+import NotFound from "./NotFound";
 import Login from "./Login";
 import AuditLog from "./AuditLog";
 import NotPermitted from "./NotPermitted";
 import ErrorBoundary from "./ErrorBoundary";
 import UploadQueuePanel from "./UploadQueuePanel";
+import { ActiveWorkPanel } from "./ActiveWorkChip";
 import {
   UnauthorizedError,
   apiHealth,
@@ -33,21 +36,37 @@ import {
   storeRefreshToken,
   storeToken,
 } from "../lib/auth";
-import { logoForTheme } from "../lib/brand";
-import { type AppSettings, loadSettings, resolveTheme, saveSettings } from "../lib/settings";
-import { type LibraryMode, loadMode, saveMode } from "../lib/mode";
+import {
+  type AppSettings,
+  type ThemeId,
+  loadSettings,
+  resolveTheme,
+  saveSettings,
+} from "../lib/settings";
 import { useSessionRole } from "./useSessionRole";
-// Imported from the domain module, not the `../lib/api` barrel: `App.role.test.tsx`
-// and `App.mode.test.tsx` replace that barrel with a fixed object, so a new named
-// import from it would throw "No export is defined on the mock" in files outside
-// this ticket's touch-set. `ui/deferredFileGrants.test.tsx` sets the same precedent
-// by importing `../lib/api/grants` directly.
+// Imported from the domain module, not the `../lib/api` barrel: `App.role.test.tsx
+// and the other App-level suites replace that barrel with a fixed object, so a
+// new named import from it would throw "No export is defined on the mock" in
+// files outside this ticket's touch-set. `ui/deferredFileGrants.test.tsx` sets
+// the same precedent by importing `../lib/api/grants` directly.
 import { OidcExchangeError, exchangeOidcCode } from "../lib/api/auth";
-import { BACK_TO_MODE_LABEL, type ActiveView, type ReviewQueueKey } from "./views";
+import {
+  folderHref,
+  libraryHref,
+  projectHref,
+  projectsHref,
+  redirectFor,
+  reviewHref,
+  routeKey,
+  settingsHref,
+  type ReviewQueueKey,
+} from "../lib/route";
+import { currentPath, navigate } from "../lib/navigation";
+import { useRoute } from "./useRoute";
+import { useActiveWork } from "./operations/useActiveWork";
 import BundleReviewView from "./review/BundleReviewView";
 import ImportsReviewView from "./review/ImportsReviewView";
 import MissingFilesReviewView from "./review/MissingFilesReviewView";
-import ScanStorageAction from "./review/ScanStorageAction";
 import TrashQueueView from "./review/TrashQueue";
 import { useBundleDetect } from "./review/useBundleDetect";
 import { useMountImport } from "./review/useMountImport";
@@ -62,8 +81,8 @@ import { useNarrowLayout } from "./useNarrowLayout";
 
 const DEFAULT_REFRESH_SECONDS = 900; // 15 minutes: the access token lifetime
 
-/** The rail's DOM id: the narrow header's toggle points `aria-controls` at it. */
-const DRAWER_ID = "library-folders";
+/** The rail's DOM id: the status bar's toggle points `aria-controls` at it. */
+const RAIL_ID = "app-rail";
 
 // Settings is not needed to render the library, so it is fetched on demand and
 // lands in its own chunk.
@@ -121,66 +140,37 @@ function clearSsoFragment(): void {
   window.history.replaceState(null, "", window.location.pathname + window.location.search);
 }
 
-type AppProps = {
-  /**
-   * The boot mode, decided once before the first paint by
-   * `lib/modeBootstrap.ts`. Omitted only by tests that render App directly, in
-   * which case the stored mode is read on mount.
-   */
-  initialMode?: LibraryMode;
-  /**
-   * The boot probe's project list, already fetched by `lib/modeBootstrap.ts`,
-   * so seeding the grid from it costs no second request. It must be read as a
-   * prop, never consumed (no take-once read in a `useState` initialiser): that
-   * initialiser is impure under StrictMode. `null`/omitted means "no list", and
-   * the project-list effect fetches one.
-   */
-  initialProjects?: Project[] | null;
-};
+/**
+ * The narrow drawer's toggle is the bar's first control and is the only
+ * destination-shaped control outside the rail, so it is where focus lands when
+ * a route change leaves nothing focused. At wide the rail's own active
+ * destination link is mounted and visible, so that link takes focus instead.
+ */
+function focusRailDestination(): void {
+  if (typeof document === "undefined") return;
+  const link = document.querySelector<HTMLElement>(
+    'nav[aria-label="Destinations"] a[aria-current="page"]',
+  );
+  link?.focus();
+}
 
-export default function App({ initialMode, initialProjects }: AppProps = {}) {
+export default function App() {
   const [token, setToken] = React.useState<string | null>(() => readToken());
   // Generation counter for "assets changed". The grid consumes it to refetch in
   // place; it no longer remounts the grid, so view state (search, sort,
   // selection, loaded pages, scroll) survives uploads and mutations.
   const [assetsVersion, setAssetsVersion] = React.useState(0);
-  const [folderId, setFolderId] = React.useState<string | null>(null);
-  // Files mode's third pile: the library root only (`folder_id IS NULL`).
-  // Mutually exclusive with `folderId`, and never set alongside it.
-  const [unfiled, setUnfiled] = React.useState(false);
   const [folderVersion, setFolderVersion] = React.useState(0);
   // Counts generation. A move is reconciled locally and never bumps
   // `assetsVersion`, so the grid reports it through `handleAssetsFiled`.
   const [countsVersion, setCountsVersion] = React.useState(0);
   const [counts, setCounts] = React.useState<AssetCounts | null>(null);
-  // Top-level browsing mode, persisted per browser. The two panes are mounted
-  // lazily (on first visit) and then kept mounted, so each mode keeps its own
-  // selection/search/sidebar state while the other is hidden.
-  // App no longer derives the mode from the project list: the boot decision is
-  // made before first paint by `lib/modeBootstrap.ts` and passed in, so nothing
-  // here may flip it after mount. The stored read is only the direct-render
-  // fallback (tests); it is never consulted when `initialMode` is given.
-  const [mode, setMode] = React.useState<LibraryMode>(() => initialMode ?? loadMode());
-  const [visitedModes, setVisitedModes] = React.useState(() => ({
-    files: mode === "files",
-    projects: mode === "projects",
-  }));
-  const [openProjectId, setOpenProjectId] = React.useState<string | null>(null);
-  const [projects, setProjects] = React.useState<Project[] | null>(() => initialProjects ?? null);
-  // The `assetsVersion` the seeded list is valid for; `null` when there is no
-  // seed. A boot list is current as of version 0, which is what keeps the list
-  // effect below from re-fetching it - while a later mutation bump still
-  // refetches.
-  //
-  // Captured once, like the seed itself, and never updated: it describes the
-  // list `projects` started with, so reading it from a later prop (or stamping
-  // it after a fetch) would make the guard describe a list App no longer holds.
-  // Never moving off the seed's version is deliberate - past it the effect
-  // behaves exactly as it did before the seed existed, which is how a re-login
-  // still refreshes the list.
-  const [projectsAsOf] = React.useState<number | null>(() =>
-    initialProjects != null ? 0 : null,
-  );
+  // The project list, fetched when the Projects destination is open. There is no
+  // boot seed any more: the URL decides the destination, so nothing has to
+  // decide a mode before the first paint (that was `lib/modeBootstrap.ts`). A
+  // cold `/projects` deep link therefore shows `ProjectView`'s own loading state
+  // for one round trip.
+  const [projects, setProjects] = React.useState<Project[] | null>(null);
   const [health, setHealth] = React.useState<HealthInfo | null>(null);
   const [tokenTtl, setTokenTtl] = React.useState<number | null>(null);
   const [sessionExpired, setSessionExpired] = React.useState(false);
@@ -192,33 +182,34 @@ export default function App({ initialMode, initialProjects }: AppProps = {}) {
   // The handoff code is single-use server-side, so the exchange must run once
   // even though React.StrictMode invokes effects twice.
   const ssoHandled = React.useRef<boolean>(false);
-  const [activeView, setActiveView] = React.useState<ActiveView>("library");
-  // Narrow-ness is decided once, here, and passed to both consumers (the
-  // header's toggle and the rail): a CSS-only drawer cannot gate `role="dialog"`,
+  // The ONE source of truth for where the app is. Everything that used to be
+  // `activeView`/`mode`/`folderId`/`unfiled`/`activeQueue`/`openProjectId` state
+  // is derived from it (ADR 0012): a destination that the address bar cannot
+  // name is a destination a deep link cannot restore.
+  const route = useRoute();
+  // Narrow-ness is decided once, here, and passed to both consumers (the bar's
+  // toggle and the rail): a CSS-only drawer cannot gate `role="dialog"`,
   // `aria-modal` or whether an off-screen rail stays focusable.
   const narrow = useNarrowLayout();
   const [drawerOpen, setDrawerOpen] = React.useState(false);
-  // A review destination is `(review, queue)`; the mode-shaped views ignore the
-  // queue. A URL/history model for either is a separate follow-up.
-  const [activeQueue, setActiveQueue] = React.useState<ReviewQueueKey>("bundles");
   // Sticky once the shell starts a scan from a surface outside the missing
-  // queue (the library header or a detection row). This is load-bearing: the
-  // poll loop is `enabled`-gated, so a header-started scan would never be polled
-  // and the status line would sit on "Scan in progress" forever.
+  // queue (the status bar or a detection row). This is load-bearing: the poll
+  // loop is `enabled`-gated, so a bar-started scan would never be polled and the
+  // status line would sit on "Scan in progress" forever.
   const [scanArmed, setScanArmed] = React.useState(false);
   const [settings, setSettings] = React.useState<AppSettings>(() => loadSettings());
   const [confirmingLogout, setConfirmingLogout] = React.useState(false);
+  // The work chip's disclosure. App owns it because the panel is appended after
+  // `<main>` (see the children-order comment in the returned tree) while the
+  // trigger lives in the bar.
+  const [workOpen, setWorkOpen] = React.useState(false);
   // Scroll container for the asset grid's virtualization (see useVirtualRows).
   const mainScrollRef = React.useRef<HTMLElement | null>(null);
-  // The folder drawer (narrow only): the rail's open state mirrored into a ref
-  // for the click handlers, the toggle that opens it, and the ... disclosure's
-  // trigger that takes focus back when a header destination unmounts.
+  // The rail's open state mirrored into a ref for the route-change effect: the
+  // value the sheet was RENDERED with decides whether focus returns to the
+  // toggle, because the state itself has already been read as "closing".
   const drawerOpenRef = React.useRef(false);
   const drawerToggleRef = React.useRef<HTMLButtonElement | null>(null);
-  const menuTriggerRef = React.useRef<HTMLButtonElement | null>(null);
-  // The header's Review entry: the landing target when leaving Review unmounts
-  // the control that was clicked.
-  const reviewButtonRef = React.useRef<HTMLButtonElement | null>(null);
   // Access token value the post-reload refresh was already fired for. The
   // refresh token is single-use server-side, so the one-shot must not fire
   // twice for the same access token (React.StrictMode runs effects twice).
@@ -240,26 +231,6 @@ export default function App({ initialMode, initialProjects }: AppProps = {}) {
     root.classList.toggle("theme-purple", resolvedTheme === "purple");
     root.classList.toggle("theme-blue", resolvedTheme === "blue");
   }, [resolvedTheme]);
-  // Leaving the Review destination unmounts the control that was clicked
-  // (the header's back control, named for the mode it returns to - "Back to
-  // files" or "Back to projects"), so the browser drops focus to <body> and a keyboard
-  // user restarts at the top of the document. Land on the header's Review entry
-  // instead - but only when nothing still-connected owns focus, so a click on a
-  // header control that stays mounted (Settings, Audit, the mode switch) is
-  // never stolen.
-  const previousView = React.useRef<ActiveView>(activeView);
-  React.useEffect(() => {
-    const previous = previousView.current;
-    previousView.current = activeView;
-    if (previous !== "review" || activeView === "review") return;
-    const active = document.activeElement as HTMLElement | null;
-    if (active && active !== document.body && active.isConnected) return;
-    // At narrow the Review entry lives inside the closed ... disclosure, so
-    // there is no Review button to land on: the disclosure's trigger takes it.
-    (reviewButtonRef.current ?? menuTriggerRef.current)?.focus();
-  }, [activeView]);
-  // The drawer-only wrappers read the ref rather than the state, so the value
-  // the sheet was rendered with decides whether focus returns to the toggle.
   React.useEffect(() => {
     drawerOpenRef.current = drawerOpen;
   }, [drawerOpen]);
@@ -318,14 +289,24 @@ export default function App({ initialMode, initialProjects }: AppProps = {}) {
   // editor must keep the queue without gaining any path to the purge.
   const canPurgeTrash = roleAtLeast(role, "admin");
 
+  // The route, resolved into the props each screen takes. A folder id and the
+  // unfiled scope are mutually exclusive by construction: `/library/unfiled`
+  // parses to no folder, and the server 400s on the pair.
+  const folderId = route.name === "library" && route.scope === "folder" ? route.folderId : null;
+  const unfiled = route.name === "library" && route.scope === "unfiled";
+  // The Review destination is open. Stated once: every queue read, the missing
+  // scan's arm and the tablist's `enabled` gate read this, never the raw URL.
+  const reviewOpen = route.name === "review";
+  const projectId = route.name === "projects" ? route.projectId : null;
+  const settingsSection = route.name === "settings" ? route.section : null;
+
   // Each queue owns its own data. `enabled` includes `reviewOpen` and the
   // resolved queue key so a fetch happens per entry, not per app load: the app
   // does not pay a whole-library walk or a ledger read just to paint a badge,
   // and entering a queue is still exactly one fetch. Every guard and
-  // every fetch reads the same derived key, never the stored one: a viewer's
-  // stored `bundles` must neither render the bundle queue nor arm its walk.
-  const resolvedQueue = resolveQueue(role, activeQueue);
-  const reviewOpen = activeView === "review";
+  // every fetch reads the same derived key, never the URL's raw one: a viewer's
+  // `/review/bundles` must neither render the bundle queue nor arm its walk.
+  const resolvedQueue = resolveQueue(role, reviewOpen && route.name === "review" ? route.queue : null);
   const bundleReview = useBundleDetect({
     enabled: canContribute && reviewOpen && resolvedQueue === "bundles",
     onUnauthorized: handleUnauthorized,
@@ -350,9 +331,8 @@ export default function App({ initialMode, initialProjects }: AppProps = {}) {
   // history; only Cancel and Undo are contribute, and the queue hides them. The
   // badge is its own `activeCount`, so the badge is a dash until the queue is
   // opened once. `enabled` names both `reviewOpen` and the resolved key: a fetch
-  // happens per entry and never on app load, and an INVISIBLE stored key (say
-  // "operations" held by a role that cannot see it) arms nothing, because the
-  // resolved key - never the stored one - is what arms it.
+  // happens per entry and never on app load, and a queue the role cannot see
+  // arms nothing, because the resolved key - never the raw one - is what arms it.
   const operationsReview = useOperationsQueue({
     enabled: canRead && reviewOpen && resolvedQueue === "operations",
     onUnauthorized: handleUnauthorized,
@@ -367,25 +347,25 @@ export default function App({ initialMode, initialProjects }: AppProps = {}) {
     operationsReview.activeCount,
   );
 
-  const handleOpenReview = React.useCallback((key: ReviewQueueKey) => {
-    setActiveQueue(key);
-    setActiveView("review");
-  }, []);
-
-  // The header's Review entry opens the destination, not a queue: the row that
-  // is already resolved stays the one open, and a role with no visible queue
-  // has no entry to click.
-  const handleOpenReviewDestination = React.useCallback(() => {
-    if (resolvedQueue) setActiveView("review");
-  }, [resolvedQueue]);
-
   const handleFoldersChanged = React.useCallback(() => {
     setFolderVersion(v => v + 1);
   }, []);
 
+  // The shell's active-work status read. Three narrow `state=` reads, polled
+  // only while something is moving; `refresh` lets the shell re-read the moment
+  // it starts work itself rather than waiting for the next tick.
+  const activeWork = useActiveWork({ onUnauthorized: handleUnauthorized });
+  // Held in a local so the callbacks below depend on the hook's stable
+  // `refresh` rather than on a member expression of a fresh object each render.
+  const refreshActiveWork = activeWork.refresh;
+
   const handleAssetsChanged = React.useCallback(() => {
     setAssetsVersion(n => n + 1);
-  }, []);
+    // A mutation is exactly the moment the chip's answer can be stale, and the
+    // poll only runs while something is already active - so a mutation that
+    // STARTS a long operation would otherwise leave the chip empty.
+    refreshActiveWork();
+  }, [refreshActiveWork]);
 
   const handleAssetsFiled = React.useCallback(() => {
     setCountsVersion(v => v + 1);
@@ -412,10 +392,11 @@ export default function App({ initialMode, initialProjects }: AppProps = {}) {
   const runLibraryScan = libraryScan.run;
   const scanFromShell = React.useCallback(() => {
     // Arming is sticky and happens BEFORE run(): the poll loop only exists while
-    // `enabled`, and the header/detail mounts are outside the missing queue.
+    // `enabled`, and the bar/detail mounts are outside the missing queue.
     setScanArmed(true);
     void runLibraryScan();
-  }, [runLibraryScan]);
+    refreshActiveWork();
+  }, [runLibraryScan, refreshActiveWork]);
 
   // Whole-library counts for the sidebar's rows and the review badges: total,
   // root and flagged-missing. Deliberately unfiltered,
@@ -443,30 +424,43 @@ export default function App({ initialMode, initialProjects }: AppProps = {}) {
     };
   }, [authRequired, token, assetsVersion, folderVersion, countsVersion, handleUnauthorized]);
 
-  // Selecting anything (a folder or All files) is a files-mode action: Settings'
-  // "Scan now" and folder navigation call this while the projects pane may be
-  // active, so the selection has to bring the files pane back into view.
-  const showFilesView = React.useCallback(() => {
-    saveMode("files");
-    setMode("files");
-    setVisitedModes(prev => (prev.files ? prev : { ...prev, files: true }));
-    setActiveView("library");
-  }, []);
+  /**
+   * `/review` names the destination, not a queue: which queue it opens is a
+   * permission question, so the resolved key is written back into the URL with
+   * a replace. A role with no visible queue has nothing to write, and renders
+   * `NotPermitted` (the API answers 403 anyway; the client is not the boundary).
+   */
+  React.useEffect(() => {
+    if (!reviewOpen) return;
+    if (resolvedQueue === null) return;
+    if (route.name === "review" && route.queue === resolvedQueue) return;
+    navigate(reviewHref(resolvedQueue), { replace: true });
+  }, [route, reviewOpen, resolvedQueue]);
 
-  const handleSelectFolder = React.useCallback((id: string | null) => {
-    setFolderId(id);
-    // Any folder (or All files) leaves the Unfiled pile.
-    setUnfiled(false);
-    showFilesView();
-  }, [showFilesView]);
+  /**
+   * A route change closes the narrow sheet WITHOUT touching focus, unless the
+   * control that was activated lives inside the sheet - then the sheet's own
+   * toggle takes focus back, because the row it landed on is now hidden.
+   */
+  React.useEffect(() => {
+    if (drawerOpenRef.current) drawerToggleRef.current?.focus();
+    setDrawerOpen(false);
+  }, [route]);
 
-  const handleSelectUnfiled = React.useCallback(() => {
-    // The two views are exclusive, and an unfiled listing must never also carry
-    // a folder id (the server 400s on that pair).
-    setFolderId(null);
-    setUnfiled(true);
-    showFilesView();
-  }, [showFilesView]);
+  /**
+   * A route change is a new screen, so it starts at the top - and if the control
+   * that was clicked unmounted with the previous destination (a card opening a
+   * project, a queue opening its work), the browser dropped focus to `<body>`
+   * and a keyboard user would restart at the top of the document. Land on the
+   * rail's active destination link, which stays mounted. A control that is still
+   * connected kept focus on purpose and is left alone.
+   */
+  React.useEffect(() => {
+    if (mainScrollRef.current) mainScrollRef.current.scrollTop = 0;
+    const active = document.activeElement as HTMLElement | null;
+    if (active && active !== document.body && active.isConnected) return;
+    focusRailDestination();
+  }, [route]);
 
   /** Closing the sheet always hands focus back to the control that opened it. */
   const closeDrawer = React.useCallback(() => {
@@ -478,73 +472,33 @@ export default function App({ initialMode, initialProjects }: AppProps = {}) {
     setDrawerOpen(current => !current);
   }, []);
 
-  // Drawer-only wrappers: closing the sheet belongs to the sheet, so it cannot
-  // live in `handleSelectFolder` - that handler also serves the grid's
-  // breadcrumbs and both review views, where closing would steal focus from the
-  // crumb that was just clicked. The ref is read BEFORE the selection, so only
-  // a selection made while the sheet was actually open closes it.
-  const selectFromDrawer = React.useCallback(
-    (id: string | null) => {
-      const wasOpen = drawerOpenRef.current;
-      handleSelectFolder(id);
-      if (wasOpen) closeDrawer();
-    },
-    [handleSelectFolder, closeDrawer],
-  );
-
-  const unfiledFromDrawer = React.useCallback(() => {
-    const wasOpen = drawerOpenRef.current;
-    handleSelectUnfiled();
-    if (wasOpen) closeDrawer();
-  }, [handleSelectUnfiled, closeDrawer]);
-
-  // A mode or view change closes the sheet WITHOUT touching focus: the control
-  // the operator activated keeps it. A width change deliberately does not reset
-  // `drawerOpen`, so a narrow -> wide -> narrow cycle cannot re-steal focus.
-  React.useEffect(() => {
-    setDrawerOpen(false);
-  }, [mode, activeView]);
-
-  const handleModeChange = React.useCallback((next: LibraryMode) => {
-    saveMode(next);
-    setMode(next);
-    setVisitedModes(prev => (prev[next] ? prev : { ...prev, [next]: true }));
-    // Switching mode must not throw the operator out of the queue: the REVIEW
-    // group is shared by both modes, so a review destination stays open.
-    setActiveView(view => (view === "review" ? view : "library"));
+  const handleSelectFolder = React.useCallback((id: string | null) => {
+    // A null id is the All files scope: one destination, two spellings of
+    // "no folder selected", and the URL is the only one that survives a reload.
+    navigate(id === null ? libraryHref() : folderHref(id));
   }, []);
 
   const handleOpenProject = React.useCallback((id: string) => {
-    setOpenProjectId(id);
-    setActiveView("library");
+    navigate(projectHref(id));
   }, []);
 
-  // A website import that created or joined a project lands the user on it.
-  // The project list only loads once projects mode was visited, so the bump
-  // of `assetsVersion` (the list effect's other dependency) refetches it even
-  // when the import happened from a first, files-mode session.
-  //
-  // `setActiveView("library")` is the part that makes this a LANDING. Without it
-  // `handleModeChange` keeps Review open - it ends with `setActiveView(view =>
-  // view === "review" ? view : "library")`, because switching mode must not throw
-  // the operator out of a queue - so a project created from the queue would set
-  // `openProjectId` and leave the queue on screen: the Projects radio checked,
-  // the project open behind it, and nothing the operator can see. The bundles
-  // queue is the only caller left - the upload bar imports nothing - and it is
-  // exactly the surface that can sit outside `library`, which is why the
-  // `setActiveView` call above is load-bearing rather than cosmetic.
-  const handleProjectImported = React.useCallback(
-    (projectId: string) => {
-      handleModeChange("projects");
-      setOpenProjectId(projectId);
-      setAssetsVersion(n => n + 1);
-      setActiveView("library");
-    },
-    [handleModeChange],
-  );
-
   const handleCloseProject = React.useCallback(() => {
-    setOpenProjectId(null);
+    navigate(projectsHref());
+  }, []);
+
+  const handleOpenReview = React.useCallback((key: ReviewQueueKey) => {
+    navigate(reviewHref(key));
+  }, []);
+
+  const handleThemeChange = React.useCallback((id: ThemeId) => {
+    setSettings(previous => ({ ...previous, theme: { ...previous.theme, selected: id } }));
+  }, []);
+
+  // A website import that created or joined a project lands the user on it: the
+  // project's own URL, which is what makes the landing survive a reload.
+  const handleProjectImported = React.useCallback((createdProjectId: string) => {
+    setAssetsVersion(n => n + 1);
+    navigate(projectHref(createdProjectId));
   }, []);
 
   // A project edit (title, cover, ...) returns the fresh row, so the card grid
@@ -581,23 +535,20 @@ export default function App({ initialMode, initialProjects }: AppProps = {}) {
   }, []);
 
   // One handler for all three effects of a delete, so React batches them into a
-  // single render: the open project is already closed on the render where its
-  // row disappears, and the version bump refetches counts.
+  // single render: the open project's own URL is left before its row disappears,
+  // and the version bump refetches counts.
   const handleProjectDeleted = React.useCallback((id: string) => {
     setProjects(list => (list ? list.filter(project => project.id !== id) : list));
-    setOpenProjectId(null);
     setAssetsVersion(n => n + 1);
-  }, []);
+    if (projectId === id) navigate(projectsHref());
+  }, [projectId]);
 
-  // The project list is App-owned: the sidebar and the project grid both render
-  // from it, and a mutation elsewhere (`assetsVersion`) can change its counts.
+  // The project list is App-owned: the project grid renders from it, and a
+  // mutation elsewhere (`assetsVersion`) can change its counts. It is fetched
+  // while the Projects destination is open - a cold `/projects` deep link pays
+  // one read and shows the view's own loading state meanwhile.
   React.useEffect(() => {
-    if (!visitedModes.projects) return;
-    // The boot list is current as of this version -> no second request. A
-    // mutation bump changes `assetsVersion` past it, so the list refetches from
-    // then on - as does anything else that re-runs this effect (a re-login, via
-    // `handleUnauthorized`), because the seed's stamp never moves.
-    if (projectsAsOf === assetsVersion) return;
+    if (route.name !== "projects") return;
     let cancelled = false;
     (async () => {
       try {
@@ -616,7 +567,7 @@ export default function App({ initialMode, initialProjects }: AppProps = {}) {
     return () => {
       cancelled = true;
     };
-  }, [visitedModes.projects, assetsVersion, projectsAsOf, handleUnauthorized]);
+  }, [route.name, assetsVersion, handleUnauthorized]);
 
   const handleLogout = () => {
     const refresh = readRefreshToken();
@@ -717,6 +668,23 @@ export default function App({ initialMode, initialProjects }: AppProps = {}) {
     })();
   }, [handleLogin]);
 
+  /**
+   * The URL decides where the operator is, and everything below only moves it.
+   *
+   * `/` and a non-canonical spelling (`/library/`) are replaced rather than
+   * pushed, so Back never walks through a spelling of where you already were.
+   *
+   * Declared AFTER the SSO effect on purpose: effects run in declaration order,
+   * and the handoff arrives as `/#sso_code=...`. A redirect that ran first would
+   * replace the address (dropping the fragment) before the exchange could read
+   * it, and the single-use code would be spent nowhere. The SSO effect strips
+   * the fragment synchronously, then this one canonicalises the path.
+   */
+  React.useEffect(() => {
+    const target = redirectFor(currentPath());
+    if (target) navigate(target, { replace: true });
+  }, [route]);
+
   if (authRequired && !token) {
     // A handoff in flight renders a placeholder rather than <Login>, so the
     // local password form never flashes before the exchange lands.
@@ -736,44 +704,47 @@ export default function App({ initialMode, initialProjects }: AppProps = {}) {
 
   return (
     <div className="h-screen flex flex-col">
-      <WorkspaceHeader
-        mode={mode}
-        onModeChange={handleModeChange}
-        activeView={activeView}
-        onOpenReview={handleOpenReviewDestination}
-        reviewButtonRef={reviewButtonRef}
-        onOpenSettings={() => setActiveView("settings")}
-        onOpenAudit={() => setActiveView("audit")}
+      {/* The one header landmark, and App's first child: the brand, where you
+          are, the API's health, the library's scan state, the theme, the
+          identity, the active-work chip and Log out. It carries no destination
+          links - those live in the rail - so it is a STATUS bar, not a second
+          navigation. */}
+      <StatusBar
+        route={route}
+        resolvedQueue={resolvedQueue}
         role={role}
         username={identity.username}
         kind={identity.kind}
+        themeId={settings.theme.selected}
+        resolvedTheme={resolvedTheme}
+        onThemeChange={handleThemeChange}
+        apiUp={apiUp}
+        libraryScan={libraryScan}
+        canContribute={canContribute}
+        onScan={scanFromShell}
+        activeWork={activeWork}
+        workOpen={workOpen}
+        onToggleWork={() => setWorkOpen(current => !current)}
         narrow={narrow}
         drawerOpen={drawerOpen}
         onToggleDrawer={handleToggleDrawer}
-        drawerId={DRAWER_ID}
         drawerToggleRef={drawerToggleRef}
-        menuTriggerRef={menuTriggerRef}
+        onLogout={() => setConfirmingLogout(true)}
       />
       <div className="flex min-h-0 flex-1">
-        {/* One stable rail node at every width; below the breakpoint it is the
-            folder sheet (role=dialog, focus trap, Escape). The `visitedModes.files`
-            guard keeps its lazy mount: the tree is created on the first visit and
-            then only hidden, so its search and selection survive a mode switch. */}
-        <FolderDrawer
-          id={DRAWER_ID}
-          mode={mode}
-          narrow={narrow}
-          open={drawerOpen}
-          onClose={closeDrawer}
-        >
-          {visitedModes.files && (
+        {/* One stable rail node at every width and every destination; below the
+            breakpoint it is the sheet (role=dialog, focus trap, Escape). Its
+            first child is the destination list; the folder tree is mounted only
+            on `/library*`, where it is a location picker - so `/audit` issues no
+            `/folders` read. */}
+        <FolderDrawer id={RAIL_ID} narrow={narrow} open={drawerOpen} onClose={closeDrawer}>
+          <DestinationNav role={role} route={route} resolvedQueue={resolvedQueue} />
+          {route.name === "library" && (
             <Sidebar
               selectedId={folderId}
-              onSelect={selectFromDrawer}
               unfiled={unfiled}
               totalCount={counts?.total ?? null}
               unfiledCount={counts?.unfiled ?? null}
-              onSelectUnfiled={unfiledFromDrawer}
               onFoldersChanged={handleFoldersChanged}
               foldersVersion={folderVersion}
               onAssetsChanged={handleAssetsChanged}
@@ -798,59 +769,30 @@ export default function App({ initialMode, initialProjects }: AppProps = {}) {
               )}
             </div>
           )}
-          <header className="flex items-center justify-between mb-4 gap-4 flex-wrap">
-            {activeView === "library" && (
-              <img
-                src={logoForTheme(resolvedTheme)}
-                alt="Curiarium"
-                className="h-40 w-auto max-w-[520px]"
-              />
-            )}
-            <div className="flex flex-wrap items-center gap-3">
-              {activeView === "library" && canContribute && (
-                <ScanStorageAction
-                  state={libraryScan}
-                  canContribute={canContribute}
-                  surface="header"
-                  onScan={scanFromShell}
-                />
-              )}
-              {/* Uploads always land in a files folder, so projects mode hides the bar. */}
-              {activeView === "library" && mode === "files" && (
-                <UploadBar
-                  canContribute={canContribute}
-                  folderId={folderId}
-                  onUploaded={handleAssetsChanged}
-                  onUnauthorized={handleUnauthorized}
-                />
-              )}
-              {activeView !== "library" && (
-                <button
-                  className="px-3 py-2 rounded-md border border-panel-strong text-sm"
-                  onClick={() => setActiveView("library")}
-                >
-                  {BACK_TO_MODE_LABEL[mode]}
-                </button>
-              )}
-              <button
-                onClick={() => setConfirmingLogout(true)}
-                className="px-3 py-2 rounded-md border border-panel-strong text-sm"
-              >
-                Log out
-              </button>
-            </div>
-          </header>
           {/* A rejected lazy chunk throws during render and React unwinds to
-              the nearest boundary. Keying by `activeView` means navigating to
-              another view (or back) recovers without a reload, and the shell
-              (rail, header, log out) sits outside the boundary so the screen is
-              never blank. */}
-          <ErrorBoundary key={activeView}>
-            {/* Same lazy-mount rule as the rail: each mode's grid is created on
-                first visit and then stays mounted (only hidden), so search, sort,
-                selection and loaded pages survive a mode switch. */}
-            {activeView === "library" && visitedModes.files && (
-              <div hidden={mode !== "files"}>
+              the nearest boundary. Keying by the DESTINATION means leaving it
+              and coming back recovers without a reload, and the shell (bar,
+              rail, Log out) sits outside the boundary so the screen is never
+              blank. */}
+          <ErrorBoundary key={routeKey(route)}>
+            {route.name === "library" && (
+              <>
+                {/* The Library's contribute row is part of the Library
+                    destination, not of a page header: it uploads into the
+                    folder the URL names. `Mf-wvvg` gives Library its single
+                    `Add files` entry; this only moves the existing bar. */}
+                <div className="mb-4">
+                  <UploadBar
+                    canContribute={canContribute}
+                    folderId={folderId}
+                    onUploaded={handleAssetsChanged}
+                    onUnauthorized={handleUnauthorized}
+                  />
+                </div>
+                {/* Only the current destination's screen is mounted: hidden-but-
+                    mounted panes went with the mode, so a round trip through
+                    another destination resets this one's filters (per-
+                    destination state in the URL is a later slice). */}
                 <AssetGrid
                   canContribute={canContribute}
                   canDelete={canDelete}
@@ -871,33 +813,31 @@ export default function App({ initialMode, initialProjects }: AppProps = {}) {
                   onProjectsChanged={handleAssetsChanged}
                   onProjectCreated={handleProjectCreated}
                 />
-              </div>
+              </>
             )}
-            {activeView === "library" && visitedModes.projects && (
-              <div hidden={mode !== "projects"}>
-                <ProjectView
-                  canContribute={canContribute}
-                  canDelete={canDelete}
-                  projects={projects}
-                  selectedProjectId={openProjectId}
-                  onOpenProject={handleOpenProject}
-                  onCloseProject={handleCloseProject}
-                  onProjectCreated={handleProjectCreated}
-                  onProjectUpdated={handleProjectUpdated}
-                  onProjectDeleted={handleProjectDeleted}
-                  onAssetsChanged={handleAssetsChanged}
-                  onFoldersChanged={handleFoldersChanged}
-                  assetsVersion={assetsVersion}
-                  onUnauthorized={handleUnauthorized}
-                  slicerSettings={settings.slicer}
-                  engravingSettings={settings.engraving}
-                  previewSettings={settings.previews}
-                  theme={resolvedTheme}
-                  scrollElementRef={mainScrollRef}
-                />
-              </div>
+            {route.name === "projects" && (
+              <ProjectView
+                canContribute={canContribute}
+                canDelete={canDelete}
+                projects={projects}
+                selectedProjectId={projectId}
+                onOpenProject={handleOpenProject}
+                onCloseProject={handleCloseProject}
+                onProjectCreated={handleProjectCreated}
+                onProjectUpdated={handleProjectUpdated}
+                onProjectDeleted={handleProjectDeleted}
+                onAssetsChanged={handleAssetsChanged}
+                onFoldersChanged={handleFoldersChanged}
+                assetsVersion={assetsVersion}
+                onUnauthorized={handleUnauthorized}
+                slicerSettings={settings.slicer}
+                engravingSettings={settings.engraving}
+                previewSettings={settings.previews}
+                theme={resolvedTheme}
+                scrollElementRef={mainScrollRef}
+              />
             )}
-            {activeView === "settings" && (
+            {route.name === "settings" && (
               <React.Suspense fallback={<SettingsLoading />}>
                 <Settings
                   settings={settings}
@@ -906,23 +846,40 @@ export default function App({ initialMode, initialProjects }: AppProps = {}) {
                   role={role}
                   username={identity.username}
                   kind={identity.kind}
+                  // The section is the URL. `Settings` asks for the root with a
+                  // `replace` when the token is not a section it knows, so a
+                  // stale bookmark lands on `/settings` instead of a blank pane.
+                  section={settingsSection}
+                  onSectionChange={section =>
+                    // Opening a section is a step the operator can walk back
+                    // through; going back to the root replaces, so the menu does
+                    // not pile up one history entry per visit. The unknown-token
+                    // case lands here as `null` too, which is why it is a
+                    // replace and not a second entry.
+                    navigate(settingsHref(section), { replace: section === null })
+                  }
                 />
               </React.Suspense>
             )}
-            {activeView === "review" && (
-              <>
-                <ReviewQueueTabs
-                  activeQueue={resolvedQueue}
-                  counts={reviewCounts}
-                  onSelect={handleOpenReview}
-                  role={role}
-                />
-                {/* One tabpanel for whichever queue the role may actually open: a
-                    stored key the role cannot see is resolved away, so the panel
-                    and the selected tab always name the same queue - the row reads
-                    the resolved key too, because a tablist with no selected tab
-                    would leave the panel labelled by an unselected one. */}
-                {resolvedQueue !== null && (
+            {route.name === "review" &&
+              (resolvedQueue === null ? (
+                // No visible queue for this role: a 403-equivalent screen, never
+                // a blank one, and the rail stays to say where you can go.
+                <NotPermitted />
+              ) : (
+                <>
+                  <ReviewQueueTabs
+                    activeQueue={resolvedQueue}
+                    counts={reviewCounts}
+                    onSelect={handleOpenReview}
+                    role={role}
+                  />
+                  {/* One tabpanel for whichever queue the role may actually open:
+                      the URL's key is resolved away when the role cannot see it,
+                      so the panel and the selected tab always name the same queue
+                      - the row reads the resolved key too, because a tablist with
+                      no selected tab would leave the panel labelled by an
+                      unselected one. */}
                   <div
                     role="tabpanel"
                     id={`review-tabpanel-${resolvedQueue}`}
@@ -986,13 +943,18 @@ export default function App({ initialMode, initialProjects }: AppProps = {}) {
                       />
                     )}
                   </div>
-                )}
-              </>
-            )}
-            {activeView === "audit" && !roleAtLeast(role, "admin") && <NotPermitted />}
-            {activeView === "audit" && roleAtLeast(role, "admin") && (
-              <AuditLog onUnauthorized={handleUnauthorized} />
-            )}
+                </>
+              ))}
+            {route.name === "audit" &&
+              (roleAtLeast(role, "admin") ? (
+                <AuditLog onUnauthorized={handleUnauthorized} />
+              ) : (
+                // The API answers 403; this is the screen that says so, with the
+                // rail still present. Not a blank page, and not a redirect: the
+                // address stays where the operator put it.
+                <NotPermitted />
+              ))}
+            {route.name === "notFound" && <NotFound pathname={route.pathname} />}
           </ErrorBoundary>
         </main>
         {/* App's conditional children are only ever APPENDED after <main> in
@@ -1004,6 +966,9 @@ export default function App({ initialMode, initialProjects }: AppProps = {}) {
             scroller; a remount is still a real loss, because it throws away the
             grid's search, selection and loaded pages. */}
         {narrow && drawerOpen && <div className="folder-drawer-scrim" aria-hidden="true" />}
+        {/* The chip's details panel: non-modal, appended after <main> for the
+            reason above, and it traps no focus because it is not a dialog. */}
+        <ActiveWorkPanel state={activeWork} open={workOpen} />
       </div>
       {confirmingLogout && (
         <ConfirmDialog

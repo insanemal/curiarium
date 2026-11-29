@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 vi.mock("../lib/api", () => ({
   UnauthorizedError: class UnauthorizedError extends Error {},
@@ -16,7 +16,19 @@ vi.mock("../lib/api", () => ({
   refreshToken: vi.fn(),
 }));
 
-vi.mock("../lib/settings", () => ({
+// The shell's active-work chip is three `GET /operations` reads at every App
+// mount; the test that gives the chip something to say overrides this, and
+// everywhere else an empty ledger keeps the reads off the network.
+vi.mock("../lib/api/operations", async importOriginal => ({
+  ...(await importOriginal<typeof import("../lib/api/operations")>()),
+  listOperations: vi.fn(async () => []),
+}));
+
+// The bar's theme picker reads the real `THEME_OPTIONS`, so only the storage and
+// theme functions are replaced; a bare object would leave the picker reading a
+// missing export.
+vi.mock("../lib/settings", async importOriginal => ({
+  ...(await importOriginal<typeof import("../lib/settings")>()),
   loadSettings: () => ({
     slicer: { enabled: false, selected: "orca" },
     engraving: { enabled: false, selected: "lightburn" },
@@ -31,69 +43,14 @@ vi.mock("../lib/settings", () => ({
   resolveTheme: () => "light",
 }));
 
+// The rail is real (it carries the destinations this file gates); the folder
+// tree inside it is not what is under test here.
 vi.mock("./Sidebar", () => ({ default: () => null }));
-// The switch is the only way to visit a second pane, so keep it interactive.
-vi.mock("./ModeSwitch", async () => {
-  const react = await import("react");
-  return {
-    default: ({ onChange }: { onChange: (mode: "files" | "projects") => void }) =>
-      react.createElement(
-        "div",
-        null,
-        react.createElement("button", { type: "button", onClick: () => onChange("files") }, "Switch to files"),
-        react.createElement("button", { type: "button", onClick: () => onChange("projects") }, "Switch to projects"),
-      ),
-  };
-});
-
-type HeaderProps = {
-  mode: "files" | "projects";
-  onModeChange: (mode: "files" | "projects") => void;
-  activeView?: "library" | "settings" | "audit" | "review";
-  onOpenSettings?: () => void;
-  onOpenAudit?: () => void;
-  role?: "admin" | "editor" | "contributor" | "viewer" | null;
-  username?: string | null;
-  kind?: string | null;
-};
-
-// The header renders the real utilities, so the audit gating is proven through
-// the component the app ships; the extra button stands in for a direct visit to
-// a hidden view (a demotion while it is open, or a future call site).
-vi.mock("./WorkspaceHeader", async () => {
-  const react = await import("react");
-  const { default: ModeSwitch } = await import("./ModeSwitch");
-  const { default: WorkspaceUtilities } = await import("./WorkspaceUtilities");
-  return {
-    default: ({
-      mode,
-      onModeChange,
-      activeView,
-      onOpenSettings,
-      onOpenAudit,
-      role,
-      username,
-      kind,
-    }: HeaderProps) =>
-      react.createElement(
-        "div",
-        null,
-        react.createElement(ModeSwitch, { mode, onChange: onModeChange }),
-        react.createElement("button", { type: "button", onClick: onOpenAudit }, "Open audit"),
-        react.createElement(WorkspaceUtilities, {
-          activeView,
-          onOpenSettings,
-          onOpenAudit,
-          role,
-          username,
-          kind,
-        }),
-      ),
-  };
-});
 
 // Both write-bearing panes render the two capabilities they received, so the
-// role gating is asserted from the DOM instead of from a prop spy.
+// role gating is asserted from the DOM instead of from a prop spy. Only one is
+// mounted at a time - the URL decides which - so the helper collects each as it
+// visits it.
 vi.mock("./ProjectView", async () => {
   const react = await import("react");
   return {
@@ -138,11 +95,13 @@ vi.mock("./UploadQueuePanel", async () => {
 vi.mock("./Login", () => ({ default: () => null }));
 
 import App from "./App";
-import { getMe, type Me } from "../lib/api";
+import { apiHealth, getMe, type Me } from "../lib/api";
+import { listOperations, type Operation } from "../lib/api/operations";
 import { storeToken } from "../lib/auth";
-import { MODE_STORAGE_KEY } from "../lib/mode";
 
+const apiHealthMock = vi.mocked(apiHealth);
 const getMeMock = vi.mocked(getMe);
+const listOperationsMock = vi.mocked(listOperations);
 
 function me(role: string): Me {
   return {
@@ -154,6 +113,23 @@ function me(role: string): Me {
     kind: "local",
   };
 }
+
+/** One in-flight row, so the bar's chip has something to say. Its shape is the
+ *  ledger's own; only the fields the chip reads are meaningful. */
+const RUNNING_OPERATION: Operation = {
+  id: "op-1",
+  workflow: "library-scan",
+  target: "",
+  status: "running",
+  submitted_by: "someone",
+  created_at: "2024-01-01T00:00:00Z",
+  started_at: "2024-01-01T00:00:00Z",
+  finished_at: null,
+  error: null,
+  undo_state: "none",
+  superseded_by: null,
+  steps: [],
+};
 
 /** jsdom may resolve `window.localStorage` to undefined; install a real one. */
 function installMemoryStorage(): void {
@@ -181,89 +157,157 @@ function installMemoryStorage(): void {
   Object.defineProperty(window, "localStorage", { configurable: true, value: storage });
 }
 
+/** Puts the address bar at `path` without a navigation, the way a deep link
+ *  arrives. */
+function startAt(path: string): void {
+  window.history.replaceState(null, "", path);
+}
+
+/** The rail's destination list: the one place a destination can be offered. */
+function destinations(): HTMLElement {
+  return screen.getByRole("navigation", { name: "Destinations" });
+}
+
 beforeEach(() => {
   installMemoryStorage();
   storeToken("access-token");
-  window.localStorage.setItem(MODE_STORAGE_KEY, "projects");
+  startAt("/library");
+  apiHealthMock.mockReset();
+  apiHealthMock.mockResolvedValue({ ok: true, auth_required: true });
   getMeMock.mockReset();
+  listOperationsMock.mockReset();
+  listOperationsMock.mockResolvedValue([]);
 });
 
 afterEach(() => {
   cleanup();
+  startAt("/");
 });
 
-describe("App role-gated navigation", () => {
-  it("hides the audit entry from a viewer", async () => {
+describe("App role-gated destinations (AC-3)", () => {
+  it("hides the Audit destination from a viewer", async () => {
     getMeMock.mockResolvedValue(me("viewer"));
 
     render(<App />);
 
     // `signed-in-role` is the positive signal that `/me` landed: before that
-    // the utilities also hide the entry, so absence alone would prove nothing.
+    // the rail also hides the entry, so absence alone would prove nothing.
     await waitFor(() => expect(screen.getByTestId("signed-in-role").textContent).toBe("viewer"));
-    expect(screen.getAllByRole("button", { name: "Settings" })).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: "Audit log" })).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "Switch to files" }));
-
-    expect(screen.getAllByRole("button", { name: "Settings" })).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: "Audit log" })).toBeNull();
+    const rail = destinations();
+    expect(within(rail).getByRole("link", { name: "Library" })).toBeTruthy();
+    expect(within(rail).getByRole("link", { name: "Settings" })).toBeTruthy();
+    expect(within(rail).queryByRole("link", { name: "Audit" })).toBeNull();
+    expect(screen.queryByText("Audit view")).toBeNull();
+    expect(window.location.pathname).toBe("/library");
   });
 
-  it("shows the audit entry to an admin and opens the page", async () => {
+  it("gives an admin the Audit link in the rail and opens the audit page from it", async () => {
     getMeMock.mockResolvedValue(me("admin"));
 
     render(<App />);
 
     await waitFor(() => expect(screen.getByTestId("signed-in-role").textContent).toBe("admin"));
-    expect(screen.getAllByRole("button", { name: "Settings" })).toHaveLength(1);
-    expect(screen.getAllByRole("button", { name: "Audit log" })).toHaveLength(1);
+    const auditLink = within(destinations()).getByRole("link", { name: "Audit" });
+    expect(auditLink.getAttribute("href")).toBe("/audit");
 
-    fireEvent.click(screen.getByRole("button", { name: "Switch to files" }));
+    fireEvent.click(auditLink);
 
-    expect(screen.getAllByRole("button", { name: "Settings" })).toHaveLength(1);
-    expect(screen.getAllByRole("button", { name: "Audit log" })).toHaveLength(1);
-    fireEvent.click(screen.getByRole("button", { name: "Audit log" }));
-
-    await screen.findByText("Audit view");
+    expect(await screen.findByText("Audit view")).toBeTruthy();
+    await waitFor(() => expect(window.location.pathname).toBe("/audit"));
     expect(screen.queryByText("Administrator access required.")).toBeNull();
   });
+});
 
-  it("shows a clean not-permitted state for a direct visit by a viewer", async () => {
-    getMeMock.mockResolvedValue(me("viewer"));
+describe("App /audit deep link by role (AC-3)", () => {
+  it.each(["viewer", "contributor"] as const)(
+    "renders the 403-equivalent screen inside the shell for a %s",
+    async role => {
+      getMeMock.mockResolvedValue(me(role));
+      startAt("/audit");
+
+      render(<App />);
+
+      await waitFor(() => expect(screen.getByTestId("signed-in-role").textContent).toBe(role));
+
+      // Both lines of the screen the API's own 403 would reach, not a blank page.
+      expect(await screen.findByText("Not permitted")).toBeTruthy();
+      expect(screen.getByText("Administrator access required.")).toBeTruthy();
+      // Inside the shell: the status bar and the rail are still there, so the
+      // screen says where you cannot go without stranding you.
+      expect(screen.getByRole("banner")).toBeTruthy();
+      expect(within(destinations()).getByRole("link", { name: "Library" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Log out" })).toBeTruthy();
+      // ...and it is neither the audit page nor a redirect: the address stays
+      // where the operator put it.
+      expect(screen.queryByText("Audit view")).toBeNull();
+      expect(window.location.pathname).toBe("/audit");
+    },
+  );
+
+  it("renders the audit log for an admin", async () => {
+    getMeMock.mockResolvedValue(me("admin"));
+    startAt("/audit");
 
     render(<App />);
 
-    await waitFor(() => expect(getMeMock).toHaveBeenCalled());
-    fireEvent.click(screen.getByRole("button", { name: "Open audit" }));
+    expect(await screen.findByText("Audit view")).toBeTruthy();
+    expect(screen.queryByText("Administrator access required.")).toBeNull();
+    expect(window.location.pathname).toBe("/audit");
+  });
 
-    await screen.findByText("Administrator access required.");
-    expect(screen.queryByText("Audit view")).toBeNull();
+  it("reaches the audit log for an auth-disabled session without calling /me", async () => {
+    // With auth off every route is open and `/me` answers 503, so the shell
+    // reports admin without asking: no token, no identity call.
+    window.localStorage.clear();
+    apiHealthMock.mockResolvedValue({ ok: true, auth_required: false });
+    startAt("/audit");
+
+    render(<App />);
+
+    expect(await screen.findByText("Audit view")).toBeTruthy();
+    expect(getMeMock).not.toHaveBeenCalled();
+    expect(screen.queryByText("Administrator access required.")).toBeNull();
   });
 });
 
 describe("App write gating by role", () => {
-  /** Visit the files pane too, so both panes are mounted and can be asserted. */
-  async function visitBothPanes() {
-    const { unmount } = render(<App />);
-    await waitFor(() => expect(getMeMock).toHaveBeenCalled());
-    fireEvent.click(await screen.findByRole("button", { name: "Switch to files" }));
-    await screen.findByTestId("asset-grid");
-    await screen.findByTestId("project-view");
-    return unmount;
+  /**
+   * Visits the Library and then the Projects destination, collecting each pane's
+   * capabilities as it goes (the URL mounts one destination at a time), plus the
+   * library's own upload surfaces, which only exist on `/library`.
+   */
+  async function capabilitySnapshot(role: string) {
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId("signed-in-role").textContent).toBe(role));
+
+    const grid = await screen.findByTestId("asset-grid");
+    const snapshot = {
+      uploadBar: screen.queryByText("Upload bar") !== null,
+      uploadQueue: screen.queryByText("Upload queue") !== null,
+      gridContribute: grid.dataset.canContribute,
+      gridDelete: grid.dataset.canDelete,
+    };
+
+    fireEvent.click(screen.getByRole("link", { name: "Projects" }));
+    const project = await screen.findByTestId("project-view");
+    return {
+      ...snapshot,
+      projectContribute: project.dataset.canContribute,
+      projectDelete: project.dataset.canDelete,
+    };
   }
 
-  it("gives a viewer no upload bar, no upload queue panel and no write capability", async () => {
+  it("gives a viewer no upload surface and no write capability", async () => {
     getMeMock.mockResolvedValue(me("viewer"));
 
-    await visitBothPanes();
+    const snapshot = await capabilitySnapshot("viewer");
 
-    expect(screen.queryByText("Upload bar")).toBeNull();
-    expect(screen.queryByText("Upload queue")).toBeNull();
-    expect(screen.getByTestId("asset-grid").dataset.canContribute).toBe("false");
-    expect(screen.getByTestId("asset-grid").dataset.canDelete).toBe("false");
-    expect(screen.getByTestId("project-view").dataset.canContribute).toBe("false");
-    expect(screen.getByTestId("project-view").dataset.canDelete).toBe("false");
+    expect(snapshot.uploadBar).toBe(false);
+    expect(snapshot.uploadQueue).toBe(false);
+    expect(snapshot.gridContribute).toBe("false");
+    expect(snapshot.gridDelete).toBe("false");
+    expect(snapshot.projectContribute).toBe("false");
+    expect(snapshot.projectDelete).toBe("false");
   });
 
   // The persona this ticket exists for. An editor and a viewer both pass with
@@ -273,26 +317,54 @@ describe("App write gating by role", () => {
   it("gives a contributor the upload surface but not the destructive capability", async () => {
     getMeMock.mockResolvedValue(me("contributor"));
 
-    await visitBothPanes();
+    const snapshot = await capabilitySnapshot("contributor");
 
-    expect(screen.getByText("Upload bar")).toBeTruthy();
-    expect(screen.getByText("Upload queue")).toBeTruthy();
-    expect(screen.getByTestId("asset-grid").dataset.canContribute).toBe("true");
-    expect(screen.getByTestId("asset-grid").dataset.canDelete).toBe("false");
-    expect(screen.getByTestId("project-view").dataset.canContribute).toBe("true");
-    expect(screen.getByTestId("project-view").dataset.canDelete).toBe("false");
+    expect(snapshot.uploadBar).toBe(true);
+    expect(snapshot.uploadQueue).toBe(true);
+    expect(snapshot.gridContribute).toBe("true");
+    expect(snapshot.gridDelete).toBe("false");
+    expect(snapshot.projectContribute).toBe("true");
+    expect(snapshot.projectDelete).toBe("false");
   });
 
   it("gives an editor the upload bar, the upload queue panel and write capability", async () => {
     getMeMock.mockResolvedValue(me("editor"));
 
-    await visitBothPanes();
+    const snapshot = await capabilitySnapshot("editor");
 
-    expect(screen.getByText("Upload bar")).toBeTruthy();
-    expect(screen.getByText("Upload queue")).toBeTruthy();
-    expect(screen.getByTestId("asset-grid").dataset.canContribute).toBe("true");
-    expect(screen.getByTestId("asset-grid").dataset.canDelete).toBe("true");
-    expect(screen.getByTestId("project-view").dataset.canContribute).toBe("true");
-    expect(screen.getByTestId("project-view").dataset.canDelete).toBe("true");
+    expect(snapshot.uploadBar).toBe(true);
+    expect(snapshot.uploadQueue).toBe(true);
+    expect(snapshot.gridContribute).toBe("true");
+    expect(snapshot.gridDelete).toBe("true");
+    expect(snapshot.projectContribute).toBe("true");
+    expect(snapshot.projectDelete).toBe("true");
+  });
+});
+
+describe("App permission honesty in the shell (AC-3)", () => {
+  it("gives a viewer no write control anywhere in the shell", async () => {
+    getMeMock.mockResolvedValue(me("viewer"));
+    // The chip is what makes "no Cancel/Undo" a claim instead of a tautology:
+    // there is active work, and the bar's chip still offers no way to act.
+    listOperationsMock.mockResolvedValue([RUNNING_OPERATION]);
+
+    render(<App />);
+
+    await waitFor(() => expect(screen.getByTestId("signed-in-role").textContent).toBe("viewer"));
+
+    // The status bar: the whole-root rescan is CONTRIBUTE, so there is no scan
+    // button (its read-only status line has nothing to report yet).
+    expect(screen.queryByRole("button", { name: /Scan library|Rescan/ })).toBeNull();
+    // The Library's route region: its upload control is contribute-gated, so
+    // nothing is there to upload with.
+    expect(screen.queryByRole("button", { name: /^Upload/ })).toBeNull();
+    expect(screen.queryByText("Upload bar")).toBeNull();
+    // The active-work chip exists (there is work), and it is read-only: a status
+    // that links to the queue, never a Cancel or an Undo.
+    const chip = await screen.findByRole("link", { name: /^Work: 1 active operation/ });
+    expect(chip.getAttribute("href")).toBe("/review/operations");
+    expect(within(screen.getByRole("banner")).queryByRole("button", { name: /Cancel|Undo/ })).toBeNull();
+    // The rail: Audit is admin-and-above.
+    expect(within(destinations()).queryByRole("link", { name: "Audit" })).toBeNull();
   });
 });

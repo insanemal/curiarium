@@ -61,7 +61,6 @@ function Harness({
   return (
     <FolderDrawer
       id="rail"
-      mode="files"
       narrow
       open={open}
       onClose={() => {

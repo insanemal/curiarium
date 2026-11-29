@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
@@ -86,6 +87,7 @@ import {
 } from "../lib/api/settings";
 import { getTrash, purgeTrash } from "../lib/api/trash";
 import type { AppSettings } from "../lib/settings";
+import type { Section } from "./settings/types";
 
 const createBundlesMock = vi.mocked(createBundles);
 const getBundleReportMock = vi.mocked(getBundleReport);
@@ -112,6 +114,36 @@ const settings: AppSettings = {
   previews: { mode: "automatic" },
 };
 
+type HarnessProps = {
+  role?: "admin" | "editor" | "contributor" | "viewer" | null;
+  onChange?: (next: AppSettings) => void;
+  /** The section token the URL would name; `null` is the Settings root. */
+  initialSection?: string | null;
+  onSectionChange?: (section: Section | null) => void;
+};
+
+/** The section is a route now, so `Settings` is controlled. This wrapper is the
+ *  smallest host that turns `onSectionChange` into a real state change: every
+ *  section-navigation test below still drives the component's public API. */
+function Harness({ role, onChange, initialSection = null, onSectionChange }: HarnessProps) {
+  const [section, setSection] = useState<string | null>(initialSection);
+
+  function handleSectionChange(next: Section | null): void {
+    onSectionChange?.(next);
+    setSection(next);
+  }
+
+  return (
+    <Settings
+      settings={settings}
+      onChange={onChange ?? (() => {})}
+      role={role}
+      section={section}
+      onSectionChange={handleSectionChange}
+    />
+  );
+}
+
 const storedStorage = {
   template: "{folder}/{model}/{filename}",
   default_template: "{folder}/{model}/{filename}",
@@ -123,7 +155,7 @@ const storedStorage = {
 
 /** Render Settings and navigate from the root menu into the storage section. */
 async function renderStorageSection() {
-  render(<Settings settings={settings} onChange={() => {}} role="admin" />);
+  render(<Harness onChange={() => {}} role="admin" />);
 
   fireEvent.click(await screen.findByRole("button", { name: /Storage Structure/ }));
 
@@ -209,7 +241,7 @@ describe("Settings storage scan removal", () => {
     "contributor",
     "viewer",
   ])("shows no rescan surface and makes no scan request for a %s", async role => {
-    render(<Settings settings={settings} onChange={() => {}} role={role} />);
+    render(<Harness onChange={() => {}} role={role} />);
 
     if (role === "admin") {
       fireEvent.click(await screen.findByRole("button", { name: /Storage Structure/ }));
@@ -268,7 +300,7 @@ describe("Settings trash removal", () => {
     "contributor",
     "viewer",
   ])("shows no trash surface and makes no trash request for a %s", async role => {
-    render(<Settings settings={settings} onChange={() => {}} role={role} />);
+    render(<Harness onChange={() => {}} role={role} />);
 
     if (role === "admin") {
       fireEvent.click(await screen.findByRole("button", { name: /Storage Structure/ }));
@@ -311,7 +343,7 @@ describe("Settings imports (AC-5)", () => {
 
   /** Render Settings and open the Import sources section for the given role. */
   async function renderImports(role: "admin" | "editor" | "contributor" | "viewer") {
-    render(<Settings settings={settings} onChange={() => {}} role={role} />);
+    render(<Harness onChange={() => {}} role={role} />);
     fireEvent.click(await screen.findByRole("button", { name: /Import sources/ }));
     // Positive control: the section has settled (the cookie copy rendered), so
     // the "never called" assertions below cannot pass on a not-yet-run effect.
@@ -352,7 +384,7 @@ describe("Settings imports (AC-5)", () => {
 
   it("scopes the cookie copy to rate limits and reports the remember opt-in", async () => {
     const onChange = vi.fn();
-    render(<Settings settings={settings} onChange={onChange} role="admin" />);
+    render(<Harness onChange={onChange} role="admin" />);
 
     fireEvent.click(await screen.findByRole("button", { name: /Import sources/ }));
 
@@ -372,7 +404,7 @@ describe("Settings imports (AC-5)", () => {
 
   it("lets an editor toggle remember-cookies in Import sources", async () => {
     const onChange = vi.fn();
-    render(<Settings settings={settings} onChange={onChange} role="editor" />);
+    render(<Harness onChange={onChange} role="editor" />);
 
     fireEvent.click(await screen.findByRole("button", { name: /Import sources/ }));
     fireEvent.click(await screen.findByLabelText(/Remember import cookies on this device/));
@@ -448,7 +480,7 @@ describe("Settings role gating", () => {
   });
 
   it("hides the admin-only storage section from a viewer", async () => {
-    render(<Settings settings={settings} onChange={() => {}} role="viewer" />);
+    render(<Harness onChange={() => {}} role="viewer" />);
 
     await screen.findByRole("button", { name: /Import sources/ });
     expect(screen.queryByRole("button", { name: /Storage Structure/ })).toBeNull();
@@ -456,12 +488,12 @@ describe("Settings role gating", () => {
 
   it("replaces the storage section with a notice when a non-admin opens it", async () => {
     const { rerender } = render(
-      <Settings settings={settings} onChange={() => {}} role="admin" />,
+      <Harness onChange={() => {}} role="admin" />,
     );
     fireEvent.click(await screen.findByRole("button", { name: /Storage Structure/ }));
     await screen.findByDisplayValue("{folder}/{model}/{filename}");
 
-    rerender(<Settings settings={settings} onChange={() => {}} role="viewer" />);
+    rerender(<Harness onChange={() => {}} role="viewer" />);
 
     expect(await screen.findByText("Administrator access required.")).toBeTruthy();
     expect(screen.queryByDisplayValue("{folder}/{model}/{filename}")).toBeNull();
@@ -469,14 +501,14 @@ describe("Settings role gating", () => {
 
   it("replaces the users section with a notice when the role is revalidated down", async () => {
     const { rerender } = render(
-      <Settings settings={settings} onChange={() => {}} role="admin" />,
+      <Harness onChange={() => {}} role="admin" />,
     );
     fireEvent.click(await screen.findByRole("button", { name: /Users/ }));
     await screen.findByText("Accounts that can sign in to this vault.");
 
-    // No URL to navigate to and the menu entry is hidden for non-admins, so a
-    // rerender is the honest test of "the role dropped while the section was open".
-    rerender(<Settings settings={settings} onChange={() => {}} role="viewer" />);
+    // The menu entry is hidden for non-admins, so a rerender at the same URL is
+    // the honest test of "the role dropped while the section was open".
+    rerender(<Harness onChange={() => {}} role="viewer" />);
 
     expect(await screen.findByText("Administrator access required.")).toBeTruthy();
     expect(screen.queryByText("Accounts that can sign in to this vault.")).toBeNull();
@@ -494,7 +526,7 @@ describe("Settings sessions", () => {
   });
 
   it("opens the sessions section for a viewer and loads the device list once", async () => {
-    render(<Settings settings={settings} onChange={() => {}} role="viewer" />);
+    render(<Harness onChange={() => {}} role="viewer" />);
 
     fireEvent.click(await screen.findByRole("button", { name: /Sessions/ }));
 
@@ -509,11 +541,45 @@ describe("Settings two-factor", () => {
   });
 
   it("opens the two-factor section and hands it the role", async () => {
-    render(<Settings settings={settings} onChange={() => {}} role="editor" />);
+    render(<Harness onChange={() => {}} role="editor" />);
 
     // The card is not admin-gated: any account may enrol itself.
     fireEvent.click(await screen.findByRole("button", { name: /Two-factor authentication/ }));
 
     expect((await screen.findByTestId("mfa-section")).textContent).toBe("role:editor");
+  });
+});
+
+// The section is a route now: the URL names it, and an unknown token is not a
+// screen but a typo the host replaces with the Settings root.
+describe("Settings as a route", () => {
+  beforeEach(() => {
+    getStorageSettingsMock.mockReset();
+    getStorageSettingsMock.mockResolvedValue(storedStorage);
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("a /settings/users deep link renders Users", async () => {
+    render(<Harness initialSection="users" role="admin" />);
+
+    expect(await screen.findByText("Accounts that can sign in to this vault.")).toBeTruthy();
+    // Proof the section really mounted instead of the root menu.
+    expect(screen.queryByRole("button", { name: /Storage Structure/ })).toBeNull();
+  });
+
+  it("an unknown section replaces the URL with /settings", async () => {
+    const onSectionChange = vi.fn();
+
+    render(
+      <Harness initialSection="not-a-section" onSectionChange={onSectionChange} role="admin" />,
+    );
+
+    await waitFor(() => expect(onSectionChange).toHaveBeenCalledTimes(1));
+    expect(onSectionChange).toHaveBeenCalledWith(null);
+    // The root menu is what renders meanwhile.
+    expect(await screen.findByRole("button", { name: /Import sources/ })).toBeTruthy();
   });
 });

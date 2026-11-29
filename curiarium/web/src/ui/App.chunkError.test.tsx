@@ -3,11 +3,10 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
-// Reproduces App.mode.test.tsx's harness, with one difference below: a stale
-// Settings chunk. Vitest wraps a throwing `vi.mock` factory in its own Error and
-// keeps the browser TypeError only as `cause`, so this file mounts a stand-in
-// chunk component that throws that same TypeError. The genuine rejected-lazy
-// path is covered by ErrorBoundary.test.tsx.
+// A stale Settings chunk. Vitest wraps a throwing `vi.mock` factory in its own
+// Error and keeps the browser TypeError only as `cause`, so this file mounts a
+// stand-in chunk component that throws that same TypeError. The genuine
+// rejected-lazy path is covered by ErrorBoundary.test.tsx.
 const { listProjectsSpy } = vi.hoisted(() => ({ listProjectsSpy: vi.fn() }));
 
 vi.mock("../lib/api", () => ({
@@ -37,6 +36,7 @@ vi.mock("../lib/api/settings", () => ({
   getImportRun: vi.fn(),
   getLibraryScanStatus: vi.fn(),
   startLibraryScan: vi.fn(),
+  getMountImportStatus: vi.fn(),
 }));
 
 vi.mock("../lib/api/bundles", () => ({
@@ -48,10 +48,21 @@ vi.mock("../lib/api/bundles", () => ({
     stale_dismissals: [],
   })),
   createBundles: vi.fn(),
+  enrichBundles: vi.fn(),
   setBundleDismissed: vi.fn(),
 }));
 
-vi.mock("../lib/settings", () => ({
+// The shell's active-work chip issues three `GET /operations` reads on mount; an
+// empty ledger keeps them off the network here.
+vi.mock("../lib/api/operations", async importOriginal => ({
+  ...(await importOriginal<typeof import("../lib/api/operations")>()),
+  listOperations: vi.fn(async () => []),
+}));
+
+// The bar's ThemePicker reads the real `THEME_OPTIONS`, so only storage and
+// theme resolution are replaced.
+vi.mock("../lib/settings", async importOriginal => ({
+  ...(await importOriginal<typeof import("../lib/settings")>()),
   loadSettings: () => ({
     slicer: { enabled: false, selected: "orca" },
     engraving: { enabled: false, selected: "lightburn" },
@@ -66,10 +77,10 @@ vi.mock("../lib/settings", () => ({
   resolveTheme: () => "light",
 }));
 
-// The difference from App.mode.test.tsx: this lazy chunk is gone after a
-// deploy, so the stand-in component throws the raw TypeError a rejected import
-// would surface during render. The error React sees is the same one the real
-// rejected-lazy path produces; ErrorBoundary.test.tsx covers that seam.
+// The difference below: this lazy chunk is gone after a deploy, so the stand-in
+// component throws the raw TypeError a rejected import would surface during
+// render. The error React sees is the same one the real rejected-lazy path
+// produces; ErrorBoundary.test.tsx covers that seam.
 vi.mock("./settings/Settings", () => {
   function RejectingChunk() {
     throw new TypeError("Failed to fetch dynamically imported module");
@@ -84,7 +95,7 @@ vi.mock("../lib/reload", () => ({
 
 // Marker children: the subject here is the boundary around the routed views.
 vi.mock("./Sidebar", () => ({
-  default: () => <aside aria-label="Files">Files tree</aside>,
+  default: () => <aside aria-label="Main">Files tree</aside>,
 }));
 vi.mock("./ProjectView", () => ({
   default: () => <div data-testid="project-view">Project view</div>,
@@ -102,7 +113,6 @@ vi.mock("./Login", () => ({ default: () => null }));
 
 import App from "./App";
 import { storeToken } from "../lib/auth";
-import { resetInitialMode } from "../lib/modeBootstrap";
 import { reloadWithFreshChunks } from "../lib/reload";
 
 const reloadMock = vi.mocked(reloadWithFreshChunks);
@@ -135,16 +145,19 @@ function installMemoryStorage(): void {
 
 beforeEach(() => {
   installMemoryStorage();
-  resetInitialMode();
   listProjectsSpy.mockReset();
   listProjectsSpy.mockResolvedValue([]);
   storeToken("access-token");
+  // The URL is the only navigation state: start inside the destination whose
+  // lazy chunk is dead.
+  window.history.replaceState(null, "", "/settings");
   // React logs every caught render error; keep that noise out of the report.
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
 afterEach(() => {
   cleanup();
+  window.history.replaceState(null, "", "/");
   vi.restoreAllMocks();
   vi.clearAllMocks();
 });
@@ -153,15 +166,15 @@ describe("App chunk load failure", () => {
   it("shows a recoverable view for a rejected lazy chunk and keeps the shell", async () => {
     render(<App />);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
-
     expect(await screen.findByRole("alert")).toBeTruthy();
     expect(screen.getByText("This view failed to load")).toBeTruthy();
     expect(screen.getByText(/updated since this page was opened/i)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Reload app" })).toBeTruthy();
 
-    // The boundary wraps the routed views, not the shell: <main> and the header
-    // actions (including Log out) survive a dead view.
+    // The boundary wraps the routed views, not the shell: the status bar, the
+    // rail and <main> (with Log out in the bar) survive a dead view.
+    expect(screen.getByRole("banner")).toBeTruthy();
+    expect(screen.getByRole("navigation", { name: "Destinations" })).toBeTruthy();
     expect(document.querySelector("main")).not.toBeNull();
     expect(screen.getByRole("button", { name: "Log out" })).toBeTruthy();
 
@@ -169,16 +182,17 @@ describe("App chunk load failure", () => {
     expect(reloadMock).toHaveBeenCalledTimes(1);
   });
 
-  it("recovers the shell by switching to another view", async () => {
+  it("recovers the shell by leaving the dead destination through the rail", async () => {
     render(<App />);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
     expect(await screen.findByRole("alert")).toBeTruthy();
 
-    // Files mode - the default boot, so the header control is "Back to files".
-    fireEvent.click(screen.getByRole("button", { name: "Back to files" }));
+    // A rail destination is a real link, so leaving the dead view is one click
+    // and no reload; the boundary is keyed by destination, so it remounts.
+    fireEvent.click(screen.getByRole("link", { name: "Library" }));
 
-    expect(screen.queryByRole("alert")).toBeNull();
     expect(await screen.findByTestId("asset-grid")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(window.location.pathname).toBe("/library");
   });
 });

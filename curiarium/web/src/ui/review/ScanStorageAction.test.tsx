@@ -88,23 +88,36 @@ describe("ScanStorageAction", () => {
     expect(onScan).toHaveBeenCalledTimes(1);
   });
 
-  it("renders the byte-identical CTA and carries its surface", () => {
+  it("names the library on the status-bar surface and carries its surface", () => {
     const onScan = vi.fn();
     const { container } = render(
       <ScanStorageAction
         state={makeState()}
         canContribute
-        surface="header"
+        surface="status-bar"
         onScan={onScan}
       />,
     );
 
-    const button = screen.getByRole("button", { name: "Rescan storage folder" });
-    expect(button.textContent).toBe("Rescan storage folder");
-    expect(container.querySelector('[data-scan-surface="header"]')).toBeTruthy();
+    // The shell's one global mount is the status bar, and it names the library
+    // rather than "the storage folder": the queue's three surfaces keep the
+    // detail-scale wording (`Rescan storage folder`), asserted below.
+    const button = screen.getByRole("button", { name: "Scan library" });
+    expect(button.textContent).toBe("Scan library");
+    expect(container.querySelector('[data-scan-surface="status-bar"]')).toBeTruthy();
 
     fireEvent.click(button);
     expect(onScan).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the queue surfaces' own wording", () => {
+    render(
+      <ScanStorageAction state={makeState()} canContribute surface="detail" onScan={vi.fn()} />,
+    );
+
+    expect(screen.getByRole("button", { name: "Rescan storage folder" }).textContent).toBe(
+      "Rescan storage folder",
+    );
   });
 
   it("reads Scanning... and disables the button while a scan runs", () => {
@@ -195,7 +208,7 @@ describe("ScanStorageAction", () => {
       <ScanStorageAction
         state={makeState({ scan: null, loaded: false })}
         canContribute={false}
-        surface="header"
+        surface="status-bar"
         onScan={vi.fn()}
       />,
     );

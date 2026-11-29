@@ -831,15 +831,17 @@ sessions stay valid.
   handlers (the level stays `write`). A contributor acts on every asset too.
 * **The web client** maps a 403 to "Your role does not allow this action."
   (`lib/api/http.ts`, `assertOk`) and gates the admin-only surfaces on the role
-  `GET /me` reports: the sidebar "Audit log" entry, the Storage Structure
+  `GET /me` reports: the rail's **Audit** destination, the Storage Structure
   settings entry and the mount-import card in the Import sources section are
   hidden below `admin`, as is the Empty trash control in REVIEW → Trash, and a
-  direct visit to the audit view renders a not-permitted
+  direct visit to `/audit` renders a not-permitted
   state instead of the raw 403 (`lib/auth.ts` `roleAtLeast`,
-  `ui/SidebarFooter.tsx`, `ui/useSessionRole.ts`, `ui/NotPermitted.tsx`,
-  `ui/settings/Settings.tsx`). That is honesty, not enforcement: the API
-  remains the control, and every hidden or ungated control is still refused by
-  it.
+  `ui/DestinationNav.tsx` - the Audit entry's carrier since `Mf-ice3`, where it
+  was `ui/WorkspaceUtilities.tsx` until that file was deleted with the old shell
+  header, `ui/useSessionRole.ts`, `ui/NotPermitted.tsx`,
+  `ui/settings/Settings.tsx`). That is honesty, not
+  enforcement: the API remains the control, and every hidden or ungated control
+  is still refused by it.
 * **Write surfaces are gated client-side, as three capabilities: `canContribute`
   and `canDelete` since `Mf-01f0`, and `canPurgeTrash` since `Mf-rz5k`.**
   The `contribute` and `write` thresholds live in one helper,
@@ -905,17 +907,31 @@ sessions stay valid.
   calls are `contribute`) and snapshot actions. The client is still not the
   boundary: a stale or tampered role cache only hides or shows a button, it
   cannot change what the API allows.
-* **No direct-visit not-permitted state is needed for the contribute or write
-  surfaces.** Both capabilities only show or hide controls inside views every
-  role may open. There is no client router and no contribute-only or write-only
-  view or route, so there is nothing to visit directly. Settings → Import
-  sources is configuration only (mount-import settings and the cookie cards),
-  so nothing in Settings mixes thresholds any more; the mixed surfaces are
-  REVIEW → Imports running, which hides the folder-scan panel below `editor`
-  while the read-only mount-import history (the newest `mount-import`
-  operation row) stays for every role that may read `GET /operations`, and
-  REVIEW → Trash, which is readable by every role that may read `GET /trash`
-  while the purge is available to no one below `admin`
+* **A direct visit is a real visit now, and the shell answers it honestly.**
+  Destinations are addressable URLs since `Mf-ice3` (`/library`, `/projects`,
+  `/review/:queue`, `/settings`, `/audit`), so `/audit` can be typed,
+  bookmarked or followed from the rail below `admin`, and it renders the
+  `NotPermitted` screen ("Not permitted" / "Administrator access required.")
+  inside the shell rather than a blank page or a redirect - while the API still
+  answers 403 (`ui/NotPermitted.tsx`, `ui/App.tsx`). The client is a display of
+  the server's decision, never the boundary. What the shell *offers* follows the
+  same rule: a write control is rendered only where `roleAtLeast` says the
+  session may perform it. `Scan library` is `contributor`-and-above, and the
+  button is hidden rather than disabled below that
+  (`ui/review/ScanStorageAction.tsx`); the upload bar is `contributor`-and-above
+  and lives in the Library body behind its own `canContribute` gate
+  (`ui/UploadBar.tsx`); the active-work chip is read-only - it links to
+  REVIEW → Operations and offers no Cancel and no Undo, because acting on work
+  is the queue's job (`ui/ActiveWorkChip.tsx`,
+  `ui/operations/useActiveWork.ts`). Nothing contribute-only or write-only is a
+  view of its own, so the admin destination is the only one a role can be
+  refused. Settings → Import sources is configuration only (mount-import
+  settings and the cookie cards), so nothing in Settings mixes thresholds any
+  more; the mixed surfaces are REVIEW → Imports running, which hides the
+  folder-scan panel below `editor` while the read-only mount-import history (the
+  newest `mount-import` operation row) stays for every role that may read
+  `GET /operations`, and REVIEW → Trash, which is readable by every role that
+  may read `GET /trash` while the purge is available to no one below `admin`
   (and is MFA-gated as well). The audit and storage `NotPermitted` states from
   Mf-5tyz are unchanged.
 * **The delete confirmations name a destination, not a Settings section.**
@@ -929,8 +945,8 @@ sessions stay valid.
   action (`trash.purge`), which is fail-loud. That costs
   one insert per audited action and grants nothing new: the actor is the
   principal the request already carried, or `local` when auth is disabled.
-  `GET /audit` is an admin read; the sidebar "Audit log" entry is shown only
-  when `/me` reports `admin`, and a non-admin who reaches the audit view anyway
+  `GET /audit` is an admin read; the rail's Audit entry is offered only
+  when `/me` reports `admin`, and a non-admin who reaches `/audit` anyway
   gets a not-permitted state while the API still answers 403 - the client is not
   the security boundary. Details in [`AUDIT.md`](AUDIT.md).
 

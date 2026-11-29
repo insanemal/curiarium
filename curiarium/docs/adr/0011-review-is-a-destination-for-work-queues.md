@@ -35,6 +35,31 @@ notices slot also say what the archive holds before a byte is written
 (`ui/archive/archivePlan.ts`). No decision about the destination model, the count
 rule, the role threshold or the fetch policy changes.
 
+**Amended:** 2026-11-29 - ticket `Mf-ice3` supersedes this record's "no router"
+position. The shell has a client router: `lib/route.ts` (the URL map as one
+union, `parseRoute`, `routeKey`, `redirectFor` and one `*Href()` per
+destination), `lib/navigation.ts` (one module-level history store, `navigate`,
+`subscribeToLocation`, `isPlainLeftClick`), `ui/useRoute.ts` (the
+`useSyncExternalStore` reader) and `ui/Link.tsx` (a real `<a href>` that
+intercepts only a plain left click). Review is therefore a real address -
+`/review/:queue`, with a bare `/review` replaced by the role's first visible
+queue - and it is reached from the rail's `Destinations` nav
+(`ui/DestinationNav.tsx`) rather than from a shell header:
+`ui/WorkspaceHeader.tsx` is gone, and the one header landmark is the status bar
+(`ui/StatusBar.tsx`), which carries status and no destination links.
+Decision 1's "there is no router and no URL or history model" clause is
+superseded, and so is the "deferred deliberately" entry under Alternatives;
+ADR 0012 records the model that replaced them. Every queue decision here stands
+unchanged - one count coordinator with no second badge vocabulary on the Review
+entry (decision 4), the null-not-zero rule, the per-row role thresholds,
+fetch-on-entry only, and the resolve-then-fetch binding of threshold and fetch.
+Only the Review entry's "only entry point" claim moves: its carrier is the rail,
+`ui/DestinationNav.tsx`. The first entry under Superseding conditions - "the
+shell gains a router or a URL/history model, so a review queue is addressable
+rather than local view state" - has therefore fired, for the no-router half of
+this record only; the queue half is untouched, so this ADR stays Accepted rather
+than superseded.
+
 **Extended:** ADR 0010, whose report is the first tenant of this surface.
 
 ## Context

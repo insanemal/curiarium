@@ -58,6 +58,14 @@ vi.mock("../lib/api/bundles", () => ({
   setBundleDismissed: vi.fn(),
 }));
 
+// The shell's active-work read is three `GET /operations` calls at every App
+// mount (via `ui/operations/useActiveWork`). An empty ledger keeps the network
+// out of this file; a real `listOperations` would leak a jsdom fetch.
+vi.mock("../lib/api/operations", async importOriginal => ({
+  ...(await importOriginal<typeof import("../lib/api/operations")>()),
+  listOperations: vi.fn(async () => []),
+}));
+
 // The two hooks App arms on load read their own domain modules.
 vi.mock("../lib/api/settings", () => ({
   getImportRuns: vi.fn(async () => ({ runs: [], total: 0, limit: 1, offset: 0 })),
@@ -66,7 +74,10 @@ vi.mock("../lib/api/settings", () => ({
   startLibraryScan: vi.fn(),
 }));
 
-vi.mock("../lib/settings", () => ({
+// The bar's theme picker renders the REAL `THEME_OPTIONS`, so the module is
+// spread and only the three storage/theme seams are replaced.
+vi.mock("../lib/settings", async importOriginal => ({
+  ...(await importOriginal<typeof import("../lib/settings")>()),
   loadSettings: () => ({
     slicer: { enabled: false, selected: "orca" },
     engraving: { enabled: false, selected: "lightburn" },
@@ -81,9 +92,10 @@ vi.mock("../lib/settings", () => ({
   resolveTheme: () => "light",
 }));
 
-// The review entry point lives in the header, so each rail only has to mount the
-// pane the mode assertions look for. Every prop App passes is accepted and
-// ignored: nothing in this file asserts the rails' contents.
+// The review entry point is the rail's `Review` link (DestinationNav is real), so
+// the folder-tree stand-in only has to be the thing App mounts on `/library*`.
+// Every prop App passes is accepted and ignored: nothing in this file asserts
+// the tree's contents.
 vi.mock("./Sidebar", async () => {
   const react = await import("react");
   return { default: () => react.createElement("aside", { "aria-label": "Files" }) };
@@ -165,8 +177,8 @@ function installMemoryStorage(): void {
   Object.defineProperty(window, "localStorage", { value: storage, configurable: true });
 }
 
-function openReviewButton(): HTMLElement {
-  return screen.getByRole("button", { name: "Review" });
+function reviewLink(): HTMLElement {
+  return screen.getByRole("link", { name: "Review" });
 }
 
 function trashTab(): HTMLElement {
@@ -185,20 +197,30 @@ function headerCount(): HTMLElement {
   return element as HTMLElement;
 }
 
+/** Puts the address bar at `path` without a navigation, the way a deep link
+ *  arrives: the URL is the app's only navigation state. */
+function startAt(path: string): void {
+  window.history.replaceState(null, "", path);
+}
+
+function pathname(): string {
+  return window.location.pathname;
+}
+
 /** The Review entry exists only once `/me` answers, so this waits for the role. */
 async function renderApp(): Promise<void> {
   render(<App />);
-  await screen.findByRole("button", { name: "Review" });
+  await screen.findByRole("link", { name: "Review" });
 }
 
 /**
- * Opening the trash is two steps now: the header's Review entry, which lands on
- * the resolved queue (bundles for a contributor or above, imports for a
- * viewer), then the Trash tab. Re-entry lands on whichever queue was last
- * selected, so the tab click is a no-op re-selection rather than a second read.
+ * Opening the trash is two steps now: the rail's Review link, which lands on the
+ * URL's queue - `/review/bundles` for a contributor or above, `/review/imports`
+ * for a viewer - then the Trash tab. The selection is the URL, so the tab click
+ * is a real navigation and the queue reads once per entry.
  */
 async function openTrashQueue(): Promise<void> {
-  fireEvent.click(openReviewButton());
+  fireEvent.click(reviewLink());
   fireEvent.click(await screen.findByRole("tab", { name: /^Trash/ }));
   await screen.findByRole("heading", { name: "Trash" });
 }
@@ -210,6 +232,9 @@ function settle(ms: number): Promise<void> {
 
 beforeEach(() => {
   installMemoryStorage();
+  // The URL is the shell's only navigation state, so every test starts from the
+  // Library destination it would have loaded from a cold start.
+  startAt("/library");
   storeToken("access-token");
   getMeMock.mockReset();
   getMeMock.mockResolvedValue({
@@ -228,26 +253,29 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  startAt("/");
 });
 
 describe("App trash destination (ADR 0011 slice 4)", () => {
-  it("shows one Trash tab in one tablist, whichever mode is showing", async () => {
-    await renderApp();
-    await openTrashQueue();
+  it("shows one Trash tab in one tablist, selected, at the /review/trash deep link", async () => {
+    // The destination is an address, so a bookmark to the queue loads it with no
+    // click at all - and one entry point means one row, never one per pane.
+    startAt("/review/trash");
+    render(<App />);
 
-    // One entry point now, not one per rail: the tab row is rendered inside the
-    // destination, so there is exactly one tablist and exactly one Trash tab.
+    expect(await screen.findByRole("tab", { name: /^Trash/ })).toBeTruthy();
     expect(screen.getAllByRole("tablist")).toHaveLength(1);
     expect(screen.getAllByRole("tab", { name: /^Trash/ })).toHaveLength(1);
 
-    fireEvent.click(screen.getByRole("radio", { name: "Projects" }));
-
-    // The header is outside both panes, so the switch cannot duplicate the row
-    // or move the selection off the queue that is open.
-    expect(screen.getAllByRole("tablist")).toHaveLength(1);
-    expect(screen.getAllByRole("tab", { name: /^Trash/ })).toHaveLength(1);
-    expect(trashTab().getAttribute("aria-selected")).toBe("true");
+    // The row and the panel name each other, and the URL's queue owns both.
+    const tab = trashTab();
+    const panel = screen.getByRole("tabpanel");
+    expect(tab.getAttribute("aria-selected")).toBe("true");
+    expect(tab.getAttribute("aria-controls")).toBe(panel.id);
+    expect(panel.id).toBe("review-tabpanel-trash");
+    expect(panel.getAttribute("aria-labelledby")).toBe("review-tab-trash");
     expect(screen.getByRole("heading", { name: "Trash" })).toBeTruthy();
+    expect(pathname()).toBe("/review/trash");
   });
 
   it("shows an en dash before the trash is read and the same number in the header afterwards", async () => {
@@ -261,7 +289,7 @@ describe("App trash destination (ADR 0011 slice 4)", () => {
     // Entering Review lands on the bundle queue; the trash tab is rendered but
     // unfetched, and `GET /trash` walks the whole storage tree, so its count is
     // unknown - a dash, never a zero that would claim an empty trash.
-    fireEvent.click(openReviewButton());
+    fireEvent.click(reviewLink());
     const tab = await screen.findByRole("tab", { name: /^Trash/ });
     expect(badgeText()).toBe("\u2013");
     expect(tab.getAttribute("title")).toBe("Count unavailable");
@@ -348,14 +376,20 @@ describe("App trash destination (ADR 0011 slice 4)", () => {
     },
   );
 
-  it("keeps the queue open across a Files/Projects switch", async () => {
+  it("does not re-read the queue when the Review destination it already shows is activated again", async () => {
     await renderApp();
     await openTrashQueue();
 
-    fireEvent.click(screen.getByRole("radio", { name: "Projects" }));
+    // The rail's Review link points at the queue the URL already names, so this
+    // activation is the no-op navigation `navigate()` refuses to push - the
+    // selection moves nowhere and the hook is not re-entered.
+    const review = reviewLink();
+    expect(review.getAttribute("href")).toBe("/review/trash");
+    fireEvent.click(review);
 
     expect(screen.getByRole("heading", { name: "Trash" })).toBeTruthy();
-    // The mode switch must not re-enter the queue's hook.
+    expect(trashTab().getAttribute("aria-selected")).toBe("true");
+    expect(pathname()).toBe("/review/trash");
     expect(getTrashMock).toHaveBeenCalledTimes(1);
   });
 
@@ -365,12 +399,13 @@ describe("App trash destination (ADR 0011 slice 4)", () => {
 
     expect(getTrashMock).toHaveBeenCalledTimes(1);
 
-    // Files mode: the queue was entered from the files pane, so that is what the
-    // header control is called.
-    fireEvent.click(screen.getByRole("button", { name: "Back to files" }));
+    // Leaving the Review destination unmounts the queue and disables its hook;
+    // the rail's Library link is the one control that names that address.
+    fireEvent.click(screen.getByRole("link", { name: "Library" }));
     await waitFor(() =>
       expect(screen.queryByRole("heading", { name: "Trash" })).toBeNull(),
     );
+    expect(pathname()).toBe("/library");
 
     await openTrashQueue();
 
@@ -383,7 +418,7 @@ describe("App trash destination (ADR 0011 slice 4)", () => {
         <App />
       </React.StrictMode>,
     );
-    await screen.findByRole("button", { name: "Review" });
+    await screen.findByRole("link", { name: "Review" });
 
     await openTrashQueue();
 

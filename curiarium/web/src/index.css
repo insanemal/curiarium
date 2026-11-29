@@ -148,44 +148,21 @@ html, body, #root { height: 100%; }
     border-right: 1px solid var(--mv-border);
   }
 
-  /* Projects mode hides the rail but keeps it mounted. `.library-rail` sets
-     `display: flex` in this layer, which beats preflight's base-layer
-     `[hidden] { display: none }`, so the attribute needs its own rule. */
+  /* `.library-rail` sets `display: flex` in this layer, which beats preflight's
+     base-layer `[hidden] { display: none }`, so the narrow layout's closed
+     sheet needs its own rule. The rail is present at every destination now;
+     the only thing `hidden` still means is "the narrow sheet is closed". */
   .library-rail[hidden] { display: none; }
 
-  /* The one header both modes share: the Files/Projects switch and the Review
-     destination on the left, Settings/Audit/identity on the right. It sits
-     outside the rail, so it owns its padding and no margins the rail's padding
-     used to absorb. */
-  .workspace-header {
+  /* The single header row above the shell: the rail's drawer toggle and the
+     destination on the left, identity and theme on the right. It sits outside
+     the rail, so it owns its padding and no margins the rail's padding used to
+     absorb. */
+  .status-bar {
     @apply flex shrink-0 flex-wrap items-center justify-between gap-3 px-3.5 py-2;
     border-bottom: 1px solid var(--mv-border);
     background: var(--mv-panel-strong);
   }
-
-  .mode-switch {
-    @apply flex shrink-0 items-center gap-1 rounded-lg border p-1;
-    border-color: var(--mv-border-strong);
-    background: color-mix(in srgb, var(--mv-panel-soft) 82%, transparent);
-  }
-
-  .mode-switch-option {
-    @apply inline-flex flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-semibold transition-colors;
-    color: var(--mv-text-muted);
-  }
-
-  .mode-switch-option:hover {
-    color: var(--mv-text);
-    background: color-mix(in srgb, var(--mv-text-muted) 10%, transparent);
-  }
-
-  .mode-switch-option[aria-checked="true"] {
-    color: var(--mv-text);
-    background: var(--mv-accent-soft);
-    box-shadow: inset 0 0 0 1px var(--mv-accent-border);
-  }
-
-  .mode-switch-option[aria-checked="true"] svg { color: var(--mv-accent); }
 
   .sidebar-shell {
     @apply h-full w-[19rem] min-w-[19rem] flex flex-col gap-3 border-r px-3.5 pb-3 pt-4;
@@ -394,22 +371,29 @@ html, body, #root { height: 100%; }
   .sidebar-editor-actions button.primary { color: var(--mv-accent-contrast); border-color: var(--mv-accent); background: var(--mv-accent); }
   .sidebar-editor-actions button:disabled { @apply cursor-not-allowed opacity-50; }
 
-  /* Settings, Audit and the signed-in identity: the header owns one copy, in
-     both modes, so a destination cannot be reachable from one mode only. */
-  .workspace-utilities { @apply flex flex-wrap items-center gap-1.5; }
+  /* The rail's destination list: a vertical list at every width, sized by the
+     rail so a 320px viewport never gets a horizontal scrollbar. */
+  .destination-nav { @apply flex w-full min-w-0 flex-col gap-0.5 px-1; }
 
-  .workspace-dest {
-    @apply inline-flex h-8 shrink-0 items-center gap-2 rounded-lg border border-transparent px-2.5 text-[12px] font-medium transition-colors;
+  .destination-link {
+    @apply flex min-w-0 items-center gap-2 rounded-lg border border-transparent px-2.5 py-1.5 text-[12px] font-medium transition-colors;
     color: var(--mv-text-muted);
   }
 
-  .workspace-dest:hover { color: var(--mv-text); background: var(--mv-panel-soft); }
-  .workspace-dest.is-selected { color: var(--mv-text); background: var(--mv-accent-soft); }
-  .workspace-dest.is-selected svg { color: var(--mv-accent); }
+  .destination-link:hover { color: var(--mv-text); background: var(--mv-panel-soft); }
+  /* Every destination keeps a visible focus ring, selected or not. */
+  .destination-link:focus-visible { outline: 2px solid var(--mv-accent); outline-offset: -2px; }
 
-  /* Narrow-only header controls (Mf-eybe). The drawer toggle opens the folder
-     sheet; the `...` trigger is a plain disclosure, so it owes no menu
-     semantics. Both are hidden at wide by simply not being rendered there. */
+  .destination-link.is-selected {
+    color: var(--mv-text);
+    background: var(--mv-accent-soft);
+    box-shadow: inset 0 0 0 1px var(--mv-accent-border);
+  }
+
+  .destination-link.is-selected svg { color: var(--mv-accent); }
+
+  /* The narrow-only drawer toggle. It opens the rail as a sheet, and it is the
+     only control in the bar that is not rendered at wide widths. */
   .workspace-drawer-toggle {
     @apply inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[12px] font-medium transition-colors;
     color: var(--mv-text-muted);
@@ -424,18 +408,57 @@ html, body, #root { height: 100%; }
     background: var(--mv-accent-soft);
   }
 
-  .workspace-menu { @apply relative flex items-center; }
+  /* The compact brand mark in the bar: the wordmark, not the first-run banner. */
+  .status-bar-brand {
+    @apply inline-flex shrink-0 items-center gap-2 text-[13px] font-semibold tracking-[-0.01em];
+    color: var(--mv-text);
+  }
 
-  .workspace-menu-trigger {
-    @apply inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-lg border border-transparent px-2.5 text-[12px] font-medium transition-colors;
+  /* The destination the URL names, spelled out where the rail is a sheet. */
+  .status-bar-destination {
+    @apply inline-flex min-w-0 items-center gap-1.5 truncate text-[12px] font-medium;
     color: var(--mv-text-muted);
   }
 
-  .workspace-menu-trigger:hover { color: var(--mv-text); background: var(--mv-panel-soft); }
-  .workspace-menu-trigger[aria-expanded="true"] { color: var(--mv-text); background: var(--mv-accent-soft); }
+  /* The API state chip: the same height as the bar's controls. */
+  .status-bar-api {
+    @apply inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium;
+    color: var(--mv-text-muted);
+    border-color: var(--mv-border);
+    background: var(--mv-panel-soft);
+  }
 
-  .workspace-menu-panel {
-    @apply absolute end-0 top-full z-50 mt-1 flex min-w-[12rem] flex-col gap-1 rounded-lg border p-1 shadow-xl;
+  .status-bar-identity {
+    @apply inline-flex min-w-0 items-center gap-1.5 text-[12px] font-medium;
+    color: var(--mv-text-muted);
+  }
+
+  .status-bar-logout {
+    @apply inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-transparent px-2.5 text-[12px] font-medium transition-colors;
+    color: var(--mv-text-muted);
+  }
+
+  .status-bar-logout:hover { color: var(--mv-text); background: var(--mv-panel-soft); }
+
+  /* The theme select, sized to sit in the bar rather than read as a form field. */
+  .theme-picker {
+    @apply h-8 shrink-0 cursor-pointer rounded-lg border px-2 text-[12px] outline-none;
+    color: var(--mv-text);
+    border-color: var(--mv-border-strong);
+    background: var(--mv-panel-soft);
+  }
+
+  .theme-picker:focus-visible { border-color: var(--mv-accent); box-shadow: 0 0 0 3px var(--mv-accent-soft); }
+
+  /* The non-modal active-work panel the shell appends AFTER <main>. Fixed, so it
+     takes no space in App's flex row and cannot reflow the shell when it
+     appears; z-index 20 stays under the rail sheet (50) and its scrim (40). */
+  .active-work-panel {
+    @apply fixed z-20 flex flex-col gap-2 rounded-lg border p-3 shadow-xl;
+    inset-block-end: 1rem;
+    inset-inline-end: 1rem;
+    max-width: min(22rem, calc(100vw - 2rem));
+    color: var(--mv-text);
     border-color: var(--mv-border-strong);
     background: var(--mv-panel-strong);
   }
@@ -504,7 +527,7 @@ html, body, #root { height: 100%; }
   }
 
   /* The bundle queue's dense list and its detail panel (Mf-f3c2). Filter pills
-     mirror `.mode-switch-option` so the two selection idioms match. */
+     mirror `.destination-link.is-selected` so the two selection idioms match. */
   .review-toolbar { @apply flex flex-wrap items-center gap-2; }
 
   .review-filter {

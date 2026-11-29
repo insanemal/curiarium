@@ -13,7 +13,7 @@ import SlicerSection from "./SlicerSection";
 import StorageSection from "./StorageSection";
 import ThemeSection from "./ThemeSection";
 import UsersSection from "./UsersSection";
-import type { Section } from "./types";
+import { isSection, type Section } from "./types";
 import { useMountImportSettings } from "./useMountImportSettings";
 import { useStorageSettings } from "./useStorageSettings";
 
@@ -27,6 +27,11 @@ type Props = {
   role?: Role | null;
   username?: string | null;
   kind?: string | null;
+  /** The section the URL names. `null` is the root menu. */
+  section: string | null;
+  /** Ask the host to navigate: `null` = the Settings root. The host turns it
+   *  into a `replace` navigation when the current section token is unknown. */
+  onSectionChange: (section: Section | null) => void;
 };
 
 export default function Settings({
@@ -36,9 +41,30 @@ export default function Settings({
   role = null,
   username = null,
   kind = null,
+  section: sectionToken,
+  onSectionChange,
 }: Props) {
   const isAdmin = roleAtLeast(role, "admin");
-  const [section, setSection] = React.useState<Section>("root");
+  // The URL carries the section token verbatim (`lib/route.ts` does not know
+  // the section set), so this screen is the only place it is validated. An
+  // unknown token shows the root menu while the host replaces the URL, and the
+  // ref makes that replacement fire once per token rather than on every render.
+  const section: Section =
+    sectionToken !== null && isSection(sectionToken) ? sectionToken : "root";
+  const unknownToken =
+    sectionToken !== null && !isSection(sectionToken) ? sectionToken : null;
+  const reportedUnknownRef = React.useRef<string | null>(null);
+
+  React.useEffect(() => {
+    if (unknownToken === null) {
+      reportedUnknownRef.current = null;
+      return;
+    }
+    if (reportedUnknownRef.current === unknownToken) return;
+    reportedUnknownRef.current = unknownToken;
+    onSectionChange(null);
+  }, [unknownToken, onSectionChange]);
+
   const [makerworldDraft, setMakerworldDraft] = React.useState(settings.makerworld.cookie);
   const [thingiverseDraft, setThingiverseDraft] = React.useState(settings.thingiverse.cookie);
   const [makerworldEditing, setMakerworldEditing] = React.useState(!settings.makerworld.cookie);
@@ -85,15 +111,15 @@ export default function Settings({
   };
 
   if (section === "slicer") {
-    return <SlicerSection settings={settings} onChange={onChange} onBack={() => setSection("root")} />;
+    return <SlicerSection settings={settings} onChange={onChange} onBack={() => onSectionChange(null)} />;
   }
 
   if (section === "engraving") {
-    return <EngravingSection settings={settings} onChange={onChange} onBack={() => setSection("root")} />;
+    return <EngravingSection settings={settings} onChange={onChange} onBack={() => onSectionChange(null)} />;
   }
 
   if (section === "theme") {
-    return <ThemeSection settings={settings} onChange={onChange} onBack={() => setSection("root")} />;
+    return <ThemeSection settings={settings} onChange={onChange} onBack={() => onSectionChange(null)} />;
   }
 
   if (section === "network") {
@@ -103,7 +129,7 @@ export default function Settings({
         networkDraft={networkDraft}
         setNetworkDraft={setNetworkDraft}
         updateNetwork={updateNetwork}
-        onBack={() => setSection("root")}
+        onBack={() => onSectionChange(null)}
       />
     );
   }
@@ -117,7 +143,7 @@ export default function Settings({
       <StorageSection
         storage={storage}
         onUnauthorized={onUnauthorized}
-        onBack={() => setSection("root")}
+        onBack={() => onSectionChange(null)}
       />
     );
   }
@@ -130,19 +156,19 @@ export default function Settings({
     return (
       <UsersSection
         username={username}
-        onBack={() => setSection("root")}
+        onBack={() => onSectionChange(null)}
         onUnauthorized={onUnauthorized}
       />
     );
   }
 
   if (section === "previews") {
-    return <PreviewsSection settings={settings} onChange={onChange} onBack={() => setSection("root")} />;
+    return <PreviewsSection settings={settings} onChange={onChange} onBack={() => onSectionChange(null)} />;
   }
 
   if (section === "sessions") {
     return (
-      <SessionsSection onBack={() => setSection("root")} onUnauthorized={onUnauthorized} />
+      <SessionsSection onBack={() => onSectionChange(null)} onUnauthorized={onUnauthorized} />
     );
   }
 
@@ -150,7 +176,7 @@ export default function Settings({
     return (
       <MfaSection
         role={role}
-        onBack={() => setSection("root")}
+        onBack={() => onSectionChange(null)}
         onUnauthorized={onUnauthorized}
       />
     );
@@ -175,7 +201,7 @@ export default function Settings({
           setDraft: setThingiverseDraft,
           setEditing: setThingiverseEditing,
         }}
-        onBack={() => setSection("root")}
+        onBack={() => onSectionChange(null)}
       />
     );
   }
@@ -184,7 +210,7 @@ export default function Settings({
     <div className="flex flex-col gap-4">
       <SettingsRootMenu
         username={username}
-        kind={kind} onOpen={setSection} role={role} />
+        kind={kind} onOpen={onSectionChange} role={role} />
     </div>
   );
 }

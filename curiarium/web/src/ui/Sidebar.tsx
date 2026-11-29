@@ -19,8 +19,11 @@ import { Folder, UnauthorizedError, createFolder, downloadFolderZip, listFolders
 import { roleAtLeast, type Role } from "../lib/auth";
 import { ROOT_GROUP, childrenIndex, descendantIds, flattenFolderTree, folderPath } from "../lib/folderTree";
 import { saveResponseToDisk } from "../lib/download";
+import { navigate } from "../lib/navigation";
+import { folderHref, libraryHref, unfiledHref } from "../lib/route";
 import { entriesFromDataTransfer } from "../lib/uploadTree";
 import { notifyError } from "../lib/toast";
+import Link from "./Link";
 import TagInput from "./TagInput";
 import { useUpload } from "./useUpload";
 import FolderDeleteDialog from "./FolderDeleteDialog";
@@ -28,14 +31,12 @@ import FolderPicker from "./FolderPicker";
 
 type Props = {
   selectedId?: string | null;
-  onSelect: (id: string | null) => void;
   /** The library-root view (the "Unfiled" row) is the active one. */
   unfiled: boolean;
   /** `/assets/counts`' whole-library total; null until it loads (or on failure). */
   totalCount: number | null;
   /** `/assets/counts`' root-level total; null until it loads (or on failure). */
   unfiledCount: number | null;
-  onSelectUnfiled: () => void;
   onFoldersChanged?: () => void;
   foldersVersion?: number;
   onUnauthorized?: () => void;
@@ -49,11 +50,9 @@ const NO_EXCLUSIONS: ReadonlySet<string> = new Set();
 
 export default function Sidebar({
   selectedId,
-  onSelect,
   unfiled,
   totalCount,
   unfiledCount,
-  onSelectUnfiled,
   onFoldersChanged,
   foldersVersion,
   onUnauthorized,
@@ -210,8 +209,9 @@ export default function Sidebar({
     await refresh();
     onFoldersChanged?.();
     if (deletedId && selectedId === deletedId) {
-      // Selecting the root refetches assets through the grid's folderId effect.
-      onSelect(null);
+      // Back to the whole library: the URL change drops the folder scope, so
+      // the grid refetches through its own folderId effect.
+      navigate(libraryHref());
     } else {
       // Deleting a folder takes its assets with it, so the grid needs an
       // explicit refetch; the selected-folder branch above must not also bump
@@ -406,11 +406,11 @@ export default function Sidebar({
       case "Enter":
       case " ":
         // Only the row itself opens the folder. A focused descendant (the
-        // actions menu, its items, the chevron) keeps its native activation,
-        // otherwise Enter/Space would select the folder instead.
+        // actions menu, its items, the chevron, the label link) keeps its
+        // native activation, otherwise Enter/Space would open the folder too.
         if (target !== rowElement) return;
         event.preventDefault();
-        onSelect(row.id);
+        navigate(folderHref(row.id));
         return;
       default:
         return;
@@ -467,10 +467,9 @@ export default function Sidebar({
           ) : (
             <span className="sidebar-tree-spacer" aria-hidden="true" />
           )}
-          <button
-            type="button"
+          <Link
+            to={folderHref(folder.id)}
             className="sidebar-tree-label"
-            onClick={() => onSelect(folder.id)}
             title={pathLabel(folder)}
             tabIndex={-1}
           >
@@ -480,7 +479,7 @@ export default function Sidebar({
               <FolderIcon className="sidebar-folder-icon" aria-hidden="true" />
             )}
             <span className="truncate">{folder.name || "Untitled"}</span>
-          </button>
+          </Link>
           <div className="relative sidebar-folder-actions">
             <details>
               <summary className="sidebar-action-trigger" aria-label={`Actions for ${folder.name || "Untitled"}`}>
@@ -538,9 +537,11 @@ export default function Sidebar({
   };
 
   return (
+    // It is no longer a Files-mode rail: the destinations sit above it in the
+    // same rail, and this landmark is the library's location picker.
     <aside
       className="sidebar-shell"
-      aria-label="Files"
+      aria-label="Main"
       onDragEnter={canContribute ? handleSidebarDragRefusal : undefined}
       onDragOver={canContribute ? handleSidebarDragRefusal : undefined}
       onDragLeave={canContribute ? handleSidebarDragLeave : undefined}
@@ -581,15 +582,16 @@ export default function Sidebar({
       </label>
 
       <nav className="sidebar-navigation" aria-label="Library folders">
-        {/* "Unfiled" is the root upload destination (folder_id IS NULL); "All
-            files" spans every folder, so it is a result scope and refuses a
-            drop rather than guessing which folder could own it. */}
-        <button
-          type="button"
+        {/* Every row here is a link to a real destination: the URL is the
+            selection (ADR 0012). "Unfiled" is the root upload destination
+            (folder_id IS NULL); "All files" spans every folder, so it is a
+            result scope and refuses a drop rather than guessing which folder
+            could own it. */}
+        <Link
+          to={libraryHref()}
           className={`sidebar-all-items ${!selectedId && !unfiled ? "is-selected" : ""}`}
           aria-label="All files"
           aria-current={!selectedId && !unfiled ? "page" : undefined}
-          onClick={() => onSelect(null)}
           onKeyDown={event => {
             if (event.key !== "ArrowDown") return;
             event.preventDefault();
@@ -599,15 +601,14 @@ export default function Sidebar({
           <span className="sidebar-all-icon"><Layers3 className="h-4 w-4" /></span>
           <span className="flex-1 text-left">All files</span>
           {totalCount !== null && <span className="sidebar-count">{totalCount}</span>}
-        </button>
+        </Link>
 
-        <button
-          type="button"
+        <Link
+          to={unfiledHref()}
           className={`sidebar-all-items ${!selectedId && unfiled ? "is-selected" : ""} ${dropTargetId === DROP_UNFILED_ID ? "is-drop-target" : ""}`}
           aria-label="Unfiled"
           aria-current={!selectedId && unfiled ? "page" : undefined}
           data-drop-destination="unfiled"
-          onClick={onSelectUnfiled}
           onKeyDown={event => {
             if (event.key !== "ArrowDown") return;
             event.preventDefault();
@@ -620,7 +621,7 @@ export default function Sidebar({
           <span className="sidebar-all-icon"><Inbox className="h-4 w-4" /></span>
           <span className="flex-1 text-left">Unfiled</span>
           {unfiledCount !== null && <span className="sidebar-count">{unfiledCount}</span>}
-        </button>
+        </Link>
 
         <div className="sidebar-section-heading">
           <span>Folders</span>

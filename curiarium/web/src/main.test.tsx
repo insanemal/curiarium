@@ -1,89 +1,139 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, screen, waitFor } from "@testing-library/react";
-import type { Project } from "./lib/api/projects";
-import type { BootDecision } from "./lib/modeBootstrap";
+import { act, cleanup, screen } from "@testing-library/react";
 
-// The boot decision is this file's subject, so a deferred stands in for it: the
-// test holds it open and inspects #root before it settles.
-vi.mock("./lib/modeBootstrap", () => ({ resolveInitialMode: vi.fn() }));
-// App and Toaster become markers: this file covers the boot sequence, not the
-// shell's own rendering. The marker prints the handed-over project list too, so
-// the boot decision reaching `initialProjects` is observable.
-vi.mock("./ui/App", async () => {
+// The shell's own rendering has its own suites: this file covers `main.tsx`'s
+// entry - render the app with no boot gate, mount the Toaster beside it, throw
+// without #root. The screens are stand-ins, but the shell (`App` itself) is real
+// so the assertion is about the app's banner and destination rail, not a marker.
+
+vi.mock("./lib/api", () => ({
+  UnauthorizedError: class UnauthorizedError extends Error {},
+  FORBIDDEN_MESSAGE: "Your role does not allow this action.",
+  apiHealth: vi.fn(async () => ({ ok: true, auth_required: true })),
+  fileUrl: vi.fn((rel: string) => rel),
+  getApiBase: vi.fn(() => "http://localhost:8000"),
+  getAssetCounts: vi.fn(async () => ({ total: 0, unfiled: 0, missing: 0 })),
+  getMe: vi.fn(async () => ({
+    id: "u1",
+    username: "admin",
+    email: null,
+    role: "admin",
+    disabled: false,
+    kind: "local",
+  })),
+  listProjects: vi.fn(async () => []),
+  logout: vi.fn(async () => {}),
+  refreshToken: vi.fn(),
+}));
+
+// The active-work chip's three `GET /operations` reads stay off the network.
+vi.mock("./lib/api/operations", async importOriginal => ({
+  ...(await importOriginal<typeof import("./lib/api/operations")>()),
+  listOperations: vi.fn(async () => []),
+}));
+
+// The bar's ThemePicker reads the real `THEME_OPTIONS`, so only storage and
+// theme resolution are replaced.
+vi.mock("./lib/settings", async importOriginal => ({
+  ...(await importOriginal<typeof import("./lib/settings")>()),
+  loadSettings: () => ({
+    slicer: { enabled: false, selected: "orca" },
+    engraving: { enabled: false, selected: "lightburn" },
+    theme: { selected: "light" },
+    makerworld: { cookie: "" },
+    thingiverse: { cookie: "" },
+    imports: { rememberCookies: false },
+    network: { publicUrl: "" },
+    previews: { mode: "automatic" },
+  }),
+  saveSettings: () => {},
+  resolveTheme: () => "light",
+}));
+
+// The routed screens are stand-ins: what is mounted where is the routes suite's
+// subject, not the entry's.
+vi.mock("./ui/Sidebar", () => ({ default: () => null }));
+vi.mock("./ui/asset-grid/AssetGrid", () => ({ default: () => null }));
+vi.mock("./ui/ProjectView", () => ({ default: () => null }));
+vi.mock("./ui/settings/Settings", () => ({ default: () => null }));
+vi.mock("./ui/AuditLog", () => ({ default: () => null }));
+vi.mock("./ui/UploadBar", () => ({ default: () => null }));
+vi.mock("./ui/UploadQueuePanel", () => ({ default: () => null }));
+vi.mock("./ui/Login", () => ({ default: () => null }));
+vi.mock("./ui/review/BundleReviewView", () => ({ default: () => null }));
+vi.mock("./ui/review/ImportsReviewView", () => ({ default: () => null }));
+vi.mock("./ui/review/MissingFilesReviewView", () => ({ default: () => null }));
+vi.mock("./ui/review/TrashQueue", () => ({ default: () => null }));
+vi.mock("./ui/operations/OperationsQueue", () => ({ default: () => null }));
+
+// A marker, so "the Toaster mounts alongside App" is observable.
+vi.mock("./ui/Toaster", async () => {
   const react = await import("react");
-  return {
-    default: ({
-      initialMode,
-      initialProjects,
-    }: {
-      initialMode?: string;
-      initialProjects?: Project[] | null;
-    }) =>
-      react.createElement("div", {
-        "data-testid": "app-marker",
-        "data-mode": initialMode,
-        "data-projects": initialProjects == null ? "null" : String(initialProjects.length),
-      }),
-  };
+  return { default: () => react.createElement("div", { "data-testid": "toaster-marker" }) };
 });
-vi.mock("./ui/Toaster", () => ({ default: () => null }));
+
+import { storeToken } from "./lib/auth";
+
+/** jsdom may resolve `window.localStorage` to undefined; install a real one. */
+function installMemoryStorage(): void {
+  const store = new Map<string, string>();
+  const storage: Storage = {
+    get length(): number {
+      return store.size;
+    },
+    clear(): void {
+      store.clear();
+    },
+    getItem(key: string): string | null {
+      return store.has(key) ? store.get(key)! : null;
+    },
+    key(index: number): string | null {
+      return Array.from(store.keys())[index] ?? null;
+    },
+    removeItem(key: string): void {
+      store.delete(key);
+    },
+    setItem(key: string, value: string): void {
+      store.set(key, value);
+    },
+  };
+  Object.defineProperty(window, "localStorage", { value: storage, configurable: true });
+}
 
 beforeEach(() => {
   // `main.tsx` looks up #root at module scope, so it must exist before the
   // import below, and the module graph is rebuilt per test to re-run that scope.
   vi.resetModules();
+  installMemoryStorage();
   document.body.innerHTML = '<div id="root"></div>';
+  window.history.replaceState(null, "", "/library");
+  storeToken("access-token");
 });
 
 afterEach(() => {
   cleanup();
   document.body.innerHTML = "";
+  window.history.replaceState(null, "", "/");
 });
 
-/** Imports a fresh `main.tsx` with a boot decision this test settles by hand. */
-async function bootWithDeferredDecision(): Promise<{
-  settle: (decision: BootDecision) => void;
-}> {
-  let settle!: (decision: BootDecision) => void;
-  const decision = new Promise<BootDecision>(resolve => {
-    settle = resolve;
-  });
-  const boot = await import("./lib/modeBootstrap");
-  vi.mocked(boot.resolveInitialMode).mockReturnValue(decision);
-  await import("./main");
-  return { settle };
-}
+describe("entry", () => {
+  it("renders the app shell and the Toaster without waiting for a boot decision", async () => {
+    // Nothing is settled by hand: the entry schedules the first paint straight
+    // away, instead of awaiting a mode decision before it may render anything.
+    await act(async () => {
+      await import("./main");
+    });
 
-describe("boot", () => {
-  it("paints nothing into #root until the mode decision settles", async () => {
-    await bootWithDeferredDecision();
-    // Let any stray microtask run: a render must still not have happened.
-    await Promise.resolve();
-
-    expect(document.getElementById("root")?.childElementCount).toBe(0);
-    expect(screen.queryByTestId("app-marker")).toBeNull();
+    expect(screen.getByRole("banner")).toBeTruthy();
+    expect(screen.getByRole("navigation", { name: "Destinations" })).toBeTruthy();
+    expect(screen.getByTestId("toaster-marker")).toBeTruthy();
+    expect(document.getElementById("root")?.childElementCount).toBeGreaterThan(0);
   });
 
-  it("renders App with the decided mode and its project list once the decision settles", async () => {
-    const { settle } = await bootWithDeferredDecision();
-    expect(document.getElementById("root")?.childElementCount).toBe(0);
+  it("throws when #root is missing", async () => {
+    document.body.innerHTML = "";
 
-    settle({ mode: "projects", projects: [{ id: "p1" }, { id: "p2" }] as unknown as Project[] });
-
-    await waitFor(() => expect(screen.getByTestId("app-marker")).toBeTruthy());
-    expect(screen.getByTestId("app-marker").dataset.mode).toBe("projects");
-    // The list the probe fetched reaches App as a prop, so boot pays one read.
-    expect(screen.getByTestId("app-marker").dataset.projects).toBe("2");
-  });
-
-  it("hands a null project list down when the decision fetched none", async () => {
-    const { settle } = await bootWithDeferredDecision();
-
-    settle({ mode: "files", projects: null });
-
-    await waitFor(() => expect(screen.getByTestId("app-marker")).toBeTruthy());
-    expect(screen.getByTestId("app-marker").dataset.mode).toBe("files");
-    expect(screen.getByTestId("app-marker").dataset.projects).toBe("null");
+    await expect(import("./main")).rejects.toThrow("#root not found");
   });
 });

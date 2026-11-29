@@ -3,10 +3,10 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
-// The real App is the subject: the real Sidebar, the real WorkspaceHeader and
-// the real AssetGrid all render here, which is what makes the focus, trap and
-// virtualisation assertions mean anything. Only the network, the lazy views and
-// the WebGL viewers are replaced.
+// The real App is the subject: the real rail (DestinationNav + Sidebar), the
+// real StatusBar and the real AssetGrid all render here, which is what makes
+// the focus, trap and virtualisation assertions mean anything. Only the
+// network, the lazy views and the WebGL viewers are replaced.
 vi.mock("../lib/api", () => ({
   UnauthorizedError: class UnauthorizedError extends Error {},
   FORBIDDEN_MESSAGE: "Your role does not allow this action.",
@@ -80,6 +80,13 @@ vi.mock("../lib/api/bundles", () => ({
   setBundleDismissed: vi.fn(),
 }));
 
+// The shell's active-work read is three `GET /operations` calls per mount; an
+// empty ledger keeps the chip hidden and the network out of this file.
+vi.mock("../lib/api/operations", async importOriginal => ({
+  ...(await importOriginal<typeof import("../lib/api/operations")>()),
+  listOperations: vi.fn(async () => []),
+}));
+
 vi.mock("./ModelViewer", () => ({
   default: () => null,
   ModelSnapshot: () => null,
@@ -141,7 +148,6 @@ import {
 } from "../lib/api";
 import { storeToken, type Role } from "../lib/auth";
 import { DRAWER_TABBABLE_SELECTOR, tabbableIn } from "../lib/focusTrap";
-import { MODE_STORAGE_KEY } from "../lib/mode";
 import {
   colsForWidth,
   computeVirtualWindow,
@@ -301,7 +307,8 @@ function stubMutableNarrow(matches: boolean): Viewport {
 beforeEach(() => {
   installMemoryStorage();
   storeToken("access-token");
-  window.history.replaceState(null, "", "/");
+  // The URL is the only navigation state: every test starts at the Library.
+  window.history.replaceState(null, "", "/library");
   removeMatchMedia();
   listAssetsMock.mockReset();
   listAssetsMock.mockResolvedValue({ items: makeAssets(TOTAL_ASSETS), hasMore: false });
@@ -331,6 +338,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   removeMatchMedia();
+  window.history.replaceState(null, "", "/");
 });
 
 /** jsdom has no layout: supply the DOMRect-shaped value the offset math reads. */
@@ -360,8 +368,25 @@ function rail(): HTMLElement {
   return found;
 }
 
+/** The status bar's first control at narrow: it owns the rail. */
 function drawerToggle(): HTMLButtonElement {
-  return screen.getByRole("button", { name: "Folders" }) as HTMLButtonElement;
+  return screen.getByRole("button", { name: "Destinations" }) as HTMLButtonElement;
+}
+
+/** The one destination list, inside the rail. */
+function destinations(): HTMLElement {
+  return screen.getByRole("navigation", { name: "Destinations" });
+}
+
+function destinationLink(name: string): HTMLElement {
+  return within(destinations()).getByRole("link", { name });
+}
+
+/** The rail's first Tab stop: the top of the sheet's own cycle. */
+function firstRailMember(): HTMLElement {
+  const members = tabbableIn(rail(), DRAWER_TABBABLE_SELECTOR);
+  if (members.length === 0) throw new Error("the rail has no tabbable member");
+  return members[0];
 }
 
 function treeRow(id: string): HTMLElement {
@@ -384,7 +409,7 @@ function lastListAssetsParams() {
   return params;
 }
 
-/** Render App in Files mode with the tree and the grid painted. */
+/** Render App at the Library destination with the tree and the grid painted. */
 async function renderFilesApp(
   options: {
     narrow?: boolean;
@@ -557,14 +582,14 @@ describe("App folder drawer", () => {
 
     // A folder row.
     openDrawer();
-    fireEvent.click(within(treeRow("folder-a")).getByRole("button", { name: "Alpha" }));
+    fireEvent.click(within(treeRow("folder-a")).getByRole("link", { name: "Alpha" }));
     expect(rail().hasAttribute("hidden")).toBe(true);
     expect(document.activeElement).toBe(toggle);
     await waitFor(() => expect(lastListAssetsParams().folder_id).toBe("folder-a"));
 
     // All files.
     openDrawer();
-    fireEvent.click(within(rail()).getByRole("button", { name: "All files" }));
+    fireEvent.click(within(rail()).getByRole("link", { name: "All files" }));
     expect(rail().hasAttribute("hidden")).toBe(true);
     expect(document.activeElement).toBe(toggle);
     await waitFor(() => expect(lastListAssetsParams().folder_id).toBeUndefined());
@@ -572,7 +597,7 @@ describe("App folder drawer", () => {
 
     // Unfiled.
     openDrawer();
-    fireEvent.click(within(rail()).getByRole("button", { name: "Unfiled" }));
+    fireEvent.click(within(rail()).getByRole("link", { name: "Unfiled" }));
     expect(rail().hasAttribute("hidden")).toBe(true);
     expect(document.activeElement).toBe(toggle);
     await waitFor(() => expect(lastListAssetsParams().unfiled).toBe(true));
@@ -584,7 +609,7 @@ describe("App folder drawer", () => {
     // Into Alpha through the sheet, then one level deeper through the grid's own
     // subfolder tile, so a parent crumb exists and stays mounted.
     openDrawer();
-    fireEvent.click(within(treeRow("folder-a")).getByRole("button", { name: "Alpha" }));
+    fireEvent.click(within(treeRow("folder-a")).getByRole("link", { name: "Alpha" }));
     const childTile = await waitFor(() => {
       const tile = document.querySelector<HTMLElement>('[data-folder-tile="folder-a-1"]');
       if (!tile) throw new Error("subfolder tile not rendered");
@@ -648,8 +673,8 @@ describe("App folder drawer", () => {
 
     const newFolder = document.querySelector<HTMLElement>(".sidebar-new-button")!;
     const searchInput = document.querySelector<HTMLElement>('input[aria-label="Search folders"]')!;
-    const allFiles = screen.getByRole("button", { name: "All files" });
-    const unfiled = screen.getByRole("button", { name: "Unfiled" });
+    const allFiles = screen.getByRole("link", { name: "All files" });
+    const unfiled = screen.getByRole("link", { name: "Unfiled" });
     const rowA = treeRow("folder-a");
     const summaryA = summaryOf(rowA);
     const summaryChild = summaryOf(treeRow("folder-a-1"));
@@ -676,14 +701,18 @@ describe("App folder drawer", () => {
       expect(document.activeElement!.closest("details:not([open]) .sidebar-folder-menu")).toBeNull();
     }
 
-    // One more Tab from the last member wraps back to the first.
+    // One more Tab from the last member wraps back to the first. The rail's
+    // first Tab stop is now the destination list's own first link, not the
+    // tree's "New" button.
     summaryB.focus();
     expect(fireEvent.keyDown(summaryB, { key: "Tab" })).toBe(false);
-    expect(document.activeElement).toBe(newFolder);
+    const first = firstRailMember();
+    expect(first).toBe(destinationLink("Library"));
+    expect(document.activeElement).toBe(first);
 
     // And Shift+Tab from the first lands on the last.
-    newFolder.focus();
-    expect(fireEvent.keyDown(newFolder, { key: "Tab", shiftKey: true })).toBe(false);
+    first.focus();
+    expect(fireEvent.keyDown(first, { key: "Tab", shiftKey: true })).toBe(false);
     expect(document.activeElement).toBe(summaryB);
   });
 
@@ -693,7 +722,7 @@ describe("App folder drawer", () => {
 
     // Select Beta, which closes the sheet and moves the tab stop to its row.
     openDrawer();
-    fireEvent.click(within(treeRow("folder-b")).getByRole("button", { name: "Beta" }));
+    fireEvent.click(within(treeRow("folder-b")).getByRole("link", { name: "Beta" }));
     await waitFor(() => expect(lastListAssetsParams().folder_id).toBe("folder-b"));
     expect(treeRow("folder-b").getAttribute("tabindex")).toBe("0");
     expect(treeRow("folder-a").getAttribute("tabindex")).toBe("-1");
@@ -705,7 +734,7 @@ describe("App folder drawer", () => {
 
     const summaryA = summaryOf(treeRow("folder-a"));
     const summaryChild = summaryOf(treeRow("folder-a-1"));
-    const unfiled = within(rail()).getByRole("button", { name: "Unfiled" });
+    const unfiled = within(rail()).getByRole("link", { name: "Unfiled" });
     unfiled.focus();
     // Row A's own row is out of the cycle now; its summary and its child's
     // summary are still in it, and the tab stop is row B.
@@ -739,18 +768,24 @@ describe("App folder drawer", () => {
     expect(document.activeElement!.closest("details:not([open]) .sidebar-folder-menu")).toBeNull();
   });
 
-  it("starts the cycle at the search field for a viewer", async () => {
+  it("starts the tree's cycle at the search field for a viewer", async () => {
     await renderFilesApp({ role: "viewer" });
-    const root = rail();
     openDrawer();
 
-    // A viewer cannot create folders, so the first member is the search field.
+    // A viewer cannot create folders, so the tree's own first member is the
+    // search field. The destination list's links sit ahead of it in the same
+    // rail, so the tree is measured on the sidebar's own subtree.
     expect(document.querySelector(".sidebar-new-button")).toBeNull();
     const searchInput = document.querySelector<HTMLElement>('input[aria-label="Search folders"]')!;
-    expect(nativeNext(root, null, false)).toBe(searchInput);
+    const sidebar = rail().querySelector<HTMLElement>("aside");
+    if (!sidebar) throw new Error("the rail holds no sidebar");
+    expect(tabbableIn(sidebar, DRAWER_TABBABLE_SELECTOR)[0]).toBe(searchInput);
+    const first = firstRailMember();
+    expect(first).toBe(destinationLink("Library"));
 
-    searchInput.focus();
-    expect(fireEvent.keyDown(searchInput, { key: "Tab", shiftKey: true })).toBe(false);
+    // The backward wrap from the rail's first stop still lands on the last row.
+    first.focus();
+    expect(fireEvent.keyDown(first, { key: "Tab", shiftKey: true })).toBe(false);
     expect(document.activeElement).toBe(summaryOf(treeRow("folder-b")));
   });
 
@@ -966,14 +1001,18 @@ describe("App folder drawer", () => {
   it("wide is unchanged", async () => {
     const main = await renderFilesApp({ narrow: false });
 
-    expect(screen.queryByRole("button", { name: "Folders" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "More destinations" })).toBeNull();
+    // The drawer toggle is the narrow layout's control: the wide rail is always
+    // in the flow, so nothing in the bar claims it.
+    expect(screen.queryByRole("button", { name: "Destinations" })).toBeNull();
     const railEl = rail();
     expect(railEl.hasAttribute("hidden")).toBe(false);
     expect(railEl.getAttribute("role")).toBeNull();
     expect(railEl.getAttribute("aria-modal")).toBeNull();
-    // The wide rail is a landmark, not a dialog.
-    expect(screen.getByRole("complementary", { name: "Files" })).toBeTruthy();
+    // The wide rail is a landmark, not a dialog: the library's own location
+    // picker is the complementary landmark, and the destination list sits above
+    // it in the same rail.
+    expect(screen.getByRole("complementary", { name: "Main" })).toBeTruthy();
+    expect(within(rail()).getByRole("navigation", { name: "Destinations" })).toBeTruthy();
     expect(document.querySelector(".folder-drawer-scrim")).toBeNull();
 
     const wrap = armVirtualiser(main);
@@ -987,74 +1026,106 @@ describe("App folder drawer", () => {
     expect(gridWrap()).toBe(wrap);
   });
 
-  it("header destinations at narrow", async () => {
+  it("the Destinations toggle exists at every destination", async () => {
     await renderFilesApp();
-    const trigger = screen.getByRole("button", { name: "More destinations" });
-    expect(trigger.getAttribute("aria-expanded")).toBe("false");
-    // The panel is mounted only while open, so its destinations do not exist.
-    expect(screen.queryByRole("button", { name: "Settings" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Review" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Audit log" })).toBeNull();
+    const toggle = drawerToggle();
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.getAttribute("aria-controls")).toBe("app-rail");
+    // The bar carries no destination links: the one destination list is in the
+    // rail, behind this toggle at narrow.
+    expect(screen.getByRole("banner").querySelectorAll("a[aria-current]")).toHaveLength(0);
 
-    fireEvent.click(trigger);
-    expect(trigger.getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getAllByRole("button", { name: "Settings" })).toHaveLength(1);
-    expect(screen.getAllByRole("button", { name: "Review" })).toHaveLength(1);
-    expect(screen.getAllByRole("button", { name: "Audit log" })).toHaveLength(1);
-
-    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    // Settings.
+    fireEvent.click(toggle);
+    fireEvent.click(destinationLink("Settings"));
     expect(await screen.findByText("Settings view")).toBeTruthy();
-    expect(document.activeElement).toBe(trigger);
+    expect(window.location.pathname).toBe("/settings");
+    // The sheet closed on the way and handed focus back to its own toggle.
+    expect(rail().hasAttribute("hidden")).toBe(true);
+    expect(document.activeElement).toBe(toggle);
     expect(document.activeElement).not.toBe(document.body);
+    // And the toggle - hence the rail - is still there.
+    expect(drawerToggle()).toBe(toggle);
 
-    fireEvent.click(trigger);
-    fireEvent.click(screen.getByRole("button", { name: "Audit log" }));
+    // Audit.
+    fireEvent.click(toggle);
+    fireEvent.click(destinationLink("Audit"));
     expect(await screen.findByText("Audit view")).toBeTruthy();
-    expect(document.activeElement).toBe(trigger);
+    expect(window.location.pathname).toBe("/audit");
+    expect(rail().hasAttribute("hidden")).toBe(true);
+    expect(drawerToggle()).toBe(toggle);
 
-    fireEvent.click(trigger);
-    fireEvent.click(screen.getByRole("button", { name: "Review" }));
+    // Review, which resolves to the role's queue and rewrites the URL.
+    fireEvent.click(toggle);
+    fireEvent.click(destinationLink("Review"));
     expect(await screen.findByText("Review view")).toBeTruthy();
-    expect(document.activeElement).toBe(trigger);
+    await waitFor(() => expect(window.location.pathname).toBe("/review/bundles"));
+    expect(drawerToggle()).toBe(toggle);
 
-    // Leaving Review unmounts the control that was clicked. A browser focuses
-    // the button it is about to activate (jsdom does not), so focus it first to
-    // reproduce the state the fallback exists for: the Review entry lives in the
-    // closed disclosure, so the fallback must land on the disclosure's trigger,
-    // never on <body>.
-    // Files mode - the control names the mode it returns to.
-    const back = await screen.findByRole("button", { name: "Back to files" });
-    back.focus();
-    fireEvent.click(back);
-    expect(await screen.findByText("Asset 1")).toBeTruthy();
-    expect(document.activeElement).toBe(trigger);
-    expect(document.activeElement).not.toBe(document.body);
-
-    // The mode switch is still in the header and still switches mode.
-    expect(screen.getByRole("radiogroup", { name: "Library mode" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("radio", { name: "Projects" }));
-    expect(window.localStorage.getItem(MODE_STORAGE_KEY)).toBe("projects");
+    // The rail's active destination is the one the toggle opened onto.
+    fireEvent.click(toggle);
+    expect(destinationLink("Review").getAttribute("aria-current")).toBe("page");
   });
 
-  it("Projects needs no drawer", async () => {
+  it("leaving a destination returns focus to the rail's active destination link", async () => {
+    await renderFilesApp({ narrow: false });
+
+    const projects = destinationLink("Projects");
+    // jsdom's click does not focus the anchor the way a browser's activation
+    // does, so the route change finds focus on <body> - exactly the state the
+    // fallback exists for.
+    (document.activeElement as HTMLElement | null)?.blur();
+    expect(document.activeElement).toBe(document.body);
+    fireEvent.click(projects);
+
+    expect(await screen.findByText("Project view")).toBeTruthy();
+    expect(window.location.pathname).toBe("/projects");
+    const current = destinations().querySelector<HTMLElement>('a[aria-current="page"]');
+    expect(current).not.toBeNull();
+    expect(current!.textContent).toBe("Projects");
+    expect(document.activeElement).toBe(current);
+    expect(document.activeElement).not.toBe(document.body);
+
+    // And back: the same rule in the other direction.
+    const library = destinationLink("Library");
+    (document.activeElement as HTMLElement).blur();
+    fireEvent.click(library);
+    expect(await screen.findByText("Asset 1")).toBeTruthy();
+    expect(window.location.pathname).toBe("/library");
+    expect(destinationLink("Library").getAttribute("aria-current")).toBe("page");
+    expect(document.activeElement).toBe(destinationLink("Library"));
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it("the rail and its Destinations toggle exist at Projects too", async () => {
     stubNarrow(true);
-    window.localStorage.setItem(MODE_STORAGE_KEY, "projects");
+    window.history.replaceState(null, "", "/projects");
     render(<App />);
 
     expect(await screen.findByText("Project view")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Folders" })).toBeNull();
+    // There is no mode any more, so nothing can hide the rail: it is closed at
+    // narrow for the one reason it is ever closed, and the toggle is present.
+    const toggle = drawerToggle();
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
     const railEl = rail();
     expect(railEl.hasAttribute("hidden")).toBe(true);
-    // The other reason for `hidden`, distinguishable in the DOM.
-    expect(railEl.getAttribute("data-drawer-state")).toBe("hidden-mode");
+    expect(railEl.getAttribute("data-drawer-state")).toBe("closed-narrow");
     expect(railEl.getAttribute("role")).toBeNull();
     expect(railEl.getAttribute("aria-modal")).toBeNull();
     expect(document.querySelector(".folder-drawer-scrim")).toBeNull();
+
+    // What the rail holds at a destination other than the Library is the
+    // destination list - and NOT the folder tree, which is the Library's
+    // location picker alone.
+    fireEvent.click(toggle);
+    expect(railEl.getAttribute("role")).toBe("dialog");
+    expect(destinationLink("Projects").getAttribute("aria-current")).toBe("page");
+    expect(railEl.querySelector("aside")).toBeNull();
   });
 });
 
 describe("App project picker hand-off", () => {
-  // The Files-view half of the owner's report: "Same as when I create a project
+  // The Library-view half of the owner's report: "Same as when I create a project
   // from the Files view. I have to refresh the whole thing." `AssetGrid` and
   // `ProjectPickerDialog` are the REAL components here, so this is the App link
   // of the chain tested end to end; the grid link is pinned in
@@ -1115,18 +1186,21 @@ describe("App project picker hand-off", () => {
     expect(createProjectMock).toHaveBeenCalledWith({ name: "Made from Files" });
 
     // No landing: the operator was mid-edit choosing which project to add to, so
-    // nothing may flip the mode or open a project and abandon that choice.
-    expect(screen.getByRole("radio", { name: "Projects" }).getAttribute("aria-checked")).toBe(
-      "false",
-    );
-    expect(screen.getByRole("radio", { name: "Files" }).getAttribute("aria-checked")).toBe("true");
+    // nothing may change the destination or open a project and abandon that
+    // choice. The URL is the only navigation state, so it is what says so.
+    expect(window.location.pathname).toBe("/library");
+    expect(screen.getByText("Asset 1")).toBeTruthy();
     // (`open-project` is unreadable while the pane has never mounted - which is
-    // itself proof nothing landed there. It is read after the mode visit below.)
+    // itself proof nothing landed there. It is read after the destination visit
+    // below, and the Library's own grid is what the review is still sitting on.)
+    expect(screen.queryByText("Project view")).toBeNull();
 
-    // And still: the row reached App's list, from the append alone - the pane only
-    // mounts on the mode visit, and the request that could have replaced its
-    // contents is still outstanding.
-    fireEvent.click(screen.getByRole("radio", { name: "Projects" }));
+    // And still: the row reached App's list, from the append alone - the pane
+    // mounts only on a visit to Projects, and the request that could have
+    // replaced its contents is still outstanding.
+    fireEvent.click(destinationLink("Projects"));
+    expect(await screen.findByText("Project view")).toBeTruthy();
+    expect(window.location.pathname).toBe("/projects");
     await waitFor(() => expect(paneReadout().ids).toContain("p-picker"));
     expect(paneReadout().open).toBe("none");
     // The create asked for the server's row, not a client-side sketch of one.
@@ -1149,9 +1223,10 @@ describe("App project picker hand-off", () => {
     // The dialog survives the failed add (the operator retries it), so a landing
     // here would be doubly wrong: it would tear the retry out of their hands.
     expect(await screen.findByRole("dialog", { name: "Add to project" })).toBeTruthy();
-    expect(screen.getByRole("radio", { name: "Files" }).getAttribute("aria-checked")).toBe("true");
+    expect(window.location.pathname).toBe("/library");
+    expect(screen.getByText("Asset 1")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("radio", { name: "Projects" }));
+    fireEvent.click(destinationLink("Projects"));
     // The project exists, so the list owns it - append only, no landing.
     await waitFor(() => expect(paneReadout().ids).toContain("p-picker"));
     expect(paneReadout().open).toBe("none");

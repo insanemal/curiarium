@@ -1,7 +1,7 @@
 import { useRef, type KeyboardEvent } from "react";
 
 import type { Role } from "../../lib/auth";
-import type { ReviewQueueKey } from "../views";
+import type { ReviewQueueKey } from "../../lib/route";
 import { visibleQueues } from "./queues";
 import { describeQueueCount, formatReviewCount, type ReviewCounts } from "./useReviewCounts";
 

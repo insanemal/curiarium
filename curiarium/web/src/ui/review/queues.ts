@@ -8,7 +8,10 @@ import {
 } from "lucide-react";
 
 import { roleAtLeast, type Role } from "../../lib/auth";
-import type { ReviewQueueKey } from "../views";
+// The queue key set is part of the URL map (`/review/:queue`), so the type lives
+// with the router and this module reads it from there: one definition, and a key
+// that has no route cannot be added here.
+import type { ReviewQueueKey } from "../../lib/route";
 
 /** One row of the Review group: which queue, what it is called, who may see it. */
 export type ReviewQueue = {
@@ -68,4 +71,11 @@ export function resolveQueue(
   if (!visible.length) return null;
   if (key != null && visible.some(queue => queue.key === key)) return key;
   return visible[0].key;
+}
+
+/** The row's own label, for the surfaces that name a queue outside the tablist
+ *  (the status bar's destination text). A token with no row reads verbatim
+ *  rather than disappearing. */
+export function queueLabel(key: ReviewQueueKey): string {
+  return QUEUES.find(queue => queue.key === key)?.label ?? key;
 }

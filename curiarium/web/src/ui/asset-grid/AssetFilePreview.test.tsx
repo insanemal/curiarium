@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 import type { AssetFile } from "../../lib/api";
-import WorkspaceHeader from "../WorkspaceHeader";
 import ConfirmDialog from "../ConfirmDialog";
 import AssetFilePreview from "./AssetFilePreview";
 
@@ -28,11 +27,39 @@ const FILE: AssetFile = {
   url: "/asset/a1/files/sf1",
 };
 
+/**
+ * A sibling surface that consumes one Escape, standing in for the shell's
+ * disclosure: the claim under test is the PREVIEW's Escape ownership, so the
+ * harness owns its own control instead of importing a header that no longer
+ * exists (the shell's `...` disclosure went away with `WorkspaceHeader`).
+ */
 function Host(): ReactElement {
   const [open, setOpen] = useState(true);
+  const [menuOpen, setMenuOpen] = useState(true);
   return (
     <>
-      <WorkspaceHeader narrow mode="files" role="viewer" onModeChange={vi.fn()} />
+      <header className="status-bar">
+        <button
+          type="button"
+          aria-expanded={menuOpen}
+          aria-controls="harness-menu"
+          onClick={() => setMenuOpen(true)}
+        >
+          More destinations
+        </button>
+        {menuOpen && (
+          <div
+            id="harness-menu"
+            onKeyDown={event => {
+              if (event.key !== "Escape") return;
+              event.preventDefault();
+              setMenuOpen(false);
+            }}
+          >
+            <button type="button">Review</button>
+          </div>
+        )}
+      </header>
       {open && <AssetFilePreview assetId="a1" file={FILE} onClose={() => setOpen(false)} />}
     </>
   );

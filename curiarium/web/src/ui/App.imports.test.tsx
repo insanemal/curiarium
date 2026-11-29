@@ -60,13 +60,25 @@ vi.mock("../lib/api/settings", () => ({
   startLibraryScan: vi.fn(),
 }));
 
+// The shell's active-work chip issues three `GET /operations?state=` reads at
+// every app mount. An empty ledger keeps the chip hidden and the network out of
+// this file, and leaves the queue's own reads untouched (`useOperationsQueue`
+// is never armed here).
+vi.mock("../lib/api/operations", async importOriginal => ({
+  ...(await importOriginal<typeof import("../lib/api/operations")>()),
+  listOperations: vi.fn(async () => []),
+}));
+
 // `useFolderScan` imports `createFolder` from the domain module (the root folder
 // it creates before uploading); the barrel's copy above creates nested ones.
 vi.mock("../lib/api/folders", () => ({
   createFolder: vi.fn(),
 }));
 
-vi.mock("../lib/settings", () => ({
+// The bar's theme picker reads the real `THEME_OPTIONS`, so only the three
+// storage/theme functions are replaced.
+vi.mock("../lib/settings", async importOriginal => ({
+  ...(await importOriginal<typeof import("../lib/settings")>()),
   loadSettings: () => ({
     slicer: { enabled: false, selected: "orca" },
     engraving: { enabled: false, selected: "lightburn" },
@@ -81,16 +93,16 @@ vi.mock("../lib/settings", () => ({
   resolveTheme: () => "light",
 }));
 
-// The review entry point lives in the header, so each rail only has to mount the
-// pane the mode assertions look for. Every prop App passes is accepted and
-// ignored; the folder version stays an observable, because it is what the two
-// change signals a folder-scan upload fires are read through.
+// The rail's location picker (`/library*` only). Every prop App passes is
+// accepted and ignored; the folder version stays an observable, because it is
+// what the two change signals a folder-scan upload fires are read through. The
+// landmark is `Main` now - the `Destinations` nav beside it is the real one.
 vi.mock("./Sidebar", async () => {
   const react = await import("react");
   return {
     default: ({ foldersVersion }: { foldersVersion?: number }) =>
       react.createElement("aside", {
-        "aria-label": "Files",
+        "aria-label": "Main",
         "data-testid": "files-sidebar",
         "data-folders-version": String(foldersVersion ?? 0),
       }),
@@ -103,13 +115,19 @@ vi.mock("./ProjectView", async () => {
 });
 
 // `assetsVersion` is App's "assets changed" generation; the upload must bump it.
+// `folderId` is the Library scope the URL names, which is where a folder-scan
+// upload lands: the grid is the destination's, so it carries the id.
 vi.mock("./asset-grid/AssetGrid", async () => {
   const react = await import("react");
   return {
-    default: ({ assetsVersion }: { assetsVersion?: number }) =>
+    default: ({ assetsVersion, folderId }: { assetsVersion?: number; folderId?: string | null }) =>
       react.createElement(
         "div",
-        { "data-testid": "asset-grid", "data-assets-version": String(assetsVersion ?? 0) },
+        {
+          "data-testid": "asset-grid",
+          "data-assets-version": String(assetsVersion ?? 0),
+          "data-folder-id": folderId ?? "",
+        },
         "Asset grid",
       ),
   };
@@ -128,7 +146,6 @@ import { createFolder, getMe, uploadAsset } from "../lib/api";
 import { createFolder as createRootFolder } from "../lib/api/folders";
 import { getMountImportStatus, type MountImportStatus } from "../lib/api/settings";
 import { storeToken } from "../lib/auth";
-import { MODE_STORAGE_KEY } from "../lib/mode";
 import { describeQueueCount } from "./review/useReviewCounts";
 
 const getMountImportStatusMock = vi.mocked(getMountImportStatus);
@@ -209,10 +226,6 @@ function installMemoryStorage(): void {
   Object.defineProperty(window, "localStorage", { value: storage, configurable: true });
 }
 
-function openReviewButton(): HTMLElement {
-  return screen.getByRole("button", { name: "Review" });
-}
-
 function importsTab(): HTMLElement {
   return screen.getByRole("tab", { name: /^Imports running/ });
 }
@@ -223,38 +236,54 @@ function badgeText(): string {
   return tab.querySelector(".sidebar-count")?.textContent ?? "";
 }
 
-function headerCount(): HTMLElement {
+/** The count line at the top of the queue view (Mf-1sfc kept the class name). */
+function queueCount(): HTMLElement {
   const element = document.querySelector(".review-queue-count");
-  if (!element) throw new Error("No queue count in the header");
+  if (!element) throw new Error("No queue count in the queue view");
   return element as HTMLElement;
 }
 
-/** The Review entry exists only once `/me` answers, so this waits for the role. */
+/** The Review destination's rail link. It exists only once `/me` answers, because
+ *  the queue it opens is resolved from the role. */
+function openReviewLink(): HTMLElement {
+  return screen.getByRole("link", { name: "Review" });
+}
+
+/** App, rendered at whatever destination the address bar names. */
 async function renderApp(): Promise<void> {
   render(<App />);
-  await screen.findByRole("button", { name: "Review" });
+  await screen.findByRole("link", { name: "Review" });
+}
+
+function pathname(): string {
+  return window.location.pathname;
+}
+
+/** Puts the address bar at `path` without a navigation, the way a deep link
+ *  arrives. The URL is the only starting state App has now. */
+function startAt(path: string): void {
+  window.history.replaceState(null, "", path);
 }
 
 /**
- * Opening a queue is two steps now: the header's Review entry, which lands on
- * the resolved queue (bundles for this file's editor), then the tab for the
- * queue under test. A viewer's entry already resolves to imports, so clicking
- * its own tab is a no-op re-selection rather than a second fetch.
+ * Opening a queue is two steps now: the rail's Review link, which lands on the
+ * resolved queue (bundles for this file's editor), then the tab for the queue
+ * under test - a tab is a NAVIGATION, so it writes `/review/imports` into the
+ * address bar. A viewer's entry already resolves to imports, so clicking its own
+ * tab is a no-op re-selection rather than a second fetch.
  */
 async function openImportsQueue(): Promise<void> {
-  fireEvent.click(openReviewButton());
+  fireEvent.click(openReviewLink());
   fireEvent.click(await screen.findByRole("tab", { name: /^Imports running/ }));
   await screen.findByRole("heading", { name: "Imports running" });
-}
-
-/** Resolves after real timers have had a chance to fire anything they hold. */
-function settle(ms: number): Promise<void> {
-  return new Promise(resolve => setTimeout(resolve, ms));
 }
 
 beforeEach(() => {
   installMemoryStorage();
   storeToken("access-token");
+  // Every test starts at a real destination: the address bar is the only place
+  // the shell keeps "where am I".
+  startAt("/library");
   getMeMock.mockReset();
   getMeMock.mockResolvedValue({
     id: "u1",
@@ -276,41 +305,71 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  startAt("/");
 });
 
-describe("App imports destination (AC-7)", () => {
-  it("shows one imports tab in one tablist, whichever mode is showing", async () => {
-    await renderApp();
-    await openImportsQueue();
+/** Resolves after real timers have had a chance to fire anything they hold. */
+function settle(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
 
-    // One entry point now, not one per rail: the tab row is rendered inside the
+describe("App imports destination (AC-7)", () => {
+  it("renders one tablist across a destination round trip, and /review/imports selects Imports", async () => {
+    // The deep link first: `/review/imports` is not the editor's default queue,
+    // so nothing but the address can explain the selection and the panel.
+    startAt("/review/imports");
+    await renderApp();
+
+    expect(await screen.findByRole("heading", { name: "Imports running" })).toBeTruthy();
+    // One entry point, not one per rail: the tab row is rendered inside the
     // destination, so there is exactly one tablist and exactly one tab.
     expect(screen.getAllByRole("tablist")).toHaveLength(1);
     expect(screen.getAllByRole("tab", { name: /^Imports running/ })).toHaveLength(1);
+    expect(importsTab().getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tabpanel").id).toBe("review-tabpanel-imports");
+    expect(pathname()).toBe("/review/imports");
 
-    fireEvent.click(screen.getByRole("radio", { name: "Projects" }));
+    // Now leave the destination entirely. Nothing of Review is mounted there, so
+    // a second tablist cannot even exist...
+    fireEvent.click(screen.getByRole("link", { name: "Projects" }));
+    await waitFor(() => expect(pathname()).toBe("/projects"));
+    expect(screen.queryAllByRole("tablist")).toHaveLength(0);
+    expect(screen.queryByRole("heading", { name: "Imports running" })).toBeNull();
 
-    // The header is outside both panes, so the switch cannot duplicate the row
-    // or move the selection off the queue that is open.
+    // ...and come back the way the operator's own history does. The queue was the
+    // URL, so the same queue and the same selection are restored. (The rail's
+    // Review link is NOT this route: it always names the role's resolved default
+    // queue, so it would land on `/review/bundles` - a named boundary of the new
+    // shell, not a regression.)
+    window.history.back();
+    await waitFor(() => expect(pathname()).toBe("/review/imports"));
+    expect(await screen.findByRole("heading", { name: "Imports running" })).toBeTruthy();
     expect(screen.getAllByRole("tablist")).toHaveLength(1);
     expect(screen.getAllByRole("tab", { name: /^Imports running/ })).toHaveLength(1);
     expect(importsTab().getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByRole("heading", { name: "Imports running" })).toBeTruthy();
+    expect(screen.getByRole("tabpanel").id).toBe("review-tabpanel-imports");
   });
 
-  it("opens the queue with exactly one entry fetch and keeps it open across a mode switch", async () => {
+  it("opens the queue with exactly one entry read per entry, and re-entering re-reads once", async () => {
+    startAt("/review/imports");
     await renderApp();
-    await openImportsQueue();
+    await screen.findByRole("heading", { name: "Imports running" });
 
-    // One ledger read is the whole record: no detail call follows it.
+    // One ledger read is the whole record: no detail call follows it, and the
+    // queue does not poll while the walk is running.
     expect(getMountImportStatusMock).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole("radio", { name: "Projects" }));
+    // The round trip unmounts the queue, and an entry is one read: coming back is
+    // a second entry, so exactly one more read - not zero (which would mean a
+    // stale row from a component that outlived its destination) and not two.
+    fireEvent.click(screen.getByRole("link", { name: "Library" }));
+    await waitFor(() => expect(pathname()).toBe("/library"));
+    expect(screen.queryByRole("heading", { name: "Imports running" })).toBeNull();
 
-    expect(window.localStorage.getItem(MODE_STORAGE_KEY)).toBe("projects");
-    expect(screen.getByRole("heading", { name: "Imports running" })).toBeTruthy();
-    // The mode switch must not re-enter the queue's hook.
-    expect(getMountImportStatusMock).toHaveBeenCalledTimes(1);
+    window.history.back();
+    expect(await screen.findByRole("heading", { name: "Imports running" })).toBeTruthy();
+    expect(pathname()).toBe("/review/imports");
+    await waitFor(() => expect(getMountImportStatusMock).toHaveBeenCalledTimes(2));
   });
 
   it("does not fetch before the queue is opened", async () => {
@@ -334,7 +393,7 @@ describe("App imports badge (AC-8)", () => {
 
     // Entering Review lands on the bundle queue; the imports tab is rendered but
     // has never fetched, so its count is unknown: a dash, never a zero.
-    fireEvent.click(openReviewButton());
+    fireEvent.click(openReviewLink());
     const tab = await screen.findByRole("tab", { name: /^Imports running/ });
     expect(badgeText()).toBe("\u2013");
     expect(tab.getAttribute("title")).toBe("Count unavailable");
@@ -353,15 +412,15 @@ describe("App imports badge (AC-8)", () => {
 });
 
 describe("App imports coordinator (AC-9)", () => {
-  it("words the imports tab and the queue header from the same count on one fetch", async () => {
+  it("words the imports tab and the queue's own count line from one count, one fetch", async () => {
     await renderApp();
     await openImportsQueue();
 
     await waitFor(() => expect(badgeText()).toBe("1"));
-    expect(headerCount().textContent).toBe("1");
+    expect(queueCount().textContent).toBe("1");
     // One wording function feeds both surfaces, so they cannot describe the
     // same number two ways.
-    expect(headerCount().getAttribute("title")).toBe(describeQueueCount("imports", 1));
+    expect(queueCount().getAttribute("title")).toBe(describeQueueCount("imports", 1));
     expect(importsTab().getAttribute("title")).toBe(describeQueueCount("imports", 1));
     expect(getMountImportStatusMock).toHaveBeenCalledTimes(1);
   });
@@ -372,7 +431,7 @@ describe("App imports coordinator (AC-9)", () => {
         <App />
       </React.StrictMode>,
     );
-    await screen.findByRole("button", { name: "Review" });
+    await screen.findByRole("link", { name: "Review" });
 
     await openImportsQueue();
 
@@ -408,12 +467,17 @@ describe("App imports coordinator (AC-9)", () => {
 });
 
 describe("App imports folder scan (AC-4)", () => {
-  it("creates the top-level folder, uploads, fires both change signals and returns to files", async () => {
-    // Start in projects mode: the return to files mode must be the upload's
-    // doing, not the initial state.
-    window.localStorage.setItem(MODE_STORAGE_KEY, "projects");
+  it("creates the top-level folder, uploads, fires both change signals and lands on it", async () => {
+    // Start INSIDE the queue: the arrival at the new folder must be the upload's
+    // doing, not the initial state. The upload hands the folder id back to App,
+    // which navigates to the folder's own address, so the destination is the
+    // observable rather than a mode flag.
+    startAt("/review/imports");
     await renderApp();
-    await openImportsQueue();
+    await screen.findByRole("heading", { name: "Imports running" });
+    // The rail's folder tree belongs to the Library destination, so it is not
+    // mounted here at all.
+    expect(screen.queryByRole("complementary", { name: "Main" })).toBeNull();
 
     const input = document.querySelector('input[type="file"]') as HTMLInputElement | null;
     if (!input) throw new Error("No folder-scan file input");
@@ -430,17 +494,21 @@ describe("App imports folder scan (AC-4)", () => {
     expect(uploadAssetMock.mock.calls[0][0]).toBe(file);
     expect(uploadAssetMock.mock.calls[0][1]).toEqual({ folder_id: "folder-workshop" });
 
+    // ...and the upload hands the new folder back to App, which lands on it: the
+    // folder's own URL, the folder tree beside the grid, and no queue.
+    await waitFor(() => expect(pathname()).toBe("/library/folders/folder-workshop"));
+    expect(screen.getByRole("complementary", { name: "Main" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Imports running" })).toBeNull();
+    expect(screen.queryByText("Project view")).toBeNull();
+
     // Both change signals: the assets generation and the folder generation.
     await waitFor(() =>
       expect(screen.getByTestId("files-sidebar").dataset.foldersVersion).toBe("1"),
     );
-    expect((await screen.findByTestId("asset-grid")).dataset.assetsVersion).toBe("1");
-
-    // ...and the upload hands the new folder back to App, which shows files mode.
-    await waitFor(() => expect(window.localStorage.getItem(MODE_STORAGE_KEY)).toBe("files"));
-    expect(screen.getByRole("complementary", { name: "Files" })).toBeTruthy();
-    // The upload returned to files mode, so the projects pane is hidden.
-    expect(screen.getByText("Project view").closest("[hidden]")).toBeTruthy();
+    const grid = await screen.findByTestId("asset-grid");
+    expect(grid.dataset.assetsVersion).toBe("1");
+    // The grid is the new folder's, because the URL says so.
+    expect(grid.dataset.folderId).toBe("folder-workshop");
   });
 });
 

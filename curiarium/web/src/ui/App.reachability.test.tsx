@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 // App's own imports from the barrel, as a fixed object. Every queue hook
 // reaches the API through a domain module (mocked separately below), so a new
@@ -38,7 +38,18 @@ vi.mock("../lib/api/trash", () => ({
   purgeTrash: vi.fn(),
 }));
 
-vi.mock("../lib/settings", () => ({
+// The shell's active-work chip is three `GET /operations` reads at every App
+// mount; an empty ledger keeps them off the network and the chip hidden.
+vi.mock("../lib/api/operations", async importOriginal => ({
+  ...(await importOriginal<typeof import("../lib/api/operations")>()),
+  listOperations: vi.fn(async () => []),
+}));
+
+// The bar's theme picker reads the real `THEME_OPTIONS`, so only the storage and
+// theme functions are replaced; a bare object would leave the picker reading a
+// missing export.
+vi.mock("../lib/settings", async importOriginal => ({
+  ...(await importOriginal<typeof import("../lib/settings")>()),
   loadSettings: () => ({
     slicer: { enabled: false, selected: "orca" },
     engraving: { enabled: false, selected: "lightburn" },
@@ -53,9 +64,16 @@ vi.mock("../lib/settings", () => ({
   resolveTheme: () => "light",
 }));
 
-// Both rails are deliberately empty: nothing in this file may be carried by a
-// sidebar, so the header has to be the only carrier of every destination.
-vi.mock("./Sidebar", () => ({ default: () => null }));
+// The rail's folder tree is a LOCATION picker, not a destination carrier: it is
+// mounted only on `/library*`, and none of the destinations this file counts may
+// be reached from it. The stand-in says so structurally - it renders no links -
+// while still letting the smoke guard name it by its real landmark.
+vi.mock("./Sidebar", async () => {
+  const react = await import("react");
+  return {
+    default: () => react.createElement("aside", { "aria-label": "Main" }),
+  };
+});
 
 // One distinct marker per destination, so a cell can name what rendered without
 // driving the real surface.
@@ -132,8 +150,7 @@ import {
 import { getTrash, type TrashList } from "../lib/api/trash";
 import indexCss from "../index.css?raw";
 import { storeToken, type Role } from "../lib/auth";
-import { MODE_STORAGE_KEY, type LibraryMode } from "../lib/mode";
-import type { ReviewQueueKey } from "./views";
+import type { ReviewQueueKey } from "../lib/route";
 
 const getMeMock = vi.mocked(getMe);
 const getBundleReportMock = vi.mocked(getBundleReport);
@@ -141,26 +158,7 @@ const getMountImportStatusMock = vi.mocked(getMountImportStatus);
 const getLibraryScanStatusMock = vi.mocked(getLibraryScanStatus);
 const getTrashMock = vi.mocked(getTrash);
 
-// The table the acceptance asks for: 8 destinations, 2 modes, the 4 real roles.
-const MODES: readonly LibraryMode[] = ["files", "projects"];
 const ROLES: readonly Role[] = ["viewer", "contributor", "editor", "admin"];
-
-type Destination =
-  | { name: string; kind: "mode"; mode: LibraryMode }
-  | { name: string; kind: "queue"; queue: ReviewQueueKey }
-  | { name: string; kind: "settings" }
-  | { name: string; kind: "audit" };
-
-const DESTINATIONS: readonly Destination[] = [
-  { name: "Files", kind: "mode", mode: "files" },
-  { name: "Projects", kind: "mode", mode: "projects" },
-  { name: "Review: bundles", kind: "queue", queue: "bundles" },
-  { name: "Review: imports", kind: "queue", queue: "imports" },
-  { name: "Review: missing", kind: "queue", queue: "missing" },
-  { name: "Review: trash", kind: "queue", queue: "trash" },
-  { name: "Settings", kind: "settings" },
-  { name: "Audit", kind: "audit" },
-];
 
 const QUEUE_ORDER: readonly ReviewQueueKey[] = [
   "bundles",
@@ -195,14 +193,75 @@ const VISIBLE_QUEUES: Record<Role, readonly ReviewQueueKey[]> = {
   admin: ["bundles", "imports", "missing", "trash", "operations"],
 };
 
-// The stored queue key defaults to `bundles`, and App resolves it against the
-// role: a viewer lands on `imports`, everyone above it on `bundles`.
+// The queue a bare `/review` resolves to: a viewer lands on `imports`, everyone
+// above it on `bundles`.
 const RESOLVED_QUEUE: Record<Role, ReviewQueueKey> = {
   viewer: "imports",
   contributor: "bundles",
   editor: "bundles",
   admin: "bundles",
 };
+
+/** One destination, named by its address. `link` is the ONE rail entry that
+ *  carries it; two destinations may share an entry only because one is a
+ *  sub-view of the other (`/library/unfiled`, `/settings/theme`). */
+type Destination = {
+  name: string;
+  path: string;
+  link: string;
+  queue?: ReviewQueueKey;
+  marker?: string;
+};
+
+const DESTINATIONS: readonly Destination[] = [
+  { name: "Library", path: "/library", link: "Library", marker: "asset-grid" },
+  { name: "Library: unfiled", path: "/library/unfiled", link: "Library", marker: "asset-grid" },
+  {
+    name: "Library: folder",
+    path: "/library/folders/12",
+    link: "Library",
+    marker: "asset-grid",
+  },
+  { name: "Projects", path: "/projects", link: "Projects", marker: "project-view" },
+  {
+    name: "Review: bundles",
+    path: "/review/bundles",
+    link: "Review",
+    queue: "bundles",
+    marker: "bundle-review-view",
+  },
+  {
+    name: "Review: imports",
+    path: "/review/imports",
+    link: "Review",
+    queue: "imports",
+    marker: "imports-review-view",
+  },
+  {
+    name: "Review: missing",
+    path: "/review/missing",
+    link: "Review",
+    queue: "missing",
+    marker: "missing-review-view",
+  },
+  {
+    name: "Review: trash",
+    path: "/review/trash",
+    link: "Review",
+    queue: "trash",
+    marker: "trash-review-view",
+  },
+  {
+    name: "Review: operations",
+    path: "/review/operations",
+    link: "Review",
+    queue: "operations",
+    marker: "operations-review-view",
+  },
+  { name: "Settings", path: "/settings", link: "Settings", marker: "settings-view" },
+  { name: "Settings: theme", path: "/settings/theme", link: "Settings", marker: "settings-view" },
+  { name: "Audit", path: "/audit", link: "Audit", marker: "audit-view" },
+];
 
 const EMPTY_REPORT: BundleReport = {
   root: "",
@@ -293,23 +352,29 @@ function installMemoryStorage(): void {
   Object.defineProperty(window, "localStorage", { configurable: true, value: storage });
 }
 
-/** Seeds the persisted mode, then renders and waits for `/me` to land. */
-async function renderApp(mode: LibraryMode, role: Role): Promise<HTMLElement> {
-  window.localStorage.setItem(MODE_STORAGE_KEY, mode);
+/** Puts the address bar at `path` without a navigation, the way a deep link
+ *  arrives. The URL is the only navigation state. */
+function startAt(path: string): void {
+  window.history.replaceState(null, "", path);
+}
+
+/** Deep-links `path`, renders, and waits for `/me` to land. */
+async function renderApp(path: string, role: Role): Promise<HTMLElement> {
+  startAt(path);
   getMeMock.mockResolvedValue(me(role));
   const { container } = render(<App />);
-  // The header's Review destination is both the positive signal that `/me`
-  // landed and the control this matrix is about: waiting on it fails loudly
-  // when no such control is rendered at all, which is the regression this file
-  // exists to catch. The role chip then confirms which role answered.
-  await screen.findByRole("button", { name: "Review" });
+  // The rail's Review entry is both the positive signal that `/me` landed and
+  // the entry this matrix is about: waiting on it fails loudly when no such
+  // entry is rendered at all, which is the regression this file exists to
+  // catch. The role chip then confirms which role answered.
+  await screen.findByRole("link", { name: "Review" });
   await waitFor(() => expect(screen.getByTestId("signed-in-role").textContent).toBe(role));
   return container;
 }
 
-/** Seeds the persisted mode, then renders with a session that holds no role. */
-async function renderAppWithUnknownRole(mode: LibraryMode): Promise<HTMLElement> {
-  window.localStorage.setItem(MODE_STORAGE_KEY, mode);
+/** Deep-links `path`, then renders with a session that holds no role. */
+async function renderAppWithUnknownRole(path: string): Promise<HTMLElement> {
+  startAt(path);
   getMeMock.mockResolvedValue(UNKNOWN_ROLE_ME);
   const { container } = render(<App />);
   // `signed-in-username` still renders because `/me` answered; the role chip is
@@ -323,14 +388,66 @@ function settle(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
-function expectSeededMode(mode: LibraryMode, context: string): void {
-  const checked = screen
-    .getAllByRole("radio")
-    .filter(radio => radio.getAttribute("aria-checked") === "true");
-  expect(checked, `${context}: exactly one mode radio is checked`).toHaveLength(1);
-  expect(checked[0].textContent, `${context}: the seeded mode is the visible one`).toBe(
-    mode === "files" ? "Files" : "Projects",
-  );
+/** The ONE destination list: the assertion every cell shares is that nothing
+ *  else in the shell carries an entry point. */
+function railNavigation(): HTMLElement {
+  const rail = screen.getAllByRole("navigation", { name: "Destinations" });
+  expect(rail, "exactly one destination list").toHaveLength(1);
+  return rail[0];
+}
+
+/** The rail's entries this role may see, in the order the rail states them.
+ *  Written out literally, so the threshold table is stated rather than derived.
+ *  `activeQueue` is the queue the URL currently names: on `/review/:queue` the
+ *  Review entry points at THAT queue, so the entry and the open panel agree. */
+function expectedRail(
+  role: Role | null,
+  activeQueue?: ReviewQueueKey,
+): { name: string; href: string }[] {
+  const rows = [{ name: "Library", href: "/library" }];
+  if (role !== null) rows.push({ name: "Projects", href: "/projects" });
+  if (role !== null) {
+    rows.push({ name: "Review", href: `/review/${activeQueue ?? RESOLVED_QUEUE[role]}` });
+  }
+  if (role !== null) rows.push({ name: "Settings", href: "/settings" });
+  if (role === "admin") rows.push({ name: "Audit", href: "/audit" });
+  return rows;
+}
+
+/** AC-2: exactly one entry point per destination, in the rail, and the bar
+ *  carries none - the moved half of the old "the header is the only carrier". */
+function expectRail(role: Role | null, context: string, activeQueue?: ReviewQueueKey): void {
+  const expected = expectedRail(role, activeQueue);
+  const entries = within(railNavigation()).getAllByRole("link");
+  expect(
+    entries.map(link => link.textContent),
+    `${context}: exactly one entry per destination, in rail order`,
+  ).toEqual(expected.map(row => row.name));
+  expect(
+    entries.map(link => link.getAttribute("href")),
+    `${context}: each entry names its own address`,
+  ).toEqual(expected.map(row => row.href));
+  // The one header landmark is a status bar: no destination is entered from it.
+  expect(
+    within(screen.getByRole("banner")).queryByRole("link", {
+      name: /^(Library|Projects|Review|Settings|Audit)$/,
+    }),
+    `${context}: the status bar carries no destination entry`,
+  ).toBeNull();
+}
+
+/** Exactly one link is the current page, and it is the destination's own entry
+ *  (null: the role cannot see the destination, so nothing is marked). */
+function expectCurrentEntry(link: string | null, context: string): void {
+  const current = within(railNavigation())
+    .getAllByRole("link")
+    .filter(entry => entry.getAttribute("aria-current") === "page");
+  if (link === null) {
+    expect(current, `${context}: no visible destination is the current page`).toHaveLength(0);
+    return;
+  }
+  expect(current, `${context}: exactly one current entry`).toHaveLength(1);
+  expect(current[0].textContent, `${context}: the current entry is ${link}`).toBe(link);
 }
 
 /** The queue views the App actually mounted, in table order. */
@@ -375,9 +492,16 @@ function expectQueueMarker(queue: ReviewQueueKey, context: string): void {
   ]);
 }
 
-/** Clicks the header's Review entry, which exists iff the role has a queue. */
+/** The queue a deep link to `requested` really opens for `role`: an invisible
+ *  key is replaced by the role's resolved queue, never rendered. */
+function resolvedFor(role: Role, requested: ReviewQueueKey | undefined): ReviewQueueKey {
+  if (requested !== undefined && VISIBLE_QUEUES[role].includes(requested)) return requested;
+  return RESOLVED_QUEUE[role];
+}
+
+/** Clicks the rail's one Review entry. */
 async function openReview(context: string): Promise<void> {
-  const entries = screen.getAllByRole("button", { name: "Review" });
+  const entries = within(railNavigation()).getAllByRole("link", { name: "Review" });
   expect(entries, `${context}: exactly one Review entry`).toHaveLength(1);
   fireEvent.click(entries[0]);
   await screen.findByRole("tablist", { name: "Review" });
@@ -385,10 +509,7 @@ async function openReview(context: string): Promise<void> {
     screen.getAllByRole("tablist"),
     `${context}: exactly one tablist while Review is open`,
   ).toHaveLength(1);
-  expect(
-    screen.getByRole("button", { name: "Review" }).getAttribute("aria-current"),
-    `${context}: the Review entry is marked current while the destination is open`,
-  ).toBe("true");
+  expectCurrentEntry("Review", `${context} with Review open`);
 }
 
 beforeEach(() => {
@@ -407,251 +528,172 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  startAt("/");
 });
 
-async function assertCell(
-  role: Role,
-  mode: LibraryMode,
-  destination: Destination,
-): Promise<void> {
-  const context = `${destination.name} in ${mode} mode as ${role}`;
-  await renderApp(mode, role);
+async function assertCell(role: Role, destination: Destination): Promise<void> {
+  const context = `${destination.name} as ${role}`;
+  await renderApp(destination.path, role);
 
-  // ac-1: the header exists once in both modes, whatever the role.
-  expect(
-    screen.getAllByRole("radiogroup", { name: "Library mode" }),
-    `${context}: one mode switch`,
-  ).toHaveLength(1);
-  expect(screen.getAllByRole("radio", { name: "Files" }), `${context}: one Files radio`).toHaveLength(
-    1,
-  );
-  expect(
-    screen.getAllByRole("radio", { name: "Projects" }),
-    `${context}: one Projects radio`,
-  ).toHaveLength(1);
-  expectSeededMode(mode, context);
-  expect(screen.getAllByRole("button", { name: "Settings" }), `${context}: one Settings`).toHaveLength(
-    1,
-  );
-  const auditEntries = screen.queryAllByRole("button", { name: "Audit log" });
-  expect(auditEntries, `${context}: Audit log is admin-only`).toHaveLength(
-    role === "admin" ? 1 : 0,
-  );
-
-  switch (destination.kind) {
-    case "mode": {
-      const label = destination.mode === "files" ? "Files" : "Projects";
+  if (destination.queue !== undefined) {
+    const queue = resolvedFor(role, destination.queue);
+    // Entry resolves the URL: an invisible key is REPLACED by the role's own
+    // queue, so the address, the selected tab and the panel always agree. This
+    // is the latent-bug guard a stored `bundles` gave a viewer before the URL
+    // owned the queue.
+    await waitFor(() =>
+      expect(window.location.pathname, `${context}: the URL names the resolved queue`).toBe(
+        `/review/${queue}`,
+      ),
+    );
+    expectQueueTabs(role, context);
+    expectSelectedQueue(queue, context);
+    expectQueueMarker(queue, context);
+    if (queue !== destination.queue) {
       expect(
-        screen.getAllByRole("radio", { name: label }),
-        `${context}: one ${label} radio`,
-      ).toHaveLength(1);
-      fireEvent.click(screen.getByRole("radio", { name: label }));
-      const pane = await screen.findByTestId(
-        destination.mode === "files" ? "asset-grid" : "project-view",
-      );
-      expect(
-        pane.closest("[hidden]"),
-        `${context}: activating ${label} makes its own pane the visible one`,
+        screen.queryByTestId(QUEUE_MARKERS[destination.queue]),
+        `${context}: the queue below the threshold never renders`,
       ).toBeNull();
-      expect(
-        screen.queryAllByRole("tablist"),
-        `${context}: no tablist while browsing`,
-      ).toHaveLength(0);
-      return;
     }
-    case "queue": {
-      const queue = destination.queue;
-      const visible = VISIBLE_QUEUES[role].includes(queue);
-      await openReview(context);
-      expectQueueTabs(role, context);
-      // The latent-bug guard: entering Review lands on the resolved queue, not
-      // on the stored `bundles` a viewer can never see.
-      expectSelectedQueue(RESOLVED_QUEUE[role], context);
-      const queueTabs = screen.queryAllByRole("tab", {
-        name: new RegExp(`^${QUEUE_LABELS[queue]}`),
-      });
-      if (!visible) {
-        // asserted honestly: the AC's "queue set is exactly the threshold set".
-        expect(queueTabs, `${context}: a queue below the threshold has no tab`).toHaveLength(0);
-        expectQueueMarker(RESOLVED_QUEUE[role], context);
-        expect(
-          screen.queryByTestId(QUEUE_MARKERS[queue]),
-          `${context}: the invisible queue never renders`,
-        ).toBeNull();
-        return;
-      }
-      expect(queueTabs, `${context}: the queue's own tab, once`).toHaveLength(1);
-      fireEvent.click(queueTabs[0]);
-      expectSelectedQueue(queue, context);
-      const marker = await screen.findByTestId(QUEUE_MARKERS[queue]);
-      expect(marker, `${context}: activating the tab renders the queue's own view`).toBeTruthy();
-      expectQueueMarker(queue, context);
-      return;
-    }
-    case "settings": {
-      const entries = screen.getAllByRole("button", { name: "Settings" });
-      expect(entries, `${context}: one Settings entry`).toHaveLength(1);
-      fireEvent.click(entries[0]);
-      expect(await screen.findByTestId("settings-view"), `${context}: Settings rendered`).toBeTruthy();
-      expect(screen.queryAllByRole("tablist"), `${context}: no tablist in Settings`).toHaveLength(0);
-      return;
-    }
-    case "audit": {
-      if (role !== "admin") {
-        expect(auditEntries, `${context}: a non-admin has no Audit entry`).toHaveLength(0);
-        expect(screen.queryByTestId("audit-view"), `${context}: and no audit page`).toBeNull();
-        expect(screen.queryAllByRole("tablist"), `${context}: no tablist while browsing`).toHaveLength(0);
-        return;
-      }
-      expect(auditEntries, `${context}: one Audit entry for an admin`).toHaveLength(1);
-      fireEvent.click(auditEntries[0]);
-      expect(await screen.findByTestId("audit-view"), `${context}: the audit page rendered`).toBeTruthy();
-      expect(screen.queryAllByRole("tablist"), `${context}: no tablist in Audit`).toHaveLength(0);
-      return;
-    }
-  }
-}
-
-async function assertUnknownRoleCell(mode: LibraryMode, destination: Destination): Promise<void> {
-  const context = `${destination.name} in ${mode} mode with no role`;
-  await renderAppWithUnknownRole(mode);
-
-  expect(
-    screen.getAllByRole("radiogroup", { name: "Library mode" }),
-    `${context}: one mode switch even without a role`,
-  ).toHaveLength(1);
-  expectSeededMode(mode, context);
-  expect(
-    screen.queryAllByTestId("signed-in-role"),
-    `${context}: no role chip for an unknown role`,
-  ).toHaveLength(0);
-  expect(screen.getAllByRole("button", { name: "Settings" }), `${context}: Settings stays`).toHaveLength(
-    1,
-  );
-  expect(
-    screen.queryAllByRole("button", { name: "Audit log" }),
-    `${context}: no Audit entry without a role`,
-  ).toHaveLength(0);
-  expect(
-    screen.queryAllByRole("button", { name: "Review" }),
-    `${context}: a role with no visible queue has no Review entry`,
-  ).toHaveLength(0);
-  expect(screen.queryAllByRole("tablist"), `${context}: no tablist without a role`).toHaveLength(0);
-  expect(screen.queryAllByRole("tab"), `${context}: no queue tab without a role`).toHaveLength(0);
-  expect(renderedQueueMarkers(), `${context}: no queue view without a role`).toEqual([]);
-
-  switch (destination.kind) {
-    case "mode": {
-      const label = destination.mode === "files" ? "Files" : "Projects";
-      fireEvent.click(screen.getByRole("radio", { name: label }));
-      const pane = await screen.findByTestId(
-        destination.mode === "files" ? "asset-grid" : "project-view",
-      );
-      expect(
-        pane.closest("[hidden]"),
-        `${context}: browsing still works, and ${label} is the visible pane`,
-      ).toBeNull();
-      return;
-    }
-    case "queue": {
-      expect(
-        screen.queryAllByRole("tabpanel"),
-        `${context}: no queue panel is reachable`,
-      ).toHaveLength(0);
-      return;
-    }
-    case "settings": {
-      fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-      expect(await screen.findByTestId("settings-view"), `${context}: Settings rendered`).toBeTruthy();
-      return;
-    }
-    case "audit": {
-      expect(screen.queryByTestId("audit-view"), `${context}: no audit page`).toBeNull();
-      return;
-    }
+  } else if (destination.link === "Audit" && role !== "admin") {
+    // The 403-equivalent screen, inside the shell: both lines, and not a blank
+    // page - the rail and the bar are still there.
+    expect(await screen.findByText("Not permitted"), `${context}: the refusal`).toBeTruthy();
+    expect(screen.getByText("Administrator access required.")).toBeTruthy();
+    expect(screen.queryByTestId("audit-view"), `${context}: no audit page`).toBeNull();
+    expect(screen.getByRole("banner")).toBeTruthy();
+    expect(window.location.pathname, `${context}: the address stays put`).toBe(destination.path);
+  } else {
+    expect(
+      await screen.findByTestId(destination.marker as string),
+      `${context}: the destination rendered`,
+    ).toBeTruthy();
+    expect(renderedQueueMarkers(), `${context}: no queue view outside Review`).toEqual([]);
+    expect(window.location.pathname, `${context}: the address kept the destination`).toBe(
+      destination.path,
+    );
   }
 
-  // The header is outside both panes, so the second mode must repeat the same
-  // absences; the row stays 8 tests while still covering both modes.
-  const otherMode: LibraryMode = mode === "files" ? "projects" : "files";
-  fireEvent.click(
-    screen.getByRole("radio", { name: otherMode === "files" ? "Files" : "Projects" }),
-  );
-  expect(
-    screen.queryAllByRole("button", { name: "Review" }),
-    `${context}: the other mode adds no Review entry`,
-  ).toHaveLength(0);
-  expect(
-    screen.queryAllByRole("button", { name: "Audit log" }),
-    `${context}: the other mode adds no Audit entry`,
-  ).toHaveLength(0);
-  expect(
-    screen.getAllByRole("button", { name: "Settings" }),
-    `${context}: Settings stays exactly one in the other mode`,
-  ).toHaveLength(1);
-  expect(
-    screen.queryAllByRole("tablist"),
-    `${context}: the other mode adds no tablist`,
-  ).toHaveLength(0);
-  expect(renderedQueueMarkers(), `${context}: the other mode adds no queue view`).toEqual([]);
+  expectRail(role, context, destination.queue === undefined ? undefined : resolvedFor(role, destination.queue));
+  // A destination the role cannot see is not marked; every other cell names its
+  // own entry as the current page, sub-views included.
+  const visible = expectedRail(role).some(row => row.name === destination.link);
+  expectCurrentEntry(visible ? destination.link : null, context);
 }
 
 describe("App destination reachability matrix (AC-2)", () => {
   describe.each(ROLES)("role %s", role => {
-    describe.each(MODES)("mode %s", mode => {
-      it.each(DESTINATIONS)(
-        "$name: one uniquely named entry, and activating it renders the destination",
-        async destination => {
-          await assertCell(role, mode, destination);
-        },
-      );
+    it.each(DESTINATIONS)(
+      "$name: one uniquely named entry, and the URL opens it",
+      async destination => {
+        await assertCell(role, destination);
+      },
+    );
+
+    it("reaches every destination the role may see by clicking its one rail entry", async () => {
+      const context = `clicking every entry as ${role}`;
+      await renderApp("/library", role);
+
+      for (const entry of expectedRail(role)) {
+        if (entry.name === "Library") continue;
+        fireEvent.click(within(railNavigation()).getByRole("link", { name: entry.name }));
+        expectCurrentEntry(entry.name, `${context}: after clicking ${entry.name}`);
+        await waitFor(() =>
+          expect(
+            window.location.pathname,
+            `${context}: ${entry.name} moved the address`,
+          ).toBe(entry.href),
+        );
+        if (entry.name === "Audit") {
+          expect(await screen.findByTestId("audit-view")).toBeTruthy();
+        }
+        // Return to the library so the next entry is reached from one place.
+        fireEvent.click(within(railNavigation()).getByRole("link", { name: "Library" }));
+        await waitFor(() => expect(window.location.pathname).toBe("/library"));
+        expectCurrentEntry("Library", `${context}: back on the library`);
+      }
     });
   });
 });
 
 describe("App destination reachability with no role", () => {
   it.each(DESTINATIONS)(
-    "$name: no Review entry, no Audit entry, and no queue surface anywhere",
+    "$name: only Library is offered, and no queue surface is armed",
     async destination => {
-      await assertUnknownRoleCell("files", destination);
+      const context = `${destination.name} with no role`;
+      await renderAppWithUnknownRole(destination.path);
+
+      expect(
+        screen.queryAllByTestId("signed-in-role"),
+        `${context}: no role chip for an unknown role`,
+      ).toHaveLength(0);
+      expectRail(null, context);
+      expect(
+        screen.queryAllByRole("tablist"),
+        `${context}: no tablist without a role`,
+      ).toHaveLength(0);
+      expect(screen.queryAllByRole("tab"), `${context}: no queue tab without a role`).toHaveLength(0);
+      expect(renderedQueueMarkers(), `${context}: no queue view without a role`).toEqual([]);
+
+      if (destination.queue !== undefined || destination.link === "Audit") {
+        // Neither destination exists without a proven session; the shell still
+        // explains the one it will not open.
+        expect(await screen.findByText("Not permitted"), `${context}: the refusal`).toBeTruthy();
+      } else {
+        expect(
+          await screen.findByTestId(destination.marker as string),
+          `${context}: browsing still works`,
+        ).toBeTruthy();
+      }
+      // The Library entry is current only where the URL names the Library.
+      expectCurrentEntry(
+        destination.path.startsWith("/library") ? "Library" : null,
+        context,
+      );
     },
   );
 });
 
 describe("App review destination lifecycle (AC-3, AC-6)", () => {
-  it("keeps the same queue selected and fetches nothing when the mode changes with Review open", async () => {
-    const context = "mode switch with Review open";
-    await renderApp("files", "editor");
-    await openReview(context);
+  it("keeps the same queue selected and fetches nothing when the bar's theme changes with Review open", async () => {
+    const context = "theme change with Review open";
+    await renderApp("/review/bundles", "editor");
+    await screen.findByRole("tablist", { name: "Review" });
     expectSelectedQueue("bundles", context);
     const panelId = screen.getByRole("tabpanel").id;
     await waitFor(() => expect(getBundleReportMock).toHaveBeenCalledTimes(1));
 
-    fireEvent.click(screen.getByRole("radio", { name: "Projects" }));
+    // A control in the status bar - outside the destination - must not disturb
+    // the open queue: same tab set, same panel, no refetch.
+    fireEvent.change(screen.getByRole("combobox", { name: "Theme" }), {
+      target: { value: "dark" },
+    });
 
     expect(
       screen.getAllByRole("tablist"),
-      `${context}: the switch neither duplicates nor drops the tab row`,
+      `${context}: the change neither duplicates nor drops the tab row`,
     ).toHaveLength(1);
     expectSelectedQueue("bundles", context);
     expect(screen.getByRole("tabpanel").id, `${context}: the same panel stays open`).toBe(panelId);
     await settle(30);
-    expect(getBundleReportMock, `${context}: the switch issues no bundle request`).toHaveBeenCalledTimes(
-      1,
-    );
-    expect(getMountImportStatusMock, `${context}: the switch issues no imports request`).toHaveBeenCalledTimes(
-      0,
-    );
+    expect(
+      getBundleReportMock,
+      `${context}: the change issues no bundle request`,
+    ).toHaveBeenCalledTimes(1);
+    expect(
+      getMountImportStatusMock,
+      `${context}: the change issues no imports request`,
+    ).toHaveBeenCalledTimes(0);
     expect(
       getLibraryScanStatusMock,
-      `${context}: the switch issues no scan request`,
+      `${context}: the change issues no scan request`,
     ).toHaveBeenCalledTimes(0);
-    expect(getTrashMock, `${context}: the switch issues no trash request`).toHaveBeenCalledTimes(0);
+    expect(getTrashMock, `${context}: the change issues no trash request`).toHaveBeenCalledTimes(0);
   });
 
-  it("arms exactly the resolved queue on entry, nothing on keys or a mode switch, and refetches on re-entry", async () => {
+  it("arms exactly the resolved queue on entry, nothing on keys, and refetches on re-entry", async () => {
     const context = "fetch on entry";
-    await renderApp("files", "editor");
+    await renderApp("/library", "editor");
     await settle(30);
 
     // app load arms none of the four queues.
@@ -664,10 +706,14 @@ describe("App review destination lifecycle (AC-3, AC-6)", () => {
     await openReview(context);
     expectSelectedQueue("bundles", context);
     await waitFor(() => expect(getBundleReportMock).toHaveBeenCalledTimes(1));
-    expect(getMountImportStatusMock, `${context}: imports is not armed on entry`).toHaveBeenCalledTimes(0);
-    expect(getLibraryScanStatusMock, `${context}: missing is not armed on entry`).toHaveBeenCalledTimes(
-      0,
-    );
+    expect(
+      getMountImportStatusMock,
+      `${context}: imports is not armed on entry`,
+    ).toHaveBeenCalledTimes(0);
+    expect(
+      getLibraryScanStatusMock,
+      `${context}: missing is not armed on entry`,
+    ).toHaveBeenCalledTimes(0);
     expect(getTrashMock, `${context}: trash is not armed on entry`).toHaveBeenCalledTimes(0);
 
     // manual activation: arrows and Home/End move focus only.
@@ -683,9 +729,10 @@ describe("App review destination lifecycle (AC-3, AC-6)", () => {
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: "Home" });
     expect(document.activeElement, `${context}: Home moves focus to the first tab`).toBe(bundlesTab);
     await settle(30);
-    expect(getBundleReportMock, `${context}: focus movement never fetches bundles`).toHaveBeenCalledTimes(
-      1,
-    );
+    expect(
+      getBundleReportMock,
+      `${context}: focus movement never fetches bundles`,
+    ).toHaveBeenCalledTimes(1);
     expect(
       getMountImportStatusMock,
       `${context}: focus movement never fetches imports`,
@@ -701,44 +748,62 @@ describe("App review destination lifecycle (AC-3, AC-6)", () => {
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: "Enter" });
     await waitFor(() => expect(getMountImportStatusMock).toHaveBeenCalledTimes(1));
     expectSelectedQueue("imports", context);
-    expect(getBundleReportMock, `${context}: activating imports leaves bundles alone`).toHaveBeenCalledTimes(
-      1,
-    );
-    expect(getLibraryScanStatusMock, `${context}: activating imports reads no scan`).toHaveBeenCalledTimes(
-      0,
-    );
+    expect(
+      getBundleReportMock,
+      `${context}: activating imports leaves bundles alone`,
+    ).toHaveBeenCalledTimes(1);
+    expect(
+      getLibraryScanStatusMock,
+      `${context}: activating imports reads no scan`,
+    ).toHaveBeenCalledTimes(0);
     expect(getTrashMock, `${context}: activating imports reads no trash`).toHaveBeenCalledTimes(0);
 
-    // a mode switch with the queue open issues nothing.
-    fireEvent.click(screen.getByRole("radio", { name: "Projects" }));
+    // a shell control that is not a navigation issues nothing either.
+    fireEvent.change(screen.getByRole("combobox", { name: "Theme" }), {
+      target: { value: "dark" },
+    });
     await settle(30);
-    expect(getMountImportStatusMock, `${context}: a mode switch reads no imports`).toHaveBeenCalledTimes(1);
-    expect(getBundleReportMock, `${context}: a mode switch walks no bundles`).toHaveBeenCalledTimes(1);
+    expect(
+      getMountImportStatusMock,
+      `${context}: a theme change reads no imports`,
+    ).toHaveBeenCalledTimes(1);
+    expect(
+      getBundleReportMock,
+      `${context}: a theme change walks no bundles`,
+    ).toHaveBeenCalledTimes(1);
 
-    // leaving and re-entering the destination refetches once. The control names
-    // the mode it returns to, and this queue was reached from Projects (the radio
-    // above switched it), so that is the name to click.
-    fireEvent.click(screen.getByRole("button", { name: "Back to projects" }));
-    expect(screen.queryAllByRole("tablist"), `${context}: leaving Review drops the tab row`).toHaveLength(
-      0,
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Review" }));
+    // Leaving the destination drops the tab row. The rail's Review entry names
+    // the queue the role resolves to when the URL names none, so re-entry lands
+    // on that queue and refetches it - once - while the one left behind stays
+    // closed.
+    fireEvent.click(within(railNavigation()).getByRole("link", { name: "Library" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/library"));
+    expect(
+      screen.queryAllByRole("tablist"),
+      `${context}: leaving Review drops the tab row`,
+    ).toHaveLength(0);
+    fireEvent.click(within(railNavigation()).getByRole("link", { name: "Review" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/review/bundles"));
     await screen.findByRole("tablist", { name: "Review" });
-    await waitFor(() => expect(getMountImportStatusMock).toHaveBeenCalledTimes(2));
-    expect(getBundleReportMock, `${context}: the bundle queue stays closed on re-entry`).toHaveBeenCalledTimes(
-      1,
-    );
+    expectSelectedQueue("bundles", `${context} on re-entry`);
+    await waitFor(() => expect(getBundleReportMock).toHaveBeenCalledTimes(2));
+    expect(
+      getMountImportStatusMock,
+      `${context}: the imports queue stays closed on re-entry`,
+    ).toHaveBeenCalledTimes(1);
   });
 
   it("is the cheap smoke guard standing in for a browser check: the root is h-screen flex-col and every ancestor of <main> is bounded", async () => {
-    const container = await renderApp("files", "editor");
+    const container = await renderApp("/library", "editor");
     const root = container.firstElementChild as HTMLElement;
     expect(root.tagName, "the app root is the first element").toBe("DIV");
     expect(
       root.classList.contains("h-screen"),
       "the root keeps h-screen so a pane cannot grow past the viewport",
     ).toBe(true);
-    expect(root.classList.contains("flex-col"), "the header sits above the working row").toBe(true);
+    expect(root.classList.contains("flex-col"), "the status bar sits above the working row").toBe(
+      true,
+    );
     expect(
       root.classList.contains("min-h-screen"),
       "min-h-screen would let the root grow with content and unbind the virtualiser",
@@ -746,19 +811,29 @@ describe("App review destination lifecycle (AC-3, AC-6)", () => {
 
     const header = root.firstElementChild as HTMLElement;
     expect(
-      header.classList.contains("workspace-header"),
-      "the header is a direct child of the root",
-    ).toBe(true);
+      header.tagName,
+      "the status bar is the one header landmark, a direct child of the root",
+    ).toBe("HEADER");
+    expect(header.classList.contains("status-bar"), "and it is the status bar").toBe(true);
+    expect(container.querySelectorAll("header"), "exactly one header on screen").toHaveLength(1);
 
     const row = header.nextElementSibling as HTMLElement;
     expect(row.classList.contains("flex"), "the working row is a flex box").toBe(true);
     expect(row.classList.contains("min-h-0"), "the working row may shrink").toBe(true);
-    expect(row.classList.contains("flex-1"), "the working row fills the viewport under the header").toBe(
+    expect(row.classList.contains("flex-1"), "the working row fills the viewport under the bar").toBe(
       true,
     );
 
-    const rail = row.querySelector(".library-rail");
+    const rail = row.querySelector<HTMLElement>(".library-rail");
     expect(rail, ".library-rail is inside the bounded working row").toBeTruthy();
+    expect(
+      within(rail as HTMLElement).getByRole("navigation", { name: "Destinations" }),
+      "the rail carries the destination list",
+    ).toBeTruthy();
+    expect(
+      within(rail as HTMLElement).getByRole("complementary", { name: "Main" }),
+      "and, on the Library destination, the folder tree",
+    ).toBeTruthy();
 
     const main = container.querySelector<HTMLElement>("main");
     if (!main) throw new Error("App rendered no <main>");
@@ -772,14 +847,16 @@ describe("App review destination lifecycle (AC-3, AC-6)", () => {
 
   it("ships the rule that makes the hidden rail stop painting", () => {
     // `.library-rail` sets display:flex in @layer components, which beats
-    // preflight's base-layer [hidden] rule; without this exact rule the rail
-    // keeps painting in Projects mode while jsdom still reports it hidden.
+    // preflight's base-layer [hidden] rule. The rule is the narrow sheet's: a
+    // closed sheet is `hidden` on the same element that is a flex column at
+    // wide, so without it the sheet keeps painting while jsdom still reports
+    // it hidden. It is not about the removed Projects mode.
     expect(indexCss).toMatch(/\.library-rail\[hidden\]\s*\{\s*display:\s*none;\s*\}/);
   });
 
-  it("hides the rail in Projects mode and keeps <main> the bounded scroller", async () => {
-    const container = await renderApp("projects", "editor");
-    // Derive the working row from the root and the header, never from <main>:
+  it("keeps the rail in the working row and mounts the folder tree only on the Library destination", async () => {
+    const container = await renderApp("/audit", "admin");
+    // Derive the working row from the root and the bar, never from <main>:
     // `main.parentElement` compared against a row read off `main` is a value
     // compared with itself and would pass even if <main> moved out of the row.
     const root = container.firstElementChild as HTMLElement;
@@ -788,8 +865,19 @@ describe("App review destination lifecycle (AC-3, AC-6)", () => {
     const rail = container.querySelector<HTMLElement>(".library-rail");
     const main = container.querySelector<HTMLElement>("main");
     if (!rail || !main) throw new Error("App rendered no rail or <main>");
-    expect(rail.hasAttribute("hidden"), "Projects mode hides the Files rail").toBe(true);
+    // No destination hides the rail any more: it is the same column everywhere,
+    // and only the narrow sheet is ever hidden.
+    expect(rail.hasAttribute("hidden"), "the wide rail is never hidden").toBe(false);
     expect(rail.parentElement, "the rail still lives in the working row").toBe(row);
+    expect(
+      within(rail).getByRole("navigation", { name: "Destinations" }),
+      "with the destination list",
+    ).toBeTruthy();
+    // The folder tree is a location picker: `/audit` issues no `/folders` read.
+    expect(
+      within(rail).queryByRole("complementary", { name: "Main" }),
+      "and no folder tree away from the Library destination",
+    ).toBeNull();
     expect(main.parentElement, "<main> still spans the bounded working row").toBe(row);
     expect(main.classList.contains("min-h-0")).toBe(true);
     expect(main.classList.contains("flex-1")).toBe(true);

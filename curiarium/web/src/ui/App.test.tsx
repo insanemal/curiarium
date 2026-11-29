@@ -40,7 +40,11 @@ vi.mock("../lib/api/auth", () => ({
   },
 }));
 
-vi.mock("../lib/settings", () => ({
+// The bar's ThemePicker reads the real `THEME_OPTIONS`, so only the storage and
+// theme functions are replaced; a bare object would leave the picker reading a
+// missing export.
+vi.mock("../lib/settings", async importOriginal => ({
+  ...(await importOriginal<typeof import("../lib/settings")>()),
   loadSettings: () => ({
     slicer: { enabled: false, selected: "orca" },
     engraving: { enabled: false, selected: "lightburn" },
@@ -55,8 +59,14 @@ vi.mock("../lib/settings", () => ({
   resolveTheme: () => "light",
 }));
 
+// The shell's active-work chip issues three unmocked `GET /operations` reads on
+// every App mount; an empty ledger keeps them off the network here.
+vi.mock("../lib/api/operations", async importOriginal => ({
+  ...(await importOriginal<typeof import("../lib/api/operations")>()),
+  listOperations: vi.fn(async () => []),
+}));
+
 vi.mock("./Sidebar", () => ({ default: () => null }));
-vi.mock("./ModeSwitch", () => ({ default: () => null }));
 vi.mock("./ProjectView", () => ({ default: () => null }));
 vi.mock("./asset-grid/AssetGrid", () => ({ default: () => null }));
 vi.mock("./settings/Settings", () => ({ default: () => null }));
@@ -116,8 +126,9 @@ beforeEach(() => {
   installMemoryStorage();
   refreshTokenMock.mockReset();
   exchangeOidcCodeMock.mockReset();
-  // Hash state leaks between tests: every test starts on a clean URL.
-  window.history.replaceState(null, "", "/");
+  // The URL is the only navigation state, so every test starts at a real
+  // destination and the path plus any SSO fragment are reset afterwards.
+  window.history.replaceState(null, "", "/library");
 });
 
 afterEach(() => {

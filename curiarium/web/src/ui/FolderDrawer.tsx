@@ -1,12 +1,10 @@
 import { useEffect, useRef, type ReactElement, type ReactNode } from "react";
 
 import { DRAWER_TABBABLE_SELECTOR, wrapTab } from "../lib/focusTrap";
-import type { LibraryMode } from "../lib/mode";
 
 type Props = {
   /** The rail's DOM id, so the header toggle can point `aria-controls` at it. */
   id: string;
-  mode: LibraryMode;
   narrow: boolean;
   open: boolean;
   onClose: () => void;
@@ -15,7 +13,12 @@ type Props = {
 };
 
 /**
- * The one rail node, at every width.
+ * The one rail node, at every destination and every width.
+ *
+ * There is no mode that hides it any more: the rail is present at every
+ * destination (`/library*`, `/projects*`, `/review*`, `/settings*`, `/audit`),
+ * and only its contents differ - App mounts the folder tree inside it on
+ * `/library*` alone, so no `/folders` read happens on e.g. `/audit`.
  *
  * Below the breakpoint the same element becomes a full-height sheet: it is the
  * dialog, it traps Tab and it answers Escape. Above it the element is the plain
@@ -34,7 +37,6 @@ type Props = {
  */
 export default function FolderDrawer({
   id,
-  mode,
   narrow,
   open,
   onClose,
@@ -107,10 +109,7 @@ export default function FolderDrawer({
     };
   }, [narrow, open, onClose]);
 
-  let drawerState: "open" | "closed-narrow" | "hidden-mode";
-  if (mode !== "files") drawerState = "hidden-mode";
-  else if (narrow && !open) drawerState = "closed-narrow";
-  else drawerState = "open";
+  const drawerState: "open" | "closed-narrow" = narrow && !open ? "closed-narrow" : "open";
 
   const isDialog = narrow && open;
 
@@ -119,10 +118,9 @@ export default function FolderDrawer({
       id={id}
       ref={rootRef}
       className="library-rail"
-      // One attribute, two reasons: Projects mode hides the rail at every width,
-      // while the narrow layout hides it until the sheet is opened.
-      // `data-drawer-state` keeps the two distinguishable in the DOM.
-      hidden={mode !== "files" || (narrow && !open)}
+      // The only reason the rail is ever hidden: the narrow layout keeps the
+      // sheet out of the flow until it is opened.
+      hidden={narrow && !open}
       data-drawer-state={drawerState}
       // The focus fallback: an empty tree has no roving row to land on.
       tabIndex={-1}

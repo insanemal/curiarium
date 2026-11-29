@@ -45,7 +45,6 @@ const navProps = {
   unfiled: false,
   totalCount: null,
   unfiledCount: null,
-  onSelectUnfiled: vi.fn(),
 };
 
 const createFolderMock = vi.mocked(createFolder);
@@ -80,9 +79,20 @@ async function openDeleteDialog(folderName: string) {
   return { input, button };
 }
 
+/** The address bar, as the rows' links leave it. Reset before each click so a
+ *  navigation is never suppressed by the path already being shown. */
+function currentPath(): string {
+  return window.location.pathname;
+}
+
+function resetPath(path = "/library"): void {
+  window.history.replaceState(null, "", path);
+}
+
 describe("Sidebar folder deletion", () => {
   beforeEach(() => {
     resetToasts();
+    resetPath();
     listFoldersMock.mockReset();
     listFoldersMock.mockResolvedValue(folders);
     deleteFolderMock.mockClear();
@@ -102,7 +112,7 @@ describe("Sidebar folder deletion", () => {
   });
 
   it("opens the confirmation dialog without deleting, and only enables the button at the exact folder name", async () => {
-    const onSelect = vi.fn();
+    resetPath("/library/folders/f1");
     const onFoldersChanged = vi.fn();
     const onAssetsChanged = vi.fn();
 
@@ -110,7 +120,6 @@ describe("Sidebar folder deletion", () => {
       <Sidebar
         {...navProps}
         selectedId="f1"
-        onSelect={onSelect}
         onFoldersChanged={onFoldersChanged}
         onAssetsChanged={onAssetsChanged}
         role="editor"
@@ -135,12 +144,13 @@ describe("Sidebar folder deletion", () => {
 
     await waitFor(() => expect(deleteFolderMock).toHaveBeenCalledWith("f2", "Victim"));
     await waitFor(() => expect(onAssetsChanged).toHaveBeenCalledTimes(1));
-    expect(onSelect).not.toHaveBeenCalled();
+    // Deleting a folder that is not the open one leaves the destination alone.
+    expect(currentPath()).toBe("/library/folders/f1");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
-  it("selects the root instead of signalling an asset refetch when the selected folder is deleted", async () => {
-    const onSelect = vi.fn();
+  it("returns to the library root instead of signalling an asset refetch when the selected folder is deleted", async () => {
+    resetPath("/library/folders/f2");
     const onFoldersChanged = vi.fn();
     const onAssetsChanged = vi.fn();
 
@@ -148,7 +158,6 @@ describe("Sidebar folder deletion", () => {
       <Sidebar
         {...navProps}
         selectedId="f2"
-        onSelect={onSelect}
         onFoldersChanged={onFoldersChanged}
         onAssetsChanged={onAssetsChanged}
         role="editor"
@@ -162,7 +171,9 @@ describe("Sidebar folder deletion", () => {
     fireEvent.click(button);
 
     await waitFor(() => expect(deleteFolderMock).toHaveBeenCalledWith("f2", "Victim"));
-    await waitFor(() => expect(onSelect).toHaveBeenCalledWith(null));
+    // The URL is the selection now: leaving the deleted folder's scope is the
+    // navigation the grid's folderId effect refetches on.
+    await waitFor(() => expect(currentPath()).toBe("/library"));
     expect(onAssetsChanged).not.toHaveBeenCalled();
     expect(onFoldersChanged).toHaveBeenCalled();
   });
@@ -200,13 +211,16 @@ function rowIdsWithTabStop(): string[] {
 async function renderTree(selectedId: string | null = null) {
   listFoldersMock.mockReset();
   listFoldersMock.mockResolvedValue(treeFolders);
-  const onSelect = vi.fn();
-  const view = render(<Sidebar {...navProps} selectedId={selectedId} onSelect={onSelect} />);
+  const view = render(<Sidebar {...navProps} selectedId={selectedId} />);
   await screen.findByText("Nested");
-  return { onSelect, ...view };
+  return view;
 }
 
 describe("Sidebar keyboard tree", () => {
+  beforeEach(() => {
+    resetPath();
+  });
+
   afterEach(() => {
     cleanup();
   });
@@ -290,23 +304,23 @@ describe("Sidebar keyboard tree", () => {
     expect(document.querySelector('[data-tree-row="f3"]')).toBeNull();
   });
 
-  it("selects the focused folder with Enter and Space", async () => {
-    const { onSelect } = await renderTree(null);
+  it("opens the focused folder's URL with Enter and Space", async () => {
+    await renderTree(null);
     await waitFor(() => expect(treeRow("f2")).toBeTruthy());
 
     treeRow("f2").focus();
     fireEvent.keyDown(treeRow("f2"), { key: "Enter" });
-    expect(onSelect).toHaveBeenLastCalledWith("f2");
+    expect(currentPath()).toBe("/library/folders/f2");
 
-    onSelect.mockClear();
+    resetPath();
     treeRow("f4").focus();
     const notPrevented = fireEvent.keyDown(treeRow("f4"), { key: " " });
     expect(notPrevented).toBe(false);
-    expect(onSelect).toHaveBeenLastCalledWith("f4");
+    expect(currentPath()).toBe("/library/folders/f4");
   });
 
-  it("leaves Enter and Space to the folder action menu instead of selecting", async () => {
-    const { onSelect } = await renderTree(null);
+  it("leaves Enter and Space to the folder action menu instead of navigating", async () => {
+    await renderTree(null);
     await waitFor(() => expect(treeRow("f2")).toBeTruthy());
 
     // The row's action menu summary is a natively focusable control inside the
@@ -318,12 +332,12 @@ describe("Sidebar keyboard tree", () => {
     expect(enterNotPrevented).toBe(true);
     const spaceNotPrevented = fireEvent.keyDown(summary, { key: " " });
     expect(spaceNotPrevented).toBe(true);
-    expect(onSelect).not.toHaveBeenCalled();
+    expect(currentPath()).toBe("/library");
   });
 
-  it("moves from the All files button into the first tree row with ArrowDown", async () => {
+  it("moves from the All files link into the first tree row with ArrowDown", async () => {
     await renderTree(null);
-    const allFiles = screen.getByRole("button", { name: /All files/ });
+    const allFiles = screen.getByRole("link", { name: /All files/ });
 
     fireEvent.keyDown(allFiles, { key: "ArrowDown" });
 
@@ -347,7 +361,7 @@ describe("Sidebar keyboard tree", () => {
     expect(treeRow("f2").getAttribute("aria-current")).toBeNull();
     expect(treeRow("f2").getAttribute("aria-selected")).toBe("false");
 
-    expect(within(treeRow("f1")).getByRole("button", { name: "Keep" }).tabIndex).toBe(-1);
+    expect(within(treeRow("f1")).getByRole("link", { name: "Keep" }).tabIndex).toBe(-1);
     expect(within(treeRow("f1")).getByRole("button", { name: "Collapse" }).tabIndex).toBe(-1);
   });
 });
@@ -372,7 +386,7 @@ describe("Sidebar error reporting", () => {
 
     render(
       <>
-        <Sidebar {...navProps} selectedId={null} onSelect={vi.fn()} />
+        <Sidebar {...navProps} selectedId={null} />
         <Toaster />
       </>,
     );
@@ -411,7 +425,7 @@ describe("Sidebar write controls by role", () => {
   }
 
   it("a viewer sees no write controls but keeps the read actions", async () => {
-    render(<Sidebar {...navProps} selectedId={null} onSelect={vi.fn()} role="viewer" />);
+    render(<Sidebar {...navProps} selectedId={null} role="viewer" />);
     await screen.findByText("Keep");
 
     expect(screen.queryByTitle("New folder")).toBeNull();
@@ -424,7 +438,7 @@ describe("Sidebar write controls by role", () => {
   });
 
   it("an editor sees the create, rename and delete controls", async () => {
-    render(<Sidebar {...navProps} selectedId={null} onSelect={vi.fn()} role="editor" />);
+    render(<Sidebar {...navProps} selectedId={null} role="editor" />);
     await screen.findByText("Keep");
 
     expect(screen.getByTitle("New folder")).toBeTruthy();
@@ -439,7 +453,7 @@ describe("Sidebar write controls by role", () => {
   // The persona the split exists for: creating is a contribute while renaming
   // and destroying are not, so one flag cannot describe this role.
   it("a contributor keeps the create surfaces and loses rename and delete", async () => {
-    render(<Sidebar {...navProps} selectedId={null} onSelect={vi.fn()} role="contributor" />);
+    render(<Sidebar {...navProps} selectedId={null} role="contributor" />);
     await screen.findByText("Keep");
 
     expect(screen.getByTitle("New folder")).toBeTruthy();
@@ -458,7 +472,7 @@ describe("Sidebar write controls by role", () => {
   });
 
   it("opens the create dialog for a contributor", async () => {
-    render(<Sidebar {...navProps} selectedId={null} onSelect={vi.fn()} role="contributor" />);
+    render(<Sidebar {...navProps} selectedId={null} role="contributor" />);
     await screen.findByText("Keep");
 
     fireEvent.click(screen.getByTitle("New folder"));
@@ -469,22 +483,22 @@ describe("Sidebar write controls by role", () => {
 
   it("offers the empty state's create button to every role that may contribute", async () => {
     listFoldersMock.mockResolvedValue([]);
-    let { unmount } = render(<Sidebar {...navProps} selectedId={null} onSelect={vi.fn()} role="viewer" />);
+    let { unmount } = render(<Sidebar {...navProps} selectedId={null} role="viewer" />);
 
     await screen.findByText("No folders yet");
     expect(screen.queryByRole("button", { name: "Create your first folder" })).toBeNull();
 
     unmount();
-    ({ unmount } = render(<Sidebar {...navProps} selectedId={null} onSelect={vi.fn()} role="contributor" />));
+    ({ unmount } = render(<Sidebar {...navProps} selectedId={null} role="contributor" />));
     expect(await screen.findByRole("button", { name: "Create your first folder" })).toBeTruthy();
 
     unmount();
-    render(<Sidebar {...navProps} selectedId={null} onSelect={vi.fn()} role="editor" />);
+    render(<Sidebar {...navProps} selectedId={null} role="editor" />);
     expect(await screen.findByRole("button", { name: "Create your first folder" })).toBeTruthy();
   });
 
   it("a viewer's drop on a folder row starts no upload and shows no drop target", async () => {
-    render(<Sidebar {...navProps} selectedId={null} onSelect={vi.fn()} role="viewer" />);
+    render(<Sidebar {...navProps} selectedId={null} role="viewer" />);
     await screen.findByText("Keep");
 
     const row = treeRow("f1");
@@ -500,7 +514,7 @@ describe("Sidebar write controls by role", () => {
   });
 
   it("an editor's drop on a folder row shows the target and uploads there", async () => {
-    render(<Sidebar {...navProps} selectedId={null} onSelect={vi.fn()} role="editor" />);
+    render(<Sidebar {...navProps} selectedId={null} role="editor" />);
     await screen.findByText("Keep");
 
     const row = treeRow("f1");
@@ -518,7 +532,7 @@ describe("Sidebar write controls by role", () => {
   // Dropping files creates assets, which is a contribute: the contributor
   // persona must keep the drop target the editor has.
   it("a contributor's drop on a folder row shows the target and uploads there", async () => {
-    render(<Sidebar {...navProps} selectedId={null} onSelect={vi.fn()} role="contributor" />);
+    render(<Sidebar {...navProps} selectedId={null} role="contributor" />);
     await screen.findByText("Keep");
 
     const row = treeRow("f1");
@@ -534,10 +548,10 @@ describe("Sidebar write controls by role", () => {
   });
 
   it("All files is a result scope, so a drop there is not accepted", async () => {
-    render(<Sidebar {...navProps} selectedId={null} onSelect={vi.fn()} role="editor" />);
+    render(<Sidebar {...navProps} selectedId={null} role="editor" />);
     await screen.findByText("Keep");
 
-    const allFiles = screen.getByRole("button", { name: "All files" });
+    const allFiles = screen.getByRole("link", { name: "All files" });
     const dataTransfer = makeDrop([new File(["content"], "dropped.stl")]);
 
     fireEvent.dragEnter(allFiles, { dataTransfer });
@@ -555,10 +569,10 @@ describe("Sidebar write controls by role", () => {
   it.each(["contributor", "editor"] as const)(
     "Unfiled is the root upload destination and is highlighted before the drop (%s)",
     async role => {
-      render(<Sidebar {...navProps} selectedId={null} onSelect={vi.fn()} role={role} />);
+      render(<Sidebar {...navProps} selectedId={null} role={role} />);
       await screen.findByText("Keep");
 
-      const unfiled = screen.getByRole("button", { name: "Unfiled" });
+      const unfiled = screen.getByRole("link", { name: "Unfiled" });
       expect(unfiled.getAttribute("data-drop-destination")).toBe("unfiled");
 
       const dataTransfer = makeDrop([new File(["content"], "dropped.stl")]);
@@ -577,10 +591,10 @@ describe("Sidebar write controls by role", () => {
   );
 
   it("a viewer's drop on Unfiled shows no target and uploads nothing", async () => {
-    render(<Sidebar {...navProps} selectedId={null} onSelect={vi.fn()} role="viewer" />);
+    render(<Sidebar {...navProps} selectedId={null} role="viewer" />);
     await screen.findByText("Keep");
 
-    const unfiled = screen.getByRole("button", { name: "Unfiled" });
+    const unfiled = screen.getByRole("link", { name: "Unfiled" });
     const dataTransfer = makeDrop([new File(["content"], "dropped.stl")]);
 
     fireEvent.dragEnter(unfiled, { dataTransfer });
@@ -593,10 +607,10 @@ describe("Sidebar write controls by role", () => {
   });
 
   it("the ambiguous rail background refuses with a reason", async () => {
-    render(<Sidebar {...navProps} selectedId={null} onSelect={vi.fn()} role="editor" />);
+    render(<Sidebar {...navProps} selectedId={null} role="editor" />);
     await screen.findByText("Keep");
 
-    const aside = screen.getByRole("complementary", { name: "Files" });
+    const aside = screen.getByRole("complementary", { name: "Main" });
     const dataTransfer = makeDrop([new File(["content"], "dropped.stl")]);
 
     fireEvent.dragEnter(aside, { dataTransfer });
@@ -626,21 +640,21 @@ describe("Sidebar write controls by role", () => {
     // destination row replaces the hint instead of flashing it.
     fireEvent.dragEnter(aside, { dataTransfer });
     expect(document.querySelector("[data-rail-drop-hint]")).not.toBeNull();
-    fireEvent.dragEnter(screen.getByRole("button", { name: "Unfiled" }), { dataTransfer });
+    fireEvent.dragEnter(screen.getByRole("link", { name: "Unfiled" }), { dataTransfer });
     expect(document.querySelector("[data-rail-drop-hint]")).toBeNull();
-    expect(screen.getByRole("button", { name: "Unfiled" }).className).toContain("is-drop-target");
+    expect(screen.getByRole("link", { name: "Unfiled" }).className).toContain("is-drop-target");
 
     // A bare drop on the rail, with no row ever targeted, has no upload path.
-    fireEvent.dragLeave(screen.getByRole("button", { name: "Unfiled" }), { dataTransfer });
+    fireEvent.dragLeave(screen.getByRole("link", { name: "Unfiled" }), { dataTransfer });
     expect(fireEvent.drop(aside, { dataTransfer })).toBe(true);
     expect(uploadEntriesMock).not.toHaveBeenCalled();
   });
 
   it("a viewer never sees the rail refusal hint", async () => {
-    render(<Sidebar {...navProps} selectedId={null} onSelect={vi.fn()} role="viewer" />);
+    render(<Sidebar {...navProps} selectedId={null} role="viewer" />);
     await screen.findByText("Keep");
 
-    const aside = screen.getByRole("complementary", { name: "Files" });
+    const aside = screen.getByRole("complementary", { name: "Main" });
     const dataTransfer = makeDrop([new File(["content"], "dropped.stl")]);
 
     fireEvent.dragEnter(aside, { dataTransfer });
@@ -683,7 +697,7 @@ describe("Sidebar new folder parent", () => {
   }
 
   it("creates three toolbar folders at the root even while a folder is selected", async () => {
-    render(<Sidebar {...navProps} selectedId="f1" onSelect={vi.fn()} role="editor" />);
+    render(<Sidebar {...navProps} selectedId="f1" role="editor" />);
     await screen.findByText("Keep");
 
     for (const [i, name] of ["One", "Two", "Three"].entries()) {
@@ -702,7 +716,7 @@ describe("Sidebar new folder parent", () => {
   });
 
   it("pre-selects the folder when a subfolder is created from its menu", async () => {
-    render(<Sidebar {...navProps} selectedId="f1" onSelect={vi.fn()} role="editor" />);
+    render(<Sidebar {...navProps} selectedId="f1" role="editor" />);
     await screen.findByText("Keep");
 
     fireEvent.click(within(folderMenu("Keep")).getByText("Subfolder"));
@@ -713,7 +727,7 @@ describe("Sidebar new folder parent", () => {
   });
 
   it("lets an explicit location in the picker override the default", async () => {
-    render(<Sidebar {...navProps} selectedId="f1" onSelect={vi.fn()} role="editor" />);
+    render(<Sidebar {...navProps} selectedId="f1" role="editor" />);
     await screen.findByText("Keep");
 
     fireEvent.click(screen.getByTitle("New folder"));
@@ -731,7 +745,7 @@ describe("Sidebar new folder parent", () => {
   });
 
   it("keeps the Create folder dialog open when Escape closes the picker", async () => {
-    render(<Sidebar {...navProps} selectedId="f1" onSelect={vi.fn()} role="editor" />);
+    render(<Sidebar {...navProps} selectedId="f1" role="editor" />);
     await screen.findByText("Keep");
 
     fireEvent.click(screen.getByTitle("New folder"));
@@ -754,7 +768,7 @@ describe("Sidebar new folder parent", () => {
       { id: "d", name: "Delta", tags: [] },
     ];
     listFoldersMock.mockResolvedValue(nested);
-    render(<Sidebar {...navProps} selectedId={null} onSelect={vi.fn()} role="editor" />);
+    render(<Sidebar {...navProps} selectedId={null} role="editor" />);
     await screen.findByText("Alpha");
 
     fireEvent.click(within(folderMenu("Alpha")).getByText(/Rename & edit/));
@@ -788,6 +802,7 @@ describe("Sidebar new folder parent", () => {
 
 describe("Sidebar library rows", () => {
   beforeEach(() => {
+    resetPath();
     listFoldersMock.mockReset();
     listFoldersMock.mockResolvedValue(treeFolders);
   });
@@ -797,10 +812,10 @@ describe("Sidebar library rows", () => {
   });
 
   it("names the two piles honestly and drops the old ROOT badge", async () => {
-    render(<Sidebar {...navProps} selectedId={null} onSelect={vi.fn()} />);
+    render(<Sidebar {...navProps} selectedId={null} />);
 
-    const allFiles = screen.getByRole("button", { name: "All files" });
-    const unfiled = screen.getByRole("button", { name: "Unfiled" });
+    const allFiles = screen.getByRole("link", { name: "All files" });
+    const unfiled = screen.getByRole("link", { name: "Unfiled" });
 
     expect(allFiles).not.toBe(unfiled);
     expect(allFiles.getAttribute("aria-label")).toBe("All files");
@@ -809,49 +824,56 @@ describe("Sidebar library rows", () => {
     expect(screen.queryByText(/ROOT/)).toBeNull();
   });
 
-  it("selects All files through onSelect(null) and Unfiled through its own handler", () => {
-    const onSelect = vi.fn();
-    const onSelectUnfiled = vi.fn();
+  it("links All files to /library and Unfiled to /library/unfiled, and each click moves the URL", () => {
+    resetPath("/library/unfiled");
+    render(<Sidebar {...navProps} selectedId={null} />);
 
-    render(
-      <Sidebar
-        {...navProps}
-        selectedId={null}
-        onSelect={onSelect}
-        onSelectUnfiled={onSelectUnfiled}
-      />,
-    );
+    const allFiles = screen.getByRole("link", { name: "All files" }) as HTMLAnchorElement;
+    const unfiled = screen.getByRole("link", { name: "Unfiled" }) as HTMLAnchorElement;
 
-    fireEvent.click(screen.getByRole("button", { name: "All files" }));
+    // A real `href`, so the destination is inspectable and openable elsewhere.
+    expect(allFiles.getAttribute("href")).toBe("/library");
+    expect(unfiled.getAttribute("href")).toBe("/library/unfiled");
 
-    expect(onSelect).toHaveBeenCalledWith(null);
-    expect(onSelectUnfiled).not.toHaveBeenCalled();
+    fireEvent.click(allFiles);
+    expect(currentPath()).toBe("/library");
 
-    fireEvent.click(screen.getByRole("button", { name: "Unfiled" }));
+    fireEvent.click(unfiled);
+    expect(currentPath()).toBe("/library/unfiled");
+  });
 
-    expect(onSelectUnfiled).toHaveBeenCalledTimes(1);
+  it("links each folder row to its own URL and clicking the label moves the URL", async () => {
+    resetPath("/library/unfiled");
+    render(<Sidebar {...navProps} selectedId={null} />);
+    await screen.findByText("Keep");
+
+    const label = within(treeRow("f1")).getByRole("link", { name: "Keep" }) as HTMLAnchorElement;
+    expect(label.getAttribute("href")).toBe("/library/folders/f1");
+
+    fireEvent.click(label);
+    expect(currentPath()).toBe("/library/folders/f1");
   });
 
   it("marks exactly one row as the current pile", () => {
     const { unmount } = render(
-      <Sidebar {...navProps} selectedId={null} onSelect={vi.fn()} />,
+      <Sidebar {...navProps} selectedId={null} />,
     );
 
-    expect(screen.getByRole("button", { name: "All files" }).getAttribute("aria-current")).toBe("page");
-    expect(screen.getByRole("button", { name: "Unfiled" }).getAttribute("aria-current")).toBeNull();
+    expect(screen.getByRole("link", { name: "All files" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("link", { name: "Unfiled" }).getAttribute("aria-current")).toBeNull();
 
     unmount();
-    render(<Sidebar {...navProps} selectedId={null} unfiled onSelect={vi.fn()} />);
+    render(<Sidebar {...navProps} selectedId={null} unfiled />);
 
-    expect(screen.getByRole("button", { name: "All files" }).getAttribute("aria-current")).toBeNull();
-    expect(screen.getByRole("button", { name: "Unfiled" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("link", { name: "All files" }).getAttribute("aria-current")).toBeNull();
+    expect(screen.getByRole("link", { name: "Unfiled" }).getAttribute("aria-current")).toBe("page");
   });
 
   it("leaves both rows unselected while a folder is open", () => {
-    render(<Sidebar {...navProps} selectedId="f1" onSelect={vi.fn()} />);
+    render(<Sidebar {...navProps} selectedId="f1" />);
 
-    expect(screen.getByRole("button", { name: "All files" }).className).not.toContain("is-selected");
-    expect(screen.getByRole("button", { name: "Unfiled" }).className).not.toContain("is-selected");
+    expect(screen.getByRole("link", { name: "All files" }).className).not.toContain("is-selected");
+    expect(screen.getByRole("link", { name: "Unfiled" }).className).not.toContain("is-selected");
   });
 
   it("renders each count beside its own row", () => {
@@ -859,14 +881,13 @@ describe("Sidebar library rows", () => {
       <Sidebar
         {...navProps}
         selectedId={null}
-        onSelect={vi.fn()}
         totalCount={42}
         unfiledCount={3}
       />,
     );
 
-    const allFiles = screen.getByRole("button", { name: "All files" });
-    const unfiled = screen.getByRole("button", { name: "Unfiled" });
+    const allFiles = screen.getByRole("link", { name: "All files" });
+    const unfiled = screen.getByRole("link", { name: "Unfiled" });
 
     expect(within(allFiles).getByText("42")).toBeTruthy();
     expect(within(unfiled).getByText("3")).toBeTruthy();
@@ -874,13 +895,13 @@ describe("Sidebar library rows", () => {
   });
 
   it("shows no number at all until the counts arrive", () => {
-    render(<Sidebar {...navProps} selectedId={null} onSelect={vi.fn()} />);
+    render(<Sidebar {...navProps} selectedId={null} />);
 
     expect(
-      screen.getByRole("button", { name: "All files" }).querySelector(".sidebar-count"),
+      screen.getByRole("link", { name: "All files" }).querySelector(".sidebar-count"),
     ).toBeNull();
     expect(
-      screen.getByRole("button", { name: "Unfiled" }).querySelector(".sidebar-count"),
+      screen.getByRole("link", { name: "Unfiled" }).querySelector(".sidebar-count"),
     ).toBeNull();
   });
 });

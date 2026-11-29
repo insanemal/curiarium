@@ -80,6 +80,15 @@ vi.mock("../lib/api/bundles", () => ({
   setBundleDismissed: vi.fn(),
 }));
 
+// The shell's active-work read is three `GET /operations` calls at every App
+// mount (via `ui/operations/useActiveWork`). An empty ledger keeps the network
+// out of this file without stubbing the module's other exports, which the
+// operations queue imports at module scope.
+vi.mock("../lib/api/operations", async importOriginal => ({
+  ...(await importOriginal<typeof import("../lib/api/operations")>()),
+  listOperations: vi.fn(async () => []),
+}));
+
 // The queue's hook imports its pair from the DOMAIN module, while the card's
 // Re-scan reaches the same routes through the barrel above. Both are stubbed:
 // they are two mock instances for one pair of endpoints.
@@ -112,10 +121,11 @@ vi.mock("../lib/settings", async importOriginal => {
   };
 });
 
-// The review entry point lives in the header, so the rail only has to mount the
-// pane the mode assertions look for. The one exception is `foldersVersion`: it
-// is echoed as `data-folders-version` so a stale folder tree is observable
-// instead of invisible (Mf-9hhd).
+// The review entry point is the rail's `Review` link (DestinationNav is real),
+// and the tree is a location picker App mounts on `/library*` alone, so the
+// stand-in only has to be that node - with one exception: `foldersVersion` is
+// echoed as `data-folders-version` so a stale folder tree is observable instead
+// of invisible (Mf-9hhd).
 vi.mock("./Sidebar", async () => {
   const react = await import("react");
   return {
@@ -161,7 +171,6 @@ import {
   type LibraryScanStatus,
 } from "../lib/api/settings";
 import { storeToken, type Role } from "../lib/auth";
-import { MODE_STORAGE_KEY } from "../lib/mode";
 import { ESTIMATED_ROW_HEIGHT, GRID_GAP_PX, colsForWidth } from "../lib/virtualGrid";
 import { describeQueueCount } from "./review/useReviewCounts";
 
@@ -238,14 +247,25 @@ function installMemoryStorage(): void {
   Object.defineProperty(window, "localStorage", { value: storage, configurable: true });
 }
 
+/** Puts the address bar at `path` without a navigation, the way a deep link
+ *  arrives: the URL is the app's only navigation state. */
+function startAt(path: string): void {
+  window.history.replaceState(null, "", path);
+}
+
+function pathname(): string {
+  return window.location.pathname;
+}
+
 /** The Review entry exists only once `/me` answers, so this waits for the role. */
 async function renderApp(): Promise<void> {
   render(<App />);
-  await screen.findByRole("button", { name: "Review" });
+  await screen.findByRole("link", { name: "Review" });
 }
 
-function openReviewButton(): HTMLElement {
-  return screen.getByRole("button", { name: "Review" });
+/** The rail's Review destination: the app's one entry point into the queues. */
+function reviewLink(): HTMLElement {
+  return screen.getByRole("link", { name: "Review" });
 }
 
 function missingTab(): HTMLElement {
@@ -253,12 +273,13 @@ function missingTab(): HTMLElement {
 }
 
 /**
- * Opening the missing queue is two steps now: the header's Review entry, which
- * lands on the resolved queue (bundles for an editor, imports for a viewer),
- * then the Missing files tab.
+ * Opening the missing queue is two steps now: the rail's Review link, which
+ * lands on the URL's queue (`/review/bundles` for an editor,
+ * `/review/imports` for a viewer), then the Missing files tab - a real
+ * navigation to `/review/missing`, which is what arms the queue's hook.
  */
 async function openQueue(): Promise<void> {
-  fireEvent.click(openReviewButton());
+  fireEvent.click(reviewLink());
   fireEvent.click(await screen.findByRole("tab", { name: /^Missing files/ }));
   await screen.findByRole("heading", { name: "Missing files" });
 }
@@ -376,6 +397,9 @@ function mountedRowIndexes(): number[] {
 
 beforeEach(() => {
   installMemoryStorage();
+  // The URL is the shell's only navigation state, so every test starts from the
+  // Library destination it would have loaded from a cold start.
+  startAt("/library");
   storeToken("access-token");
 
   getMeMock.mockReset();
@@ -417,10 +441,19 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   cleanup();
+  startAt("/");
 });
 
 describe("App missing queue entry policy and pin (Mf-1tx3)", () => {
   it("does not read the scan status or pin the listing before the queue is opened", async () => {
+    // DEVIATION from the shell plan, recorded here because this is the pin it
+    // proposed to move: the plan wanted "one `getLibraryScanStatus` read at
+    // mount". That is NOT what the shell does, and must not be. `useLibraryScan`
+    // names "nothing reads the status on app load" as its invariant twice
+    // (`Do not paper over it with a load-time status read`), and the accepted
+    // boundary is that a reload mid-scan shows a stale tree. The shell reads
+    // once per ACTIVATION instead - opening the missing queue, or arming a
+    // shell-started scan - so this test keeps its original claim.
     await renderApp();
     await settle(30);
 
@@ -433,7 +466,7 @@ describe("App missing queue entry policy and pin (Mf-1tx3)", () => {
     // Entering Review lands on the bundle queue; the missing tab's number comes
     // from the counts read app load already paid for, and an unfailed counts
     // read is a number, not a dash.
-    fireEvent.click(openReviewButton());
+    fireEvent.click(reviewLink());
     await waitFor(() => expect(badgeText()).toBe("1"));
     expect(getQueueStatusMock).not.toHaveBeenCalled();
     expect(pinnedCalls()).toHaveLength(0);
@@ -467,7 +500,7 @@ describe("App missing queue entry policy and pin (Mf-1tx3)", () => {
         <App />
       </React.StrictMode>,
     );
-    await screen.findByRole("button", { name: "Review" });
+    await screen.findByRole("link", { name: "Review" });
 
     await openQueue();
     await queueReady();
@@ -481,25 +514,40 @@ describe("App missing queue entry policy and pin (Mf-1tx3)", () => {
     // claim `asset-grid/useAssetList.test.tsx` already makes.
   });
 
-  it("keeps the queue open across a Files/Projects mode switch without re-reading the status", async () => {
+  // The old claim here was "a Files/Projects mode switch keeps the queue open
+  // without re-reading the status". The mode is deleted, and a destination round
+  // trip is not the same shape: leaving Review unmounts the queue and returning
+  // is a new ACTIVATION, which re-reads by design (`useLibraryScan` says so:
+  // "the queue's re-entry re-read is unchanged"). The row-and-selection claim
+  // survives, and the read is pinned per activation instead of per app load.
+  it("counts one status read per activation, not per app load, across a destination round trip", async () => {
     await renderApp();
     await openQueue();
     await queueReady();
 
-    // One tab row, rendered inside the destination, before the switch...
-    expect(screen.getAllByRole("tablist")).toHaveLength(1);
-
-    fireEvent.click(screen.getByRole("radio", { name: "Projects" }));
-
-    expect(window.localStorage.getItem(MODE_STORAGE_KEY)).toBe("projects");
-    // ...and still exactly one after it: the header is outside both panes, so
-    // the switch cannot duplicate the row or move the selection.
+    // One tab row, rendered inside the destination, and it is the selected one.
     expect(screen.getAllByRole("tablist")).toHaveLength(1);
     expect(missingTab().getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByRole("heading", { name: "Missing files" })).toBeTruthy();
+
+    // Leaving for the Library destination unmounts the queue...
+    fireEvent.click(screen.getByRole("link", { name: "Library" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("heading", { name: "Missing files" })).toBeNull(),
+    );
+    expect(pathname()).toBe("/library");
     await settle(30);
-    // The switch must not re-enter the queue's hook either.
+    // ...and leaving alone reads nothing: the hook is disabled, not polling.
     expect(getQueueStatusMock).toHaveBeenCalledTimes(1);
+
+    // Coming back is a second activation: exactly one more read, and still one
+    // tab row with the missing queue selected.
+    fireEvent.click(reviewLink());
+    fireEvent.click(await screen.findByRole("tab", { name: /^Missing files/ }));
+    await screen.findByRole("heading", { name: "Missing files" });
+    await waitFor(() => expect(getQueueStatusMock).toHaveBeenCalledTimes(2));
+    expect(screen.getAllByRole("tablist")).toHaveLength(1);
+    expect(missingTab().getAttribute("aria-selected")).toBe("true");
+    expect(pathname()).toBe("/review/missing");
   });
 });
 
@@ -562,16 +610,19 @@ describe("App missing queue coherence (Mf-1tx3)", () => {
       .mockResolvedValue(makeStatus({ finished_at: 200, registered: 3, missing: 1 }));
 
     await renderApp();
-    await openQueue();
-    await queueReady();
-    await waitFor(() => expect(badgeText()).toBe("1"));
 
-    // The rail stand-in echoes the folder-tree version App passes it, so a
-    // stale tree is observable. The pre-scan "0" also proves the harness reads
-    // the live prop rather than a constant.
+    // The tree is a location picker: App mounts the stand-in only on
+    // `/library*`, so the pre-scan probe happens here, at the Library
+    // destination every test starts on. It echoes the folder-tree version App
+    // passes it, so a stale tree is observable, and "0" proves the harness
+    // reads the live prop rather than a constant.
     const sidebar = () => document.querySelector('aside[aria-label="Files"]') as HTMLElement;
     expect(sidebar()).toBeTruthy();
     expect(sidebar().getAttribute("data-folders-version")).toBe("0");
+
+    await openQueue();
+    await queueReady();
+    await waitFor(() => expect(badgeText()).toBe("1"));
 
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
@@ -583,10 +634,14 @@ describe("App missing queue coherence (Mf-1tx3)", () => {
       await flush();
       expect(startQueueScanMock).toHaveBeenCalledTimes(1);
 
-      // Leave the review destination for the library view while the scan walks.
-      fireEvent.click(screen.getByRole("button", { name: "Back to files" }));
+      // Leave the review destination for the library view while the scan walks:
+      // the rail's Library link is the address of that destination, and re-
+      // mounting the tree is what makes its staleness observable at all.
+      fireEvent.click(screen.getByRole("link", { name: "Library" }));
       await flush();
       expect(screen.queryByRole("heading", { name: "Missing files" })).toBeNull();
+      expect(pathname()).toBe("/library");
+      expect(sidebar().getAttribute("data-folders-version")).toBe("0");
 
       // One poll interval passes with the queue closed. `enabled` is the only
       // thing that keeps that timer alive.
@@ -626,20 +681,23 @@ describe("App missing queue coherence (Mf-1tx3)", () => {
     getCardScanStatusMock.mockResolvedValue(makeStatus({ finished_at: 200, missing: 1 }));
 
     await renderApp();
-    await openQueue();
-    await queueReady();
-    await waitFor(() => expect(badgeText()).toBe("1"));
 
+    // As above: the tree is mounted on `/library*` only, so the live-prop probe
+    // happens at the destination every test starts on.
     const sidebar = () => document.querySelector('aside[aria-label="Files"]') as HTMLElement;
     expect(sidebar()).toBeTruthy();
     expect(sidebar().getAttribute("data-folders-version")).toBe("0");
 
+    await openQueue();
+    await queueReady();
+    await waitFor(() => expect(badgeText()).toBe("1"));
+
     const card = await findCard(missingAsset.id);
     fireEvent.click(within(openCardMenu(card)).getByRole("menuitem", { name: "Re-scan" }));
 
-    // The settle refetches the grid and bumps the tree in the same turn. "1" is
-    // an exactly-once claim: a second bump would make it "2".
-    await waitFor(() => expect(sidebar().getAttribute("data-folders-version")).toBe("1"));
+    // The settle refetches the grid and bumps the tree in the same turn, so the
+    // second pinned listing is the in-destination signal that the settle landed.
+    await waitFor(() => expect(pinnedCalls().length).toBeGreaterThan(1));
 
     // Nothing keeps bumping it afterwards: the card's poll loop is finished.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -656,6 +714,12 @@ describe("App missing queue coherence (Mf-1tx3)", () => {
       vi.useRealTimers();
     }
 
+    // The tree is mounted only at the Library destination, and the version
+    // lives in App, so leaving the queue reveals exactly what the settle left
+    // behind: "1". An exactly-once claim - a second bump would make it "2".
+    fireEvent.click(screen.getByRole("link", { name: "Library" }));
+    await waitFor(() => expect(pathname()).toBe("/library"));
+    expect(sidebar()).toBeTruthy();
     expect(sidebar().getAttribute("data-folders-version")).toBe("1");
   });
 
@@ -1022,7 +1086,7 @@ describe("App missing queue roles (Mf-1tx3)", () => {
 
     // A viewer has no bundle tab, so their Review entry resolves to the first
     // queue they may see - imports. The missing queue is one tab away.
-    fireEvent.click(openReviewButton());
+    fireEvent.click(reviewLink());
     await waitFor(() => expect(screen.getByRole("tabpanel").id).toBe("review-tabpanel-imports"));
     fireEvent.click(await screen.findByRole("tab", { name: /^Missing files/ }));
     await screen.findByRole("heading", { name: "Missing files" });

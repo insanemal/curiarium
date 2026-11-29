@@ -6,11 +6,12 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 // App's own imports from the barrel, as a fixed object: the review queue
 // reaches the API through `useBundleDetect`'s domain module instead.
 //
-// `listProjects` is a hoisted spy rather than `async () => []`: the three
-// project-list witnesses below have to control what it answers per call (boot
-// seed, then seed plus the created row) or leave it UNRESOLVED, and a fixture
-// whose list already contains the new row would make those witnesses green
-// without any of the wiring they exist to test.
+// `listProjects` is a hoisted spy rather than `async () => []`: the project-list
+// witnesses below have to control what it answers per call, and one of them
+// leaves it UNRESOLVED so the card on screen can only be App's own state. The
+// list is read when the `/projects` destination is open - there is no boot seed
+// any more, because the URL decides the destination - so every witness here
+// counts the read at the moment a destination opens.
 const { listProjectsSpy } = vi.hoisted(() => ({ listProjectsSpy: vi.fn() }));
 
 vi.mock("../lib/api", () => ({
@@ -43,26 +44,80 @@ vi.mock("../lib/api/bundles", () => ({
 }));
 
 // The operations queue reads its ledger from the domain module, never the barrel
-// mocked above, so the read lives here. `listOperations` is a hoisted spy for the
+// mocked above, so the read lives here. `queueReads` is a hoisted spy for the
 // reason `listProjects` is: the read count, and the page it asks for, are what
 // these witnesses measure. The original is spread back so Cancel, Undo and the
 // shared progress dialog keep their real behaviour.
-const operationsApi = vi.hoisted(() => ({ listOperations: vi.fn() }));
+//
+// The same module ALSO backs the shell's active-work chip, which issues three
+// `GET /operations?state=` probes at every app mount. Those are answered by
+// their own spy, so the chip stays hidden and the probes never land in the
+// queue's read counts: the two readers are told apart by the `state` token,
+// which the queue's own filters only ever send empty.
+const operationsApi = vi.hoisted(() => ({
+  queueReads: vi.fn(),
+  activeWorkProbes: vi.fn(async () => [] as unknown[]),
+  // Inlined rather than shared with the hook: a module-level const is still in
+  // its temporal dead zone when this hoisted factory first runs.
+  activeWorkStates: ["queued", "running", "cancelling"],
+}));
 vi.mock("../lib/api/operations", async importOriginal => ({
   ...(await importOriginal<typeof import("../lib/api/operations")>()),
-  listOperations: operationsApi.listOperations,
+  listOperations: (params?: { state?: string }) =>
+    params?.state && operationsApi.activeWorkStates.includes(params.state)
+      ? operationsApi.activeWorkProbes()
+      : operationsApi.queueReads(params),
 }));
 
 // A viewer's Review entry resolves to the imports queue, so its run read has to
-// answer without touching the network.
+// answer without touching the network - and so does every other queue the
+// addressability witnesses open (the missing queue reads the scan status, the
+// trash queue its listing).
 vi.mock("../lib/api/settings", () => ({
   getImportRuns: vi.fn(async () => ({ runs: [], total: 0, limit: 1, offset: 0 })),
   getImportRun: vi.fn(),
-  getLibraryScanStatus: vi.fn(),
+  getMountImportStatus: vi.fn(async () => ({
+    status: "done",
+    running: false,
+    outcome: "registered",
+    mode: "copy",
+    root: "/models",
+    reason: null,
+    error: null,
+    started_at: 1_700_000_000,
+    finished_at: 1_700_000_042,
+    registered: 0,
+    known: 0,
+    ignored: 0,
+    failed: 0,
+    rejected: 0,
+    discovered: 0,
+    skipped: 0,
+    errors: [],
+  })),
+  getLibraryScanStatus: vi.fn(async () => ({
+    running: false,
+    started_at: null,
+    finished_at: null,
+    registered: 0,
+    known: 0,
+    ignored: 0,
+    missing: 0,
+    failed: 0,
+    errors: [],
+  })),
   startLibraryScan: vi.fn(),
 }));
 
-vi.mock("../lib/settings", () => ({
+vi.mock("../lib/api/trash", () => ({
+  getTrash: vi.fn(async () => ({ entries: [], total_size: 0 })),
+  purgeTrash: vi.fn(),
+}));
+
+// The bar's theme picker reads the real `THEME_OPTIONS`, so only the three
+// storage/theme functions are replaced.
+vi.mock("../lib/settings", async importOriginal => ({
+  ...(await importOriginal<typeof import("../lib/settings")>()),
   loadSettings: () => ({
     slicer: { enabled: false, selected: "orca" },
     engraving: { enabled: false, selected: "lightburn" },
@@ -77,20 +132,20 @@ vi.mock("../lib/settings", () => ({
   resolveTheme: () => "light",
 }));
 
-// The review entry point lives in the header now, so each rail only has to
-// mount the pane the mode assertions look for. App's props are accepted and
-// ignored: nothing in this file asserts the rails' contents.
+// The rail's location picker (`/library*` only). It is a landmark of its own
+// (`aria-label="Main"`) and nothing in this file asserts its contents, so a
+// stub is enough; the `Destinations` nav beside it is the real one, because
+// that is where every destination lives now.
 vi.mock("./Sidebar", async () => {
   const react = await import("react");
-  return { default: () => react.createElement("aside", { "aria-label": "Files" }) };
+  return { default: () => react.createElement("aside", { "aria-label": "Main" }) };
 });
 
-// The stateful shape `App.mode.test.tsx` uses, for the reason the brief names:
-// a stub that prints a constant cannot show a NEW row arriving, which is the
-// whole assertion here. It keeps the `"Project view"` text every other test in
-// this file leans on, and it counts its own mounts so "no reload" is measured.
-// The read-outs are `data-testid` paragraphs rather than roles because App keeps
-// an unvisited pane `hidden`, and a `hidden` subtree is invisible to `getByRole`.
+// The stateful shape App needs, for the reason the brief names: a stub that
+// prints a constant cannot show a NEW row arriving, which is the whole assertion
+// here. It keeps the `"Project view"` text every other test in this file leans
+// on. The read-outs are `data-testid` paragraphs rather than roles because they
+// are read whole (an id list, a joined field string), not matched by name.
 vi.mock("./ProjectView", async () => {
   const react = await import("react");
   function ProjectViewStandIn({
@@ -131,8 +186,8 @@ vi.mock("./ProjectView", async () => {
   return { default: ProjectViewStandIn };
 });
 
-// The files-mode pane is a stub here, so the picker's append is exercised through
-// a button that calls the callback App hands the grid. The real grid→picker
+// The grid is a stub here, so the picker's append is exercised through a button
+// that calls the callback App hands the grid. The real grid→picker
 // threading is pinned in `AssetGrid.project.test.tsx` and the real picker in
 // `ProjectPickerDialog.test.tsx`: three links, each tested through its own real
 // implementation, none of them stubbed for a second test.
@@ -171,7 +226,7 @@ vi.mock("./UploadQueuePanel", () => ({ default: () => null }));
 vi.mock("./Login", () => ({ default: () => null }));
 
 import App from "./App";
-import { getMe } from "../lib/api";
+import { getAssetCounts, getMe } from "../lib/api";
 import type { Project } from "../lib/api/projects";
 import {
   createBundles,
@@ -182,15 +237,19 @@ import {
   type BundleDetectItem,
   type BundleReport,
 } from "../lib/api/bundles";
+import type { Operation } from "../lib/api/operations";
 import { storeToken } from "../lib/auth";
-import { MODE_STORAGE_KEY, type LibraryMode } from "../lib/mode";
-import { listOperations, type Operation } from "../lib/api/operations";
-import { BACK_TO_MODE_LABEL } from "./views";
 
 const getBundleReportMock = vi.mocked(getBundleReport);
 const createBundlesMock = vi.mocked(createBundles);
 const setBundleDismissedMock = vi.mocked(setBundleDismissed);
-const listOperationsMock = vi.mocked(listOperations);
+/** The shell's whole-library counts read: the one thing a `onProjectsChanged`
+ *  notification still moves that the `/projects` destination does not move by
+ *  itself. */
+const getAssetCountsMock = vi.mocked(getAssetCounts);
+/** The queue's own ledger reads. The shell's active-work probes go to their own
+ *  spy (see the module mock), so this count is the queue's and nothing else's. */
+const listOperationsMock = operationsApi.queueReads;
 
 /** jsdom may resolve `window.localStorage` to undefined; install a real one. */
 function installMemoryStorage(): void {
@@ -299,19 +358,18 @@ const DISMISSED_REPORT = makeReport([
   makeBundle({ key: "Old", title: "Old bundle", dismissed: true }),
 ]);
 
-/** The header's Review entry exists only once `/me` answers, so this waits for the role.
+/** The rail's Review link exists only once `/me` answers, so this waits for the
+ *  role. `App` takes no props any more: the address bar is the only starting
+ *  state, and `startAt` is how a test puts it there.
  *
- *  `initialProjects` is load-bearing for the project-list witnesses: passing a boot
- *  seed is what makes App's list effect refuse to refetch until something BUMPS
- *  `assetsVersion` past the seed's stamp. Render App once and never remount it -
- *  a remount would show the new row without any of the wiring.
+ *  Nothing is seeded into the project list either - it is read when the
+ *  `/projects` destination is open - so a witness that cares about the read count
+ *  watches a destination open rather than passing a boot seed.
  */
-async function renderApp(boot: AppBoot = {}): Promise<void> {
-  render(<App initialMode={boot.initialMode} initialProjects={boot.initialProjects} />);
-  await screen.findByRole("button", { name: "Review" });
+async function renderApp(): Promise<void> {
+  render(<App />);
+  await screen.findByRole("link", { name: "Review" });
 }
-
-type AppBoot = { initialMode?: LibraryMode; initialProjects?: Project[] | null };
 
 function makeProject(id: string, name: string): Project {
   return {
@@ -333,7 +391,7 @@ function makeProject(id: string, name: string): Project {
   };
 }
 
-/** What the projects pane can actually see, read out of the stand-in. */
+/** What the Projects destination can actually see, read out of the stand-in. */
 function projectViewReadout(): {
   ids: string[];
   names: string[];
@@ -353,9 +411,10 @@ function projectViewReadout(): {
   };
 }
 
-/** The files pane's stand-in button that calls the append callback App threads
- *  to the grid. Found by attribute, because `getByRole` skips a pane App is
- *  keeping `hidden` - and the append has to work from either mode. */
+/** The grid's stand-in button that calls the append callback App threads to the
+ *  grid. Found by attribute, because it is not the only button on the Library
+ *  screen and the append has to be reachable from the destination that holds
+ *  the grid. */
 function clickPickerAppend(): void {
   const node = document.querySelector('[data-testid="simulate-picker-append"]');
   if (!node) throw new Error("no simulated picker append");
@@ -378,14 +437,37 @@ function createResponseFor(items: Array<{ key: string }>): BundleCreateResponse 
   return { created: results.length, skipped: 0, blocked: 0, failed: 0, results };
 }
 
+/** The bundle rows of the open queue. Scoped to the panel because the status
+ *  bar's theme `<select>` is a list of `option`s too, and a row is not one of its
+ *  choices. */
+function bundleRows(): HTMLElement[] {
+  return within(screen.getByRole("listbox", { name: "Bundles to confirm" })).getAllByRole("option");
+}
+
 /** Tick the row at `index` and press the bulk door. */
 function createSelectedRow(index = 0): void {
-  fireEvent.keyDown(screen.getAllByRole("option")[index], { key: " " });
+  fireEvent.keyDown(bundleRows()[index], { key: " " });
   fireEvent.click(screen.getByRole("button", { name: /^Create selected/ }));
 }
 
-function openQueueButton(): HTMLElement {
-  return screen.getByRole("button", { name: "Review" });
+function openQueueLink(): HTMLElement {
+  return screen.getByRole("link", { name: "Review" });
+}
+
+/** One queue row in the Review tablist. The tab carries its own count testid, so
+ *  it is also the row's handle here. */
+function queueTab(key: string): HTMLElement {
+  return screen.getByTestId(`review-count-${key}`);
+}
+
+function pathname(): string {
+  return window.location.pathname;
+}
+
+/** Puts the address bar at `path` without a navigation, the way a deep link
+ *  arrives. The URL is the only starting state App has now. */
+function startAt(path: string): void {
+  window.history.replaceState(null, "", path);
 }
 
 function badgeText(): string {
@@ -401,6 +483,18 @@ function settle(ms: number): Promise<void> {
 beforeEach(() => {
   installMemoryStorage();
   storeToken("access-token");
+  // Every test starts at a real destination, because the address bar is the only
+  // place the shell keeps "where am I".
+  startAt("/library");
+  vi.mocked(getMe).mockReset();
+  vi.mocked(getMe).mockResolvedValue({
+    id: "u1",
+    username: "contributor",
+    email: null,
+    role: "contributor",
+    disabled: false,
+    kind: "local",
+  });
   listProjectsSpy.mockReset();
   listProjectsSpy.mockResolvedValue([]);
   getBundleReportMock.mockReset();
@@ -415,10 +509,18 @@ beforeEach(() => {
   });
   setBundleDismissedMock.mockReset();
   setBundleDismissedMock.mockResolvedValue({ dismissed: ["Moai"], stale_dismissals: [] });
+  // The queue's ledger reads are empty unless a witness says otherwise, so
+  // opening the Operations queue costs no undefined-shaped state.
+  listOperationsMock.mockReset();
+  listOperationsMock.mockResolvedValue([]);
+  operationsApi.activeWorkProbes.mockClear();
+  // `mockClear`, not `mockReset`: the barrel mock's own answer has to survive.
+  getAssetCountsMock.mockClear();
 });
 
 afterEach(() => {
   cleanup();
+  startAt("/");
 });
 
 describe("App review destination", () => {
@@ -435,7 +537,7 @@ describe("App review destination", () => {
   it("opens the queue with exactly one full-report fetch and paints the badge from it", async () => {
     await renderApp();
 
-    fireEvent.click(openQueueButton());
+    fireEvent.click(openQueueLink());
 
     expect(await screen.findByRole("heading", { name: "Bundles to confirm" })).toBeTruthy();
     expect(screen.getAllByRole("tablist")).toHaveLength(1);
@@ -448,7 +550,7 @@ describe("App review destination", () => {
 
   it("does not poll while the operator sits in the queue", async () => {
     await renderApp();
-    fireEvent.click(openQueueButton());
+    fireEvent.click(openQueueLink());
     await screen.findByRole("listbox", { name: "Bundles to confirm" });
     expect(getBundleReportMock).toHaveBeenCalledTimes(1);
 
@@ -462,7 +564,7 @@ describe("App review destination", () => {
       .mockResolvedValueOnce(FIRST_REPORT)
       .mockResolvedValueOnce(SECOND_REPORT);
     await renderApp();
-    fireEvent.click(openQueueButton());
+    fireEvent.click(openQueueLink());
     await screen.findByRole("listbox", { name: "Bundles to confirm" });
     await waitFor(() => expect(badgeText()).toBe("1"));
 
@@ -481,7 +583,7 @@ describe("App review destination", () => {
     expect(
       await screen.findByText("Every detected bundle is dismissed or already has a project."),
     ).toBeTruthy();
-    expect(screen.queryAllByRole("option")).toHaveLength(0);
+    expect(within(screen.getByRole("tabpanel")).queryAllByRole("option")).toHaveLength(0);
 
     fireEvent.click(screen.getByRole("checkbox", { name: "Show created" }));
 
@@ -493,12 +595,12 @@ describe("App review destination", () => {
       .mockResolvedValueOnce(FIRST_REPORT)
       .mockResolvedValueOnce(DISMISSED_REPORT);
     await renderApp();
-    fireEvent.click(openQueueButton());
+    fireEvent.click(openQueueLink());
     await screen.findByRole("listbox", { name: "Bundles to confirm" });
     await waitFor(() => expect(badgeText()).toBe("1"));
 
     // Space is the row glyph's keyboard equivalent: it selects for the bulk bar.
-    fireEvent.keyDown(screen.getAllByRole("option")[0], { key: " " });
+    fireEvent.keyDown(bundleRows()[0], { key: " " });
     fireEvent.click(screen.getByRole("button", { name: /^Dismiss selected/ }));
 
     await waitFor(() => expect(setBundleDismissedMock).toHaveBeenCalledTimes(1));
@@ -518,10 +620,11 @@ describe("App review destination", () => {
     });
     await renderApp();
 
-    // The stored queue is still `bundles` - App's default - and the viewer has
-    // no bundle tab, so `resolveQueue` redirects the entry to the first queue
-    // they may see. Entering Review must therefore never arm the bundle walk.
-    fireEvent.click(openQueueButton());
+    // The rail's Review link names the queue RESOLVED for this role, and a viewer
+    // may not open bundles, so it is `imports`. Landing there, and never on the
+    // bundle queue, must not arm the bundle walk either.
+    fireEvent.click(openQueueLink());
+    await waitFor(() => expect(pathname()).toBe("/review/imports"));
 
     await waitFor(() => expect(screen.getByRole("tabpanel").id).toBe("review-tabpanel-imports"));
     expect(screen.queryByTestId("review-count-bundles")).toBeNull();
@@ -539,9 +642,9 @@ describe("App review destination", () => {
         <App />
       </React.StrictMode>,
     );
-    await screen.findByRole("button", { name: "Review" });
+    await screen.findByRole("link", { name: "Review" });
 
-    fireEvent.click(openQueueButton());
+    fireEvent.click(openQueueLink());
     await screen.findByRole("listbox", { name: "Bundles to confirm" });
 
     expect(getBundleReportMock).toHaveBeenCalledTimes(1);
@@ -549,78 +652,108 @@ describe("App review destination", () => {
 
   it("refetches once on re-entry, not on every render", async () => {
     await renderApp();
-    fireEvent.click(openQueueButton());
+    fireEvent.click(openQueueLink());
     await screen.findByRole("listbox", { name: "Bundles to confirm" });
     expect(getBundleReportMock).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole("button", { name: "Back to files" }));
+    fireEvent.click(screen.getByRole("link", { name: "Library" }));
+    await waitFor(() => expect(pathname()).toBe("/library"));
     await waitFor(() =>
       expect(screen.queryByRole("heading", { name: "Bundles to confirm" })).toBeNull(),
     );
 
-    fireEvent.click(openQueueButton());
+    fireEvent.click(openQueueLink());
     await screen.findByRole("heading", { name: "Bundles to confirm" });
     await waitFor(() => expect(getBundleReportMock).toHaveBeenCalledTimes(2));
   });
 
-  it("keeps the queue open across a Files/Projects switch", async () => {
+  it("the queue survives a destination round trip", async () => {
     await renderApp();
-    fireEvent.click(openQueueButton());
+    fireEvent.click(openQueueLink());
     await screen.findByRole("listbox", { name: "Bundles to confirm" });
 
-    fireEvent.click(screen.getByRole("radio", { name: "Projects" }));
+    // Deliberately NOT the destination's default queue: only a queue the URL
+    // names can come back, so a round trip through Trash says something.
+    fireEvent.click(queueTab("trash"));
+    await waitFor(() => expect(pathname()).toBe("/review/trash"));
+    expect(await screen.findByRole("heading", { name: "Trash" })).toBeTruthy();
 
-    expect(window.localStorage.getItem(MODE_STORAGE_KEY)).toBe("projects");
-    expect(screen.getByRole("heading", { name: "Bundles to confirm" })).toBeTruthy();
-    // the header is rendered once, outside both panes: the queue keeps one row.
+    // Leave the destination entirely...
+    fireEvent.click(screen.getByRole("link", { name: "Projects" }));
+    await waitFor(() => expect(pathname()).toBe("/projects"));
+    expect(screen.queryAllByRole("tablist")).toHaveLength(0);
+
+    // ...and come back the way the operator's own history does. The queue was
+    // the URL, so the same queue is restored rather than the destination's
+    // default one (which is what the rail's Review link would offer here).
+    window.history.back();
+    expect(await screen.findByRole("heading", { name: "Trash" })).toBeTruthy();
+    expect(pathname()).toBe("/review/trash");
+    expect(queueTab("trash").getAttribute("aria-selected")).toBe("true");
+    expect(queueTab("bundles").getAttribute("aria-selected")).toBe("false");
+    expect(screen.getByRole("tabpanel").id).toBe("review-tabpanel-trash");
+    expect(screen.getByRole("link", { name: "Review" }).getAttribute("aria-current")).toBe(
+      "page",
+    );
+    // One row, never two, and the bundle queue the destination opened first is
+    // not re-armed by coming Back: one read per entry, none for the round trip.
     expect(screen.getAllByRole("tablist")).toHaveLength(1);
     expect(getBundleReportMock).toHaveBeenCalledTimes(1);
   });
 
-  it("returns to the library from the queue", async () => {
+  it("the rail's Library link returns to /library", async () => {
     await renderApp();
-    fireEvent.click(openQueueButton());
+    fireEvent.click(openQueueLink());
     await screen.findByRole("listbox", { name: "Bundles to confirm" });
 
-    fireEvent.click(screen.getByRole("button", { name: "Back to files" }));
+    fireEvent.click(screen.getByRole("link", { name: "Library" }));
 
+    await waitFor(() => expect(pathname()).toBe("/library"));
     await waitFor(() =>
       expect(screen.queryByRole("heading", { name: "Bundles to confirm" })).toBeNull(),
     );
     expect(screen.getByText("Asset grid")).toBeTruthy();
     expect(screen.queryAllByRole("tablist")).toHaveLength(0);
+    // The rail says which destination is current, and it is the one the URL names.
+    expect(screen.getByRole("link", { name: "Library" }).getAttribute("aria-current")).toBe(
+      "page",
+    );
+    expect(screen.getByRole("link", { name: "Review" }).getAttribute("aria-current")).toBeNull();
   });
 
-  it("leaving the Review destination lands on the header's Review entry, not <body>", async () => {
+  it("leaving the Review destination lands on the rail's current link, not <body>", async () => {
     await renderApp();
-    fireEvent.click(openQueueButton());
+    fireEvent.click(openQueueLink());
     await screen.findByRole("listbox", { name: "Bundles to confirm" });
 
     // A queue tab holds focus inside the destination, the way a keyboard user
     // arrives here with the arrow keys.
     screen.getByRole("tab", { name: /^Bundles/ }).focus();
 
-    // "Back to files" lives inside the destination, so the click unmounts the
-    // very control that was clicked: without App's effect focus falls to
-    // <body> and a keyboard user restarts at the top of the document.
-    fireEvent.click(screen.getByRole("button", { name: "Back to files" }));
+    // The tab unmounts with the destination, so without App's effect focus falls
+    // to <body> and a keyboard user restarts at the top of the document. The
+    // rail stays mounted, so its current destination is where focus belongs.
+    fireEvent.click(screen.getByRole("link", { name: "Library" }));
 
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Review" }));
+    await waitFor(() => expect(pathname()).toBe("/library"));
+    expect(document.activeElement).toBe(screen.getByRole("link", { name: "Library" }));
   });
 
-  it("does not steal focus from a header control that stays mounted", async () => {
+  it("does not steal focus from a rail link that stays mounted", async () => {
     await renderApp();
-    fireEvent.click(openQueueButton());
+    fireEvent.click(openQueueLink());
     await screen.findByRole("listbox", { name: "Bundles to confirm" });
 
-    const settings = screen.getByRole("button", { name: "Settings" });
+    // The rail is mounted at every destination, so Settings survives the move.
+    const settings = screen.getByRole("link", { name: "Settings" });
     // jsdom's fireEvent.click does not move focus the way a browser does, so
     // the keyboard state is set up explicitly rather than implied by the click.
     settings.focus();
     fireEvent.click(settings);
 
     expect(await screen.findByText("Settings view")).toBeTruthy();
-    // The button is still mounted and still holds focus; a refocus that ran on
+    await waitFor(() => expect(pathname()).toBe("/settings"));
+    // The link is still mounted and still holds focus; a refocus that ran on
     // every departure from Review would yank focus out of the operator's hands.
     expect(document.activeElement).toBe(settings);
   });
@@ -628,56 +761,45 @@ describe("App review destination", () => {
 
 describe("App project list hand-off", () => {
   // The owner's report this block exists for: "when I import a project from the
-  // Review screen, then click Back to library ... the Projects list doesn't have
-  // the added stuff. I have to refresh the whole thing."
+  // Review screen, then go back ... the Projects list doesn't have the added
+  // stuff. I have to refresh the whole thing."
   //
-  // Two fixtures make these witnesses fail when the wiring is removed rather than
-  // when the mood changes:
+  // The shell changed under these witnesses and the claims changed with it. There
+  // is no boot seed any more: `initialProjects` went with the mode, because the
+  // URL decides the destination and nothing has to decide a mode before the first
+  // paint. So the list is read WHEN `/projects` IS OPEN - once per opening - and
+  // every count below is measured against that trigger instead of against a seed.
   //
-  // - The boot list is passed as `initialProjects`, which stamps `projectsAsOf` at
-  //   the version the seed is valid for. App's list effect then REFUSES to fetch
-  //   until something bumps `assetsVersion` past it, so a created row can only
-  //   arrive through a notification the create actually sent.
-  // - `listProjects` is a spy whose answer is set per test. A mock that already
-  //   contained the new row would make every assertion below green with the
-  //   threading deleted, which is the hazard this idiom exists to avoid.
+  // `listProjects` is a spy whose answer is set per test, and one witness leaves
+  // it UNRESOLVED: a fixture that already answered with the new row would make
+  // the assertions green with the threading deleted, which is the hazard this
+  // idiom exists to avoid.
   const seed = () => makeProject("p-seed", "Seed project");
   const created = () => makeProject("project-moai", "Moai statue");
   const made = (id: string, name: string) => makeProject(id, name);
 
-  /** Open the queue with the projects pane already visited once.
-   *
-   *  Visiting it first is what makes the count of list requests mean something:
-   *  with the pane mounted and the boot seed still current, a mode switch fetches
-   *  nothing, so the ONLY thing left that can produce a request is a create.
-   */
-  async function openQueueWithProjectsVisited(): Promise<void> {
-    await renderApp({ initialMode: "files", initialProjects: [seed()] });
-    fireEvent.click(screen.getByRole("radio", { name: "Projects" }));
-    expect(await screen.findByText("Project view")).toBeTruthy();
-    expect(listProjectsSpy).not.toHaveBeenCalled();
-    fireEvent.click(openQueueButton());
+  /** The bundle queue, reached from the Library. No destination but `/library` is
+   *  open, so nothing has read the project list yet. */
+  async function openQueue(): Promise<void> {
+    await renderApp();
+    fireEvent.click(openQueueLink());
     await screen.findByRole("listbox", { name: "Bundles to confirm" });
+    expect(listProjectsSpy).not.toHaveBeenCalled();
   }
 
-  it("a project created from the queue reaches the Projects list without a reload", async () => {
-    // T1 - the BULK bundle door, `POST /bundles/create`, the surface both the
-    // brief and the ticket missed: `useBundleDetect.create` used to type itself
-    // `Promise<void>` and throw the response away, so nothing could report from
-    // it and nobody noticed.
+  it("a project created from the queue lands on its own URL and the list is read once", async () => {
+    // T1 - the landing, and the bulk bundle door (`POST /bundles/create`, the
+    // surface both the brief and the ticket missed: `useBundleDetect.create` used
+    // to type itself `Promise<void>` and throw the response away, so nothing
+    // could report from it).
     //
-    // It is also partly a LANDING test, which is honest to say up front: a
-    // single-row click lands, so deleting App's `setActiveView("library")` reds
-    // this test too (the pane is never mounted while the queue stays open). The
-    // bulk case - bump without landing - is pinned by the next test but one.
-    // The list answers WITH the new row - and that is exactly the fixture that
-    // would be dangerous if it could be reached without a request. It cannot:
-    // the boot seed came in as a prop and stamped `projectsAsOf`, so until a
-    // create bumps `assetsVersion` the effect refuses to call this mock at all
-    // and the pane keeps showing the seed alone. Delete the threading and the
-    // call count below is 0, not 1, and the card never appears.
+    // ONE row is created from ONE request, which is the shape that lands. The URL
+    // is the landing now: `/projects/<id>` is the project's own address, which is
+    // what makes the arrival survive a reload. Delete App's `handleProjectImported`
+    // wiring and the URL stays on `/review/bundles`, so the read count below is 0
+    // and the card never appears.
     listProjectsSpy.mockResolvedValue([seed(), created()]);
-    await openQueueWithProjectsVisited();
+    await openQueue();
     createBundlesMock.mockResolvedValue(createResponseFor([{ key: "Moai" }]));
     // jsdom will not let a test redefine `location.reload`, so the instrument is
     // the document itself: a real reload replaces every node in it.
@@ -688,8 +810,10 @@ describe("App project list hand-off", () => {
     createSelectedRow();
 
     await waitFor(() => expect(createBundlesMock).toHaveBeenCalledTimes(1));
-    // One notification, therefore exactly one list request - and no arguments:
-    // it is the plain `GET /projects` the effect already issues.
+    // The landing is a DESTINATION opening, so it is also when the list is read:
+    // exactly once, with no arguments - it is the plain `GET /projects` the
+    // destination's effect issues.
+    await waitFor(() => expect(pathname()).toBe("/projects/project-moai"));
     await waitFor(() => expect(listProjectsSpy).toHaveBeenCalledTimes(1));
     expect(listProjectsSpy.mock.calls[0]).toEqual([]);
     await waitFor(() => expect(projectViewReadout().ids).toContain("project-moai"));
@@ -707,50 +831,50 @@ describe("App project list hand-off", () => {
   });
 
   it("lands on the project the queue created, and leaves the queue", async () => {
-    // T3 - the landing. See the assertion below for what was measured when
-    // `setActiveView("library")` is deleted: the FIRST red is the queue-heading
-    // assertion, and the pane read-outs go red with it (App renders the panes only
-    // under `activeView === "library"`, so with the queue still open there is no
-    // pane to read at all). The heading is what names the cause.
+    // T3 - the departure. The queue is replaced by the destination, so the queue's
+    // own controls are gone; the URL says which project, and the rail says which
+    // destination. The heading comes first because it is the assertion that says
+    // WHY the read-outs below are readable at all.
     listProjectsSpy.mockResolvedValue([seed(), created()]);
-    await openQueueWithProjectsVisited();
+    await openQueue();
     createBundlesMock.mockResolvedValue(createResponseFor([{ key: "Moai" }]));
 
     createSelectedRow();
     await waitFor(() => expect(createBundlesMock).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(listProjectsSpy).toHaveBeenCalledTimes(1));
 
-    // THE discriminator, and it comes first on purpose. `handleModeChange` ends
-    // with `setActiveView(view => view === "review" ? view : "library")`, so
-    // reusing `handleProjectImported` verbatim from the queue records the project
-    // (mode set, `openProjectId` set, list bumped) and keeps the queue on screen.
-    // Measured, not asserted: with that one line deleted this is the first
-    // assertion to fail - `expected <h1 class="review-queue-title"> to be null` -
-    // and the pane read-outs below fail too, because App renders them only under
-    // `activeView === "library"`. So the heading is the assertion that says WHY.
-    // (Trim it and the test still dies, later and for the wrong reason.)
     expect(screen.queryByRole("heading", { name: "Bundles to confirm" })).toBeNull();
     expect(screen.queryByRole("listbox", { name: "Bundles to confirm" })).toBeNull();
 
-    // Then the three facts the queue-kept state would also satisfy, so this test
-    // says the whole gesture and not just the departure.
+    // Then the facts that a queue-kept state would also satisfy, so this test says
+    // the whole gesture and not just the departure. Exactly one destination is
+    // current, and it is the one the project's address belongs to.
+    expect(pathname()).toBe("/projects/project-moai");
     expect(projectViewReadout().open).toBe("project-moai");
-    expect(screen.getByRole("radio", { name: "Projects" }).getAttribute("aria-checked")).toBe(
-      "true",
+    expect(screen.getByRole("link", { name: "Projects" }).getAttribute("aria-current")).toBe(
+      "page",
     );
+    expect(screen.getByRole("link", { name: "Review" }).getAttribute("aria-current")).toBeNull();
     expect(projectViewReadout().ids).toContain("project-moai");
+    // One destination opened, one read.
+    expect(listProjectsSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("a five-row create from the queue reaches the Projects list too, without landing", async () => {
-    // The OTHER half of the queue's notification, and the half that the three
-    // single-row tests cannot reach: a multi-row create bumps `assetsVersion`
-    // through App's `onProjectsChanged` instead of landing through
-    // `onProjectImported`. Delete that one prop from App's `<BundleReviewView>`
-    // and every other test in this file stays green while the owner's bulk
-    // gesture - create five, go back to a Projects list that never heard of them -
-    // comes straight back.
+  it("a multi-row create from the queue reaches the Projects list too, without landing", async () => {
+    // The OTHER half of the queue's notification, and the half that the single-row
+    // tests cannot reach: a multi-row create bumps `assetsVersion` through App's
+    // `onProjectsChanged` instead of landing through `onProjectImported`, because
+    // landing on an arbitrary one of two is worse than not landing at all.
+    //
+    // Named boundary: with the URL as the only state, the bump is no longer what
+    // makes the row appear - opening `/projects` reads the list either way. What
+    // this witness still measures is the whole gesture: the queue stays open and
+    // the URL unchanged, the destination costs exactly one read, the created rows
+    // are on screen with no project open and no reload - and the notification
+    // itself still reaches the shell, as exactly one whole-library counts re-read.
     listProjectsSpy.mockResolvedValue([seed(), created(), made("project-cable", "Cable clip")]);
-    await openQueueWithProjectsVisited();
+    await openQueue();
+    const countsReadsBefore = getAssetCountsMock.mock.calls.length;
     createBundlesMock.mockResolvedValue(
       createResponseFor([{ key: "Moai" }, { key: "Cable_clip" }]),
     );
@@ -760,78 +884,115 @@ describe("App project list hand-off", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Create selected/ }));
 
     await waitFor(() => expect(createBundlesMock).toHaveBeenCalledTimes(1));
+    // Bumped, not landed: two projects were made and neither is "the" one.
+    expect(pathname()).toBe("/review/bundles");
+    expect(screen.getByRole("listbox", { name: "Bundles to confirm" })).toBeTruthy();
+    // The notification reached the shell: the queue's `onProjectsChanged` is
+    // `handleAssetsChanged`, and one notification is one counts re-read. Delete
+    // that prop from App's `<BundleReviewView>` and this is 0.
+    await waitFor(() =>
+      expect(getAssetCountsMock.mock.calls.length).toBe(countsReadsBefore + 1),
+    );
+
+    // The owner's next click: out of the queue and into the Projects destination.
+    fireEvent.click(screen.getByRole("link", { name: "Projects" }));
+    await waitFor(() => expect(pathname()).toBe("/projects"));
     await waitFor(() => expect(listProjectsSpy).toHaveBeenCalledTimes(1));
     expect(listProjectsSpy.mock.calls[0]).toEqual([]);
-
-    // The owner's next click, because a bump lands nowhere on its own: back out of
-    // the queue and into the projects pane. Without the prop above the request
-    // count stays 0 here and the list keeps the boot seed - the report this ticket
-    // was written from.
-    fireEvent.click(screen.getByRole("button", { name: "Back to projects" }));
     await waitFor(() => expect(projectViewReadout().ids).toContain("project-cable"));
-    // Bumped, not landed: two projects were made and neither is "the" one.
     expect(projectViewReadout().open).toBe("none");
-    expect(screen.getByRole("radio", { name: "Projects" }).getAttribute("aria-checked")).toBe(
-      "true",
+    expect(screen.getByRole("link", { name: "Projects" }).getAttribute("aria-current")).toBe(
+      "page",
     );
   });
 
-  it("appends the row the project picker reported, with no list request to take it from", async () => {
+  it("appends the row the project picker reported, with no list answer to take it from", async () => {
     // T2 (the App link; the grid link is pinned in `AssetGrid.project.test.tsx`
     // and the picker link in `ProjectPickerDialog.test.tsx`). The picker already
     // notified App through `onChanged` -> `onProjectsChanged`, so what is new is
-    // the append beside it - and with the list request left UNRESOLVED, a refetch
-    // cannot be where the card came from.
+    // the append beside it - and the list read is left UNRESOLVED, so nothing the
+    // Projects destination shows can have come from it.
     listProjectsSpy.mockReturnValue(new Promise<Project[]>(() => {}));
-    await renderApp({ initialMode: "files", initialProjects: [seed()] });
+    await renderApp();
 
+    // The grid is mounted on the Library destination, so the report has to happen
+    // before leaving for `/projects`: the row is in App's state from then on.
     clickPickerAppend();
-    // The pane is mounted only once the mode was visited, and the append has to
-    // survive the visit: the row was in App's state before the pane ever existed.
-    fireEvent.click(screen.getByRole("radio", { name: "Projects" }));
-
-    await waitFor(() => expect(projectViewReadout().ids).toContain("p-from-picker"));
-    expect(listProjectsSpy).not.toHaveBeenCalled();
-
     // One card for one server row: App's handler ignores a row whose id it already
     // holds, because append-plus-append is the only way to list one project twice.
     clickPickerAppend();
-    expect(projectViewReadout().ids.filter(id => id === "p-from-picker")).toHaveLength(1);
-    expect(projectViewReadout().ids).toEqual(["p-seed", "p-from-picker"]);
-  });
 
-  it("names the back control after the mode it returns to, and never says library", async () => {
-    await renderApp({ initialMode: "files" });
-    fireEvent.click(openQueueButton());
+    fireEvent.click(screen.getByRole("link", { name: "Projects" }));
+    await waitFor(() => expect(pathname()).toBe("/projects"));
+
+    // The destination read its list once and never got an answer, so the only row
+    // on screen is the append's - and there is exactly one of it.
+    await waitFor(() => expect(projectViewReadout().ids).toEqual(["p-from-picker"]));
+    expect(listProjectsSpy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the Review queue is part of the address (AC-1)", () => {
+  /** An admin sees every queue, so the whole key set is addressable at once. */
+  const KEYS = ["bundles", "imports", "missing", "trash", "operations"] as const;
+
+  function renderAsAdmin(): Promise<void> {
+    vi.mocked(getMe).mockResolvedValue({
+      id: "u1",
+      username: "admin",
+      email: null,
+      role: "admin",
+      disabled: false,
+      kind: "local",
+    });
+    return renderApp();
+  }
+
+  it("every queue is addressable at /review/:queue and the URL follows the tab", async () => {
+    // What replaced `Back to files`/`Back to projects`: the control between
+    // queues is a tab that NAVIGATES, and the panel that renders is the one the
+    // address names. A queue that only lived in component state could not be
+    // restored, so the URL is the assertion.
+    await renderAsAdmin();
+    fireEvent.click(openQueueLink());
     await screen.findByRole("listbox", { name: "Bundles to confirm" });
 
-    expect(screen.getByRole("button", { name: "Back to files" }).textContent).toBe(
-      "Back to files",
-    );
-    // The word is gone from the header control, in both modes.
-    expect(screen.queryByRole("button", { name: "Back to library" })).toBeNull();
-    expect(screen.queryByText("Back to library")).toBeNull();
+    for (const key of KEYS) {
+      fireEvent.click(queueTab(key));
 
-    // The control names the axis it actually leaves: switching mode renames it,
-    // because the label reads `mode`, not a fixed string.
-    fireEvent.click(screen.getByRole("radio", { name: "Projects" }));
-    expect(screen.getByRole("button", { name: "Back to projects" }).textContent).toBe(
-      "Back to projects",
-    );
-    expect(screen.queryByRole("button", { name: "Back to files" })).toBeNull();
+      await waitFor(() => expect(pathname()).toBe(`/review/${key}`));
+      // The tab the address names is the selected one, its panel is the one on
+      // screen, and there is still exactly one tablist.
+      expect(queueTab(key).getAttribute("aria-selected")).toBe("true");
+      expect(queueTab(key).getAttribute("aria-controls")).toBe(`review-tabpanel-${key}`);
+      expect(screen.getByRole("tabpanel").id).toBe(`review-tabpanel-${key}`);
+      expect(screen.getAllByRole("tablist")).toHaveLength(1);
+      // The tab that was selected a moment ago is not any more: selection is the
+      // URL's, not a memory of where the operator has been.
+      for (const other of KEYS) {
+        if (other === key) continue;
+        expect(queueTab(other).getAttribute("aria-selected")).toBe("false");
+      }
+      expect(screen.getByRole("link", { name: "Review" }).getAttribute("aria-current")).toBe(
+        "page",
+      );
+    }
   });
 
-  it("pins the back-control table against the mode list, so no mode arrives unnamed", () => {
-    // `Record<LibraryMode, string>` is the load-bearing half (tsc refuses a missing
-    // mode); this is the runtime belt for a build that widens `LibraryMode` with a
-    // cast. It restates the two modes because `lib/mode.ts` keeps its own list
-    // private - the pair is asserted against each other, not copied as prose.
-    expect(Object.keys(BACK_TO_MODE_LABEL).sort()).toEqual(["files", "projects"]);
-    for (const [mode, label] of Object.entries(BACK_TO_MODE_LABEL)) {
-      expect(label.startsWith("Back to ")).toBe(true);
-      expect(label.toLowerCase()).toContain(mode);
-      expect(label.toLowerCase()).not.toContain("library");
-    }
+  it("a deep link to /review/:queue opens that tab as the selected one", async () => {
+    // The other half of addressability: a queue the operator never clicked, on a
+    // cold start. `/review/trash` is not the admin's default queue (that is
+    // `bundles`), so nothing but the URL can explain the selection - and the URL
+    // is left alone rather than replaced with the default.
+    startAt("/review/trash");
+    await renderAsAdmin();
+
+    expect(await screen.findByRole("heading", { name: "Trash" })).toBeTruthy();
+    expect(pathname()).toBe("/review/trash");
+    expect(queueTab("trash").getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tabpanel").id).toBe("review-tabpanel-trash");
+    expect(screen.getAllByRole("tablist")).toHaveLength(1);
+    expect(screen.getByRole("link", { name: "Review" }).getAttribute("aria-current")).toBe("page");
   });
 });
 
@@ -868,9 +1029,9 @@ function makeOperation(overrides: Partial<Operation> = {}): Operation {
   };
 }
 
-/** A viewer session: the first queue such a role may read is imports, so the
- *  Review destination opens there without walking the library. */
-async function renderAppAsViewer(): Promise<void> {
+/** Makes the next `/me` answer a viewer's: the first queue such a role may read
+ *  is imports, so the Review destination opens there without walking the library. */
+function signInAsViewer(): void {
   vi.mocked(getMe).mockResolvedValue({
     id: "u1",
     username: "viewer",
@@ -879,8 +1040,12 @@ async function renderAppAsViewer(): Promise<void> {
     disabled: false,
     kind: "local",
   });
+}
+
+async function renderAppAsViewer(): Promise<void> {
+  signInAsViewer();
   await renderApp();
-  fireEvent.click(openQueueButton());
+  fireEvent.click(openQueueLink());
   await waitFor(() => expect(screen.getByRole("tabpanel").id).toBe("review-tabpanel-imports"));
 }
 
@@ -934,10 +1099,14 @@ describe("App operations queue (B3)", () => {
 
   it("resumes the same running row on a fresh mount, because the queue is the server's", async () => {
     listOperationsMock.mockResolvedValue([makeOperation()]);
+    // The row is submitted by the signed-in viewer, so the session is one - and
+    // the role has to be stated here rather than inherited from a neighbour,
+    // because Review's landing queue is resolved from it.
+    signInAsViewer();
 
     const first = render(<App />);
-    await screen.findByRole("button", { name: "Review" });
-    fireEvent.click(screen.getByRole("button", { name: "Review" }));
+    await screen.findByRole("link", { name: "Review" });
+    fireEvent.click(screen.getByRole("link", { name: "Review" }));
     await waitFor(() => expect(screen.getByRole("tabpanel").id).toBe("review-tabpanel-imports"));
     fireEvent.click(operationsTab());
 
@@ -958,14 +1127,16 @@ describe("App operations queue (B3)", () => {
 
     first.unmount();
 
-    // A reload: a brand-new tree with no state carried over. The row and its
-    // narration can only come back from the server, so a queue that kept its
-    // rows in component state would show an empty ledger here.
+    // A reload: a brand-new tree with no state carried over - the address bar is
+    // the only thing that survives it, and it still names the operations queue.
+    // So the new tree opens that queue on the first paint and reads the ledger
+    // from the server: a queue that kept its rows in component state would show
+    // an empty one here, however the queue was opened.
     render(<App />);
-    await screen.findByRole("button", { name: "Review" });
-    fireEvent.click(screen.getByRole("button", { name: "Review" }));
-    await waitFor(() => expect(screen.getByRole("tabpanel").id).toBe("review-tabpanel-imports"));
-    fireEvent.click(operationsTab());
+    await screen.findByRole("link", { name: "Review" });
+    await waitFor(() =>
+      expect(screen.getByRole("tabpanel").id).toBe("review-tabpanel-operations"),
+    );
 
     await waitFor(() =>
       expect(document.querySelector('[data-operations-row="op-resume"]')).not.toBeNull(),

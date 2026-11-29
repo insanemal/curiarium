@@ -1,9 +1,11 @@
 import { type LibraryScanStatus } from "../../lib/api/settings";
 import type { LibraryScanState } from "./useLibraryScan";
 
-/** Where a mount lives, so a test can tell the four surfaces apart. Test-only
- *  metadata: no styling and no behaviour reads it. */
-type ScanSurface = "header" | "panel" | "empty" | "detail";
+/** Where a mount lives, so a test can tell the surfaces apart. Test-only
+ *  metadata: no styling and no behaviour reads it. There is no `header` surface
+ *  any more: the shell's page header is gone, and the one global mount is the
+ *  status bar. */
+type ScanSurface = "status-bar" | "panel" | "empty" | "detail";
 
 type Props = {
   state: LibraryScanState;
@@ -27,7 +29,7 @@ function scanLine(scan: LibraryScanStatus): string {
 }
 
 /**
- * One storage-scan action, one wording, four surfaces: the library header, the
+ * One storage-scan action, one wording, four surfaces: the status bar, the
  * missing queue's panel, that queue's empty state and an unresolved detection
  * row. The `data-scan-surface` attribute is test-only metadata, not styling.
  */
@@ -45,7 +47,13 @@ export default function ScanStorageAction({ state, canContribute, surface, onSca
           disabled={busy || Boolean(scan?.running)}
           onClick={onScan}
         >
-          {scan?.running ? "Scanning..." : "Rescan storage folder"}
+          {scan?.running
+            ? "Scanning..."
+            : /* The status bar is the library-wide entry point, so it names the
+                 library; the queue's three surfaces keep their queue wording. */
+              surface === "status-bar"
+              ? "Scan library"
+              : "Rescan storage folder"}
         </button>
       )}
       {scan && <span className="text-xs opacity-80">{scanLine(scan)}</span>}
