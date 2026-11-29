@@ -34,7 +34,8 @@ export type Uploader = {
 };
 
 // The single implementation of the "split zips out, upload the rest, prompt
-// once per zip" flow: UploadBar, Sidebar and the asset grid all route here.
+// once per zip" flow: the asset grid's uploader and the Library's Add files
+// entry (which shares that one instance) both route here.
 export function useUpload(options: Options): Uploader {
   const { folderId, onUnauthorized, onUploaded } = options;
   const [uploading, setUploading] = useState(false);

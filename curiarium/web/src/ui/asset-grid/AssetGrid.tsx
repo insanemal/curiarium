@@ -13,9 +13,10 @@ import BulkActionBar from "../BulkActionBar";
 import BulkMetaDialog from "../BulkMetaDialog";
 import ConfirmDialog from "../ConfirmDialog";
 import FolderBreadcrumbs, { FolderTiles } from "../FolderNav";
+import AddFilesControl from "../library/AddFilesControl";
 import ProjectPickerDialog from "../ProjectPickerDialog";
 import ArchiveExtractDialog, { type ExtractTarget } from "../archive/ArchiveExtractDialog";
-import { filesScope } from "../filesScope";
+import { filesScope, libraryScopeKey, uploadDestination } from "../filesScope";
 import { useUpload } from "../useUpload";
 import { useVirtualRows } from "../useVirtualRows";
 import AssetGridBody from "./AssetGridBody";
@@ -216,6 +217,14 @@ export default function AssetGrid({
     previewQueue.reset();
   }, [folderId]);
 
+  // The identity of the listing on screen. The selection dies with it, while a
+  // refetch of the same listing keeps it.
+  const scopeKey = isProject
+    ? `project:${projectId}`
+    : missingOnly
+      ? "missing"
+      : libraryScopeKey({ folderId: folderId ?? null, unfiled: isUnfiled });
+
   const {
     selectedIds,
     toggleSelected,
@@ -238,6 +247,7 @@ export default function AssetGrid({
     downloadByTag,
   } = useBulkActions({
     folderId,
+    scopeKey,
     activeTags,
     activeCreator,
     items,
@@ -561,6 +571,9 @@ export default function AssetGrid({
   // The scope owns the destination name: the old sorting-hook value said
   // "All Items" for the root and could not tell Unfiled from All files.
   const scope = filesScope({ folderId: folderId ?? null, unfiled: isUnfiled, folders });
+  // The same scope's answer to "where do new bytes land", so the entry and the
+  // breadcrumb can never name different places.
+  const destination = uploadDestination(scope);
   // Missing mode hides the folder chrome: a breadcrumb would navigate away and
   // unmount the queue, and a missing file is not a place to drop a new one, so
   // the drop hook stays inert there and in project mode.
@@ -646,11 +659,17 @@ export default function AssetGrid({
       {/* Deliberately non-sticky: `BulkActionBar` is the single sticky element
           in this column (top-0 z-30), so the two cannot fight over the slot. */}
       {!isProject && !missingOnly && (
-        <FolderBreadcrumbs
-          folders={folders}
-          folderId={folderId ?? null}
-          onNavigate={onNavigateFolder ?? noop}
-          unfiled={isUnfiled}
+        <FolderBreadcrumbs folders={folders} folderId={folderId ?? null} unfiled={isUnfiled} />
+      )}
+      {!isProject && !missingOnly && (
+        <AddFilesControl
+          canContribute={canContribute}
+          destination={destination}
+          uploader={uploader}
+          onUploaded={() => {
+            void refresh({ keepLoadedPages: true });
+          }}
+          onUnauthorized={onUnauthorized}
         />
       )}
       <BulkActionBar

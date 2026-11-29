@@ -71,7 +71,6 @@ vi.mock("./ProjectView", () => ({ default: () => null }));
 vi.mock("./asset-grid/AssetGrid", () => ({ default: () => null }));
 vi.mock("./settings/Settings", () => ({ default: () => null }));
 vi.mock("./AuditLog", () => ({ default: () => null }));
-vi.mock("./UploadBar", () => ({ default: () => null }));
 vi.mock("./UploadQueuePanel", () => ({ default: () => null }));
 vi.mock("./Login", async () => {
   const react = await import("react");

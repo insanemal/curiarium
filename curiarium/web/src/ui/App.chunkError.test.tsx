@@ -107,7 +107,6 @@ vi.mock("./review/ImportsReviewView", () => ({
   default: () => <div>Imports review view</div>,
 }));
 vi.mock("./AuditLog", () => ({ default: () => null }));
-vi.mock("./UploadBar", () => ({ default: () => null }));
 vi.mock("./UploadQueuePanel", () => ({ default: () => null }));
 vi.mock("./Login", () => ({ default: () => null }));
 

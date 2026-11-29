@@ -531,6 +531,22 @@ describe("AssetGrid role capability", () => {
         expect(bar.getByRole("button", { name })).toBeTruthy();
       }
     });
+
+    it("gives a viewer no Add files entry and no drop overlay", async () => {
+      const { container } = renderGrid(VIEWER);
+      await screen.findByText("Calibration cube");
+
+      // Scoped to the grid's own entry: the supporting-files dialog also has an
+      // "Add files" button, so an unscoped role query would be ambiguous.
+      expect(container.querySelector("[data-add-files]")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Add files" })).toBeNull();
+
+      // The drop overlay is contributor-gated too, so a viewer is offered no
+      // byte path at all - not even a refused one.
+      fireEvent.dragEnter(container.firstElementChild as HTMLElement, fileDrag());
+      expect(screen.queryByText(/Drop files or folders to upload/)).toBeNull();
+      expect(screen.queryByText(/result scope/)).toBeNull();
+    });
   });
 
   describe("editor", () => {
@@ -664,6 +680,24 @@ describe("AssetGrid role capability", () => {
       // The tag editor is open in the same dialog: its Save button only exists
       // while the capability that renders it holds.
       expect(dialogScope.getByRole("button", { name: "Save tags" })).toBeTruthy();
+    });
+
+    it("gives a contributor the Add files entry and still no delete", async () => {
+      const { container } = renderGrid(CONTRIBUTOR);
+      await screen.findByText("Calibration cube");
+
+      // The grid-level control, queried by its own hook so the dialog's "Add
+      // files" button cannot satisfy the assertion.
+      const addFiles = container.querySelector<HTMLElement>("[data-add-files]");
+      if (!addFiles) throw new Error("the contributor's Add files entry is missing");
+      expect(within(addFiles).getByRole("button", { name: "Add files" })).toBeTruthy();
+
+      // Selecting reveals the bar: the entry exists for a contributor, the
+      // destructive half of the bar still does not.
+      fireEvent.click(screen.getAllByRole("checkbox", { name: "Select" })[0]);
+      const bar = await screen.findByTestId("bulk-action-bar");
+      expect(within(bar).queryByRole("button", { name: "Move" })).toBeNull();
+      expect(within(bar).queryByRole("button", { name: "Delete" })).toBeNull();
     });
 
     it("loses the Forget control and keeps the Re-scan, which scans the card's folder", async () => {
