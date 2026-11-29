@@ -3,6 +3,9 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
+import type { BundleReport } from "../lib/api/bundles";
+import type { TrashList } from "../lib/api/trash";
+
 /**
  * The shell's URL contract: every destination is addressable, a deep link loads
  * it on the first paint, Back/Forward walk the destinations the operator
@@ -69,18 +72,35 @@ vi.mock("../lib/api/settings", () => ({
   getMountImportStatus: vi.fn(),
 }));
 vi.mock("../lib/api/bundles", () => ({
-  getBundleReport: vi.fn(async () => ({
-    root: "",
-    truncated: false,
-    counts: { total: 0, high: 0, low: 0, ready: 0, blocked: 0, dismissed: 0, already_created: 0 },
-    bundles: [],
-    stale_dismissals: [],
-  })),
+  getBundleReport: vi.fn(
+    async () =>
+      ({
+        root: "",
+        truncated: false,
+        counts: {
+          total: 0,
+          offered: 0,
+          withheld: 0,
+          high: 0,
+          low: 0,
+          ready: 0,
+          blocked: 0,
+          dismissed: 0,
+          already_created: 0,
+        },
+        bundles: [],
+        stale_dismissals: [],
+      }) satisfies BundleReport,
+  ),
   createBundles: vi.fn(),
   setBundleDismissed: vi.fn(),
 }));
+// The fixture is checked against `TrashList`, not merely shaped like it: the
+// badge reads `trash.entries.length`, so a fixture left on an old wire shape
+// would throw inside the render (an unhandled error that intermittently reds
+// the suite) instead of failing here at `tsc`.
 vi.mock("../lib/api/trash", () => ({
-  getTrash: vi.fn(async () => ({ items: [], total: 0 })),
+  getTrash: vi.fn(async () => ({ entries: [], total_size: 0 }) satisfies TrashList),
   purgeTrash: vi.fn(),
 }));
 // The shell's active-work read is three `GET /operations` calls; an empty ledger
