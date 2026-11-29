@@ -151,11 +151,13 @@ class ProjectDriftOut(BaseModel):
   before this change (Vault and Stagetop carry the flat six-key group list)
   still answers a nested tree, and a GET writes nothing back to it. `groups` is
   empty unless `state` is `known`, because a project with no marker, or with a
-  root this server cannot walk, has no layout to show. A node's `members` is its
-  OWN bucket - not its subtree's - so the counts at every depth, summed, plus
-  `root_members` are the held model assets under `root`; a member held from
-  outside the root is in neither, and `truncated` says the walk or an engine cap
-  stopped short of the whole tree.
+  root this server cannot walk, has no layout to show. A node's `members` is a
+  SUBTREE count - its own bucket plus every descendant's, the same shape as the
+  engine's `models` - and each member is attributed to exactly ONE node, its
+  deepest declared ancestor, so the TOP-level counts summed plus `root_members`
+  are the held model assets under `root`; a member held from outside the root is
+  in neither, and `truncated` says the walk or an engine cap stopped short of the
+  whole tree.
   """
 
   state: str
