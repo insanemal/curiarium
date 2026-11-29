@@ -1,23 +1,24 @@
-import React, { useEffect, useId, useRef, useState } from "react";
-import { type Asset, type Folder, type PreparedPrint, fileUrl } from "../../lib/api";
-import { formatBytes } from "../../lib/format";
+import React from "react";
+import { type Asset, type PreparedPrint, fileUrl } from "../../lib/api";
 import type { PreviewSettings, ResolvedTheme } from "../../lib/settings";
-import { useFileGrants } from "../../lib/useFileGrants";
-import type { ConfirmRequest } from "../ConfirmDialog";
 import ErrorBoundary from "../ErrorBoundary";
-import FileDownloadLink from "../FileDownloadLink";
 import LightBurnPreview from "../LightBurnPreview";
-import TagBadge from "../TagBadge";
-import ArchiveExtractAction from "../archive/ArchiveExtractAction";
-import AssetDetailsEditor, { type DetailSection } from "./AssetDetailsEditor";
-import SupportingFilesPanel from "./SupportingFilesPanel";
 import {
   LIGHTBURN_EXTS,
   MODEL_EXTS,
   extOf,
-  formatMissingSince,
   type PreviewVariant,
 } from "./assetGridMeta";
+
+/**
+ * The shared preview renderer: one pure dispatcher from "an asset plus a
+ * variant" to the element that shows it, used by BOTH the grid card (`card`)
+ * and the asset page (`modal` scale). It mounts no dialog of its own - the
+ * detail dialog moved to `ui/asset-page/AssetPage.tsx` (ADR 0013) - so its only
+ * job is the tree it returns. Every caller that mounts that tree holds
+ * `useFileGrants` over the same rels, because a render function cannot call a
+ * hook: the keeper belongs to the component that owns the mount.
+ */
 
 // Three.js is the single largest dependency in the app and only 3D assets need
 // it, so the viewer and the snapshot renderer are fetched on demand. Both live
@@ -28,9 +29,9 @@ const ModelSnapshot = React.lazy(() =>
   import("../ModelViewer").then((module) => ({ default: module.ModelSnapshot })),
 );
 
-// A failed `ModelViewer-*.js` chunk must replace only this preview cell or
-// modal, not the whole library view, which the `<main>`-level boundary would
-// do.
+// A failed `ModelViewer-*.js` chunk must replace only this preview cell, not
+// the whole library view or asset page, which the `<main>`-level boundary
+// would do.
 
 /** Visible stand-in while a lazily loaded 3D chunk is on the wire. */
 export function PreviewLoading({ label = "Loading 3D preview…" }: { label?: string }) {
@@ -208,216 +209,6 @@ export function renderPreviewContent(
   return (
     <div className="flex items-center justify-center w-full h-full text-sm opacity-60">
       Preview unavailable
-    </div>
-  );
-}
-
-export function AssetPreviewModal({
-  asset,
-  theme,
-  onClose,
-  canContribute,
-  canDelete,
-  onSaveTags,
-  onSaveDetails,
-  onRename,
-  onMoveFolder,
-  folders,
-  showFolderControls,
-  moving,
-  onAssetChanged,
-  onRequestConfirm,
-  initialSection,
-}: {
-  asset: Asset;
-  theme: ResolvedTheme;
-  onClose: () => void;
-  canContribute: boolean;
-  canDelete: boolean;
-  onSaveTags: (id: string, tags: string[]) => Promise<void>;
-  onSaveDetails: (id: string, payload: { notes: string; creator: string }) => Promise<void>;
-  onRename: (id: string, name: string) => Promise<void>;
-  onMoveFolder: (id: string, folder_id: string | null) => Promise<void>;
-  folders: readonly Folder[];
-  showFolderControls: boolean;
-  moving: boolean;
-  onAssetChanged: (asset: Asset) => void;
-  onRequestConfirm: (request: ConfirmRequest) => void;
-  initialSection?: DetailSection | null;
-}) {
-  // Prime the preview's grants on open: a cold modal would otherwise fire an
-  // unsigned <img>/<iframe>/model request and 401.
-  const ready = useFileGrants([asset.url, asset.thumb_url]);
-  const headingId = useId();
-  const panelRef = useRef<HTMLDivElement | null>(null);
-  // Captured before any child effect can move focus (child effects run first),
-  // and restored on close unless the opener has since unmounted.
-  const [previouslyFocused] = useState<HTMLElement | null>(() =>
-    typeof document !== "undefined" && document.activeElement instanceof HTMLElement
-      ? document.activeElement
-      : null,
-  );
-
-  useEffect(() => {
-    // A menu item that names a field lets that field's own mount effect win;
-    // focusing the panel here would otherwise steal it back.
-    if (!initialSection || initialSection === "files") panelRef.current?.focus();
-    return () => {
-      if (previouslyFocused && previouslyFocused.isConnected) previouslyFocused.focus();
-    };
-    // The section is the dialog's opening intent and never changes in place.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Tab") {
-      // A nested dialog (the folder picker) traps Tab itself; once it has taken
-      // the move, this outer list is a superset that would rotate the wrong way.
-      if (event.defaultPrevented) return;
-      // `aria-modal="true"` promises modality, so Tab must not walk out into
-      // the grid behind the overlay. Cycle within the panel instead.
-      const focusable = Array.from(
-        event.currentTarget.querySelectorAll<HTMLElement>(
-          'button, input, textarea, select, a[href], [tabindex]:not([tabindex="-1"])',
-        ),
-      ).filter(element => !element.hasAttribute("disabled"));
-      if (!focusable.length) return;
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      // The panel itself can hold focus (it is the initial focus target when no
-      // field was named), so a backwards Tab from there must also stay inside.
-      if (event.shiftKey && (document.activeElement === first || document.activeElement === event.currentTarget)) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-      return;
-    }
-    // An inline editor that consumed Escape (a reverted rename) must not also
-    // close the dialog under the user.
-    if (event.key !== "Escape" || event.defaultPrevented) return;
-    // A nested dialog (a supporting-file preview) owns the key while it is
-    // open: closing its host out from under it would strand the user.
-    if (panelRef.current?.querySelector('[role="dialog"]')) return;
-    event.preventDefault();
-    onClose();
-  };
-
-  const stop = (e: React.MouseEvent) => e.stopPropagation();
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
-      onClick={onClose}
-    >
-      <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={headingId}
-        tabIndex={-1}
-        className="bg-panel-strong rounded-lg shadow-2xl max-w-5xl w-full max-h-full overflow-hidden flex flex-col"
-        onClick={stop}
-        onKeyDown={handleKeyDown}
-      >
-        <div className="flex items-center justify-between border-b border-panel px-4 py-3">
-          <div>
-            <h2 id={headingId} className="text-lg font-semibold">{asset.name}</h2>
-            <p className="text-sm opacity-70">
-              {asset.filename} · {formatBytes(asset.size)}
-            </p>
-            {(asset.creator || asset.collection) && (
-              <p className="text-xs text-muted">
-                {[
-                  asset.creator ? `By ${asset.creator}` : null,
-                  asset.collection ? `Collection (legacy): ${asset.collection}` : null,
-                ].filter(Boolean).join(" · ")}
-              </p>
-            )}
-            {asset.prepared_print && (
-              <div className="mt-2"><PreparedPrintSummary prepared={asset.prepared_print} /></div>
-            )}
-            {asset.missing_since && (
-              // The card keeps only the "File missing" headline now, so the date
-              // lives here, where there is room for it (Mf-xmty).
-              <p className="mt-2 text-xs text-red-700 dark:text-red-300">
-                File missing from storage since {formatMissingSince(asset.missing_since)}.
-              </p>
-            )}
-          </div>
-          <button
-            className="px-3 py-1 rounded-md border border-panel-strong text-sm"
-            onClick={onClose}
-          >
-            Close
-          </button>
-        </div>
-        <div className="p-4 space-y-4 overflow-auto">
-          <div className="w-full h-[70vh] min-h-[400px]">
-            <div className="w-full h-full rounded-lg bg-panel-soft flex items-center justify-center overflow-hidden">
-              {ready ? renderPreviewContent(asset, "modal", theme) : <p className="text-sm opacity-70">Preparing preview...</p>}
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {asset.tags.length ? (
-              asset.tags.map(tag => <TagBadge key={tag} tag={tag} />)
-            ) : (
-              <span className="text-xs opacity-60">No tags</span>
-            )}
-          </div>
-          {/* The notes prose block that used to sit here is gone: the editor
-              below shows the same text and, for a contributor, edits it in
-              place — printing it twice was the clutter this ticket removes. */}
-          <AssetDetailsEditor
-            asset={asset}
-            canContribute={canContribute}
-            canDelete={canDelete}
-            onSaveTags={onSaveTags}
-            onSaveDetails={onSaveDetails}
-            onRename={onRename}
-            onMoveFolder={onMoveFolder}
-            folders={folders}
-            showFolderControls={showFolderControls}
-            moving={moving}
-            initialSection={initialSection}
-          />
-          <SupportingFilesPanel
-            asset={asset}
-            canContribute={canContribute}
-            canDelete={canDelete}
-            onAssetChanged={onAssetChanged}
-            onRequestConfirm={onRequestConfirm}
-            defaultExpanded={initialSection === "files"}
-          />
-          <div className="flex gap-3">
-            <FileDownloadLink
-              className="px-3 py-2 rounded-md bg-accent text-sm"
-              rel={asset.url}
-              filename={asset.filename}
-            >
-              Download
-            </FileDownloadLink>
-            {/* `storage_path` is filled in by a scan or an upload but is absent on
-                mount/reference rows, whose file is not the library's own copy: a
-                reference-row `.zip` must show no action rather than a wrong path. */}
-            {canContribute && extOf(asset.filename) === "zip" && asset.storage_path && (
-              <ArchiveExtractAction
-                canContribute={canContribute}
-                path={asset.storage_path}
-                label={asset.filename}
-                variant="detail"
-              />
-            )}
-            <button
-              className="px-3 py-2 rounded-md border border-panel-strong text-sm"
-              onClick={onClose}
-            >
-              Close
-            </button>
-          </div>
-        </div>
-      </div>
     </div>
   );
 }

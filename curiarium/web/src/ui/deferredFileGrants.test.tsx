@@ -8,7 +8,6 @@
 // (`useFileGrants` -> `primeGrants` -> `POST /file-grants` -> `fileUrl`) runs
 // end to end.
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { type ComponentProps } from "react";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Asset, AssetFile, AssetFileLimits } from "../lib/api";
@@ -22,8 +21,19 @@ import {
 import AssetCard from "./asset-grid/AssetCard";
 import type { AssetCardProps } from "./asset-grid/assetCardProps";
 import AssetFilePreview from "./asset-grid/AssetFilePreview";
-import { AssetPreviewModal } from "./asset-grid/preview";
 import { useAssetActions } from "./asset-grid/useAssetActions";
+import AssetPage from "./asset-page/AssetPage";
+
+/**
+ * The page's one read is mocked at the domain module, the way `AssetPage.test`
+ * does it: `getAsset` lives in `../lib/api/assets` and `importOriginal` keeps
+ * the real `AssetNotFoundError` the hook narrows on.
+ */
+const assetsApi = vi.hoisted(() => ({ getAsset: vi.fn() }));
+vi.mock("../lib/api/assets", async importOriginal => ({
+  ...(await importOriginal<typeof import("../lib/api/assets")>()),
+  getAsset: assetsApi.getAsset,
+}));
 
 /** The server's `FILE_GRANT_TTL_SECONDS`; a grant is dead after this long. */
 const GRANT_TTL_SECONDS = 60;
@@ -33,6 +43,16 @@ let mintRequests: string[][] = [];
 
 /** Every supporting-file GET path, so an unasked-for preview fetch is visible. */
 let listRequests: string[] = [];
+
+/** The rows the supporting-file list answers with; most tests want none. */
+let supportingFiles: AssetFile[] = [];
+
+/**
+ * When set, `POST /file-grants` waits on it. The page's body gate is only
+ * observable if the mint cannot resolve in the same microtask drain as the row,
+ * so the test that asserts the gate holds the transport and releases it.
+ */
+let grantGate: Promise<void> | null = null;
 
 /** Every minted URL gets a fresh `sig`, so a re-mint is distinguishable. */
 let sigCounter = 0;
@@ -84,6 +104,7 @@ function installFetchStub(): void {
       const method = (init?.method ?? "GET").toUpperCase();
 
       if (method === "POST" && path.endsWith("/file-grants")) {
+        await grantGate;
         const body = JSON.parse(String(init?.body ?? "{}")) as { paths?: string[] };
         const paths = Array.isArray(body.paths) ? body.paths : [];
         mintRequests.push([...paths]);
@@ -101,7 +122,12 @@ function installFetchStub(): void {
       }
       if (method === "GET" && /\/asset\/[^/]+\/files$/.test(path)) {
         listRequests.push(path);
-        return jsonResponse([SUPPORTING_FILE]);
+        return jsonResponse(supportingFiles);
+      }
+      // The page also fetches the folder tree for its folder control. Empty is
+      // the honest answer here: this file is about grants, not folders.
+      if (method === "GET" && /\/folders$/.test(path)) {
+        return jsonResponse([]);
       }
       return jsonResponse({});
     }),
@@ -158,8 +184,6 @@ function cardProps(overrides: Partial<AssetCardProps> = {}): AssetCardProps {
     item: PNG_ASSET,
     canContribute: false,
     canDelete: false,
-    onPreview: vi.fn(),
-    onOpenDetails: vi.fn(),
     onDownloadSingle: vi.fn(),
     onDownloadByTag: vi.fn(),
     downloading: false,
@@ -186,27 +210,9 @@ function cardProps(overrides: Partial<AssetCardProps> = {}): AssetCardProps {
   } satisfies AssetCardProps;
 }
 
-/** The dialog now takes every editor callback as a required prop, no defaults. */
-function modalProps(
-  overrides: Partial<ComponentProps<typeof AssetPreviewModal>> = {},
-): ComponentProps<typeof AssetPreviewModal> {
-  return {
-    asset: PNG_ASSET,
-    theme: "dark",
-    onClose: vi.fn(),
-    canContribute: true,
-    canDelete: true,
-    onSaveTags: vi.fn(async () => {}),
-    onSaveDetails: vi.fn(async () => {}),
-    onRename: vi.fn(async () => {}),
-    onMoveFolder: vi.fn(async () => {}),
-    folders: [],
-    showFolderControls: true,
-    moving: false,
-    onAssetChanged: vi.fn(),
-    onRequestConfirm: vi.fn(),
-    ...overrides,
-  };
+/** The page's props: the widest capability set, so every door is mounted. */
+function pageProps() {
+  return { assetId: PNG_ASSET.id, canContribute: true, canDelete: true, theme: "dark" as const };
 }
 
 function imgSrc(container: HTMLElement): string {
@@ -219,7 +225,7 @@ function downloadLink(): HTMLAnchorElement {
   return screen.getByRole("link", { name: "Download" }) as HTMLAnchorElement;
 }
 
-/** The supporting-file row's own Download link, distinct from the dialog's. */
+/** The supporting-file row's own Download link, distinct from the page's. */
 function supportingDownloadLink(): HTMLAnchorElement {
   const match = screen
     .getAllByRole("link", { name: "Download" })
@@ -232,7 +238,10 @@ beforeEach(() => {
   vi.useFakeTimers();
   mintRequests = [];
   listRequests = [];
+  supportingFiles = [];
+  grantGate = null;
   sigCounter = 0;
+  assetsApi.getAsset.mockReset();
   resetFileGrants();
   configureGrantMinter(mintFileGrants);
   installFetchStub();
@@ -308,14 +317,27 @@ describe("deferred file grants", () => {
     expect(sigOf(rerenderedSrc)).not.toBe(sigOf(firstSrc));
   });
 
-  it("a preview dialog opened after the grant expired gates its body on the first mint", async () => {
+  it("the asset page opened after the grant expired gates its body on the first mint", async () => {
     // Nothing is mounted, so the clock passes any earlier expiry unchecked.
     await advance(61_000);
 
-    const view = render(<AssetPreviewModal {...modalProps()} />);
+    // Held, so the gate is observable: a mint that resolves in the same
+    // microtask drain as the row would never paint "Preparing preview...".
+    let release!: () => void;
+    grantGate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    assetsApi.getAsset.mockResolvedValue(PNG_ASSET);
+    const view = render(<AssetPage {...pageProps()} />);
+
+    await flush();
+    // The row arrived (the heading names it) and the body is still gated.
+    expect(screen.getByRole("heading", { name: PNG_ASSET.name })).toBeTruthy();
     expect(screen.getByText("Preparing preview...")).toBeTruthy();
     expect(view.container.querySelector("img")).toBeNull();
 
+    grantGate = null;
+    release();
     await flush();
     const img = view.container.querySelector("img");
     expect(sigOf(img?.getAttribute("src"))).not.toBeNull();
@@ -328,7 +350,7 @@ describe("deferred file grants", () => {
     // The body is rendered by the silent variant, so its src is captured now.
     const bodySrc = imgSrc(view.container);
 
-    // Held open past the TTL: the live anchor re-mints, the modal body does not repaint.
+    // Held open past the TTL: the live anchor re-mints, the page body does not repaint.
     await advance(61_000);
     const refreshed = downloadLink();
     expect(sigOf(refreshed.href)).not.toBeNull();
@@ -354,17 +376,14 @@ describe("deferred file grants", () => {
     expect(sigOf(refreshed.href)).not.toBe(firstSig);
   });
 
-  it("the detail dialog's supporting-file row Download anchor re-mints rather than extending", async () => {
-    render(
-      <AssetPreviewModal
-        {...modalProps({
-          asset: { ...PNG_ASSET, supporting_file_count: 1 },
-          initialSection: "files",
-        })}
-      />,
-    );
+  it("the asset page's supporting-file row Download anchor re-mints rather than extending", async () => {
+    supportingFiles = [SUPPORTING_FILE];
+    assetsApi.getAsset.mockResolvedValue({ ...PNG_ASSET, supporting_file_count: 1 });
+    render(<AssetPage {...pageProps()} />);
     await flush();
-    screen.getByRole("button", { name: `Preview ${SUPPORTING_FILE.filename}` });
+    // The page mounts the panel expanded, so the row is reachable without a
+    // menu click - no dialog has to be opened first.
+    expect(screen.getByRole("button", { name: `Preview ${SUPPORTING_FILE.filename}` })).toBeTruthy();
 
     const link = supportingDownloadLink();
     expect(link.getAttribute("href")).toContain("sig=");
@@ -378,18 +397,20 @@ describe("deferred file grants", () => {
     expect(sigOf(refreshed.href)).not.toBe(firstSig);
   });
 
-  it("opening the detail dialog issues no supporting-file request until the panel is expanded", async () => {
-    render(<AssetPreviewModal {...modalProps()} />);
-    await flush();
+  it("the page issues the supporting-file list once, because the panel is expanded by default", async () => {
+    assetsApi.getAsset.mockResolvedValue(PNG_ASSET);
+    render(<AssetPage {...pageProps()} />);
 
-    // A plain open must not list files: that was one request per preview open.
+    // Nothing is listed before the row arrives: the request follows the page's
+    // one read rather than racing it.
     expect(listRequests).toEqual([]);
-
-    fireEvent.click(screen.getByRole("button", { name: /supporting files/i }));
     await flush();
 
-    expect(listRequests.some(path => /\/files$/.test(path))).toBe(true);
-    expect(listRequests.some(path => /\/files\/limits$/.test(path))).toBe(true);
+    // Expanded by default means exactly one list and one quota read per page
+    // open, which is also why the old "until the panel is expanded" case has no
+    // collapsed state to assert on a page.
+    expect(listRequests.filter(path => /\/files$/.test(path))).toHaveLength(1);
+    expect(listRequests.filter(path => /\/files\/limits$/.test(path))).toHaveLength(1);
   });
 
   it("the slicer handoff re-mints at click time, not at fetch time", async () => {
@@ -397,7 +418,6 @@ describe("deferred file grants", () => {
       const actions = useAssetActions({
         items: [asset],
         setItems: () => {},
-        setPreviewItem: () => {},
         refresh: async () => {},
         handleApiError: () => false,
         slicerSettings: { enabled: true, selected: "orca" },

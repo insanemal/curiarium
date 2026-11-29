@@ -1,9 +1,15 @@
 // @vitest-environment jsdom
+//
+// The GRID's half of the capability split: which items a viewer, an editor and
+// a contributor get in a card's kebab, and what the bar offers a role that
+// cannot destroy. The card has ONE door (its title link) and no detail dialog,
+// so the editors, the folder axis and the supporting-file console are the asset
+// page's and are pinned in `asset-page/AssetPage.role.test.tsx`.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createRef } from "react";
 
-import type { Asset, AssetFile } from "../lib/api";
+import type { Asset } from "../lib/api";
 import {
   ESTIMATED_ROW_HEIGHT,
   GRID_GAP_PX,
@@ -143,15 +149,6 @@ const NO_FILE_LIMITS = {
   max_total_bytes: 0,
 };
 
-const supportingFile: AssetFile = {
-  id: "sf1",
-  filename: "notes.pdf",
-  mime: "application/pdf",
-  size: 120,
-  position: 0,
-  url: "/api/assets/a1/files/sf1",
-};
-
 /** png-with-thumb fixtures only: no WebGL, no vendor preview path. */
 const assets: Asset[] = [
   {
@@ -233,14 +230,6 @@ function cardFor(assetId: string): HTMLElement {
 }
 
 /**
- * The dialog's folder picker, identified by its `Folder:` trigger. Folder
- * chrome is dialog-only now: the card face has no folder control at all.
- */
-function folderPickerTriggerIn(scope: HTMLElement): HTMLButtonElement | null {
-  return within(scope).queryByRole("button", { name: /^Folder:/ });
-}
-
-/**
  * Opens a card's kebab and returns the menu.
  *
  * The menu is portalled to `document.body` (the card is `overflow-hidden`), so
@@ -253,23 +242,6 @@ function openCardMenu(card: HTMLElement): HTMLElement {
 
 function closeCardMenu(menu: HTMLElement): void {
   fireEvent.keyDown(menu, { key: "Escape" });
-}
-
-/** Opens a card's dialog through a named menu item and returns the dialog. */
-function openCardDialog(card: HTMLElement, item: string): HTMLElement {
-  const menu = openCardMenu(card);
-  fireEvent.click(within(menu).getByRole("menuitem", { name: item }));
-  return screen.getByRole("dialog");
-}
-
-/**
- * The supporting-file list only loads once the panel is expanded, and only the
- * `Supporting files (N)…` menu item opens it expanded. Returns the dialog.
- */
-async function expandSupportingFiles(card: HTMLElement): Promise<HTMLElement> {
-  const dialog = openCardDialog(card, `Supporting files (1)…`);
-  await within(dialog).findByText("notes.pdf");
-  return dialog;
 }
 
 /** Clicks every control a viewer can reach, skipping hidden inputs. */
@@ -394,7 +366,9 @@ describe("AssetGrid role capability", () => {
     listFoldersMock.mockResolvedValue([{ id: "f1", name: "Folder one", tags: [] }]);
     listTagsMock.mockResolvedValue([]);
     listCreatorsMock.mockResolvedValue([]);
-    listAssetFilesMock.mockResolvedValue([supportingFile]);
+    // A card's kebab no longer opens anything that lists a file: the console
+    // and its nested preview live on the asset page.
+    listAssetFilesMock.mockResolvedValue([]);
     listAssetFileLimitsMock.mockResolvedValue({ ...NO_FILE_LIMITS, count: 1 });
     startLibraryScanMock.mockResolvedValue(idleScanStatus());
     getLibraryScanStatusMock.mockResolvedValue(idleScanStatus());
@@ -418,13 +392,15 @@ describe("AssetGrid role capability", () => {
       expect(within(card).getByText("pla")).toBeTruthy();
 
       // Reads stay in the menu (the download select it replaced is gone from
-      // every surface); every write item a viewer must not see is absent, not
-      // disabled.
+      // every surface): the card's one door and the download. Every write item
+      // a viewer must not see is absent, not disabled - and the four
+      // section-jump items that named a field in the deleted dialog are absent
+      // for every role, because there is no dialog left to open.
       const menu = openCardMenu(card);
-      expect(within(menu).getByRole("menuitem", { name: "Open preview" })).toBeTruthy();
+      expect(within(menu).getByRole("menuitem", { name: "Open" })).toBeTruthy();
       expect(within(menu).getByRole("menuitem", { name: "Download" })).toBeTruthy();
-      expect(within(menu).getByRole("menuitem", { name: "Supporting files (1)…" })).toBeTruthy();
       for (const name of [
+        "Open preview",
         "Rename…",
         "Edit tags…",
         "Edit details…",
@@ -436,40 +412,19 @@ describe("AssetGrid role capability", () => {
       ]) {
         expect(within(menu).queryByRole("menuitem", { name })).toBeNull();
       }
+      expect(within(menu).queryByRole("menuitem", { name: /^Supporting files/ })).toBeNull();
       closeCardMenu(menu);
 
-      const dialog = await expandSupportingFiles(card);
-      const dialogScope = within(dialog);
-      // The dialog's editors are gated too: no save routes and no folder axis.
-      for (const name of ["Save name", "Save tags", "Save details", "Add files"]) {
-        expect(dialogScope.queryByRole("button", { name })).toBeNull();
-      }
-      expect(folderPickerTriggerIn(dialog)).toBeNull();
-      // The file list itself is a read: preview and download stay, the
-      // reorder/rename/remove controls do not.
-      expect(dialogScope.getByRole("button", { name: "Preview notes.pdf" })).toBeTruthy();
-      // The asset download and the per-file download are both anchors.
-      expect(dialogScope.getAllByRole("link", { name: "Download" })).toHaveLength(2);
-      for (const name of [/Move notes.pdf up/, /Move notes.pdf down/, "Rename", "Remove"]) {
-        expect(dialogScope.queryByRole("button", { name })).toBeNull();
-      }
-
-      // The read-only creator/notes display survives; its editor trigger does not.
-      // `By Ada` appears twice (dialog header + read-only block), so count it.
-      expect(dialogScope.getAllByText("By Ada").length).toBeGreaterThan(0);
-      expect(dialogScope.getByText("Strong print")).toBeTruthy();
+      // The dialog half of this case - the editors, the folder axis and the
+      // supporting-file console's read/write split - moved with the surface it
+      // pins: `asset-page/AssetPage.role.test.tsx`, "a viewer keeps the
+      // supporting files' read surfaces and loses every write one".
     });
 
-    it("shows the read-only Not set / Add notes block on an undocumented asset", async () => {
-      renderGrid(VIEWER);
-      await screen.findByText("Prepared spool");
-
-      const dialog = openCardDialog(cardFor("b2"), "Open preview");
-      // Neither has a creator nor notes, so the viewer's read-only block is the
-      // only place these placeholders can come from.
-      expect(within(dialog).getByText("Not set")).toBeTruthy();
-      expect(within(dialog).getByText("Add notes")).toBeTruthy();
-    });
+    // The read-only `Not set` / `Add notes` block lived in the detail dialog and
+    // is now on the asset page, so it is pinned there:
+    // `asset-page/AssetPage.role.test.tsx`, "shows the read-only Not set / Add
+    // notes block on an undocumented asset".
 
     it("keeps the missing-file banner but not its repair controls", async () => {
       renderGrid(VIEWER);
@@ -556,32 +511,18 @@ describe("AssetGrid role capability", () => {
 
       const card = cardFor("a1");
       const menu = openCardMenu(card);
-      for (const name of [
-        "Add to project…",
-        "Rename…",
-        "Edit tags…",
-        "Edit details…",
-        "Supporting files (1)…",
-        "Delete",
-      ]) {
+      // The contribute tools, the one destroy, and the read pair in front of
+      // them. The four section jumps are absent for an editor too: the dialog
+      // they opened was deleted with the modal, and the page's editors are the
+      // surface now.
+      for (const name of ["Open", "Download", "Add to project…", "Delete"]) {
         expect(within(menu).getByRole("menuitem", { name })).toBeTruthy();
       }
-      closeCardMenu(menu);
-
-      const dialog = await expandSupportingFiles(card);
-      const dialogScope = within(dialog);
-      // `Add files` and the folder picker live in the dialog, not on the card.
-      expect(dialogScope.getByRole("button", { name: "Add files" })).toBeTruthy();
-      expect(folderPickerTriggerIn(dialog)).toBeTruthy();
-      for (const name of [/Move notes.pdf up/, /Move notes.pdf down/, "Rename", "Remove"]) {
-        expect(dialogScope.getByRole("button", { name })).toBeTruthy();
+      for (const name of ["Open preview", "Rename…", "Edit tags…", "Edit details…"]) {
+        expect(within(menu).queryByRole("menuitem", { name })).toBeNull();
       }
-      // The details editor is interactive inside the dialog, not just visible.
-      expect(dialogScope.getByRole("button", { name: "Save details" })).toBeTruthy();
-      expect(dialogScope.getByPlaceholderText("Designer or source")).toBeTruthy();
-      expect(dialogScope.getByRole("button", { name: "Save tags" })).toBeTruthy();
-      fireEvent.click(dialogScope.getAllByRole("button", { name: "Close" })[0]);
-      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(within(menu).queryByRole("menuitem", { name: /^Supporting files/ })).toBeNull();
+      closeCardMenu(menu);
 
       // Repair actions are kebab items on the missing variant...
       const missingMenu = openCardMenu(cardFor("m3"));
@@ -594,33 +535,18 @@ describe("AssetGrid role capability", () => {
       expect(
         within(preparedMenu).getByRole("menuitem", { name: "Clear prepared print" }),
       ).toBeTruthy();
+
+      // The dialog half of this case (the editors, `Add files`, the folder
+      // trigger, the supporting-file controls) is page-shaped now:
+      // `asset-page/AssetPage.role.test.tsx`, "an editor gets every write
+      // control a viewer loses".
     });
 
-    it("drops the open tag editor when the role is demoted mid-edit", async () => {
-      const { rerender } = renderGrid(EDITOR);
-      await screen.findByText("Calibration cube");
+    // "drops the open tag editor when the role is demoted mid-edit" was about a
+    // dialog editor the grid no longer has. The editor that survives is the
+    // page's, so the case is pinned there: `asset-page/AssetPage.role.test.tsx`,
+    // same name.
 
-      const card = cardFor("a1");
-      const dialog = openCardDialog(card, "Edit tags…");
-      // The tag editor is open: its Save button is the marker (the placeholder
-      // is empty for an asset that already carries tags).
-      expect(within(dialog).getByRole("button", { name: "Save tags" })).toBeTruthy();
-
-      rerender(
-        <>
-          <AssetGrid canContribute={false} canDelete={false} theme="dark" />
-          <Toaster />
-        </>,
-      );
-
-      // The editor cannot outlive the capability that opened it.
-      await waitFor(() =>
-        expect(within(dialog).queryByRole("button", { name: "Save tags" })).toBeNull(),
-      );
-      // Nor can the menu offer a way back in.
-      const menu = openCardMenu(card);
-      expect(within(menu).queryByRole("menuitem", { name: "Edit tags…" })).toBeNull();
-    });
   });
 
   // The persona this ticket exists for, and the only one that proves the split:
@@ -644,42 +570,27 @@ describe("AssetGrid role capability", () => {
       startLibraryScan,
     ].map(api => vi.mocked(api));
 
-    it("keeps the upload, tag, details and project surfaces an editor has", async () => {
+    it("keeps the contribute items an editor has and loses the delete-gated ones", async () => {
       renderGrid(CONTRIBUTOR);
       await screen.findByText("Calibration cube");
 
       const card = cardFor("a1");
       const menu = openCardMenu(card);
-      for (const name of ["Add to project…", "Edit tags…", "Edit details…"]) {
-        expect(within(menu).getByRole("menuitem", { name })).toBeTruthy();
+      // Adding the row to a project is contribute and stays.
+      expect(within(menu).getByRole("menuitem", { name: "Add to project…" })).toBeTruthy();
+      // The card's own Delete is destroy, and renaming the asset is a
+      // delete-gated write, so a contributor gets neither. The section jumps
+      // that used to lead into the dialog are gone for every role.
+      expect(within(menu).queryByRole("menuitem", { name: "Delete" })).toBeNull();
+      for (const name of ["Rename…", "Edit tags…", "Edit details…"]) {
+        expect(within(menu).queryByRole("menuitem", { name })).toBeNull();
       }
-      // Renaming the asset itself is a delete-gated write, so a contributor
-      // gets no `Rename…` item.
-      expect(within(menu).queryByRole("menuitem", { name: "Rename…" })).toBeNull();
       closeCardMenu(menu);
 
-      const dialog = await expandSupportingFiles(card);
-      const dialogScope = within(dialog);
-      // The upload surface lives in the dialog now.
-      expect(dialogScope.getByRole("button", { name: "Add files" })).toBeTruthy();
-      // Opening the list and its preview is a read, so both stay.
-      expect(dialogScope.getByRole("button", { name: "Preview notes.pdf" })).toBeTruthy();
-      // Reorder and the display-only rename are contribute in the API matrix
-      // (`PUT /asset/{id}/files/order`, `PATCH /asset/{id}/files/{file_id}`):
-      // they never touch the bytes, so a contributor keeps them.
-      for (const name of [/Move notes.pdf up/, /Move notes.pdf down/, "Rename"]) {
-        expect(dialogScope.getByRole("button", { name })).toBeTruthy();
-      }
-
-      // The details editor is interactive, not just visible.
-      expect(dialogScope.getByRole("button", { name: "Save details" })).toBeTruthy();
-      expect(dialogScope.getByPlaceholderText("Designer or source")).toBeTruthy();
-      // One Cancel per editor block (tags and details).
-      expect(dialogScope.getAllByRole("button", { name: "Cancel" })).toHaveLength(2);
-
-      // The tag editor is open in the same dialog: its Save button only exists
-      // while the capability that renders it holds.
-      expect(dialogScope.getByRole("button", { name: "Save tags" })).toBeTruthy();
+      // The dialog half of this case - `Add files`, the preview, the reorder
+      // and display rename, and the details/tags editors - is page-shaped now:
+      // `asset-page/AssetPage.role.test.tsx`, "a contributor keeps the upload,
+      // tag, details and supporting-file controls".
     });
 
     it("gives a contributor the Add files entry and still no delete", async () => {
@@ -710,15 +621,9 @@ describe("AssetGrid role capability", () => {
       expect(within(menu).queryByRole("menuitem", { name: "Rename…" })).toBeNull();
       closeCardMenu(menu);
 
-      const dialog = await expandSupportingFiles(card);
-      const dialogScope = within(dialog);
-      // Moving an asset between folders is asset-level and delete-gated.
-      expect(folderPickerTriggerIn(dialog)).toBeNull();
-      // `DELETE /asset/{id}/files/{file_id}` is WRITE, so Remove goes even
-      // though the reorder and rename buttons beside it stay.
-      expect(dialogScope.queryByRole("button", { name: "Remove" })).toBeNull();
-      fireEvent.click(dialogScope.getAllByRole("button", { name: "Close" })[0]);
-      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      // The folder axis and the supporting-file `Remove` are asserted on the
+      // page, where those controls live now: `asset-page/AssetPage.role.test.tsx`,
+      // "gives a contributor no folder axis, no Remove and no delete door".
 
       // The rescan is the `library-scan` workflow at CONTRIBUTE, so a
       // contributor sees it; Forget entry is the missing card's delete and is
@@ -752,26 +657,11 @@ describe("AssetGrid role capability", () => {
       expect(screen.queryByDisplayValue("Calibration cube")).toBeNull();
     });
 
-    it("reaches no destructive endpoint from the surface it is offered", async () => {
+    it("reaches no destroy route from the bulk surface it is offered", async () => {
+      // The card-face and page sweeps live where those surfaces do; what is left
+      // here is the bar, whose destructive half a contributor must not see.
       renderGrid(CONTRIBUTOR);
       await screen.findByText("Calibration cube");
-
-      const card = cardFor("a1");
-      // `Add files` is a contribute surface in the dialog; clicking it opens the
-      // OS picker, never a request.
-      const dialog = await expandSupportingFiles(card);
-      const dialogScope = within(dialog);
-      fireEvent.click(dialogScope.getByRole("button", { name: "Add files" }));
-      fireEvent.click(dialogScope.getAllByRole("button", { name: "Close" })[0]);
-      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-
-      fireEvent.click(
-        within(openCardMenu(card)).getByRole("menuitem", { name: "Add to project…" }),
-      );
-      // The project picker is a contribute route; close it so the bar below is
-      // the only open surface.
-      const picker = within(screen.getByRole("dialog", { name: "Add to project" }));
-      fireEvent.click(picker.getByRole("button", { name: "Cancel" }));
 
       const boxes = screen.getAllByRole("checkbox", { name: "Select" });
       fireEvent.click(boxes[0]);
@@ -793,6 +683,9 @@ describe("AssetGrid role capability", () => {
       for (const mock of destructiveMocks) {
         expect(mock).not.toHaveBeenCalled();
       }
+      // The page-shaped sweep, which clicks every control the page offers a
+      // contributor, is `asset-page/AssetPage.role.test.tsx`, "reaches no
+      // destructive endpoint from the surface it is offered".
     });
   });
 

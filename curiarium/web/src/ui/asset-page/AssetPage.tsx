@@ -1,0 +1,430 @@
+import { useEffect, useState, type ReactElement } from "react";
+
+// Domain modules, never the `../../lib/api` barrel: App's own suites
+// (`AppRole.test.tsx` and its siblings) replace that barrel with a fixed object,
+// and a named import the mock lacks throws "No export is defined on the mock" in
+// files outside this ticket's touch-set. The barrel's `getAsset` export stays for
+// the rest of the app.
+import {
+  AssetNotFoundError,
+  deleteAsset,
+  type Asset,
+} from "../../lib/api/assets";
+import { UnauthorizedError } from "../../lib/api/http";
+import { listFolders, type Folder } from "../../lib/api/folders";
+import type { ArchiveExtractResult } from "../../lib/api/imports";
+import { assetFilePreviewUrl } from "../../lib/api/mediaUrls";
+import type { Project } from "../../lib/api/projects";
+import { documentPreviewLabel, documentPreviewState } from "../../lib/documentPreview";
+import { formatBytes } from "../../lib/format";
+import { navigate } from "../../lib/navigation";
+import { libraryHref } from "../../lib/route";
+import { loadSettings, type ResolvedTheme } from "../../lib/settings";
+import { notifyError } from "../../lib/toast";
+import { useFileGrants } from "../../lib/useFileGrants";
+import { useStableCallback } from "../../lib/useStableCallback";
+import AssetDeleteDialog, { type AssetDeleteFailure } from "../AssetDeleteDialog";
+import ConfirmDialog from "../ConfirmDialog";
+import FileDownloadLink from "../FileDownloadLink";
+import NotFound from "../NotFound";
+import ProjectPickerDialog from "../ProjectPickerDialog";
+import TagBadge from "../TagBadge";
+import ArchiveExtractAction from "../archive/ArchiveExtractAction";
+import AssetDetailsEditor from "../asset-grid/AssetDetailsEditor";
+import SupportingFilesPanel from "../asset-grid/SupportingFilesPanel";
+import { PreparedPrintSummary, renderPreviewContent } from "../asset-grid/preview";
+import { extOf, formatMissingSince } from "../asset-grid/assetGridMeta";
+import { useAssetActions } from "../asset-grid/useAssetActions";
+import AssetFacts from "./AssetFacts";
+import { useAssetDetail } from "./useAssetDetail";
+
+export type AssetPageProps = {
+  /** The row the URL names (`parseRoute` yields `{ name: "asset", assetId }`). */
+  assetId: string;
+  /** Contribute capability: upload, import, tag and organise. Required, no
+   *  default, so a missed call site is a type error rather than a silent false. */
+  canContribute: boolean;
+  /** Delete capability: destroy, rename and move. Separate from
+   *  `canContribute` because the API splits CONTRIBUTE from WRITE. */
+  canDelete: boolean;
+  theme: ResolvedTheme;
+  onUnauthorized?: () => void;
+  /** A mutation changed the library (an extract wrote rows, a delete removed
+   *  one), so App's counts must refetch. */
+  onAssetsChanged?: () => void;
+  /** The row a project picker created, passed straight through, exactly as the
+   *  grid does: the picker's own append is only half of the contract. */
+  onProjectCreated?: (project: Project) => void;
+  onProjectsChanged?: () => void;
+};
+
+/** A page has no selection, so `useAssetActions`'s bulk branch is unreachable.
+ *  A module-level set keeps its identity stable across renders. */
+const EMPTY_SET: Set<string> = new Set<string>();
+
+/** The bulk tag write a page can never reach: `EMPTY_SET` has no selection, so
+ *  `onSaveTags` always takes the single-row branch. */
+async function noopBulkSetTags(): Promise<void> {}
+
+/** The grid's own sentence for a delete whose session died mid-request. */
+const SIGNED_OUT_DELETE = "You were signed out. The delete may still have been applied.";
+
+/**
+ * The inline rel a PDF's grant is minted for. `fileUrl` reads the grant cache by
+ * the EXACT rel string, query included, so priming has to name the same rel
+ * `assetFilePreviewUrl` builds, not just the bare path. Without it the iframe
+ * would be handed the unsigned fallback and 401 (the reason the old modal froze
+ * its body behind "Preparing preview...").
+ */
+function inlinePreviewRel(rel: string): string {
+  return `${rel}${rel.includes("?") ? "&" : "?"}inline=1`;
+}
+
+/**
+ * One asset's page: the row a `/asset/<id>` deep link names, in full.
+ *
+ * It is its own screen and owns its own dialogs: the detail dialog that used to
+ * hold them was deleted with the grid's large-preview modal (ADR 0013), so there
+ * is no second surface to keep in step.
+ *
+ * The page renders a `<section>` and NOT the shell: App owns the status bar, the
+ * rail and `<main>`, so `NotFound`, the loading line and the error surface all
+ * paint INSIDE a screen whose chrome stays put.
+ *
+ * WRITES GO THROUGH THE GRID'S OWN HOOK. `useAssetActions` is handed the row as
+ * a one-element `items` list and this page's owning setters, so rename, tags,
+ * details, folder moves, prepared-print clears, supporting-file changes and the
+ * delete request all run the grid's optimistically-reconciled code rather than a
+ * copy of it. That is load-bearing: "the same function with the same arguments"
+ * is only true because it is literally the same code path.
+ */
+export default function AssetPage({
+  assetId,
+  canContribute,
+  canDelete,
+  theme,
+  onUnauthorized,
+  onAssetsChanged,
+  onProjectCreated,
+  onProjectsChanged,
+}: AssetPageProps): ReactElement {
+  const { items, setItems, asset, loading, notFound, error, reload } = useAssetDetail(assetId, {
+    onUnauthorized,
+  });
+
+  // The folder tree is fetched once, here, for the folder control in the editor.
+  // A failure leaves an empty list: the control then has nothing to offer, which
+  // is honest, and a broken `/folders` must not take the whole page down.
+  const [folders, setFolders] = useState<Folder[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const list = await listFolders();
+        if (!cancelled) setFolders(list);
+      } catch (err) {
+        if (cancelled) return;
+        console.error(err);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // The page has no settings prop: App holds them in state and `saveSettings` is
+  // the only writer, so the store read at mount is the same value App would have
+  // threaded (`GuidedImportPanel`'s precedent). Only the two capability flags are
+  // read, and the page offers no slicer/engraving door of its own.
+  const [settings] = useState(() => loadSettings());
+
+  const [deleteTargets, setDeleteTargets] = useState<Asset[] | null>(null);
+  const [projectPickerIds, setProjectPickerIds] = useState<string[] | null>(null);
+
+  const handleApiError = useStableCallback((err: unknown, message?: string) => {
+    if (err instanceof UnauthorizedError) {
+      onUnauthorized?.();
+      return true;
+    }
+    console.error(err);
+    if (message) notifyError(message);
+    return false;
+  });
+
+  const actions = useAssetActions({
+    items,
+    setItems,
+    // The page has no listing to refetch, so its "refresh" is one more read of
+    // its one row.
+    refresh: reload,
+    handleApiError,
+    onUnauthorized,
+    slicerSettings: settings.slicer,
+    engravingSettings: settings.engraving,
+    selectedIds: EMPTY_SET,
+    bulkSetTags: noopBulkSetTags,
+    // A move changes which pile a row belongs to, and the page reconciles it in
+    // place exactly like the grid does, so App's counts (the sidebar's Unfiled
+    // row) would keep the old numbers without this signal. Same reason, same
+    // callback as the grid's.
+    onAssetsFiled: onAssetsChanged,
+    onRequestDelete: targets => setDeleteTargets(targets),
+    onAddToProject: ids => setProjectPickerIds(ids),
+  });
+
+  // `refreshAfterExtract` refetches the grid's LISTING; a page has no listing, so
+  // the equivalent signal is App's counts. The bump is idempotent, so it fires
+  // even for an extract that found everything already present.
+  const refreshExtracted = useStableCallback(async (results: ArchiveExtractResult[]) => {
+    await actions.refreshAfterExtract(results);
+    onAssetsChanged?.();
+  });
+
+  // The delete, exactly as the grid's single-row path runs it: the same
+  // `deleteAsset(id, filename)` call and the same two arguments. The page has no
+  // row to rewind, so every outcome but a failure leaves it: the address it is
+  // showing now names nothing.
+  const runDelete = useStableCallback(
+    async (targets: Asset[]): Promise<{ failed: AssetDeleteFailure[] }> => {
+      const [target] = targets;
+      try {
+        await deleteAsset(target.id, target.filename);
+      } catch (err) {
+        if (err instanceof UnauthorizedError) {
+          onUnauthorized?.();
+          // No navigation: the session is gone and the delete may still have
+          // applied, so the dialog keeps the failure on screen.
+          return { failed: [{ id: target.id, message: SIGNED_OUT_DELETE }] };
+        }
+        if (!(err instanceof AssetNotFoundError)) {
+          return {
+            failed: [
+              {
+                id: target.id,
+                message:
+                  err instanceof Error && err.message.trim() ? err.message : "Delete failed.",
+              },
+            ],
+          };
+        }
+        // Already gone server-side: that is where the delete was trying to get
+        // to, so it succeeds below.
+      }
+      onAssetsChanged?.();
+      navigate(libraryHref());
+      return { failed: [] };
+    },
+  );
+
+  const document = asset ? documentPreviewState(asset) : null;
+  const inlineRel =
+    asset && document?.kind === "pdf" && !document.tooLarge
+      ? inlinePreviewRel(asset.url)
+      : null;
+  // Prime what the body is about to ask the browser to load. An unsigned
+  // `<img>`/`<iframe>`/model request 401s, which is exactly why this body is
+  // gated on the first mint rather than painted unsigned.
+  const grantsReady = useFileGrants([asset?.url, asset?.thumb_url, inlineRel]);
+
+  if (notFound) {
+    // The rail and the status bar stay: App renders them outside every screen.
+    return <NotFound pathname={`/asset/${encodeURIComponent(assetId)}`} />;
+  }
+  if (loading) {
+    return <p className="text-sm opacity-70">Loading asset…</p>;
+  }
+  if (error) {
+    return (
+      <div className="text-sm" role="alert">
+        <p className="font-medium">Could not load this asset</p>
+        <p className="opacity-70">{error}</p>
+        <button
+          type="button"
+          className="mt-2 rounded-md border border-panel-strong px-3 py-2 text-sm"
+          onClick={() => void reload()}
+        >
+          Try again
+        </button>
+      </div>
+    );
+  }
+  if (!asset) {
+    // A write the page ran (a folder move out of view, a re-scan that dropped
+    // the row) can empty `items` with no 404 behind it. The address names
+    // nothing now, so it gets the same honest screen.
+    return <NotFound pathname={`/asset/${encodeURIComponent(assetId)}`} />;
+  }
+
+  return (
+    <section className="flex flex-col gap-4">
+      <div className="flex flex-col gap-1">
+        <h1 className="text-2xl font-semibold">{asset.name}</h1>
+        {/* The grid card's two-line identity, at page scale. */}
+        <p className="text-sm text-muted">
+          {asset.filename} · {formatBytes(asset.size)}
+        </p>
+      </div>
+
+      {/* Prepared print lives HERE and nowhere else on the page: the summary owns
+          that vocabulary (and the Clear action, which is a delete of the
+          attachment, not of the file). `AssetFacts` deliberately lists no
+          prepared-print row, so nothing is stated twice. */}
+      {asset.prepared_print && (
+        <PreparedPrintSummary
+          prepared={asset.prepared_print}
+          onClear={
+            asset.prepared_print.removable && canDelete
+              ? () => actions.clearPreparedPrint(asset)
+              : undefined
+          }
+          clearing={actions.preparedClearingId === asset.id}
+        />
+      )}
+
+      {asset.missing_since && (
+        <p role="status" className="text-xs text-red-700 dark:text-red-300">
+          File missing from storage since {formatMissingSince(asset.missing_since)}.
+        </p>
+      )}
+
+      <div className="h-[70vh] min-h-[400px] w-full">
+        <div className="flex h-full w-full items-center justify-center overflow-hidden rounded-lg bg-panel-soft">
+          {!grantsReady ? (
+            <p className="text-sm opacity-70">Preparing preview...</p>
+          ) : document && document.kind === "pdf" ? (
+            document.tooLarge ? (
+              <div className="flex flex-col items-center gap-2 p-4 text-center text-sm text-muted">
+                <p>This PDF is too large to preview inline.</p>
+                <FileDownloadLink
+                  rel={asset.url}
+                  filename={asset.filename}
+                  className="underline underline-offset-2"
+                >
+                  {documentPreviewLabel(asset, "pdf")}
+                </FileDownloadLink>
+              </div>
+            ) : (
+              // The browser's own viewer on a SAME-ORIGIN signed URL. `inline=1`
+              // is already grantable (`lib/fileGrants.ts` accepts `/file/{a}/{n}`
+              // and its `inline` query key), so this page needs NO new endpoint,
+              // no PDF.js and no third-party script: the bytes come from our own
+              // API under a 60-second, path-scoped, read-only grant, which the
+              // browser carries because it is the URL in the `src` - never the
+              // session JWT, which is the leak Mf-16tc closed.
+              <iframe
+                src={assetFilePreviewUrl(asset.url)}
+                title={asset.filename}
+                className="h-[70vh] w-full"
+              />
+            )
+          ) : (
+            renderPreviewContent(asset, "modal", theme)
+          )}
+        </div>
+      </div>
+
+      <AssetFacts asset={asset} />
+
+      <div className="flex flex-wrap gap-1">
+        {asset.tags.length ? (
+          asset.tags.map(tag => <TagBadge key={tag} tag={tag} />)
+        ) : (
+          <span className="text-xs opacity-60">No tags</span>
+        )}
+      </div>
+
+      <AssetDetailsEditor
+        asset={asset}
+        canContribute={canContribute}
+        canDelete={canDelete}
+        onSaveTags={actions.onSaveTags}
+        onSaveDetails={actions.onSaveDetails}
+        onRename={actions.onRename}
+        onMoveFolder={actions.onMoveFolder}
+        folders={folders}
+        // A page is never a project view, so the folder axis always applies.
+        showFolderControls
+        moving={actions.movingId === asset.id}
+      />
+
+      <SupportingFilesPanel
+        asset={asset}
+        canContribute={canContribute}
+        canDelete={canDelete}
+        onAssetChanged={actions.replaceAsset}
+        onRequestConfirm={actions.requestConfirm}
+        // Documents are a headline feature of this page, not a disclosure a
+        // visitor has to find.
+        defaultExpanded
+      />
+
+      <div className="flex flex-wrap gap-3">
+        <FileDownloadLink
+          className="rounded-md bg-accent px-3 py-2 text-sm"
+          rel={asset.url}
+          filename={asset.filename}
+        >
+          Download
+        </FileDownloadLink>
+        {/* The same predicate the card menu (`AssetCard`) uses: `storage_path`
+            is filled in by a scan or an upload but is absent on mount/reference
+            rows, whose file is not the library's own copy, so a reference-row
+            `.zip` gets no action rather than a wrong path. */}
+        {extOf(asset.filename) === "zip" && asset.storage_path && canContribute && (
+          <ArchiveExtractAction
+            canContribute={canContribute}
+            path={asset.storage_path}
+            label={asset.filename}
+            variant="detail"
+            onExtracted={result => {
+              void refreshExtracted([result]);
+            }}
+          />
+        )}
+        {/* The page is not a card, so it needs its own door to the delete
+            dialog. It routes through the same hook method the card menu calls,
+            which is what keeps the target set (and the capability) identical. */}
+        {canDelete && (
+          <button
+            type="button"
+            className="rounded-md border border-red-400/70 px-3 py-2 text-sm text-red-700 dark:text-red-300"
+            onClick={() => actions.removeAsset(asset)}
+          >
+            Delete…
+          </button>
+        )}
+      </div>
+
+      {actions.pendingConfirm && (
+        <ConfirmDialog
+          title={actions.pendingConfirm.title}
+          body={actions.pendingConfirm.body}
+          confirmLabel={actions.pendingConfirm.confirmLabel}
+          danger={actions.pendingConfirm.danger}
+          busy={actions.confirmBusy}
+          onCancel={() => actions.setPendingConfirm(null)}
+          onConfirm={() => {
+            void actions.runPendingConfirm();
+          }}
+        />
+      )}
+      {deleteTargets && (
+        <AssetDeleteDialog
+          assets={deleteTargets}
+          onDelete={runDelete}
+          onCancel={() => setDeleteTargets(null)}
+          onClosed={() => setDeleteTargets(null)}
+        />
+      )}
+      {projectPickerIds && (
+        <ProjectPickerDialog
+          assetIds={projectPickerIds}
+          onClose={() => setProjectPickerIds(null)}
+          onChanged={onProjectsChanged}
+          onProjectCreated={onProjectCreated}
+          onUnauthorized={onUnauthorized}
+        />
+      )}
+    </section>
+  );
+}

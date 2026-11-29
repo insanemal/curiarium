@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Profiler, createRef, type ReactElement } from "react";
 
-import { UnauthorizedError, type Asset, type AssetFile, type Folder } from "../lib/api";
+import { type Asset, type Folder } from "../lib/api";
 import { AssetNotFoundError } from "../lib/api/assets";
 import {
   ESTIMATED_ROW_HEIGHT,
@@ -64,6 +64,7 @@ vi.mock("./LightBurnPreview", () => ({
   default: () => null,
 }));
 
+import { assetHref } from "../lib/route";
 import AssetGrid from "./asset-grid/AssetGrid";
 import { GROUP_CARD_CAP } from "./asset-grid/assetGridMeta";
 import Toaster from "./Toaster";
@@ -202,13 +203,6 @@ function openCardMenu(card: HTMLElement): HTMLElement {
   return screen.getByRole("menu");
 }
 
-/** Opens a card's detail dialog through a named menu item and returns it. */
-function openCardDialog(card: HTMLElement, item: string): HTMLElement {
-  const menu = openCardMenu(card);
-  fireEvent.click(within(menu).getByRole("menuitem", { name: item }));
-  return screen.getByRole("dialog");
-}
-
 /** Closes the open menu through its own keyboard path, as a user would. */
 function closeCardMenu(menu: HTMLElement): void {
   fireEvent.keyDown(menu, { key: "Escape" });
@@ -219,14 +213,6 @@ function menuItemLabels(menu: HTMLElement): string[] {
   return within(menu)
     .getAllByRole("menuitem")
     .map(item => item.textContent ?? "");
-}
-
-/**
- * The dialog's folder picker, identified by its `Folder:` trigger. The card
- * face has no folder control at all any more.
- */
-function folderPickerTriggerIn(scope: HTMLElement): HTMLButtonElement | null {
-  return within(scope).queryByRole("button", { name: /^Folder:/ });
 }
 
 /**
@@ -842,21 +828,12 @@ describe("AssetGrid asset refresh", () => {
       expect(img.getAttribute("decoding")).toBe("async");
     });
 
-    it("keeps the modal preview image eager with async decoding", async () => {
-      render(<AssetGrid canContribute canDelete theme="dark" />);
-      await screen.findByText("Engraved sign");
-
-      // The double-click handler lives on the card's preview wrapper, so it bubbles.
-      fireEvent.doubleClick(screen.getByAltText("engraved-sign.png"));
-
-      const modalImage = await waitFor(() => {
-        const img = document.querySelector("img.object-contain");
-        if (!img) throw new Error("modal preview image not rendered");
-        return img;
-      });
-      expect(modalImage.getAttribute("loading")).toBeNull();
-      expect(modalImage.getAttribute("decoding")).toBe("async");
-    });
+    // "keeps the modal preview image eager with async decoding" pinned the
+    // `<img>` the deleted modal drew - the shared renderer's `modal` variant,
+    // which is exactly what the asset page mounts. The claim survives as "the
+    // page's own image is eager with async decoding" in
+    // `asset-page/AssetPage.test.tsx`; the card's own `loading="lazy"` is the
+    // two cases above.
   });
 });
 
@@ -1640,10 +1617,10 @@ describe("AssetGrid missing assets", () => {
     expect(screen.getByText(missingAsset.name)).toBeTruthy();
     expect(screen.getByText("Calibration cube")).toBeTruthy();
 
-    // The card keeps only the headline now, so the date it lost moved into the
-    // detail dialog, where there is room for the sentence.
-    const dialog = openCardDialog(cardFor(missingAsset.id), "Open preview");
-    expect(within(dialog).getByText(/File missing from storage since/)).toBeTruthy();
+    // The card keeps only the headline: the sentence that dates the loss needs
+    // room, and the asset page is where it lives now ("says when the file went
+    // missing, which the card has no room to say" in `AssetPage.test.tsx`).
+    expect(within(cardFor(missingAsset.id)).queryByText(/since/)).toBeNull();
   });
 
   it("Forget entry opens the same delete dialog and requires the typed file name", async () => {
@@ -2066,50 +2043,12 @@ describe("files-updated signal", () => {
     cleanup();
   });
 
-  /** The bare asset, with its detail dialog's folder picker open. */
-  async function openMovePicker(onAssetsFiled: () => void) {
-    const bare = { ...assets[0], folder_id: null };
-    updateAssetFolderMock.mockResolvedValue({ ...bare, folder_id: "f1" });
-    listAssetsMock.mockResolvedValue({ items: [bare], hasMore: false });
-
-    renderHarness({ onAssetsFiled });
-    await screen.findByText("Calibration cube");
-    await waitFor(() => expect(screen.queryByText("Loading...")).toBeNull());
-
-    const dialog = openCardDialog(cardFor("a1"), "Edit details…");
-    fireEvent.click(within(dialog).getByRole("button", { name: /^Folder:/ }));
-    return within(dialog).getByRole("treeitem", { name: "Folder one" });
-  }
-
-  it("reports a single-card move only after the server confirms it", async () => {
-    const onAssetsFiled = vi.fn();
-    const target = await openMovePicker(onAssetsFiled);
-
-    fireEvent.click(target);
-
-    await waitFor(() => expect(updateAssetFolderMock).toHaveBeenCalledWith("a1", "f1"));
-    await waitFor(() => expect(onAssetsFiled).toHaveBeenCalledTimes(1));
-  });
-
-  it("does not report a move the server refused", async () => {
-    const onAssetsFiled = vi.fn();
-    updateAssetFolderMock.mockRejectedValue(new Error("nope"));
-    listAssetsMock.mockResolvedValue({ items: [{ ...assets[0], folder_id: null }], hasMore: false });
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
-
-    renderHarness({ onAssetsFiled });
-    await screen.findByText("Calibration cube");
-    await waitFor(() => expect(screen.queryByText("Loading...")).toBeNull());
-
-    const dialog = openCardDialog(cardFor("a1"), "Edit details…");
-    fireEvent.click(within(dialog).getByRole("button", { name: /^Folder:/ }));
-    fireEvent.click(within(dialog).getByRole("treeitem", { name: "Folder one" }));
-
-    await waitFor(() => expect(consoleError).toHaveBeenCalled());
-    expect(updateAssetFolderMock).toHaveBeenCalledWith("a1", "f1");
-    expect(onAssetsFiled).not.toHaveBeenCalled();
-  });
-
+  // "reports a single-card move only after the server confirms it" and "does
+  // not report a move the server refused" moved with the folder picker they
+  // drive: a card has no folder control now, so the single-row move is the
+  // asset page's, and both cases are pinned in `AssetPage.test.tsx` under the
+  // same claim ("reports a folder move to App only after the server confirms
+  // it" / "reports no move the server refused").
   it("reports a bulk move once its request lands", async () => {
     const onAssetsFiled = vi.fn();
     listAssetsMock.mockResolvedValue({ items: assets, hasMore: false });
@@ -2174,39 +2113,6 @@ describe("AssetGrid shared dialogs and toasts", () => {
   async function waitForGrid() {
     await screen.findByText("Calibration cube");
     await waitFor(() => expect(screen.queryByText("Loading...")).toBeNull());
-  }
-
-  /** One supporting-file record with the contract's `position` field filled in. */
-  function supportingFile(
-    id: string,
-    filename: string,
-    position: number,
-    overrides: Partial<AssetFile> = {},
-  ): AssetFile {
-    return {
-      id,
-      filename,
-      mime: "application/octet-stream",
-      size: 12,
-      position,
-      url: `/files/${id}`,
-      ...overrides,
-    };
-  }
-
-  /**
-   * Opens the card's kebab and its `Supporting files (N)…` item, then waits for
-   * the dialog's list. Returns the dialog: everything that used to live on the
-   * card now renders inside it, so assertions scope here, not `within(card)`.
-   */
-  async function expandSupportingFiles(card: HTMLElement): Promise<HTMLElement> {
-    const menu = openCardMenu(card);
-    fireEvent.click(within(menu).getByRole("menuitem", { name: /Supporting files/ }));
-    const dialog = screen.getByRole("dialog");
-    // Opening through the menu expands the panel, and only the expansion issues
-    // the list request: wait for it to settle before touching the rows.
-    await waitFor(() => expect(within(dialog).queryByText("Loading files...")).toBeNull());
-    return dialog;
   }
 
   /** The first card in flat grid order (the one a single-card test acts on). */
@@ -2309,195 +2215,19 @@ describe("AssetGrid shared dialogs and toasts", () => {
     expect(deleteAssetMock).not.toHaveBeenCalled();
   });
 
-  /**
-   * The dialog's tag textbox.
-   *
-   * TagInput only shows its placeholder while the list is empty, and an asset
-   * with tags starts non-empty, so the field is identified semantically: every
-   * other dialog textbox has an aria-label (Name) or a placeholder (Creator,
-   * Notes) while this one is labelled by the tag list around it.
-   */
-  function tagTextbox(dialog: HTMLElement): HTMLInputElement {
-    const input = within(dialog)
-      .getAllByRole("textbox")
-      .find(el => !el.getAttribute("aria-label") && !el.getAttribute("placeholder"));
-    if (!input) throw new Error("tag textbox not found");
-    return input as HTMLInputElement;
-  }
-
-  it("a failed rename emits exactly one toast and reverts the field", async () => {
-    listAssetsMock.mockResolvedValue({ items: [assets[0]], hasMore: false });
-    updateAssetMetaMock.mockRejectedValue(new Error("server says no"));
-
-    renderWithToaster(<AssetGrid canContribute canDelete theme="dark" />);
-    await waitForGrid();
-    const card = firstCard();
-
-    // Renaming moved into the detail dialog: the kebab's `Rename…` item opens it
-    // focused on the Name field. Double-clicking the card name no longer starts
-    // an edit.
-    fireEvent.click(within(openCardMenu(card)).getByRole("menuitem", { name: "Rename…" }));
-    const dialog = within(screen.getByRole("dialog"));
-    const input = dialog.getByLabelText("Name") as HTMLInputElement;
-    fireEvent.change(input, { target: { value: "Renamed cube" } });
-    fireEvent.click(dialog.getByRole("button", { name: "Save name" }));
-
-    await waitFor(() => expect(screen.getByTestId("toaster")).toBeTruthy());
-    const alerts = toaster().getAllByRole("alert");
-    expect(alerts).toHaveLength(1);
-    expect(alerts[0].textContent).toContain("server says no");
-
-    // The field reverts to the server-side name (the catch only resets the
-    // field); the card never shows the rejected draft.
-    await waitFor(() => expect(input.value).toBe("Calibration cube"));
-    expect(within(card).getByText("Calibration cube")).toBeTruthy();
-    expect(within(card).queryByText("Renamed cube")).toBeNull();
-  });
-
-  it("renaming an item on a later page keeps the loaded window and paging cursor", async () => {
-    let pageSize = 0;
-    let callCount = 0;
-    let firstBatch: Asset[] = [];
-    let secondBatch: Asset[] = [];
-
-    listAssetsMock.mockImplementation(async params => {
-      callCount += 1;
-      const limit = params?.limit ?? 0;
-      const offset = params?.offset ?? 0;
-      if (callCount === 1) {
-        // Page size is derived from the viewport, so take it from the request.
-        pageSize = limit;
-        firstBatch = makeBatch(1, pageSize);
-        return { items: firstBatch, hasMore: true };
-      }
-      if (callCount === 2) {
-        secondBatch = makeBatch(2, pageSize);
-        return { items: secondBatch, hasMore: true };
-      }
-      // Paged fallback for every later request: an out-of-range offset (the
-      // cursor is already at the end of the loaded window) yields an empty page.
-      return {
-        items: [...firstBatch, ...secondBatch].slice(offset, offset + limit),
-        hasMore: false,
-      };
-    });
-
-    const { scroller } = renderHarness();
-
-    await waitFor(() => expect(listAssets).toHaveBeenCalledTimes(1));
-    await screen.findByText("Page 1 item 1");
-    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
-    await waitFor(() => expect(listAssetsMock.mock.calls.length).toBe(2));
-    expect(callQuery(1).offset).toBe(pageSize);
-
-    // The grid is virtualized, so scroll to the end to mount the second page.
-    const cols = colsForWidth(window.innerWidth);
-    const rows = Math.ceil((pageSize * 2) / cols);
-    const contentHeight = rows * ESTIMATED_ROW_HEIGHT + (rows - 1) * GRID_GAP_PX;
-    stubGridRect(scroller);
-    scrollGrid(scroller, contentHeight);
-
-    const targetName = `Page 2 item ${pageSize}`;
-    const targetRow = secondBatch[pageSize - 1];
-    expect(targetRow.name).toBe(targetName);
-    const newName = `Renamed ${targetName}`;
-    updateAssetMetaMock.mockResolvedValue({ ...targetRow, name: newName });
-
-    const targetText = await screen.findByText(targetName);
-    const card = targetText.closest("[data-asset-id]") as HTMLElement;
-
-    // A page-2 card that is mounted right now must still be mounted after.
-    const siblingName = screen
-      .getAllByText(/^Page 2 item /)
-      .map(element => element.textContent ?? "")
-      .find(name => name !== targetName);
-    if (!siblingName) throw new Error("no page-2 sibling was mounted");
-
-    fireEvent.click(within(openCardMenu(card)).getByRole("menuitem", { name: "Rename…" }));
-    const dialog = within(screen.getByRole("dialog"));
-    const input = dialog.getByLabelText("Name") as HTMLInputElement;
-    fireEvent.change(input, { target: { value: newName } });
-    fireEvent.click(dialog.getByRole("button", { name: "Save name" }));
-
-    await waitFor(() => expect(updateAssetMetaMock).toHaveBeenCalledTimes(1));
-    expect(updateAssetMetaMock).toHaveBeenCalledWith(targetRow.id, { name: newName });
-
-    // No refetch at all, and never a page-1 request after the load-more.
-    expect(listAssetsMock.mock.calls.length).toBe(2);
-    expect(
-      listAssetsMock.mock.calls.slice(1).every(([params]) => (params?.offset ?? 0) !== 0),
-    ).toBe(true);
-
-    // The dialog repeats the asset name, so close it before asserting the card
-    // face, where the reconciled row must show the new name.
-    fireEvent.click(dialog.getAllByRole("button", { name: "Close" })[0]);
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-
-    const renamedCard = screen.getByText(newName).closest("[data-asset-id]") as HTMLElement;
-    // The window did not reset: a page-2 sibling is still mounted beside it.
-    expect(screen.getByText(siblingName)).toBeTruthy();
-    expect(screen.queryByText("Page 1 item 1")).toBeNull();
-
-    // A rename cannot change the row's filter membership, so `offsetDelta` is 0
-    // and the cursor must still point at the end of the loaded window. Proving
-    // it takes one more request: it starts at 2 * pageSize, never rewinded to 0.
-    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
-    await waitFor(() => expect(listAssetsMock.mock.calls.length).toBe(3));
-    expect(callQuery(2).offset).toBe(pageSize * 2);
-    await waitFor(() => expect(within(renamedCard).getByText(newName)).toBeTruthy());
-  });
-
-  it("a single tag save updates the row in place without a refetch", async () => {
-    listAssetsMock.mockResolvedValue({ items: [assets[0]], hasMore: false });
-    setTagsMock.mockResolvedValue({ ...assets[0], tags: ["pla", "strong"] });
-
-    render(<AssetGrid canContribute canDelete theme="dark" />);
-    await waitForGrid();
-    const callsBefore = listAssetsMock.mock.calls.length;
-
-    const card = cardFor("a1");
-    // The tag editor is a dialog section now: the kebab's `Edit tags…` item
-    // opens it focused on the tag field.
-    fireEvent.click(within(openCardMenu(card)).getByRole("menuitem", { name: "Edit tags…" }));
-    const dialog = screen.getByRole("dialog");
-    const tagInput = tagTextbox(dialog);
-    fireEvent.change(tagInput, { target: { value: "strong" } });
-    fireEvent.keyDown(tagInput, { key: "Enter" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save tags" }));
-
-    await waitFor(() => expect(setTagsMock).toHaveBeenCalledTimes(1));
-    expect(setTagsMock).toHaveBeenCalledWith("a1", ["pla", "strong"]);
-    // The server row is reconciled into the loaded window: no page-1 refetch.
-    await waitFor(() => expect(within(card).getAllByText("strong").length).toBeGreaterThan(0));
-    expect(listAssetsMock.mock.calls.length).toBe(callsBefore);
-  });
-
-  it("a 401 on a single mutation keeps the optimistic row and signs the user out", async () => {
-    listAssetsMock.mockResolvedValue({ items: [assets[0]], hasMore: false });
-    setTagsMock.mockRejectedValue(new UnauthorizedError());
-    const onUnauthorized = vi.fn();
-
-    renderWithToaster(<AssetGrid canContribute canDelete theme="dark" onUnauthorized={onUnauthorized} />);
-    await waitForGrid();
-
-    const card = cardFor("a1");
-    fireEvent.click(within(openCardMenu(card)).getByRole("menuitem", { name: "Edit tags…" }));
-    const dialog = screen.getByRole("dialog");
-    const tagInput = tagTextbox(dialog);
-    fireEvent.change(tagInput, { target: { value: "strong" } });
-    fireEvent.keyDown(tagInput, { key: "Enter" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save tags" }));
-
-    await waitFor(() => expect(setTagsMock).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(onUnauthorized).toHaveBeenCalledTimes(1));
-    // Bulk parity: a sign-out is not a rollback (the write may have landed) and
-    // is not toasted, so the optimistic tag survives.
-    expect(within(card).getAllByText("strong").length).toBeGreaterThan(0);
-    // `Toaster` renders nothing at all until a toast exists, so this proves the
-    // 401 was not reported as one.
-    expect(screen.queryByTestId("toaster")).toBeNull();
-  });
-
+  // "a failed rename emits exactly one toast and reverts the field" is the
+  // page's editor's now (the card has no rename surface at all): the same name
+  // and the same single-toast claim are pinned in `AssetPage.test.tsx`.
+  // "renaming an item on a later page keeps the loaded window and paging cursor"
+  // is no longer applicable and is deleted rather than re-pointed: the grid
+  // cannot rename anything (its card title is a link to the asset page), and
+  // the page that can has a one-row window with no paging cursor to keep.
+  // "a single tag save updates the row in place without a refetch" follows the
+  // tag editor to the page: `AssetPage.test.tsx`, "a tag save reconciles the
+  // server row without re-reading the asset".
+  // "a 401 on a single mutation keeps the optimistic row and signs the user
+  // out" follows the same editor: `AssetPage.test.tsx`, "a 401 on a tag save
+  // keeps the optimistic tag and signs the user out".
   it("a failed single delete restores the row and the paging cursor", async () => {
     const loaded = makeSyntheticBatch(5);
     listAssetsMock.mockImplementation(async params =>
@@ -2605,209 +2335,17 @@ describe("AssetGrid shared dialogs and toasts", () => {
     expect(uploadAssetMock).not.toHaveBeenCalled();
   });
 
-  it("cancelling the supporting-file remove dialog makes no request", async () => {
-    listAssetsMock.mockResolvedValue({ items: [assets[1]], hasMore: false });
-    listAssetFilesMock.mockResolvedValue([
-      {
-        id: "sf1",
-        filename: "instructions.pdf",
-        mime: "application/pdf",
-        size: 10,
-        position: 0,
-        url: "/x",
-      },
-    ]);
-
-    render(<AssetGrid canContribute canDelete theme="dark" />);
-    await screen.findByText("Spool holder");
-
-    const dialog = await expandSupportingFiles(cardFor("b2"));
-    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
-
-    const confirm = screen.getByRole("dialog", { name: "Remove instructions.pdf from this model?" });
-    fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
-
-    // Only the confirmation closes; the detail dialog underneath stays open.
-    expect(
-      screen.queryByRole("dialog", { name: "Remove instructions.pdf from this model?" }),
-    ).toBeNull();
-    expect(deleteAssetFileMock).not.toHaveBeenCalled();
-  });
-
-  it("renames a supporting file inline and shows the new name", async () => {
-    listAssetsMock.mockResolvedValue({ items: [assets[1]], hasMore: false });
-    let files = [
-      supportingFile("sf1", "instructions.pdf", 0, { mime: "application/pdf" }),
-      supportingFile("sf2", "notes.txt", 1, { mime: "text/plain" }),
-    ];
-    listAssetFilesMock.mockImplementation(async () => files);
-    renameAssetFileMock.mockImplementation(async (_assetId, fileId, filename) => {
-      files = files.map(entry => (entry.id === fileId ? { ...entry, filename } : entry));
-      return files.find(entry => entry.id === fileId)!;
-    });
-
-    render(<AssetGrid canContribute canDelete theme="dark" />);
-    await screen.findByText("Spool holder");
-    const dialog = within(await expandSupportingFiles(cardFor("b2")));
-
-    fireEvent.click(dialog.getAllByRole("button", { name: "Rename" })[0]);
-    const input = dialog.getByLabelText("Rename instructions.pdf");
-    fireEvent.change(input, { target: { value: "guide.pdf" } });
-    fireEvent.click(dialog.getByRole("button", { name: "Save" }));
-
-    await waitFor(() =>
-      expect(renameAssetFileMock).toHaveBeenCalledWith("b2", "sf1", "guide.pdf"),
-    );
-    await dialog.findByText("guide.pdf");
-    expect(dialog.queryByText("instructions.pdf")).toBeNull();
-  });
-
-  it("reorders supporting files with the up/down buttons", async () => {
-    listAssetsMock.mockResolvedValue({ items: [assets[1]], hasMore: false });
-    let files = [
-      supportingFile("sf1", "instructions.pdf", 0, { mime: "application/pdf" }),
-      supportingFile("sf2", "notes.txt", 1, { mime: "text/plain" }),
-    ];
-    listAssetFilesMock.mockImplementation(async () => files);
-    reorderAssetFilesMock.mockImplementation(async (_assetId, fileIds) => {
-      files = fileIds.map((id, position) => ({
-        ...files.find(entry => entry.id === id)!,
-        position,
-      }));
-      return files;
-    });
-
-    render(<AssetGrid canContribute canDelete theme="dark" />);
-    await screen.findByText("Spool holder");
-    const dialog = within(await expandSupportingFiles(cardFor("b2")));
-
-    fireEvent.click(dialog.getByRole("button", { name: "Move instructions.pdf down" }));
-    await waitFor(() =>
-      expect(reorderAssetFilesMock).toHaveBeenCalledWith("b2", ["sf2", "sf1"]),
-    );
-    await waitFor(() => {
-      const names = dialog
-        .getAllByRole("button", { name: /^Preview / })
-        .map(button => button.textContent);
-      expect(names).toEqual(["notes.txt", "instructions.pdf"]);
-    });
-  });
-
-  it("opens a PDF supporting file in an inline preview dialog", async () => {
-    listAssetsMock.mockResolvedValue({ items: [assets[1]], hasMore: false });
-    listAssetFilesMock.mockResolvedValue([
-      supportingFile("sf1", "instructions.pdf", 0, { mime: "application/pdf" }),
-    ]);
-
-    render(<AssetGrid canContribute canDelete theme="dark" />);
-    await screen.findByText("Spool holder");
-    const details = within(await expandSupportingFiles(cardFor("b2")));
-
-    fireEvent.click(details.getByRole("button", { name: "Preview instructions.pdf" }));
-    const dialog = screen.getByRole("dialog", { name: "instructions.pdf" });
-    const frame = within(dialog).getByTitle("instructions.pdf") as HTMLIFrameElement;
-    expect(frame.getAttribute("src")).toBe("/files/sf1?inline=1");
-  });
-
-  it("fetches and renders text supporting files in the preview dialog", async () => {
-    listAssetsMock.mockResolvedValue({ items: [assets[1]], hasMore: false });
-    listAssetFilesMock.mockResolvedValue([
-      supportingFile("sf2", "notes.txt", 0, { mime: "text/plain" }),
-    ]);
-    const fetchMock = vi.fn(async () => ({
-      ok: true,
-      status: 200,
-      text: async () => "assembly notes",
-    }));
-    vi.stubGlobal("fetch", fetchMock);
-
-    try {
-      render(<AssetGrid canContribute canDelete theme="dark" />);
-      await screen.findByText("Spool holder");
-      const details = within(await expandSupportingFiles(cardFor("b2")));
-
-      fireEvent.click(details.getByRole("button", { name: "Preview notes.txt" }));
-      const dialog = screen.getByRole("dialog", { name: "notes.txt" });
-      await within(dialog).findByText("assembly notes");
-      expect(fetchMock).toHaveBeenCalledWith(
-        "/files/sf2?inline=1",
-        expect.objectContaining({ signal: expect.anything() }),
-      );
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
-
-  it("shows the support count against its ceiling and disables Add at the limit", async () => {
-    listAssetsMock.mockResolvedValue({ items: [assets[1]], hasMore: false });
-    listAssetFilesMock.mockResolvedValue([
-      supportingFile("sf1", "instructions.pdf", 0, { mime: "application/pdf" }),
-    ]);
-    listAssetFileLimitsMock.mockResolvedValue({
-      count: 1,
-      total_bytes: 12,
-      max_count: 2,
-      max_file_bytes: 100,
-      max_total_bytes: 1000,
-    });
-
-    render(<AssetGrid canContribute canDelete theme="dark" />);
-    await screen.findByText("Spool holder");
-    const dialog = within(await expandSupportingFiles(cardFor("b2")));
-
-    expect(dialog.getByText("1 / 2")).toBeTruthy();
-    expect((dialog.getByRole("button", { name: "Add files" }) as HTMLButtonElement).disabled).toBe(
-      false,
-    );
-  });
-
-  it("disables Add files once the support count limit is reached", async () => {
-    listAssetsMock.mockResolvedValue({ items: [assets[1]], hasMore: false });
-    listAssetFilesMock.mockResolvedValue([
-      supportingFile("sf1", "instructions.pdf", 0, { mime: "application/pdf" }),
-    ]);
-    listAssetFileLimitsMock.mockResolvedValue({
-      count: 1,
-      total_bytes: 12,
-      max_count: 1,
-      max_file_bytes: 100,
-      max_total_bytes: 1000,
-    });
-
-    render(<AssetGrid canContribute canDelete theme="dark" />);
-    await screen.findByText("Spool holder");
-    const dialog = within(await expandSupportingFiles(cardFor("b2")));
-
-    const add = dialog.getByRole("button", { name: "Add files" }) as HTMLButtonElement;
-    await waitFor(() => expect(add.disabled).toBe(true));
-    expect(add.getAttribute("title")).toBe("Supporting file limit reached (1)");
-    expect(dialog.getByText("1 / 1")).toBeTruthy();
-  });
-
-  it("surfaces a 413 supporting-file upload message in a toast", async () => {
-    listAssetsMock.mockResolvedValue({ items: [assets[1]], hasMore: false });
-    uploadAssetFileMock.mockRejectedValue(
-      new Error("File is larger than the 10 MB per-file limit"),
-    );
-
-    const { container } = renderWithToaster(<AssetGrid canContribute canDelete theme="dark" />);
-    await screen.findByText("Spool holder");
-    const dialog = await expandSupportingFiles(cardFor("b2"));
-
-    // The upload input lives in the dialog's supporting-files panel now, so the
-    // query must be scoped there (the grid card ships no file input at all).
-    const input = dialog.querySelector('input[type="file"]') as HTMLInputElement;
-    expect(container.querySelector('input[type="file"]')).toBe(input);
-    fireEvent.change(input, {
-      target: { files: [new File(["x"], "huge.pdf", { type: "application/pdf" })] },
-    });
-
-    await waitFor(() => expect(uploadAssetFileMock).toHaveBeenCalledTimes(1));
-    await waitFor(() =>
-      expect(toaster().getByText(/File is larger than the 10 MB per-file limit/)).toBeTruthy(),
-    );
-  });
-
+  // The supporting-file console is the asset page's now (`SupportingFilesPanel`
+  // mounts there expanded), so every case that drove it through the dialog's
+  // `Supporting files (N)…` item lives in `AssetPage.test.tsx` instead, each
+  // under the name that says what it pins: "cancelling the supporting-file
+  // remove dialog makes no request", "renames a supporting file inline and
+  // shows the new name", "reorders supporting files with the up/down buttons",
+  // "opens a PDF supporting file in an inline preview dialog", "fetches and
+  // renders a text supporting file in the preview dialog", "shows the support
+  // count against its ceiling and keeps Add enabled below it", "disables Add
+  // files once the support count limit is reached" and "surfaces a 413
+  // supporting-file upload message in a toast".
   it("cancelling the prepared-print clear dialog makes no request", async () => {
     listAssetsMock.mockResolvedValue({
       items: [
@@ -2842,133 +2380,29 @@ describe("AssetGrid shared dialogs and toasts", () => {
     expect(deletePreparedPrintMock).not.toHaveBeenCalled();
   });
 
-  it("the details editor offers no Collection field and saves only notes and creator", async () => {
-    const row: Asset = {
-      ...assets[0],
-      notes: "Old notes",
-      creator: "Old creator",
-      collection: "Tabletop",
-    };
-    listAssetsMock.mockResolvedValue({ items: [row], hasMore: false });
-    updateAssetMetaMock.mockResolvedValue({ ...row, notes: "New notes", creator: "New creator" });
-
-    render(<AssetGrid canContribute canDelete theme="dark" />);
-    await waitForGrid();
-    const callsBefore = listAssetsMock.mock.calls.length;
-    const card = cardFor("a1");
-
-    // The details editor lives in the detail dialog; the kebab's `Edit details…`
-    // item opens it focused on the Creator field.
-    fireEvent.click(within(openCardMenu(card)).getByRole("menuitem", { name: "Edit details…" }));
-    const dialogScope = within(screen.getByRole("dialog"));
-
-    // The retired field is neither offered nor echoed back into the form.
-    expect(dialogScope.queryByPlaceholderText("Collection name")).toBeNull();
-    expect(dialogScope.queryByLabelText(/collection/i)).toBeNull();
-    expect(dialogScope.getByLabelText("Creator")).toBeTruthy();
-    expect(dialogScope.getByLabelText("Notes")).toBeTruthy();
-
-    fireEvent.change(dialogScope.getByPlaceholderText("Designer or source"), {
-      target: { value: "New creator" },
-    });
-    fireEvent.change(dialogScope.getByPlaceholderText("Add some details about this asset"), {
-      target: { value: "New notes" },
-    });
-    fireEvent.click(dialogScope.getByRole("button", { name: "Save details" }));
-
-    await waitFor(() => expect(updateAssetMetaMock).toHaveBeenCalledTimes(1));
-    const [id, payload] = updateAssetMetaMock.mock.calls[0];
-    expect(id).toBe("a1");
-    // The exact key set proves the client sends no `collection` at all, so a
-    // stored legacy value can never be clobbered by an empty string.
-    expect(Object.keys(payload as object).sort()).toEqual(["creator", "notes"]);
-    expect(payload).toEqual({ notes: "New notes", creator: "New creator" });
-
-    // The dialog's editor holds the reconciled server row...
-    await waitFor(() =>
-      expect(
-        (dialogScope.getByPlaceholderText("Add some details about this asset") as HTMLTextAreaElement)
-          .value,
-      ).toBe("New notes"),
-    );
-    // ...and the card face shows the saved creator, so the row was reconciled in
-    // place and the grid never refetched page 1.
-    fireEvent.click(dialogScope.getAllByRole("button", { name: "Close" })[0]);
-    await waitFor(() => expect(within(card).getByText("By New creator")).toBeTruthy());
-    expect(listAssetsMock.mock.calls.length).toBe(callsBefore);
-  });
-
-  it("clearing creator and notes sends empty strings so the server clears them", async () => {
-    const row: Asset = { ...assets[0], notes: "Old notes", creator: "Old creator" };
-    listAssetsMock.mockResolvedValue({ items: [row], hasMore: false });
-    updateAssetMetaMock.mockResolvedValue({ ...row, notes: "", creator: "" });
-
-    render(<AssetGrid canContribute canDelete theme="dark" />);
-    await waitForGrid();
-    const callsBefore = listAssetsMock.mock.calls.length;
-    const card = cardFor("a1");
-
-    fireEvent.click(within(openCardMenu(card)).getByRole("menuitem", { name: "Edit details…" }));
-    const dialogScope = within(screen.getByRole("dialog"));
-
-    fireEvent.change(dialogScope.getByPlaceholderText("Designer or source"), {
-      target: { value: "" },
-    });
-    fireEvent.change(dialogScope.getByPlaceholderText("Add some details about this asset"), {
-      target: { value: "" },
-    });
-    fireEvent.click(dialogScope.getByRole("button", { name: "Save details" }));
-
-    await waitFor(() => expect(updateAssetMetaMock).toHaveBeenCalledTimes(1));
-    const payload = updateAssetMetaMock.mock.calls[0][1];
-    // The single-asset endpoint treats null as "unchanged"; only a blank
-    // string clears, so the card must not send null for an emptied field.
-    expect(payload).toEqual({ notes: "", creator: "" });
-
-    // The read-only `Not set` / `Add notes` block only renders for a
-    // non-contributor, so a contributor proves the clear through the fields the
-    // server row was reconciled into: both are empty, and the card face no
-    // longer claims an attribution line. Still no refetch.
-    await waitFor(() =>
-      expect(
-        (dialogScope.getByPlaceholderText("Designer or source") as HTMLInputElement).value,
-      ).toBe(""),
-    );
-    expect(
-      (dialogScope.getByPlaceholderText("Add some details about this asset") as HTMLTextAreaElement)
-        .value,
-    ).toBe("");
-    fireEvent.click(dialogScope.getAllByRole("button", { name: "Close" })[0]);
-    await waitFor(() => expect(within(card).queryByText(/^By /)).toBeNull());
-    expect(listAssetsMock.mock.calls.length).toBe(callsBefore);
-  });
+  // The details editor is the page's, so "the details editor offers no
+  // Collection field and saves only notes and creator" and "clearing creator
+  // and notes sends empty strings so the server clears them" are pinned there
+  // under those names.
 });
 
 // The card face is preview + name + fact line + filename + attribution + tags +
 // the `Select` checkbox + one kebab trigger. Everything rare moved behind that
-// kebab or into the detail dialog; these tests pin where each control landed.
+// kebab or onto the asset page; these tests pin where each control landed.
 // Measured (M1) for an editor-privileged bare card: 39 -> 14 nodes and 11 -> 2
 // interactive controls per card; tagged 47->19, prepared 44->18, missing 45->16
 // (all 11 -> 2), and `select` 2->0 / `input[type=file]` 1->0 everywhere.
 describe("AssetGrid card surface", () => {
-  const supportingFile: AssetFile = {
-    id: "sf1",
-    filename: "notes.pdf",
-    mime: "application/pdf",
-    size: 12,
-    position: 0,
-    url: "/files/sf1",
-  };
-
   beforeEach(() => {
     resetToasts();
     listAssetsMock.mockReset();
     listFoldersMock.mockReset();
     listFoldersMock.mockResolvedValue([{ id: "f1", name: "Folder one", tags: [] }]);
+    // Nothing on a card opens a file list any more: the console is the page's.
     listAssetFilesMock.mockReset();
-    listAssetFilesMock.mockResolvedValue([supportingFile]);
+    listAssetFilesMock.mockResolvedValue([]);
     listAssetFileLimitsMock.mockReset();
-    listAssetFileLimitsMock.mockResolvedValue({ ...NO_FILE_LIMITS, count: 1, max_count: 5 });
+    listAssetFileLimitsMock.mockResolvedValue(NO_FILE_LIMITS);
     deleteAssetMock.mockReset();
     deletePreparedPrintMock.mockReset();
     updateAssetFolderMock.mockReset();
@@ -2977,6 +2411,9 @@ describe("AssetGrid card surface", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    // The navigation case moves the address bar; put it back so no later case
+    // can pass (or fail) because of where this one left it.
+    window.history.replaceState(null, "", "/");
     cleanup();
   });
 
@@ -3004,6 +2441,27 @@ describe("AssetGrid card surface", () => {
         within(card).getAllByRole("button").map(button => button.getAttribute("aria-label")),
       ).toEqual(["More actions"]);
     }
+  });
+
+  it("opening a card is a push, not a replace", async () => {
+    // The card is the grid's only door. A replace would cost the operator their
+    // Back press to the folder they browsed from, so the title link is a
+    // history STEP: the same claim `App.routes.test.tsx` makes for the shell,
+    // asserted here at the grid's own surface.
+    await renderCards([assets[0]]);
+    window.history.replaceState(null, "", "/library/folders/7");
+    // Spied after the address is set, so a replace in an assertion below can
+    // only come from the click under test.
+    const pushState = vi.spyOn(window.history, "pushState");
+    const replaceState = vi.spyOn(window.history, "replaceState");
+
+    fireEvent.click(within(cardFor(assets[0].id)).getByRole("link", { name: assets[0].name }));
+
+    expect(window.location.pathname).toBe(assetHref(assets[0].id));
+    expect(pushState).toHaveBeenCalledWith(null, "", assetHref(assets[0].id));
+    expect(replaceState).not.toHaveBeenCalled();
+    pushState.mockRestore();
+    replaceState.mockRestore();
   });
 
   it("every former card control has a home", async () => {
@@ -3045,17 +2503,10 @@ describe("AssetGrid card surface", () => {
     ];
     await renderCards(variants);
 
-    // Every variant carries one supporting file, so the count in the menu item
-    // label is 1.
-    const tools = [
-      "Open preview",
-      "Download",
-      "Add to project…",
-      "Rename…",
-      "Edit tags…",
-      "Edit details…",
-      "Supporting files (1)…",
-    ];
+    // The card's one door is `Open` (the asset page), and no variant carries a
+    // section jump: there is no dialog for `Rename…`, `Edit tags…`, `Edit
+    // details…` or `Supporting files (N)…` to open any more.
+    const tools = ["Open", "Download", "Add to project…"];
 
     const bare = openCardMenu(cardFor("v-bare"));
     expect(menuItemLabels(bare)).toEqual([...tools, "Delete"]);
@@ -3064,7 +2515,7 @@ describe("AssetGrid card surface", () => {
     // Tags add the download-by-tag group between Download and the tools.
     const tagged = openCardMenu(cardFor("v-tagged"));
     expect(menuItemLabels(tagged)).toEqual([
-      "Open preview",
+      "Open",
       "Download",
       "Download tag: pla",
       "Download tag: strong",
@@ -3084,126 +2535,30 @@ describe("AssetGrid card surface", () => {
     expect(menuItemLabels(missing)).toEqual([...tools, "Re-scan", "Forget entry", "Delete"]);
     closeCardMenu(missing);
 
-    // The dialog is the second home: tag editor, notes/creator editor, the
-    // folder picker and the supporting-file console all live there.
-    const menu = openCardMenu(cardFor("v-bare"));
-    fireEvent.click(within(menu).getByRole("menuitem", { name: "Supporting files (1)…" }));
-    const dialog = screen.getByRole("dialog", { name: "Bare asset" });
-    const scope = within(dialog);
-
-    expect(scope.getByRole("button", { name: "Save tags" })).toBeTruthy();
-    expect(scope.getByPlaceholderText("Designer or source")).toBeTruthy();
-    expect(scope.getByPlaceholderText("Add some details about this asset")).toBeTruthy();
-    expect(folderPickerTriggerIn(dialog)).toBeTruthy();
-
-    await scope.findByText("notes.pdf");
-    expect(scope.getByRole("button", { name: "Preview notes.pdf" })).toBeTruthy();
-    expect(scope.getByRole("button", { name: "Move notes.pdf down" })).toBeTruthy();
-    expect(scope.getByRole("button", { name: "Rename" })).toBeTruthy();
-    expect(scope.getByRole("button", { name: "Remove" })).toBeTruthy();
-    // The asset download and the per-file download are both anchors.
-    expect(scope.getAllByRole("link", { name: "Download" })).toHaveLength(2);
-
-    // A plain preview opens the same dialog with the files panel collapsed, and
-    // a collapsed panel issues no list request.
-    fireEvent.click(scope.getAllByRole("button", { name: "Close" })[0]);
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    listAssetFilesMock.mockClear();
-
-    fireEvent.click(within(openCardMenu(cardFor("v-bare"))).getByRole("menuitem", {
-      name: "Open preview",
-    }));
-    screen.getByRole("dialog", { name: "Bare asset" });
-    expect(listAssetFilesMock).not.toHaveBeenCalled();
+    // The second home is the asset PAGE, not a dialog: the tag editor, the
+    // creator/notes editor, the folder picker and the supporting-file console
+    // are all pinned there, in `AssetPage.test.tsx`'s "is the home of every
+    // control the card face left behind".
   });
 
-  it("moves the asset through the dialog's folder picker", async () => {
-    const bare = { ...assets[0], folder_id: null };
-    // `onMoveFolder` reconciles the RESOLVED row back into the open preview, so
-    // an unset mock (undefined) would revert the optimistic change instead.
-    updateAssetFolderMock.mockResolvedValue({ ...bare, folder_id: "f1" });
-    await renderCards([bare]);
-
-    const dialog = openCardDialog(cardFor("a1"), "Edit details…");
-    expect(
-      within(dialog).getByRole("button", { name: "Folder: Unassigned (top level)" }),
-    ).toBeTruthy();
-
-    fireEvent.click(within(dialog).getByRole("button", { name: /^Folder:/ }));
-    // `Folder one` is root-level in this describe's `listFolders`, so it is
-    // visible without expanding a branch.
-    fireEvent.click(within(dialog).getByRole("treeitem", { name: "Folder one" }));
-
-    await waitFor(() => expect(updateAssetFolderMock).toHaveBeenCalledWith("a1", "f1"));
-    // The commit, not merely the request: the trigger relabels only once the
-    // resolved row is back in the open preview, and the picker closes itself.
-    await waitFor(() =>
-      expect(within(dialog).getByRole("button", { name: "Folder: Folder one" })).toBeTruthy(),
-    );
-    expect(within(dialog).queryByRole("dialog", { name: "Folder" })).toBeNull();
-  });
-
-  it("the detail dialog traps focus, closes on Escape and returns focus to the trigger", async () => {
-    await renderCards([assets[0]]);
-
-    const card = cardFor("a1");
-    const trigger = within(card).getByRole("button", { name: "More actions" });
-    fireEvent.click(within(openCardMenu(card)).getByRole("menuitem", { name: "Edit details…" }));
-
-    const dialog = screen.getByRole("dialog", { name: "Calibration cube" });
-    expect(dialog.getAttribute("aria-modal")).toBe("true");
-    // The item that opened the dialog names the field to land on.
-    expect(dialog.contains(document.activeElement)).toBe(true);
-    expect(document.activeElement).toBe(
-      within(dialog).getByPlaceholderText("Designer or source"),
-    );
-
-    // `aria-modal` promises containment, so Tab cycles inside the panel rather
-    // than walking out into the grid behind the overlay.
-    const focusable = Array.from(
-      dialog.querySelectorAll<HTMLElement>('button, input, textarea, select, a[href]'),
-    ).filter(element => !element.hasAttribute("disabled"));
-    focusable[focusable.length - 1].focus();
-    fireEvent.keyDown(document.activeElement as HTMLElement, { key: "Tab" });
-    expect(document.activeElement).toBe(focusable[0]);
-    expect(dialog.contains(document.activeElement)).toBe(true);
-
-    fireEvent.keyDown(dialog, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    // Focus returns to the control that opened the dialog, not to <body>.
-    expect(document.activeElement).toBe(trigger);
-  });
-
-  it("keeps the dialog open when an inline editor consumes Escape", async () => {
-    updateAssetMetaMock.mockClear();
-    await renderCards([assets[0]]);
-
-    const dialog = openCardDialog(cardFor("a1"), "Rename…");
-    const nameInput = within(dialog).getByLabelText("Name") as HTMLInputElement;
-    fireEvent.change(nameInput, { target: { value: "Draft name" } });
-
-    // The field reverts its own draft and the dialog must survive the same key.
-    fireEvent.keyDown(nameInput, { key: "Escape" });
-    expect(nameInput.value).toBe("Calibration cube");
-    expect(screen.getByRole("dialog")).toBe(dialog);
-    // Escape reverted the draft, so no rename was ever sent.
-    expect(updateAssetMetaMock).not.toHaveBeenCalled();
-  });
-
-  it("closes only the nested supporting-file preview on Escape", async () => {
-    await renderCards([{ ...assets[0], supporting_file_count: 1 }]);
-
-    const dialog = openCardDialog(cardFor("a1"), "Supporting files (1)…");
-    fireEvent.click(await within(dialog).findByRole("button", { name: "Preview notes.pdf" }));
-    const preview = await screen.findByRole("dialog", { name: "notes.pdf" });
-
-    // The nested preview owns Escape; the host dialog must not close with it.
-    fireEvent.keyDown(preview, { key: "Escape" });
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "notes.pdf" })).toBeNull(),
-    );
-    expect(screen.getByRole("dialog", { name: "Calibration cube" })).toBe(dialog);
-  });
+  // "moves the asset through the dialog's folder picker" moved with the picker
+  // it drives: `AssetPage.test.tsx`, "moves the asset through its folder picker
+  // and relabels the trigger".
+  // "the detail dialog traps focus, closes on Escape and returns focus to the
+  // trigger" is no longer applicable and is deleted rather than re-pointed:
+  // there is no detail dialog at all, and its trigger was a menu item inside a
+  // portalled kebab that no longer offers the item. The focus trap that remains
+  // belongs to the shared dialog components (`AssetDeleteDialog`,
+  // `ConfirmDialog`, `ProjectPickerDialog`), each pinned in its own suite.
+  // "keeps the dialog open when an inline editor consumes Escape" had two
+  // halves. The field-local one - Escape reverts the draft and sends no rename -
+  // survives on the page, and is pinned there as "Escape in the name field
+  // reverts the draft and sends no rename". The "the dialog stays open" half
+  // died with the dialog.
+  // "closes only the nested supporting-file preview on Escape" survives as the
+  // preview's own claim, on the page that mounts it: `AssetPage.test.tsx`,
+  // "closes only the supporting-file preview on Escape". The host dialog it
+  // used to leave standing is gone.
 });
 
 describe("folder cards", () => {
@@ -3593,11 +2948,15 @@ describe("missing files queue (Mf-1tx3)", () => {
     expect(document.querySelector("[data-folder-breadcrumbs]")).toBeNull();
     expect(document.querySelector("[data-folder-tiles]")).toBeNull();
 
-    // The preview opens from the card's menu exactly as before.
-    const preview = openCardDialog(cardFor(missingAsset.id), "Open preview");
-    expect(within(preview).getByText(/File missing from storage since/)).toBeTruthy();
-    fireEvent.keyDown(preview, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // The card opens the ASSET, not a preview: its one door is the title link,
+    // and the missing-file sentence the old preview carried is the page's
+    // (`AssetPage.test.tsx`). What the pin must not change is that the card
+    // still offers the asset at all under it.
+    expect(
+      within(cardFor(missingAsset.id))
+        .getByRole("link", { name: missingAsset.name })
+        .getAttribute("href"),
+    ).toBe(assetHref(missingAsset.id));
 
     // The card's actions survive the pin: both missing-file items are offered.
     const menu = openCardMenu(cardFor(missingAsset.id));

@@ -30,14 +30,14 @@ type Props = {
   canDelete: boolean;
   onAssetChanged: (asset: Asset) => void;
   onRequestConfirm: (request: ConfirmRequest) => void;
-  /** Open on mount. Default false so opening the dialog issues no requests. */
+  /** Open on mount. Default false so a collapsed caller issues no requests. */
   defaultExpanded?: boolean;
 };
 
 /**
- * The supporting-files console for one asset, moved off the grid card and into
- * the large-preview detail dialog. It owns the supporting-file list, its quota
- * and every per-file mutation; the card only ever links to it.
+ * The supporting-files console for one asset: the list, its quota and every
+ * per-file mutation. The grid card only ever links to it; the asset page mounts
+ * it expanded, so the documents are a headline rather than a disclosure.
  */
 export default function SupportingFilesPanel({
   asset,

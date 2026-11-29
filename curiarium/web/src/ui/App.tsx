@@ -96,6 +96,22 @@ export function SettingsLoading() {
   );
 }
 
+// The asset page is lazy for a hard reason, not for bytes alone: its module graph
+// reaches `useAssetActions`, which imports the `../lib/api` barrel, and App's own
+// suites (`App.test.tsx` and its siblings) replace that barrel with a fixed
+// object. A statically imported page would make every one of those suites throw
+// "No export is defined on the mock" for a route the test never visits.
+const AssetPage = React.lazy(() => import("./asset-page/AssetPage"));
+
+/** Visible stand-in while the lazily loaded asset page chunk is on the wire. */
+export function AssetPageLoading() {
+  return (
+    <div className="flex h-full w-full items-center justify-center text-sm text-muted p-6">
+      Loading asset…
+    </div>
+  );
+}
+
 /**
  * The API returns the browser to the web app with the handoff code in the URL
  * fragment (`#sso_code=...`, or `#sso_error=...` on a rejection), never the
@@ -801,6 +817,25 @@ export default function App() {
                   onProjectCreated={handleProjectCreated}
                 />
               </>
+            )}
+            {/* The asset page is a destination of its own: only its screen is
+                mounted, and it renders INSIDE the shell so the status bar and
+                the rail stay put. `/asset/:id` is a page INSIDE the Library
+                destination - `DestinationNav` and `StatusBar` already keep
+                Library marked for it. */}
+            {route.name === "asset" && (
+              <React.Suspense fallback={<AssetPageLoading />}>
+                <AssetPage
+                  assetId={route.assetId}
+                  canContribute={canContribute}
+                  canDelete={canDelete}
+                  theme={resolvedTheme}
+                  onUnauthorized={handleUnauthorized}
+                  onAssetsChanged={handleAssetsChanged}
+                  onProjectCreated={handleProjectCreated}
+                  onProjectsChanged={handleAssetsChanged}
+                />
+              </React.Suspense>
             )}
             {route.name === "projects" && (
               <ProjectView

@@ -570,6 +570,10 @@ def call_assets(client: TestClient, headers: dict[str, str], ids: Ids, monkeypat
     return client.get("/assets", headers=headers)
 
 
+def call_asset_detail(client: TestClient, headers: dict[str, str], ids: Ids, monkeypatch: pytest.MonkeyPatch) -> Response:
+    return client.get(f"/asset/{ids.asset_id}", headers=headers)
+
+
 def call_get_assets_delete_preview(
     client: TestClient, headers: dict[str, str], ids: Ids, monkeypatch: pytest.MonkeyPatch
 ) -> Response:
@@ -1193,6 +1197,7 @@ CALLS: dict[tuple[str, str], CallSpec] = {
     ("GET", "/thumb/{asset_id}.jpg"): call_thumb,
     ("POST", "/file-grants"): call_file_grants,
     ("GET", "/assets"): call_assets,
+    ("GET", "/asset/{asset_id}"): call_asset_detail,
     ("GET", "/assets/delete-preview"): call_get_assets_delete_preview,
     ("GET", "/assets/counts"): call_get_asset_counts,
     ("GET", "/tags"): call_tags,
@@ -1299,6 +1304,7 @@ EXPECTED_STATUS: dict[tuple[str, str], int] = {
     ("GET", "/thumb/{asset_id}.jpg"): 200,
     ("POST", "/file-grants"): 200,
     ("GET", "/assets"): 200,
+    ("GET", "/asset/{asset_id}"): 200,
     ("GET", "/assets/delete-preview"): 200,
     ("GET", "/assets/counts"): 200,
     ("GET", "/tags"): 200,
@@ -1509,7 +1515,7 @@ def test_a_route_declared_on_the_app_instead_of_a_router_is_caught() -> None:
 
 
 def test_the_matrix_is_the_documented_size() -> None:
-    """The matrix is pinned at 98 routes - 11 public / 35 read / 22 contribute / 12 write / 18 admin.
+    """The matrix is pinned at 99 routes - 11 public / 36 read / 22 contribute / 12 write / 18 admin.
 
     A new route means updating this pin and docs/PERMISSIONS.md together. The
     per-level counts are pinned as well as the total on purpose: a route that
@@ -1534,16 +1540,18 @@ def test_the_matrix_is_the_documented_size() -> None:
     deleted the two `import_run` reads (GET /imports/runs and
     GET /imports/runs/{run_id}): the mount import is a `mount-import` operation
     row now, read through GET /operations. So the total fell 100 -> 98 and read
-    37 -> 35.
+    37 -> 35. Mf-yj5s adds the one asset-detail read, GET /asset/{asset_id}: the
+    total rose 98 -> 99 and read 35 -> 36, because the client's /asset/<id> page
+    needs one row by id and GET /assets' q filter never matches Asset.id.
     """
     counts = {
         level: len(keys_at(level))
         for level in (permissions.PUBLIC, permissions.READ, permissions.CONTRIBUTE, permissions.WRITE, permissions.ADMIN)
     }
-    assert len(permissions.ROUTE_PERMISSIONS) == 98, counts
+    assert len(permissions.ROUTE_PERMISSIONS) == 99, counts
     assert counts == {
         permissions.PUBLIC: 11,
-        permissions.READ: 35,
+        permissions.READ: 36,
         permissions.CONTRIBUTE: 22,
         permissions.WRITE: 12,
         permissions.ADMIN: 18,

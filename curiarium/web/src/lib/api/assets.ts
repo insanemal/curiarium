@@ -7,8 +7,10 @@ import { primeListGrants } from "./grantPriming";
 import { UnauthorizedError, assertOk, readErrorMessage } from "./http";
 
 /**
- * `deleteAsset`'s 404: someone else already deleted the row, so the grid treats
- * it as done rather than resurrecting a phantom card.
+ * One asset's 404: `deleteAsset` raises it when the row is already gone (the
+ * grid treats it as done rather than resurrecting a phantom card), and
+ * `getAsset` raises it when the deep link names a row the library does not
+ * hold.
  */
 export class AssetNotFoundError extends Error {
   constructor(message: string) {
@@ -291,6 +293,25 @@ export type AssetCounts = { total: number; unfiled: number; missing: number };
 export async function getAssetCounts(): Promise<AssetCounts> {
   const res = await fetch(apiBase() + "/assets/counts", { headers: authHeaders() });
   assertOk(res, "Failed to load asset counts");
+  return res.json();
+}
+
+/**
+ * One asset, for the detail page a `/asset/<id>` deep link opens. A 404 is told
+ * apart from every other failure because it is the only one with a meaning the
+ * page can show: the id is not (or is no longer) a row here.
+ */
+export async function getAsset(id: string): Promise<Asset> {
+  const res = await fetch(`${apiBase()}/asset/${encodeURIComponent(id)}`, {
+    headers: authHeaders(),
+  });
+  if (res.status === 401) throw new UnauthorizedError();
+  if (res.status === 404) {
+    throw new AssetNotFoundError(await readErrorMessage(res, "Load asset failed"));
+  }
+  if (!res.ok) {
+    throw new Error(await readErrorMessage(res, "Load asset failed"));
+  }
   return res.json();
 }
 

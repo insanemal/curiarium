@@ -22,8 +22,6 @@ import { useVirtualRows } from "../useVirtualRows";
 import AssetGridBody from "./AssetGridBody";
 import AssetToolbar from "./AssetToolbar";
 import AssetCard from "./AssetCard";
-import type { DetailSection } from "./AssetDetailsEditor";
-import { AssetPreviewModal } from "./preview";
 import { noop, type MissingScanOutcome } from "./assetGridMeta";
 import { useAssetActions } from "./useAssetActions";
 import { useAssetDrop, type DropPolicy } from "./useAssetDrop";
@@ -144,8 +142,6 @@ export default function AssetGrid({
   // the destroy capability at any role. Nothing below may hand raw `canDelete`
   // to a project-mode child.
   const canDeleteAssets = canDelete && !isProject;
-  const [previewItem, setPreviewItem] = useState<Asset | null>(null);
-  const [previewSection, setPreviewSection] = useState<DetailSection | null>(null);
   // The one archive the card kebab asked to extract, or null when its dialog is
   // closed. Holding the path+label pair keeps `storage_path` narrowing where it
   // happened, so the dialog never needs a non-null assertion.
@@ -263,13 +259,8 @@ export default function AssetGrid({
 
   const {
     downloadingId,
-    movingId,
     rescanning,
     replaceAsset,
-    onSaveTags,
-    onSaveDetails,
-    onRename,
-    onMoveFolder,
     clearPreparedPrint,
     preparedClearingId,
     downloadSingle,
@@ -288,7 +279,6 @@ export default function AssetGrid({
   } = useAssetActions({
     items,
     setItems,
-    setPreviewItem,
     refresh,
     handleApiError,
     onUnauthorized,
@@ -482,23 +472,9 @@ export default function AssetGrid({
     void refresh();
   });
 
-  // Stable identities so `AssetCard`'s memo keeps skipping untouched cards.
-  const openPreview = useStableCallback((asset: Asset | null) => {
-    setPreviewSection(null);
-    setPreviewItem(asset);
-  });
-  const openDetails = useStableCallback((asset: Asset, section: DetailSection) => {
-    setPreviewSection(section);
-    setPreviewItem(asset);
-  });
-  const closePreview = useStableCallback(() => {
-    setPreviewItem(null);
-    setPreviewSection(null);
-  });
-
-  // The card menu and the dialog are the same door as the preview footer's: one
-  // `ArchiveExtractAction`, one `{path, entries: null}` request. A `.zip` without
-  // a storage path has no library copy to extract, so it opens nothing.
+  // The card kebab's one archive door: one `ArchiveExtractAction`, one
+  // `{path, entries: null}` request. A `.zip` without a storage path has no
+  // library copy to extract, so it opens nothing.
   const requestExtract = useStableCallback((asset: Asset) => {
     if (!asset.storage_path) return;
     setExtractTarget({ path: asset.storage_path, label: asset.filename });
@@ -610,8 +586,6 @@ export default function AssetGrid({
       canContribute={canContribute}
       // Never the raw capability in project mode: unlink is not destroy.
       canDelete={canDeleteAssets}
-      onPreview={openPreview}
-      onOpenDetails={openDetails}
       onDownloadSingle={downloadSingle}
       onDownloadByTag={downloadByTag}
       downloading={downloadingId === item.id}
@@ -750,25 +724,6 @@ export default function AssetGrid({
         loadingMore={loadingMore}
         loadMore={loadMore}
       />
-      {previewItem && (
-        <AssetPreviewModal
-          asset={previewItem}
-          theme={theme}
-          onClose={closePreview}
-          canContribute={canContribute}
-          canDelete={canDeleteAssets}
-          onSaveTags={onSaveTags}
-          onSaveDetails={onSaveDetails}
-          onRename={onRename}
-          onMoveFolder={onMoveFolder}
-          folders={folders}
-          showFolderControls={!isProject}
-          moving={movingId === previewItem.id}
-          onAssetChanged={replaceAsset}
-          onRequestConfirm={requestConfirm}
-          initialSection={previewSection}
-        />
-      )}
       </div>
       {extractTarget && (
         <ArchiveExtractDialog

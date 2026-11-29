@@ -15,8 +15,6 @@ import {
 import FolderPicker from "../FolderPicker";
 import TagInput from "../TagInput";
 
-export type DetailSection = "rename" | "tags" | "details" | "files";
-
 type Props = {
   asset: Asset;
   canContribute: boolean;
@@ -29,13 +27,15 @@ type Props = {
   /** Project mode hides every folder control (projects have no folder axis). */
   showFolderControls: boolean;
   moving: boolean;
-  /** Focus the matching control on mount. */
-  initialSection?: DetailSection | null;
 };
 
 /**
- * The detail dialog's editor block. It owns the field-local edit state that
- * used to live on every grid card; the card now only links here.
+ * The asset page's editor block: name, tags, creator/notes and the folder
+ * control. It owns the field-local edit state the grid cards used to carry, and
+ * it is the one surface that writes those fields now - the card's title is a
+ * link to this page, so a card has no editor of its own. The four section-jump
+ * menu items that used to name a field went with the deleted detail dialog,
+ * which is why nothing is focused on mount.
  */
 export default function AssetDetailsEditor({
   asset,
@@ -48,24 +48,20 @@ export default function AssetDetailsEditor({
   folders,
   showFolderControls,
   moving,
-  initialSection,
 }: Props): ReactElement {
   const [nameValue, setNameValue] = useState(asset.name);
   const [nameDirty, setNameDirty] = useState(false);
   const [nameError, setNameError] = useState<string | null>(null);
   const [nameSaving, setNameSaving] = useState(false);
-  const nameInputRef = useRef<HTMLInputElement | null>(null);
 
   const [tagList, setTagList] = useState<string[]>(asset.tags);
   const [tagsDirty, setTagsDirty] = useState(false);
-  const tagsSectionRef = useRef<HTMLDivElement | null>(null);
 
   const [creatorValue, setCreatorValue] = useState(asset.creator || "");
   const [notesValue, setNotesValue] = useState(asset.notes || "");
   const [creatorError, setCreatorError] = useState<string | null>(null);
   const [notesError, setNotesError] = useState<string | null>(null);
   const [detailsDirty, setDetailsDirty] = useState(false);
-  const creatorInputRef = useRef<HTMLInputElement | null>(null);
 
   const previousAssetId = useRef(asset.id);
   useEffect(() => {
@@ -102,18 +98,6 @@ export default function AssetDetailsEditor({
     tagsDirty,
     detailsDirty,
   ]);
-
-  // The menu item that opened the dialog names the field to land on.
-  useEffect(() => {
-    if (initialSection === "rename") {
-      nameInputRef.current?.focus();
-    } else if (initialSection === "details") {
-      creatorInputRef.current?.focus();
-    } else if (initialSection === "tags") {
-      // TagInput owns its textbox, so reach it through the section wrapper.
-      tagsSectionRef.current?.querySelector("input")?.focus();
-    }
-  }, [initialSection, asset.id]);
 
   const commitName = async () => {
     const normalised = normaliseName(nameValue);
@@ -196,7 +180,6 @@ export default function AssetDetailsEditor({
           <label className="flex flex-col gap-1">
             <span className="text-[10px] uppercase tracking-wide text-muted">Name</span>
             <input
-              ref={nameInputRef}
               aria-label="Name"
               value={nameValue}
               onChange={event => {
@@ -225,7 +208,7 @@ export default function AssetDetailsEditor({
       )}
 
       {canContribute && (
-        <div ref={tagsSectionRef} className="flex flex-col gap-2">
+        <div className="flex flex-col gap-2">
           <TagInput value={tagList} onChange={tags => { setTagList(tags); setTagsDirty(true); }} placeholder="Type and press comma/Enter" />
           <div className="flex flex-wrap gap-2">
             <button
@@ -251,7 +234,6 @@ export default function AssetDetailsEditor({
           <label className="flex flex-col gap-1">
             <span className="text-[10px] uppercase tracking-wide text-muted">Creator</span>
             <input
-              ref={creatorInputRef}
               value={creatorValue}
               onChange={event => {
                 setCreatorValue(event.target.value);

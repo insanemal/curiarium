@@ -258,6 +258,9 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     # mints a short-lived read-only grant; nothing mutates.
     ("POST", "/file-grants"): READ,
     ("GET", "/assets"): READ,
+    # One row by id: the deep link behind the client's `/asset/<id>` page. A pure
+    # SELECT on one primary key, so a viewer reads it; an unknown id is a 404.
+    ("GET", "/asset/{asset_id}"): READ,
     # A pure SELECT that counts what a bulk delete would remove.
     ("GET", "/assets/delete-preview"): READ,
     # A pure SELECT that counts; the three numbers are the whole library, the

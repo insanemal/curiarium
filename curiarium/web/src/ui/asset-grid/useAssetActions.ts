@@ -45,7 +45,6 @@ import {
 type AssetActionsOptions = {
   items: Asset[];
   setItems: Dispatch<SetStateAction<Asset[]>>;
-  setPreviewItem: Dispatch<SetStateAction<Asset | null>>;
   refresh: (opts?: RefreshOpts) => Promise<void>;
   handleApiError: (err: unknown, message?: string) => boolean;
   onUnauthorized?: () => void;
@@ -135,7 +134,6 @@ function scopeOf(storagePath: string | null | undefined): string {
 export function useAssetActions({
   items,
   setItems,
-  setPreviewItem,
   refresh,
   handleApiError,
   onUnauthorized,
@@ -176,7 +174,6 @@ export function useAssetActions({
   // map replace and never touch the paging cursor.
   const replaceAsset = useStableCallback((updated: Asset) => {
     setItems(current => current.map(item => item.id === updated.id ? updated : item));
-    setPreviewItem(current => current?.id === updated.id ? updated : current);
   });
 
   // One mutation's server row, replayed over the pre-mutation snapshot exactly
@@ -188,8 +185,6 @@ export function useAssetActions({
     const { items: next, offsetDelta } = applySingleOutcome(before, updated, view);
     setItems(next);
     setOffset?.(Math.max(0, startOffset - offsetDelta));
-    // Bulk parity: a reconcile never touches preview state beyond this id match.
-    setPreviewItem(current => current?.id === updated.id ? updated : current);
   });
 
   // One parent-owned dialog serves the card-local confirmations (supporting-file

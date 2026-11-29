@@ -154,6 +154,11 @@ vi.mock("./Sidebar", async () => {
 
 vi.mock("./asset-grid/AssetGrid", async () => {
   const react = await import("react");
+  const { assetHref } = await import("../lib/route");
+  // A REAL link, so "a card is a link to the page" is the shell's own
+  // navigation rather than a stand-in that fakes it. The id is fixed: this file
+  // is about which screen the URL mounts, not about which rows exist.
+  const { default: Link } = await import("./Link");
   function GridStandIn({ folderId, unfiled }: { folderId?: string | null; unfiled?: boolean }) {
     // The grid carries state on purpose: the "a round trip resets the grid"
     // decision is only observable if the stand-in keeps something.
@@ -175,6 +180,7 @@ vi.mock("./asset-grid/AssetGrid", async () => {
         "data-folder-id": folderId ?? "",
         "data-unfiled": String(Boolean(unfiled)),
       },
+      react.createElement(Link, { to: assetHref("a1") }, "Model a1"),
       react.createElement("input", {
         "aria-label": "Grid search stand-in",
         value: query,
@@ -183,6 +189,14 @@ vi.mock("./asset-grid/AssetGrid", async () => {
     );
   }
   return { default: GridStandIn };
+});
+
+vi.mock("./asset-page/AssetPage", async () => {
+  const react = await import("react");
+  return {
+    default: ({ assetId }: { assetId: string }) =>
+      react.createElement("div", { "data-testid": "asset-page", "data-asset-id": assetId }),
+  };
 });
 
 vi.mock("./ProjectView", async () => {
@@ -457,5 +471,35 @@ describe("App destinations are URLs (AC-1)", () => {
     fireEvent.click(screen.getByRole("link", { name: "Library" }));
     expect(await screen.findByTestId("asset-grid")).toBeTruthy();
     expect((screen.getByLabelText("Grid search stand-in") as HTMLInputElement).value).toBe("");
+  });
+
+  it("a card opens the asset page and Back returns to the folder it was opened from", async () => {
+    startAt("/library/folders/7");
+    render(<App />);
+    const grid = await screen.findByTestId("asset-grid");
+    expect(grid.getAttribute("data-folder-id")).toBe("7");
+
+    // Spied after the shell settled, so the assertions below describe the click
+    // and the Back, not the boot. Only a push is allowed: a card is a step the
+    // operator can walk back through.
+    const pushState = vi.spyOn(window.history, "pushState");
+    const replaceState = vi.spyOn(window.history, "replaceState");
+    fireEvent.click(screen.getByRole("link", { name: "Model a1" }));
+
+    const page = await screen.findByTestId("asset-page");
+    expect(page.getAttribute("data-asset-id")).toBe("a1");
+    expect(pathname()).toBe("/asset/a1");
+    expect(pushState).toHaveBeenCalled();
+    expect(replaceState).not.toHaveBeenCalled();
+
+    // HONEST LIMITATION, and the reason the two destinations are separate
+    // screens: the Library screen is UNMOUNTED while the asset page is up (this
+    // file pins "resets the destination's state on a round trip, by design"),
+    // so the SCOPE survives only because the URL carries it. A search typed
+    // before opening a card does not - it lives in the grid's own state.
+    window.history.back();
+    await waitFor(() => expect(screen.getByTestId("asset-grid")).toBeTruthy());
+    expect(screen.getByTestId("asset-grid").getAttribute("data-folder-id")).toBe("7");
+    expect(pathname()).toBe("/library/folders/7");
   });
 });

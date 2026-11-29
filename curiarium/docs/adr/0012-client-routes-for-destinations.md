@@ -67,7 +67,10 @@ Three constraints shaped the answer:
    `/projects` and `/projects/:id`; `/review/:queue` for the queues `bundles`,
    `imports`, `missing`, `trash` and `operations`; `/settings` and
    `/settings/:section`; and `/audit`. Anything else renders `NotFound` inside
-   the shell. `/assets/:id` is deliberately not routed in this slice.
+   the shell. `/assets/:id` is deliberately not routed in this slice, and never
+   can be: that prefix is the built bundle's. Slice 4 (`Mf-yj5s`) adds the
+   asset detail page at the singular `/asset/:id` instead - see decision 1 of
+   [ADR 0013](0013-asset-detail-is-a-page-at-asset-id.md).
 
 2. **The URL map is a pure module with no DOM in it.**
    `curiarium/web/src/lib/route.ts` holds one `Route` union, one
@@ -223,13 +226,15 @@ same way:
 * **A measured constraint on the next slice: `/assets/` is shadowed.**
   `curiarium/web/nginx.conf` has `location /assets/ { try_files $uri =404; }`,
   which is the built bundle's own prefix (`dist/assets/index-*.js`), so
-  `GET /assets/abc` answers 404 through the real config. The IA's `/assets/:id`
-  asset-detail route therefore cannot be served by the nginx configuration as it
-  stands: slice 4 (`Mf-yj5s`) must first move the Vite build's `assetsDir` or
-  split that location - otherwise every asset deep link 404s on hard refresh
-  while working on a dev server. Nothing in `nginx.conf` changes in this slice,
-  and `/assets/:id` is deliberately absent from the URL map until it can be
-  served.
+  `GET /assets/abc` answers 404 through the real config - while the Vite dev
+  server answers 200 with the app's own `NotFound` page, because it serves its
+  SPA fallback for any unknown path. The shadowing is real and measured. The
+  client therefore puts the asset-detail page at the **singular** prefix,
+  `/asset/:id`, which no location names and `location /` answers with
+  `index.html`; [ADR 0013](0013-asset-detail-is-a-page-at-asset-id.md) records
+  that measurement and the cost of the alternative (moving the Vite build's
+  `assetsDir`). Nothing in `nginx.conf` changes, in that slice or this one, and
+  the map above gains its one new entry at `/asset/:id`.
 * **A revert is client-only.** There is no migration, no stored state and no new
   dependency to unwind: reverting restores the mode switch, the workspace header
   and the page header, and the destinations become paths nginx still answers
