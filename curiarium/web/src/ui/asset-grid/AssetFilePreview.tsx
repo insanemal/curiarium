@@ -1,7 +1,11 @@
 import { useEffect, useId, useState, type MouseEvent, type ReactElement } from "react";
 
 import { assetFilePreviewUrl, type AssetFile } from "../../lib/api";
-import { documentPreviewLabel, documentPreviewState } from "../../lib/documentPreview";
+import {
+  documentPreviewLabel,
+  documentPreviewState,
+  documentServesInline,
+} from "../../lib/documentPreview";
 import { useFileGrants } from "../../lib/useFileGrants";
 import FileDownloadLink from "../FileDownloadLink";
 import { extOf } from "./assetGridMeta";
@@ -24,6 +28,12 @@ export default function AssetFilePreview({ assetId, file, onClose }: Props): Rea
   // asset detail page asks, so a supporting PDF and a PDF's own file agree about
   // whether they preview and at what size they stop.
   const { kind, tooLarge } = documentPreviewState(file);
+  // This modal reads its bytes through `/asset/{id}/files/{file_id}`, whose
+  // policy is the PERMISSIVE one: the server downgrades markup to `text/plain`
+  // and serves it inline, and the client renders the response into a `<pre>`
+  // after a `fetch` - text is never parsed here, so there is no script to run.
+  // (The `/file/` route is the strict one; see `documentServesInline`.)
+  const servesInline = documentServesInline(file, "supporting-file");
   const isMarkdown = kind === "text" && ["md", "markdown"].includes(extOf(file.filename));
   // Prime before the fetch/iframe/image goes out, so none of them is unsigned.
   const ready = useFileGrants([file.url]);
@@ -74,6 +84,11 @@ export default function AssetFilePreview({ assetId, file, onClose }: Props): Rea
   const stop = (event: MouseEvent) => event.stopPropagation();
 
   const renderBody = () => {
+    if (!servesInline) {
+      // Outside the preview table: no reader for these bytes, so the modal says
+      // so rather than mounting an element that cannot decode them.
+      return <p className="text-sm opacity-70">Preview is not available for this file type.</p>;
+    }
     if (kind === "pdf") {
       if (tooLarge) {
         // Over the inline cap: a named download instead of an iframe. The browser
@@ -110,9 +125,6 @@ export default function AssetFilePreview({ assetId, file, onClose }: Props): Rea
           className="max-h-[70vh] max-w-full object-contain"
         />
       );
-    }
-    if (kind === "unsupported") {
-      return <p className="text-sm opacity-70">Preview is not available for this file type.</p>;
     }
     if (tooLarge) {
       return (

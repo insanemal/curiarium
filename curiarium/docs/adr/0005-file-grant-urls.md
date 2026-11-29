@@ -122,7 +122,8 @@ Verified facts at the time of this decision:
    are grantable (`_FILE_GRANT_TEMPLATES` in `api/routers/asset_files.py`), and
    each is existence-checked against the database before it is signed: `GET
    /file/{asset_id}/{name}`, `GET /asset/{asset_id}/files/{file_id}`
-   (optionally `?inline=1`, which must be exactly `1` and only on this route),
+   (optionally `?inline=1`, which must be exactly `1`; the amendment below says
+   which routes take it),
    `GET /thumb/{asset_id}.jpg` and `GET /asset/{asset_id}/prepared-print`. A
    non-grantable path, an empty or oversized batch, an unknown query key, or
    `inline` on a route that does not take it is a 400; an unknown asset or file
@@ -130,6 +131,28 @@ Verified facts at the time of this decision:
    with `sid = None`, unlike the token endpoints, which 503 — an
    auth-disabled deployment has no session to bind and no credential to
    protect.
+
+   **Amended by `Mf-wtk1` (2026-11-29):** `inline` is no longer confined to the
+   supporting-file template. It is now accepted on the **asset-file** template
+   (`GET /file/{asset_id}/{name}`) as well, and still refused on `thumb` and
+   `prepared-print`; a value that is not exactly `1` is still a 400. Widening it
+   was not optional: the asset page asks for an asset URL, its thumbnail and an
+   inline rel in ONE batch, and the old rule rejected the inline rel with `400
+   {"detail":"inline is only supported on a supporting-file URL"}`, which the
+   client's `flushPending` swallows while dropping the *whole* batch — so on an
+   auth-enabled deployment the page's frame and its download link were both
+   unsigned. The flag grants no reach a plain grant did not already grant: the
+   verifier binds the claim to that exact path, and the disposition stays
+   server-decided, so `inline=1` selects a rendering and never a permission.
+   That is also why the two routes can hold two policies over one media-type
+   table (`api/asset_file_service.py`): `preview_media_type` keeps the shipped
+   supporting-file behaviour — markup downgraded to `text/plain`, rendered into
+   a `<pre>` after a `fetch` — while `browser_media_type` refuses markup
+   outright for `/file/`, where the consumer is a browser frame on the API's own
+   origin and an inline `text/html`/`image/svg+xml` would be same-origin stored
+   XSS. `inline=1` on a refused type is a 200 **attachment** with the declared
+   type, never a new error path, and both modes now name the download from the
+   row's `filename` (RFC 5987 for non-ASCII) rather than the URL path segment.
 
 7. **The client caches, batches and primes grants.**
    `web/src/lib/fileGrants.ts` holds a per-path cache (`Map<rel,

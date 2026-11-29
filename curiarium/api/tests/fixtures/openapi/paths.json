@@ -2077,6 +2077,7 @@
   },
   "/file/{asset_id}/{name}": {
     "get": {
+      "description": "Serve an asset's own bytes, as a download or (opt-in) as a rendered frame.\n\n`name` is the URL path segment the client chose, and it is NOT the download\nname: the header always carries the row's `filename`, because a download\nthat renames itself after whatever the URL says is how a saved file ends up\ncalled `file` or `inline`. The segment keeps exactly two roles: it is the\ngrant's `p` claim (the verifier compares it with the request path) and it is\nthe client's cache key. It never reaches a header; the only time it is read\nhere is the fallback for a row whose own `filename` is empty.\n\n`inline=1` is a rendering REQUEST, never a permission: the grant already\nbinds this path, and the disposition below stays server-decided. A caller\nwith the bytes could already download and re-serve them to itself; the flag\nonly picks whether this origin will frame them. A type outside the browser\nallow-list is served as an attachment with its declared type - not a 415 and\nnot a 4xx - because a frame that has already asked for the URL cannot\nrecover from an error document, so the client decides not to frame it.",
       "operationId": "get_file_file__asset_id___name__get",
       "parameters": [
         {
@@ -2095,6 +2096,16 @@
           "schema": {
             "title": "Name",
             "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "inline",
+          "required": false,
+          "schema": {
+            "default": false,
+            "title": "Inline",
+            "type": "boolean"
           }
         },
         {

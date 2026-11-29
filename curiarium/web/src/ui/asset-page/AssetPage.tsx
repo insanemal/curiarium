@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactElement } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
 
 // Domain modules, never the `../../lib/api` barrel: App's own suites
 // (`AppRole.test.tsx` and its siblings) replace that barrel with a fixed object,
@@ -15,7 +15,11 @@ import { listFolders, type Folder } from "../../lib/api/folders";
 import type { ArchiveExtractResult } from "../../lib/api/imports";
 import { assetFilePreviewUrl } from "../../lib/api/mediaUrls";
 import type { Project } from "../../lib/api/projects";
-import { documentPreviewLabel, documentPreviewState } from "../../lib/documentPreview";
+import {
+  documentPreviewLabel,
+  documentPreviewState,
+  documentServesInline,
+} from "../../lib/documentPreview";
 import { formatBytes } from "../../lib/format";
 import { navigate } from "../../lib/navigation";
 import { libraryHref } from "../../lib/route";
@@ -68,6 +72,39 @@ async function noopBulkSetTags(): Promise<void> {}
 
 /** The grid's own sentence for a delete whose session died mid-request. */
 const SIGNED_OUT_DELETE = "You were signed out. The delete may still have been applied.";
+
+/**
+ * The PDF frame's availability check. `documentServesInline` says whether the
+ * server WOULD serve the bytes inline; only a request can say whether the bytes
+ * are still there, which is the state this page paints.
+ */
+type PdfProbeStatus = "idle" | "checking" | "available" | "unavailable";
+
+/**
+ * One ranged `GET`, answering whether the API can serve this row's bytes at all.
+ *
+ * The MEASURED FACTS that shape it:
+ *
+ * - `HEAD` on `/file/` answers 405 (allow: GET), so a cheap existence check is
+ *   not on offer; a ranged `GET` with `Range: bytes=0-0` answers 206 when the
+ *   row's bytes exist and 404 JSON when they do not.
+ * - 34 of 300 sampled live rows answered 404, because a row can outlive its
+ *   bytes (a re-scan or a storage move drops the file, not the row). Framing one
+ *   of those paints the browser's own error page inside our chrome.
+ * - Server CORS exposes no `Content-Disposition`, so the STATUS is the only thing
+ *   the client can judge - which is all this reads.
+ *
+ * A rejection is a network failure, which is as unavailable as a 404.
+ */
+async function probePdfAvailability(url: string): Promise<boolean> {
+  try {
+    const res = await fetch(url, { headers: { Range: "bytes=0-0" }, cache: "no-store" });
+    return res.status >= 200 && res.status < 300;
+  } catch (err) {
+    console.error(err);
+    return false;
+  }
+}
 
 /**
  * The inline rel a PDF's grant is minted for. `fileUrl` reads the grant cache by
@@ -226,6 +263,54 @@ export default function AssetPage({
   // gated on the first mint rather than painted unsigned.
   const grantsReady = useFileGrants([asset?.url, asset?.thumb_url, inlineRel]);
 
+  // A PDF is the only thing this page frames, and framing needs both halves of
+  // the answer: the server's policy (`documentServesInline(asset, "file")` - false
+  // for markup and for types outside the preview table, so the probe below stays
+  // completely inert for them) AND the bytes actually being there.
+  const assetUrl = asset?.url ?? null;
+  const framedPdf = Boolean(
+    asset &&
+      document &&
+      document.kind === "pdf" &&
+      !document.tooLarge &&
+      documentServesInline(asset, "file"),
+  );
+  const [pdfProbe, setPdfProbe] = useState<PdfProbeStatus>("idle");
+
+  /**
+   * The one probe per URL. React 18 StrictMode runs effects twice on mount in
+   * development, and the guard is a ref keyed on the URL rather than the cleanup,
+   * so the FIRST request stays alive and its answer is the one that paints
+   * (`useAssetList`'s `walked` ref is the precedent: a cleanup-driven reset would
+   * discard the only result).
+   */
+  const pdfProbeRef = useRef<{ url: string; answer: Promise<boolean> } | null>(null);
+
+  // The probe itself, run only AFTER `grantsReady`: the URL is signed, so this
+  // same request doubles as grant warm-up for the frame that follows it.
+  useEffect(() => {
+    if (!framedPdf || !grantsReady || assetUrl === null) {
+      setPdfProbe("idle");
+      return;
+    }
+    let active = true;
+    setPdfProbe("checking");
+    if (pdfProbeRef.current === null || pdfProbeRef.current.url !== assetUrl) {
+      pdfProbeRef.current = {
+        url: assetUrl,
+        answer: probePdfAvailability(assetFilePreviewUrl(assetUrl)),
+      };
+    }
+    void pdfProbeRef.current.answer.then(canServe => {
+      // A late answer must not land: this page unmounts on navigation, and a
+      // superseded probe has already been replaced by a newer one.
+      if (active) setPdfProbe(canServe ? "available" : "unavailable");
+    });
+    return () => {
+      active = false;
+    };
+  }, [assetUrl, framedPdf, grantsReady]);
+
   if (notFound) {
     // The rail and the status bar stay: App renders them outside every screen.
     return <NotFound pathname={`/asset/${encodeURIComponent(assetId)}`} />;
@@ -253,6 +338,89 @@ export default function AssetPage({
     // the row) can empty `items` with no 404 behind it. The address names
     // nothing now, so it gets the same honest screen.
     return <NotFound pathname={`/asset/${encodeURIComponent(assetId)}`} />;
+  }
+
+  /**
+   * The preview body, in one branching function rather than a nested ternary: the
+   * PDF path alone has four states (too large, probe pending, unavailable,
+   * framed) and the chain was already at the limit of what a reader can hold.
+   */
+  function renderPreviewBody(previewed: Asset): ReactElement {
+    if (!grantsReady) return <p className="text-sm opacity-70">Preparing preview...</p>;
+    if (!document) return renderPreviewContent(previewed, "modal", theme);
+    if (document.kind === "text") {
+      // A text document is a DOWNLOAD on this page: the inline reader lives in the
+      // supporting-file modal, and `renderPreviewContent` would say "Preview
+      // unavailable" about a file the API serves quite happily as `text/plain`.
+      // The reason the download is the only way in differs though, and the route
+      // predicate is what tells them apart - `/file/` refuses markup inline
+      // outright (a same-origin frame would be stored XSS), while plain text IS
+      // served inline and simply has no reader here.
+      const textDownload = "Text documents download rather than preview on this page.";
+      const markupDownload =
+        "This is a web page: the API never serves one inline. Download it instead.";
+      const sentence = documentServesInline(previewed, "file") ? textDownload : markupDownload;
+      return (
+        <div className="flex flex-col items-center gap-2 p-4 text-center text-sm text-muted">
+          <p>{sentence}</p>
+          <FileDownloadLink
+            className="underline underline-offset-2"
+            rel={previewed.url}
+            filename={previewed.filename}
+          >
+            {documentPreviewLabel(previewed, "text")}
+          </FileDownloadLink>
+        </div>
+      );
+    }
+    if (document.kind !== "pdf") return renderPreviewContent(previewed, "modal", theme);
+    if (document.tooLarge) {
+      return (
+        <div className="flex flex-col items-center gap-2 p-4 text-center text-sm text-muted">
+          <p>This PDF is too large to preview inline.</p>
+          <FileDownloadLink
+            rel={previewed.url}
+            filename={previewed.filename}
+            className="underline underline-offset-2"
+          >
+            {documentPreviewLabel(previewed, "pdf")}
+          </FileDownloadLink>
+        </div>
+      );
+    }
+    if (pdfProbe === "unavailable") {
+      // The row points at bytes the API cannot serve (a 404 from the probe, or a
+      // network failure). An iframe here would paint the browser's own error page
+      // inside our chrome, so the page is honest and offers the download.
+      return (
+        <div className="flex flex-col items-center gap-2 p-4 text-center text-sm text-muted">
+          <p>This record points at a file the API cannot serve right now.</p>
+          <FileDownloadLink
+            rel={previewed.url}
+            filename={previewed.filename}
+            className="underline underline-offset-2"
+          >
+            {documentPreviewLabel(previewed, "pdf")}
+          </FileDownloadLink>
+        </div>
+      );
+    }
+    if (pdfProbe !== "available") {
+      return <p className="text-sm opacity-70">Checking whether the file is available...</p>;
+    }
+    return (
+      // The browser's own viewer on a SAME-ORIGIN signed URL. `inline=1` is
+      // already grantable (`lib/fileGrants.ts` accepts `/file/{a}/{n}` and its
+      // `inline` query key), so this page needs NO new endpoint, no PDF.js and no
+      // third-party script: the bytes come from our own API under a 60-second,
+      // path-scoped, read-only grant, which the browser carries because it is the
+      // URL in the `src` - never the session JWT, which is the leak Mf-16tc closed.
+      <iframe
+        src={assetFilePreviewUrl(previewed.url)}
+        title={previewed.filename}
+        className="h-[70vh] w-full"
+      />
+    );
   }
 
   return (
@@ -289,37 +457,7 @@ export default function AssetPage({
 
       <div className="h-[70vh] min-h-[400px] w-full">
         <div className="flex h-full w-full items-center justify-center overflow-hidden rounded-lg bg-panel-soft">
-          {!grantsReady ? (
-            <p className="text-sm opacity-70">Preparing preview...</p>
-          ) : document && document.kind === "pdf" ? (
-            document.tooLarge ? (
-              <div className="flex flex-col items-center gap-2 p-4 text-center text-sm text-muted">
-                <p>This PDF is too large to preview inline.</p>
-                <FileDownloadLink
-                  rel={asset.url}
-                  filename={asset.filename}
-                  className="underline underline-offset-2"
-                >
-                  {documentPreviewLabel(asset, "pdf")}
-                </FileDownloadLink>
-              </div>
-            ) : (
-              // The browser's own viewer on a SAME-ORIGIN signed URL. `inline=1`
-              // is already grantable (`lib/fileGrants.ts` accepts `/file/{a}/{n}`
-              // and its `inline` query key), so this page needs NO new endpoint,
-              // no PDF.js and no third-party script: the bytes come from our own
-              // API under a 60-second, path-scoped, read-only grant, which the
-              // browser carries because it is the URL in the `src` - never the
-              // session JWT, which is the leak Mf-16tc closed.
-              <iframe
-                src={assetFilePreviewUrl(asset.url)}
-                title={asset.filename}
-                className="h-[70vh] w-full"
-              />
-            )
-          ) : (
-            renderPreviewContent(asset, "modal", theme)
-          )}
+          {renderPreviewBody(asset)}
         </div>
       </div>
 

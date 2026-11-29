@@ -506,9 +506,9 @@ def test_octet_stream_falls_back_to_the_extension_and_svg_stays_refused() -> Non
     svg = AssetFile(asset_id="a", filename="logo.svg", mime="application/octet-stream", storage_path="x")
     unknown = AssetFile(asset_id="a", filename="part.stl", mime="model/stl", storage_path="x")
 
-    assert asset_file_service.preview_media_type(pdf) == "application/pdf"
-    assert asset_file_service.preview_media_type(svg) is None
-    assert asset_file_service.preview_media_type(unknown) is None
+    assert asset_file_service.preview_media_type(pdf.mime, pdf.filename) == "application/pdf"
+    assert asset_file_service.preview_media_type(svg.mime, svg.filename) is None
+    assert asset_file_service.preview_media_type(unknown.mime, unknown.filename) is None
 
 
 # --- limits -----------------------------------------------------------------

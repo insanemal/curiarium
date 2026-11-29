@@ -274,6 +274,7 @@ def test_the_mint_rejects_ungrantable_paths_and_query_keys(client: TestClient, s
         "too many": mint(client, headers, too_many),
         "unknown query key": mint(client, headers, [f"/thumb/{seed.asset_id}.jpg?foo=1"]),
         "inline on thumb": mint(client, headers, [f"/thumb/{seed.asset_id}.jpg?inline=1"]),
+        "inline on prepared print": mint(client, headers, [f"/asset/{seed.asset_id}/prepared-print?inline=1"]),
         "inline is not 1": mint(client, headers, [f"/asset/{seed.asset_id}/files/{seed.file_id}?inline=yes"]),
         "scheme": mint(client, headers, [f"https://evil.example/thumb/{seed.asset_id}.jpg"]),
         "malformed authority": mint(client, headers, ["//["]),
@@ -289,6 +290,7 @@ def test_the_mint_rejects_ungrantable_paths_and_query_keys(client: TestClient, s
         "too many": 400,
         "unknown query key": 400,
         "inline on thumb": 400,
+        "inline on prepared print": 400,
         "inline is not 1": 400,
         "scheme": 400,
         "malformed authority": 400,
@@ -433,6 +435,36 @@ def test_a_percent_encoded_path_is_bound_to_the_decoded_request_path(client: Tes
     served = client.get(grant["url"])
     assert served.status_code == 200, served.text
     assert served.content == STL_BYTES
+
+
+def test_the_asset_file_template_grants_inline(client: TestClient, seed: Seed) -> None:
+    """`inline=1` on `/file/...` mints, and the minted grant renders end to end.
+
+    Before Mf-wtk1 this was the 400 that dropped the client's whole batch (asset
+    URL + thumbnail + inline rel), because the flag was allowed only on the
+    supporting-file template even though `/file/` never read it.
+    """
+    headers = bearer(seed.viewer_token)
+    asset = ok(
+        client.post(
+            "/upload",
+            files={"file": ("manual.txt", b"layer notes\n", "text/plain")},
+            headers=bearer(seed.admin_token),
+        )
+    ).json()
+    path = f"/file/{asset['id']}/{asset['filename']}?inline=1"
+
+    minted = mint(client, headers, [path])
+
+    assert minted.status_code == 200, minted.text
+    grant = minted.json()["grants"][0]
+    assert grant["path"] == path
+    served = client.get(grant["url"])
+    assert served.status_code == 200, served.text
+    assert served.headers["content-disposition"].startswith("inline")
+    assert served.headers["content-type"] == "text/plain; charset=utf-8"
+    # The row names the file, not the path segment the grant was bound to.
+    assert f'filename="{asset["filename"]}"' in served.headers["content-disposition"]
 
 
 def test_the_mint_still_answers_200_when_auth_is_disabled(

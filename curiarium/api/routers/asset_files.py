@@ -16,6 +16,7 @@ import multipart_stream
 from asset_file_service import (
     PREVIEW_TEXT_MEDIA_TYPE,
     UNPREVIEWABLE_DETAIL,
+    browser_media_type,
     delete_prepared_file,
     delete_supporting_file,
     list_supporting_files,
@@ -47,12 +48,37 @@ router = APIRouter()
 
 
 @router.get("/file/{asset_id}/{name}")
-def get_file(asset_id: str, name: str, _: Optional[AuthContext] = Depends(require_file_read)):
+def get_file(
+    asset_id: str,
+    name: str,
+    inline: bool = False,
+    _: Optional[AuthContext] = Depends(require_file_read),
+):
+    """Serve an asset's own bytes, as a download or (opt-in) as a rendered frame.
+
+    `name` is the URL path segment the client chose, and it is NOT the download
+    name: the header always carries the row's `filename`, because a download
+    that renames itself after whatever the URL says is how a saved file ends up
+    called `file` or `inline`. The segment keeps exactly two roles: it is the
+    grant's `p` claim (the verifier compares it with the request path) and it is
+    the client's cache key. It never reaches a header; the only time it is read
+    here is the fallback for a row whose own `filename` is empty.
+
+    `inline=1` is a rendering REQUEST, never a permission: the grant already
+    binds this path, and the disposition below stays server-decided. A caller
+    with the bytes could already download and re-serve them to itself; the flag
+    only picks whether this origin will frame them. A type outside the browser
+    allow-list is served as an attachment with its declared type - not a 415 and
+    not a 4xx - because a frame that has already asked for the URL cannot
+    recover from an error document, so the client decides not to frame it.
+    """
     media_type: Optional[str] = None
+    row_filename = ""
     with Session(engine) as s:
         a = s.get(Asset, asset_id)
         if a:
             media_type = a.mime
+            row_filename = a.filename
             p = resolve_asset_file(a)
         else:
             p = None
@@ -60,11 +86,46 @@ def get_file(asset_id: str, name: str, _: Optional[AuthContext] = Depends(requir
     if not p or not p.exists():
         raise HTTPException(404)
 
+    # The row names every download, in both modes. `or "download"` is a last
+    # resort for a row that has neither a stored name nor a URL segment; it
+    # exists so a header can never be built from an empty string.
+    filename = row_filename or name or "download"
+    # The bytes behind an asset URL change only on replace, and the URL carries
+    # no version, so a day of private caching is what this route has always had.
+    cache_header = {"Cache-Control": "private, max-age=86400"}
+
+    if not inline:
+        return FileResponse(
+            p,
+            media_type=media_type or "application/octet-stream",
+            filename=filename,
+            headers=cache_header,
+        )
+
+    # The browser-frame policy: the allow-listed table renders, markup does not.
+    bmt = browser_media_type(media_type or "", row_filename or "")
+    served_media_type = bmt
+    disposition = "inline"
+    if bmt is None:
+        # Not renderable here: send the row's DECLARED type as a download. The
+        # declared type can be None too, so the octet-stream fallback is what
+        # keeps `Content-Type` from ever being absent on a 200 (RC-1).
+        served_media_type = media_type or "application/octet-stream"
+        disposition = "attachment"
+    # `nosniff` on EVERY inline response, rendered or refused (RC-2): it stops a
+    # browser from second-guessing the type we picked and sniffing an attachment
+    # back into a document. The CSP sandbox is text-only because Chrome's
+    # built-in PDF viewer refuses to render a sandboxed frame at all.
+    inline_headers = dict(cache_header)
+    inline_headers["X-Content-Type-Options"] = "nosniff"
+    if served_media_type == PREVIEW_TEXT_MEDIA_TYPE:
+        inline_headers["Content-Security-Policy"] = "sandbox"
     return FileResponse(
         p,
-        media_type=media_type or "application/octet-stream",
-        filename=name,
-        headers={"Cache-Control": "private, max-age=86400"},
+        media_type=served_media_type,
+        filename=filename,
+        content_disposition_type=disposition,
+        headers=inline_headers,
     )
 
 
@@ -111,7 +172,7 @@ def download_supporting_file(
         path = managed_asset_file_path(record)
         mime = record.mime
         filename = record.filename
-        preview_type = preview_media_type(record) if inline else None
+        preview_type = preview_media_type(mime, filename) if inline else None
     if not path.exists():
         raise HTTPException(404)
     if not inline:
@@ -285,8 +346,22 @@ def mint_file_grants(body: FileGrantRequest, context: Optional[AuthContext] = De
                     inline = value
             template = file_grant_target(route_path, session)
             if inline is not None:
-                if template != FILE_GRANT_SUPPORTING_FILE:
-                    raise HTTPException(status_code=400, detail="inline is only supported on a supporting-file URL")
+                # `inline` selects a RENDERING, never a permission: the grant
+                # claim is already bound to this exact path by the verifier,
+                # and the route keeps the disposition server-decided by its own
+                # allow-list. So widening the flag to the asset-file template
+                # grants no reach a plain grant did not already grant.
+                #
+                # It is not optional either: the client asks for an asset URL,
+                # its thumbnail and an inline rel in ONE batch, so rejecting
+                # the inline rel with a 400 dropped the whole batch (measured:
+                # `{"detail":"inline is only supported on a supporting-file
+                # URL"}`) and nothing was served at all.
+                if template not in (FILE_GRANT_FILE, FILE_GRANT_SUPPORTING_FILE):
+                    raise HTTPException(
+                        status_code=400,
+                        detail="inline is only supported on an asset-file or supporting-file URL",
+                    )
                 if inline != "1":
                     raise HTTPException(status_code=400, detail="inline must be 1")
             token, expires_at = auth.create_file_grant(

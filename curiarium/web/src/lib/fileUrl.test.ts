@@ -178,6 +178,34 @@ describe("assetFilePreviewUrl grants", () => {
   });
 });
 
+/**
+ * The two URL builders are one flag apart: the download URL is the plain rel and
+ * the preview URL appends `inline=1`, which is the key the server mints a grant
+ * for and the flag that makes `/file/` answer `Content-Disposition: inline`.
+ */
+describe("preview URL vs download URL", () => {
+  it("the preview URL carries inline=1 and the download URL carries neither inline nor a second key", async () => {
+    const rel = "/file/pdf1/prusa-manual.pdf";
+    await primeGrants([rel, `${rel}?inline=1`]);
+
+    const preview = assetFilePreviewUrl(rel);
+    const download = fileUrl(rel);
+
+    // The inline flag is the ONLY extra key, and it is the last one before the
+    // signature: the grant cache is keyed on the exact string, so an ordering
+    // change here would silently look up a grant nobody minted.
+    expect(preview).toBe(`${getApiBase()}${rel}?inline=1&sig=signed-grant`);
+    expect(parseRendered(preview).searchParams.get("inline")).toBe("1");
+    // Exactly two keys, in that order: nothing else was smuggled in.
+    expect(parseRendered(preview).search).toBe("?inline=1&sig=signed-grant");
+
+    expect(download).toBe(`${getApiBase()}${rel}?sig=signed-grant`);
+    expect(parseRendered(download).searchParams.has("inline")).toBe(false);
+    // One key: the signature the grant minted. No inline flag, no second query key.
+    expect(parseRendered(download).search).toBe("?sig=signed-grant");
+  });
+});
+
 describe("token-in-URL helpers", () => {
   it("no longer exports renderFileUrl", () => {
     expect("renderFileUrl" in api).toBe(false);

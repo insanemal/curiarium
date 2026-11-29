@@ -10,11 +10,14 @@ import AssetFilePreview from "./AssetFilePreview";
 
 vi.mock("../../lib/api", async importOriginal => ({
   ...(await importOriginal<typeof import("../../lib/api")>()),
-  assetFilePreviewUrl: vi.fn((rel: string) => rel),
+  // Mirrors production's `?inline=1`: the URL the component asks for is part of
+  // the claim under test, so the mock must not flatten it away.
+  assetFilePreviewUrl: vi.fn((rel: string) => `${rel}${rel.includes("?") ? "&" : "?"}inline=1`),
 }));
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
 });
 
 // `.stl` under `application/octet-stream` has no preview kind, so the body never
@@ -161,5 +164,50 @@ describe("AssetFilePreview Escape ownership", () => {
     // Nothing in the tree claims the second one, so it reaches the document.
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(screen.queryByText(PREVIEW_UNAVAILABLE)).toBeNull();
+  });
+});
+
+/**
+ * A supporting file the `/file/` route would refuse to frame. The modal reads
+ * it through `/asset/{id}/files/{file_id}` instead, whose policy is the
+ * permissive one: markup is served `text/plain` and inline. That asymmetry with
+ * `/file/` is the whole reason the two routes exist.
+ */
+const HTML_FILE: AssetFile = {
+  id: "sf3",
+  filename: "readme.html",
+  mime: "text/html",
+  size: 512,
+  position: 0,
+  url: "/asset/a1/files/sf3",
+};
+
+describe("AssetFilePreview supporting-file policy", () => {
+  it("previews a text/html supporting file as plain text through ?inline=1", async () => {
+    const fetchMock = vi.fn(async (input: unknown) => {
+      const url = String(input);
+      if (url.endsWith("/file-grants")) {
+        return { ok: true, status: 200, json: async () => ({ grants: [] }), text: async () => "" };
+      }
+      return {
+        ok: true,
+        status: 206,
+        json: async () => ({}),
+        text: async () => "<h1>Hi</h1>",
+      };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<AssetFilePreview assetId="a1" file={HTML_FILE} onClose={vi.fn()} />);
+
+    // The stored markup arrives as TEXT and is rendered as text: no parser, no
+    // element, so nothing in it can execute.
+    const body = await screen.findByText("<h1>Hi</h1>");
+    expect(body.tagName).toBe("PRE");
+    expect(screen.queryByText(PREVIEW_UNAVAILABLE)).toBeNull();
+
+    // And the request that fetched it asked for the inline variant, which is what
+    // makes the server answer `Content-Disposition: inline` for the `<pre>`.
+    const urls = fetchMock.mock.calls.map(call => String(call[0]));
+    expect(urls).toContain(`${HTML_FILE.url}?inline=1`);
   });
 });
