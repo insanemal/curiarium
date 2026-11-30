@@ -144,9 +144,9 @@ export default function StorageSection({ storage, onUnauthorized, onBack }: Prop
           <div>
             <div className="text-lg font-semibold">Thumbnails</div>
             <p className="text-sm opacity-70">
-              Fill in the previews a copied or restored library is missing. A thumbnail that already
-              exists is never touched. Image previews are generated here; a model's preview is
-              rendered by the browser, so a model with no preview stays blank until it is opened.
+              Filling only writes the previews a library is missing; it never touches one that
+              exists. Image previews are generated here; a model's preview is rendered by the
+              browser, so a model with no preview stays blank until it is opened.
             </p>
             <p className="text-sm opacity-70">
               A thumbnail rendered before the current preview size can be re-encoded at full size

@@ -11,7 +11,7 @@ suite is the operation's contract, and every test names the false state it catch
 * **a run fills the gap** - the `thumbs/*.jpg` a copy left out is written and
   `thumb_version` moves, which is exactly the input to the client's
   "render a thumbnail" predicate (`PreviewThumb`'s `thumb_url !== null`).
-* **a thumb that exists is never re-encoded** - the fill's whole promise: a
+* **a thumb that exists is never re-encoded by `fill-gaps`** - the fill's whole promise: a
   library restored with SOME thumbs keeps them byte for byte, so a second plan is
   a zero-step answer.
 * **the kind comes from the SUFFIX, never `asset.mime`** - a `.webp` that a slim

@@ -131,7 +131,7 @@ describe("StorageSection", () => {
     expect(new Set(modes).size).toBe(2);
 
     expect(text).toContain("Thumbnails");
-    expect(text).toContain("A thumbnail that already exists is never touched.");
+    expect(text).toContain("it never touches one that exists.");
     expect(text).toContain("re-encoded at full size");
   });
 
@@ -145,7 +145,7 @@ describe("StorageSection", () => {
     expect(screen.queryAllByTestId("thumbs-action")).toHaveLength(0);
     expect(container.querySelector('[data-thumbs-card="true"]')).toBeNull();
     expect(text).not.toContain("Thumbnails");
-    expect(text).not.toContain("A thumbnail that already exists is never touched.");
+    expect(text).not.toContain("it never touches one that exists.");
     expect(text).not.toContain("re-encoded at full size");
   });
 });

@@ -397,6 +397,25 @@ function stepText(result: Record<string, unknown>, key: string): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
+/** The rows a thumbnail run scanned but could not write, as one clause, or `""` when
+ *  every candidate was written. Neither count is reported anywhere else, so a run
+ *  whose encoder refused rows - `save_thumb_image` swallows every exception into
+ *  `None` - would otherwise finish as a clean "nothing was missing". `failed` is the
+ *  encoder refusing an image; `no_bytes` is a row whose source bytes are gone, which
+ *  is exactly why that preview will stay blank. */
+function thumbsUnwrittenClause(report: Record<string, unknown>): string {
+  const failed = stepCount(report, "failed");
+  const noBytes = stepCount(report, "no_bytes");
+  const clauses: string[] = [];
+  if (failed > 0) clauses.push(`${counted(failed, "thumbnail", "thumbnails")} could not be encoded`);
+  if (noBytes > 0) {
+    clauses.push(
+      `${counted(noBytes, "thumbnail", "thumbnails")} ${noBytes === 1 ? "has" : "have"} no bytes left to read`,
+    );
+  }
+  return clauses.join(", ");
+}
+
 /** The adopt action's label, named for the OUTCOME and never for the subsystem.
  *  Counts come from the plan the server issued. The `""` bucket is the folder's
  *  own root files, not a group: counting it would promise a group the operator
@@ -680,22 +699,32 @@ export function doneLine(
       const regenerated = stepCount(report, "regenerated");
       const deferred = stepCount(report, "deferred");
       const byKind = (report.by_kind ?? {}) as Record<string, unknown>;
+      // A row that is still missing a preview because the encoder refused it, or
+      // because its bytes are gone, is part of the outcome and not a footnote:
+      // `mount-import` states its failed rows the same way.
+      const unwritten = thumbsUnwrittenClause(report);
       if (regenerated === 0) {
         // A deferred preview is rendered by the browser in either mode, so the
         // zero case's suffix is the one sentence both modes share.
-        if (deferred === 0) return `Done: ${words.nothingDone}.`;
-        return `Done: ${words.nothingDone}; ${counted(
-          deferred,
-          "model preview is",
-          "model previews are",
-        )} rendered by the browser.`;
+        const tail =
+          deferred === 0
+            ? "."
+            : `; ${counted(deferred, "model preview is", "model previews are")} rendered by the browser.`;
+        // `${words.nothingDone}` claims no row wanted a thumbnail. A row that failed
+        // DID want one and still has none, so the clause replaces that claim rather
+        // than sitting beside a contradiction - the same reason `mount-import` gates
+        // its own zero case on `failed === 0`.
+        if (unwritten !== "") return `Done: ${unwritten}${tail}`;
+        return `Done: ${words.nothingDone}${tail}`;
       }
-      // A resumed row from a build that reported no breakdown reads `–`, never
-      // an invented zero: the breakdown is the server's own census.
-      return `Done: ${words.doneHead} ${counted(regenerated, ...words.member)} (${countOrDash(
+      // A resumed row from a build that reported no breakdown reads `–`, never an
+      // invented zero: the breakdown is the server's own census.
+      const head = `${words.doneHead} ${counted(regenerated, ...words.member)} (${countOrDash(
         byKind,
         "image",
-      )} image, ${countOrDash(byKind, "model_3mf")} embedded 3MF)${words.deferredTail(deferred)}`;
+      )} image, ${countOrDash(byKind, "model_3mf")} embedded 3MF)`;
+      if (unwritten === "") return `Done: ${head}${words.deferredTail(deferred)}`;
+      return `Done: ${head}; ${unwritten}${words.deferredTail(deferred)}`;
     }
     case "mount-import": {
       const report = stepResult(operation, "mount-import");

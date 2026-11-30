@@ -954,6 +954,80 @@ describe("doneLine per workflow", () => {
     );
   });
 
+  it("reports the rows the encoder refused instead of a clean fill", () => {
+    const refused = makeOperation({
+      workflow: "regenerate-thumbs",
+      steps: [
+        thumbsStep({
+          regenerated: 3,
+          deferred: 0,
+          by_kind: { image: 3, model_3mf: 0 },
+          failed: 2,
+        }),
+      ],
+    });
+    // Catches a run whose encoder refused two rows reporting a clean fill, with
+    // the two blank previews silent.
+    expect(doneLine("regenerate-thumbs", refused, null)).toBe(
+      "Done: filled 3 thumbnails (3 image, 0 embedded 3MF); 2 thumbnails could not be encoded, 0 model previews rendered by the browser.",
+    );
+
+    // Catches a run that wrote nothing claiming "no thumbnail was missing" while
+    // two rows have no preview at all.
+    const refusedAll = makeOperation({
+      workflow: "regenerate-thumbs",
+      steps: [thumbsStep({ regenerated: 0, deferred: 0, failed: 2 })],
+    });
+    expect(doneLine("regenerate-thumbs", refusedAll, null)).toBe(
+      "Done: 2 thumbnails could not be encoded.",
+    );
+  });
+
+  it("reports the rows whose bytes are gone", () => {
+    const gone = makeOperation({
+      workflow: "regenerate-thumbs",
+      steps: [
+        thumbsStep({ regenerated: 3, deferred: 0, by_kind: { image: 3, model_3mf: 0 }, no_bytes: 3 }),
+      ],
+    });
+    // `no_bytes` is not an encoder failure but it is still why the preview stays
+    // blank, so it belongs in the sentence rather than in a log line.
+    expect(doneLine("regenerate-thumbs", gone, null)).toBe(
+      "Done: filled 3 thumbnails (3 image, 0 embedded 3MF); 3 thumbnails have no bytes left to read, 0 model previews rendered by the browser.",
+    );
+
+    // One row reads singular, never "1 thumbnails".
+    const oneGone = makeOperation({
+      workflow: "regenerate-thumbs",
+      steps: [
+        thumbsStep({ regenerated: 2, deferred: 0, by_kind: { image: 2, model_3mf: 0 }, no_bytes: 1 }),
+      ],
+    });
+    expect(doneLine("regenerate-thumbs", oneGone, null)).toBe(
+      "Done: filled 2 thumbnails (2 image, 0 embedded 3MF); 1 thumbnail has no bytes left to read, 0 model previews rendered by the browser.",
+    );
+  });
+
+  it("reports both an encoder failure and a missing source in one clause", () => {
+    const both = makeOperation({
+      workflow: "regenerate-thumbs",
+      steps: [
+        thumbsStep({
+          regenerated: 3,
+          deferred: 0,
+          by_kind: { image: 3, model_3mf: 0 },
+          failed: 2,
+          no_bytes: 3,
+        }),
+      ],
+    });
+    // The two reasons are one clause joined by `, `, so a run that hit both never
+    // reports only half of why its previews are blank.
+    expect(doneLine("regenerate-thumbs", both, null)).toBe(
+      "Done: filled 3 thumbnails (3 image, 0 embedded 3MF); 2 thumbnails could not be encoded, 3 thumbnails have no bytes left to read, 0 model previews rendered by the browser.",
+    );
+  });
+
   it("says no thumbnail was missing when the fill regenerated nothing", () => {
     const empty = makeOperation({
       workflow: "regenerate-thumbs",

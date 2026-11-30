@@ -104,8 +104,9 @@ else keeps `DENY`:
 - `/api/health`, `/api/assets`, `/api/file-grants`, `/api/thumb/…`,
   `/api/asset/<id>` and `/api/asset/<id>/prepared-print` — data and images,
   nothing a page should embed;
-- the supporting-file paging route `/api/asset/<id>/files/limits`, which returns
-  JSON rather than a file and is excluded from the regex by a lookahead;
+- the supporting-file paging route `/api/asset/<id>/files/limits` and the reorder
+  route `/api/asset/<id>/files/order`, which return JSON rather than a file and are
+  both excluded from the regex by name;
 - every static response and the SPA fallback.
 
 An operator's outer reverse proxy may still emit its own

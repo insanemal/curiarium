@@ -55,7 +55,7 @@ requires_sh = pytest.mark.skipif(
 # the path table below compiles what `nginx.conf` actually says, so a rewrite of
 # the location (or a typo in this constant) cannot make both sides agree by
 # accident.
-FRAMABLE_PATTERN = r"^/api/(?:file/|asset/[^/]+/files/(?!limits(?:/|$)))"
+FRAMABLE_PATTERN = r"^/api/(?:file/|asset/[^/]+/files/(?!limits(?:/|$)|order(?:/|$)))"
 
 REGEX_LOCATION_MODIFIERS = {"~", "~*"}
 
@@ -133,6 +133,7 @@ FRAMABLE_PATHS = [
 ]
 DENY_PATHS = [
     "/api/asset/1e1bbd54-0000-4000-8000-000000000001/files/limits",
+    "/api/asset/1e1bbd54-0000-4000-8000-000000000001/files/order",
     "/api/asset/1e1bbd54-0000-4000-8000-000000000001/files",
     "/api/asset/1e1bbd54-0000-4000-8000-000000000001",
     "/api/asset/1e1bbd54-0000-4000-8000-000000000001/prepared-print",

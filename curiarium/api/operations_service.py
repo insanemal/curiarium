@@ -168,9 +168,10 @@ WORKFLOW_LEVELS: dict[str, str] = {
     "relocate": permissions.CONTRIBUTE,
     "library-scan": permissions.CONTRIBUTE,
     # The rubric's answer again (Mf-ywky): a thumbnail fill removes nothing - it
-    # writes only a `thumbs/*.jpg` it found missing and never re-encodes one that
-    # exists. Its whole-library case is bounded by the folder scope, not a
-    # cooldown: a fill is idempotent, so a second one is a zero-step plan.
+    # writes only a `thumbs/*.jpg` it found missing, and, in `regenerate-stale`,
+    # only re-encodes a thumb stored below the current preview ceiling. Its
+    # whole-library case is bounded by the folder scope, not a cooldown: a fill is
+    # idempotent, so a second one is a zero-step plan.
     "regenerate-thumbs": permissions.CONTRIBUTE,
     # The mount import is submitted by the SERVER at boot, never by a client: it is
     # deliberately absent from `WORKFLOWS` so `build_plan`/`decode_plan_id` refuse
