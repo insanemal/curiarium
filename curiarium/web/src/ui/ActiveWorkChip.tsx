@@ -18,10 +18,10 @@ import type { ActiveWorkState } from "./operations/useActiveWork";
 export const ACTIVE_WORK_PANEL_ID = "active-work-panel";
 
 const CHIP_CLASS =
-  "inline-flex items-center gap-1 rounded-full border border-panel-strong bg-panel-soft px-2.5 py-0.5 text-xs font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2";
+  "inline-flex items-center gap-1 rounded-full border border-panel-strong bg-panel-soft px-2.5 py-0.5 text-xs font-medium";
 const LINK_CLASS = `${CHIP_CLASS} hover:bg-panel`;
 const DISCLOSURE_CLASS =
-  "text-xs px-2.5 py-1.5 rounded-md border border-panel-strong bg-panel-soft focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2";
+  "text-xs px-2.5 py-1.5 rounded-md border border-panel-strong bg-panel-soft";
 
 /** `1 operation` / `3 operations`, so the count of one does not read as a bug.
  *  The workflow and status words come from `queueRows`, so the chip and the

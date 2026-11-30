@@ -39,9 +39,7 @@ export function targetParams(target: ImportTarget): {
   }
 }
 
-const FOCUS_VISIBLE =
-  "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2";
-const INPUT_BASE = `rounded-md border border-panel-strong bg-panel-soft px-2 py-1.5 text-sm ${FOCUS_VISIBLE}`;
+const INPUT_BASE = `rounded-md border border-panel-strong bg-panel-soft px-2 py-1.5 text-sm`;
 
 const NO_PROJECTS_NOTE = "No projects yet, so the import creates a new project from the page.";
 const LOAD_FAILED_NOTE =
@@ -193,7 +191,7 @@ export default function ImportTargetControl({
             <input
               type="radio"
               name="import-target"
-              className={`h-4 w-4 ${FOCUS_VISIBLE}`}
+              className={`h-4 w-4`}
               checked={isChecked(option.kind)}
               disabled={disabled}
               onChange={() => choose(option.kind)}

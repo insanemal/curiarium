@@ -30,10 +30,8 @@ type Props = {
  *  later, in the prompt the uploader already owns. */
 type Staged = { entries: UploadEntry[]; mode: "files" | "zip" };
 
-const FOCUS_VISIBLE =
-  "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2";
-const BUTTON_SECONDARY = `rounded-md border border-panel-strong px-3 py-2 text-sm hover:bg-panel-soft disabled:opacity-60 ${FOCUS_VISIBLE}`;
-const BUTTON_ACTION = `rounded-md bg-accent px-3 py-2 text-sm hover:bg-accent-strong disabled:opacity-60 ${FOCUS_VISIBLE}`;
+const BUTTON_SECONDARY = `rounded-md border border-panel-strong px-3 py-2 text-sm hover:bg-panel-soft disabled:opacity-60`;
+const BUTTON_ACTION = `rounded-md bg-accent px-3 py-2 text-sm hover:bg-accent-strong disabled:opacity-60`;
 
 /** The staged row's label: what will be uploaded, said before it happens. */
 function stagedLabel(staged: Staged, destinationLabel: string): string {

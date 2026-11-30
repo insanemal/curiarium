@@ -15,6 +15,7 @@ const REQUIRED_TOKENS = [
   "--mv-accent-soft",
   "--mv-accent-border",
   "--mv-accent-contrast",
+  "--mv-focus-ring",
   "--mv-bg",
   "--mv-panel",
 ];
@@ -139,6 +140,8 @@ type Palette = {
   accentContrast: Rgb;
   background: Rgb;
   panel: Rgb;
+  card: Rgb;
+  focusRing: Rgb;
   accentSoftOverPanel: Rgb;
 };
 
@@ -161,12 +164,15 @@ function paletteFor(selector: string): Palette {
   }
   const background = resolveSurface(token(tokens, "--mv-bg", selector));
   const panel = composite(parseRgb(token(tokens, "--mv-panel", selector)), background);
+  const card = resolveSurface(token(tokens, "--mv-panel-strong", selector));
   return {
     accent: resolveSurface(token(tokens, "--mv-accent", selector)),
     accentStrong: resolveSurface(token(tokens, "--mv-accent-strong", selector)),
     accentContrast: resolveSurface(token(tokens, "--mv-accent-contrast", selector)),
     background,
     panel,
+    card,
+    focusRing: resolveSurface(token(tokens, "--mv-focus-ring", selector)),
     accentSoftOverPanel: composite(parseRgb(token(tokens, "--mv-accent-soft", selector)), panel),
   };
 }
@@ -188,6 +194,9 @@ const CONTRAST_CHECKS: ContrastCheck[] = [
     label: "accent on accent-soft over the composited panel",
     measure: palette => contrastRatio(palette.accent, palette.accentSoftOverPanel),
   },
+  { label: "focus ring on the background", measure: palette => contrastRatio(palette.focusRing, palette.background) },
+  { label: "focus ring on the composited panel", measure: palette => contrastRatio(palette.focusRing, palette.panel) },
+  { label: "focus ring on the card", measure: palette => contrastRatio(palette.focusRing, palette.card) },
 ];
 
 describe("theme palette defined on disk", () => {
