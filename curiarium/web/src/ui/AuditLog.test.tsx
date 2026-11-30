@@ -83,6 +83,30 @@ describe("AuditLog", () => {
     expect(screen.getByText("Showing 1–1 of 1")).toBeTruthy();
   });
 
+  it("puts one trail above the filters, naming only this page", async () => {
+    render(<AuditLog />);
+
+    await screen.findByText("root");
+
+    // Audit is one destination, so one trail: a second would mean a page inside
+    // it that nobody wrote.
+    const trails = screen.getAllByRole("navigation", { name: "Breadcrumb" });
+    expect(trails).toHaveLength(1);
+    const trail = trails[0];
+    // The single crumb IS the page, so it is a span and never a link: a
+    // self-link would be a tab stop that goes nowhere.
+    expect(within(trail).getByText("Audit").getAttribute("aria-current")).toBe("page");
+    expect(within(trail).queryByRole("link")).toBeNull();
+    expect(trail.textContent).toBe("Audit");
+
+    // Above the filter card, where a page's location belongs: a trail under the
+    // controls would be read after them.
+    expect(
+      trail.compareDocumentPosition(screen.getByLabelText("Actor")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
   it("refetches with the query string of each filter and keeps offset at 0", async () => {
     listMock.mockImplementation(async params =>
       page(makeEvents(50), 123, params?.offset ?? 0)

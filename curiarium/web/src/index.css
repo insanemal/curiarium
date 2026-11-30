@@ -435,12 +435,6 @@ html, body, #root { height: 100%; }
     color: var(--mv-text);
   }
 
-  /* The destination the URL names, spelled out where the rail is a sheet. */
-  .status-bar-destination {
-    @apply inline-flex min-w-0 items-center gap-1.5 truncate text-[12px] font-medium;
-    color: var(--mv-text-muted);
-  }
-
   /* The API state chip: the same height as the bar's controls. */
   .status-bar-api {
     @apply inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium;

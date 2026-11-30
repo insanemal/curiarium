@@ -1,6 +1,7 @@
 import React from "react";
 import { roleAtLeast, type Role } from "../../lib/auth";
 import type { AppSettings } from "../../lib/settings";
+import Breadcrumbs, { type Crumb } from "../Breadcrumbs";
 import ConfirmDialog from "../ConfirmDialog";
 import NotPermitted from "../NotPermitted";
 import AppearanceSection from "./AppearanceSection";
@@ -14,7 +15,7 @@ import SessionsSection from "./SessionsSection";
 import SettingsRootMenu from "./SettingsRootMenu";
 import StorageSection from "./StorageSection";
 import UsersSection from "./UsersSection";
-import { isSection, type Section } from "./types";
+import { isSection, sectionLabel, type Section } from "./types";
 import { useMountImportSettings } from "./useMountImportSettings";
 import { useStorageSettings } from "./useStorageSettings";
 
@@ -277,8 +278,16 @@ export default function Settings({
     }
   }
 
+  // The trail deliberately adds no link: each section body owns a Back control
+  // that honours unsaved drafts (`requestExit`), and a raw link here would
+  // silently discard them.
+  const label = sectionLabel(section, role);
+  const trail: Crumb[] =
+    label === null ? [{ label: "Settings" }] : [{ label: "Settings" }, { label }];
+
   return (
     <div ref={rootRef} className="flex flex-col gap-4">
+      <Breadcrumbs items={trail} />
       {sectionBody()}
       {pendingExit && (
         <ConfirmDialog

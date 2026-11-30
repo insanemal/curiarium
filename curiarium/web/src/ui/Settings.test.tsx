@@ -763,3 +763,61 @@ describe("Settings as a route", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Settings" })).toBeTruthy();
   });
 });
+
+// The trail is the page's own location: the index is a page too, so it gets one
+// crumb, a section names itself after `Settings`, and a section the role may not
+// open names nothing at all.
+describe("Settings trail", () => {
+  beforeEach(() => {
+    getStorageSettingsMock.mockReset();
+    getStorageSettingsMock.mockResolvedValue(storedStorage);
+    getMountImportSettingsMock.mockReset();
+    getMountImportSettingsMock.mockResolvedValue({ enabled: false, copy_files: true, path: null });
+    listSessionsMock.mockReset();
+    listSessionsMock.mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("shows one Settings crumb on the index, and no link in it", async () => {
+    render(<Harness role="viewer" />);
+
+    await screen.findByRole("link", { name: /Enrichment sources/ });
+
+    const trail = screen.getByRole("navigation", { name: "Breadcrumb" });
+    // One crumb IS the page, so the trail holds no link: a self-link would add a
+    // tab stop that goes nowhere.
+    expect(within(trail).getByText("Settings").getAttribute("aria-current")).toBe("page");
+    expect(within(trail).queryByRole("link")).toBeNull();
+    // Exactly one current-page marker in the document, so nothing else claims to
+    // be a page the operator is not on.
+    expect(document.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
+  });
+
+  it("names a permitted section after Settings, with neither crumb a link", async () => {
+    render(<Harness initialSection="network" role="viewer" />);
+
+    await screen.findByRole("heading", { level: 2, name: "Reverse Proxy" });
+
+    const trail = screen.getByRole("navigation", { name: "Breadcrumb" });
+    expect(within(trail).getByText("Settings").getAttribute("aria-current")).toBeNull();
+    expect(within(trail).getByText("Reverse Proxy").getAttribute("aria-current")).toBe("page");
+    // No link anywhere in the trail: the section body owns the Back control that
+    // honours unsaved drafts, and a raw link would discard them silently.
+    expect(within(trail).queryByRole("link")).toBeNull();
+  });
+
+  it("does not name an admin section in the trail of a viewer who is refused it", async () => {
+    render(<Harness initialSection="users" role="viewer" />);
+
+    expect(await screen.findByText("Administrator access required.")).toBeTruthy();
+
+    const trail = screen.getByRole("navigation", { name: "Breadcrumb" });
+    // The row's label would tell a viewer what the admin menu contains, so the
+    // trail stops at the destination they actually reached.
+    expect(trail.textContent).not.toContain("Users");
+    expect(within(trail).getByText("Settings").getAttribute("aria-current")).toBe("page");
+  });
+});

@@ -1,11 +1,11 @@
-import { Fragment, type ReactNode } from "react";
-import { ChevronRight, Folder as FolderIcon } from "lucide-react";
+import type { ReactElement } from "react";
+import { Folder as FolderIcon } from "lucide-react";
 
 import type { Folder } from "../lib/api";
 import { childFolders, folderPath } from "../lib/folderTree";
-import { folderHref, libraryHref, unfiledHref } from "../lib/route";
+import { folderHref, libraryHref } from "../lib/route";
+import Breadcrumbs, { type Crumb } from "./Breadcrumbs";
 import { filesScope } from "./filesScope";
-import Link from "./Link";
 
 type FolderNavProps = {
   folders: readonly Folder[];
@@ -20,9 +20,6 @@ type FolderBreadcrumbsProps = {
   unfiled?: boolean;
 };
 
-const crumbBaseClass = "px-2 py-1 rounded-md border border-panel-strong text-sm";
-const crumbLinkClass = `${crumbBaseClass} hover:bg-panel-strong`;
-
 // Legacy rows migrated from v3 keep a NULL storage path by design when their
 // assets cannot be pinned to one directory, so the tile says so instead of
 // implying every folder owns a directory.
@@ -30,8 +27,7 @@ const NO_DIRECTORY_NOTE = "No directory on disk - files are grouped by metadata 
 
 /**
  * The Files-scope trail: the current scope, plus its ancestors when a folder is
- * open. Every crumb is a real `Link` to the URL that names it, so it is
- * inspectable and copyable and there is no such thing as an inert crumb. The
+ * open. The trail is an adapter from a scope to `Breadcrumbs` crumbs, and the
  * label, the note and the drop policy all come from `filesScope`, so the trail
  * cannot describe a different scope than the grid accepts drops for.
  */
@@ -39,79 +35,45 @@ export default function FolderBreadcrumbs({
   folders,
   folderId,
   unfiled = false,
-}: FolderBreadcrumbsProps) {
+}: FolderBreadcrumbsProps): ReactElement | null {
   const scope = filesScope({ folderId, unfiled, folders });
   const segments = folderId ? folderPath(folders, folderId) : [];
-  // Only the folder scope depends on the folder list: a lone "All files" crumb
+  // Only the folder scope depends on the folder list: a lone "Library" crumb
   // while it loads would misdescribe the trail. The All-files and Unfiled
   // scopes are knowable without it, so they always render.
   if (folderId && !segments.length) return null;
 
-  let trail: ReactNode;
+  const items: Crumb[] = [];
+
   if (scope.kind === "all") {
-    // A link to the scope you are already in: the shell's `navigate` no-ops on
-    // the current path, so it costs no history entry and stays inspectable.
-    trail = (
-      <Link to={libraryHref()} data-scope-current aria-current="page" className={crumbBaseClass}>
-        {scope.label}
-      </Link>
-    );
+    // The result scope spans every folder, so there is no level above it: the
+    // library crumb is also the page, and a self-link there would be a tab stop
+    // that goes nowhere.
+    items.push({ label: "Library" });
   } else if (scope.kind === "unfiled") {
-    trail = (
-      <>
-        <Link to={libraryHref()} className={crumbLinkClass}>
-          All files
-        </Link>
-        <ChevronRight className="h-4 w-4 opacity-60" aria-hidden="true" />
-        <Link
-          to={unfiledHref()}
-          data-scope-current
-          aria-current="page"
-          className={crumbLinkClass}
-        >
-          {scope.label}
-        </Link>
-      </>
-    );
+    items.push({ label: "Library", to: libraryHref() });
+    items.push({ label: scope.label });
   } else {
-    trail = (
-      <>
-        <Link to={libraryHref()} className={crumbLinkClass}>
-          All files
-        </Link>
-        {segments.map((segment, index) => {
-          const isCurrent = index === segments.length - 1;
-          // Title is the full trail up to this crumb, which disambiguates
-          // same-named folders living in different branches.
-          const title = segments.slice(0, index + 1).map(part => part.name).join(" / ");
-          return (
-            <Fragment key={segment.id}>
-              <ChevronRight className="h-4 w-4 opacity-60" aria-hidden="true" />
-              <Link
-                to={folderHref(segment.id)}
-                data-folder-crumb={segment.id}
-                title={title}
-                aria-current={isCurrent ? "page" : undefined}
-                className={crumbLinkClass}
-              >
-                {segment.name}
-              </Link>
-            </Fragment>
-          );
-        })}
-      </>
-    );
+    items.push({ label: "Library", to: libraryHref() });
+    for (const [index, segment] of segments.entries()) {
+      // Title is the full trail up to this crumb, which disambiguates
+      // same-named folders living in different branches.
+      const title = segments
+        .slice(0, index + 1)
+        .map(part => part.name)
+        .join(" / ");
+      const isCurrent = index === segments.length - 1;
+      if (isCurrent) {
+        items.push({ label: segment.name, title });
+      } else {
+        items.push({ label: segment.name, to: folderHref(segment.id), title });
+      }
+    }
   }
 
   return (
     <>
-      <nav
-        aria-label="Files scope"
-        data-folder-breadcrumbs
-        className="flex flex-wrap items-center gap-1 text-sm"
-      >
-        {trail}
-      </nav>
+      <Breadcrumbs items={items} />
       {/* The nav is a link landmark, so the scope note is its sibling. */}
       <p data-scope-note className="text-sm opacity-70">
         {scope.note}

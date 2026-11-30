@@ -67,6 +67,7 @@ vi.mock("./ProjectLanding", () => ({
 
 import ProjectView from "./ProjectView";
 import { createProject, UnauthorizedError } from "../lib/api";
+import { projectsHref } from "../lib/route";
 import { getToasts, resetToasts } from "../lib/toast";
 
 const createProjectMock = vi.mocked(createProject);
@@ -705,12 +706,18 @@ describe("ProjectView", () => {
     render(<ProjectView {...viewProps({ selectedProjectId: "p1" })} />);
 
     const breadcrumb = screen.getByRole("navigation", { name: "Breadcrumb" });
-    expect(within(breadcrumb).getByText("Projects")).toBeTruthy();
+    // The parent crumb is a real address, not decoration: the index is one click
+    // away from the project that was opened from it.
+    const index = within(breadcrumb).getByRole("link", { name: "Projects" });
+    expect(index.getAttribute("href")).toBe(projectsHref());
     // The separator is decoration only, but it still has to be in the trail or
     // the two crumbs read as one phrase.
     expect(within(breadcrumb).getByText("/").getAttribute("aria-hidden")).toBe("true");
-    // `aria-current` is what tells a screen reader this crumb is the page.
-    expect(within(breadcrumb).getByText("Hydra").getAttribute("aria-current")).toBe("page");
+    // `aria-current` is what tells a screen reader this crumb is the page, and
+    // the page is never a link: a self-link would be a tab stop going nowhere.
+    const current = within(breadcrumb).getByText("Hydra");
+    expect(current.getAttribute("aria-current")).toBe("page");
+    expect(current.tagName).toBe("SPAN");
 
     // Trail, then the way out, then the page: reversing it would put the escape
     // hatch above the thing it escapes from.
@@ -724,14 +731,24 @@ describe("ProjectView", () => {
     ).toBeTruthy();
   });
 
-  it("shows no breadcrumb and no current page on the project index", () => {
+  it("renders one trail on the project index, naming only the page on screen", () => {
     render(<ProjectView {...viewProps()} />);
 
     expect(screen.getByRole("heading", { name: "Projects" })).toBeTruthy();
-    expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
-    // `aria-current="page"` with no page open would announce a destination the
-    // operator is not on.
-    expect(document.querySelector('[aria-current="page"]')).toBeNull();
+
+    // The index shows a trail like every other destination, but its single crumb
+    // IS the page: a link there would be a self-link, a tab stop going nowhere.
+    const trail = screen.getByRole("navigation", { name: "Breadcrumb" });
+    expect(trail.textContent).toBe("Projects");
+    expect(within(trail).queryByRole("link")).toBeNull();
+
+    // Exactly one current-page marker in the whole document, and it is the crumb
+    // that names the page on screen: `aria-current` scattered over a page nobody
+    // is on would announce a destination that does not exist.
+    const current = document.querySelectorAll('[aria-current="page"]');
+    expect(current).toHaveLength(1);
+    expect(current[0].textContent).toBe("Projects");
+    expect(trail.contains(current[0])).toBe(true);
   });
 
   it("lands on the index with an announced notice after a delete", () => {

@@ -12,6 +12,7 @@ import { Layers3, Search, X } from "lucide-react";
 
 import { createProject, fileUrl, UnauthorizedError, type Project } from "../lib/api";
 import { sourceChipLabel } from "../lib/provenance";
+import { projectsHref } from "../lib/route";
 import type {
   EngravingSettings,
   PreviewSettings,
@@ -20,6 +21,7 @@ import type {
 } from "../lib/settings";
 import { notifyError } from "../lib/toast";
 import { useFileGrants } from "../lib/useFileGrants";
+import Breadcrumbs from "./Breadcrumbs";
 import LicenceChip from "./LicenceChip";
 import NotFound from "./NotFound";
 import ProjectLanding from "./ProjectLanding";
@@ -355,13 +357,9 @@ export default function ProjectView({
   if (selectedProject) {
     return (
       <div ref={containerRef} className="flex flex-col gap-4" onKeyDown={handleKeyDown}>
-        <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-sm text-muted">
-          <span>Projects</span>
-          <span aria-hidden="true">/</span>
-          <span aria-current="page" className="truncate font-medium">
-            {selectedProject.name}
-          </span>
-        </nav>
+        <Breadcrumbs
+          items={[{ label: "Projects", to: projectsHref() }, { label: selectedProject.name }]}
+        />
         <div>
           <button
             ref={setBackButton}
@@ -420,6 +418,9 @@ export default function ProjectView({
 
   return (
     <div ref={containerRef} className="flex flex-col gap-4" onKeyDown={handleKeyDown}>
+      {/* A one-crumb trail that repeats the <h1> below: every destination shows
+          a trail in the same place, so the index is not the odd one out. */}
+      <Breadcrumbs items={[{ label: "Projects" }]} />
       {notice && (
         <p
           ref={noticeRef}

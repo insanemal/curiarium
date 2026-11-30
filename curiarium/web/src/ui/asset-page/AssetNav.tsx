@@ -1,11 +1,11 @@
-import { Fragment, useEffect, useState, type ReactElement, type ReactNode } from "react";
+import { useEffect, useState, type ReactElement } from "react";
 
 import type { Folder } from "../../lib/api/folders";
 import { folderPath } from "../../lib/folderTree";
 import { goBack } from "../../lib/navigation";
 import { folderHref, libraryHref, unfiledHref } from "../../lib/route";
+import Breadcrumbs, { type Crumb } from "../Breadcrumbs";
 import { filesScope } from "../filesScope";
-import Link from "../Link";
 
 export type AssetNavProps = {
   /** The row's own name: the page's last crumb, never a link. */
@@ -17,26 +17,12 @@ export type AssetNavProps = {
   folders: readonly Folder[];
 };
 
-type Crumb = { key: string; node: ReactNode };
-
-/** The link in every intermediate crumb, identical down to the classes: the
- *  trail's whole style vocabulary lives here rather than at each call site. */
-function crumbLink(to: string, label: ReactNode): Crumb {
-  return {
-    key: to,
-    node: (
-      <Link to={to} className="truncate hover:underline">
-        {label}
-      </Link>
-    ),
-  };
-}
-
 /**
  * Where this page sits, and the one way back off it.
  *
- * The trail and Back are a fragment rather than a wrapper so the page's own
- * `<section>` layout decides the spacing, and a hidden page disturbs nothing.
+ * The trail is `Breadcrumbs` and Back is a fragment rather than a wrapper so
+ * the page's own `<section>` layout decides the spacing, and a hidden page
+ * disturbs nothing.
  */
 export default function AssetNav({ name, folderId, folders }: AssetNavProps): ReactElement {
   // State, not a ref: the page loads its row asynchronously, so Back can arrive
@@ -47,38 +33,28 @@ export default function AssetNav({ name, folderId, folders }: AssetNavProps): Re
     backButton?.focus();
   }, [backButton]);
 
-  const crumbs: Crumb[] = [crumbLink(libraryHref(), "Library")];
+  const crumbs: Crumb[] = [{ label: "Library", to: libraryHref() }];
 
   if (folderId === null) {
-    crumbs.push(crumbLink(unfiledHref(), filesScope({ folderId, unfiled: true, folders }).label));
+    // The library root is the Unfiled scope, and its label comes from
+    // `filesScope` so the trail and the grid name it the same way.
+    const unfiledScope = filesScope({ folderId, unfiled: true, folders });
+    crumbs.push({ label: unfiledScope.label, to: unfiledHref() });
   } else {
     // An unknown folder and a list that has not loaded both make `folderPath`
     // return `[]`, which is exactly the "Library / <name>" trail. No special
     // case, and none should be added.
     for (const segment of folderPath(folders, folderId)) {
-      crumbs.push(crumbLink(folderHref(segment.id), segment.name));
+      crumbs.push({ label: segment.name, to: folderHref(segment.id) });
     }
   }
 
-  crumbs.push({
-    key: "current",
-    node: (
-      <span aria-current="page" className="truncate font-medium">
-        {name}
-      </span>
-    ),
-  });
+  // The row itself: the last crumb, so `Breadcrumbs` renders it as the page.
+  crumbs.push({ label: name });
 
   return (
     <>
-      <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-sm text-muted">
-        {crumbs.map((crumb, index) => (
-          <Fragment key={crumb.key}>
-            {index > 0 && <span aria-hidden="true">/</span>}
-            {crumb.node}
-          </Fragment>
-        ))}
-      </nav>
+      <Breadcrumbs items={crumbs} />
       <div>
         <button
           ref={setBackButton}

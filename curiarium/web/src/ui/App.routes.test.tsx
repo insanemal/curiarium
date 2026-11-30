@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import type { BundleReport } from "../lib/api/bundles";
 import type { TrashList } from "../lib/api/trash";
@@ -230,6 +230,11 @@ vi.mock("./operations/OperationsQueue", () => ({ default: () => <p>operations qu
 
 import App from "./App";
 import { storeToken } from "../lib/auth";
+import { queueLabel } from "./review/queues";
+
+/** `/me` answers an admin here, so `/review` resolves to the first row an admin
+ *  may open: the bundle queue. */
+const REVIEW_PATH = "/review/bundles";
 
 /** jsdom may resolve `window.localStorage` to undefined; install a real one. */
 function installMemoryStorage(): void {
@@ -265,6 +270,33 @@ function startAt(path: string): void {
 
 function pathname(): string {
   return window.location.pathname;
+}
+
+/** Waits for the screen the path mounts, so every assertion about the bar is
+ *  made about a settled destination rather than a blank one. Each screen is a
+ *  stand-in in this file (see the module mocks above). */
+async function awaitDestination(path: string): Promise<void> {
+  if (path.startsWith("/library")) {
+    await screen.findByTestId("asset-grid");
+    return;
+  }
+  if (path.startsWith("/projects")) {
+    await screen.findByTestId("project-view");
+    return;
+  }
+  if (path.startsWith("/review")) {
+    await screen.findByText("bundle queue");
+    return;
+  }
+  if (path.startsWith("/settings")) {
+    await screen.findByTestId("settings-view");
+    return;
+  }
+  if (path === "/audit") {
+    await screen.findByText("audit log");
+    return;
+  }
+  await screen.findByTestId("asset-page");
 }
 
 beforeEach(() => {
@@ -501,5 +533,57 @@ describe("App destinations are URLs (AC-1)", () => {
     await waitFor(() => expect(screen.getByTestId("asset-grid")).toBeTruthy());
     expect(screen.getByTestId("asset-grid").getAttribute("data-folder-id")).toBe("7");
     expect(pathname()).toBe("/library/folders/7");
+  });
+
+  it.each(["/library", "/projects", REVIEW_PATH, "/settings", "/audit", "/asset/a1"])(
+    "no destination renders a location in the status bar (%s)",
+    async path => {
+      startAt(path);
+      render(<App />);
+      await awaitDestination(path);
+
+      // The bar is global chrome: where the operator is belongs to the page's own
+      // trail, so a location line here would be a second answer that can agree
+      // with the URL only by accident.
+      const banner = screen.getByRole("banner");
+      expect(within(banner).queryByRole("navigation")).toBeNull();
+      expect(banner.querySelector('[class~="status-bar-destination"]')).toBeNull();
+      expect(document.querySelector(".status-bar-destination")).toBeNull();
+    },
+  );
+
+  it("Review is the only trail the shell renders", async () => {
+    startAt(REVIEW_PATH);
+    render(<App />);
+    await screen.findByText("bundle queue");
+
+    // The shell mounts Review's trail itself, because Review has no screen of its
+    // own: the tabs and the panel are the queue's.
+    const trails = screen.getAllByRole("navigation", { name: "Breadcrumb" });
+    expect(trails).toHaveLength(1);
+    const trail = trails[0];
+    // A page carries its own trail, so the shell's trail belongs beside the tabs
+    // and not inside the one header landmark.
+    expect(screen.getByRole("banner").contains(trail)).toBe(false);
+
+    // `Review` has no index route, so it is text: a link to `/review` would be a
+    // tab stop that lands nowhere until the shell resolves a queue.
+    expect(within(trail).getByText("Review").tagName).toBe("SPAN");
+    expect(trail.querySelector('a[href="/review"]')).toBeNull();
+    // The queue crumb is the page, named by its label rather than its URL token.
+    expect(within(trail).getByText(queueLabel("bundles")).getAttribute("aria-current")).toBe(
+      "page",
+    );
+
+    // The other destinations' screens are stand-ins here, so nothing renders a
+    // trail for them - and the shell must not invent one, because the trail is
+    // the destination's own markup.
+    for (const path of ["/library", "/projects", "/settings", "/audit", "/asset/a1"]) {
+      cleanup();
+      startAt(path);
+      render(<App />);
+      await awaitDestination(path);
+      expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
+    }
   });
 });

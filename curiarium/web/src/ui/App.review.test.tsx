@@ -239,6 +239,7 @@ import {
   type OperationPlan,
 } from "../lib/api/operations";
 import { storeToken } from "../lib/auth";
+import { queueLabel } from "./review/queues";
 
 const getBundleReportMock = vi.mocked(getBundleReport);
 const planOperationMock = vi.mocked(planOperation);
@@ -815,6 +816,31 @@ describe("App review destination", () => {
     // The link is still mounted and still holds focus; a refocus that ran on
     // every departure from Review would yank focus out of the operator's hands.
     expect(document.activeElement).toBe(settings);
+  });
+
+  it("mounts one trail above the queue tabs, naming the resolved queue", async () => {
+    await renderApp();
+    fireEvent.click(openQueueLink());
+    await screen.findByRole("listbox", { name: "Bundles to confirm" });
+
+    const trails = screen.getAllByRole("navigation", { name: "Breadcrumb" });
+    expect(trails).toHaveLength(1);
+    const trail = trails[0];
+
+    // `Review` names a destination with no index route, so it is text; the queue
+    // crumb is the page itself and says which queue the URL resolved to.
+    expect(within(trail).getByText("Review").tagName).toBe("SPAN");
+    expect(trail.querySelector('a[href="/review"]')).toBeNull();
+    expect(within(trail).getByText(queueLabel("bundles")).getAttribute("aria-current")).toBe(
+      "page",
+    );
+
+    // The trail precedes the tabs: a location that followed its own navigation
+    // would be read after the control it describes.
+    expect(
+      trail.compareDocumentPosition(screen.getByRole("tablist")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 });
 

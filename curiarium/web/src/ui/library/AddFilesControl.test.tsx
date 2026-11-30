@@ -371,7 +371,7 @@ describe("AddFilesControl keyboard contract", () => {
       </>,
     );
 
-    const breadcrumbs = container.querySelector("[data-folder-breadcrumbs]")!;
+    const breadcrumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
     const control = controlRegion();
     const toolbar = screen.getByRole("button", { name: "toolbar" });
     const follows = (earlier: Node, later: Node) =>

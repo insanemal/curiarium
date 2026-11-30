@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ComponentProps } from "react";
 
 import type { Operation } from "../lib/api/operations";
@@ -64,8 +64,6 @@ function makeWorkState(overrides: Partial<ActiveWorkState> = {}): ActiveWorkStat
 
 function renderBar(overrides: Partial<StatusBarProps> = {}) {
   const props: StatusBarProps = {
-    route: { name: "library", scope: "all" },
-    resolvedQueue: "missing",
     role: "editor",
     username: "ada",
     kind: "password",
@@ -104,7 +102,6 @@ function barOrder(): string[] {
   return Array.from(bar().children).map(element => {
     if (element.classList.contains("workspace-drawer-toggle")) return "drawer";
     if (element.classList.contains("status-bar-brand")) return "brand";
-    if (element.classList.contains("status-bar-destination")) return "destination";
     if (element.classList.contains("status-bar-api")) return "api";
     if (element.hasAttribute("data-scan-surface")) return "scan";
     if (element.classList.contains("theme-picker")) return "theme";
@@ -127,7 +124,7 @@ describe("StatusBar", () => {
     expect(bar().className).toBe("status-bar");
   });
 
-  it("orders its contents: brand, destination, scan, theme, identity, work, log out", () => {
+  it("orders its contents: brand, scan, theme, identity, work, log out", () => {
     // Catches the bar reassembling itself between renders: the order is the
     // spec, and a status that moves is a status nobody finds twice.
     const onLogout = vi.fn();
@@ -136,15 +133,7 @@ describe("StatusBar", () => {
       onLogout,
     });
 
-    expect(barOrder()).toEqual([
-      "brand",
-      "destination",
-      "scan",
-      "theme",
-      "identity",
-      "work",
-      "logout",
-    ]);
+    expect(barOrder()).toEqual(["brand", "scan", "theme", "identity", "work", "logout"]);
   });
 
   it("puts the drawer toggle first at narrow, and none at wide", () => {
@@ -260,28 +249,22 @@ describe("StatusBar", () => {
     expect(chip?.getAttribute("aria-label")).toMatch(/1 active operation/);
   });
 
-  it("carries the destination text for every destination, and no link", () => {
-    // Catches a destination text turned into a link (a second tab stop to the
-    // page you are on) and a Review line that forgets which queue it opened.
-    renderBar({ route: { name: "library", scope: "unfiled" } });
-    expect(bar().querySelector(".status-bar-destination")?.textContent).toBe("Unfiled");
+  it("carries no location at all", () => {
+    // The bar is global chrome only now: a destination renders its own trail, so
+    // the bar cannot disagree with the page about where the operator is. A
+    // location line creeping back in fails three ways - the class, the
+    // navigation landmark, and the destination's name appearing in the header -
+    // and `barOrder()` throws on any child it cannot name, which is why every
+    // other test in this file would fail on it too.
+    renderBar();
 
-    cleanup();
-    renderBar({ route: { name: "review", queue: "trash" }, resolvedQueue: "trash" });
-    expect(bar().querySelector(".status-bar-destination")?.textContent).toBe(
-      "Review · Trash",
-    );
+    expect(bar().querySelector('[class~="status-bar-destination"]')).toBeNull();
+    expect(within(bar()).queryByRole("navigation")).toBeNull();
 
-    cleanup();
-    renderBar({ route: { name: "review", queue: null }, resolvedQueue: null });
-    expect(bar().querySelector(".status-bar-destination")?.textContent).toBe("Review");
-
-    cleanup();
-    renderBar({ route: { name: "notFound", pathname: "/nope" } });
-    const destination = bar().querySelector(".status-bar-destination");
-    expect(destination?.textContent).toBe("Not found");
-    expect(destination?.tagName).toBe("SPAN");
-    expect(bar().querySelector('a[href="/nope"]')).toBeNull();
+    const text = bar().textContent ?? "";
+    for (const destination of ["Library", "Projects", "Review", "Settings", "Audit"]) {
+      expect(text).not.toContain(destination);
+    }
   });
 
   it("keeps an accessible name on every control at narrow", () => {

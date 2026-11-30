@@ -606,7 +606,7 @@ describe("App folder drawer", () => {
   it("a selection from the grid does not steal focus", async () => {
     await renderFilesApp();
     // Into Alpha through the sheet, then one level deeper through the grid's own
-    // subfolder tile, so a parent crumb exists and stays mounted.
+    // subfolder tile, so a parent crumb exists to move back through.
     openDrawer();
     fireEvent.click(within(treeRow("folder-a")).getByRole("link", { name: "Alpha" }));
     const childTile = await waitFor(() => {
@@ -617,17 +617,23 @@ describe("App folder drawer", () => {
     fireEvent.click(childTile);
     await waitFor(() => expect(lastListAssetsParams().folder_id).toBe("folder-a-1"));
 
-    const crumb = await waitFor(() => {
-      const found = document.querySelector<HTMLElement>('[data-folder-crumb="folder-a"]');
-      if (!found) throw new Error("parent crumb not rendered");
-      return found;
-    });
+    // Scoped to the trail: the sidebar tree also has a link named Alpha.
+    const crumb = await waitFor(() =>
+      within(screen.getByRole("navigation", { name: "Breadcrumb" })).getByRole("link", {
+        name: "Alpha",
+      }),
+    );
     crumb.focus();
     fireEvent.click(crumb);
 
-    // The grid's crumb goes through the shared handler, which must never move
-    // focus: only the drawer's own wrappers close-and-return.
-    expect(document.activeElement).toBe(crumb);
+    // Clicking the parent crumb makes it the page crumb, so its link is replaced
+    // by the inert span and the press lands on the shell's route fallback. The
+    // selection must still never hand focus to the drawer's own toggle (whose
+    // sheet is closed) or drop it to <body>.
+    const activeDestination = rail().querySelector<HTMLElement>(
+      'nav[aria-label="Destinations"] a[aria-current="page"]',
+    );
+    await waitFor(() => expect(document.activeElement).toBe(activeDestination));
     expect(document.activeElement).not.toBe(drawerToggle());
     expect(document.activeElement).not.toBe(document.body);
     await waitFor(() => expect(lastListAssetsParams().folder_id).toBe("folder-a"));
