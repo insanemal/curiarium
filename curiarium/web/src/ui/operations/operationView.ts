@@ -27,6 +27,89 @@ function counted(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
 }
 
+/** The two modes of the `regenerate-thumbs` workflow, as the server names them
+ *  (`thumb_regenerate.MODES`). `fill-gaps` is the server's own default, so an
+ *  absent or unrecognised mode reads with ITS words: that is what the server
+ *  runs. */
+export const THUMB_FILL_MODE = "fill-gaps";
+export const THUMB_STALE_MODE = "regenerate-stale";
+
+/** Every sentence the thumbnail workflow owns that depends on its mode, in one
+ *  row per mode. The five builders below read this table and never spell a mode
+ *  string themselves, so a third mode is one entry here rather than a branch in
+ *  every sentence. */
+type ThumbModeWords = {
+  /** The workflow as a noun phrase: the trigger's default label and the review's
+   *  aria name. */
+  label: string;
+  /** The noun `stateLine` builds its sentence around. */
+  noun: string;
+  /** The action label's verb. */
+  action: string;
+  /** The action label's zero case. */
+  nothing: string;
+  /** The count phrase the action label and the done line count. */
+  member: [string, string]; // singular, plural
+  /** The finished step's line. */
+  stepDone: string;
+  stepRunning: string;
+  stepFailed: string;
+  stepPending: string;
+  /** The finished run's verb, before the counts. */
+  doneHead: string;
+  /** The finished run's zero case, without the `Done:` prefix or the period. */
+  nothingDone: string;
+  /** The clause after the counts, given how many previews were deferred. */
+  deferredTail: (deferred: number) => string;
+};
+
+const THUMB_MODE_WORDS: Record<string, ThumbModeWords> = {
+  [THUMB_FILL_MODE]: {
+    label: "Fill missing thumbnails",
+    noun: "thumbnail fill",
+    action: "Fill",
+    nothing: "No missing thumbnails",
+    member: ["thumbnail", "thumbnails"],
+    stepDone: "filled the missing thumbnails",
+    stepRunning: "filling the missing thumbnails\u2026",
+    stepFailed: "the thumbnail fill was refused",
+    stepPending: "waiting to fill the missing thumbnails",
+    doneHead: "filled",
+    nothingDone: "no thumbnail was missing",
+    deferredTail: deferred =>
+      `, ${counted(deferred, "model preview", "model previews")} rendered by the browser.`,
+  },
+  [THUMB_STALE_MODE]: {
+    label: "Re-encode small thumbnails",
+    noun: "thumbnail rebuild",
+    action: "Re-encode",
+    nothing: "No thumbnails to re-encode",
+    member: ["thumbnail", "thumbnails"],
+    stepDone: "re-encoded the small thumbnails",
+    stepRunning: "re-encoding the small thumbnails\u2026",
+    stepFailed: "the thumbnail rebuild was refused",
+    stepPending: "waiting to re-encode the small thumbnails",
+    doneHead: "re-encoded",
+    nothingDone: "no thumbnail needed re-encoding",
+    deferredTail: deferred =>
+      `; ${counted(deferred, "model preview", "model previews")} cannot be re-encoded here - the browser renders them.`,
+  },
+};
+
+/** The words for one thumbnail mode; absent or unknown reads as `fill-gaps`,
+ *  which is the server's own default (`thumb_regenerate.DEFAULT_MODE`). */
+function thumbWords(mode: string | undefined): ThumbModeWords {
+  return THUMB_MODE_WORDS[mode ?? THUMB_FILL_MODE] ?? THUMB_MODE_WORDS[THUMB_FILL_MODE];
+}
+
+/** The `mode` a door put in its plan params, if it put one there. The panel is
+ *  generic: a workflow whose params carry a `mode` string narrates by it, and
+ *  every other workflow has none and narrates exactly as it did. */
+export function paramsMode(params: Record<string, unknown> | undefined): string | undefined {
+  const mode = params?.mode;
+  return typeof mode === "string" && mode !== "" ? mode : undefined;
+}
+
 /** One move, with both paths quoted: a path may hold spaces, and the separator
  *  between the two is the only thing that says which half is which. */
 export function operationMoveLine(move: OperationMove): string {
@@ -80,11 +163,19 @@ function stepPhrase(status: string, phrases: StepPhrases): string {
   }
 }
 
+/** The mode a finished step's own report names, if it named one: a resumed row
+ *  must narrate from the row, and a row from a build that predates the second
+ *  mode names none and reads with the fill's words. */
+function stepResultMode(step: OperationStep | undefined): string | undefined {
+  const mode = step?.result?.mode;
+  return typeof mode === "string" && mode !== "" ? mode : undefined;
+}
+
 /** The line a running operation's step reads as, driven by `op` and `status`
  *  alone - never by a count, which only the server's own result carries. A step
  *  whose `op` this client does not know is narrated with its two tokens
  *  verbatim: the client invents no word for a step it does not know. */
-export function operationStatusLine(step: OperationStep): string {
+export function operationStatusLine(step: OperationStep, mode?: string): string {
   switch (step.op) {
     case "extract":
       return stepPhrase(step.status, {
@@ -133,15 +224,18 @@ export function operationStatusLine(step: OperationStep): string {
         failed: "the mounted folder could not be walked",
         pending: "waiting to walk the mounted folder",
       });
-    case "regenerate-thumbs":
-      // One step, and it is the fill itself: only thumbnails the library was
-      // missing are written, so both halves belong in the phrase.
+    case "regenerate-thumbs": {
+      // One step, whichever mode the door asked for: the door's guess narrates a
+      // step that has not reported yet, and a finished step's own report outranks
+      // it so a reloaded row narrates from the row rather than from a prop.
+      const words = thumbWords(mode ?? stepResultMode(step));
       return stepPhrase(step.status, {
-        done: "filled the missing thumbnails",
-        running: "filling the missing thumbnails\u2026",
-        failed: "the thumbnail fill was refused",
-        pending: "waiting to fill the missing thumbnails",
+        done: words.stepDone,
+        running: words.stepRunning,
+        failed: words.stepFailed,
+        pending: words.stepPending,
       });
+    }
     default:
       return `${step.op} ${step.status}`;
   }
@@ -149,8 +243,8 @@ export function operationStatusLine(step: OperationStep): string {
 
 /** The dialog's line for one step, delegated so the Progress dialog's `stepLine`
  *  prop and this module's narration cannot drift. */
-export function stepLine(step: OperationStep): string {
-  return operationStatusLine(step);
+export function stepLine(step: OperationStep, mode?: string): string {
+  return operationStatusLine(step, mode);
 }
 
 /** One group the plan would write. The `""` bucket is the archive's own root
@@ -347,9 +441,10 @@ export function actionLabel(
       return review.target === "" ? "Scan the whole library" : `Scan '${review.target}'`;
     case "regenerate-thumbs": {
       // The count is the plan's own `members`: the rows the run would write now.
-      if (review.members === 0) return "No missing thumbnails";
+      const words = thumbWords(paramsMode(params));
+      if (review.members === 0) return words.nothing;
       const where = review.target === "" ? "the whole library" : `'${review.target}'`;
-      return `Fill ${counted(review.members, "thumbnail", "thumbnails")} in ${where}`;
+      return `${words.action} ${counted(review.members, ...words.member)} in ${where}`;
     }
     case "import-link":
       return "Import from the page";
@@ -434,8 +529,10 @@ export function statusLabel(status: string): string {
 }
 
 /** The workflow as a sentence. An unknown workflow reads verbatim: the client
- *  invents no word for a workflow it does not know, and never hides the key. */
-export function workflowLabel(workflow: string): string {
+ *  invents no word for a workflow it does not know, and never hides the key. A
+ *  workflow with two modes is named by the mode it was asked about; no mode (or
+ *  an unknown one) reads as the server's own default. */
+export function workflowLabel(workflow: string, mode?: string): string {
   switch (workflow) {
     case "create-project":
       return "Create a project";
@@ -450,7 +547,7 @@ export function workflowLabel(workflow: string): string {
     case "library-scan":
       return "Library scan";
     case "regenerate-thumbs":
-      return "Fill missing thumbnails";
+      return thumbWords(mode).label;
     case "import-link":
       return "Import a link";
     case "import-zip":
@@ -466,7 +563,7 @@ export function workflowLabel(workflow: string): string {
 
 /** The noun a workflow's status sentence is built around. Unknown workflows fall
  *  back to their own key, so the sentence still names what is running. */
-function operationNoun(workflow: string): string {
+function operationNoun(workflow: string, mode?: string): string {
   switch (workflow) {
     case "create-project":
       return "create";
@@ -481,7 +578,7 @@ function operationNoun(workflow: string): string {
     case "library-scan":
       return "scan";
     case "regenerate-thumbs":
-      return "thumbnail fill";
+      return thumbWords(mode).noun;
     case "import-link":
       return "import";
     case "import-zip":
@@ -498,8 +595,8 @@ function operationNoun(workflow: string): string {
 /** The progress dialog's line about where the runner is, for the statuses that
  *  are not an outcome. Per workflow, so "The split is queued." names the split
  *  rather than borrowing another door's noun. */
-export function stateLine(workflow: string, status: string): string {
-  const noun = operationNoun(workflow);
+export function stateLine(workflow: string, status: string, mode?: string): string {
+  const noun = operationNoun(workflow, mode);
   switch (status) {
     case "queued":
       return `The ${noun} is queued.`;
@@ -521,6 +618,7 @@ export function doneLine(
   workflow: string,
   operation: Operation,
   plan: OperationPlan | null,
+  mode?: string,
 ): string {
   switch (workflow) {
     case "split-and-create": {
@@ -573,13 +671,20 @@ export function doneLine(
       return "Done: the scan finished.";
     case "regenerate-thumbs": {
       const report = stepResult(operation, "regenerate-thumbs");
-      if (report === null) return "Done: the thumbnail fill finished without a report.";
+      // The server's own report outranks the door's guess: a resumed row narrates
+      // from the row, and the door's mode only speaks for a run that has not
+      // reported yet.
+      const step = operation.steps.find(candidate => candidate.op === "regenerate-thumbs");
+      const words = thumbWords(stepResultMode(step) ?? mode);
+      if (report === null) return `Done: the ${words.noun} finished without a report.`;
       const regenerated = stepCount(report, "regenerated");
       const deferred = stepCount(report, "deferred");
       const byKind = (report.by_kind ?? {}) as Record<string, unknown>;
       if (regenerated === 0) {
-        if (deferred === 0) return "Done: no thumbnail was missing.";
-        return `Done: no thumbnail was missing; ${counted(
+        // A deferred preview is rendered by the browser in either mode, so the
+        // zero case's suffix is the one sentence both modes share.
+        if (deferred === 0) return `Done: ${words.nothingDone}.`;
+        return `Done: ${words.nothingDone}; ${counted(
           deferred,
           "model preview is",
           "model previews are",
@@ -587,14 +692,10 @@ export function doneLine(
       }
       // A resumed row from a build that reported no breakdown reads `–`, never
       // an invented zero: the breakdown is the server's own census.
-      return `Done: filled ${counted(regenerated, "thumbnail", "thumbnails")} (${countOrDash(
+      return `Done: ${words.doneHead} ${counted(regenerated, ...words.member)} (${countOrDash(
         byKind,
         "image",
-      )} image, ${countOrDash(byKind, "model_3mf")} embedded 3MF), ${counted(
-        deferred,
-        "model preview",
-        "model previews",
-      )} rendered by the browser.`;
+      )} image, ${countOrDash(byKind, "model_3mf")} embedded 3MF)${words.deferredTail(deferred)}`;
     }
     case "mount-import": {
       const report = stepResult(operation, "mount-import");

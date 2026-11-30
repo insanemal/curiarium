@@ -2,7 +2,70 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as THREE from "three";
 
-import { SNAPSHOT_RENDERER_OPTIONS, SnapshotRendererPool } from "./snapshotRenderer";
+import {
+  SNAPSHOT_MAX_DEVICE_EDGE,
+  SNAPSHOT_RENDERER_OPTIONS,
+  SnapshotRendererPool,
+  snapshotPixelRatio,
+  snapshotSize,
+} from "./snapshotRenderer";
+import { PREVIEW_JOB_BUDGET_MS, PREVIEW_SESSION_BUDGET_MS } from "./previewQueue";
+
+/**
+ * Sources come from Vite's raw glob rather than `node:fs`, in the idiom of
+ * `noNativeDialogs.test.ts` and `fileGrantRenderSites.test.ts`: the app has no
+ * `@types/node` and must not gain one, so the glob keeps this file typechecked
+ * by the `vite/client` types already configured.
+ *
+ * Keys are relative to this test file, e.g. `"../ui/ModelViewer.tsx"`.
+ */
+const RAW_SOURCES = import.meta.glob("../**/*.{ts,tsx}", {
+  query: "?raw",
+  import: "default",
+  eager: true,
+}) as Record<string, string>;
+
+/** This test lives in `src/lib`, and glob keys are relative to it. */
+const SELF_DIR = "lib";
+
+/**
+ * Glob keys are relative to this file (`"./snapshotRenderer.ts"`,
+ * `"../ui/ModelViewer.tsx"`); resolve them to paths relative to `src` without
+ * pulling in `node:path`.
+ */
+function toSourcePath(globKey: string): string {
+  const resolved: string[] = [];
+  for (const segment of `${SELF_DIR}/${globKey}`.split("/")) {
+    if (segment === "..") resolved.pop();
+    else if (segment && segment !== ".") resolved.push(segment);
+  }
+  return resolved.join("/");
+}
+
+const TEST_FILE = /\.test\.tsx?$/;
+
+/** Every non-test `.ts`/`.tsx` source under `src`, keyed by `src`-relative path.
+ *  Tests are excluded because a test legitimately stubs `devicePixelRatio`; the
+ *  rule this guards is about production code. */
+const SOURCES: Record<string, string> = {};
+for (const [globKey, text] of Object.entries(RAW_SOURCES)) {
+  const file = toSourcePath(globKey);
+  if (!TEST_FILE.test(file)) SOURCES[file] = text;
+}
+
+/**
+ * Reads one scanned source, refusing to continue on a missing key: a glob that
+ * silently stopped matching would turn every source assertion below into a
+ * vacuous pass.
+ */
+function source(file: string): string {
+  const text = SOURCES[file];
+  if (text === undefined) {
+    const keys = Object.keys(SOURCES).sort().join(", ");
+    throw new Error(`scanned source ${file} is missing; glob keys were: ${keys}`);
+  }
+  return text;
+}
 
 type FakeRenderer = {
   domElement: HTMLCanvasElement;
@@ -56,6 +119,7 @@ function flush(): Promise<void> {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("SnapshotRendererPool renderer reuse", () => {
@@ -255,5 +319,167 @@ describe("SNAPSHOT_RENDERER_OPTIONS", () => {
       alpha: true,
       preserveDrawingBuffer: true,
     });
+  });
+});
+
+describe("snapshotPixelRatio", () => {
+  it("passes dpr 1 and dpr 2 through unchanged (AC-2)", () => {
+    vi.stubGlobal("devicePixelRatio", 1);
+    expect(snapshotPixelRatio()).toBe(1);
+
+    vi.stubGlobal("devicePixelRatio", 2);
+    expect(snapshotPixelRatio()).toBe(2);
+  });
+
+  it("caps a 3x display at 2 (AC-2)", () => {
+    vi.stubGlobal("devicePixelRatio", 3);
+    expect(snapshotPixelRatio()).toBe(2);
+  });
+
+  it("treats a zero and an absent devicePixelRatio as 1 (AC-2)", () => {
+    vi.stubGlobal("devicePixelRatio", 0);
+    expect(snapshotPixelRatio()).toBe(1);
+
+    vi.stubGlobal("devicePixelRatio", undefined);
+    expect(snapshotPixelRatio()).toBe(1);
+  });
+});
+
+describe("snapshotSize", () => {
+  it("leaves a 1024x1024 cover alone at ratio 1: a 1024x1024 device buffer, 4.0 MiB (AC-1)", () => {
+    expect(snapshotSize(1024, 1024, 1)).toEqual({ width: 1024, height: 1024 });
+  });
+
+  it("halves a 1024x1024 cover at ratio 2 so the DEVICE buffer stays 1024x1024 (AC-1)", () => {
+    // A second multiplier at the call site would ask for a 2048x2048 buffer -
+    // 16.0 MiB and 47.8 ms per frame, the measured wrong answer. The renderer
+    // already multiplies by the ratio, so the clamp has to divide by it.
+    expect(snapshotSize(1024, 1024, 2)).toEqual({ width: 512, height: 512 });
+  });
+
+  it("preserves the aspect ratio of a wide box (AC-1)", () => {
+    expect(snapshotSize(2400, 1800, 1)).toEqual({ width: 1024, height: 768 });
+  });
+
+  it("never upscales a small card at ratio 2 (AC-1)", () => {
+    expect(snapshotSize(240, 180, 2)).toEqual({ width: 240, height: 180 });
+  });
+
+  it("leaves a 300x225 card untouched at ratio 1, so its bytes do not change (AC-3)", () => {
+    expect(snapshotSize(300, 225, 1)).toEqual({ width: 300, height: 225 });
+  });
+
+  it("never returns 0 for a 1x1 box (AC-1)", () => {
+    expect(snapshotSize(1, 1, 2)).toEqual({ width: 1, height: 1 });
+  });
+
+  it("yields a 1px buffer, not NaN, for a degenerate box (AC-1)", () => {
+    const boxes: Array<[number, number]> = [
+      [0, 0],
+      [Number.NaN, Number.NaN],
+      [0, 300],
+      [Number.POSITIVE_INFINITY, 10],
+    ];
+    for (const [width, height] of boxes) {
+      const size = snapshotSize(width, height, 2);
+      expect(Number.isNaN(size.width)).toBe(false);
+      expect(Number.isNaN(size.height)).toBe(false);
+      expect(size.width).toBeGreaterThanOrEqual(1);
+      expect(size.height).toBeGreaterThanOrEqual(1);
+    }
+  });
+
+  // The renderer keeps `Math.floor(logical * ratio)` device pixels and the ratio
+  // is capped at 2, so a clamped size can never round its way past the ceiling.
+  it.each([
+    { width: 1024, height: 1024, ratio: 1 },
+    { width: 1024, height: 1024, ratio: 2 },
+    { width: 2400, height: 1800, ratio: 1 },
+    { width: 2400, height: 1800, ratio: 2 },
+    { width: 3000, height: 500, ratio: 1.5 },
+    { width: 4096, height: 2160, ratio: 2 },
+  ])(
+    "keeps the device long edge at the ceiling for $width x $height at ratio $ratio (AC-1)",
+    ({ width, height, ratio }) => {
+      const size = snapshotSize(width, height, ratio);
+      const deviceLongEdge = Math.floor(Math.max(size.width, size.height) * ratio);
+
+      expect(Math.max(width, height) * ratio).toBeGreaterThanOrEqual(SNAPSHOT_MAX_DEVICE_EDGE);
+      expect(deviceLongEdge).toBeLessThanOrEqual(SNAPSHOT_MAX_DEVICE_EDGE);
+      // Rounded, so the clamped edge may land one logical pixel short of the
+      // ceiling but never on the wrong side of it.
+      expect(deviceLongEdge).toBeGreaterThan(SNAPSHOT_MAX_DEVICE_EDGE - ratio);
+    },
+  );
+});
+
+describe("one producer of the dense-display multiplier (AC-2)", () => {
+  it("mentions devicePixelRatio in exactly one source file, lib/snapshotRenderer.ts", () => {
+    const files = Object.keys(SOURCES)
+      .filter(file => SOURCES[file].includes("devicePixelRatio"))
+      .sort();
+
+    expect(files).toEqual(["lib/snapshotRenderer.ts"]);
+  });
+
+  it("wires the interactive viewer's renderer through snapshotPixelRatio()", () => {
+    const text = source("ui/ModelViewer.tsx");
+
+    expect(text).toContain("renderer.setPixelRatio(snapshotPixelRatio())");
+  });
+
+  it("clamps generateModelSnapshot with snapshotSize() imported from ../lib/snapshotRenderer", () => {
+    const text = source("ui/ModelViewer.tsx");
+
+    expect(text).toContain("snapshotSize(");
+    expect(text).toMatch(
+      /import\s*\{[^}]*\bsnapshotSize\b[^}]*\}\s*from\s*["'][^"']*snapshotRenderer["']/,
+    );
+  });
+
+  it("hands snapshotSize the LOGICAL box, never a pre-multiplied one", () => {
+    // The ticket's literal item 1 was to multiply width and height by
+    // `min(dpr, 2)` at the call site. That is the one change this design must
+    // never make: the renderer already multiplies, so a second multiplier
+    // compounds and a 1024 cover becomes a 2048x2048 buffer at dpr 2 (measured
+    // 16.0 MiB / 47.8 ms instead of 4.0 MiB / 13.6 ms). The arguments are the
+    // caller's own logical pixels; the clamp is where the ratio is applied.
+    const text = source("ui/ModelViewer.tsx");
+
+    expect(text).toContain("const size = snapshotSize(width, height, ratio);");
+    expect(text).not.toMatch(/snapshotSize\(\s*[\w.]*\s*\*\s*ratio/);
+  });
+
+  it("sets the ratio immediately before the size, in that order, inside generateModelSnapshot", () => {
+    const text = source("ui/ModelViewer.tsx");
+    const ratioCall = "renderer.setPixelRatio(ratio)";
+    const sizeCall = "renderer.setSize(size.width, size.height, false)";
+
+    const functionStart = text.indexOf("export async function generateModelSnapshot(");
+    const ratioIndex = text.indexOf(ratioCall);
+    const sizeIndex = text.indexOf(sizeCall);
+
+    expect(functionStart).toBeGreaterThanOrEqual(0);
+    expect(ratioIndex).toBeGreaterThan(functionStart);
+    expect(sizeIndex).toBeGreaterThan(ratioIndex);
+    // Adjacent on purpose: nothing may be slipped between them, because the
+    // renderer is shared and a stale ratio silently changes the buffer size.
+    expect(text.slice(ratioIndex + ratioCall.length, sizeIndex).trim()).toBe(";");
+  });
+});
+
+describe("preview budgets absorb the snapshot ceiling (AC-10)", () => {
+  it("pins the ceiling at 1024 device pixels", () => {
+    expect(SNAPSHOT_MAX_DEVICE_EDGE).toBe(1024);
+  });
+
+  it("keeps the job and session budgets unchanged, with headroom over the worst snapshot", () => {
+    // Measured: the worst realistic snapshot, 1024x768 at dpr 2, costs 34.4 ms,
+    // and the clamped cover at dpr 2 costs 13.6 ms. Both are far inside a 6000 ms
+    // job budget and a 30000 ms session budget, so the budgets do not move with
+    // the ceiling - and a future raise of the ceiling cannot silently blow them
+    // without this test being revisited.
+    expect(PREVIEW_JOB_BUDGET_MS).toBe(6000);
+    expect(PREVIEW_SESSION_BUDGET_MS).toBe(30000);
   });
 });

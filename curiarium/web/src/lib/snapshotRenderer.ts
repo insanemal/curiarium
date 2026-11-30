@@ -33,9 +33,59 @@ export type SnapshotRendererHandle = {
 
 export type SnapshotRendererFactory = () => THREE.WebGLRenderer;
 
+/** The longest edge, in DEVICE pixels, that any snapshot's drawing buffer may
+ *  have. One decision, shared with the server: `asset_service.THUMB_MAX_EDGE`
+ *  is pinned equal to it by `curiarium/api/tests/test_pillow_thumbnails.py`, so
+ *  a preview the browser renders can never exceed what the thumbnail pipeline
+ *  would store. */
+export const SNAPSHOT_MAX_DEVICE_EDGE = 1024;
+
+/** The ONE producer of the dense-display multiplier.
+ *
+ *  The renderer multiplies every logical size by this itself, so a caller that
+ *  also multiplied its width and height would compound the two and quadruple
+ *  the pixels (measured: a 1024 cover at dpr 2 became a 2048x2048 buffer, 16.0
+ *  MiB and 47.8 ms per frame instead of 4.0 MiB and 13.6 ms). Capped at 2: a 3x
+ *  display would quadruple the pixels for no visible gain on a 300px card, and
+ *  this renderer is shared by every card on the page. */
+export function snapshotPixelRatio(): number {
+  return Math.min(window.devicePixelRatio || 1, 2);
+}
+
+/** The LOGICAL (CSS-pixel) size whose long edge, times `ratio`, fits inside
+ *  SNAPSHOT_MAX_DEVICE_EDGE.
+ *
+ *  Applied to the product of the requested size and the pixel ratio, so the
+ *  drawing buffer the renderer ends up with is at most the ceiling on its long
+ *  edge whatever the display. It never upscales (a small card keeps its
+ *  size and produces the same bytes), never returns 0 (each axis is rounded and
+ *  floored at 1, so a degenerate 0x0 or NaN box still yields a 1px buffer rather
+ *  than a NaN one), and preserves the aspect ratio.
+ *
+ *  Takes `ratio` as an argument because it is a pure geometry decision that has
+ *  to be testable without a browser, and because `generateModelSnapshot` must
+ *  clamp with the same ratio it then hands to `setPixelRatio`. */
+export function snapshotSize(
+  width: number,
+  height: number,
+  ratio: number = snapshotPixelRatio(),
+): { width: number; height: number } {
+  // A `NaN`/`Infinity` axis would survive the rounding as `NaN` under
+  // `Math.max`, so a non-finite box is treated as the empty box it is and lands
+  // on a 1px buffer instead.
+  const safeWidth = Number.isFinite(width) ? width : 0;
+  const safeHeight = Number.isFinite(height) ? height : 0;
+  const longest = Math.max(safeWidth, safeHeight) * ratio;
+  const scale = longest > SNAPSHOT_MAX_DEVICE_EDGE ? SNAPSHOT_MAX_DEVICE_EDGE / longest : 1;
+  return {
+    width: Math.max(1, Math.round(safeWidth * scale)),
+    height: Math.max(1, Math.round(safeHeight * scale)),
+  };
+}
+
 function defaultCreateRenderer(): THREE.WebGLRenderer {
   const renderer = new THREE.WebGLRenderer({ ...SNAPSHOT_RENDERER_OPTIONS });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(snapshotPixelRatio());
   return renderer;
 }
 

@@ -19,8 +19,10 @@ import {
   actionLabel,
   doneLine,
   inFlightFor,
+  paramsMode,
   stateLine,
   stepLine,
+  THUMB_STALE_MODE,
   workflowLabel,
 } from "./operationView";
 
@@ -134,10 +136,10 @@ const WORD_SHAPES: Record<string, WordShape> = {
  * reword its failures. An unknown workflow still gets readable defaults, built
  * from its own key and never from a neighbour's noun.
  */
-export function wordsFor(workflow: string): OperationWords {
+export function wordsFor(workflow: string, mode?: string): OperationWords {
   const shape = WORD_SHAPES[workflow];
   if (shape === undefined) {
-    const label = workflowLabel(workflow);
+    const label = workflowLabel(workflow, mode);
     return {
       planFailure: `Failed to plan ${label}.`,
       submitFailure: `Failed to submit ${label}.`,
@@ -148,11 +150,19 @@ export function wordsFor(workflow: string): OperationWords {
       ariaLabel: `${label} progress`,
     };
   }
+  // The thumbnail workflow's two modes own different nouns; the failure sentences
+  // must name the run the operator actually started ("the thumbnail rebuild"
+  // rather than "the thumbnail fill"). One workflow, one override - a second word
+  // table for a single key would be a table that exists to hold one entry.
+  const subject =
+    workflow === "regenerate-thumbs" && mode === THUMB_STALE_MODE
+      ? "the thumbnail rebuild"
+      : shape.subject;
   return {
-    planFailure: `Failed to plan ${shape.subject}.`,
-    submitFailure: `Failed to submit ${shape.subject}.`,
+    planFailure: `Failed to plan ${subject}.`,
+    submitFailure: `Failed to submit ${subject}.`,
     pollFailure: "Failed to read the operation.",
-    undoFailure: `Failed to undo ${shape.subject}.`,
+    undoFailure: `Failed to undo ${subject}.`,
     cancelledLine: shape.cancelledLine,
     undoLabel: shape.undoLabel,
     ariaLabel: shape.ariaLabel,
@@ -180,7 +190,8 @@ export function nothingToDo(workflow: string, review: Review): boolean {
       return review.creates === 0;
     case "regenerate-thumbs":
       // `members` is the number of rows the run would write NOW: a plan that
-      // found every thumbnail present has no step and no action to offer.
+      // found every thumbnail present has no step and no action to offer. That
+      // holds in both modes: a zero-member plan plans no step at all.
       return review.members === 0;
     default:
       return false;
@@ -318,7 +329,13 @@ export default function OperationPanel(props: Props): React.ReactElement | null 
     onOperation,
   } = props;
 
-  const copy: OperationWords = { ...wordsFor(workflow), ...words };
+  // The mode the door is going to SUBMIT, read out of its own params: the dialog
+  // must narrate the run that will actually happen (a stale door's zero plan is
+  // "no thumbnails to re-encode", not "no missing thumbnails"). After a reload
+  // the finished step's own `result.mode` still outranks this in `stepLine` and
+  // `doneLine`, so a resumed row narrates from the row.
+  const mode = paramsMode(params);
+  const copy: OperationWords = { ...wordsFor(workflow, mode), ...words };
   const prefix = dataPrefix ?? "operation";
   const [revealed, setRevealed] = React.useState(false);
   const containerRef = React.useRef<HTMLDivElement | null>(null);
@@ -512,7 +529,7 @@ export default function OperationPanel(props: Props): React.ReactElement | null 
             if (ended) run.reset();
           }}
         >
-          {triggerLabel ?? workflowLabel(workflow)}
+          {triggerLabel ?? workflowLabel(workflow, mode)}
         </button>
       )}
 
@@ -561,9 +578,9 @@ export default function OperationPanel(props: Props): React.ReactElement | null 
           canUndo
           dataPrefix={prefix}
           ariaLabel={copy.ariaLabel}
-          stateLine={status => stateLine(workflow, status)}
-          stepLine={stepLine}
-          doneLine={(operation, plan) => doneLine(workflow, operation, plan)}
+          stateLine={status => stateLine(workflow, status, mode)}
+          stepLine={step => stepLine(step, mode)}
+          doneLine={(operation, plan) => doneLine(workflow, operation, plan, mode)}
           cancelledLine={copy.cancelledLine}
           undoLabel={copy.undoLabel}
         />

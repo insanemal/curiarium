@@ -1971,6 +1971,13 @@ def _plan_regenerate_thumbs(session: Session, target: str, params: dict) -> Tupl
     submit has no work, and the review is the whole answer. Nothing here decodes
     an image (see `thumb_regenerate.plan`), and a second plan after a run counts
     only the remainder - which is the honest answer to "this cannot resume".
+
+    The MODE is deliberately NOT in `review`: `OperationReviewOut` is shared with
+    every other planner and is out of this ticket's touch set, and its OpenAPI
+    contract fixture must not move. The mode reaches the operator through the step
+    SUMMARY (which names it in words, one spelling per mode in
+    `thumb_regenerate.MODE_LABELS`) and through the step RESULT's `mode` key, while
+    the client already knows the mode it asked for.
     """
     # A parameter this planner never reads must not become part of the reviewed
     # digest: `mode` is the one input the workflow has, and its value decides
@@ -2001,7 +2008,7 @@ def _plan_regenerate_thumbs(session: Session, target: str, params: dict) -> Tupl
             {
                 "index": 0,
                 "op": "regenerate-thumbs",
-                "summary": thumb_regenerate.dry_run_summary(scope, tally),
+                "summary": thumb_regenerate.dry_run_summary(scope, tally, mode),
                 "args": {"scope": scope, "mode": mode},
             }
         )

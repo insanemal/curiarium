@@ -5,7 +5,7 @@ import { PREVIEW_MAX_ATTEMPTS, PREVIEW_RETRY_MS, PREVIEW_SETTLE_MS, previewQueue
 import type { PreviewQueue, PreviewQueueStats } from "../lib/previewQueue";
 import { ResolvedTheme } from "../lib/settings";
 import { snapshotCache } from "../lib/snapshotCache";
-import { acquireSnapshotRenderer } from "../lib/snapshotRenderer";
+import { acquireSnapshotRenderer, snapshotPixelRatio, snapshotSize } from "../lib/snapshotRenderer";
 import { buildStepGroup } from "../lib/step/buildStepGroup";
 import { parseStepInWorker, stepSizeNotice } from "../lib/step/parseStepInWorker";
 import { STEP_MAX_BYTES } from "../lib/step/protocol";
@@ -114,7 +114,7 @@ export default function ModelViewer({ url, ext, assetId, theme }: ModelViewerPro
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 1000);
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(snapshotPixelRatio());
     renderer.setSize(mount.clientWidth || 300, mount.clientHeight || 300);
     mount.appendChild(renderer.domElement);
 
@@ -831,6 +831,12 @@ function findFirstElement(node: Document | Element, localName: string) {
  * `export`ed because a bundle cover with no image is rendered on create
  * (`ui/review/bundleCovers.ts`), through the preview queue like every other
  * job: the same budgets have to bound a background render.
+ *
+ * The returned PNG is the clamped DEVICE-sized buffer at `min(dpr, 2)`, not the
+ * logical box that was asked for. Measured at the ceiling: `1024x1024` logical
+ * at dpr 1 is a 1024 buffer, 14.8 ms and 43.5 KB per snapshot; the same cover at
+ * dpr 2 is clamped to 512 logical, so it stays at the 1024 device buffer it
+ * already produced before the clamp existed.
  */
 export async function generateModelSnapshot(
   url: string,
@@ -852,12 +858,22 @@ export async function generateModelSnapshot(
     const scene = new THREE.Scene();
     scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 1.2));
     scene.add(new THREE.AmbientLight(0xffffff, 0.8));
-    const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 1000);
+    // The callers pass LOGICAL (CSS) pixels: the card's own box, or the cover
+    // constant. The renderer multiplies by the dense-display ratio itself, so the
+    // clamp has to be applied to that PRODUCT, and applied HERE so the card and
+    // `primeModelCovers` cannot disagree about what a snapshot costs.
+    const ratio = snapshotPixelRatio();
+    const size = snapshotSize(width, height, ratio);
+    const camera = new THREE.PerspectiveCamera(45, size.width / size.height, 0.1, 1000);
     ensureNotCancelled(signal);
     const { renderer, release } = await acquireSnapshotRenderer();
     try {
       ensureNotCancelled(signal);
-      renderer.setSize(width, height, false);
+      // The ratio is set immediately before `setSize` and nothing may be inserted
+      // between them: the renderer is shared, so a stale ratio from an earlier job
+      // would silently change this job's buffer size.
+      renderer.setPixelRatio(ratio);
+      renderer.setSize(size.width, size.height, false);
       scene.add(object);
 
       const box = new THREE.Box3().setFromObject(object);

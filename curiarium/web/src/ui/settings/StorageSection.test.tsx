@@ -18,11 +18,20 @@ vi.mock("./SnapshotCard", async () => {
   const react = await import("react");
   return { default: () => react.createElement("div", { "data-testid": "snapshot-card" }) };
 });
-// The thumbnail fill's door has its own suite; this file proves the section
-// composes it behind the section's own role threshold.
+// The thumbnail workflow's doors have their own suite; this file proves the
+// section composes them behind the section's own role threshold. The mock renders
+// one control PER MODE, so the section test can prove the card holds two doors
+// rather than counting a single undifferentiated widget.
 vi.mock("../review/RegenerateThumbsAction", async () => {
   const react = await import("react");
-  return { default: () => react.createElement("div", { "data-testid": "thumbs-action" }) };
+  return {
+    default: (props: { mode?: string }) =>
+      react.createElement(
+        "button",
+        { type: "button", "data-testid": "thumbs-action" },
+        props.mode ?? "fill-gaps",
+      ),
+  };
 });
 
 function makeStorage(overrides: Partial<StorageSettingsState> = {}): StorageSettingsState {
@@ -103,17 +112,27 @@ describe("StorageSection", () => {
     expect(container.querySelector('input[type="checkbox"]')).toBeNull();
   });
 
-  // The thumbnail fill is derived-data maintenance rather than library work, so
-  // it lives here (ADR 0011 decisions 9/15/16 keep the scan and the trash in
-  // REVIEW). The card is the section's own composition: the door plus its words.
-  it("composes the thumbnail card for an admin, with the door inside it", () => {
+  // The thumbnail workflow is derived-data maintenance rather than library work,
+  // so it lives here (ADR 0011 decisions 9/15/16 keep the scan and the trash in
+  // REVIEW). The card is the section's own composition: two mode doors plus the
+  // words that explain both jobs.
+  it("composes the thumbnail card for an admin, with both mode doors inside it", () => {
     const { container } = renderSection(makeStorage({ canManage: true }));
     const text = container.textContent ?? "";
 
-    expect(screen.getByTestId("thumbs-action")).toBeTruthy();
+    // ONE card, so the two triggers read as two actions on one surface.
+    expect(container.querySelectorAll('[data-thumbs-card="true"]').length).toBe(1);
+    const doors = Array.from(container.querySelectorAll('[data-testid="thumbs-action"]'));
+    expect(doors).toHaveLength(2);
+    // One door per mode, each with its own label: two triggers must not be the
+    // same button twice.
+    const modes = doors.map(door => door.textContent);
+    expect(modes).toEqual(["fill-gaps", "regenerate-stale"]);
+    expect(new Set(modes).size).toBe(2);
+
     expect(text).toContain("Thumbnails");
     expect(text).toContain("A thumbnail that already exists is never touched.");
-    expect(container.querySelector('[data-thumbs-card="true"]')).not.toBeNull();
+    expect(text).toContain("re-encoded at full size");
   });
 
   it("renders no thumbnail card for a non-admin, not even its words", () => {
@@ -123,8 +142,10 @@ describe("StorageSection", () => {
     const { container } = renderSection(makeStorage({ canManage: false }));
     const text = container.textContent ?? "";
 
-    expect(screen.queryByTestId("thumbs-action")).toBeNull();
+    expect(screen.queryAllByTestId("thumbs-action")).toHaveLength(0);
     expect(container.querySelector('[data-thumbs-card="true"]')).toBeNull();
     expect(text).not.toContain("Thumbnails");
+    expect(text).not.toContain("A thumbnail that already exists is never touched.");
+    expect(text).not.toContain("re-encoded at full size");
   });
 });

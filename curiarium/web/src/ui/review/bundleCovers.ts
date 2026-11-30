@@ -12,10 +12,19 @@ import { primeGrants } from "../../lib/fileGrants";
 import { previewQueue } from "../../lib/previewQueue";
 import { generateModelSnapshot, type SnapshotJob } from "../ModelViewer";
 
-/** Big enough for a project card, small enough that a 40 KB PNG is not a
- *  megabyte. The grid renders its own snapshots at the card's pixel size; a
- *  persisted cover outlives that layout, so it is rendered once at a fixed one. */
-export const COVER_SNAPSHOT_SIZE = 512;
+/** The DESIRED **DEVICE** long edge of a persisted cover. Not a CSS size: the
+ *  value is handed to `generateModelSnapshot` as a logical size, and the renderer
+ *  multiplies a logical size by `snapshotPixelRatio()` itself - `snapshotSize`
+ *  only divides that product back down when it would overrun the ceiling. So at
+ *  dpr 1 a cover is rendered at 1024 device px (up from 512), and at dpr 2 the
+ *  clamp brings it back to 512 logical = 1024 device, i.e. bit-for-bit what it
+ *  produced before this change.
+ *
+ *  1024 is the same ceiling as `SNAPSHOT_MAX_DEVICE_EDGE` and the server's
+ *  `asset_service.THUMB_MAX_EDGE`, so a persisted cover no longer exceeds what
+ *  the thumbnail pipeline would store. A 1024 PNG measures 43.5 KB against the
+ *  14.9 KB of the old 512 render. */
+export const COVER_SNAPSHOT_SIZE = 1024;
 
 type PrimeModelCoverOptions = {
   /** Resolves an API-relative cover path into a browser-loadable, grant-signed

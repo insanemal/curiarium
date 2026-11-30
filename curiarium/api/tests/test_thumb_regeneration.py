@@ -29,9 +29,13 @@ suite is the operation's contract, and every test names the false state it catch
   itself, a scope outside the library is a 409 that names it, and there is no
   cooldown because a fill is idempotent.
 * **a run writes only `thumbs/`** - no library file, no row but `thumb_version`.
-* **the `Mf-kynz` seam** - ONE `MODES` tuple, an unimplemented mode refused BY
-  NAME, and staleness readable from the JPEG's own header, so neither ticket needs
-  a stored geometry column.
+* **the `Mf-kynz` seam** - ONE `MODES` tuple (`fill-gaps` and
+  `regenerate-stale`), an unimplemented mode refused BY NAME, and staleness
+  readable from the JPEG's own header, so neither ticket needs a stored geometry
+  column.
+* **the two modes partition the work** - `fill-gaps` never re-encodes a thumb it
+  found, `regenerate-stale` never fills a gap, and staleness compares ONE long
+  edge against `min(source, ceiling)` so a re-encode is idempotent.
 
 Harness: the idioms `tests/test_scan_workflow.py` and
 `tests/test_enrich_workflow.py` established - one migrated database, a temp
@@ -308,6 +312,21 @@ def run_fill(client: TestClient, target: str = "") -> dict:
     return op_of(client, submitted["id"])
 
 
+def run_thumbs(client: TestClient, mode: str, target: str = "") -> dict:
+    """Plan, submit and run ONE named mode; the finished operation row is the caller's."""
+    submitted = submit(client, plan_thumbs(client, target, mode=mode))
+    run_to_completion()
+    return op_of(client, submitted["id"])
+
+
+def seed_thumb(storage: Path, asset_id: str, size: tuple[int, int]) -> Path:
+    """Write a REAL JPEG thumbnail at a chosen geometry, the way an old ceiling left one."""
+    path = storage / "thumbs" / f"{asset_id}.jpg"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", size, "red").save(path, format="JPEG")
+    return path
+
+
 def thumb_files(storage: Path) -> set[str]:
     """The names in `thumbs/` - the only directory this operation may write."""
     return {entry.name for entry in (storage / "thumbs").iterdir() if entry.is_file()}
@@ -399,6 +418,7 @@ def test_a_dry_run_counts_the_rows_per_kind_and_writes_nothing(
     step = plan["steps"][0]
     assert step["op"] == "regenerate-thumbs"
     assert "rendered by the browser" in step["summary"]
+    assert step["summary"].startswith("Fill missing thumbnails: ")
     assert "1 model preview is rendered by the browser" in step["summary"]
     assert "1 unsupported file (.stlbak 1)" in step["summary"]
     assert ".stlbak" in step["summary"]
@@ -643,6 +663,7 @@ def test_the_dry_run_sentence_names_the_largest_suffixes_and_counts_the_rest(
     summary = plan["steps"][0]["summary"]
 
     assert "9 unsupported files (" in summary
+    assert summary.startswith("Fill missing thumbnails: ")
     assert summary.count(".odd") == thumb_regenerate.SUMMARY_SUFFIX_LIMIT
     assert "and 3 more suffixes" in summary
 
@@ -728,19 +749,20 @@ def test_one_corrupt_image_fails_and_its_neighbours_still_fill(
 # --- AC-8: who may run it -----------------------------------------------------
 
 
-def test_a_contributor_may_fill_thumbnails_and_a_viewer_is_refused_on_both_requests(
+def test_a_viewer_is_refused_on_both_modes(
     client: TestClient, storage: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """AC-8. Mutation: classifying the fill at WRITE, or trusting the route's level.
+    """AC-11. Mutation: classifying a mode at WRITE, or trusting the route's level.
 
     The owner's rubric: contribute unless the action can REMOVE data. A fill writes
-    only a `thumbs/*.jpg` it found missing and re-encodes nothing that exists, so it
-    removes nothing; the table says CONTRIBUTE and both routes honour it. The viewer
-    is refused at the plan AND at the submit - the submit carries a plan_id the
-    CONTRIBUTOR was issued, so the refusal is the level and not a bad plan.
-    False states caught: a fill at WRITE that only contributors could start, and a
-    submit route that accepts any valid plan_id and defers the decision to the
-    runner.
+    only a `thumbs/*.jpg` it found missing and a stale re-encode replaces a derived
+    file it is explicitly asked to replace, so neither removes library data; the
+    table says CONTRIBUTE and both routes honour it FOR BOTH MODES. The viewer is
+    refused at the plan AND at the submit of each mode - the submit carries a
+    plan_id the CONTRIBUTOR was issued, so the refusal is the level and not a bad
+    plan. False states caught: a permission check that only guards `fill-gaps`, a
+    fill at WRITE that only contributors could start, and a submit route that
+    accepts any valid plan_id and defers the decision to the runner.
     """
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
     admin = client.post("/login", json=BREAK_GLASS)
@@ -753,38 +775,45 @@ def test_a_contributor_may_fill_thumbnails_and_a_viewer_is_refused_on_both_reque
 
     assert operations_service.WORKFLOW_LEVELS["regenerate-thumbs"] == permissions.CONTRIBUTE
 
+    # One row each mode wants: a missing thumb for `fill-gaps`, an old one for
+    # `regenerate-stale`, so a plan of either mode is non-empty work.
     write_image(storage / LIBRARY / "pikachu.png")
     register(filename="pikachu.png", mime="image/png")
-
-    planned = client.post(
-        "/operations/plan",
-        json={"workflow": "regenerate-thumbs", "target": "", "params": {}},
-        headers=bearer(contributor),
-    )
-    assert planned.status_code == 200, planned.text
+    write_image(storage / LIBRARY / "wide.png", size=(1600, 1200))
+    wide = register(filename="wide.png", mime="image/png", thumb_version=1)
+    seed_thumb(storage, wide.id, (512, 384))
 
     denied = permissions.DENY_DETAIL[permissions.CONTRIBUTE]
-    for refused in (
-        client.post(
+    for mode in thumb_regenerate.MODES:
+        params = {"mode": mode}
+        planned = client.post(
             "/operations/plan",
-            json={"workflow": "regenerate-thumbs", "target": "", "params": {}},
-            headers=bearer(viewer),
-        ),
-        client.post(
-            "/operations",
-            json={"plan_id": planned.json()["plan_id"], "idempotency_key": "viewer"},
-            headers=bearer(viewer),
-        ),
-    ):
-        assert refused.status_code == 403, refused.text
-        assert refused.json()["detail"] == denied
+            json={"workflow": "regenerate-thumbs", "target": "", "params": params},
+            headers=bearer(contributor),
+        )
+        assert planned.status_code == 200, planned.text
 
-    submitted = client.post(
-        "/operations",
-        json={"plan_id": planned.json()["plan_id"], "idempotency_key": "contributor"},
-        headers=bearer(contributor),
-    )
-    assert submitted.status_code == 202, submitted.text
+        for refused in (
+            client.post(
+                "/operations/plan",
+                json={"workflow": "regenerate-thumbs", "target": "", "params": params},
+                headers=bearer(viewer),
+            ),
+            client.post(
+                "/operations",
+                json={"plan_id": planned.json()["plan_id"], "idempotency_key": f"viewer-{mode}"},
+                headers=bearer(viewer),
+            ),
+        ):
+            assert refused.status_code == 403, refused.text
+            assert refused.json()["detail"] == denied
+
+        submitted = client.post(
+            "/operations",
+            json={"plan_id": planned.json()["plan_id"], "idempotency_key": f"contributor-{mode}"},
+            headers=bearer(contributor),
+        )
+        assert submitted.status_code == 202, submitted.text
 
 
 def test_auth_disabled_is_first_class_for_a_fill(client: TestClient, storage: Path) -> None:
@@ -981,23 +1010,25 @@ def test_the_mode_axis_is_one_tuple_and_an_unknown_mode_is_refused_by_name(
     """AC-11a-c. Mutation: a second list of modes, or a request that quietly means
     `fill-gaps`.
 
-    `MODES` is the SINGLE list a mode must be added to (Mf-kynz appends
-    `regenerate-stale` there plus one arm in `wants_thumb`, and nothing else moves),
-    so a caller asking for a mode this build does not implement is told so BY NAME
-    at plan time - a 400 whose detail contains the requested mode. Silently running
-    a gap fill for a caller who asked for staleness would report a stale library as
-    regenerated. False state caught: `mode_from` defaulting an unknown string to
-    `fill-gaps`, which is the failure the whole seam exists to prevent.
+    `MODES` is the SINGLE list a mode must be added to, and both modes this build
+    implements (`fill-gaps`, `regenerate-stale`) are in it and accepted by
+    `mode_from`, which defaults to `fill-gaps`. A caller asking for a mode this
+    build does not implement is told so BY NAME at plan time - a 400 whose detail
+    contains the requested mode. Silently running a gap fill for a caller who asked
+    for something else would report a library as regenerated when nothing was.
+    False state caught: `mode_from` defaulting an unknown string to `fill-gaps`,
+    which is the failure the whole seam exists to prevent.
     """
-    assert thumb_regenerate.MODES == ("fill-gaps",)
+    assert thumb_regenerate.MODES == ("fill-gaps", "regenerate-stale")
     assert thumb_regenerate.mode_from({"mode": "fill-gaps"}) == "fill-gaps"
+    assert thumb_regenerate.mode_from({"mode": "regenerate-stale"}) == "regenerate-stale"
     assert thumb_regenerate.mode_from({}) == "fill-gaps"
 
     write_image(storage / LIBRARY / "one.png")
     register(filename="one.png", mime="image/png")
 
-    refused = plan_thumbs(client, mode="regenerate-stale", expect=400)
-    assert "regenerate-stale" in refused["detail"]
+    refused = plan_thumbs(client, mode="turbo", expect=400)
+    assert "turbo" in refused["detail"]
 
     accepted = plan_thumbs(client, mode="fill-gaps")
     assert accepted["review"]["members"] == 1
@@ -1010,12 +1041,12 @@ def test_staleness_needs_no_stored_geometry_column(client: TestClient, storage: 
     and the answer is in the JPEG's own header: `Image.open(...).size` parses the
     SOF segment without decoding a pixel (0.73 ms measured for the kynz
     comparison), which is why neither ticket needs a stored geometry column or a
-    migration. A 900x600 original is thumbnailed into 512x341, and that geometry is
-    read back from the HEADER ONLY. False states caught: a schema that grows a
+    migration. An 1800x1200 original is thumbnailed into 1024x683, and that geometry
+    is read back from the HEADER ONLY. False states caught: a schema that grows a
     denormalised geometry column it must then keep true, and a staleness check that
     has to decode every thumb in a library to answer.
     """
-    write_image(storage / LIBRARY / "wide.png", size=(900, 600))
+    write_image(storage / LIBRARY / "wide.png", size=(1800, 1200))
     asset = register(filename="wide.png", mime="image/png")
 
     row = run_fill(client)
@@ -1025,6 +1056,364 @@ def test_staleness_needs_no_stored_geometry_column(client: TestClient, storage: 
     # `Image.open` parses the header without decoding the image (0.73 ms measured
     # for the Mf-kynz comparison), which is why the geometry needs no column.
     with Image.open(thumb) as stored:
-        assert stored.size == (512, 341)
+        assert stored.size == (1024, 683)
 
     assert not any("geometry" in column.name for column in Asset.__table__.columns)
+
+
+# --- Mf-kynz: `regenerate-stale`, the second mode -----------------------------
+
+
+def test_stale_re_encodes_a_thumb_below_the_ceiling(client: TestClient, storage: Path) -> None:
+    """AC-5a. Mutation: a mode that reports a stale thumb and never rewrites it.
+
+    A library restored before the ceiling grew keeps 512px thumbs forever: the
+    fill's "never re-encode what exists" is exactly why the second mode has to
+    exist. One 1600x1200 source with a real 512x384 thumb is old - `512 <
+    min(1600, 1024)` - so the plan is one member, the run writes 1024x768, moves
+    `thumb_version`, and leaves the LIBRARY file byte- and mtime-identical.
+    False states caught: a mode that proposes work it does not do, a re-encode
+    that serves the client a cached 512px URL because the column never moved, and
+    a "regenerate" that rewrites the original.
+    """
+    write_image(storage / LIBRARY / "big.png", size=(1600, 1200))
+    asset = register(filename="big.png", mime="image/png", thumb_version=1)
+    thumb = seed_thumb(storage, asset.id, (512, 384))
+    before = sha_and_mtime(thumb)
+    source_before = sha_and_mtime(storage / LIBRARY / "big.png")
+
+    plan = plan_thumbs(client, mode="regenerate-stale")
+    assert plan["review"]["members"] == 1, plan["review"]
+
+    row = run_thumbs(client, "regenerate-stale")
+    result = row["steps"][0]["result"]
+
+    assert row["status"] == "done", row
+    assert result["mode"] == "regenerate-stale"
+    assert result["regenerated"] == 1
+    assert result["by_kind"] == {"image": 1, "model_3mf": 0}
+    with Image.open(thumb) as stored:
+        assert stored.size == (1024, 768)
+    assert thumb_version_of(asset.id) == 2
+    assert sha_and_mtime(thumb) != before
+    assert sha_and_mtime(storage / LIBRARY / "big.png") == source_before
+
+    # And the next plan is empty: a 1024x768 thumb is what the ceiling produces
+    # from that source, so `1024 < min(1600, 1024)` is False.
+    assert plan_thumbs(client, mode="regenerate-stale")["review"]["members"] == 0
+
+
+def test_fill_gaps_never_re_encodes_a_thumb_it_found(client: TestClient, storage: Path) -> None:
+    """AC-5b. Mutation: `fill-gaps` growing a "repair small thumbs" arm.
+
+    The old promise is still the fill's whole contract: a thumb that exists is
+    never touched, whatever its geometry, so a library restored with SOME thumbs
+    keeps them byte for byte. A 512x384 thumb on a 1600x1200 source is a member
+    of `regenerate-stale` and NOT of `fill-gaps` - `wants_thumb` answers False,
+    the plan has no steps, and a direct run writes nothing. False states caught: a
+    fill that re-encodes every thumb below the ceiling (a silent whole-library
+    rewrite nobody asked for), and one where the two modes overlap.
+    """
+    write_image(storage / LIBRARY / "big.png", size=(1600, 1200))
+    asset = register(filename="big.png", mime="image/png", thumb_version=1)
+    thumb = seed_thumb(storage, asset.id, (512, 384))
+    before = sha_and_mtime(thumb)
+
+    plan = plan_thumbs(client, mode="fill-gaps")
+    assert plan["review"]["members"] == 0, plan["review"]
+    assert plan["steps"] == []
+
+    report = thumb_regenerate.run("", "fill-gaps")
+    assert report["regenerated"] == 0
+    assert sha_and_mtime(thumb) == before
+    assert thumb_version_of(asset.id) == 1
+
+
+def test_stale_never_fills_a_gap(client: TestClient, storage: Path) -> None:
+    """AC-5c. Mutation: a stale mode that also fills blanks.
+
+    The two modes partition the work: a MISSING thumb is `fill-gaps`' job, so a
+    row with no thumb is not a member of `regenerate-stale` at all - the plan has
+    no steps and a run writes no file and bumps no `thumb_version`. False states
+    caught: a regenerate mode that quietly performs a whole-library fill (which
+    is a 24-minute decode for a library that only wanted its old thumbs refreshed)
+    and an operation whose two modes are interchangeable.
+    """
+    write_image(storage / LIBRARY / "gap.png", size=(1600, 1200))
+    asset = register(filename="gap.png", mime="image/png")
+
+    plan = plan_thumbs(client, mode="regenerate-stale")
+    assert plan["review"]["members"] == 0, plan["review"]
+    assert plan["steps"] == []
+
+    report = thumb_regenerate.run("", "regenerate-stale")
+    assert report["regenerated"] == 0
+    assert report["no_bytes"] == 0
+    assert thumb_files(storage) == set()
+    assert thumb_version_of(asset.id) == 0
+
+
+def test_stale_leaves_a_thumb_at_the_ceiling_alone(client: TestClient, storage: Path) -> None:
+    """AC-5d. Mutation: a comparison that never becomes False, so a re-encode loops.
+
+    `max(stored) < min(max(source), ceiling)` is the whole staleness test. A
+    1024x768 thumb from a 1600x1200 source is exactly what the ceiling produces,
+    so it is NOT stale - `run` reports 0 regenerated and the bytes and mtime stay
+    put. A source SMALLER than the ceiling (700x500 -> 700x500) is the idempotency
+    guard that matters: without the `min(source, ceiling)` term, `700 < 1024` would
+    be True forever and that row would be re-encoded on every single run. False
+    states caught: a predicate that rewrites healthy thumbs, and one that can
+    never stop proposing the same small source.
+    """
+    write_image(storage / LIBRARY / "at.png", size=(1600, 1200))
+    at_ceiling = register(filename="at.png", mime="image/png", thumb_version=1)
+    ceiling_thumb = seed_thumb(storage, at_ceiling.id, (1024, 768))
+    ceiling_before = sha_and_mtime(ceiling_thumb)
+
+    write_image(storage / LIBRARY / "small.png", size=(700, 500))
+    small = register(filename="small.png", mime="image/png", thumb_version=1)
+    small_thumb = seed_thumb(storage, small.id, (700, 500))
+    small_before = sha_and_mtime(small_thumb)
+
+    report = thumb_regenerate.run("", "regenerate-stale")
+
+    assert report["regenerated"] == 0
+    assert report["by_kind"] == {"image": 0, "model_3mf": 0}
+    assert sha_and_mtime(ceiling_thumb) == ceiling_before
+    assert sha_and_mtime(small_thumb) == small_before
+    assert thumb_version_of(at_ceiling.id) == 1
+    assert thumb_version_of(small.id) == 1
+
+
+def test_stale_defers_a_model_to_the_browser(client: TestClient, storage: Path) -> None:
+    """AC-5e. Mutation: a stale mode that tries to encode a browser-rendered model.
+
+    A `.stl` has no embedded preview and no server-side encoder: its thumbnail is
+    a client snapshot, so the stale mode can only defer it. One `.stl` with a real
+    512x384 thumb is `deferred == 1`, the thumb is byte- and mtime-identical, and
+    `thumb_version` does not move. False states caught: a `.stl` arm that "fails"
+    the operation, and one that rewrites the client's snapshot with something the
+    server invented.
+    """
+    write_bytes(storage / LIBRARY / "mesh.stl", b"solid mesh\nendsolid mesh\n")
+    asset = register(filename="mesh.stl", mime="model/stl", thumb_version=1)
+    thumb = seed_thumb(storage, asset.id, (512, 384))
+    before = sha_and_mtime(thumb)
+
+    report = thumb_regenerate.run("", "regenerate-stale")
+
+    assert report["deferred"] == 1
+    assert report["regenerated"] == 0
+    assert report["failed"] == 0
+    assert sha_and_mtime(thumb) == before
+    assert thumb_version_of(asset.id) == 1
+
+
+def test_stale_re_extracts_an_embedded_3mf_preview(client: TestClient, storage: Path) -> None:
+    """AC-5f. Mutation: re-encoding a 3MF through `ensure_model_thumbnail`.
+
+    `ensure_model_thumbnail` returns early when a thumb exists - that is the fill's
+    idempotency - so a stale 3MF can never be refreshed through it; the run must
+    call the extractor it wraps. The embedded preview is 1600x1600 and the stored
+    thumb is 512x512, so the preview's own header measures the staleness (a `.3mf`
+    is a zip, which is why the 3MF arm reads the member's header) and the
+    re-extract lands at the ceiling. False states caught: a stale mode that
+    reports a 3MF re-encoded while the early return left the old thumb in place,
+    and one that compares the stored thumb against the ARCHIVE's (unmeasurable)
+    geometry instead of the embedded image's.
+    """
+    write_3mf(storage / LIBRARY / "bracket.3mf", preview=png_bytes((1600, 1600)))
+    asset = register(filename="bracket.3mf", mime="model/3mf", thumb_version=1)
+    thumb = seed_thumb(storage, asset.id, (512, 512))
+
+    plan = plan_thumbs(client, mode="regenerate-stale")
+    assert plan["review"]["members"] == 1, plan["review"]
+
+    row = run_thumbs(client, "regenerate-stale")
+    result = row["steps"][0]["result"]
+
+    assert row["status"] == "done", row
+    assert result["regenerated"] == 1
+    assert result["by_kind"] == {"image": 0, "model_3mf": 1}
+    with Image.open(thumb) as stored:
+        assert stored.size == (1024, 1024)
+    assert thumb_version_of(asset.id) == 2
+    assert plan_thumbs(client, mode="regenerate-stale")["review"]["members"] == 0
+
+
+def test_the_dry_run_names_its_mode(client: TestClient, storage: Path) -> None:
+    """AC-6. Mutation: one summary sentence for both modes, or a stale plan that
+    hides the number it is comparing against.
+
+    The summary is rendered verbatim in the review dialog, so it opens with the
+    mode's own label (`Fill missing thumbnails` / `Re-encode small thumbnails`,
+    the same words the web door uses) - a reviewer must know which question they
+    are answering. The stale sentence also names the live ceiling, because "small"
+    without a number is not a decision an operator can check. The suffix census
+    stays capped in BOTH modes, so the sentence cannot grow with a library's
+    suffix variety. False states caught: a stale plan that reads as a fill, a
+    stale sentence with no ceiling in it, and a second summary path that forgot
+    `SUMMARY_SUFFIX_LIMIT`.
+    """
+    write_image(storage / LIBRARY / "fresh.png")
+    register(filename="fresh.png", mime="image/png")
+    write_image(storage / LIBRARY / "wide.png", size=(1600, 1200))
+    wide = register(filename="wide.png", mime="image/png", thumb_version=1)
+    seed_thumb(storage, wide.id, (512, 384))
+    for index in range(9):
+        name = f"notes-{index}.odd{index}"
+        write_bytes(storage / LIBRARY / name, b"notes\n")
+        register(filename=name)
+
+    fill = plan_thumbs(client, mode="fill-gaps")["steps"][0]["summary"]
+    assert fill.startswith("Fill missing thumbnails: ")
+    assert "Fill missing thumbnails: 1 missing thumbnail in the whole library:" in fill
+    assert "px ceiling" not in fill
+    assert fill.count(".odd") == thumb_regenerate.SUMMARY_SUFFIX_LIMIT
+    assert "and 3 more suffixes" in fill
+
+    stale = plan_thumbs(client, mode="regenerate-stale")["steps"][0]["summary"]
+    assert stale.startswith("Re-encode small thumbnails: ")
+    assert f"{asset_service.THUMB_MAX_EDGE}px" in stale
+    assert "1 thumbnail below the 1024px ceiling in the whole library:" in stale
+    assert "so their previews stay as they are" in stale
+    assert stale.count(".odd") == thumb_regenerate.SUMMARY_SUFFIX_LIMIT
+    assert "and 3 more suffixes" in stale
+
+
+def test_the_step_result_is_the_per_kind_report_for_a_stale_run(
+    client: TestClient, storage: Path
+) -> None:
+    """AC-6b. Mutation: a stale run whose stored result is the fill's census.
+
+    The step result is what a reload renders, so the stale run must say which mode
+    it was and report ITS census: a 1600x1200 image with a 512x384 thumb and a
+    1600x1600-preview 3MF with a 512x512 thumb are both re-encoded, the `.stl` is
+    deferred. False states caught: a `mode` key left at `fill-gaps` in the stored
+    row, and a `by_kind`/`regenerated` pair that counts the fill's members.
+    """
+    write_image(storage / LIBRARY / "big.png", size=(1600, 1200))
+    png = register(filename="big.png", mime="image/png", thumb_version=1)
+    seed_thumb(storage, png.id, (512, 384))
+    write_3mf(storage / LIBRARY / "bracket.3mf", preview=png_bytes((1600, 1600)))
+    model_3mf = register(filename="bracket.3mf", mime="model/3mf", thumb_version=1)
+    seed_thumb(storage, model_3mf.id, (512, 512))
+    write_bytes(storage / LIBRARY / "mesh.stl", b"solid mesh\nendsolid mesh\n")
+    stl = register(filename="mesh.stl", mime="model/stl", thumb_version=1)
+    seed_thumb(storage, stl.id, (512, 384))
+
+    row = run_thumbs(client, "regenerate-stale")
+    result = row["steps"][0]["result"]
+
+    assert set(result) == STEP_RESULT_KEYS
+    assert result["mode"] == "regenerate-stale"
+    assert result["scope"] == ""
+    assert result["scanned"] == 3
+    assert result["regenerated"] == 2
+    assert result["by_kind"] == {"image": 1, "model_3mf": 1}
+    assert result["deferred"] == 1
+    assert result["unsupported"] == {}
+    assert result["no_bytes"] == 0
+    assert result["failed"] == 0
+
+
+def test_a_stale_re_encode_is_atomic(
+    client: TestClient, storage: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC-8. Mutation: an encoder that writes the thumb in place.
+
+    `save_thumb_image` writes a NamedTemporaryFile beside the target and only
+    replaces it after the encode succeeded, so a disk that fills up mid-encode
+    leaves the OLD thumb intact and no `.jpg` debris. The failure is reported as
+    `failed == 1` rather than inventing a thumb. False states caught: a re-encode
+    that truncates the existing thumb before it knows the new one was written
+    (which turns a stale preview into no preview at all).
+    """
+    write_image(storage / LIBRARY / "big.png", size=(1600, 1200))
+    asset = register(filename="big.png", mime="image/png", thumb_version=1)
+    thumb = seed_thumb(storage, asset.id, (512, 384))
+    before = thumb.read_bytes()
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Image.Image, "save", refuse)
+
+    report = thumb_regenerate.run("", "regenerate-stale")
+
+    assert report["failed"] == 1
+    assert report["regenerated"] == 0
+    assert thumb.read_bytes() == before
+    assert thumb_files(storage) == {f"{asset.id}.jpg"}
+    assert thumb_version_of(asset.id) == 1
+
+
+def test_a_stale_re_encode_moves_thumb_version_and_the_asset_url(
+    client: TestClient, storage: Path
+) -> None:
+    """AC-9. Mutation: a re-encode that writes the file but not the column.
+
+    `/thumb/` is served year-immutable, so the client's cache key IS the row's
+    `thumb_version`: the URL a stale re-encode must invalidate is
+    `asset_urls.thumb_url`'s `?v=`. The column goes 1 -> 2, `GET /asset/{id}`
+    answers the NEW url, and the bytes served behind `?v=2` are the file on disk.
+    False states caught: a browser that keeps showing the old 512px thumb because
+    the version never moved, and a thumb_url that names a route that does not
+    serve that file.
+    """
+    write_image(storage / LIBRARY / "big.png", size=(1600, 1200))
+    asset = register(filename="big.png", mime="image/png", thumb_version=1)
+    thumb = seed_thumb(storage, asset.id, (512, 384))
+
+    first_url = client.get(f"/asset/{asset.id}").json()["thumb_url"]
+    assert first_url == f"/thumb/{asset.id}.jpg?v=1"
+
+    run_thumbs(client, "regenerate-stale")
+
+    second_url = client.get(f"/asset/{asset.id}").json()["thumb_url"]
+    assert thumb_version_of(asset.id) == 2
+    assert second_url == f"/thumb/{asset.id}.jpg?v=2"
+    assert second_url != first_url
+
+    served = client.get(second_url)
+    assert served.status_code == 200, served.text
+    assert served.content == thumb.read_bytes()
+
+
+def test_one_ceiling_drives_the_predicate_and_the_sentence(
+    client: TestClient, storage: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC-10. Mutation: a second ceiling captured at import, or a literal in prose.
+
+    `THUMB_MAX_EDGE` is read at CALL time by both the predicate and the sentence,
+    which is what makes it ONE decision: patched to 512, a 512x384 thumb from a
+    1600x1200 source becomes current (`512 < min(1600, 512)` is False) and drops
+    out of the plan, while a 256x192 thumb is still below it and stays - and the
+    sentence compares against the same patched number. False states caught: a
+    module that imported the constant once (so a tuned ceiling silently stops
+    matching what it writes), and a summary that hard-codes the number it
+    describes.
+    """
+    write_image(storage / LIBRARY / "current.png", size=(1600, 1200))
+    current = register(filename="current.png", mime="image/png", thumb_version=1)
+    seed_thumb(storage, current.id, (512, 384))
+
+    write_image(storage / LIBRARY / "old.png", size=(1600, 1200))
+    old = register(filename="old.png", mime="image/png", thumb_version=1)
+    seed_thumb(storage, old.id, (256, 192))
+
+    monkeypatch.setattr(asset_service, "THUMB_MAX_EDGE", 512)
+
+    plan = plan_thumbs(client, mode="regenerate-stale")
+    assert plan["review"]["members"] == 1, plan["review"]
+    summary = plan["steps"][0]["summary"]
+    assert "Re-encode small thumbnails: 1 thumbnail below the 512px ceiling" in summary
+    assert "1024px" not in summary
+
+    row = run_thumbs(client, "regenerate-stale")
+    result = row["steps"][0]["result"]
+    assert result["regenerated"] == 1
+    with Image.open(storage / "thumbs" / f"{old.id}.jpg") as stored:
+        assert stored.size == (512, 384)
+    assert thumb_version_of(old.id) == 2
+    assert thumb_version_of(current.id) == 1
