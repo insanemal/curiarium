@@ -6,10 +6,8 @@ import { isImageAsset } from "../../lib/assetKinds";
 import { useFileGrants } from "../../lib/useFileGrants";
 import { PreviewThumb } from "../PreviewThumb";
 
-const FOCUS_VISIBLE =
-  "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2";
-const BUTTON_ICON = `inline-flex items-center justify-center rounded-md border border-panel-strong p-1.5 text-muted transition-colors hover:bg-panel-soft hover:text-foreground disabled:opacity-60 ${FOCUS_VISIBLE}`;
-const BUTTON_SECONDARY = `inline-flex items-center gap-1.5 rounded-md border border-panel-strong px-3 py-2 text-sm transition-colors hover:bg-panel-soft disabled:opacity-60 ${FOCUS_VISIBLE}`;
+const BUTTON_ICON = `inline-flex items-center justify-center rounded-md border border-panel-strong p-1.5 text-muted transition-colors hover:bg-panel-soft hover:text-foreground disabled:opacity-60`;
+const BUTTON_SECONDARY = `inline-flex items-center gap-1.5 rounded-md border border-panel-strong px-3 py-2 text-sm transition-colors hover:bg-panel-soft disabled:opacity-60`;
 
 type Props = {
   images: Asset[];

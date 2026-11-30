@@ -28,9 +28,7 @@ import {
   type TextCommand,
 } from "./markdownCommands";
 
-const FOCUS_VISIBLE =
-  "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2";
-const BUTTON_ICON = `inline-flex items-center justify-center rounded-md border border-panel-strong p-1.5 text-muted transition-colors hover:bg-panel-soft hover:text-foreground disabled:opacity-60 ${FOCUS_VISIBLE}`;
+const BUTTON_ICON = `inline-flex items-center justify-center rounded-md border border-panel-strong p-1.5 text-muted transition-colors hover:bg-panel-soft hover:text-foreground disabled:opacity-60`;
 
 type Props = {
   onCommand: (command: TextCommand) => void;

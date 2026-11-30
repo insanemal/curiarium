@@ -4,9 +4,7 @@ import { FolderUp, Upload } from "lucide-react";
 import { entriesFromFileList } from "../../lib/uploadTree";
 import type { ProjectAttacher } from "./useAttachToProject";
 
-const FOCUS_VISIBLE =
-  "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2";
-const BUTTON_SECONDARY = `inline-flex items-center gap-1.5 rounded-md border border-panel-strong px-3 py-2 text-sm transition-colors hover:bg-panel-soft disabled:opacity-60 ${FOCUS_VISIBLE}`;
+const BUTTON_SECONDARY = `inline-flex items-center gap-1.5 rounded-md border border-panel-strong px-3 py-2 text-sm transition-colors hover:bg-panel-soft disabled:opacity-60`;
 
 // Same list as `ui/library/uploadInputs.ts`'s `UPLOAD_ACCEPT`: everything the
 // library accepts.

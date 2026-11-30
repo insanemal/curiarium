@@ -158,14 +158,12 @@ function metadataEntries(metadata: Record<string, unknown>): MetadataEntry[] {
     });
 }
 
-const FOCUS_VISIBLE =
-  "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2";
-const BUTTON_PRIMARY = `inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-2 text-sm font-semibold transition-colors hover:bg-accent-strong disabled:opacity-60 ${FOCUS_VISIBLE}`;
-const BUTTON_SECONDARY = `inline-flex items-center gap-1.5 rounded-md border border-panel-strong px-3 py-2 text-sm transition-colors hover:bg-panel-soft disabled:opacity-60 ${FOCUS_VISIBLE}`;
-const BUTTON_DANGER = `inline-flex items-center gap-1.5 rounded-md border border-red-700/60 px-3 py-2 text-sm text-red-500 transition-colors hover:bg-red-500/10 disabled:opacity-60 ${FOCUS_VISIBLE}`;
-const BUTTON_ICON = `inline-flex items-center justify-center rounded-md border border-panel-strong p-1.5 text-muted transition-colors hover:bg-panel-soft hover:text-foreground disabled:opacity-60 ${FOCUS_VISIBLE}`;
-const INPUT_BASE = `w-full min-w-0 rounded-md border border-panel-strong bg-panel px-3 py-2 text-sm ${FOCUS_VISIBLE}`;
-const CHIP = `inline-flex items-center gap-1 rounded-full border border-panel-strong bg-panel-soft px-2.5 py-0.5 text-xs font-medium ${FOCUS_VISIBLE}`;
+const BUTTON_PRIMARY = `inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-2 text-sm font-semibold transition-colors hover:bg-accent-strong disabled:opacity-60`;
+const BUTTON_SECONDARY = `inline-flex items-center gap-1.5 rounded-md border border-panel-strong px-3 py-2 text-sm transition-colors hover:bg-panel-soft disabled:opacity-60`;
+const BUTTON_DANGER = `inline-flex items-center gap-1.5 rounded-md border border-red-700/60 px-3 py-2 text-sm text-red-500 transition-colors hover:bg-red-500/10 disabled:opacity-60`;
+const BUTTON_ICON = `inline-flex items-center justify-center rounded-md border border-panel-strong p-1.5 text-muted transition-colors hover:bg-panel-soft hover:text-foreground disabled:opacity-60`;
+const INPUT_BASE = `w-full min-w-0 rounded-md border border-panel-strong bg-panel px-3 py-2 text-sm`;
+const CHIP = `inline-flex items-center gap-1 rounded-full border border-panel-strong bg-panel-soft px-2.5 py-0.5 text-xs font-medium`;
 const EYEBROW = "text-xs font-semibold uppercase tracking-[0.14em] text-subtle";
 
 /**
@@ -183,7 +181,7 @@ function GalleryLink({ rel, children }: { rel: string; children: ReactNode }): R
       href={fileUrl(rel)}
       target="_blank"
       rel="noopener noreferrer"
-      className={`block rounded-md ${FOCUS_VISIBLE}`}
+      className={`block rounded-md`}
     >
       {children}
     </a>
@@ -853,7 +851,7 @@ export default function ProjectLanding({
                       aria-label={`Use ${asset.name} as cover`}
                       disabled={coverSavingId === asset.id}
                       onClick={() => void setAssetAsCover(asset)}
-                      className={`mt-1 w-full truncate rounded border border-panel-strong px-1 py-0.5 text-[10px] text-muted transition-colors hover:bg-panel-soft hover:text-foreground disabled:opacity-60 ${FOCUS_VISIBLE}`}
+                      className={`mt-1 w-full truncate rounded border border-panel-strong px-1 py-0.5 text-[10px] text-muted transition-colors hover:bg-panel-soft hover:text-foreground disabled:opacity-60`}
                     >
                       {coverSavingId === asset.id ? "Saving…" : "Set cover"}
                     </button>
@@ -1009,7 +1007,7 @@ export default function ProjectLanding({
                     href={project.licence_url ?? undefined}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className={`break-all text-accent underline-offset-2 hover:underline ${FOCUS_VISIBLE}`}
+                    className={`break-all text-accent underline-offset-2 hover:underline`}
                   >
                     {project.licence_url}
                   </a>
@@ -1035,7 +1033,7 @@ export default function ProjectLanding({
                     href={project.source_url ?? undefined}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className={`break-all text-accent underline-offset-2 hover:underline ${FOCUS_VISIBLE}`}
+                    className={`break-all text-accent underline-offset-2 hover:underline`}
                   >
                     {project.source_url}
                   </a>
@@ -1122,7 +1120,7 @@ export default function ProjectLanding({
               <button
                 type="button"
                 onClick={() => startEdit("description")}
-                className={`mt-2 text-sm font-semibold text-accent hover:underline ${FOCUS_VISIBLE}`}
+                className={`mt-2 text-sm font-semibold text-accent hover:underline`}
               >
                 Add a description
               </button>
@@ -1253,7 +1251,7 @@ export default function ProjectLanding({
                         <label className="flex min-w-0 cursor-pointer items-center gap-3 rounded-md px-2 py-2 hover:bg-panel-soft">
                           <input
                             type="checkbox"
-                            className={`h-4 w-4 shrink-0 ${FOCUS_VISIBLE}`}
+                            className={`h-4 w-4 shrink-0`}
                             checked={checked}
                             disabled={inProject || pickerBusy}
                             aria-label={

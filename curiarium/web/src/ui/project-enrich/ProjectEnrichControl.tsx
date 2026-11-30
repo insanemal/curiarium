@@ -62,9 +62,7 @@ const WRITE_FAILED = "Failed to save the project details.";
 /** `enrichBundles` reached no row for this key: the run answered nothing. */
 const NO_ANSWER = "The source page answered nothing for this bundle.";
 
-const FOCUS_VISIBLE =
-  "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2";
-const BUTTON_SECONDARY = `inline-flex items-center gap-1.5 rounded-md border border-panel-strong px-3 py-2 text-sm transition-colors hover:bg-panel-soft disabled:opacity-60 ${FOCUS_VISIBLE}`;
+const BUTTON_SECONDARY = `inline-flex items-center gap-1.5 rounded-md border border-panel-strong px-3 py-2 text-sm transition-colors hover:bg-panel-soft disabled:opacity-60`;
 
 function isEnrichField(value: string): value is EnrichField {
   return value === "creator" || value === "licence" || value === "licence_url";
@@ -276,7 +274,7 @@ export default function ProjectEnrichControl({
                   href={filled.source_url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className={`ml-1 text-accent underline-offset-2 hover:underline ${FOCUS_VISIBLE}`}
+                  className={`ml-1 text-accent underline-offset-2 hover:underline`}
                 >
                   {filled.source_url}
                 </a>

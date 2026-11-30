@@ -56,11 +56,9 @@ export function membersSummary(
   return summary;
 }
 
-const FOCUS_VISIBLE =
-  "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2";
-const BUTTON_PRIMARY = `inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-2 text-sm font-semibold transition-colors hover:bg-accent-strong disabled:opacity-60 ${FOCUS_VISIBLE}`;
-const BUTTON_SECONDARY = `inline-flex items-center gap-1.5 rounded-md border border-panel-strong px-3 py-2 text-sm transition-colors hover:bg-panel-soft disabled:opacity-60 ${FOCUS_VISIBLE}`;
-const INPUT_BASE = `w-full min-w-0 rounded-md border border-panel-strong bg-panel px-3 py-2 text-sm ${FOCUS_VISIBLE}`;
+const BUTTON_PRIMARY = `inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-2 text-sm font-semibold transition-colors hover:bg-accent-strong disabled:opacity-60`;
+const BUTTON_SECONDARY = `inline-flex items-center gap-1.5 rounded-md border border-panel-strong px-3 py-2 text-sm transition-colors hover:bg-panel-soft disabled:opacity-60`;
+const INPUT_BASE = `w-full min-w-0 rounded-md border border-panel-strong bg-panel px-3 py-2 text-sm`;
 
 /**
  * "Add to project…" picker for an existing selection (Mf-1sfc).
@@ -211,7 +209,7 @@ export default function ProjectPickerDialog({
                     <input
                       type="radio"
                       name="add-to-project"
-                      className={`h-4 w-4 shrink-0 ${FOCUS_VISIBLE}`}
+                      className={`h-4 w-4 shrink-0`}
                       aria-label={project.name}
                       checked={selectedId === project.id}
                       disabled={busy}

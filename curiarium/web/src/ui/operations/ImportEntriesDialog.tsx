@@ -284,7 +284,7 @@ export default function ImportEntriesDialog(props: Props): React.ReactElement {
             // the list's single tab stop, this container is its focus home.
             tabIndex={-1}
             onKeyDown={handleListKeyDown}
-            className="border border-panel-strong rounded-md max-h-[360px] overflow-auto"
+            className="border border-panel-strong rounded-md max-h-[360px] overflow-auto p-1"
           >
             {entries.map((entry, index) => {
               const reason = exclusionReason(entry, reasons);

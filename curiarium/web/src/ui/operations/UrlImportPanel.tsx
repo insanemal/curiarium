@@ -27,9 +27,7 @@ type Props = {
   onUnauthorized?: () => void;
 };
 
-const FOCUS_VISIBLE =
-  "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2";
-const INPUT_BASE = `rounded-md border border-panel-strong bg-panel-soft px-2 py-1.5 text-sm ${FOCUS_VISIBLE}`;
+const INPUT_BASE = `rounded-md border border-panel-strong bg-panel-soft px-2 py-1.5 text-sm`;
 const SECONDARY_BUTTON =
   "px-3 py-2 rounded-md border border-panel-strong text-sm disabled:opacity-60";
 

@@ -6,7 +6,7 @@ import { ExternalLink } from "lucide-react";
  * page cannot drift apart; consumers may compose it with their own spacing.
  */
 const LICENCE_CHIP_CLASS =
-  "inline-flex items-center gap-1 rounded-full border border-panel-strong bg-panel-soft px-2.5 py-0.5 text-xs font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2";
+  "inline-flex items-center gap-1 rounded-full border border-panel-strong bg-panel-soft px-2.5 py-0.5 text-xs font-medium";
 
 /** A missing licence is dashed and muted so it never reads as a real term. */
 const UNKNOWN_CHIP_CLASS = `${LICENCE_CHIP_CLASS} border-dashed text-subtle`;
