@@ -255,8 +255,15 @@ export default function AssetPage({
   );
 
   const document = asset ? documentPreviewState(asset) : null;
+  // Both readers on this page load SIGNED bytes: the PDF frame and the text
+  // body. `/file/` refuses markup inline, so an html/svg row gets no inline rel
+  // at all and its download link keeps the unsigned base path.
   const inlineRel =
-    asset && document?.kind === "pdf" && !document.tooLarge
+    asset &&
+    document &&
+    (document.kind === "pdf" || document.kind === "text") &&
+    !document.tooLarge &&
+    documentServesInline(asset, "file")
       ? inlinePreviewRel(asset.url)
       : null;
   // Prime what the body is about to ask the browser to load. An unsigned
@@ -277,6 +284,54 @@ export default function AssetPage({
       documentServesInline(asset, "file"),
   );
   const [pdfProbe, setPdfProbe] = useState<PdfProbeStatus>("idle");
+
+  /**
+   * The reader this page owns: `/file/` serves this row as plain text and the cap
+   * allows it. Markup is excluded by the route predicate, which is why the whole
+   * body of the effect below can be a plain fetch of `text/plain`.
+   */
+  const textReadable = Boolean(
+    asset &&
+      document &&
+      document.kind === "text" &&
+      !document.tooLarge &&
+      documentServesInline(asset, "file"),
+  );
+  const [textBody, setTextBody] = useState<string | null>(null);
+  const [textError, setTextError] = useState<string | null>(null);
+
+  // One read per URL, AFTER `grantsReady`: the URL is signed, so this request is
+  // also the body's grant warm-up. Aborted on cleanup, because a superseded read
+  // must not repaint a page that has already moved on.
+  useEffect(() => {
+    if (!textReadable || !grantsReady || assetUrl === null) {
+      setTextBody(null);
+      setTextError(null);
+      return;
+    }
+    const controller = new AbortController();
+    let cancelled = false;
+    setTextBody(null);
+    setTextError(null);
+    (async () => {
+      try {
+        const res = await fetch(assetFilePreviewUrl(assetUrl), { signal: controller.signal });
+        if (!res.ok) throw new Error(`Failed to load preview (HTTP ${res.status})`);
+        const body = await res.text();
+        if (!cancelled) setTextBody(body);
+      } catch (err) {
+        if (cancelled || controller.signal.aborted) return;
+        console.error(err);
+        setTextError(
+          err instanceof Error && err.message ? err.message : "Failed to load preview",
+        );
+      }
+    })();
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [assetUrl, textReadable, grantsReady]);
 
   /**
    * The one probe per URL. React 18 StrictMode runs effects twice on mount in
@@ -350,28 +405,68 @@ export default function AssetPage({
     if (!grantsReady) return <p className="text-sm opacity-70">Preparing preview...</p>;
     if (!document) return renderPreviewContent(previewed, "modal", theme);
     if (document.kind === "text") {
-      // A text document is a DOWNLOAD on this page: the inline reader lives in the
-      // supporting-file modal, and `renderPreviewContent` would say "Preview
-      // unavailable" about a file the API serves quite happily as `text/plain`.
-      // The reason the download is the only way in differs though, and the route
-      // predicate is what tells them apart - `/file/` refuses markup inline
-      // outright (a same-origin frame would be stored XSS), while plain text IS
-      // served inline and simply has no reader here.
-      const textDownload = "Text documents download rather than preview on this page.";
-      const markupDownload =
-        "This is a web page: the API never serves one inline. Download it instead.";
-      const sentence = documentServesInline(previewed, "file") ? textDownload : markupDownload;
+      // `/file/` refuses markup inline (a same-origin frame would be stored
+      // XSS), and this page never hands bytes to a frame anyway: the readable
+      // case is READ HERE and painted as text, exactly like the supporting-file
+      // modal does - no Markdown parsing, because `/file/?inline=1` answers
+      // `text/plain; charset=utf-8` and a parser would only re-open the door the
+      // route closed. Markup keeps the download it has always had.
+      if (!documentServesInline(previewed, "file")) {
+        return (
+          <div className="flex flex-col items-center gap-2 p-4 text-center text-sm text-muted">
+            <p>This is a web page: the API never serves one inline. Download it instead.</p>
+            <FileDownloadLink
+              className="underline underline-offset-2"
+              rel={previewed.url}
+              filename={previewed.filename}
+            >
+              {documentPreviewLabel(previewed, "text")}
+            </FileDownloadLink>
+          </div>
+        );
+      }
+      // The cap is a client-side gate BEFORE the fetch, so an over-cap row never
+      // pulls a megabyte it would refuse to paint.
+      if (document.tooLarge) {
+        return (
+          <div className="flex flex-col items-center gap-2 p-4 text-center text-sm text-muted">
+            <p>This text file is too large to preview inline.</p>
+            <FileDownloadLink
+              className="underline underline-offset-2"
+              rel={previewed.url}
+              filename={previewed.filename}
+            >
+              {documentPreviewLabel(previewed, "text")}
+            </FileDownloadLink>
+          </div>
+        );
+      }
+      if (textError !== null) {
+        return (
+          <div className="flex flex-col items-center gap-2 p-4 text-center text-sm text-muted">
+            <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+              {textError}
+            </p>
+            <FileDownloadLink
+              className="underline underline-offset-2"
+              rel={previewed.url}
+              filename={previewed.filename}
+            >
+              {documentPreviewLabel(previewed, "text")}
+            </FileDownloadLink>
+          </div>
+        );
+      }
+      if (textBody === null) {
+        return <p className="text-sm opacity-70">Loading preview...</p>;
+      }
+      // `<pre>` is load-bearing: preflight makes it monospace, and its content is
+      // text, never markup. `whitespace-pre-wrap` keeps a log's line breaks
+      // without the horizontal scroll a single long CSV line would force.
       return (
-        <div className="flex flex-col items-center gap-2 p-4 text-center text-sm text-muted">
-          <p>{sentence}</p>
-          <FileDownloadLink
-            className="underline underline-offset-2"
-            rel={previewed.url}
-            filename={previewed.filename}
-          >
-            {documentPreviewLabel(previewed, "text")}
-          </FileDownloadLink>
-        </div>
+        <pre className="h-full w-full overflow-auto whitespace-pre-wrap break-words p-4 text-left text-xs">
+          {textBody}
+        </pre>
       );
     }
     if (document.kind !== "pdf") return renderPreviewContent(previewed, "modal", theme);

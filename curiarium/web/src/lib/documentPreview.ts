@@ -13,7 +13,7 @@
 import { formatBytes } from "./format";
 
 /**
- * The most text the modal will fetch and render. Past this the UI offers the
+ * The most text a reader will fetch and render. Past this the UI offers the
  * download instead: a megabyte of text is already more than a screen can use,
  * and the point of the inline read is skimming, not paging through a log.
  */
