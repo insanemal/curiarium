@@ -40,6 +40,7 @@ import { PreparedPrintSummary, renderPreviewContent } from "../asset-grid/previe
 import { extOf, formatMissingSince } from "../asset-grid/assetGridMeta";
 import { useAssetActions } from "../asset-grid/useAssetActions";
 import AssetFacts from "./AssetFacts";
+import AssetNav from "./AssetNav";
 import { useAssetDetail } from "./useAssetDetail";
 
 export type AssetPageProps = {
@@ -425,6 +426,7 @@ export default function AssetPage({
 
   return (
     <section className="flex flex-col gap-4">
+      <AssetNav name={asset.name} folderId={asset.folder_id ?? null} folders={folders} />
       <div className="flex flex-col gap-1">
         <h1 className="text-2xl font-semibold">{asset.name}</h1>
         {/* The grid card's two-line identity, at page scale. */}

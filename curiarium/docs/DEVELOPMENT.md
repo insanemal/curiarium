@@ -227,6 +227,20 @@ Two layers prove the route instead, and both run in `make verify`:
   `assetHref` stops formatting the singular prefix or an href is built under
   `/assets/`.
 
+## Going back from a page that has a trail
+
+`web/src/lib/navigation.ts` records where a navigation came from IN the entry it
+pushed: `navigate(to)` stores the path it left under `mvFrom` in
+`history.state`, and a replace keeps the entry's own state, because a replace
+rewrites where the entry points and not where it was entered from.
+`goBack(fallback)` is then one function: it calls `window.history.back()` only
+when the entry on screen carries an origin different from the current path, and
+`navigate(fallback)` otherwise. Per-entry state rather than a module stack is
+what survives a reload and stays in step with the browser's own Forward/Back; a
+stack would claim history the browser does not have. The traversal is
+asynchronous - `popstate` arrives a tick later - so a test observes Back only
+after a `waitFor`, and the page unmounts through the ordinary route change.
+
 ## The proposal engine (one implementation behind the CLI and the API)
 
 `curiarium/api/proposal_engine.py` is the only copy of the rules that answer "what

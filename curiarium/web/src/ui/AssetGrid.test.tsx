@@ -2467,7 +2467,13 @@ describe("AssetGrid card surface", () => {
     fireEvent.click(within(cardFor(assets[0].id)).getByRole("link", { name: assets[0].name }));
 
     expect(window.location.pathname).toBe(assetHref(assets[0].id));
-    expect(pushState).toHaveBeenCalledWith(null, "", assetHref(assets[0].id));
+    // The new entry records the folder it left, which is what lets the asset
+    // page's Back button return HERE rather than to the library (Mf-tr3i).
+    expect(pushState).toHaveBeenCalledWith(
+      { mvFrom: "/library/folders/7" },
+      "",
+      assetHref(assets[0].id),
+    );
     expect(replaceState).not.toHaveBeenCalled();
     pushState.mockRestore();
     replaceState.mockRestore();

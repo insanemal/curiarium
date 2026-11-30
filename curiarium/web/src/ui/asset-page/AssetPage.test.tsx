@@ -304,6 +304,44 @@ describe("AssetPage", () => {
     expect(screen.getByRole("complementary", { name: "Main" })).toBeTruthy();
   });
 
+  it("trails the folder ancestry from the list its folder picker already fetched", async () => {
+    installServerRow(makeAsset({ folder_id: "8" }));
+    foldersApi.listFolders.mockResolvedValue([
+      { id: "7", name: "Cubes", tags: [] },
+      { id: "8", name: "Tiny", tags: [], parent_id: "7" },
+    ]);
+    renderInShell();
+
+    const nav = await screen.findByRole("navigation", { name: "Breadcrumb" });
+    expect(within(nav).getAllByRole("link").map(link => link.textContent)).toEqual([
+      "Library",
+      "Cubes",
+      "Tiny",
+    ]);
+    expect(screen.getByRole("button", { name: "Back" })).toBeTruthy();
+    // One read of `/folders` for BOTH the picker and the trail: the ancestry is
+    // the list the page already holds, never a second request.
+    expect(foldersApi.listFolders).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders no trail and no Back while there is no row to trail", async () => {
+    // Still loading: nothing names the page yet, so nothing claims to.
+    api.getAsset.mockReturnValue(new Promise<never>(() => {}));
+    renderInShell();
+
+    expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+
+    // The gone case: the API has no such row, so the same absence holds.
+    cleanup();
+    api.getAsset.mockRejectedValue(new AssetNotFoundError("Load asset failed"));
+    renderInShell({ assetId: "missing" });
+    await screen.findByRole("heading", { name: "Not found" });
+
+    expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+  });
+
   it("renders the model viewer, the image and the LightBurn preview at page scale", async () => {
     const stl = makeAsset();
     installServerRow(stl);

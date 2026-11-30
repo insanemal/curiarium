@@ -3,7 +3,7 @@ import type { MouseEvent, ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-import { currentPath, navigate, subscribeToLocation } from "../lib/navigation";
+import { currentPath, goBack, navigate, subscribeToLocation } from "../lib/navigation";
 import { parseRoute, redirectFor } from "../lib/route";
 import Link from "./Link";
 import { useRoute } from "./useRoute";
@@ -74,6 +74,70 @@ describe("navigate", () => {
     expect(window.history.length).toBe(before);
     expect(listener).not.toHaveBeenCalled();
     expect(window.location.pathname).toBe("/library");
+  });
+
+  it("records the path it left in the new entry's state", () => {
+    act(() => navigate("/projects"));
+
+    // The origin travels IN the entry, so a reload still knows where Back leads
+    // and the browser's own Forward/Back walks the same entries this does.
+    expect(window.history.state).toEqual({ mvFrom: "/library" });
+  });
+
+  it("preserves the entry's recorded origin through a replace", () => {
+    window.history.replaceState({ mvFrom: "/projects/abc" }, "", "/library");
+
+    act(() => navigate("/review", { replace: true }));
+
+    // A replace rewrites where this entry points, not where it was entered
+    // from: the entry is the same entry, so its origin is still the project.
+    expect(window.history.state).toEqual({ mvFrom: "/projects/abc" });
+    expect(window.location.pathname).toBe("/review");
+  });
+});
+
+describe("goBack", () => {
+  // A spy on `window.history.back` calls through by default, so a case that
+  // expects the traversal still gets it; the restore keeps the next case clean.
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("returns to the recorded origin with history.back()", async () => {
+    window.history.replaceState(null, "", "/projects/abc");
+    const back = vi.spyOn(window.history, "back");
+    act(() => navigate("/asset/a1"));
+
+    act(() => goBack("/library"));
+
+    // jsdom queues the traversal, exactly as a browser does, so the address bar
+    // is only readable once `popstate` has been delivered.
+    await waitFor(() => expect(window.location.pathname).toBe("/projects/abc"));
+    expect(back).toHaveBeenCalledTimes(1);
+  });
+
+  it("falls back when the entry records no origin", () => {
+    // A cold deep link: the entry on screen was never pushed by this app.
+    window.history.replaceState(null, "", "/asset/a1");
+    const back = vi.spyOn(window.history, "back");
+
+    act(() => goBack("/library/folders/7"));
+
+    expect(back).not.toHaveBeenCalled();
+    expect(window.location.pathname).toBe("/library/folders/7");
+  });
+
+  it("pushes nothing when the fallback is the path already on screen", () => {
+    window.history.replaceState(null, "", "/library");
+    const before = window.history.length;
+    const back = vi.spyOn(window.history, "back");
+
+    act(() => goBack("/library"));
+
+    // No origin to return to and nowhere to go: the operator keeps the entry
+    // they already have.
+    expect(window.history.length).toBe(before);
+    expect(back).not.toHaveBeenCalled();
   });
 });
 
