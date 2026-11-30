@@ -97,6 +97,10 @@ export type LibraryScanStatus = {
   running: boolean;
   started_at: number | null;
   finished_at: number | null;
+  /** The folder the run declared and walked, library-relative. `""` is the
+   *  whole library; anything else is a bounded walk that never looked outside
+   *  that folder. */
+  scope: string;
   registered: number;
   known: number;
   ignored: number;
@@ -182,12 +186,15 @@ function tallyFromStep(step: OperationStep | undefined): ScanTally {
  * every field is read off it and nothing is guessed: `running` is the row's own
  * status (`queued` and `running` mean a walk holds the slot, and so does a row
  * the server refused with `SCAN_ALREADY_RUNNING`), the times are the row's in
- * epoch seconds, and the counts are the scan step's report. A client that
- * derived any of this itself would drift from the runner the moment the
- * workflow changed.
+ * epoch seconds, and the counts are the scan step's report. The scope is the
+ * row's own `target` - the folder the runner declared - where `""` is the whole
+ * library. A client that derived any of this itself would drift from the runner
+ * the moment the workflow changed.
  */
 export function scanStatusFromOperation(row: Operation | null): LibraryScanStatus {
-  if (!row) return { running: false, started_at: null, finished_at: null, ...zeroTally() };
+  if (!row) {
+    return { running: false, started_at: null, finished_at: null, scope: "", ...zeroTally() };
+  }
   const refused = row.status === "failed" && row.error === SCAN_ALREADY_RUNNING;
   return {
     // The refusal is the scan slot speaking, not this operation failing: the
@@ -195,6 +202,7 @@ export function scanStatusFromOperation(row: Operation | null): LibraryScanStatu
     running: row.status === "queued" || row.status === "running" || refused,
     started_at: epochSeconds(row.started_at),
     finished_at: epochSeconds(row.finished_at),
+    scope: row.target,
     ...tallyFromStep(row.steps.find(step => step.status !== "pending")),
   };
 }

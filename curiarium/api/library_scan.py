@@ -42,7 +42,9 @@ How a scan behaves:
   stopped;
 * counters are per run and describe this scan only. ``registered`` counts rows
   that were actually committed; a row that failed and was rolled back is
-  ``failed``, never ``registered``;
+  ``failed``, never ``registered``; a scoped run's ``missing`` counts absences
+  inside the scope that run walked, so it is not a library total - the client
+  labels it with that scope;
 * folder rows are created only for a directory that had a file to register in
   this run - never eagerly on directory entry. A walk over real directories (the
   storage scan, mount copy mode) gives its folder rows the real relative path,

@@ -119,6 +119,7 @@ function idleScanStatus() {
     running: false,
     started_at: 1_700_000_000,
     finished_at: 1_700_000_010,
+    scope: "",
     registered: 0,
     known: 1,
     ignored: 0,

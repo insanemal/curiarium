@@ -276,6 +276,7 @@ function makeStatus(overrides: Partial<LibraryScanStatus> = {}): LibraryScanStat
     running: false,
     started_at: 1_700_000_000,
     finished_at: 1_700_000_010,
+    scope: "",
     registered: 3,
     known: 1,
     ignored: 0,
@@ -1014,9 +1015,11 @@ describe("App missing queue coherence (Mf-1tx3)", () => {
     expect(document.body.textContent).not.toMatch(/is on disk/);
   });
 
-  it("still calls a clean card Re-scan clean", async () => {
-    // The anti-over-correction guard: a card Re-scan that checked every file
-    // must clear the queue's previous "could not check" verdict.
+  it("does not call a folder-scoped card Re-scan clean, but still clears a failed verdict", async () => {
+    // The anti-over-correction guard: a card Re-scan that failed nothing must
+    // clear the queue's previous "could not check" verdict. A card's file sits
+    // in a folder, so the run it starts is FOLDER-scoped: it clears the verdict
+    // without claiming the whole library was checked.
     getQueueStatusMock.mockResolvedValue(makeStatus({ finished_at: 100, failed: 2, missing: 1 }));
     listAssetsMock.mockImplementation(async params => ({
       items: params?.missing === true ? [missingAsset] : [],
@@ -1024,7 +1027,14 @@ describe("App missing queue coherence (Mf-1tx3)", () => {
     }));
     getAssetCountsMock.mockResolvedValue({ total: 9, unfiled: 0, missing: 1 });
     startCardScanMock.mockResolvedValue(makeStatus({ running: true, finished_at: null }));
-    getCardScanStatusMock.mockResolvedValue(makeStatus({ finished_at: 200, failed: 0, missing: 1 }));
+    getCardScanStatusMock.mockResolvedValue(
+      makeStatus({
+        finished_at: 200,
+        failed: 0,
+        missing: 1,
+        scope: "import/2-color_standing_cat_62536",
+      }),
+    );
 
     await renderApp();
     await openQueue();
@@ -1035,7 +1045,15 @@ describe("App missing queue coherence (Mf-1tx3)", () => {
     const card = await findCard(missingAsset.id);
     fireEvent.click(within(openCardMenu(card)).getByRole("menuitem", { name: "Re-scan" }));
 
-    await waitFor(() => expect(document.body.textContent).toMatch(/every check passed/));
+    // The header names the folder the run walked, so it does not present the
+    // scoped counters as a whole-library all-clear.
+    await waitFor(() =>
+      expect(document.body.textContent).toMatch(/which walked import\/2-color_standing_cat_62536/),
+    );
+    // The failed verdict is cleared...
+    expect(document.body.textContent).not.toMatch(/could not check every file/);
+    // ...without claiming every check passed.
+    expect(document.body.textContent).not.toMatch(/every check passed/);
     // The file is still missing, so the row remains and no empty state appears.
     expect(document.querySelector(`[data-asset-id="${missingAsset.id}"]`)).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/Every file an asset points at is on disk/);

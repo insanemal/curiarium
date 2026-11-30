@@ -180,8 +180,10 @@ export default function AssetGridBody({
 
       {/* Flag-truth when the scan status is unknown: an unknown scan is not
           evidence that nothing is missing, so the "on disk" sentence renders
-          only for `clean`. The repo has already shipped two labels that lied
-          about an empty list; this is not the third. */}
+          only for `clean`. A folder-scoped run is `partial`: it may clear an
+          empty queue inside the folder it walked, but it never says the rest of
+          the library is accounted for. The repo has already shipped two labels
+          that lied about an empty list; this is not the third. */}
       {missingOnly && !loading && !items.length && !error && narrowed && (
         <div className="text-sm opacity-70" data-missing-empty-filter>
           <p className="font-medium">No missing files match this filter</p>
@@ -193,6 +195,8 @@ export default function AssetGridBody({
           <p className="font-medium">No missing files flagged</p>
           {missingScan === "clean" ? (
             <p>Every file an asset points at is on disk.</p>
+          ) : missingScan === "partial" ? (
+            <p>The last scan walked one folder, so files outside it were not checked. Run a whole-library scan before trusting an empty queue.</p>
           ) : missingScan === "failed" ? (
             <p>The last scan did not finish, so some missing files may not be listed yet. Run a scan again before trusting an empty queue.</p>
           ) : (
