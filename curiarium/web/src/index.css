@@ -26,6 +26,36 @@
   --mv-model-emissive: #94a3b8;
 }
 
+/* Density tokens are LENGTHS for spacing and box geometry only: padding, gaps,
+   preview height, row height. No colour lives here, so there is no contrast
+   obligation to satisfy. They are declared on `html` (the comfortable default)
+   and on `html[data-density="compact"]`, which keeps them outside the five
+   theme blocks `palette.test.ts` parses — they are deliberately NOT part of its
+   `REQUIRED_TOKENS`. Density is a browser-local preference applied as
+   `data-density` on `<html>`; before any preference is stored the `html` block
+   is what a first paint uses. */
+html {
+  --mv-density-card-pad: 12px;
+  --mv-density-card-gap: 8px;
+  --mv-density-card-preview-h: 160px;
+  --mv-density-row-pad-y: 6px;
+  --mv-density-row-thumb: 40px;
+  --mv-density-rail-row-min-h: 38px;
+  --mv-density-rail-gap: 12px;
+  --mv-density-rail-pad-x: 14px;
+}
+
+html[data-density="compact"] {
+  --mv-density-card-pad: 8px;
+  --mv-density-card-gap: 6px;
+  --mv-density-card-preview-h: 128px;
+  --mv-density-row-pad-y: 4px;
+  --mv-density-row-thumb: 32px;
+  --mv-density-rail-row-min-h: 32px;
+  --mv-density-rail-gap: 8px;
+  --mv-density-rail-pad-x: 12px;
+}
+
 html.dark {
   --mv-bg: #0a0b0c;
   --mv-panel: rgba(15, 23, 42, 0.86);
@@ -181,6 +211,12 @@ html, body, #root { height: 100%; }
      the only thing `hidden` still means is "the narrow sheet is closed". */
   .library-rail[hidden] { display: none; }
 
+  /* The card's own box, tokenised: the virtual grid's row estimate is derived
+     from the same numbers, so a density change and the spacer math can never
+     disagree. No literal height/padding utilities stay on these elements. */
+  .asset-card-preview { height: var(--mv-density-card-preview-h); }
+  .asset-card-body { padding: var(--mv-density-card-pad); gap: var(--mv-density-card-gap); }
+
   /* The single header row above the shell: the rail's drawer toggle and the
      destination on the left, identity and theme on the right. It sits outside
      the rail, so it owns its padding and no margins the rail's padding used to
@@ -192,7 +228,10 @@ html, body, #root { height: 100%; }
   }
 
   .sidebar-shell {
-    @apply h-full w-[19rem] min-w-[19rem] flex flex-col gap-3 border-r px-3.5 pb-3 pt-4;
+    @apply h-full w-[19rem] min-w-[19rem] flex flex-col border-r pb-3 pt-4;
+    gap: var(--mv-density-rail-gap);
+    padding-left: var(--mv-density-rail-pad-x);
+    padding-right: var(--mv-density-rail-pad-x);
     background:
       linear-gradient(180deg, color-mix(in srgb, var(--mv-panel-strong) 96%, var(--mv-accent) 4%), var(--mv-panel-strong));
     border-color: var(--mv-border);
@@ -288,7 +327,8 @@ html, body, #root { height: 100%; }
   .sidebar-tree-node { @apply relative min-w-0; }
 
   .sidebar-tree-row {
-    @apply flex min-h-[38px] w-full items-center gap-1 rounded-lg border border-transparent pr-1.5 text-[13px] transition-colors;
+    @apply flex w-full items-center gap-1 rounded-lg border border-transparent pr-1.5 text-[13px] transition-colors;
+    min-height: var(--mv-density-rail-row-min-h);
     color: var(--mv-text-muted);
   }
 
@@ -617,7 +657,8 @@ html, body, #root { height: 100%; }
   .review-list { @apply flex min-w-0 flex-col gap-px; }
 
   .review-row {
-    @apply grid items-center gap-3 rounded-lg border border-transparent px-2.5 py-1.5 text-[12px] transition-colors;
+    @apply grid items-center gap-3 rounded-lg border border-transparent px-2.5 text-[12px] transition-colors;
+    padding-block: var(--mv-density-row-pad-y);
     grid-template-columns: 2.5rem minmax(0, 1.6fr) minmax(0, 1.4fr) 7.5rem minmax(0, 1fr) 6rem;
     color: var(--mv-text-muted);
     cursor: default;
@@ -650,7 +691,9 @@ html, body, #root { height: 100%; }
      not settled yet - precisely so the six-track grid on `.review-row` never
      shifts, rather than offering a broken image. */
   .review-thumb {
-    @apply grid h-10 w-10 place-items-center overflow-hidden rounded-md border;
+    @apply grid place-items-center overflow-hidden rounded-md border;
+    width: var(--mv-density-row-thumb);
+    height: var(--mv-density-row-thumb);
     border-color: var(--mv-border-strong);
     background: var(--mv-panel-soft);
   }

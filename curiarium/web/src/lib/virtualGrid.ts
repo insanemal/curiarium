@@ -9,27 +9,80 @@
  * estimate is used instead.
  *
  * Everything in this module is pure so the geometry can be unit-tested
- * without a DOM.
+ * without a DOM. The density import is `import type` only, so it is erased at
+ * compile time and this module stays free of React and of the DOM.
  */
+
+import type { Density } from "./density";
 
 /** Minimum width of one card, mirrored by the grid's `grid-template-columns`. */
 export const CARD_MIN_WIDTH_PX = 260;
 /** Gap between cards and between rows, mirrored by Tailwind's `gap-4`. */
 export const GRID_GAP_PX = 16;
-/**
- * Height assumed for a row until it has actually been measured.
- *
- * This number is DERIVED, not measured: there is no browser harness in
- * `curiarium/web` and jsdom returns zero rects, so the estimate is itemised
- * from the card's box instead. A card is h-40 preview (160 px) + p-3 (24 px)
- * + 2 px border + name (20) + fact line (15) + filename (15) + attribution
- * (16) + tag row (22) + footer (28) + five `gap-2` gaps (40) = 342, rounded
- * up to 344. A slight overshoot is safer than an undershoot for scroll
- * stability; the grouped mode is the non-virtualised safety net.
- */
-export const ESTIMATED_ROW_HEIGHT = 344;
 /** Extra rows rendered above and below the viewport (and the column count). */
 export const OVERSCAN_ROWS = 2;
+
+/** A card's 1 px border on each side. */
+export const CARD_BORDER_PX = 2;
+/** The name line (`text-sm`). */
+export const CARD_NAME_PX = 20;
+/** The fact line (`text-[11px]`). */
+export const CARD_FACT_PX = 15;
+/** The filename line (`text-[11px]`). */
+export const CARD_FILENAME_PX = 15;
+/** The attribution line (`text-xs`). */
+export const CARD_ATTRIBUTION_PX = 16;
+/** The tag row: a `TagBadge` or the "No tags" span. */
+export const CARD_TAG_ROW_PX = 22;
+/** The footer row: the `Select` checkbox and the kebab trigger. */
+export const CARD_FOOTER_PX = 28;
+/** How many `gap`-sized gaps separate the body's blocks. */
+export const CARD_BODY_GAPS = 5;
+
+/**
+ * The density-dependent part of a card's box, in CSS pixels: the preview's
+ * height and the body's padding and gap. These are the SAME numbers the
+ * stylesheet's `--mv-density-*` tokens carry, so the estimate below cannot
+ * drift from what the card actually renders.
+ */
+export const CARD_BOX = {
+  comfortable: { preview: 160, pad: 12, gap: 8 },
+  compact: { preview: 128, pad: 8, gap: 6 },
+} as const;
+
+/** Sum of the density-independent vertical terms of a card's box. */
+export const CARD_FIXED_PX =
+  CARD_BORDER_PX +
+  CARD_NAME_PX +
+  CARD_FACT_PX +
+  CARD_FILENAME_PX +
+  CARD_ATTRIBUTION_PX +
+  CARD_TAG_ROW_PX +
+  CARD_FOOTER_PX;
+
+/**
+ * Height assumed for a row until it has actually been measured, itemised from
+ * the card's box for `density` and rounded up to a multiple of 4.
+ *
+ * The box is DERIVED, not measured: there is no browser harness in
+ * `curiarium/web` and jsdom returns zero rects, so the estimate is built from
+ * the same tokens the card's CSS uses - the density's preview height plus two
+ * paddings plus the fixed type/footer terms plus one gap per body gap. A
+ * slight overshoot is safer than an undershoot for scroll stability; the
+ * grouped mode is the non-virtualised safety net.
+ */
+export function estimatedRowHeight(density: Density): number {
+  const box = CARD_BOX[density];
+  const raw =
+    box.preview +
+    2 * box.pad +
+    CARD_FIXED_PX +
+    CARD_BODY_GAPS * box.gap;
+  return Math.ceil(raw / 4) * 4;
+}
+
+/** The default (comfortable) row height: 344 px. */
+export const ESTIMATED_ROW_HEIGHT = estimatedRowHeight("comfortable");
 
 function isPositive(value: number | undefined): value is number {
   return typeof value === "number" && Number.isFinite(value) && value > 0;

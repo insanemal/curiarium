@@ -1,13 +1,24 @@
 import { describe, expect, it } from "vitest";
 
+import css from "../index.css?raw";
 import {
+  CARD_ATTRIBUTION_PX,
+  CARD_BODY_GAPS,
+  CARD_BORDER_PX,
+  CARD_BOX,
+  CARD_FACT_PX,
+  CARD_FILENAME_PX,
+  CARD_FOOTER_PX,
   CARD_MIN_WIDTH_PX,
+  CARD_NAME_PX,
+  CARD_TAG_ROW_PX,
   ESTIMATED_ROW_HEIGHT,
   GRID_GAP_PX,
   OVERSCAN_ROWS,
   chunkRows,
   colsForWidth,
   computeVirtualWindow,
+  estimatedRowHeight,
   rowHeightAt,
   rowOffsets,
   rowsTotal,
@@ -242,5 +253,98 @@ describe("computeVirtualWindow", () => {
         overscanRows: 0,
       }),
     ).toEqual({ startRow: 1, endRow: 1 });
+  });
+});
+
+/** Every top-level `selector { ... }` block of the sheet, keyed by its selector. */
+function topLevelBlocks(sheet: string): Map<string, string> {
+  const blocks = new Map<string, string>();
+  // Comments can contain braces, so they are stripped before depth counting.
+  const text = sheet.replace(/\/\*[\s\S]*?\*\//g, "");
+  let depth = 0;
+  let selector = "";
+  let body = "";
+  let buffer = "";
+  for (const char of text) {
+    if (char === "{") {
+      depth += 1;
+      if (depth === 1) {
+        selector = buffer.trim();
+        body = "";
+      }
+      buffer = "";
+    } else if (char === "}") {
+      depth -= 1;
+      if (depth === 0) blocks.set(selector, body);
+      buffer = "";
+    } else if (char === ";") {
+      if (depth === 1) body += `${buffer};`;
+      buffer = "";
+    } else if (depth <= 1) {
+      buffer += char;
+    }
+  }
+  return blocks;
+}
+
+const CSS_BLOCKS = topLevelBlocks(css);
+
+/** The `--mv-density-*` declarations of the top-level block `selector`. */
+function densityTokens(selector: string): Map<string, string> {
+  const tokens = new Map<string, string>();
+  const body = CSS_BLOCKS.get(selector) ?? "";
+  for (const match of body.matchAll(/(--mv-density-[a-z-]+)\s*:\s*([^;]+);/g)) {
+    tokens.set(match[1], match[2].trim());
+  }
+  return tokens;
+}
+
+/** The density-independent terms, summed the way `estimatedRowHeight` does. */
+const FIXED_TERMS =
+  CARD_BORDER_PX +
+  CARD_NAME_PX +
+  CARD_FACT_PX +
+  CARD_FILENAME_PX +
+  CARD_ATTRIBUTION_PX +
+  CARD_TAG_ROW_PX +
+  CARD_FOOTER_PX;
+
+describe("estimatedRowHeight", () => {
+  it("is the comfortable default, 344, and the exported constant names it", () => {
+    expect(ESTIMATED_ROW_HEIGHT).toBe(344);
+    expect(estimatedRowHeight("comfortable")).toBe(344);
+    expect(ESTIMATED_ROW_HEIGHT).toBe(estimatedRowHeight("comfortable"));
+  });
+
+  it("is 292 at compact density, and smaller than comfortable", () => {
+    expect(estimatedRowHeight("compact")).toBe(292);
+    expect(estimatedRowHeight("compact")).toBeLessThan(estimatedRowHeight("comfortable"));
+  });
+
+  it("rounds every density up to a multiple of 4", () => {
+    for (const density of ["comfortable", "compact"] as const) {
+      expect(estimatedRowHeight(density) % 4, density).toBe(0);
+    }
+  });
+
+  it("is derived from the itemised terms, not from two magic numbers", () => {
+    for (const density of ["comfortable", "compact"] as const) {
+      const box = CARD_BOX[density];
+      const raw = box.preview + 2 * box.pad + FIXED_TERMS + CARD_BODY_GAPS * box.gap;
+      expect(estimatedRowHeight(density), density).toBe(Math.ceil(raw / 4) * 4);
+    }
+  });
+
+  it("matches the token values the stylesheet actually ships", () => {
+    const comfortable = densityTokens("html");
+    const compact = densityTokens('html[data-density="compact"]');
+
+    expect(CARD_BOX.comfortable.preview).toBe(Number.parseInt(comfortable.get("--mv-density-card-preview-h") as string, 10));
+    expect(CARD_BOX.comfortable.pad).toBe(Number.parseInt(comfortable.get("--mv-density-card-pad") as string, 10));
+    expect(CARD_BOX.comfortable.gap).toBe(Number.parseInt(comfortable.get("--mv-density-card-gap") as string, 10));
+
+    expect(CARD_BOX.compact.preview).toBe(Number.parseInt(compact.get("--mv-density-card-preview-h") as string, 10));
+    expect(CARD_BOX.compact.pad).toBe(Number.parseInt(compact.get("--mv-density-card-pad") as string, 10));
+    expect(CARD_BOX.compact.gap).toBe(Number.parseInt(compact.get("--mv-density-card-gap") as string, 10));
   });
 });

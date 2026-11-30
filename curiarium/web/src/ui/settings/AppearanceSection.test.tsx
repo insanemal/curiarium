@@ -119,3 +119,60 @@ describe("AppearanceSection themes and previews", () => {
     expect(next.theme).toEqual(settings.theme);
   });
 });
+
+describe("AppearanceSection density", () => {
+  beforeEach(() => {
+    installMemoryStorage();
+    window.localStorage.clear();
+    resetSettingsCache();
+    document.documentElement.removeAttribute("data-density");
+  });
+
+  afterEach(() => {
+    cleanup();
+    document.documentElement.removeAttribute("data-density");
+  });
+
+  it("offers exactly two density radios inside one group", () => {
+    renderSection(loadSettings());
+
+    const comfortable = screen.getByRole("radio", { name: /Comfortable/ }) as HTMLInputElement;
+    const compact = screen.getByRole("radio", { name: /Compact/ }) as HTMLInputElement;
+    // Two options, one group: the radios share a name and carry the values the
+    // stored preference is compared against.
+    expect(comfortable.name).toBe("density");
+    expect(compact.name).toBe("density");
+    expect(comfortable.value).toBe("comfortable");
+    expect(compact.value).toBe("compact");
+  });
+
+  it("reflects the stored preference", () => {
+    window.localStorage.setItem("curiarium_density", "compact");
+
+    renderSection(loadSettings());
+
+    expect((screen.getByRole("radio", { name: /Compact/ }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole("radio", { name: /Comfortable/ }) as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("writes the preference locally and never through the settings object", () => {
+    window.localStorage.setItem("curiarium_density", "compact");
+    const onChange = renderSection(loadSettings());
+
+    fireEvent.click(screen.getByRole("radio", { name: /Comfortable/ }));
+
+    // Density is a browser-local preference, not an `AppSettings` key: the
+    // section must not hand it to the settings writer.
+    expect(window.localStorage.getItem("curiarium_density")).toBe("comfortable");
+    expect(document.documentElement.dataset.density).toBe("comfortable");
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("keeps the theme's Default badge as the only one on the screen", () => {
+    renderSection(loadSettings());
+
+    // The density panel adds no badge, so the brand default is still the single
+    // "Default" on the section.
+    expect(screen.getAllByText("Default")).toHaveLength(1);
+  });
+});

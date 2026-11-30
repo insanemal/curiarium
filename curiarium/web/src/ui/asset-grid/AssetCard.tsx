@@ -152,7 +152,7 @@ const AssetCard = React.memo(function AssetCard({
           no query and no side-channel store: the URL is the only navigation
           state, which is what makes a card shareable (ADR 0012/0013). */}
       <div
-        className="h-40 relative cursor-pointer"
+        className="asset-card-preview relative cursor-pointer"
         onDoubleClick={() => navigate(assetHref(item.id))}
         title="Double-click to open"
         onClick={event => event.stopPropagation()}
@@ -167,7 +167,7 @@ const AssetCard = React.memo(function AssetCard({
           <span className="font-semibold text-red-700 dark:text-red-300">File missing</span>
         </div>
       )}
-      <div className="p-3 flex flex-col gap-2">
+      <div className="asset-card-body flex flex-col">
         {item.prepared_print && <PreparedPrintSummary prepared={item.prepared_print} />}
         <Link
           to={assetHref(item.id)}
