@@ -628,21 +628,28 @@ unparseable variable leaves the other three overrides in force.
 
 ## Web security header settings
 
-Owned by `web/30-security-headers.sh`, which regenerates
-`/etc/nginx/security-headers.conf` at container start and is included by the
-Nginx server block and by every location that declares its own `add_header`.
-An empty value means "use the built-in default"; the literal value `off` omits
-that one header.
+Owned by `web/30-security-headers.sh`, which regenerates two snippets at
+container start: `/etc/nginx/security-headers.conf` for pages and
+`/etc/nginx/frame-headers.conf` for the one regex location serving the two file
+routes the asset detail page frames (`/api/file/…` and
+`/api/asset/<id>/files/<fid>`). The page snippet is included in the Nginx server
+block and in every location that declares its own `add_header`; the frame
+snippet is included only by that regex location. When headers are enabled both
+carry the same six headers — a location that declares any `add_header` inherits
+none — and differ only in `X-Frame-Options` and the CSP's `frame-ancestors`:
+`DENY` and `'none'` on pages, `SAMEORIGIN` and `'self'` on the two framed
+routes. An empty value means "use the built-in default"; the literal value `off`
+omits that one header from both files.
 
 | Variable | Current default | Effect |
 |---|---|---|
-| `SECURITY_HEADERS_ENABLED` | `true` | Master switch. `false` writes an empty header file so no security header is sent. |
+| `SECURITY_HEADERS_ENABLED` | `true` | Master switch. `false` writes two comment-only snippets, so no security header is sent on either kind of response. |
 | `SECURITY_HEADERS_CONTENT_TYPE_OPTIONS` | `nosniff` | `X-Content-Type-Options` value. |
 | `SECURITY_HEADERS_REFERRER_POLICY` | `strict-origin-when-cross-origin` | `Referrer-Policy` value. |
-| `SECURITY_HEADERS_FRAME_OPTIONS` | `DENY` | `X-Frame-Options` value. The default CSP also sets `frame-ancestors 'none'`. |
+| `SECURITY_HEADERS_FRAME_OPTIONS` | `DENY` on pages, `SAMEORIGIN` on the two framed file routes | `X-Frame-Options` value, written verbatim into both emitted header files. The default CSP matches: `frame-ancestors 'none'` on pages, `'self'` on the two framed file routes. An explicit `DENY` therefore also blocks the asset page's PDF viewer. |
 | `SECURITY_HEADERS_PERMISSIONS_POLICY` | `camera=(), microphone=(), geolocation=()` | `Permissions-Policy` value. |
 | `SECURITY_HEADERS_HSTS` | `max-age=31536000` | `Strict-Transport-Security` value. No `includeSubDomains`, no `preload` by default. |
-| `SECURITY_HEADERS_CSP` | built-in policy | `Content-Security-Policy` value. The built-in policy allows `'self'` plus the origin of an absolute `VITE_API_URL` (or `<PUBLIC_URL>/api`) in `connect-src` and `img-src`. |
+| `SECURITY_HEADERS_CSP` | built-in policy | `Content-Security-Policy` value. The built-in policy allows `'self'` plus the origin of an absolute `VITE_API_URL` (or `<PUBLIC_URL>/api`) in `connect-src` and `img-src`, and carries `frame-ancestors 'none'` on pages but `'self'` on the two framed file routes. An explicit override is written verbatim into both emitted files, so a policy carrying `frame-ancestors 'none'` re-blanks the asset page's PDF frame. |
 
 Values are validated before they are written into Nginx configuration: a value
 containing a double quote, `$`, a backslash, or control characters is rejected

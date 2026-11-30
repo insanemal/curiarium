@@ -209,6 +209,20 @@ for web_url in "http://localhost:$web_port/" "http://localhost:$web_port/api/hea
   assert_header "$web_url" content-security-policy 'default-src'
 done
 
+# The asset detail page renders a PDF in an <iframe> at this URL shape, so only
+# the two file route shapes may be exempt from the DENY asserted just above:
+# nginx.conf gives them their own regex location with the framable header
+# snippet, and every other /api/ path keeps DENY (Mf-cn1w). No grant is minted
+# and the id is fixed on purpose, so a 401 or 404 is the expected status here -
+# `add_header ... always` emits on error responses too, which is exactly the
+# point. The DENY assertions on `/` and `/api/health` above are the other half
+# of this check: the exception must not leak onto a data route.
+framable_file_url="http://localhost:$web_port/api/file/00000000-0000-0000-0000-000000000001/probe.pdf?inline=1"
+assert_header "$framable_file_url" x-frame-options SAMEORIGIN
+assert_header "$framable_file_url" content-security-policy "frame-ancestors 'self'"
+
+echo "Framable file-route check passed: /api/file/<id>/<name>?inline=1 is SAMEORIGIN with frame-ancestors 'self', beside the DENY on / and /api/health."
+
 assert_header "http://localhost:$web_port/runtime-config.js" cache-control no-store
 
 # The client builds the asset detail page at the SINGULAR `/asset/<id>`, and
