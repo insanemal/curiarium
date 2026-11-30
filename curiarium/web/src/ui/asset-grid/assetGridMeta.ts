@@ -36,10 +36,13 @@ export type RefreshOpts = {
 /**
  * What the last storage scan said about the flag set. `unknown` covers both "no
  * scan has completed in this session" and "the advisory status read failed",
- * and it must never be rendered as "everything is on disk": the three states
- * are three different sentences.
+ * and it must never be rendered as "everything is on disk". `clean` may only be
+ * claimed by a finished, failure-free run that declared the WHOLE library; a
+ * folder-scoped run is `partial` even when it failed nothing, because files
+ * outside that folder were never checked. The four states are four different
+ * sentences.
  */
-export type MissingScanOutcome = "unknown" | "clean" | "failed";
+export type MissingScanOutcome = "unknown" | "clean" | "failed" | "partial";
 
 /**
  * One bucket of a grouped sort (a folder or a file type). `path` is the

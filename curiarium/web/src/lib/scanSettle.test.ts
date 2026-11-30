@@ -44,6 +44,7 @@ const RUNNING: LibraryScanStatus = {
   running: true,
   started_at: 1,
   finished_at: null,
+  scope: "",
   registered: 0,
   known: 0,
   ignored: 0,
@@ -261,6 +262,7 @@ describe("scanStatusFromOperation", () => {
       running: false,
       started_at: null,
       finished_at: null,
+      scope: "",
       registered: 0,
       known: 0,
       ignored: 0,
@@ -268,6 +270,15 @@ describe("scanStatusFromOperation", () => {
       failed: 0,
       errors: [],
     });
+  });
+
+  it("reads the scope the operation row declared, and '' for the whole library", () => {
+    // The row's own `target` is the folder the runner declared and walked; the
+    // client never derives it from the step's report.
+    expect(scanStatusFromOperation(operationRow({ target: "import/Moai" })).scope).toBe(
+      "import/Moai",
+    );
+    expect(scanStatusFromOperation(null).scope).toBe("");
   });
 
   it("reads a queued scan as running with nothing counted yet", () => {
@@ -320,6 +331,7 @@ describe("scanStatusFromOperation", () => {
       running: false,
       started_at: Date.parse("2026-01-01T00:00:00Z") / 1000,
       finished_at: Date.parse("2026-01-01T00:00:10Z") / 1000,
+      scope: "",
       registered: 3,
       known: 1,
       ignored: 2,

@@ -105,6 +105,7 @@ function makeStatus(overrides: Partial<LibraryScanStatus> = {}): LibraryScanStat
     running: false,
     started_at: 1_700_000_000,
     finished_at: 1_700_000_010,
+    scope: "",
     registered: 3,
     known: 1,
     ignored: 0,
@@ -162,6 +163,13 @@ function listCall(index: number) {
 /** The empty-state block and which outcome it claims, or null if there is none. */
 function emptyStateMarker(container: HTMLElement): string | null {
   return container.querySelector("[data-missing-empty]")?.getAttribute("data-missing-empty") ?? null;
+}
+
+/** The header's "last refreshed" line, which is where the queue states what the
+ *  last scan may claim. Queried on its own so a claim that only survived on a
+ *  sibling surface cannot satisfy a header assertion. */
+function headerLabel(): Promise<HTMLElement> {
+  return screen.findByText(/Flagged set from the last|No completed scan is known/);
 }
 
 beforeEach(() => {
@@ -326,6 +334,31 @@ describe("MissingFilesReviewView empty state", () => {
 
     expect(await screen.findByText("Every file an asset points at is on disk.")).toBeTruthy();
     expect(emptyStateMarker(container)).toBe("clean");
+  });
+
+  it("the header claims every check passed only for a whole-library clean run", async () => {
+    renderView({ state: makeState({ scan: makeStatus({ failed: 0, scope: "" }) }) });
+
+    expect((await headerLabel()).textContent).toMatch(/every check passed/);
+  });
+
+  it("the header names the folder the last scan walked and does not claim every check passed", async () => {
+    const { container } = renderView({
+      state: makeState({ scan: makeStatus({ failed: 0, scope: "import/2-color_standing_cat_62536" }) }),
+    });
+
+    // The claim is read off the header's own line, not the document: the scan
+    // action beside it prints `Walked: <scope>` too, and a header that dropped
+    // the folder must fail this case on its own.
+    const label = await headerLabel();
+    expect(label.textContent).toContain("import/2-color_standing_cat_62536");
+    expect(label.textContent).toMatch(/files outside it were not checked/);
+    expect(label.textContent).not.toMatch(/every check passed/);
+    expect(document.body.textContent).not.toMatch(/every check passed/);
+    // The empty queue follows the same honesty: a scoped run never says the
+    // whole library is on disk.
+    await waitFor(() => expect(emptyStateMarker(container)).toBe("partial"));
+    expect(screen.queryByText(/is on disk/)).toBeNull();
   });
 
   it("stays flag-truth when the scan status is unknown", async () => {

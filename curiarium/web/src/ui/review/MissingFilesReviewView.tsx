@@ -1,5 +1,6 @@
 import type { RefObject } from "react";
 
+import type { LibraryScanStatus } from "../../lib/api/settings";
 import type { EngravingSettings, PreviewSettings, ResolvedTheme, SlicerSettings } from "../../lib/settings";
 import AssetGrid from "../asset-grid/AssetGrid";
 import type { MissingScanOutcome } from "../asset-grid/assetGridMeta";
@@ -39,13 +40,21 @@ type Props = {
 
 /**
  * What the header's "last refreshed" line may claim, per scan outcome. Only a
- * clean scan says the flag set is complete.
+ * whole-library run that finished with no failures may claim completeness, so a
+ * folder-scoped run names the folder it walked and says what that leaves out.
  */
-const SCAN_LABELS: Record<MissingScanOutcome, string> = {
-  unknown: "No completed scan is known for this session",
-  clean: "Flagged set from the last completed scan; every check passed",
-  failed: "Flagged set from the last scan, which could not check every file",
-};
+function scanLabel(scan: LibraryScanStatus | null, outcome: MissingScanOutcome): string {
+  switch (outcome) {
+    case "clean":
+      return "Flagged set from the last completed scan; every check passed";
+    case "failed":
+      return "Flagged set from the last scan, which could not check every file";
+    case "partial":
+      return `Flagged set from the last scan, which walked ${scan?.scope || "one folder"}; files outside it were not checked`;
+    case "unknown":
+      return "No completed scan is known for this session";
+  }
+}
 
 /**
  * The Missing files queue: the rescan surface plus the real `AssetGrid` pinned to
@@ -97,7 +106,7 @@ export default function MissingFilesReviewView({
       explanation="Files an asset still points at that the last scan could not find. Nothing is deleted from here: re-scan once the file is back, or forget the entry to drop the row."
       count={missingCount}
       countTitle={describeQueueCount("missing", missingCount)}
-      lastRefreshedLabel={SCAN_LABELS[missingScan]}
+      lastRefreshedLabel={scanLabel(state.scan, missingScan)}
       onRefresh={onRefresh}
     >
       <LibraryScanPanel

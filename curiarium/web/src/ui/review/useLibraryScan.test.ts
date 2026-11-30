@@ -35,6 +35,7 @@ function makeStatus(overrides: Partial<LibraryScanStatus> = {}): LibraryScanStat
     running: false,
     started_at: 1_700_000_000,
     finished_at: FINISHED_AT,
+    scope: "",
     registered: 3,
     known: 1,
     ignored: 0,
@@ -425,8 +426,19 @@ describe("scanOutcome (only a clean scan may claim a clean disk)", () => {
     expect(scanOutcome(makeStatus({ running: false, finished_at: null }))).toBe("unknown");
   });
 
-  it("is clean only for a finished scan with no failures", () => {
-    expect(scanOutcome(makeStatus({ failed: 0 }))).toBe("clean");
+  it("only a walk that declared the whole library may claim a clean disk", () => {
+    expect(scanOutcome(makeStatus({ failed: 0, scope: "" }))).toBe("clean");
+    expect(scanOutcome(makeStatus({ failed: 0, scope: "import" }))).toBe("partial");
+  });
+
+  it("a scoped run that failed nothing clears a previous failed verdict", () => {
+    // `partial` is a finished, failure-free run: it must never read as `failed`
+    // (nothing broke) nor as `unknown` (the run did finish).
+    expect(scanOutcome(makeStatus({ failed: 0, scope: "import" }))).toBe("partial");
+  });
+
+  it("failed outranks scope: a scoped run that could not check everything is not clean", () => {
+    expect(scanOutcome(makeStatus({ failed: 1, scope: "import" }))).toBe("failed");
   });
 
   it("is failed when the finished scan could not check every file", () => {

@@ -33,6 +33,7 @@ function makeStatus(overrides: Partial<LibraryScanStatus> = {}): LibraryScanStat
     running: false,
     started_at: 1_700_000_000,
     finished_at: 1_700_000_010,
+    scope: "",
     registered: 3,
     known: 1,
     ignored: 0,
@@ -284,6 +285,42 @@ describe("ScanStorageAction", () => {
     renderAction(makeState({ scan: makeStatus({ registered: 3, known: 1, missing: 1, failed: 0 }) }));
 
     expect(screen.getByText("Last scan: 3 new, 1 known, 1 missing, 0 failed")).toBeTruthy();
+  });
+
+  it("names what the last scan walked, and claims no coverage while it runs", () => {
+    const { container, unmount } = renderAction(
+      makeState({ scan: makeStatus({ finished_at: 1_700_000_010, scope: "" }) }),
+    );
+    expect(container.querySelector("[data-scan-scope]")?.textContent).toBe(
+      "Walked: the whole library",
+    );
+    unmount();
+
+    renderAction(makeState({ scan: makeStatus({ scope: "import/Moai" }) }));
+    expect(screen.getByText("Walked: import/Moai")).toBeTruthy();
+    cleanup();
+
+    // A walk holding the slot has not checked anything yet, so it claims no
+    // coverage.
+    renderAction(
+      makeState({ scan: makeStatus({ running: true, finished_at: null, scope: "import/Moai" }) }),
+    );
+    expect(screen.queryByText(/Walked:/)).toBeNull();
+    cleanup();
+
+    // A run that stopped without recording a finish is not a walked scope either.
+    renderAction(
+      makeState({ scan: makeStatus({ running: false, finished_at: null, scope: "import/Moai" }) }),
+    );
+    expect(screen.queryByText(/Walked:/)).toBeNull();
+    cleanup();
+
+    // It is a READ: a viewer sees the coverage line too.
+    renderAction(makeState({ scan: makeStatus({ scope: "import/Moai" }) }), {
+      surface: "panel",
+      canContribute: false,
+    });
+    expect(screen.getByText("Walked: import/Moai")).toBeTruthy();
   });
 
   it("shows the error line the host reports", () => {

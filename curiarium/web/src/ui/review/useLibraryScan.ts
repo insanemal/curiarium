@@ -56,13 +56,21 @@ const POLL_MS = 1500;
 /**
  * A pure read of what the last scan said, so the empty state cannot guess:
  * `as of the last scan the flag pass completed with no failures` (clean),
- * `it ran but could not check everything` (failed), and `we do not know`
- * (unknown - no completed scan this session, one still running, or the
- * advisory status read failed). Only `clean` may claim a clean disk.
+ * `it ran but could not check everything` (failed), `it finished clean but only
+ * walked one folder` (partial), and `we do not know` (unknown - no completed
+ * scan this session, one still running, or the advisory status read failed).
+ * Only `clean` may claim a clean disk.
+ *
+ * This under-claims on purpose: a scoped run is `partial` even if a
+ * whole-library scan also ran recently, because the newest row is the only
+ * evidence the client has. `partial` still CLEARS a previous `failed` verdict,
+ * because it is a finished, failure-free run. `failed` outranks `partial`: a
+ * scoped run that could not check everything must not read as a clean subset.
  */
 export function scanOutcome(scan: LibraryScanStatus | null): MissingScanOutcome {
   if (!scan || scan.running || scan.finished_at == null) return "unknown";
-  return scan.failed > 0 ? "failed" : "clean";
+  if (scan.failed > 0) return "failed";
+  return scan.scope === "" ? "clean" : "partial";
 }
 
 /**

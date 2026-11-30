@@ -45,6 +45,14 @@ function scanLine(scan: LibraryScanStatus): string {
   return `Last scan: ${scan.registered} new, ${scan.known} known, ${scan.missing} missing, ${scan.failed} failed`;
 }
 
+/** What the last scan walked. `null` while a walk holds the slot or before a
+ *  run has recorded its finish: an unfinished run has not checked anything yet,
+ *  so it may not claim coverage. `""` is the whole library. */
+function scanScopeLine(scan: LibraryScanStatus): string | null {
+  if (scan.running || scan.finished_at == null) return null;
+  return scan.scope ? `Walked: ${scan.scope}` : "Walked: the whole library";
+}
+
 /** The trigger's own words, per surface. The status bar is the library-wide entry
  *  point, so it names the library; the queue's three surfaces keep their queue
  *  wording. */
@@ -63,6 +71,7 @@ export default function ScanStorageAction({
 }: Props) {
   const { scan } = state;
   const error = state.error ?? null;
+  const coverage = scan ? scanScopeLine(scan) : null;
 
   // Nothing to say: no control for this role and no read to report.
   if (!canContribute && !scan && !error) return null;
@@ -86,6 +95,11 @@ export default function ScanStorageAction({
         />
       )}
       {scan && <span className="text-xs opacity-80">{scanLine(scan)}</span>}
+      {scan && coverage && (
+        <span className="text-xs opacity-80" data-scan-scope>
+          {coverage}
+        </span>
+      )}
       {error && <span className="text-xs text-red-400">{error}</span>}
     </div>
   );

@@ -168,6 +168,7 @@ function idleScanStatus(): Awaited<ReturnType<typeof getLibraryScanStatus>> {
     running: false,
     started_at: null,
     finished_at: null,
+    scope: "",
     registered: 0,
     known: 0,
     ignored: 0,
@@ -3032,6 +3033,33 @@ describe("missing files queue (Mf-1tx3)", () => {
     const block = await missingEmptyBlock("failed");
     expect(within(block).getByText(/did not finish/)).toBeTruthy();
     expect(screen.queryByText(/is on disk/)).toBeNull();
+  });
+
+  it("claims only what a folder-scoped scan walked in the empty queue", async () => {
+    listAssetsMock.mockResolvedValue({ items: [], hasMore: false });
+
+    render(
+      <AssetGrid
+        canContribute
+        canDelete
+        theme="dark"
+        missingOnly
+        missingScan="partial"
+        missingEmptyAction={<button type="button">whole library</button>}
+      />,
+    );
+
+    const block = await missingEmptyBlock("partial");
+    expect(block.textContent).toMatch(/one folder/);
+    expect(block.textContent).toMatch(/not checked/);
+    // A folder-scoped run never claims the whole library is accounted for, and
+    // the grid is not handed the scope, so it must not name one either.
+    expect(document.body.textContent).not.toMatch(/Every file an asset points at/);
+    expect(document.body.textContent).not.toMatch(/is on disk/);
+    expect(document.body.textContent).not.toMatch(/Walked:/);
+    expect(document.body.textContent).not.toMatch(/import\//);
+    // The whole-library door is still mounted beside the honest copy.
+    expect(within(block).getByRole("button", { name: "whole library" })).toBeTruthy();
   });
 
   it("calls an empty pinned result with a filter an empty result, not an empty queue", async () => {

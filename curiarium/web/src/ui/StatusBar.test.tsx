@@ -17,6 +17,7 @@ function makeScanStatus(overrides: Partial<LibraryScanStatus> = {}): LibraryScan
     running: false,
     started_at: 1,
     finished_at: 2,
+    scope: "",
     registered: 3,
     known: 10,
     ignored: 4,
