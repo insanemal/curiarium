@@ -427,13 +427,31 @@ function expectRail(role: Role | null, context: string, activeQueue?: ReviewQueu
     entries.map(link => link.getAttribute("href")),
     `${context}: each entry names its own address`,
   ).toEqual(expected.map(row => row.href));
-  // The one header landmark is a status bar: no destination is entered from it.
+  // No top-level destination is entered from the bar; the one queue entry it
+  // carries reaches a Review tab, not a destination (Mf-2f6f).
+  const banner = screen.getByRole("banner");
   expect(
-    within(screen.getByRole("banner")).queryByRole("link", {
+    within(banner).queryByRole("link", {
       name: /^(Library|Projects|Review|Settings|Audit)$/,
     }),
-    `${context}: the status bar carries no destination entry`,
+    `${context}: no top-level destination is entered from the status bar`,
   ).toBeNull();
+  const operations = within(banner).queryByRole("link", { name: "Operations queue" });
+  if (role === null) {
+    expect(
+      operations,
+      `${context}: an unknown role gets no queue entry at all (fail-closed)`,
+    ).toBeNull();
+  } else {
+    expect(
+      operations,
+      `${context}: the Operations queue entry reaches a Review tab`,
+    ).not.toBeNull();
+    expect(
+      operations?.getAttribute("href"),
+      `${context}: the entry names the operations queue`,
+    ).toBe("/review/operations");
+  }
 }
 
 /** Exactly one link is the current page, and it is the destination's own entry
@@ -613,6 +631,20 @@ describe("App destination reachability matrix (AC-2)", () => {
         expectCurrentEntry("Library", `${context}: back on the library`);
       }
     });
+  });
+
+  it("opens Operations from a destination that is not Review, as a viewer", async () => {
+    // Catches the queue reachable only through Review: the bar's entry is one
+    // click from any destination, and a viewer - who reads `GET /operations` -
+    // is the strongest case.
+    await renderApp("/projects", "viewer");
+
+    fireEvent.click(
+      within(screen.getByRole("banner")).getByRole("link", { name: "Operations queue" }),
+    );
+
+    await waitFor(() => expect(window.location.pathname).toBe("/review/operations"));
+    expect(await screen.findByTestId("operations-review-view")).toBeTruthy();
   });
 });
 

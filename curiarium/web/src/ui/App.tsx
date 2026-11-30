@@ -729,8 +729,11 @@ export default function App() {
     <div className="h-screen flex flex-col">
       {/* The one header landmark, and App's first child: the brand, the API's
           health, the library's scan state, the theme, the identity, the
-          active-work chip and Log out. It carries no destination links - those
-          live in the rail - so it is a STATUS bar, not a second navigation. */}
+          Operations queue entry, the active-work chip and Log out. It carries
+          no top-level destination entry - those live in the rail - and its one
+          destination-path link beyond the brand's home is the Operations queue,
+          which is a Review tab (decision 7), not a destination - so it is a
+          STATUS bar, not a second navigation. */}
       <StatusBar
         role={role}
         username={identity.username}

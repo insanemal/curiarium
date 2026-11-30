@@ -2,10 +2,12 @@ import type { ReactElement, Ref } from "react";
 
 import type { Role } from "../lib/auth";
 import { logoForTheme } from "../lib/brand";
+import { reviewHref } from "../lib/route";
 import type { ResolvedTheme, ThemeId } from "../lib/settings";
 import ActiveWorkChip from "./ActiveWorkChip";
 import Link from "./Link";
 import type { ActiveWorkState } from "./operations/useActiveWork";
+import { resolveQueue } from "./review/queues";
 import ScanStorageAction from "./review/ScanStorageAction";
 import type { LibraryScanState } from "./review/useLibraryScan";
 import ThemePicker from "./ThemePicker";
@@ -57,12 +59,21 @@ function signedInVia(kind: string | null): string | null {
  * exactly one `banner` landmark for a screen reader to find.
  *
  * In DOM order: (the narrow drawer toggle,) the brand mark, the API warning,
- * the scan action, the theme picker, the identity block, the active-work chip
- * and Log out.
+ * the scan action, the theme picker, the identity block, the Operations queue
+ * entry, the active-work chip and Log out.
  *
  * The bar is ONLY global controls: where the operator is is not the bar's to
  * say. A destination renders its own location through `ui/Breadcrumbs.tsx`, so
  * the trail sits with the page it describes and cannot disagree with it.
+ *
+ * The bar carries ONE path besides the brand's home: the Operations queue
+ * entry, and it is not a destination entry. `/review/operations` is a Review tab
+ * (`.plans/ui-overhaul/DECISIONS.md` decision 7 keeps Operations under Review),
+ * so the bar gives the queue a reachable door from any destination without
+ * promoting it. The entry renders a link and no queue of its own - no rows, no
+ * count - so `ReviewQueueTabs` stays the only count vocabulary. Its gate is
+ * `resolveQueue`, the same step the route takes, so an unknown (`null`) role -
+ * fail-closed - sees no entry rather than a link to a `NotPermitted` page.
  *
  * Role gates, stated once: `Scan library` is contributor-and-above (the
  * `library-scan` workflow is CONTRIBUTE), while identity, theme and Log out are
@@ -103,6 +114,10 @@ export default function StatusBar(props: Props): ReactElement {
   } = props;
 
   const howSignedIn = signedInVia(kind);
+  // The bar's one queue entry is gated by the SAME resolve step the route takes,
+  // so a role with no visible queue gets no entry at all rather than a link to a
+  // `NotPermitted` page.
+  const canOpenOperations = resolveQueue(role, "operations") === "operations";
 
   return (
     <header className="status-bar">
@@ -138,6 +153,15 @@ export default function StatusBar(props: Props): ReactElement {
           <span data-testid="signed-in-username">{username ?? "auth disabled"}</span>
           {role && <span data-testid="signed-in-role">{role}</span>}
         </div>
+      )}
+      {canOpenOperations && (
+        <Link
+          to={reviewHref("operations")}
+          aria-label="Operations queue"
+          className="status-bar-operations"
+        >
+          Operations
+        </Link>
       )}
       <ActiveWorkChip state={activeWork} open={workOpen} onToggle={onToggleWork} />
       <button type="button" className="status-bar-logout" onClick={onLogout}>

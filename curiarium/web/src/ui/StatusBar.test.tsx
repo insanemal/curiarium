@@ -106,6 +106,7 @@ function barOrder(): string[] {
     if (element.hasAttribute("data-scan-surface")) return "scan";
     if (element.classList.contains("theme-picker")) return "theme";
     if (element.classList.contains("status-bar-identity")) return "identity";
+    if (element.classList.contains("status-bar-operations")) return "operations";
     if (element.querySelector('a[href^="/review/operations"]')) return "work";
     if (element.classList.contains("status-bar-logout")) return "logout";
     throw new Error(`unrecognised status bar child: ${element.className}`);
@@ -124,7 +125,7 @@ describe("StatusBar", () => {
     expect(bar().className).toBe("status-bar");
   });
 
-  it("orders its contents: brand, scan, theme, identity, work, log out", () => {
+  it("orders its contents: brand, scan, theme, identity, operations, work, log out", () => {
     // Catches the bar reassembling itself between renders: the order is the
     // spec, and a status that moves is a status nobody finds twice.
     const onLogout = vi.fn();
@@ -133,7 +134,15 @@ describe("StatusBar", () => {
       onLogout,
     });
 
-    expect(barOrder()).toEqual(["brand", "scan", "theme", "identity", "work", "logout"]);
+    expect(barOrder()).toEqual([
+      "brand",
+      "scan",
+      "theme",
+      "identity",
+      "operations",
+      "work",
+      "logout",
+    ]);
   });
 
   it("puts the drawer toggle first at narrow, and none at wide", () => {
@@ -238,15 +247,62 @@ describe("StatusBar", () => {
   });
 
   it("shows the work chip only while work is active, and links to the queue", () => {
+    // Scoped to the chip's own link: the bar also carries the Operations queue
+    // entry on the same path, so a bare href lookup would always find a link.
     renderBar({ activeWork: makeWorkState() });
-    expect(bar().querySelector('a[href="/review/operations"]')).toBeNull();
+    expect(bar().querySelector('a[aria-label^="Work:"]')).toBeNull();
 
     cleanup();
     renderBar({ activeWork: makeWorkState({ active: [makeOperation()] }) });
 
-    const chip = bar().querySelector<HTMLAnchorElement>('a[href="/review/operations"]');
+    const chip = bar().querySelector<HTMLAnchorElement>('a[aria-label^="Work:"]');
     expect(chip).not.toBeNull();
     expect(chip?.getAttribute("aria-label")).toMatch(/1 active operation/);
+    expect(chip?.getAttribute("href")).toBe("/review/operations");
+  });
+
+  it("offers the Operations queue while work is idle", () => {
+    // Catches the entry hidden behind the chip: the queue must be reachable
+    // from any destination whether or not the chip has anything to report.
+    renderBar({ activeWork: makeWorkState() });
+
+    const entry = screen.getByRole("link", { name: "Operations queue" });
+    expect(entry.getAttribute("href")).toBe("/review/operations");
+  });
+
+  it("offers the Operations queue while work is running", () => {
+    // Catches the entry rendered only when work is idle, or one that changes
+    // identity while the chip appears beside it.
+    renderBar({ activeWork: makeWorkState({ active: [makeOperation()] }) });
+
+    const entry = screen.getByRole("link", { name: "Operations queue" });
+    expect(entry.getAttribute("href")).toBe("/review/operations");
+  });
+
+  it("renders the queue entry as a link, not a second queue", () => {
+    // Catches a count, a row list or a `<nav>` creeping into the bar: the entry
+    // is a door, and `ReviewQueueTabs` stays the only count vocabulary.
+    renderBar();
+
+    const entry = screen.getByRole("link", { name: "Operations queue" });
+    expect(entry.textContent).toBe("Operations");
+    expect(entry.children.length).toBe(0);
+  });
+
+  it("offers the Operations queue to a viewer", () => {
+    // `GET /operations` is READ, so a viewer reads the queue: the entry follows
+    // the queue's own threshold rather than a contributor gate.
+    renderBar({ role: "viewer" });
+
+    expect(screen.getByRole("link", { name: "Operations queue" })).toBeTruthy();
+  });
+
+  it("offers no Operations queue entry to an unknown role", () => {
+    // Fail-closed, like the routes: no role means no visible queue, so the bar
+    // renders no link rather than one to a `NotPermitted` page.
+    renderBar({ role: null });
+
+    expect(screen.queryByRole("link", { name: "Operations queue" })).toBeNull();
   });
 
   it("carries no location at all", () => {
@@ -256,6 +312,9 @@ describe("StatusBar", () => {
     // navigation landmark, and the destination's name appearing in the header -
     // and `barOrder()` throws on any child it cannot name, which is why every
     // other test in this file would fail on it too.
+    // The boundary: the bar names no destination and no location. Its one entry
+    // is the Operations queue, a Review tab, so "Operations" must NOT join the
+    // forbidden list - that would assert the opposite of what the bar offers.
     renderBar();
 
     expect(bar().querySelector('[class~="status-bar-destination"]')).toBeNull();

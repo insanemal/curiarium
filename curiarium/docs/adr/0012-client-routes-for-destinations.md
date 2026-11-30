@@ -13,6 +13,29 @@ headers).
 deferred-router alternative. Every queue decision in ADR 0011 still stands - see
 that record's 2026-11-29 amendment.
 
+**Amended (Mf-2f6f):** 2026-11-30 - ticket `Mf-2f6f` corrects decision 5's link
+inventory and its "where you are" premise, and records that the status bar's
+third link is a queue entry, not a destination entry. Three links now live in
+the bar, not two: the brand mark home to `/library`, the active-work chip, and a
+new Operations queue entry. The third is a QUEUE entry and not a destination
+entry - it points at `/review/operations`, which is a Review tab; Operations is
+not promoted to a rail destination, so the position already in decision 1's URL
+map (`operations` is one of the `/review/:queue` keys) and IA decision 7 ("keep
+Operations under Review for now") both stand. A single queue entry is not "a
+destination list", so this record is NOT superseded by its superseding condition
+about the bar gaining one.
+The entry renders a link and no rows and no count, so `ReviewQueueTabs` remains
+the only count vocabulary; it is gated by `resolveQueue(role, "operations")` -
+the same resolve step the route uses - so an unknown (`null`) role sees no entry
+rather than a link to a `NotPermitted` page. Two further clauses of decision 5
+are corrected here, as ticket `Mf-2ntk` already invalidated them in the code:
+(a) "At most two links live in it" - now three, as above; and (b) "where you
+are, ... The destination text is plain text, not a link" - the bar carries no
+location line and no destination text at all any more (`Mf-2ntk` removed it; a
+destination renders its own `ui/Breadcrumbs.tsx` trail), so neither the "plain
+text, not a link" clause nor its "where you are" premise describes the bar.
+Decision 5's body text is left as written, as in ADR 0011.
+
 ## Context
 
 The shell had five destinations and no way to name one. `App.tsx` switched
