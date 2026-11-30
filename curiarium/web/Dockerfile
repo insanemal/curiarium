@@ -21,17 +21,20 @@ COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/dist /usr/share/nginx/html
 USER root
 COPY security-headers.conf /etc/nginx/security-headers.conf
+COPY frame-headers.conf /etc/nginx/frame-headers.conf
 COPY 30-security-headers.sh /docker-entrypoint.d/30-security-headers.sh
 COPY 40-runtime-config.sh /docker-entrypoint.d/40-runtime-config.sh
-# The baked snippet is rewritten in place at container start by the entrypoint
+# The baked snippets are rewritten in place at container start by the entrypoint
 # running as UID 101, so ownership is granted explicitly instead of relying on
-# the base image directory permissions. `nginx -t` validates the static
-# configuration plus the baked snippet; it also leaves a root-owned pid file
+# the base image directory permissions. frame-headers.conf must exist BEFORE the
+# `nginx -t` below: nginx.conf's framable-route location includes it, and a
+# missing include fails the test at build time. `nginx -t` validates the static
+# configuration plus both baked snippets; it also leaves a root-owned pid file
 # behind, which would make the container fail to start as UID 101.
 RUN chmod +x /docker-entrypoint.d/30-security-headers.sh \
   && chmod +x /docker-entrypoint.d/40-runtime-config.sh \
-  && chown 101:0 /etc/nginx/security-headers.conf \
-  && chmod 664 /etc/nginx/security-headers.conf \
+  && chown 101:0 /etc/nginx/security-headers.conf /etc/nginx/frame-headers.conf \
+  && chmod 664 /etc/nginx/security-headers.conf /etc/nginx/frame-headers.conf \
   && chown -R 101:101 /usr/share/nginx/html \
   && nginx -t \
   && rm -f /tmp/nginx.pid
