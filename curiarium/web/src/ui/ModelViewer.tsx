@@ -11,6 +11,14 @@ import { parseStepInWorker, stepSizeNotice } from "../lib/step/parseStepInWorker
 import { STEP_MAX_BYTES } from "../lib/step/protocol";
 import { useStableCallback } from "../lib/useStableCallback";
 
+// The app's 6.0 secondary button, byte-identical to the local
+// `BUTTON_SECONDARY` in `ProjectLanding`, `ProjectPickerDialog`,
+// `AttachFilesControl`, `ImagePickerDialog` and `ProjectEnrichControl`. Hoisted
+// once and exported so both "Generate preview" chips (here and
+// `LightBurnPreview`) cannot drift apart again.
+export const SECONDARY_BUTTON =
+  "inline-flex items-center gap-1.5 rounded-md border border-panel-strong px-3 py-2 text-sm transition-colors hover:bg-panel-soft disabled:opacity-60";
+
 type ModelViewerProps = { url: string; ext: string; assetId?: string; theme: ResolvedTheme };
 
 type ModelPalette = {
@@ -455,7 +463,7 @@ export function ModelSnapshot({
       return (
         <button
           type="button"
-          className="rounded-md border border-panel-strong px-3 py-2 text-xs font-medium hover:bg-panel-strong"
+          className={SECONDARY_BUTTON}
           onClick={event => { event.stopPropagation(); setRequested(true); }}
         >
           Generate preview
