@@ -163,8 +163,9 @@ Two constraints shaped the answer:
    runs, and a role with neither `canContribute` nor `canDelete` sees no write
    control and issues no write request. The page treats `/asset/:id` as a page
    **inside the Library destination**: the rail keeps Library marked and the
-   status bar names that destination, which is what lets `App`'s route-change
-   focus fallback land on a rail link instead of on `<body>`.
+   page states its own trail through `ui/Breadcrumbs.tsx` (`AssetNav`), which
+   is what lets `App`'s route-change focus fallback land on a rail link instead
+   of on `<body>`.
 
 ## Consequences
 

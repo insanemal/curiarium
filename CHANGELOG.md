@@ -4,6 +4,55 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.0.1] — 2026-12-01
+
+A polish release: six tickets over the interface 6.0.0 shipped — one owner where there had
+been several, a surface given the ring it never had, a gap closed, and a wrong premise
+corrected. No capability was added, and nothing below the interface changed: no API
+module, no route, no schema, no dependency, no migration.
+
+### The interface
+
+- **One focus treatment.** `--mv-focus-ring` is declared in all five theme blocks and one
+  `:focus-visible` rule draws every ring, so the keyboard indicator no longer depends on
+  which component you are in. Six private CSS rings and twelve copy-pasted Tailwind focus
+  strings are deleted, and two surfaces that had never owned a ring — the sidebar tree rows
+  and most buttons — now get the same one. `lib/noPrivateFocusRing.test.ts` fails the build
+  if a private ring reappears. Ring contrast is measured at or above 4.5:1 on the
+  background, the panel and the card in every theme.
+- **One location line.** The status bar carries no destination text. A destination states
+  its own location through `ui/Breadcrumbs.tsx`, mounted by Library (through
+  `FolderBreadcrumbs`, now a props-to-crumbs adapter), the asset page (through `AssetNav`),
+  the Projects index and detail, Review once naming the resolved queue, Settings once above
+  the section, and Audit. The two other trail implementations that existed are folded into
+  it.
+- **Operations is reachable from anywhere.** The status bar carries an always-present
+  `Operations` link beside the active-work chip, gated by the same queue resolution the
+  route uses: a viewer sees it, an unresolved session does not. It stays a Review tab — a
+  link, not a second queue.
+- **Density is a preference.** Appearance offers comfortable or compact, implemented as
+  eight `--mv-density-*` length tokens consumed by the grid card, the review rows and the
+  rail, and persisted in `localStorage` under `curiarium_density`. The virtual grid's row
+  estimate is derived per density (344 px comfortable, 292 px compact), and the
+  measured-height cache is invalidated and re-anchored when the density changes, so the
+  scroll height stays honest. Every hit target stays at or above the 32 px floor.
+
+### Fixed
+
+- **Text documents preview inline.** The asset page renders them in a `<pre>` through the
+  existing signed `?inline=1` grant, capped at the existing 1 MB text cap, with a named
+  download above it. Markup documents keep their download notice, and no HTML is ever
+  parsed.
+- **The two "Generate preview" chips** (model and LightBurn) use the app's existing
+  secondary-button string instead of the pre-6.0 one. The ticket's premise was wrong: the
+  viewer has no toolbar of controls — a canvas or an SVG, and one on-demand chip — so
+  there was nothing to restyle but those two strings.
+
+### Verification
+
+One full `make verify` on integrated `main` and one CI dispatch are this batch's shape, per
+the batch policy.
+
 ## [6.0.0] — 2026-11-30
 
 A product-model release. Two changes define it: **every action is an operation** the server

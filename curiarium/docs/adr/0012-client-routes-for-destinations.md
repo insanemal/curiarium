@@ -334,8 +334,9 @@ test library could not be taken (the mount was unreadable).
   order, exactly one `aria-current="page"` following the route, the per-role
   gates (Library alone for an unknown role, no Audit below admin, Review only
   when a queue resolved) and no count badge on Review; the bar as the one header
-  landmark with its contents in DOM order and the destination text as text and
-  not a link; `NotFound` naming the pathname verbatim, offering one way back and
+  landmark with its contents in DOM order and no destination text at all
+  (`Mf-2ntk` removed the location line, so the test asserts its absence);
+  `NotFound` naming the pathname verbatim, offering one way back and
   inventing no suggestions; and a viewer's or contributor's `/audit` deep link
   rendering `NotPermitted` inside the shell while an admin's renders `AuditLog`.
 
