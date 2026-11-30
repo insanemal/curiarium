@@ -55,7 +55,7 @@ export const SECTION_ROWS: readonly SectionRow[] = [
     group: "This browser",
     token: "appearance",
     label: "Appearance",
-    summary: "Pick one of six themes and when card previews are generated.",
+    summary: "Pick one of six themes, how tightly the cards and rows pack, and when previews are generated.",
     adminOnly: false,
   },
   {

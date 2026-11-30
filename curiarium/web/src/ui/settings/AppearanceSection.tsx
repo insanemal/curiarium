@@ -1,5 +1,6 @@
 import type { ReactElement } from "react";
 
+import { useDensityMode, setDensity, type Density } from "../../lib/density";
 import {
   DEFAULT_THEME_ID,
   THEME_OPTIONS,
@@ -36,15 +37,33 @@ const PREVIEW_OPTIONS: Array<{ id: PreviewMode; label: string; description: stri
   },
 ];
 
+const DENSITY_OPTIONS: Array<{ id: Density; label: string; description: string }> = [
+  {
+    id: "comfortable",
+    label: "Comfortable",
+    description: "Roomy cards and rows, as they are today.",
+  },
+  {
+    id: "compact",
+    label: "Compact",
+    description: "Tighter padding and smaller previews, so more fits on screen.",
+  },
+];
+
 type Props = {
   settings: AppSettings;
   onChange: (next: AppSettings) => void;
   onBack: () => void;
 };
 
-/** Theme and preview policy are one browser's settings, so they share one
- *  section: both are per-device and both write a single key of `AppSettings`. */
+/** One section for the three per-browser appearance policies: theme, display
+ *  density and preview policy. Theme and previews write a key of `AppSettings`;
+ *  density is a browser-local preference stored under its own `localStorage`
+ *  key and applied as `data-density` on `<html>`, so it is not part of
+ *  `AppSettings` and never travels through `onChange`. */
 export default function AppearanceSection({ settings, onChange, onBack }: Props): ReactElement {
+  const density = useDensityMode();
+
   function updateTheme(selected: ThemeId): void {
     onChange({
       ...settings,
@@ -65,7 +84,7 @@ export default function AppearanceSection({ settings, onChange, onBack }: Props)
     <div className="flex flex-col gap-4">
       <SectionHeader
         title="Appearance"
-        subtitle="Choose how Curiarium looks and when it draws previews."
+        subtitle="Choose the theme, how tightly the cards and rows pack, and when previews are drawn."
         onBack={onBack}
       />
 
@@ -104,6 +123,34 @@ export default function AppearanceSection({ settings, onChange, onBack }: Props)
                     </span>
                   )}
                 </div>
+                <div className="text-sm text-muted">{option.description}</div>
+              </div>
+            </label>
+          );
+        })}
+      </section>
+
+      <section className="rounded-lg border border-panel bg-panel-soft p-4 flex flex-col gap-3">
+        <h3 className="text-lg font-semibold">Density</h3>
+        {DENSITY_OPTIONS.map(option => {
+          const selected = density === option.id;
+          return (
+            <label
+              key={option.id}
+              className={`flex items-start gap-3 rounded-md border p-3 cursor-pointer transition ${
+                selected ? "border-accent bg-accent-soft" : "border-panel-strong bg-panel-strong"
+              }`}
+            >
+              <input
+                type="radio"
+                name="density"
+                value={option.id}
+                checked={selected}
+                onChange={() => setDensity(option.id)}
+                className="mt-1"
+              />
+              <div>
+                <div className="font-medium">{option.label}</div>
                 <div className="text-sm text-muted">{option.description}</div>
               </div>
             </label>

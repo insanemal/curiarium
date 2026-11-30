@@ -2,9 +2,19 @@
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { createRef, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ESTIMATED_ROW_HEIGHT, GRID_GAP_PX, chunkRows } from "../lib/virtualGrid";
+import { setDensity } from "../lib/density";
+import {
+  ESTIMATED_ROW_HEIGHT,
+  GRID_GAP_PX,
+  OVERSCAN_ROWS,
+  chunkRows,
+  computeVirtualWindow,
+  estimatedRowHeight,
+  rowOffsets,
+  rowsTotal,
+} from "../lib/virtualGrid";
 import { useVirtualRows } from "./useVirtualRows";
 
 // The hook is exercised through a harness rather than through `AssetGrid`: the
@@ -83,10 +93,13 @@ function Grid({ scrollElementRef, items, onCardClick }: GridProps) {
   const rows = chunkRows(items, virtual.cols);
   return (
     <div ref={virtual.setGridWrapRef} data-virtual-grid>
+      {/* The two spacers the real grid paints, so a test can read the exact
+          geometry the hook reports instead of inferring it from row indexes. */}
+      <div data-top-spacer style={{ height: virtual.topSpacer }} />
       {rows.slice(virtual.startRow, virtual.endRow + 1).map((row, offset) => {
         const rowIndex = virtual.startRow + offset;
         return (
-          <div key={rowIndex} data-row-index={rowIndex}>
+          <div key={rowIndex} ref={virtual.setRowRef(rowIndex)} data-row-index={rowIndex}>
             {row.map(item => (
               <div key={item.id} data-card-id={item.id} onClick={() => onCardClick?.(item.id)}>
                 {item.id}
@@ -95,6 +108,7 @@ function Grid({ scrollElementRef, items, onCardClick }: GridProps) {
           </div>
         );
       })}
+      <div data-bottom-spacer style={{ height: virtual.bottomSpacer }} />
     </div>
   );
 }
@@ -241,5 +255,246 @@ describe("useVirtualRows scroll container (Mf-d8vc)", () => {
     fireEvent.scroll(scroller);
     await flushFrame();
     expect(rowIndexes()[0]).toBeGreaterThan(0);
+  });
+});
+
+/**
+ * Minimal stand-in for `ResizeObserver` (absent in jsdom), modelled on the one
+ * in `AssetGrid.test.tsx`: the test drives a measurement by hand.
+ */
+class FakeResizeObserver {
+  static instances: FakeResizeObserver[] = [];
+  targets: Element[] = [];
+  constructor(private readonly callback: ResizeObserverCallback) {
+    FakeResizeObserver.instances.push(this);
+  }
+  observe(target: Element) {
+    this.targets.push(target);
+  }
+  unobserve(target: Element) {
+    this.targets = this.targets.filter(entry => entry !== target);
+  }
+  disconnect() {
+    this.targets = [];
+  }
+  takeRecords(): ResizeObserverEntry[] {
+    return [];
+  }
+  static trigger(target: Element, sizes: { height?: number; width?: number }) {
+    const observer = FakeResizeObserver.instances.find(entry => entry.targets.includes(target));
+    if (!observer) throw new Error("target is not observed");
+    observer.callback(
+      [
+        {
+          target,
+          contentRect: { height: sizes.height ?? 0, width: sizes.width ?? 0 },
+        } as ResizeObserverEntry,
+      ],
+      observer as unknown as ResizeObserver,
+    );
+  }
+}
+
+/** In-memory `Storage`; jsdom's own may resolve to `undefined` under Node. */
+function installMemoryStorage(): void {
+  const store = new Map<string, string>();
+  const storage: Storage = {
+    get length(): number {
+      return store.size;
+    },
+    clear(): void {
+      store.clear();
+    },
+    getItem(key: string): string | null {
+      return store.has(key) ? (store.get(key) as string) : null;
+    },
+    key(index: number): string | null {
+      return Array.from(store.keys())[index] ?? null;
+    },
+    removeItem(key: string): void {
+      store.delete(key);
+    },
+    setItem(key: string, value: string): void {
+      store.set(key, String(value));
+    },
+  };
+  Object.defineProperty(window, "localStorage", { configurable: true, value: storage });
+}
+
+/** The bottom spacer's height, i.e. the distance the hook reserves below the window. */
+function bottomSpacerHeight(): number {
+  const spacer = document.querySelector<HTMLElement>("[data-bottom-spacer]");
+  if (!spacer) throw new Error("bottom spacer not rendered");
+  return Number.parseFloat(spacer.style.height || "0");
+}
+
+/**
+ * The bottom spacer the hook must report for `heights` at `estimate` and
+ * `scrollTop`: the same window and the same spacer arithmetic, computed from
+ * the exported geometry rather than restated as magic numbers.
+ */
+function expectedBottomSpacer(heights: number[], estimate: number, scrollTop: number): number {
+  const tops = rowOffsets(heights, estimate);
+  const total = rowsTotal(heights, estimate);
+  const window = computeVirtualWindow({
+    offset: scrollTop,
+    viewportHeight: 768,
+    tops,
+    total,
+    overscanRows: OVERSCAN_ROWS,
+  });
+  if (window.endRow < 0 || window.endRow >= tops.length - 1) return 0;
+  // The hook reserves the remainder from the rendered row's own cached height
+  // (0 while unmeasured: the row itself already spans the estimate).
+  const rowBottom = tops[window.endRow] + (heights[window.endRow] ?? 0) + GRID_GAP_PX;
+  return Math.max(0, total - rowBottom);
+}
+
+/** Sixteen rows of three, with row four carrying a measured height. */
+function heightsWithTallRow(rowCount: number, rowIndex: number, height: number): number[] {
+  const heights = new Array<number>(rowCount).fill(0);
+  heights[rowIndex] = height;
+  return heights;
+}
+
+const ROWS_OF_47 = 16;
+const MEASURED_ROW = 4;
+/**
+ * A measurement far enough from both estimates that a stale copy cannot be
+ * mistaken for a cleared cache: at the re-anchored offset a retained row moves
+ * the window boundary by one row *and* the total by the measurement delta, and
+ * only a delta that is not a multiple of the row stride keeps the two bottom
+ * spacers apart.
+ */
+const MEASURED_HEIGHT = 900;
+
+describe("density changes (Mf-2h7w)", () => {
+  beforeEach(() => {
+    installMemoryStorage();
+    window.localStorage.clear();
+    document.documentElement.removeAttribute("data-density");
+    FakeResizeObserver.instances = [];
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+  });
+
+  afterEach(() => {
+    cleanup();
+    document.documentElement.removeAttribute("data-density");
+    window.localStorage.clear();
+    vi.unstubAllGlobals();
+    document.body
+      .querySelectorAll<HTMLElement>('[data-testid^="scroller-"]')
+      .forEach(element => element.remove());
+  });
+
+  /** Render the harness and measure row 4 while it is the first visible row. */
+  async function scrollAndMeasure() {
+    const items = makeItems(47);
+    const scrollElementRef = createRef<HTMLDivElement>();
+    render(
+      <div ref={scrollElementRef} data-testid="scroller">
+        <Grid scrollElementRef={scrollElementRef} items={items} />
+      </div>,
+    );
+
+    const scroller = document.querySelector<HTMLElement>('[data-testid="scroller"]');
+    if (!scroller) throw new Error("scroll harness did not mount");
+    armScroller(scroller);
+    stubGridRect(scroller);
+    const comfortableStride = ESTIMATED_ROW_HEIGHT + GRID_GAP_PX;
+    await scrollTo(scroller, MEASURED_ROW * comfortableStride);
+
+    const row = document.querySelector<HTMLElement>(`[data-row-index="${MEASURED_ROW}"]`);
+    if (!row) throw new Error("the measured row is not rendered");
+    // Row 4 is visible, so the compensation branch does not move scrollTop.
+    act(() => FakeResizeObserver.trigger(row, { height: MEASURED_HEIGHT }));
+
+    return { scroller, comfortableStride };
+  }
+
+  it("invalidates the measured heights and re-anchors when the density changes", async () => {
+    const { scroller, comfortableStride } = await scrollAndMeasure();
+    const comfortable = estimatedRowHeight("comfortable");
+    const compact = estimatedRowHeight("compact");
+    const compactStride = compact + GRID_GAP_PX;
+
+    // The measurement is live before the switch.
+    expect(bottomSpacerHeight()).toBeCloseTo(
+      expectedBottomSpacer(
+        heightsWithTallRow(ROWS_OF_47, MEASURED_ROW, MEASURED_HEIGHT),
+        comfortable,
+        MEASURED_ROW * comfortableStride,
+      ),
+      5,
+    );
+
+    act(() => setDensity("compact"));
+
+    // (i) Every card's height changed with the density, so the measurement is
+    // stale and the geometry is recomputed from the compact estimate alone.
+    //
+    // The re-anchor is an assignment on `scrollTop`, which fires no scroll
+    // event in jsdom: without this explicit scroll the window and its spacers
+    // would still be the ones computed at the pre-anchor offset, where a
+    // retained measurement hides behind a one-row window shift of exactly the
+    // same size. Recomputing here is what makes the pair below discriminating.
+    const anchored = MEASURED_ROW * compactStride;
+    await scrollTo(scroller, scroller.scrollTop);
+    expect(scroller.scrollTop).toBe(anchored);
+
+    const allCompact = new Array<number>(ROWS_OF_47).fill(0);
+    expect(bottomSpacerHeight()).toBeCloseTo(
+      expectedBottomSpacer(allCompact, compact, anchored),
+      5,
+    );
+    // ...and it is NOT the value a retained measurement would produce. THIS
+    // PAIR is what proves the invalidation: the positive assertion alone also
+    // holds for a stale cache at the pre-anchor offset, because there the
+    // window shifts by one row and the total shifts by the measurement delta,
+    // leaving the bottom spacer numerically unchanged.
+    expect(bottomSpacerHeight()).not.toBeCloseTo(
+      expectedBottomSpacer(
+        heightsWithTallRow(ROWS_OF_47, MEASURED_ROW, MEASURED_HEIGHT),
+        compact,
+        anchored,
+      ),
+      5,
+    );
+
+    // (ii) The first visible row is re-anchored under the viewport top at the
+    // comfortable-to-compact stride.
+    expect(scroller.scrollTop).toBe(anchored);
+
+    // (iii) The window is still sane and the library stays fully reachable.
+    expect(rowIndexes()[0]).toBeGreaterThanOrEqual(0);
+    await scrollTo(scroller, ROWS_OF_47 * compact + (ROWS_OF_47 - 1) * GRID_GAP_PX);
+    const rows = rowIndexes();
+    expect(rows[rows.length - 1]).toBe(ROWS_OF_47 - 1);
+    expect(document.querySelector('[data-card-id="asset-46"]')).toBeTruthy();
+  });
+
+  it("keeps comfortable geometry when the density never changes", async () => {
+    const { scroller, comfortableStride } = await scrollAndMeasure();
+    const comfortable = estimatedRowHeight("comfortable");
+    const heights = heightsWithTallRow(ROWS_OF_47, MEASURED_ROW, MEASURED_HEIGHT);
+
+    // No density change: nothing re-anchors and the measurement stays live, so
+    // the row stride is still the comfortable one.
+    expect(scroller.scrollTop).toBe(MEASURED_ROW * comfortableStride);
+    expect(bottomSpacerHeight()).toBeCloseTo(
+      expectedBottomSpacer(heights, comfortable, MEASURED_ROW * comfortableStride),
+      5,
+    );
+
+    // A repeated identical measurement is a no-op, not a re-anchor.
+    const row = document.querySelector<HTMLElement>(`[data-row-index="${MEASURED_ROW}"]`);
+    if (!row) throw new Error("the measured row is not rendered");
+    act(() => FakeResizeObserver.trigger(row, { height: MEASURED_HEIGHT }));
+
+    expect(scroller.scrollTop).toBe(MEASURED_ROW * comfortableStride);
+    expect(bottomSpacerHeight()).toBeCloseTo(
+      expectedBottomSpacer(heights, comfortable, MEASURED_ROW * comfortableStride),
+      5,
+    );
   });
 });

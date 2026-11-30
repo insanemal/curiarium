@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { useDensityMode } from "../lib/density";
 import {
-  ESTIMATED_ROW_HEIGHT,
   GRID_GAP_PX,
   OVERSCAN_ROWS,
   colsForWidth,
   computeVirtualWindow,
+  estimatedRowHeight,
   rowOffsets,
   rowsTotal,
   type VirtualWindow,
@@ -136,6 +137,8 @@ export function useVirtualRows({
   const cols = measuredWidth > 0 ? colsForWidth(measuredWidth) : seedCols;
   const itemCount = items.length;
   const rowCount = cols > 0 ? Math.ceil(itemCount / cols) : 0;
+  const density = useDensityMode();
+  const estimate = estimatedRowHeight(density);
 
   // Sparse row-height cache. Measurements are written from callback refs and
   // `ResizeObserver` callbacks, so the cached array is mirrored in a ref for
@@ -148,12 +151,16 @@ export function useVirtualRows({
     [cachedHeights, rowCount],
   );
 
-  const tops = useMemo(() => rowOffsets(heights), [heights]);
-  const total = useMemo(() => rowsTotal(heights), [heights]);
+  const tops = useMemo(() => rowOffsets(heights, estimate), [heights, estimate]);
+  const total = useMemo(() => rowsTotal(heights, estimate), [heights, estimate]);
 
   // Latest geometry for the imperative (scroll/measurement) paths.
   const geometryRef = useRef({ tops, total, rowCount });
   geometryRef.current = { tops, total, rowCount };
+
+  /** The active density's row estimate, for the scroll-compensation baseline. */
+  const estimateRef = useRef(estimate);
+  estimateRef.current = estimate;
 
   const [range, setRange] = useState<RowRange>(EMPTY_RANGE);
   const rangeRef = useRef<RowRange>(EMPTY_RANGE);
@@ -297,7 +304,10 @@ export function useVirtualRows({
     (rowIndex: number, height: number) => {
       if (!(height > 0) || !Number.isFinite(height)) return;
       const measured = Math.round(height * 100) / 100;
-      const previous = heightsRef.current[rowIndex] ?? ESTIMATED_ROW_HEIGHT;
+      // The compensation baseline is the estimate the spacers currently use, so
+      // the first real measurement of a row must move the scroll position by
+      // the difference from the *active* density's estimate, not from 344.
+      const previous = heightsRef.current[rowIndex] ?? estimateRef.current;
       if (Math.abs(previous - measured) < HEIGHT_EPSILON) return;
       const scrollElement = scrollElementRef?.current ?? null;
       if (scrollElement && rowIndex < visibleStartRef.current) {
@@ -402,7 +412,7 @@ export function useVirtualRows({
 
   useLayoutEffect(() => {
     computeNow();
-  }, [computeNow, rowCount, cols, itemCount, heights]);
+  }, [computeNow, rowCount, cols, itemCount, heights, estimate]);
 
   // ---- height-cache retention and re-anchoring ---------------------------
 
@@ -411,11 +421,16 @@ export function useVirtualRows({
     length: 0,
   });
   const colsRef = useRef(cols);
+  const densityRef = useRef(density);
 
   useEffect(() => {
     const previousCols = colsRef.current;
     const colsChanged = previousCols !== cols;
     colsRef.current = cols;
+
+    const previousDensity = densityRef.current;
+    const densityChanged = previousDensity !== density;
+    densityRef.current = density;
 
     const firstId = itemCount > 0 ? items[0].id : null;
     const identity = identityRef.current;
@@ -423,10 +438,13 @@ export function useVirtualRows({
     // or an in-place edit/refresh that keeps the list shape (`replaceAsset`,
     // `keepLoadedPages`) — keeps the measured heights. A genuinely different
     // result set (sort, filter, folder switch) changes `firstId` and therefore
-    // still invalidates them. Residual error self-corrects through the row
-    // observers.
+    // still invalidates them. A density change invalidates them too: every
+    // card's height changes with it, so a measurement taken at the other
+    // density is a height the card no longer has. Residual error self-corrects
+    // through the row observers.
     const retained =
       !colsChanged &&
+      !densityChanged &&
       firstId !== null &&
       firstId === identity.firstId &&
       itemCount >= identity.length;
@@ -438,6 +456,29 @@ export function useVirtualRows({
         setCachedHeights(EMPTY_HEIGHTS);
       }
     }
+
+    if (densityChanged && !colsChanged) {
+      // Every card's box changed under the row boundaries, so the cached
+      // measurements above the viewport are stale and every spacer below the
+      // first stale row would be wrong — the invalidated heights plus a re-anchor
+      // of the first visible row is what keeps the scroll height honest. The
+      // re-anchor is estimate-based, which is exact enough with an empty cache;
+      // the observers fix the remainder.
+      const nextRowCount = cols > 0 ? Math.ceil(itemCount / cols) : 0;
+      const scrollElement = scrollElementRef?.current ?? null;
+      if (!scrollElement || nextRowCount <= 0) return;
+      const anchorRow = Math.min(
+        Math.max(0, visibleStartRef.current),
+        nextRowCount - 1,
+      );
+      const anchorTops = rowOffsets(
+        new Array<number>(nextRowCount).fill(0),
+        estimatedRowHeight(density),
+      );
+      scrollElement.scrollTop = anchorTops[anchorRow] ?? 0;
+      return;
+    }
+
     if (!colsChanged) return;
 
     // Re-chunking moves every row boundary: keep the first visible item under
@@ -450,7 +491,7 @@ export function useVirtualRows({
     const anchorRow = Math.min(nextRowCount - 1, Math.floor(anchorItem / cols));
     const anchorTops = rowOffsets(new Array<number>(nextRowCount).fill(0));
     scrollElement.scrollTop = anchorTops[anchorRow] ?? 0;
-  }, [cols, itemCount, items, scrollElementRef]);
+  }, [cols, density, itemCount, items, scrollElementRef]);
 
   // ---- spacers ------------------------------------------------------------
 
