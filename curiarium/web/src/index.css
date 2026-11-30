@@ -455,6 +455,15 @@ html, body, #root { height: 100%; }
 
   .status-bar-logout:hover { color: var(--mv-text); background: var(--mv-panel-soft); }
 
+  /* The bar's one queue entry: a link, not a second queue, and not a
+     destination - Operations stays a Review tab. */
+  .status-bar-operations {
+    @apply inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-lg px-2.5 text-[12px] font-medium transition-colors;
+    color: var(--mv-text-muted);
+  }
+
+  .status-bar-operations:hover { color: var(--mv-text); background: var(--mv-panel-soft); }
+
   /* The theme select, sized to sit in the bar rather than read as a form field. */
   .theme-picker {
     @apply h-8 shrink-0 cursor-pointer rounded-lg border px-2 text-[12px];

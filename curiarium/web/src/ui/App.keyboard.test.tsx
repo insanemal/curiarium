@@ -316,13 +316,24 @@ describe("the shell's keyboard pass (AC-4)", () => {
 
     const bar = statusBar();
     const stops = tabbableIn(bar, BAR_TABBABLE);
-    // Brand, scan (contributor+), theme, Log out: four stops in the bar's own
-    // order, and no dead control among them.
-    expect(stops.map(element => element.tagName)).toEqual(["A", "BUTTON", "SELECT", "BUTTON"]);
+    // Brand, scan (contributor+), theme, the Operations queue entry and Log out:
+    // five stops in the bar's own order, and no dead control among them.
+    expect(stops.map(element => element.tagName)).toEqual([
+      "A",
+      "BUTTON",
+      "SELECT",
+      "A",
+      "BUTTON",
+    ]);
     expect(stops[0].getAttribute("href")).toBe("/library");
     expect(stops[1].textContent).toBe("Scan library");
     expect(stops[2].getAttribute("aria-label")).toBe("Theme");
-    expect(stops[3].textContent).toBe("Log out");
+    expect(stops[3].getAttribute("aria-label")).toBe("Operations queue");
+    expect(stops[3].getAttribute("href")).toBe("/review/operations");
+    // No private ring: the shell's single `:focus-visible` rule (Mf-e9gl) is the
+    // only focus styling, so the entry adds no class of its own for one.
+    expect(stops[3].className).toBe("status-bar-operations");
+    expect(stops[4].textContent).toBe("Log out");
 
     fireEvent.change(stops[2], { target: { value: "dark" } });
     await waitFor(() =>
