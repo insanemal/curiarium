@@ -77,6 +77,20 @@ function mountImportStep(result: Record<string, unknown> | null): OperationStep 
   };
 }
 
+/** The one step a `regenerate-thumbs` operation plans, carrying the report the
+ *  fill writes: the fields each done-line case reads are overridden per test. */
+function thumbsStep(result: Record<string, unknown> | null): OperationStep {
+  return {
+    index: 0,
+    op: "regenerate-thumbs",
+    status: "done",
+    result,
+    error: null,
+    started_at: null,
+    finished_at: null,
+  };
+}
+
 /** One finished operation, with the create step the runner wrote. */
 function doneOperation(status: string, name: string | null): OperationStep[] {
   return [
@@ -379,6 +393,19 @@ describe("operationStatusLine / stepLine", () => {
     expect(operationStatusLine(step("mount-import", "pending"))).toBe(
       "waiting to walk the mounted folder",
     );
+
+    expect(operationStatusLine(step("regenerate-thumbs", "done"))).toBe(
+      "filled the missing thumbnails",
+    );
+    expect(operationStatusLine(step("regenerate-thumbs", "running"))).toBe(
+      "filling the missing thumbnails\u2026",
+    );
+    expect(operationStatusLine(step("regenerate-thumbs", "failed"))).toBe(
+      "the thumbnail fill was refused",
+    );
+    expect(operationStatusLine(step("regenerate-thumbs", "pending"))).toBe(
+      "waiting to fill the missing thumbnails",
+    );
   });
 
   it("shows an unknown op's two tokens verbatim rather than inventing a word", () => {
@@ -498,6 +525,21 @@ describe("actionLabel", () => {
   it("labels library-scan for the whole library or one folder", () => {
     expect(actionLabel("library-scan", review({ target: "" }))).toBe("Scan the whole library");
     expect(actionLabel("library-scan", review({ target: "Tools" }))).toBe("Scan 'Tools'");
+  });
+
+  it("labels the thumbnail fill with the plan's members and its scope", () => {
+    // The count is the plan's `members` - the rows the run would write NOW - so
+    // the button promises the review's own measurement, and a zero-member plan
+    // says there is nothing to fill rather than naming a count of zero.
+    expect(actionLabel("regenerate-thumbs", review({ members: 41, target: "" }))).toBe(
+      "Fill 41 thumbnails in the whole library",
+    );
+    expect(actionLabel("regenerate-thumbs", review({ members: 41, target: "Props" }))).toBe(
+      "Fill 41 thumbnails in 'Props'",
+    );
+    expect(actionLabel("regenerate-thumbs", review({ members: 0 }))).toBe(
+      "No missing thumbnails",
+    );
   });
 
   it("labels import-link for the page", () => {
@@ -831,6 +873,49 @@ describe("doneLine per workflow", () => {
     );
   });
 
+  it("reads the thumbnail fill's own report, kind by kind", () => {
+    const filled = makeOperation({
+      workflow: "regenerate-thumbs",
+      steps: [
+        thumbsStep({
+          regenerated: 41,
+          deferred: 362,
+          by_kind: { image: 37, model_3mf: 4 },
+        }),
+      ],
+    });
+    expect(doneLine("regenerate-thumbs", filled, null)).toBe(
+      "Done: filled 41 thumbnails (37 image, 4 embedded 3MF), 362 model previews rendered by the browser.",
+    );
+
+    // A resumed row from a build that reported no breakdown reads `–` per kind,
+    // never an invented zero: the breakdown is the server's own census.
+    const unbroken = makeOperation({
+      workflow: "regenerate-thumbs",
+      steps: [thumbsStep({ regenerated: 41, deferred: 362 })],
+    });
+    expect(doneLine("regenerate-thumbs", unbroken, null)).toBe(
+      "Done: filled 41 thumbnails (– image, – embedded 3MF), 362 model previews rendered by the browser.",
+    );
+  });
+
+  it("says no thumbnail was missing when the fill regenerated nothing", () => {
+    const empty = makeOperation({
+      workflow: "regenerate-thumbs",
+      steps: [thumbsStep({ regenerated: 0, deferred: 0, by_kind: { image: 0, model_3mf: 0 } })],
+    });
+    expect(doneLine("regenerate-thumbs", empty, null)).toBe(
+      "Done: no thumbnail was missing.",
+    );
+  });
+
+  it("says a thumbnail fill with no report finished without one", () => {
+    const unreported = makeOperation({ workflow: "regenerate-thumbs" });
+    expect(doneLine("regenerate-thumbs", unreported, null)).toBe(
+      "Done: the thumbnail fill finished without a report.",
+    );
+  });
+
   it("says only Done for a workflow it does not know", () => {
     expect(doneLine("future-workflow", makeOperation(), null)).toBe("Done.");
   });
@@ -861,6 +946,15 @@ describe("undoLine", () => {
       "Nothing was undone.",
     );
     expect(undoLine("library-scan", extracted)).toBe("Nothing was undone.");
+  });
+
+  it("says nothing was undone for the thumbnail fill, which advertises no undo", () => {
+    // A fill writes derived data nobody wants an undo to delete, so even an
+    // `undone: true` answers the same sentence.
+    expect(undoLine("regenerate-thumbs", extracted)).toBe("Nothing was undone.");
+    expect(undoLine("regenerate-thumbs", { ...extracted, undone: false })).toBe(
+      "Nothing was undone.",
+    );
   });
 
   it("counts the adopt's removed files", () => {
@@ -910,6 +1004,7 @@ describe("workflowLabel / statusLabel", () => {
     expect(workflowLabel("import-zip")).toBe("Import a zip");
     expect(workflowLabel("enrich")).toBe("Enrich from the source page");
     expect(workflowLabel("mount-import")).toBe("Mounted import");
+    expect(workflowLabel("regenerate-thumbs")).toBe("Fill missing thumbnails");
   });
 
   it("passes an unknown workflow through verbatim", () => {
@@ -939,6 +1034,7 @@ describe("stateLine", () => {
     expect(stateLine("import-zip", "queued")).toBe("The import is queued.");
     expect(stateLine("enrich", "queued")).toBe("The enrichment is queued.");
     expect(stateLine("mount-import", "queued")).toBe("The walk is queued.");
+    expect(stateLine("regenerate-thumbs", "queued")).toBe("The thumbnail fill is queued.");
   });
 
   it("passes an unknown status through in the workflow's sentence", () => {

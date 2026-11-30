@@ -133,6 +133,15 @@ export function operationStatusLine(step: OperationStep): string {
         failed: "the mounted folder could not be walked",
         pending: "waiting to walk the mounted folder",
       });
+    case "regenerate-thumbs":
+      // One step, and it is the fill itself: only thumbnails the library was
+      // missing are written, so both halves belong in the phrase.
+      return stepPhrase(step.status, {
+        done: "filled the missing thumbnails",
+        running: "filling the missing thumbnails\u2026",
+        failed: "the thumbnail fill was refused",
+        pending: "waiting to fill the missing thumbnails",
+      });
     default:
       return `${step.op} ${step.status}`;
   }
@@ -280,6 +289,14 @@ function stepCount(result: Record<string, unknown>, key: string): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
 
+/** A count a step reported, or `–` when it reported none: an unknown count is
+ *  never invented as a zero, and a resumed row from a build that reported no
+ *  breakdown must read as unknown rather than as "nothing happened". */
+function countOrDash(result: Record<string, unknown>, key: string): string {
+  const value = result[key];
+  return typeof value === "number" && Number.isFinite(value) ? String(value) : "–";
+}
+
 /** A sentence a step reported, or the empty string. */
 function stepText(result: Record<string, unknown>, key: string): string {
   const value = result[key];
@@ -328,6 +345,12 @@ export function actionLabel(
       return extractActionLabel(review);
     case "library-scan":
       return review.target === "" ? "Scan the whole library" : `Scan '${review.target}'`;
+    case "regenerate-thumbs": {
+      // The count is the plan's own `members`: the rows the run would write now.
+      if (review.members === 0) return "No missing thumbnails";
+      const where = review.target === "" ? "the whole library" : `'${review.target}'`;
+      return `Fill ${counted(review.members, "thumbnail", "thumbnails")} in ${where}`;
+    }
     case "import-link":
       return "Import from the page";
     case "import-zip":
@@ -426,6 +449,8 @@ export function workflowLabel(workflow: string): string {
       return "Extract an archive";
     case "library-scan":
       return "Library scan";
+    case "regenerate-thumbs":
+      return "Fill missing thumbnails";
     case "import-link":
       return "Import a link";
     case "import-zip":
@@ -455,6 +480,8 @@ function operationNoun(workflow: string): string {
       return "extraction";
     case "library-scan":
       return "scan";
+    case "regenerate-thumbs":
+      return "thumbnail fill";
     case "import-link":
       return "import";
     case "import-zip":
@@ -544,6 +571,31 @@ export function doneLine(
     }
     case "library-scan":
       return "Done: the scan finished.";
+    case "regenerate-thumbs": {
+      const report = stepResult(operation, "regenerate-thumbs");
+      if (report === null) return "Done: the thumbnail fill finished without a report.";
+      const regenerated = stepCount(report, "regenerated");
+      const deferred = stepCount(report, "deferred");
+      const byKind = (report.by_kind ?? {}) as Record<string, unknown>;
+      if (regenerated === 0) {
+        if (deferred === 0) return "Done: no thumbnail was missing.";
+        return `Done: no thumbnail was missing; ${counted(
+          deferred,
+          "model preview is",
+          "model previews are",
+        )} rendered by the browser.`;
+      }
+      // A resumed row from a build that reported no breakdown reads `–`, never
+      // an invented zero: the breakdown is the server's own census.
+      return `Done: filled ${counted(regenerated, "thumbnail", "thumbnails")} (${countOrDash(
+        byKind,
+        "image",
+      )} image, ${countOrDash(byKind, "model_3mf")} embedded 3MF), ${counted(
+        deferred,
+        "model preview",
+        "model previews",
+      )} rendered by the browser.`;
+    }
     case "mount-import": {
       const report = stepResult(operation, "mount-import");
       if (report === null) return "Done: the walk finished without a report.";
@@ -613,6 +665,9 @@ export function undoLine(workflow: string, answer: OperationUndo): string {
       if (!answer.undone) return "Nothing was undone.";
       return `Undone: ${counted(answer.assets_removed ?? 0, "asset", "assets")} removed.`;
     case "library-scan":
+    case "regenerate-thumbs":
+      // A fill writes derived data nobody wants an undo to delete, so the server
+      // never advertises one and the answer is always the same.
       return "Nothing was undone.";
     default:
       return answer.undone ? "Undone." : "Nothing was undone.";

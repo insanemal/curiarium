@@ -1657,7 +1657,7 @@ def test_a_client_cannot_plan_the_mount_import(client: TestClient) -> None:
     assert excinfo.value.detail == "unknown workflow 'mount-import'"
 
     assert "mount-import" not in operations_service.WORKFLOWS
-    # The nine plan-able workflows, unchanged: the boot's walk is not the tenth.
+    # The ten plan-able workflows, unchanged: the boot's walk is not the eleventh.
     assert set(operations_service.WORKFLOWS) == {
         "create-project",
         "split-and-create",
@@ -1668,6 +1668,7 @@ def test_a_client_cannot_plan_the_mount_import(client: TestClient) -> None:
         "import-link",
         "import-zip",
         "enrich",
+        "regenerate-thumbs",
     }
 
 
@@ -1920,6 +1921,8 @@ def test_the_workflow_level_table_is_the_owner_rubric() -> None:
         # bounded work in the planner: `LIBRARY_SCAN_COOLDOWN_SECONDS` bounds the
         # whole-root case and a scoped target bounds the folder case.
         "library-scan": permissions.CONTRIBUTE,
+        # The rubric's answer again (Mf-ywky): a thumbnail fill removes nothing: it writes only a `thumbs/*.jpg` it found missing.
+        "regenerate-thumbs": permissions.CONTRIBUTE,
         # The rubric's answer again (Mf-i9ko): the boot's mount import removes
         # nothing either. The row is not decoration even though the workflow is
         # deliberately absent from `WORKFLOWS` - it is what
@@ -1950,16 +1953,18 @@ def test_a_declared_workflow_without_a_planner_yet_resolves_to_contribute() -> N
     DECLARATIONS FOR THE RECORD - they are not in `operations_service.WORKFLOWS`, so
     their level is a table-level assertion and nothing more. `adopt`,
     `split-and-create`, `extract-and-create`, `extract`, `library-scan`,
-    `import-link`, `import-zip` and `enrich` left that set when their planners
-    landed (`adopt` in Mf-ytig, `split-and-create` in Mf-g759,
+    `import-link`, `import-zip`, `enrich` and `regenerate-thumbs` left that set
+    when their planners landed (`adopt` in Mf-ytig, `split-and-create` in Mf-g759,
     `extract-and-create` in Mf-hebx, `extract` in Mf-y2u3 3/4, `library-scan` and
-    the two ingest doors in Mf-y2u3 otherwise, `enrich` in Mf-y2u3 4/4): they are
-    real workflows now and are asserted end to end, roles included, in
+    the two ingest doors in Mf-y2u3 otherwise, `enrich` in Mf-y2u3 4/4,
+    `regenerate-thumbs` in Mf-ywky): they are real workflows now and are asserted
+    end to end, roles included, in
     `tests/test_adopt_workflow.py`, `tests/test_split_and_create.py`,
     `tests/test_extract_and_create.py`, `tests/test_extract_workflow.py`,
-    `tests/test_scan_workflow.py`, `tests/test_import_workflows.py` and
-    `tests/test_enrich_workflow.py`. Both halves fail the moment somebody changes
-    a level, and the first fails the moment a declaration starts claiming to run.
+    `tests/test_scan_workflow.py`, `tests/test_import_workflows.py`,
+    `tests/test_enrich_workflow.py` and `tests/test_thumb_regeneration.py`. Both
+    halves fail the moment somebody changes a level, and the first fails the moment
+    a declaration starts claiming to run.
     """
     assert set(operations_service.WORKFLOWS) == {
         "create-project",
@@ -1971,6 +1976,7 @@ def test_a_declared_workflow_without_a_planner_yet_resolves_to_contribute() -> N
         "import-link",
         "import-zip",
         "enrich",
+        "regenerate-thumbs",
     }
     for workflow in ("relocate", "import-folder"):
         assert workflow not in operations_service.WORKFLOWS, (

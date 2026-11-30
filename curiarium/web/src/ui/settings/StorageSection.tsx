@@ -1,3 +1,4 @@
+import RegenerateThumbsAction from "../review/RegenerateThumbsAction";
 import SnapshotCard from "./SnapshotCard";
 import StorageCapabilitiesCard from "./StorageCapabilitiesCard";
 import { useStorageCapabilities } from "./useStorageCapabilities";
@@ -114,7 +115,8 @@ export default function StorageSection({ storage, onUnauthorized, onBack }: Prop
           not configuration: they live in REVIEW → Missing files, and emptying
           the trash is work too, so it lives in REVIEW → Trash. Settings is
           configuration only down to this section (ADR 0011 decisions
-          9/15/16). */}
+          9/15/16). A thumbnail fill is not that: it recovers app-owned derived
+          data the library never carried, so it stays with the storage section. */}
 
       <StorageCapabilitiesCard state={storageCapabilities} />
 
@@ -123,6 +125,31 @@ export default function StorageSection({ storage, onUnauthorized, onBack }: Prop
         canManage={storage.canManage}
         onUnauthorized={onUnauthorized}
       />
+
+      {/* A thumbnail fill is derived-data maintenance, not library work: a
+          regenerated `thumbs/*.jpg` recovers nothing an operator lost, which is
+          why it is here and not in REVIEW -> Missing files (ADR 0011 decisions
+          9/15/16 keep the scan and the trash there). `storage.canManage` is the
+          admin threshold `Settings.tsx` already used to let this section render
+          at all, and admin outranks the CONTRIBUTE level the workflow needs, so
+          it is this section's answer for `canContribute` without a second role
+          read or a prop Settings.tsx would have to learn. */}
+      {storage.canManage && (
+        <div
+          className="rounded-lg border border-panel bg-panel-soft p-4 flex flex-col gap-3"
+          data-thumbs-card="true"
+        >
+          <div>
+            <div className="text-lg font-semibold">Thumbnails</div>
+            <p className="text-sm opacity-70">
+              Fill in the previews a copied or restored library is missing. A thumbnail that already
+              exists is never touched. Image previews are generated here; a model's preview is
+              rendered by the browser, so a model with no preview stays blank until it is opened.
+            </p>
+          </div>
+          <RegenerateThumbsAction canContribute={storage.canManage} onUnauthorized={onUnauthorized} />
+        </div>
+      )}
     </div>
   );
 }

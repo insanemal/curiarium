@@ -48,6 +48,7 @@ import project_import
 import project_service
 import schemas
 import seams
+import thumb_regenerate
 import zip_service
 from db import engine
 from file_utils import is_model_path
@@ -947,6 +948,25 @@ def _scan(operation_id: str, step_index: int, args: dict) -> dict:
     return state.as_dict()
 
 
+def _regenerate_thumbs(operation_id: str, step_index: int, args: dict) -> dict:
+    """The `regenerate-thumbs` step body: `thumb_regenerate.run`, the fill.
+
+    The fill is this workflow's whole write, and the runner IS the thread a route
+    would have spawned, so the operation row's lifecycle is the fill's lifecycle -
+    the same fold `_scan` and `_mount_import` made when their routes were deleted.
+
+    The result is the fill's report VERBATIM: `mode`, `scope`, `scanned`,
+    `regenerated`, `by_kind{image,model_3mf}`, `deferred`, `unsupported` (per
+    suffix), `no_bytes`, `failed`, `elapsed_ms`. A row whose bytes are gone is
+    `no_bytes`, not a failure, and a `None` from the encoder is `failed` - never
+    "regenerated because a file exists". `scope` of ``''`` is the whole library;
+    anything else is a folder the plan already checked exists.
+    """
+    scope = args.get("scope") or ""
+    mode = args.get("mode") or thumb_regenerate.DEFAULT_MODE
+    return thumb_regenerate.run(scope, mode)
+
+
 def _mount_import(operation_id: str, step_index: int, args: dict) -> dict:
     """The `mount-import` step body: `mount_import.run_mount_import`, the walk.
 
@@ -1310,6 +1330,9 @@ _STEP_BODIES = {
     # spawned a background thread; the runner IS that thread, so the walk runs
     # inside this step.
     "scan": _scan,
+    # The thumbnail fill is the `regenerate-thumbs` workflow's whole write: it
+    # re-encodes only a `thumbs/*.jpg` that is missing, one image at a time.
+    "regenerate-thumbs": _regenerate_thumbs,
     # `mount-import` is the boot-submitted workflow's whole write, and the same
     # fold: the deleted startup thread is this step's body now.
     "mount-import": _mount_import,

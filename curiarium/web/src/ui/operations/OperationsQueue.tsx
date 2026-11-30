@@ -50,7 +50,7 @@ type Props = {
 /** The six statuses the server answers, in the order the ledger walks them. */
 const STATUSES = ["queued", "running", "cancelling", "cancelled", "done", "failed"];
 
-/** The nine workflows the server runs, so the filter names them all. */
+/** The ten workflows the server runs, so the filter names them all. */
 const WORKFLOWS = [
   "create-project",
   "split-and-create",
@@ -61,6 +61,7 @@ const WORKFLOWS = [
   "import-link",
   "import-zip",
   "enrich",
+  "regenerate-thumbs",
 ];
 
 const UNDO_FAILURE = "Could not undo the operation.";

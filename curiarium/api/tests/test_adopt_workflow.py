@@ -474,8 +474,9 @@ def test_adopt_is_a_registry_workflow_whose_steps_a_client_cannot_author(
     """
     project_id = seed_stagetop(storage)
 
-    # Nine, since Mf-y2u3 landed `library-scan`, the two ingest doors, the
-    # in-place `extract` and `enrich`: `WORKFLOWS` is the set that RUNS, and a
+    # Ten, since Mf-ywky landed the thumbnail fill: Mf-y2u3 had already landed
+    # `library-scan`, the two ingest doors, the in-place `extract` and `enrich`, and
+    # Mf-ywky added `regenerate-thumbs`. `WORKFLOWS` is the set that RUNS, and a
     # workflow added here without a planner is caught by its own suite.
     assert set(operations_service.WORKFLOWS) == {
         "create-project",
@@ -487,6 +488,7 @@ def test_adopt_is_a_registry_workflow_whose_steps_a_client_cannot_author(
         "import-link",
         "import-zip",
         "enrich",
+        "regenerate-thumbs",
     }
 
     plan = plan_adopt(client, project_id)

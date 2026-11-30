@@ -15,9 +15,9 @@ operations over the same paths serialise instead of racing.
 
 This module owns the plan codec, the workflow planners (`create-project`,
 `split-and-create`, `adopt`, `extract-and-create`, `extract`, `library-scan`,
-`import-link`, `import-zip` and `enrich`), submit, the reads, cancel, undo,
-supersede and prune. It never executes a workflow: the runner does, and the
-routes only ever write a row.
+`import-link`, `import-zip`, `enrich` and `regenerate-thumbs`), submit, the
+reads, cancel, undo, supersede and prune. It never executes a workflow: the
+runner does, and the routes only ever write a row.
 
 `import-link` and `import-zip` are the two ingest doors without their doors: the
 same primitives (`import_service.import_asset_from_url`,
@@ -60,6 +60,17 @@ step's verified set. The
 archive's new home is `_source`, not the review queue, because the review row for
 a `.zip` is how the door is offered; filing it beside its twin is the owner's
 existing rule for an archive that became a folder.
+
+`regenerate-thumbs` is the missing half of a restored library: `library-scan`
+skips an already-registered file by contract, so a thumbnail a copy did not bring
+can never come back on its own - the row exists, so the scan passes it by, and
+only an operation that starts from the rows can fill the `thumbs/*.jpg` the
+backup left out. Its target is a library SCOPE, normalised by the scan's own
+`normalise_scope`, so `''` is the whole library and a folder names exactly what a
+folder scan would walk. Its `members` is a DOCUMENTED semantic borrow: it means
+"rows this run would write now", not "files to adopt", so a review of 0 means
+nothing to do. It writes only `thumbs/*.jpg` - no library file is touched, no row
+is created - which is why it has no undo: there is nothing to fold back.
 """
 
 import base64
@@ -98,6 +109,7 @@ import proposal_engine
 import schemas
 import seams
 import settings_service
+import thumb_regenerate
 import trash_service
 import zip_service
 from auth import AuthContext
@@ -116,6 +128,7 @@ WORKFLOWS = (
     "import-link",
     "import-zip",
     "enrich",
+    "regenerate-thumbs",
 )
 
 # The two shapes a split can enact, and the one it defaults to.
@@ -154,6 +167,11 @@ WORKFLOW_LEVELS: dict[str, str] = {
     "split-and-create": permissions.CONTRIBUTE,
     "relocate": permissions.CONTRIBUTE,
     "library-scan": permissions.CONTRIBUTE,
+    # The rubric's answer again (Mf-ywky): a thumbnail fill removes nothing - it
+    # writes only a `thumbs/*.jpg` it found missing and never re-encodes one that
+    # exists. Its whole-library case is bounded by the folder scope, not a
+    # cooldown: a fill is idempotent, so a second one is a zero-step plan.
+    "regenerate-thumbs": permissions.CONTRIBUTE,
     # The mount import is submitted by the SERVER at boot, never by a client: it is
     # deliberately absent from `WORKFLOWS` so `build_plan`/`decode_plan_id` refuse
     # it, and "can the server walk an arbitrary path" stays unanswerable. The row
@@ -216,8 +234,10 @@ UNDO_SUPERSEDED = "superseded"
 # Workflows whose undo nobody owns, so it is never advertised (Mf-i9ko). A mount
 # import's undo would have to delete the rows AND the copied bytes a run wrote - a
 # delete workflow at WRITE that no ticket owns, the same answer `library-scan`
-# gets. The set is the seam a later ticket adds a workflow to.
-NO_UNDO_WORKFLOWS = frozenset({"mount-import"})
+# gets. A thumbnail fill's undo would have to delete the `thumbs/*.jpg` files it
+# wrote, which is derived data nobody wants an undo to remove. The set is the seam
+# a later ticket adds a workflow to.
+NO_UNDO_WORKFLOWS = frozenset({"mount-import", "regenerate-thumbs"})
 
 
 def undo_state_after(workflow: str, done_count: int) -> str:
@@ -346,6 +366,8 @@ def build_plan(session: Session, workflow: str, target: str, params: Optional[di
         steps, review, declared = _plan_import_zip(session, normalized, params or {})
     elif workflow == "enrich":
         steps, review, declared = _plan_enrich(session, normalized, params or {})
+    elif workflow == "regenerate-thumbs":
+        steps, review, declared = _plan_regenerate_thumbs(session, normalized, params or {})
     else:  # pragma: no cover - decode/`WORKFLOWS` refuse this before it can be built
         raise HTTPException(status_code=400, detail=f"unknown workflow {workflow!r}")
     digest = plan_digest(intent, steps, review)
@@ -1925,6 +1947,80 @@ def _plan_library_scan(session: Session, target: str, params: dict) -> Tuple[lis
         "existing_project_name": None,
         "move_list": [],
         "projects": [],
+    }
+    return steps, review, [scope]
+
+
+def _plan_regenerate_thumbs(session: Session, target: str, params: dict) -> Tuple[list, dict, List[str]]:
+    """The `regenerate-thumbs` planner: one `regenerate-thumbs` step over a scope.
+
+    The target is a library SCOPE, normalised by the scan's own `normalise_scope`
+    so `''` is the whole library and a folder names exactly what a folder scan
+    would walk; a scope that is not a folder inside the library is the same 409 a
+    scan answers, raised before any step is planned.
+
+    SEMANTIC BORROW, stated because `OperationReviewOut` is shared with the
+    planners that mean something else by it: `members` here is the number of ROWS
+    THIS RUN WOULD WRITE NOW - a row whose thumbnail is missing and whose bytes
+    are still there - so a review of 0 means "nothing to do", not "nothing was
+    inspected". `by_role` is that same set's census in the five role keys, zeros
+    included, so `sum(by_role.values()) == members` holds exactly as it does for
+    `adopt`.
+
+    A plan with nothing to write has NO steps: the operation the operator would
+    submit has no work, and the review is the whole answer. Nothing here decodes
+    an image (see `thumb_regenerate.plan`), and a second plan after a run counts
+    only the remainder - which is the honest answer to "this cannot resume".
+    """
+    # A parameter this planner never reads must not become part of the reviewed
+    # digest: `mode` is the one input the workflow has, and its value decides
+    # which rows are written.
+    unknown = set(params) - {"mode"}
+    if unknown:
+        raise HTTPException(
+            status_code=400,
+            detail=f"a thumbnail fill takes only a `mode` param: {sorted(unknown)} are not part of this workflow",
+        )
+    try:
+        mode = thumb_regenerate.mode_from(params)
+    except thumb_regenerate.UnsupportedMode as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    try:
+        scope = library_scan.normalise_scope(target or "")
+    except library_scan.ScanScopeError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    if scope and not (Path(library_scan.STORAGE) / scope).is_dir():
+        raise HTTPException(
+            status_code=409,
+            detail=f"no folder {scope!r} in the library: nothing was planned",
+        )
+    tally = thumb_regenerate.plan(scope, mode)
+    steps = []
+    if tally.members > 0:
+        steps.append(
+            {
+                "index": 0,
+                "op": "regenerate-thumbs",
+                "summary": thumb_regenerate.dry_run_summary(scope, tally),
+                "args": {"scope": scope, "mode": mode},
+            }
+        )
+    review = {
+        "workflow": "regenerate-thumbs",
+        "target": scope,
+        "moves": 0,
+        "creates": 0,
+        "adopts": 0,
+        "deletes": 0,
+        "members": tally.members,
+        "groups": [],
+        "cover": None,
+        "excluded": [],
+        "existing_project_id": None,
+        "existing_project_name": None,
+        "move_list": [],
+        "projects": [],
+        "by_role": dict(tally.by_role),
     }
     return steps, review, [scope]
 

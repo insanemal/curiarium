@@ -1225,7 +1225,8 @@ def test_the_deleted_route_is_reconciled_in_every_count() -> None:
     and the two path entries moved. Mf-yj5s adds one read route,
     GET /asset/{asset_id}, so 99 (11/36/22/12/18), GET 40, ACTIONS 58,
     ROUTE_ACTIONS 44, EXEMPT 15, WORKFLOWS 9: a GET is never audited, so only one
-    permission row and one path entry moved.
+    permission row and one path entry moved. Mf-ywky adds no route at all - only
+    the workflow tuple gains its tenth entry: WORKFLOWS 10.
     """
     assert len(permissions.ROUTE_PERMISSIONS) == 98
     by_level: dict[str, int] = {}
@@ -1246,6 +1247,7 @@ def test_the_deleted_route_is_reconciled_in_every_count() -> None:
         "import-link",
         "import-zip",
         "enrich",
+        "regenerate-thumbs",
     )
     assert operations_service.WORKFLOW_LEVELS["extract-and-create"] == permissions.CONTRIBUTE
 
