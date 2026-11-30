@@ -612,7 +612,7 @@ describe("AssetGrid in project mode", () => {
     const { container } = projectGrid();
     await screen.findByText("Calibration cube");
 
-    expect(container.querySelector("[data-folder-breadcrumbs]")).toBeNull();
+    expect(within(container).queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
     expect(container.querySelector("[data-folder-tiles]")).toBeNull();
     expect(screen.queryByRole("button", { name: /^Folder:/ })).toBeNull();
 

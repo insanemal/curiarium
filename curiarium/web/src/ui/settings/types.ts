@@ -1,3 +1,5 @@
+import { roleAtLeast, type Role } from "../../lib/auth";
+
 export type Section =
   | "root"
   | "appearance"
@@ -114,3 +116,13 @@ export const SECTION_ROWS: readonly SectionRow[] = [
     adminOnly: true,
   },
 ];
+
+/** The trail label for a section: null when the token names no row (the index)
+ *  or names an admin-only row this role cannot see, so a viewer never learns an
+ *  admin section's name from the trail. */
+export function sectionLabel(section: Section, role: Role | null): string | null {
+  const row = SECTION_ROWS.find(candidate => candidate.token === section);
+  if (row === undefined) return null;
+  if (row.adminOnly && !roleAtLeast(role, "admin")) return null;
+  return row.label;
+}

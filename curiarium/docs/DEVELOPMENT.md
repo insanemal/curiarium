@@ -241,6 +241,11 @@ stack would claim history the browser does not have. The traversal is
 asynchronous - `popstate` arrives a tick later - so a test observes Back only
 after a `waitFor`, and the page unmounts through the ordinary route change.
 
+`web/src/ui/Breadcrumbs.tsx` is the one trail renderer: every destination builds
+a `Crumb[]` and renders it through that component, so the markup, the `/`
+separators and the classes exist once. The final crumb is the page and is never
+a link, and the status bar carries no location.
+
 ## The proposal engine (one implementation behind the CLI and the API)
 
 `curiarium/api/proposal_engine.py` is the only copy of the rules that answer "what

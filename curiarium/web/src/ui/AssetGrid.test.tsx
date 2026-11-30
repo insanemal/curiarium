@@ -1218,9 +1218,14 @@ describe("Files-scope labels and empty states (Mf-qmhx)", () => {
     render(<AssetGrid canContribute canDelete theme="dark" />);
     await screen.findByText("Calibration cube");
 
-    const current = document.querySelectorAll<HTMLElement>("[data-scope-current]");
+    const nav = screen.getByRole("navigation", { name: "Breadcrumb" });
+    const current = nav.querySelectorAll<HTMLElement>('[aria-current="page"]');
     expect(current).toHaveLength(1);
-    expect(current[0].textContent).toBe("All files");
+    expect(current[0].textContent).toBe("Library");
+    expect(current[0].tagName).toBe("SPAN");
+    expect(current[0].getAttribute("href")).toBeNull();
+    // The result scope is the page itself, so there is no self-link back to it.
+    expect(within(nav).queryAllByRole("link")).toEqual([]);
   });
 
   it("says the Unfiled scope's note describes the library root", async () => {
@@ -1228,7 +1233,7 @@ describe("Files-scope labels and empty states (Mf-qmhx)", () => {
     render(<AssetGrid canContribute canDelete theme="dark" unfiled />);
     await screen.findByText("Calibration cube");
 
-    const nav = document.querySelector<HTMLElement>("[data-folder-breadcrumbs]");
+    const nav = screen.getByRole("navigation", { name: "Breadcrumb" });
     if (!nav) throw new Error("breadcrumbs not rendered");
     const note = nav.nextElementSibling as HTMLElement | null;
     expect(note?.hasAttribute("data-scope-note")).toBe(true);
@@ -1265,7 +1270,7 @@ describe("Files-scope labels and empty states (Mf-qmhx)", () => {
     renderHarness();
     await screen.findByText("Calibration cube");
 
-    const breadcrumbs = document.querySelector("[data-folder-breadcrumbs]");
+    const breadcrumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
     const addFiles = document.querySelector("[data-add-files]");
     const toolbar = screen.getByPlaceholderText("Search title, filename, notes...");
     if (!breadcrumbs || !addFiles) throw new Error("breadcrumbs or Add files not rendered");
@@ -2603,24 +2608,16 @@ describe("folder cards", () => {
     const onNavigateFolder = vi.fn();
     renderHarness({ folderId: "p", onNavigateFolder });
 
-    const nav = await waitFor(() => {
-      const found = document.querySelector<HTMLElement>("[data-folder-breadcrumbs]");
-      if (!found) throw new Error("breadcrumbs not rendered");
-      return found;
-    });
-    // Every crumb is a real link, so the trail is inspectable and the current
-    // one is a URL rather than a dead button.
+    const nav = await waitFor(() => screen.getByRole("navigation", { name: "Breadcrumb" }));
+    // The page is the open folder, so only its ancestor is a link.
+    const links = within(nav).getAllByRole("link");
+    expect(links.map(link => link.textContent)).toEqual(["Library"]);
+    expect(links[0].getAttribute("href")).toBe("/library");
+    const current = nav.querySelector<HTMLElement>('[aria-current="page"]');
+    expect(current?.tagName).toBe("SPAN");
+    expect(current?.textContent).toBe("Parts");
+    expect(current?.getAttribute("href")).toBeNull();
     expect(within(nav).queryAllByRole("button")).toEqual([]);
-    expect(within(nav).getByRole("link", { name: "All files" }).getAttribute("href")).toBe(
-      "/library",
-    );
-    const current = within(nav).getByRole("link", { name: "Parts" });
-    expect(current.getAttribute("href")).toBe("/library/folders/p");
-    expect(current.getAttribute("aria-current")).toBe("page");
-    expect(within(nav).getAllByRole("link").map(link => link.textContent)).toEqual([
-      "All files",
-      "Parts",
-    ]);
 
     // The scope note is the nav's sibling (a link landmark holds links, not
     // prose) and it names the open folder's direct contents.
@@ -2960,7 +2957,7 @@ describe("missing files queue (Mf-1tx3)", () => {
     expect(bar.getByText("4 selected")).toBeTruthy();
 
     // A missing file is not a place: the folder chrome is gone entirely.
-    expect(document.querySelector("[data-folder-breadcrumbs]")).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
     expect(document.querySelector("[data-folder-tiles]")).toBeNull();
 
     // The card opens the ASSET, not a preview: its one door is the title link,

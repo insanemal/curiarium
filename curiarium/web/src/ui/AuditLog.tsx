@@ -6,6 +6,7 @@ import {
   type AuditQuery,
 } from "../lib/api";
 import { useStableCallback } from "../lib/useStableCallback";
+import Breadcrumbs from "./Breadcrumbs";
 
 /** `assertOk` turns a 403 into exactly this message; the page replaces it. */
 const FORBIDDEN_MESSAGE = "Your role does not allow this action.";
@@ -151,6 +152,7 @@ export default function AuditLog({ onUnauthorized }: Props) {
 
   return (
     <div className="flex flex-col gap-4">
+      <Breadcrumbs items={[{ label: "Audit" }]} />
       <div className="rounded-lg border border-panel bg-panel-soft p-4 flex flex-col gap-3">
         <div>
           <div className="text-lg font-semibold">Audit log</div>

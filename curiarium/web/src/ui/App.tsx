@@ -8,6 +8,7 @@ import DestinationNav from "./DestinationNav";
 import NotFound from "./NotFound";
 import Login from "./Login";
 import AuditLog from "./AuditLog";
+import Breadcrumbs from "./Breadcrumbs";
 import NotPermitted from "./NotPermitted";
 import ErrorBoundary from "./ErrorBoundary";
 import UploadQueuePanel from "./UploadQueuePanel";
@@ -71,7 +72,7 @@ import { useBundleDetect } from "./review/useBundleDetect";
 import { useMountImport } from "./review/useMountImport";
 import { useLibraryScan } from "./review/useLibraryScan";
 import { useReviewCounts } from "./review/useReviewCounts";
-import { resolveQueue } from "./review/queues";
+import { queueLabel, resolveQueue } from "./review/queues";
 import ReviewQueueTabs from "./review/ReviewQueueTabs";
 import { useTrash } from "./review/useTrash";
 import OperationsQueue from "./operations/OperationsQueue";
@@ -726,14 +727,11 @@ export default function App() {
 
   return (
     <div className="h-screen flex flex-col">
-      {/* The one header landmark, and App's first child: the brand, where you
-          are, the API's health, the library's scan state, the theme, the
-          identity, the active-work chip and Log out. It carries no destination
-          links - those live in the rail - so it is a STATUS bar, not a second
-          navigation. */}
+      {/* The one header landmark, and App's first child: the brand, the API's
+          health, the library's scan state, the theme, the identity, the
+          active-work chip and Log out. It carries no destination links - those
+          live in the rail - so it is a STATUS bar, not a second navigation. */}
       <StatusBar
-        route={route}
-        resolvedQueue={resolvedQueue}
         role={role}
         username={identity.username}
         kind={identity.kind}
@@ -897,6 +895,9 @@ export default function App() {
                 <NotPermitted />
               ) : (
                 <>
+                  <Breadcrumbs
+                    items={[{ label: "Review" }, { label: queueLabel(resolvedQueue) }]}
+                  />
                   <ReviewQueueTabs
                     activeQueue={resolvedQueue}
                     counts={reviewCounts}

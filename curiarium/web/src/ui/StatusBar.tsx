@@ -2,20 +2,15 @@ import type { ReactElement, Ref } from "react";
 
 import type { Role } from "../lib/auth";
 import { logoForTheme } from "../lib/brand";
-import type { ReviewQueueKey, Route } from "../lib/route";
 import type { ResolvedTheme, ThemeId } from "../lib/settings";
 import ActiveWorkChip from "./ActiveWorkChip";
 import Link from "./Link";
 import type { ActiveWorkState } from "./operations/useActiveWork";
 import ScanStorageAction from "./review/ScanStorageAction";
 import type { LibraryScanState } from "./review/useLibraryScan";
-import { queueLabel } from "./review/queues";
 import ThemePicker from "./ThemePicker";
 
 type Props = {
-  route: Route;
-  /** The queue the Review destination actually opens; null when the role has none. */
-  resolvedQueue: ReviewQueueKey | null;
   role: Role | null;
   username: string | null;
   kind: string | null;
@@ -40,38 +35,6 @@ type Props = {
   onLogout: () => void;
 };
 
-/**
- * The destination text: the one place that says where the operator is, in the
- * bar rather than in the rail. It is plain text and NOT a link - navigating is
- * the rail's job, and a second link to the destination you are already on is a
- * second tab stop for nothing.
- *
- * Derived from the route alone, so it cannot disagree with the address bar; the
- * Review line also names the resolved queue, because "Review" alone does not say
- * which of five queues a role actually landed in.
- */
-function destinationText(route: Route, resolvedQueue: ReviewQueueKey | null): string {
-  switch (route.name) {
-    case "library":
-      return route.scope === "unfiled" ? "Unfiled" : "Library";
-    case "projects":
-      return "Projects";
-    case "review":
-      return resolvedQueue === null ? "Review" : `Review · ${queueLabel(resolvedQueue)}`;
-    case "settings":
-      return "Settings";
-    case "audit":
-      return "Audit";
-    case "asset":
-      // The asset page is a page INSIDE the Library destination - it is reached
-      // from a card and Back returns to the folder - so the bar names the
-      // destination, and the page's own `<h1>` names the row.
-      return "Library";
-    case "notFound":
-      return "Not found";
-  }
-}
-
 /** How this session was authenticated, for the identity tooltip; an unknown
  *  `kind` gets no tooltip rather than a guessed one. */
 function signedInVia(kind: string | null): string | null {
@@ -93,9 +56,13 @@ function signedInVia(kind: string | null): string | null {
  * carries no banner of its own, so there is exactly one `header` on screen and
  * exactly one `banner` landmark for a screen reader to find.
  *
- * In DOM order: (the narrow drawer toggle,) the brand mark, the destination text,
- * the API warning, the scan action, the theme picker, the identity block, the
- * active-work chip and Log out.
+ * In DOM order: (the narrow drawer toggle,) the brand mark, the API warning,
+ * the scan action, the theme picker, the identity block, the active-work chip
+ * and Log out.
+ *
+ * The bar is ONLY global controls: where the operator is is not the bar's to
+ * say. A destination renders its own location through `ui/Breadcrumbs.tsx`, so
+ * the trail sits with the page it describes and cannot disagree with it.
  *
  * Role gates, stated once: `Scan library` is contributor-and-above (the
  * `library-scan` workflow is CONTRIBUTE), while identity, theme and Log out are
@@ -114,8 +81,6 @@ function signedInVia(kind: string | null): string | null {
  */
 export default function StatusBar(props: Props): ReactElement {
   const {
-    route,
-    resolvedQueue,
     role,
     username,
     kind,
@@ -156,7 +121,6 @@ export default function StatusBar(props: Props): ReactElement {
       <Link to="/library" aria-label="Curiarium" className="status-bar-brand">
         <img src={logoForTheme(resolvedTheme)} alt="" className="h-8 w-auto" />
       </Link>
-      <span className="status-bar-destination">{destinationText(route, resolvedQueue)}</span>
       {apiUp === false && <span className="status-bar-api">API unreachable</span>}
       <ScanStorageAction
         state={libraryScan}
