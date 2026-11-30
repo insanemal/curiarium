@@ -6,7 +6,15 @@
 // used to own (ADR 0013), so the claims that modal's suite made about renaming,
 // tagging, folder moves and supporting files are made here instead.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 
 /**
  * The page reads through domain modules, so that is where the mocks live.
@@ -146,6 +154,14 @@ function installGrantFetch(textBody = ""): ReturnType<typeof vi.fn> {
 }
 
 /**
+ * Render the page again, same tree and same props: React runs the passive effects
+ * a previous commit left queued at the START of a render, so one redraw is what
+ * leaves the page idle (see `settle`). `renderInShell` points this at its own
+ * view, so a case that cleans up and mounts again redraws the tree on screen.
+ */
+let redrawPage = (): void => {};
+
+/**
  * App renders the status bar and the rail outside EVERY screen, so "inside the
  * shell" is only a real assertion with a stand-in for that chrome mounted beside
  * the page. The `<aside>` is what stands in for it here.
@@ -158,13 +174,16 @@ function renderInShell(overrides: Partial<AssetPageProps> = {}) {
     theme: "light",
     ...overrides,
   };
-  return render(
+  const tree = () => (
     <div>
       <aside aria-label="Main" />
       <AssetPage {...props} />
       <Toaster />
-    </div>,
+    </div>
   );
+  const view = render(tree());
+  redrawPage = () => view.rerender(tree());
+  return view;
 }
 
 /**
@@ -179,6 +198,55 @@ function tagTextbox(): HTMLInputElement {
     .find(el => !el.getAttribute("aria-label") && !el.getAttribute("placeholder"));
   if (!input) throw new Error("tag textbox not found");
   return input as HTMLInputElement;
+}
+
+/**
+ * The page idle: every queued commit and passive effect has run, nothing is in
+ * flight. Call this before an event that reads state a render wrote.
+ *
+ * MEASURED FACT (Mf-oow0): `waitFor`/`findBy*` resolve the moment their own
+ * assertion holds, which is NOT the moment React is idle. A commit that lands
+ * outside `act` - the grant mint's `setSettledKey`, a write's optimistic
+ * reconcile - leaves its passive effects queued, and they run at the START of
+ * the next render: the one the following `fireEvent` opens. `AssetDetailsEditor`
+ * is where that bites, because its server-sync effect writes a field back to the
+ * server row unless that field's own dirty flag says the reader edited it; run
+ * one render late, its `setState` lands AFTER the keystroke that same event
+ * carried and the draft is gone. A rename is then skipped as a no-op
+ * (`updateAssetMeta` never called, so no toast either) and a details save posts
+ * `creator: ""`. Only cases that type into that editor ever reddened, and which
+ * one reddened depended on how many of those commits were still queued when it
+ * fired its first event - the load-dependent full-suite failure this ticket
+ * records.
+ *
+ * Reproduced and closed by measurement rather than luck: with `installGrantFetch`
+ * resolving the mint on a 20 ms timer and React's scheduler macrotask pushed to
+ * 40 ms - both stand in for a loaded machine - this file reddened 35 of 40 runs
+ * before the fix (9 of the last 10) and 0 of 40 after it. Three things that do
+ * NOT flush a commit made outside `act`, also measured: `act(async () => {})`,
+ * sync `act(() => {})` and `flushSync(() => {})`. A render does, which is what
+ * the redraw supplies. `flush()` in `lib/useFileGrants.test.ts` is the same idiom
+ * for the grant hook's own suite.
+ */
+async function settle(): Promise<void> {
+  await act(async () => {
+    redrawPage();
+    // One turn, so an effect the redraw runs and the setState it queues are both
+    // committed before this returns.
+    await Promise.resolve();
+  });
+}
+
+/**
+ * Dispatch one event that reads state a render wrote - a keystroke, or the press
+ * that commits a typed field - only once React is idle, with the query inside
+ * the callback so a node is resolved after that settle and never held across an
+ * await. Navigation presses (a picker trigger, a dialog button, a preview link)
+ * read no draft, so they stay plain `fireEvent`.
+ */
+async function interact(dispatch: () => void): Promise<void> {
+  await settle();
+  dispatch();
 }
 
 /** The toast stack only: it renders nothing at all until a toast exists. */
@@ -219,6 +287,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  redrawPage = () => {};
   vi.unstubAllGlobals();
 });
 
@@ -331,27 +400,35 @@ describe("AssetPage", () => {
     await screen.findByRole("heading", { level: 1, name: row.name });
 
     // Rename: the editor's name field plus Save name.
-    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Renamed widget" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save name" }));
+    await interact(() =>
+      fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Renamed widget" } }),
+    );
+    await interact(() => fireEvent.click(screen.getByRole("button", { name: "Save name" })));
     await waitFor(() =>
       expect(api.updateAssetMeta).toHaveBeenCalledWith(row.id, { name: "Renamed widget" }),
     );
 
-    // Tags: type one and Save tags.
-    const tagBox = screen.getByPlaceholderText("Type and press comma/Enter");
-    fireEvent.change(tagBox, { target: { value: "pla" } });
-    fireEvent.keyDown(tagBox, { key: "Enter" });
-    fireEvent.click(screen.getByRole("button", { name: "Save tags" }));
+    // Tags: type one and Save tags. The field is empty on `a5`, so it is the one
+    // carrying the placeholder.
+    const tagBox = (): HTMLInputElement =>
+      screen.getByPlaceholderText("Type and press comma/Enter") as HTMLInputElement;
+    await interact(() => fireEvent.change(tagBox(), { target: { value: "pla" } }));
+    await interact(() => fireEvent.keyDown(tagBox(), { key: "Enter" }));
+    await interact(() => fireEvent.click(screen.getByRole("button", { name: "Save tags" })));
     await waitFor(() => expect(api.setTags).toHaveBeenCalledWith(row.id, ["pla"]));
 
     // Details: creator and notes, then Save details.
-    fireEvent.change(screen.getByPlaceholderText("Designer or source"), {
-      target: { value: "Ada" },
-    });
-    fireEvent.change(screen.getByPlaceholderText("Add some details about this asset"), {
-      target: { value: "Printed at 0.2 mm." },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Save details" }));
+    await interact(() =>
+      fireEvent.change(screen.getByPlaceholderText("Designer or source"), {
+        target: { value: "Ada" },
+      }),
+    );
+    await interact(() =>
+      fireEvent.change(screen.getByPlaceholderText("Add some details about this asset"), {
+        target: { value: "Printed at 0.2 mm." },
+      }),
+    );
+    await interact(() => fireEvent.click(screen.getByRole("button", { name: "Save details" })));
     await waitFor(() =>
       expect(api.updateAssetMeta).toHaveBeenCalledWith(row.id, {
         notes: "Printed at 0.2 mm.",
@@ -463,16 +540,21 @@ describe("AssetPage detail surface", () => {
     api.updateAssetMeta.mockRejectedValue(new Error("server says no"));
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     renderInShell({ assetId: row.id });
-    const input = (await screen.findByLabelText("Name")) as HTMLInputElement;
+    await screen.findByLabelText("Name");
 
-    fireEvent.change(input, { target: { value: "Renamed cube" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save name" }));
+    await interact(() =>
+      fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Renamed cube" } }),
+    );
+    await interact(() => fireEvent.click(screen.getByRole("button", { name: "Save name" })));
 
     await waitFor(() => expect(toaster().getAllByRole("alert")).toHaveLength(1));
     expect(toaster().getAllByRole("alert")[0].textContent).toContain("server says no");
 
     // The catch only resets the field: the rejected draft reached no surface.
-    await waitFor(() => expect(input.value).toBe(row.name));
+    // Re-queried rather than pinned, so the claim is about the page's field.
+    await waitFor(() =>
+      expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe(row.name),
+    );
     expect(screen.queryByText("Renamed cube")).toBeNull();
     consoleError.mockRestore();
   });
@@ -485,10 +567,9 @@ describe("AssetPage detail surface", () => {
     await screen.findByRole("heading", { level: 1, name: row.name });
     const readsBefore = api.getAsset.mock.calls.length;
 
-    const tagBox = tagTextbox();
-    fireEvent.change(tagBox, { target: { value: "strong" } });
-    fireEvent.keyDown(tagBox, { key: "Enter" });
-    fireEvent.click(screen.getByRole("button", { name: "Save tags" }));
+    await interact(() => fireEvent.change(tagTextbox(), { target: { value: "strong" } }));
+    await interact(() => fireEvent.keyDown(tagTextbox(), { key: "Enter" }));
+    await interact(() => fireEvent.click(screen.getByRole("button", { name: "Save tags" })));
 
     await waitFor(() => expect(api.setTags).toHaveBeenCalledWith(row.id, ["pla", "strong"]));
     await waitFor(() => expect(screen.getAllByText("strong").length).toBeGreaterThan(0));
@@ -504,10 +585,9 @@ describe("AssetPage detail surface", () => {
     renderInShell({ assetId: row.id, onUnauthorized });
     await screen.findByRole("heading", { level: 1, name: row.name });
 
-    const tagBox = tagTextbox();
-    fireEvent.change(tagBox, { target: { value: "strong" } });
-    fireEvent.keyDown(tagBox, { key: "Enter" });
-    fireEvent.click(screen.getByRole("button", { name: "Save tags" }));
+    await interact(() => fireEvent.change(tagTextbox(), { target: { value: "strong" } }));
+    await interact(() => fireEvent.keyDown(tagTextbox(), { key: "Enter" }));
+    await interact(() => fireEvent.click(screen.getByRole("button", { name: "Save tags" })));
 
     await waitFor(() => expect(api.setTags).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(onUnauthorized).toHaveBeenCalledTimes(1));
@@ -554,10 +634,13 @@ describe("AssetPage detail surface", () => {
     renderInShell({ assetId: row.id });
     await screen.findByRole("button", { name: "Preview instructions.pdf" });
 
-    fireEvent.click(screen.getAllByRole("button", { name: "Rename" })[0]);
-    const input = screen.getByLabelText("Rename instructions.pdf");
-    fireEvent.change(input, { target: { value: "guide.pdf" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await interact(() => fireEvent.click(screen.getAllByRole("button", { name: "Rename" })[0]));
+    await interact(() =>
+      fireEvent.change(screen.getByLabelText("Rename instructions.pdf"), {
+        target: { value: "guide.pdf" },
+      }),
+    );
+    await interact(() => fireEvent.click(screen.getByRole("button", { name: "Save" })));
 
     await waitFor(() =>
       expect(api.renameAssetFile).toHaveBeenCalledWith(row.id, "sf1", "guide.pdf"),
@@ -691,11 +774,14 @@ describe("AssetPage detail surface", () => {
 
     // The page ships exactly ONE file input, and it is the supporting-files
     // consumer: there is no grid "Add files" entry here to confuse it with.
-    const inputs = document.querySelectorAll<HTMLInputElement>('input[type="file"]');
-    expect(inputs).toHaveLength(1);
-    fireEvent.change(inputs[0], {
-      target: { files: [new File(["x"], "huge.pdf", { type: "application/pdf" })] },
-    });
+    const fileInputs = (): NodeListOf<HTMLInputElement> =>
+      document.querySelectorAll<HTMLInputElement>('input[type="file"]');
+    expect(fileInputs()).toHaveLength(1);
+    await interact(() =>
+      fireEvent.change(fileInputs()[0], {
+        target: { files: [new File(["x"], "huge.pdf", { type: "application/pdf" })] },
+      }),
+    );
 
     await waitFor(() => expect(uploadApi.uploadAssetFile).toHaveBeenCalledTimes(1));
     await waitFor(() =>
@@ -722,13 +808,17 @@ describe("AssetPage detail surface", () => {
     expect(screen.getByLabelText("Creator")).toBeTruthy();
     expect(screen.getByLabelText("Notes")).toBeTruthy();
 
-    fireEvent.change(screen.getByPlaceholderText("Designer or source"), {
-      target: { value: "New creator" },
-    });
-    fireEvent.change(screen.getByPlaceholderText("Add some details about this asset"), {
-      target: { value: "New notes" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Save details" }));
+    await interact(() =>
+      fireEvent.change(screen.getByPlaceholderText("Designer or source"), {
+        target: { value: "New creator" },
+      }),
+    );
+    await interact(() =>
+      fireEvent.change(screen.getByPlaceholderText("Add some details about this asset"), {
+        target: { value: "New notes" },
+      }),
+    );
+    await interact(() => fireEvent.click(screen.getByRole("button", { name: "Save details" })));
 
     await waitFor(() => expect(api.updateAssetMeta).toHaveBeenCalledTimes(1));
     const [id, payload] = api.updateAssetMeta.mock.calls[0];
@@ -755,13 +845,17 @@ describe("AssetPage detail surface", () => {
     await screen.findByRole("heading", { level: 1, name: row.name });
     const readsBefore = api.getAsset.mock.calls.length;
 
-    fireEvent.change(screen.getByPlaceholderText("Designer or source"), {
-      target: { value: "" },
-    });
-    fireEvent.change(screen.getByPlaceholderText("Add some details about this asset"), {
-      target: { value: "" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Save details" }));
+    await interact(() =>
+      fireEvent.change(screen.getByPlaceholderText("Designer or source"), {
+        target: { value: "" },
+      }),
+    );
+    await interact(() =>
+      fireEvent.change(screen.getByPlaceholderText("Add some details about this asset"), {
+        target: { value: "" },
+      }),
+    );
+    await interact(() => fireEvent.click(screen.getByRole("button", { name: "Save details" })));
 
     await waitFor(() => expect(api.updateAssetMeta).toHaveBeenCalledTimes(1));
     const payload = api.updateAssetMeta.mock.calls[0][1];
@@ -842,14 +936,15 @@ describe("AssetPage detail surface", () => {
     const row = makeAsset({ id: "a14", name: "Calibration cube" });
     installServerRow(row);
     renderInShell({ assetId: row.id });
-    const input = (await screen.findByLabelText("Name")) as HTMLInputElement;
-    fireEvent.change(input, { target: { value: "Draft name" } });
-    expect(input.value).toBe("Draft name");
+    await screen.findByLabelText("Name");
+    const nameField = (): HTMLInputElement => screen.getByLabelText("Name") as HTMLInputElement;
+    await interact(() => fireEvent.change(nameField(), { target: { value: "Draft name" } }));
+    expect(nameField().value).toBe("Draft name");
 
     // The field reverts its own draft. It is not a dialog, so there is no panel
     // for the same key to close and nothing on the page moves.
-    fireEvent.keyDown(input, { key: "Escape" });
-    expect(input.value).toBe(row.name);
+    await interact(() => fireEvent.keyDown(nameField(), { key: "Escape" }));
+    expect(nameField().value).toBe(row.name);
     expect(screen.getByRole("heading", { level: 1, name: row.name })).toBeTruthy();
     expect(api.updateAssetMeta).not.toHaveBeenCalled();
   });
