@@ -120,6 +120,12 @@ const WORD_SHAPES: Record<string, WordShape> = {
     undoLabel: "Undo this enrichment",
     ariaLabel: "Enrichment progress",
   },
+  "regenerate-thumbs": {
+    subject: "the thumbnail fill",
+    cancelledLine: "The thumbnail fill was cancelled.",
+    undoLabel: "Undo this thumbnail fill",
+    ariaLabel: "Thumbnail fill progress",
+  },
 };
 
 /**
@@ -172,6 +178,10 @@ export function nothingToDo(workflow: string, review: Review): boolean {
       return review.members === 0;
     case "extract-and-create":
       return review.creates === 0;
+    case "regenerate-thumbs":
+      // `members` is the number of rows the run would write NOW: a plan that
+      // found every thumbnail present has no step and no action to offer.
+      return review.members === 0;
     default:
       return false;
   }

@@ -295,6 +295,27 @@ def is_mount_source_allowed(path: Path) -> bool:
     return candidate == root or root in candidate.parents
 
 
+def asset_bytes_path(asset: Asset) -> Optional[Path]:
+    """Where a registered row's bytes are, or None when they are not there.
+
+    The managed copy first, then the mount source - the idiom three call sites
+    each carried before this helper existed (`backfill_embedded_thumbnails`,
+    `inspect_asset_prepared_print` and the prepared-print backfill in
+    `asset_file_service`). Deliberately NOT `resolve_asset_file`, which also
+    refuses a source path outside the configured mount: a READ-ONLY pass over an
+    already-registered row (extracting its preview, reading its prepared metadata)
+    has no reason to re-decide that, and the backfill it replaces never did.
+    """
+    managed = managed_asset_path(asset)
+    if managed.exists():
+        return managed
+    if asset.source_path:
+        source = Path(asset.source_path)
+        if source.exists():
+            return source
+    return None
+
+
 def resolve_asset_file(asset: Asset) -> Optional[Path]:
     p = managed_asset_path(asset)
     if p.exists():
@@ -687,10 +708,8 @@ def ensure_model_thumbnail(asset_id: str, src: Path) -> Optional[str]:
 def inspect_asset_prepared_print(asset: Asset, src: Optional[Path] = None) -> Optional[dict]:
     # `inspect_prepared_print` self-gates on the filename suffix, so a primary
     # `.gcode`/`.gco`/`.bgcode` asset keeps its own prepared metadata too.
-    candidate = src or managed_asset_path(asset)
-    if not candidate.exists() and asset.source_path:
-        candidate = Path(asset.source_path)
-    return inspect_prepared_print(candidate, asset.filename) if candidate.exists() else None
+    candidate = src or asset_bytes_path(asset)
+    return inspect_prepared_print(candidate, asset.filename) if candidate is not None else None
 
 
 def reconcile_thumb_versions() -> int:
@@ -752,9 +771,9 @@ def backfill_embedded_thumbnails() -> None:
     for asset in assets:
         if (THUMBS / f"{asset.id}.jpg").exists():
             continue
-        src = managed_asset_path(asset)
-        if not src.exists() and asset.source_path:
-            src = Path(asset.source_path)
+        src = asset_bytes_path(asset)
+        if src is None:
+            continue
         ensure_model_thumbnail(asset.id, src)
 
 

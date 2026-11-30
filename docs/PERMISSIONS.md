@@ -425,6 +425,7 @@ and undo handlers enforce.
 | `split-and-create`   | contribute | no: splits one directory into several projects in place |
 | `relocate`           | contribute | no: relocates a directory and re-points its rows |
 | `library-scan`       | contribute | no: it walks the library, registers the files it finds and stamps the ones it cannot as `missing_since`; it removes nothing, and the whole-library walk is bounded below |
+| `regenerate-thumbs`  | contribute | no: it writes only a `thumbs/*.jpg` the library was missing and never re-encodes one that exists; no library file is touched, and a model's preview stays the browser's |
 | `mount-import`       | contribute | no: the boot walk registers what the mounted folder holds, copying into storage or referencing in place; it removes nothing, and no client can plan or submit it |
 
 **Undo keeps the level of the operation it acts on (Mf-d588, 2026-11-27).**
@@ -452,18 +453,19 @@ levels depending on history.
 
 **Declarations for the record.** `operations_service.WORKFLOWS` is
 `("create-project", "split-and-create", "adopt", "extract-and-create", "extract",
-"library-scan", "import-link", "import-zip", "enrich")`: those nine have a
-planner and run. Every other row records the level the owner decided for a
-workflow a client cannot plan or submit - `relocate`, `import-folder` and
-`mount-import` are exactly that - so a row is a decision, not a claim about what
-a client may start. Read a row against `WORKFLOWS` before believing it runs; a
-name reaches `WORKFLOWS` when it has a planner, never before. `adopt` left this
-list when its planner landed (Mf-ytig), `library-scan`
+"library-scan", "import-link", "import-zip", "enrich", "regenerate-thumbs")`:
+those ten have a planner and run. Every other row records the level the owner
+decided for a workflow a client cannot plan or submit - `relocate`,
+`import-folder` and `mount-import` are exactly that - so a row is a decision,
+not a claim about what a client may start. Read a row against `WORKFLOWS` before
+believing it runs; a name reaches `WORKFLOWS` when it has a planner, never
+before. `adopt` left this list when its planner landed (Mf-ytig), `library-scan`
 when part 1/4 of Mf-y2u3 replaced the deleted `GET`/`POST /library/scan` routes
 with the workflow, `import-link`/`import-zip` when part 2/4 replaced the two
 deleted ingest doors (`POST /import`, `POST /import/zip`) with them, and `extract`
 when part 3/4 replaced `POST /import/archive` and `GET /import/archive/entries`,
-and `enrich` when part 4/4 replaced `POST /bundles/enrich`.
+and `enrich` when part 4/4 replaced `POST /bundles/enrich`, and
+`regenerate-thumbs` when its planner landed (Mf-ywky).
 
 **`library-scan` is CONTRIBUTE, and the whole-library walk is rate-limited
 (Mf-gciy, 2026-11-27).** The rubric's answer: a scan removes nothing. The
@@ -551,11 +553,12 @@ silently re-run, because its side effects are unknown. Finished operations are
 pruned to the newest 200 plus everything from the last 30 days; the audit log is
 the permanent record.
 
-Nine workflows run: `create-project`, `split-and-create`, `adopt`,
-`extract-and-create`, `extract`, `library-scan`, `import-link`, `import-zip` and
-`enrich`. The client calls these routes - `curiarium/web/src/lib/api/operations.ts`
-plans, submits, cancels, reads and undoes - and every other name in
-`WORKFLOW_LEVELS` is declared, not client-runnable.
+Ten workflows run: `create-project`, `split-and-create`, `adopt`,
+`extract-and-create`, `extract`, `library-scan`, `import-link`, `import-zip`,
+`enrich` and `regenerate-thumbs`. The client calls these routes -
+`curiarium/web/src/lib/api/operations.ts` plans, submits, cancels, reads and
+undoes - and every other name in `WORKFLOW_LEVELS` is declared, not
+client-runnable.
 
 The queue is CONSUMED by the browser now, not only written by it: the Review
 group's fifth row (`Operations`, `ui/operations/OperationsQueue.tsx`) lists every
