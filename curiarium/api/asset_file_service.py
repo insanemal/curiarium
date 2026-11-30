@@ -541,12 +541,15 @@ def backfill_prepared_print_metadata() -> None:
             )
         ))
     for asset in assets:
-        from asset_service import managed_asset_path
+        from asset_service import asset_bytes_path
 
-        source = managed_asset_path(asset)
-        if not source.exists() and asset.source_path:
-            source = Path(asset.source_path)
-        metadata = inspect_prepared_print(source, asset.filename) if source.exists() else None
+        # The one byte resolver every other preview/metadata reader uses, so this
+        # backfill cannot disagree with them about where a row's bytes are. A
+        # `None` means "no bytes", which is what the three lines above it used to
+        # spell out - and the `asset_service` import stays inside the loop because
+        # `asset_service` imports this module at module level.
+        source = asset_bytes_path(asset)
+        metadata = inspect_prepared_print(source, asset.filename) if source is not None else None
         if not metadata:
             continue
         with Session(engine) as session:

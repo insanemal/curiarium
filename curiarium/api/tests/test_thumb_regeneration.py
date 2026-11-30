@@ -10,7 +10,8 @@ suite is the operation's contract, and every test names the false state it catch
   moves no column.
 * **a run fills the gap** - the `thumbs/*.jpg` a copy left out is written and
   `thumb_version` moves, which is exactly the input to the client's
-  "render a thumbnail" predicate (`PreviewThumb`'s `thumb_url !== null`).
+  "render a thumbnail" predicate (`PreviewThumb`'s `thumbIsUsable(src, failedSrc)`
+  - `Boolean(src) && failedSrc !== src`, where `src` is the `thumb_url`).
 * **a thumb that exists is never re-encoded by `fill-gaps`** - the fill's whole promise: a
   library restored with SOME thumbs keeps them byte for byte, so a second plan is
   a zero-step answer.
@@ -439,10 +440,11 @@ def test_a_run_fills_the_missing_thumb_and_the_client_predicate_stops_firing(
     """AC-2. Mutation: a fill that reports the thumb without writing it, or one that
     writes the file without bumping `thumb_version`.
 
-    `PreviewThumb` renders an image exactly when `thumb_url !== null`, and that URL
-    is a pure format over the row's `thumb_version` (`asset_urls.thumb_url`): no
-    file is stat'd, so the FILE and the COLUMN must move together. This test is
-    server-only on purpose - the client's predicate is not involved, its INPUT is.
+    `PreviewThumb` renders an image exactly when `thumbIsUsable(src, failedSrc)` - a
+    `src` this mount has not already watched fail - and that URL is a pure format
+    over the row's `thumb_version` (`asset_urls.thumb_url`): no file is stat'd, so
+    the FILE and the COLUMN must move together. This test is server-only on
+    purpose - the client's predicate is not involved, its INPUT is.
     False states caught: a thumb written with the column left at 0 (the client
     keeps rendering the placeholder), and a column bumped with no file (a broken
     `<img>`).

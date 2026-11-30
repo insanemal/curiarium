@@ -26,7 +26,7 @@ cannot disagree about what would be written:
   implement is refused BY NAME at plan time instead of quietly meaning
   ``fill-gaps``.
 * **One byte resolver** - ``asset_service.asset_bytes_path`` - so this module and
-  the two older call sites cannot disagree about where a row's bytes are.
+  the three older call sites cannot disagree about where a row's bytes are.
 * **No PIL import here**: the header reader (``asset_service.image_header_size``)
   lives in ``asset_service``, the repo's only runtime PIL importer. The plan
   decodes nothing, but it DOES open one header per stored thumb (``stored_thumbs``)

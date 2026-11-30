@@ -1,11 +1,12 @@
 """Pin the Content-Security-Policy the web image emits.
 
-`curiarium/web/30-security-headers.sh` regenerates
-`/etc/nginx/security-headers.conf` at container start, and the baked
-`curiarium/web/security-headers.conf` is the fallback shipped when nginx runs
-without that entrypoint. Both live above the API build context (`curiarium/api`
-becomes the whole build context in-image), so every test here skips cleanly in
-the container.
+`curiarium/web/30-security-headers.sh` regenerates both snippets nginx includes
+at container start - `/etc/nginx/security-headers.conf`, which the pages include,
+and `/etc/nginx/frame-headers.conf`, which the framable API file route includes -
+and the baked `curiarium/web/security-headers.conf` is the fallback shipped when
+nginx runs without that entrypoint. The snippets and their baked fallbacks all
+live above the API build context (`curiarium/api` becomes the whole build context
+in-image), so every test here skips cleanly in the container.
 
 The generator is executed through `sh` instead of being parsed as source, so a
 rewrite cannot pass these tests while leaving stale text behind. The host-side
