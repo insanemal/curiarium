@@ -11,6 +11,7 @@ import {
 import { parseLightBurnInWorker } from "../lib/lightBurn/parseInWorker";
 import { lightBurnUrlCache } from "../lib/lightBurn/urlCache";
 import type { PreviewSettings } from "../lib/settings";
+import { SECONDARY_BUTTON } from "./ModelViewer";
 
 type LightBurnPreviewProps = {
   url: string;
@@ -288,7 +289,7 @@ export default function LightBurnPreview({
       return (
         <button
           type="button"
-          className="rounded-md border border-panel-strong px-3 py-2 text-xs font-medium hover:bg-panel-strong"
+          className={SECONDARY_BUTTON}
           onClick={event => {
             event.stopPropagation();
             setShouldLoad(true);
