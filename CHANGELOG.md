@@ -4,6 +4,88 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.0.0] — 2026-11-30
+
+A product-model release. Two changes define it: **every action is an operation** the server
+plans, reviews, runs, narrates and can undo, and **the interface is a set of real
+destinations** rather than one screen switching modes. Everything below is the work between
+`v5.2.1` and this tag.
+
+Numbers that appear here are measurements on one reference library or on the repository's
+own test suite; none is a promise about another installation.
+
+### The operation model
+
+- **One submission surface.** `POST /operations/plan` returns the exact steps, the counts
+  and what is excluded with reasons; `POST /operations` submits that plan with an
+  idempotency key; `GET /operations` is the shared queue. Operations and their steps are
+  persisted, so a restart mid-operation resumes: a finished step is not repeated, an
+  unfinished one resumes or fails naming the remainder.
+- **Nine workflows**: `create-project`, `split-and-create`, `adopt`, `extract-and-create`,
+  `extract`, `import-link`, `import-zip`, `library-scan`, `enrich`.
+- **Primitives with one owner each**: `move`, `create-project`, `adopt`, `extract`,
+  `register`, `scan`. A workflow sequences them and nothing else; a fat endpoint that
+  survives as one opaque call has not been reworked.
+- **Path locking** — overlapping operations queue, disjoint ones run in parallel. **Cancel
+  between steps**, undoing what ran. **Undo until superseded**: a later operation touching
+  the same paths makes the earlier ledger answer 409 with the reason.
+- **Permissions follow one rubric**: an operation is `contribute` unless it can REMOVE data.
+  Uploading and organising are a contributor's job; destruction is not.
+- Eight fat endpoints were **deleted**, not deprecated: `POST /bundles/arrange`,
+  `POST /bundles/create`, `POST /import/archive/project`, `POST /library/scan`, the four
+  import doors, and `import_run` with migration 17.
+
+### The interface
+
+- **Destinations with URLs**: `/library`, `/projects`, `/assets/:id` — singular, because
+  `location /assets/` is the bundle's own prefix — `/review/:queue`, `/settings/:section`,
+  `/audit`. Deep links, browser back, and a rail that states where you are. "Back to
+  library" is gone.
+- **One status bar** owns identity, logout, theme, the library scan and an active-work chip
+  that reads the server's operation. Page headers no longer duplicate them.
+- **Library** is one destination with All files / Unfiled / Folders and a single **Add
+  files** entry accepting a file, a folder, a ZIP or a URL, labelled with its destination
+  and the count before it submits.
+- **Asset detail is a page**: metadata, model and images at page scale, documents with
+  **in-browser PDF viewing through the existing signed file grant**, provenance, files.
+- **A project's contents are the engine's group tree** — nested, counted, keyboard
+  navigable — with file-kind sections, and flat projects stay flat.
+- **Review is a queue and a panel**, not a 2,015-line view: six modules, one review
+  component for every workflow, and no direct-write path left in it.
+- **Settings is an index of nine sections** in five groups; identity appears once, in the
+  status bar.
+
+### Fixed
+
+- **The app was unusable on any plain-HTTP origin**: `crypto.randomUUID` exists only in
+  secure contexts, and four call sites depended on it, so Review, operation submission and
+  any drifted project crashed on a LAN deployment. One helper now falls back to
+  `getRandomValues`, and a grep guard keeps a fifth call site from appearing.
+- **The operations queue was always empty**: the client sent an empty `submitted_by`
+  filter that matched nothing. An empty filter is now absent for the vocabulary filters,
+  while `target=""` keeps meaning the library root.
+- **The file route ignored `?inline=1`** and named every download by its index. It now
+  honours an allowlist — PDFs, images, plain text inline; **HTML and SVG never**, because
+  inline markup in the API's origin is stored XSS — and names the file, RFC 5987-safe.
+- **A same-origin `/api` deployment blanked PDF frames** with `X-Frame-Options: DENY`;
+  `SAMEORIGIN` is now scoped to the two framed routes and nothing else.
+- **Broken-image icons** are gone: a placeholder says "no preview yet" in the same box,
+  with contrast measured rather than assumed.
+- **Thumbnails** are re-encoded at a 1024 ceiling (storage measured: 19.1 → 40.6 MiB on
+  689 rows) and a restored library can **fill the thumbs it is missing** through one
+  operation, with a dry run and a per-kind report.
+- A scan that only walked part of the library can no longer report a clean disk; the
+  operation says what it walked and answers `partial`.
+
+### Upgrade notes
+
+Schema 17. Migrations run at start; `import_run` is dropped in 17 and its history lives in
+operations. **Rebuild the web image** if you deploy with the bundled nginx — the frame
+headers are in it — and if you front the app with your own proxy, its `X-Frame-Options` or
+`frame-ancestors` must permit the file route or PDFs will not render inline. Nothing on
+disk is rewritten by the upgrade: rescan to refresh the tree, then review and adopt as you
+please. Auth-disabled deployments remain first-class.
+
 ## [5.2.1] — 2026-11-27
 
 Corrective release: the detection engine is replaced, and the behaviour changes are
