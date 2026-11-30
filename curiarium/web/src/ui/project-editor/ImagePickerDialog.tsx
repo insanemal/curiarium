@@ -4,6 +4,7 @@ import { X } from "lucide-react";
 import { fileUrl, type Asset } from "../../lib/api";
 import { isImageAsset } from "../../lib/assetKinds";
 import { useFileGrants } from "../../lib/useFileGrants";
+import { PreviewThumb } from "../PreviewThumb";
 
 const FOCUS_VISIBLE =
   "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2";
@@ -83,11 +84,17 @@ export default function ImagePickerDialog({ images, onInsert, onClose }: Props):
             <ul className="flex flex-col">
               {insertable.map(asset => (
                 <li key={asset.id} className="flex min-w-0 items-center gap-3 py-2">
-                  <img
+                  <PreviewThumb
                     src={fileUrl(asset.thumb_url || asset.url)}
                     alt=""
                     loading="lazy"
                     className="h-10 w-10 shrink-0 rounded-md border border-panel object-cover"
+                    fallback={
+                      <span
+                        className="h-10 w-10 shrink-0 rounded-md border border-panel bg-panel-strong"
+                        aria-hidden="true"
+                      />
+                    }
                   />
                   <span className="min-w-0 flex-1 truncate text-sm">{asset.name}</span>
                   <button

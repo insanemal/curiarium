@@ -36,6 +36,7 @@ vi.mock("../LightBurnPreview", () => ({
 
 import { type Asset, type PreparedPrint } from "../../lib/api";
 import { PreparedPrintSummary, renderPreviewContent } from "./preview";
+import { PREVIEW_MISSING, PREVIEW_THUMB_MISSING } from "../PreviewThumb";
 
 afterEach(cleanup);
 
@@ -122,6 +123,68 @@ describe("PreparedPrintSummary", () => {
     cleanup();
     render(<PreparedPrintSummary prepared={prepared} />);
     expect(screen.queryByRole("button")).toBeNull();
+  });
+});
+
+describe("renderPreviewContent card thumb fallback", () => {
+  function cardAsset(overrides: Record<string, unknown>): Asset {
+    return {
+      id: "a1",
+      filename: "photo.jpg",
+      mime: "image/jpeg",
+      url: "/api/assets/a1/file",
+      thumb_url: null,
+      tags: [],
+      ...overrides,
+    } as unknown as Asset;
+  }
+
+  it("an image with no thumb_url shows the shared placeholder, not a broken glyph", () => {
+    render(renderPreviewContent(cardAsset({}), "card", "dark"));
+
+    expect(screen.getByText(PREVIEW_THUMB_MISSING)).toBeTruthy();
+    expect(screen.queryByRole("img")).toBeNull();
+  });
+
+  it("an image whose thumb fails to load is replaced in place", () => {
+    const { container } = render(
+      renderPreviewContent(cardAsset({ thumb_url: "/thumb/a.jpg" }), "card", "dark"),
+    );
+
+    const img = screen.getByRole("img", { name: "photo.jpg" });
+    fireEvent.error(img);
+
+    expect(screen.getByText(PREVIEW_THUMB_MISSING)).toBeTruthy();
+    expect(container.querySelector("img")).toBeNull();
+  });
+
+  it("a model whose thumb fails to load never falls through to the 3D snapshot", async () => {
+    const { container } = render(
+      renderPreviewContent(
+        cardAsset({ filename: "x.stl", mime: "model/stl", thumb_url: "/thumb/m.jpg" }),
+        "card",
+        "dark",
+      ),
+    );
+
+    fireEvent.error(screen.getByRole("img", { name: "x.stl" }));
+
+    expect(await screen.findByText(PREVIEW_MISSING)).toBeTruthy();
+    expect(container.querySelector("img")).toBeNull();
+    expect(modelSnapshotProps).toHaveLength(0);
+  });
+
+  it("a non-image kind with no thumb keeps the existing No preview sentence", () => {
+    const { container } = render(
+      renderPreviewContent(
+        cardAsset({ filename: "x.skp", mime: "application/octet-stream" }),
+        "card",
+        "dark",
+      ),
+    );
+
+    expect(screen.getByText("No preview")).toBeTruthy();
+    expect(container.querySelector("img")).toBeNull();
   });
 });
 

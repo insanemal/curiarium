@@ -81,6 +81,7 @@ import { resetToasts } from "../../lib/toast";
 import AssetPage, { type AssetPageProps } from "./AssetPage";
 import Toaster from "../Toaster";
 import { renderPreviewContent } from "../asset-grid/preview";
+import { PREVIEW_THUMB_MISSING } from "../PreviewThumb";
 
 /** One supporting-file record, with the contract's `position` field filled in. */
 function makeSupportingFile(
@@ -278,6 +279,27 @@ describe("AssetPage", () => {
       size: lbrn2.size,
       variant: "modal",
     });
+  });
+
+  it("replaces a broken image thumb with the shared placeholder, inside the same frame", async () => {
+    const png = makeAsset({
+      id: "a20",
+      name: "Broken thumb",
+      filename: "broken-thumb.png",
+      mime: "image/png",
+      url: "/file/a20/broken-thumb.png",
+      thumb_url: "/thumb/a20.jpg",
+    });
+    installServerRow(png);
+    renderInShell({ assetId: png.id });
+
+    const img = await screen.findByRole("img", { name: png.filename });
+    fireEvent.error(img);
+
+    // The placeholder fills the page's own preview frame: the box never moves.
+    const placeholder = screen.getByText(PREVIEW_THUMB_MISSING);
+    expect(placeholder.closest('div[class*="min-h-[400px]"]')).not.toBeNull();
+    expect(screen.queryByRole("img", { name: png.filename })).toBeNull();
   });
 
   it("a file with nothing to render gets the existing placeholder, not a new sentence", async () => {

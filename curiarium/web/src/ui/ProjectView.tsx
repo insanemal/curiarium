@@ -23,6 +23,7 @@ import { useFileGrants } from "../lib/useFileGrants";
 import LicenceChip from "./LicenceChip";
 import NotFound from "./NotFound";
 import ProjectLanding from "./ProjectLanding";
+import { PreviewThumb } from "./PreviewThumb";
 
 type Props = {
   /**
@@ -57,15 +58,26 @@ type Props = {
   scrollElementRef?: RefObject<HTMLElement | null>;
 };
 
-function coverFor(project: Project, className: string) {
-  if (project.cover_thumb_url) {
-    return <img src={fileUrl(project.cover_thumb_url)} alt="" className={className} />;
-  }
+function noCover(className: string): ReactElement {
   return (
     <span className={`${className} flex items-center justify-center bg-panel-strong opacity-60`}>
       <Layers3 className="h-7 w-7" aria-hidden="true" />
     </span>
   );
+}
+
+function coverFor(project: Project, className: string): ReactElement {
+  if (project.cover_thumb_url) {
+    return (
+      <PreviewThumb
+        src={fileUrl(project.cover_thumb_url)}
+        alt=""
+        className={className}
+        fallback={noCover(className)}
+      />
+    );
+  }
+  return noCover(className);
 }
 
 /** The card's own pill: the source host as plain text (no link inside a button). */

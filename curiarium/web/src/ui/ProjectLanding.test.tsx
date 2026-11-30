@@ -89,6 +89,7 @@ import {
 import { saveResponseToDisk } from "../lib/download";
 import { getProjectBundleDrift, type ProjectBundleDrift, type ProjectGroupNode } from "../lib/api/projects";
 import { treeOf } from "../lib/projectGroups";
+import { PREVIEW_THUMB_MISSING } from "./PreviewThumb";
 import {
   getOperation,
   planOperation,
@@ -324,6 +325,37 @@ describe("ProjectLanding hero", () => {
 
     const img = screen.getByRole("img", { name: "Hydra cover" });
     expect(img.getAttribute("src")).toBe("/projects/p1/cover-thumb");
+  });
+
+  it("replaces a broken hero cover with the labelled placeholder in the same 4/3 box", async () => {
+    const view = renderLanding({
+      project: makeProject({ cover_thumb_url: "/projects/p1/cover-thumb" }),
+    });
+    await screen.findByRole("img", { name: "Photo one" });
+
+    fireEvent.error(screen.getByRole("img", { name: "Hydra cover" }));
+
+    // The placeholder takes the same box, so the hero does not reflow.
+    const placeholder = screen.getByRole("img", { name: "Hydra cover" });
+    expect(placeholder.tagName).toBe("DIV");
+    expect(placeholder.className).toContain("aspect-[4/3]");
+    expect(placeholder.textContent).toBe(PREVIEW_THUMB_MISSING);
+    expect(view.container.querySelector('img[alt="Hydra cover"]')).toBeNull();
+  });
+
+  it("replaces a broken gallery thumb in place and keeps its link", async () => {
+    renderLanding();
+    await screen.findByRole("img", { name: "Photo one" });
+
+    const gallery = screen.getByTestId("project-gallery");
+    fireEvent.error(within(gallery).getByRole("img", { name: "Photo one" }));
+
+    const placeholder = within(gallery).getByRole("img", { name: "Photo one" });
+    expect(placeholder.tagName).toBe("DIV");
+    expect(placeholder.className).toContain("h-24 w-24");
+    expect(placeholder.textContent).toBe(PREVIEW_THUMB_MISSING);
+    // The anchor around the tile is untouched, so the tile is still clickable.
+    expect(within(gallery).getByRole("link", { name: "Photo one" })).toBeTruthy();
   });
 
   it("falls back to the first image member's thumb for the hero cover", async () => {
