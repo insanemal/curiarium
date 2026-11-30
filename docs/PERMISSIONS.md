@@ -425,7 +425,7 @@ and undo handlers enforce.
 | `split-and-create`   | contribute | no: splits one directory into several projects in place |
 | `relocate`           | contribute | no: relocates a directory and re-points its rows |
 | `library-scan`       | contribute | no: it walks the library, registers the files it finds and stamps the ones it cannot as `missing_since`; it removes nothing, and the whole-library walk is bounded below |
-| `regenerate-thumbs`  | contribute | no: it writes only a `thumbs/*.jpg` the library was missing and never re-encodes one that exists; no library file is touched, and a model's preview stays the browser's |
+| `regenerate-thumbs`  | contribute | no: it writes only a `thumbs/*.jpg` the library was missing (`fill-gaps`, which never re-encodes one that exists) or re-encodes one stored below the current preview ceiling (`regenerate-stale`, which never fills a gap); no library file is touched, and a model's preview stays the browser's |
 | `mount-import`       | contribute | no: the boot walk registers what the mounted folder holds, copying into storage or referencing in place; it removes nothing, and no client can plan or submit it |
 
 **Undo keeps the level of the operation it acts on (Mf-d588, 2026-11-27).**

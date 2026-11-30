@@ -10,6 +10,7 @@ vi.mock("../ModelViewer", () => ({
 }));
 
 import type { BundleCover, BundleDetectItem } from "../../lib/api/bundles";
+import { SNAPSHOT_MAX_DEVICE_EDGE, snapshotSize } from "../../lib/snapshotRenderer";
 import { COVER_SNAPSHOT_SIZE, primeModelCovers } from "./bundleCovers";
 
 /** A detected bundle whose only interesting field here is its cover. */
@@ -175,5 +176,28 @@ describe("primeModelCovers", () => {
     expect(save).toHaveBeenCalledTimes(2);
     expect(save.mock.calls[1][0]).toBe("asset-2");
     expect(consoleWarn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("COVER_SNAPSHOT_SIZE", () => {
+  it("asks for exactly the shared ceiling: one number, no drift", () => {
+    expect(COVER_SNAPSHOT_SIZE).toBe(SNAPSHOT_MAX_DEVICE_EDGE);
+  });
+
+  it("stays bit-for-bit identical on a dpr 2 display, where the renderer already doubled", () => {
+    // 1024 logical at dpr 2 is clamped back to 512 logical = 1024 device, which
+    // is exactly the buffer a cover produced before this ticket. Only the 1x
+    // display changes.
+    expect(snapshotSize(COVER_SNAPSHOT_SIZE, COVER_SNAPSHOT_SIZE, 2)).toEqual({
+      width: 512,
+      height: 512,
+    });
+  });
+
+  it("is the one real win on a dpr 1 display: 512 device becomes 1024", () => {
+    expect(snapshotSize(COVER_SNAPSHOT_SIZE, COVER_SNAPSHOT_SIZE, 1)).toEqual({
+      width: 1024,
+      height: 1024,
+    });
   });
 });

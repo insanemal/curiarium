@@ -25,6 +25,7 @@ import {
   operationActionLabel,
   operationMoveLine,
   operationStatusLine,
+  paramsMode,
   planSteps,
   projectLine,
   reviewFacts,
@@ -570,6 +571,47 @@ describe("actionLabel", () => {
   });
 });
 
+describe("actionLabel for the thumbnail workflow's two modes", () => {
+  it("reads fill-gaps byte-identically, with the mode in params or without it", () => {
+    // The fill is the server's default, so a door that names no mode still reads
+    // with the fill's words: that is the run the server would start.
+    expect(
+      actionLabel("regenerate-thumbs", review({ members: 3, target: "" }), { mode: "fill-gaps" }),
+    ).toBe("Fill 3 thumbnails in the whole library");
+    expect(actionLabel("regenerate-thumbs", review({ members: 3, target: "" }))).toBe(
+      "Fill 3 thumbnails in the whole library",
+    );
+  });
+
+  it("reads regenerate-stale with the rebuild's own verb", () => {
+    expect(
+      actionLabel("regenerate-thumbs", review({ members: 3, target: "" }), {
+        mode: "regenerate-stale",
+      }),
+    ).toBe("Re-encode 3 thumbnails in the whole library");
+    expect(
+      actionLabel("regenerate-thumbs", review({ members: 3, target: "build" }), {
+        mode: "regenerate-stale",
+      }),
+    ).toBe("Re-encode 3 thumbnails in 'build'");
+  });
+
+  it("names its own zero sentence per mode", () => {
+    // A zero-member stale plan is "nothing to re-encode", never the fill's
+    // "nothing missing": the two doors promise two different jobs.
+    expect(
+      actionLabel("regenerate-thumbs", review({ members: 0 }), { mode: "regenerate-stale" }),
+    ).toBe("No thumbnails to re-encode");
+    expect(actionLabel("regenerate-thumbs", review({ members: 0 }))).toBe("No missing thumbnails");
+  });
+
+  it("reads an unknown mode as the server's own default", () => {
+    expect(
+      actionLabel("regenerate-thumbs", review({ members: 3, target: "" }), { mode: "future-mode" }),
+    ).toBe("Fill 3 thumbnails in the whole library");
+  });
+});
+
 describe("actionLabel singular and plural", () => {
   it("derives extract's noun from its count", () => {
     expect(actionLabel("extract", review({ members: 1 }))).toBe("Extract 1 file");
@@ -593,6 +635,19 @@ describe("actionLabel singular and plural", () => {
     expect(actionLabel("enrich", review(), { keys: ["a", "b", "c"] })).toBe(
       "Read 3 vendor pages",
     );
+  });
+
+  it("derives the thumbnail re-encode's noun from its count", () => {
+    expect(
+      actionLabel("regenerate-thumbs", review({ members: 1, target: "" }), {
+        mode: "regenerate-stale",
+      }),
+    ).toBe("Re-encode 1 thumbnail in the whole library");
+    expect(
+      actionLabel("regenerate-thumbs", review({ members: 3, target: "" }), {
+        mode: "regenerate-stale",
+      }),
+    ).toBe("Re-encode 3 thumbnails in the whole library");
   });
 });
 
@@ -916,6 +971,54 @@ describe("doneLine per workflow", () => {
     );
   });
 
+  it("keeps the fill's deferred-thumbnail sentence byte-identical", () => {
+    // The one sentence the re-encode split must not disturb: a fill that wrote
+    // nothing but left one model preview to the browser.
+    const blank = makeOperation({
+      workflow: "regenerate-thumbs",
+      steps: [thumbsStep({ regenerated: 0, deferred: 1, by_kind: { image: 0, model_3mf: 0 } })],
+    });
+    expect(doneLine("regenerate-thumbs", blank, null)).toBe(
+      "Done: no thumbnail was missing; 1 model preview is rendered by the browser.",
+    );
+  });
+
+  it("reads the re-encode mode's own report, from the row", () => {
+    // A reloaded stale row carries its own `result.mode`, so the done line is
+    // built from the row even when the caller passes no mode.
+    const stale = makeOperation({
+      workflow: "regenerate-thumbs",
+      steps: [
+        thumbsStep({
+          mode: "regenerate-stale",
+          regenerated: 3,
+          deferred: 4,
+          by_kind: { image: 2, model_3mf: 1 },
+        }),
+      ],
+    });
+    expect(doneLine("regenerate-thumbs", stale, null)).toBe(
+      "Done: re-encoded 3 thumbnails (2 image, 1 embedded 3MF); 4 model previews cannot be re-encoded here - the browser renders them.",
+    );
+  });
+
+  it("reads the re-encode mode from the door when the row has no report", () => {
+    const unreported = makeOperation({ workflow: "regenerate-thumbs" });
+    expect(doneLine("regenerate-thumbs", unreported, null, "regenerate-stale")).toBe(
+      "Done: the thumbnail rebuild finished without a report.",
+    );
+  });
+
+  it("says no thumbnail needed re-encoding when a stale run wrote nothing", () => {
+    const empty = makeOperation({
+      workflow: "regenerate-thumbs",
+      steps: [thumbsStep({ mode: "regenerate-stale", regenerated: 0, deferred: 0 })],
+    });
+    expect(doneLine("regenerate-thumbs", empty, null)).toBe(
+      "Done: no thumbnail needed re-encoding.",
+    );
+  });
+
   it("says only Done for a workflow it does not know", () => {
     expect(doneLine("future-workflow", makeOperation(), null)).toBe("Done.");
   });
@@ -1011,6 +1114,15 @@ describe("workflowLabel / statusLabel", () => {
     expect(workflowLabel("future-workflow")).toBe("future-workflow");
   });
 
+  it("names the thumbnail workflow by the mode it was asked about", () => {
+    // The trigger's default label and the review's aria name read the mode: a
+    // re-encode door must not be announced as a fill.
+    expect(workflowLabel("regenerate-thumbs")).toBe("Fill missing thumbnails");
+    expect(workflowLabel("regenerate-thumbs", "regenerate-stale")).toBe(
+      "Re-encode small thumbnails",
+    );
+  });
+
   it("names the statuses it knows and passes an unknown one through", () => {
     expect(statusLabel("queued")).toBe("Queued");
     expect(statusLabel("running")).toBe("Running");
@@ -1039,5 +1151,84 @@ describe("stateLine", () => {
 
   it("passes an unknown status through in the workflow's sentence", () => {
     expect(stateLine("split-and-create", "paused")).toBe("The split is paused.");
+  });
+
+  it("names the thumbnail mode's own noun", () => {
+    // "The thumbnail rebuild is running." is the re-encode run; the fill keeps
+    // its own noun, byte-identically.
+    expect(stateLine("regenerate-thumbs", "running", "regenerate-stale")).toBe(
+      "The thumbnail rebuild is running.",
+    );
+    expect(stateLine("regenerate-thumbs", "running")).toBe("The thumbnail fill is running.");
+  });
+});
+
+describe("paramsMode", () => {
+  it("reads a mode only when the door put a non-empty string there", () => {
+    // Catches a generic panel treating any truthy `mode` as a word: only the
+    // string the door meant to submit may narrate the run.
+    expect(paramsMode(undefined)).toBeUndefined();
+    expect(paramsMode({})).toBeUndefined();
+    expect(paramsMode({ mode: 3 })).toBeUndefined();
+    expect(paramsMode({ mode: "" })).toBeUndefined();
+    expect(paramsMode({ mode: "regenerate-stale" })).toBe("regenerate-stale");
+  });
+});
+
+// The panel is the one place that turns a door's params into narration. This
+// suite is about the words, so the wiring is read as SOURCE rather than
+// rendered: a mocked panel would prove nothing about which argument each line
+// receives.
+const RAW_UI_SOURCES = import.meta.glob("../**/*.{ts,tsx}", {
+  query: "?raw",
+  import: "default",
+  eager: true,
+}) as Record<string, string>;
+
+/** Glob keys are relative to this file (`"../operations/OperationPanel.tsx"`);
+ *  resolve them to paths relative to `src` without pulling in `node:path`. */
+function sourcePath(globKey: string): string {
+  const resolved: string[] = ["ui", "operations"];
+  for (const segment of globKey.split("/")) {
+    if (segment === "..") resolved.pop();
+    else if (segment && segment !== ".") resolved.push(segment);
+  }
+  return resolved.join("/");
+}
+
+/** Every non-test `.ts`/`.tsx` source under `src/ui`, keyed by `src`-relative path. */
+const UI_SOURCES: Record<string, string> = {};
+for (const [key, text] of Object.entries(RAW_UI_SOURCES)) {
+  if (/\.test\.tsx?$/.test(key)) continue;
+  UI_SOURCES[sourcePath(key)] = text;
+}
+
+describe("the panel's mode wiring (source scan)", () => {
+  it("reads the mode out of the params the door will submit and threads it into every line", () => {
+    // Catches a panel that narrates only the trigger's label: the status line,
+    // the step line and the done line must be built from the same mode, or a
+    // stale run would read half as a fill.
+    const panel = UI_SOURCES["ui/operations/OperationPanel.tsx"];
+    expect(panel).toContain("paramsMode(");
+    expect(panel).toContain("wordsFor(workflow, mode)");
+    expect(panel).toContain("workflowLabel(workflow, mode)");
+    expect(panel).toContain("stateLine(workflow, status, mode)");
+    expect(panel).toContain("stepLine(step, mode)");
+    expect(panel).toContain("doneLine(workflow, operation, plan, mode)");
+  });
+
+  it("spells the second mode only where it is defined, not in prose around it", () => {
+    // The literal lives in the word table (where `THUMB_STALE_MODE` is defined),
+    // in the door (its own prop type and label table) and in the door's one host
+    // (the prop that host hands it). Every other surface reads the mode from the
+    // params or from the step's own report, so a third mode is not a prose edit.
+    const spellers = Object.keys(UI_SOURCES)
+      .filter(file => UI_SOURCES[file].includes('"regenerate-stale"'))
+      .sort();
+    expect(spellers).toEqual([
+      "ui/operations/operationView.ts",
+      "ui/review/RegenerateThumbsAction.tsx",
+      "ui/settings/StorageSection.tsx",
+    ]);
   });
 });

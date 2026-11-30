@@ -6,7 +6,7 @@ import re
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Tuple
 from uuid import uuid4
 from zipfile import BadZipFile, ZipFile
 
@@ -41,6 +41,15 @@ DEPRECATED_STORAGE_TEMPLATE_TOKENS = ("collection",)
 # parameters, and one `IN (...)` over a large library would hold a single write
 # transaction long enough to starve uploads.
 THUMB_VERSION_RECONCILE_CHUNK = 500
+# The stored-thumbnail ceiling, in DEVICE pixels, and the JPEG quality. ONE
+# decision each: `thumb_regenerate.py` reads THUMB_MAX_EDGE to answer "is this
+# thumb old?", and the browser's `SNAPSHOT_MAX_DEVICE_EDGE`
+# (`curiarium/web/src/lib/snapshotRenderer.ts`) is pinned equal to it by
+# `tests/test_pillow_thumbnails.py`, so the client and the server cannot drift
+# about how big a preview may be. Never upscaling is Pillow's own behaviour
+# (`Image.thumbnail` only shrinks) and stays pinned by a test.
+THUMB_MAX_EDGE = 1024
+THUMB_JPEG_QUALITY = 90
 _TOKEN_RE = re.compile(r"\{([a-z_]+)\}")
 _INVALID_SEGMENT_RE = re.compile(r'[<>:"|?*\x00-\x1f]')
 
@@ -612,6 +621,24 @@ def move_asset_to_folder_by_id(asset_id: str, folder_id: Optional[str], *, audit
         return asset
 
 
+def image_header_size(path: Path) -> Optional[Tuple[int, int]]:
+    """A stored image's pixel size, read from its HEADER - no pixel decode.
+
+    ``Image.open`` parses the format header lazily; ``.size`` is the dimension
+    from the SOF/metadata block, so answering "how big is this thumbnail, and how
+    big is the file it came from?" costs one open and no decode work. That is what
+    lets ``thumb_regenerate`` decide staleness without a stored geometry column
+    and without a migration. ``None`` for anything Pillow cannot identify - a
+    corrupt thumbnail is then simply not "old", and a corrupt source cannot be
+    measured against the ceiling.
+    """
+    try:
+        with Image.open(path) as image:
+            return image.size
+    except Exception:
+        return None
+
+
 def save_thumb_image(asset_id: str, image: Image.Image) -> Optional[str]:
     tmp_path: Optional[Path] = None
     try:
@@ -624,10 +651,10 @@ def save_thumb_image(asset_id: str, image: Image.Image) -> Optional[str]:
             image = canvas.convert("RGB")
         else:
             image = image.convert("RGB")
-        image.thumbnail((512, 512))
+        image.thumbnail((THUMB_MAX_EDGE, THUMB_MAX_EDGE))
         with tempfile.NamedTemporaryFile(delete=False, dir=THUMBS, suffix=".jpg") as tmp:
             tmp_path = Path(tmp.name)
-        image.save(tmp_path, format="JPEG", quality=88, optimize=True)
+        image.save(tmp_path, format="JPEG", quality=THUMB_JPEG_QUALITY, optimize=True)
         tmp_path.replace(thumb)
         # Bump after the publish, in its own session and its own catch: a DB
         # fault here must not turn a healthy JPEG upload into a 500 (the
@@ -670,30 +697,74 @@ def save_thumb_bytes(asset_id: str, data: bytes) -> Optional[str]:
         return None
 
 
+# The largest embedded preview this side will parse: a `.3mf` is a zip, and a
+# hostile one can declare a member far larger than any real render. Shared by the
+# extractor and by `model_preview_header_size`, so "which image is the preview"
+# and "how big is it" cannot disagree about which member they are looking at.
+EMBEDDED_THUMB_MAX_BYTES = 16 * 1024 * 1024
+
+
+def _embedded_preview_names(archive: ZipFile) -> List[str]:
+    """The preview images a `.3mf` embeds, best candidate first.
+
+    A `.3mf` names its render `metadata/thumbnail.png` by convention; the other
+    spellings are accepted so an exporter that writes a differently-cased or
+    nested preview still gets a thumbnail. Ordering is fixed so the extractor and
+    the geometry reader always pick the same member.
+    """
+    image_names = [
+        name for name in archive.namelist()
+        if Path(name).suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}
+        and "thumbnail" in Path(name).name.lower()
+    ]
+    priorities = {
+        "metadata/thumbnail.png": 0,
+        "3d/thumbnail.png": 1,
+        "thumbnail.png": 2,
+    }
+    image_names.sort(key=lambda name: (priorities.get(name.lower().lstrip("/"), 10), len(name)))
+    return image_names
+
+
 def extract_3mf_thumbnail(asset_id: str, src: Path) -> Optional[str]:
     if src.suffix.lower() != ".3mf" or not src.exists():
         return None
     try:
         with ZipFile(src) as archive:
-            image_names = [
-                name for name in archive.namelist()
-                if Path(name).suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}
-                and "thumbnail" in Path(name).name.lower()
-            ]
-            priorities = {
-                "metadata/thumbnail.png": 0,
-                "3d/thumbnail.png": 1,
-                "thumbnail.png": 2,
-            }
-            image_names.sort(key=lambda name: (priorities.get(name.lower().lstrip("/"), 10), len(name)))
-            for name in image_names:
+            for name in _embedded_preview_names(archive):
                 info = archive.getinfo(name)
-                if info.file_size > 16 * 1024 * 1024:
+                if info.file_size > EMBEDDED_THUMB_MAX_BYTES:
                     continue
                 saved = save_thumb_bytes(asset_id, archive.read(info))
                 if saved:
                     return saved
     except (BadZipFile, KeyError, OSError):
+        return None
+    return None
+
+
+def model_preview_header_size(src: Path) -> Optional[Tuple[int, int]]:
+    """The pixel size of the preview a `.3mf` embeds, from its HEADER - no decode.
+
+    A `.3mf` is a zip, so `image_header_size` cannot open it: `regenerate-stale`
+    needs the geometry the extractor would PRODUCE from the archive, which is the
+    geometry of the same member `extract_3mf_thumbnail` picks (one ordering, one
+    candidate, so the "is it old?" answer and a re-encode cannot disagree). Only
+    the header of that member is parsed, never its pixels. `None` when the
+    archive, the member or its header cannot be read - the same "cannot be
+    measured" answer `image_header_size` gives for an undecodable file.
+    """
+    if src.suffix.lower() != ".3mf" or not src.exists():
+        return None
+    try:
+        with ZipFile(src) as archive:
+            for name in _embedded_preview_names(archive):
+                info = archive.getinfo(name)
+                if info.file_size > EMBEDDED_THUMB_MAX_BYTES:
+                    continue
+                with Image.open(io.BytesIO(archive.read(info))) as image:
+                    return image.size
+    except Exception:
         return None
     return None
 

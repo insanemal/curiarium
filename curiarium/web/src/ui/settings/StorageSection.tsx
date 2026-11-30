@@ -133,7 +133,9 @@ export default function StorageSection({ storage, onUnauthorized, onBack }: Prop
           admin threshold `Settings.tsx` already used to let this section render
           at all, and admin outranks the CONTRIBUTE level the workflow needs, so
           it is this section's answer for `canContribute` without a second role
-          read or a prop Settings.tsx would have to learn. */}
+          read or a prop Settings.tsx would have to learn. The card holds TWO
+          doors - two modes, one operation, one path - because filling a blank
+          and re-encoding a small thumb are different jobs on the same route. */}
       {storage.canManage && (
         <div
           className="rounded-lg border border-panel bg-panel-soft p-4 flex flex-col gap-3"
@@ -146,8 +148,23 @@ export default function StorageSection({ storage, onUnauthorized, onBack }: Prop
               exists is never touched. Image previews are generated here; a model's preview is
               rendered by the browser, so a model with no preview stays blank until it is opened.
             </p>
+            <p className="text-sm opacity-70">
+              A thumbnail rendered before the current preview size can be re-encoded at full size
+              from its own source file; that is the second button. It writes only inside the app's
+              own thumbnails folder, never touches a library file, and roughly doubles the stored
+              preview bytes.
+            </p>
           </div>
-          <RegenerateThumbsAction canContribute={storage.canManage} onUnauthorized={onUnauthorized} />
+          {/* One row, so the card reads as two actions on one surface rather
+              than two cards stacked. */}
+          <div className="flex flex-wrap gap-2">
+            <RegenerateThumbsAction canContribute={storage.canManage} onUnauthorized={onUnauthorized} />
+            <RegenerateThumbsAction
+              canContribute={storage.canManage}
+              mode="regenerate-stale"
+              onUnauthorized={onUnauthorized}
+            />
+          </div>
         </div>
       )}
     </div>
