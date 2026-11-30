@@ -559,6 +559,24 @@ describe("project file grants", () => {
     expect(rerenderedSig).not.toBe(sigOf(mountSrcs[0]));
   });
 
+  it("the ImagePickerDialog replaces a broken thumb with an aria-hidden square and keeps the row", async () => {
+    const view = render(
+      <ImagePickerDialog images={PICKER_IMAGES} onInsert={vi.fn()} onClose={vi.fn()} />,
+    );
+    await flush();
+
+    const [first] = Array.from(view.container.querySelectorAll("img"));
+    fireEvent.error(first);
+
+    // Only the other row still paints an image; the broken one kept its box.
+    expect(view.container.querySelectorAll("img")).toHaveLength(1);
+    const row = screen.getByText("Insert me").closest("li");
+    const square = row?.querySelector("span[aria-hidden='true']");
+    expect(square).not.toBeNull();
+    expect(square?.className).toContain("h-10 w-10");
+    expect(screen.getByText("Insert me")).toBeTruthy();
+  });
+
   it("a failed mint leaves the ProjectView card grid with the plain unsigned URL, no gate and no throw, and a remount signs it", async () => {
     failMint = true;
     const props = viewProps();

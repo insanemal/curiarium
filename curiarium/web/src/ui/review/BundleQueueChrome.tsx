@@ -16,6 +16,7 @@ import { notifyError, notifyInfo } from "../../lib/toast";
 import { useFileGrants } from "../../lib/useFileGrants";
 import ErrorBoundary from "../ErrorBoundary";
 import { ModelSnapshot } from "../ModelViewer";
+import { PreviewThumb } from "../PreviewThumb";
 import {
   duplicateGroupCount,
   duplicateGroupLine,
@@ -57,7 +58,14 @@ export function CoverThumb({
   if (path) {
     return (
       <span className="review-thumb" aria-hidden="true">
-        <img src={fileUrl(path)} alt="" aria-hidden="true" className="review-thumb-img" />
+        <PreviewThumb
+          src={fileUrl(path)}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          className="review-thumb-img"
+          fallback={null}
+        />
       </span>
     );
   }

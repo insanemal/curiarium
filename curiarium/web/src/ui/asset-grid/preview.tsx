@@ -1,8 +1,15 @@
 import React from "react";
 import { type Asset, type PreparedPrint, fileUrl } from "../../lib/api";
+import { isImageAsset } from "../../lib/assetKinds";
 import type { PreviewSettings, ResolvedTheme } from "../../lib/settings";
 import ErrorBoundary from "../ErrorBoundary";
 import LightBurnPreview from "../LightBurnPreview";
+import {
+  PREVIEW_MISSING,
+  PREVIEW_THUMB_MISSING,
+  PreviewPlaceholder,
+  PreviewThumb,
+} from "../PreviewThumb";
 import {
   LIGHTBURN_EXTS,
   MODEL_EXTS,
@@ -135,7 +142,21 @@ export function renderPreviewContent(
 
   if (variant === "card") {
     if (thumbUrl) {
-      return <img src={thumbUrl} alt={asset.filename} loading="lazy" decoding="async" className={imgClass} />;
+      return (
+        <PreviewThumb
+          src={thumbUrl}
+          alt={asset.filename}
+          loading="lazy"
+          decoding="async"
+          className={imgClass}
+          fallback={
+            <PreviewPlaceholder
+              className="h-full w-full"
+              label={is3d ? PREVIEW_MISSING : PREVIEW_THUMB_MISSING}
+            />
+          }
+        />
+      );
     }
     if (ext === "svg") {
       return <img src={assetUrl} alt={asset.filename} loading="lazy" decoding="async" className={imgClass} />;
@@ -173,6 +194,9 @@ export function renderPreviewContent(
         />
       );
     }
+    if (isImageAsset(asset)) {
+      return <PreviewPlaceholder className="h-full w-full" label={PREVIEW_THUMB_MISSING} />;
+    }
     return (
       <div className="flex items-center justify-center w-full h-full text-sm opacity-60">
         No preview
@@ -190,9 +214,19 @@ export function renderPreviewContent(
       </ErrorBoundary>
     );
   }
-  if (thumbUrl || ext === "svg") {
-    const src = thumbUrl || assetUrl;
-    return <img src={src} alt={asset.filename} decoding="async" className={imgClass} />;
+  if (thumbUrl) {
+    return (
+      <PreviewThumb
+        src={thumbUrl}
+        alt={asset.filename}
+        decoding="async"
+        className={imgClass}
+        fallback={<PreviewPlaceholder className="h-full w-full" label={PREVIEW_THUMB_MISSING} />}
+      />
+    );
+  }
+  if (ext === "svg") {
+    return <img src={assetUrl} alt={asset.filename} decoding="async" className={imgClass} />;
   }
   if (isLightBurn) {
     return (

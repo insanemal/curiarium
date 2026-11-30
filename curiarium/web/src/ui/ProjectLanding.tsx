@@ -71,6 +71,7 @@ import ProjectEnrichControl from "./project-enrich/ProjectEnrichControl";
 import Markdown from "./Markdown";
 import MarkdownEditor from "./project-editor/MarkdownEditor";
 import TagBadge from "./TagBadge";
+import { PREVIEW_THUMB_MISSING, PreviewPlaceholder, PreviewThumb } from "./PreviewThumb";
 
 type Props = {
   /**
@@ -709,10 +710,17 @@ export default function ProjectLanding({
         <div className="flex min-w-0 flex-col gap-5 md:flex-row">
           <div className="min-w-0 md:basis-2/5">
             {coverUrl ? (
-              <img
+              <PreviewThumb
                 src={coverUrl}
                 alt={`${project.name} cover`}
                 className="aspect-[4/3] w-full rounded-lg border border-panel object-cover"
+                fallback={
+                  <PreviewPlaceholder
+                    className="aspect-[4/3] w-full rounded-lg border border-panel"
+                    ariaLabel={`${project.name} cover`}
+                    label={PREVIEW_THUMB_MISSING}
+                  />
+                }
               />
             ) : (
               <div
@@ -819,11 +827,18 @@ export default function ProjectLanding({
                 <div key={asset.id} className="w-24 shrink-0">
                   <div className="relative">
                     <GalleryLink rel={asset.url}>
-                      <img
+                      <PreviewThumb
                         src={fileUrl(asset.thumb_url || asset.url)}
                         alt={asset.name}
                         loading="lazy"
                         className="h-24 w-24 rounded-md border border-panel object-cover"
+                        fallback={
+                          <PreviewPlaceholder
+                            className="h-24 w-24 rounded-md border border-panel"
+                            ariaLabel={asset.name}
+                            label={PREVIEW_THUMB_MISSING}
+                          />
+                        }
                       />
                     </GalleryLink>
                     {asset.id === project.cover_asset_id && (

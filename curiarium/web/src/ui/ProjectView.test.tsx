@@ -231,6 +231,20 @@ describe("ProjectView", () => {
     expect(onOpenProject).toHaveBeenCalledWith("p1");
   });
 
+  it("replaces a broken card cover with the Layers3 placeholder, keeping the card", () => {
+    const covered = makeProject({ id: "p1", name: "Hydra", cover_thumb_url: "/thumb/p1.jpg" });
+    render(<ProjectView {...viewProps({ projects: [covered] })} />);
+
+    const cover = document.querySelector('[data-project-card="p1"] img');
+    expect(cover).not.toBeNull();
+    fireEvent.error(cover as Element);
+
+    expect(document.querySelector('[data-project-card="p1"] img')).toBeNull();
+    const placeholder = document.querySelector('[data-project-card="p1"] svg');
+    expect(placeholder).not.toBeNull();
+    expect(placeholder?.closest(".opacity-60")).not.toBeNull();
+  });
+
   it("shows each card's licence, including the explicit unknown state", () => {
     render(
       <ProjectView
