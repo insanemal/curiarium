@@ -11,6 +11,7 @@ const operationsApi = vi.hoisted(() => ({
   submitOperation: vi.fn(),
   getOperation: vi.fn(),
   undoOperation: vi.fn(),
+  listOperations: vi.fn(),
 }));
 vi.mock("../../lib/api/operations", async importOriginal => ({
   ...(await importOriginal<typeof import("../../lib/api/operations")>()),
@@ -18,6 +19,7 @@ vi.mock("../../lib/api/operations", async importOriginal => ({
   submitOperation: operationsApi.submitOperation,
   getOperation: operationsApi.getOperation,
   undoOperation: operationsApi.undoOperation,
+  listOperations: operationsApi.listOperations,
 }));
 
 import type { ArchiveExtractResult } from "../../lib/api/imports";
@@ -190,6 +192,10 @@ beforeEach(() => {
     const target = id.replace(/^op-plan-/, "");
     return finished(target === "Buddha.zip" ? SECOND : RESULT);
   });
+  // The panel's in-flight read: nothing is walking for this door unless a test
+  // says so. A row belonging to another door would block the first archive.
+  operationsApi.listOperations.mockReset();
+  operationsApi.listOperations.mockResolvedValue([]);
 });
 
 afterEach(cleanup);

@@ -142,6 +142,107 @@ make verify-smoke
 CI invokes these same targets. A local workaround that CI does not execute is not
 release evidence.
 
+### The web suite has no network (Mf-icte)
+
+One key makes the suite hermetic: `test.setupFiles: ["./src/test/setup.ts"]` in
+`web/vite.config.js`, which installs `src/test/netGuard.ts` for both the host fast gate
+(`npm run test:run`) and the in-image gate (`npm run verify`). `installNetworkGuard()`
+replaces `globalThis.fetch` with a wrapper that refuses every request that would leave
+the process (`http:`, `https:`, any scheme-less relative URL) and passes `data:`,
+`blob:`, `file:` and `about:` through. It also wraps `XMLHttpRequest.prototype.open`
+where it exists, recording the same violation without throwing: `open` is synchronous,
+so throwing there would change a suite's control flow instead of reporting it.
+
+Deny-all rather than a `localhost:8000` allow-list, because `apiBase()` derives from
+`settings.network.publicUrl`, which any role can point anywhere: a host-shaped
+allow-list is spoofable and would not stop the next leak. The message is stable and
+greppable:
+
+```
+[Mf-icte] the web test environment has no network: GET http://localhost:8000/operations/op-scan
+  test: /…/curiarium/web/src/ui/App.missing.test.tsx
+  fix:  Mock the module that performs the read (vi.mock("../lib/api/operations", ...)), or stub the transport for this suite with vi.stubGlobal("fetch", ...).
+```
+
+The rejection alone is not enough: `lib/api/http.ts`'s `apiHealth` catches to answer
+`null` ("cannot tell whether the API is up") and `lib/fileGrants.ts`'s `flushPending`
+catches so a failed mint never rejects a render path — both correct, both swallowing the
+guard. So every refusal is also recorded, and `src/test/setup.ts` drains the list in
+`afterEach` and throws: the rejection makes a leak visible where it happens, the drain
+makes it fatal even where it is swallowed, and `afterEach` — not `afterAll` — charges it
+to the test that made it. Reintroduce the `flushPending` mint and the file is RED;
+delete that throw and the same file is GREEN.
+
+Order matters too: `setupFiles` runs before the test module's imports, because
+`vi.stubGlobal("fetch", …)` remembers what it found as the "original" and
+`vi.unstubAllGlobals()` restores exactly that, so the guard has to be installed first.
+It uses no `node:` import and no `process` (tsconfig is `types: ["vite/client"]`); the
+test path comes from `expect.getState().testPath`.
+
+Two escapes are sanctioned: `vi.mock` the domain module that performs the read
+(`../lib/api/operations`, `../lib/api`, …), preferred where a suite asserts behaviour,
+or `vi.stubGlobal("fetch", …)` where it asserts the URL or transport itself, with
+`vi.unstubAllGlobals()` in `afterEach` restoring the guard. Suites that only need *no
+mint* use `configureGrantMinter(async () => {})` with `resetFileGrants()`.
+
+Installing the guard reddened 8 of 209 files and 41 tests, and no other file moved:
+
+| File | Requests | The read it was making |
+| --- | ---: | --- |
+| `src/ui/App.scanAction.test.tsx` | 2 | `getOperation("op-scan")` |
+| `src/ui/App.missing.test.tsx` | 2 | `getOperation("op-scan")` |
+| `src/ui/archive/ArchiveExtractDialog.test.tsx` | 15 | `listOperations({workflow,target,limit:20})` |
+| `src/ui/Settings.test.tsx` | 14 | `listOperations({workflow,target,limit:20})` |
+| `src/ui/ProjectLanding.test.tsx` | 9 | `listOperations({workflow,target,limit:20})` |
+| `src/ui/AssetGrid.extract.test.tsx` | 4 | `listOperations({workflow,target,limit:20})` |
+| `src/ui/asset-grid/AssetFilePreview.test.tsx` | 4 | `POST /file-grants` |
+| `src/ui/project-editor/MarkdownEditor.test.tsx` | 1 | `POST /file-grants` |
+
+That is 51 requests from three call sites, counted two ways that agree on the total: the
+per-file column above from running each file alone, the split below from one whole-suite
+run against the logging listener (so a file's column and its targets need not add up
+exactly — the poll's timing differs between the two runs). `getOperation("<id>")` at
+`src/ui/operations/useOperationRun.ts:231` — the 250 ms poll, the call on 231 and its
+`.catch` on 233 — produced `GET /operations/op-scan`.
+`listOperations({workflow, target, limit: 20})` at
+`src/ui/operations/OperationPanel.tsx:242` (`useInFlightOperation`, one read on mount)
+produced `GET /operations?workflow=<wf>&target=<t>&limit=20` for
+`extract&target=Moai.zip` (17), `regenerate-thumbs&target=` (14), `adopt&target=p1` (8),
+`extract&target=Buddha.zip` (2) and `adopt&target=p2` (1), the `regenerate-thumbs` ones
+via `settings/StorageSection.tsx` → `review/RegenerateThumbsAction.tsx`.
+`mintFileGrants` at `src/lib/api/grants.ts:20` produced `POST /file-grants` through
+`src/lib/fileGrants.ts`'s `flushPending`.
+
+11 of the 13 suites that mount the shell were already clean — 12 `App.*` files plus
+`main.test.tsx`, of which only `App.missing.test.tsx` and `App.scanAction.test.tsx`
+leaked: chunkError, drawer, imports, keyboard, reachability, review, role, routes,
+trash, `App.test.tsx` and `main.test.tsx`. Two of the 8 were green only because the
+escaped read *failed*:
+in `App.missing.test.tsx` › "refetches the grid and the counts once when a rescan
+finishes" the assertion is two reads of `getLibraryScanStatus`, a live in-flight row
+keeps the shell's poll alive, the count becomes 3 — and it was green only because the
+leaked `GET /operations/op-scan` threw. In `archive/ArchiveExtractDialog.test.tsx` ›
+"walks a batch one archive at a time and reports them in order" the assertion is
+`reported[1]` is `Buddha.zip`, a live row for `Moai.zip` blocks the first archive's door
+and the batch reports `Moai, Moai` — green only because the leaked
+`GET /operations?workflow=extract&target=Moai.zip&limit=20` threw instead of answering
+a row.
+Both now answer through a mock — "nothing is walking for this door" — which is the state
+each test meant to describe.
+
+That is why the guard earns its place. With the operator's app listening on `:8000` the
+pre-fix suite was RED (3 tests over 2 files against a 401-returning API, 50 escaped
+requests) and post-fix it is GREEN with an empty listener log; with the port free the
+pre-fix suite happened to be green while still making 51 requests to nothing.
+In-container it was always green, so CI never saw it.
+
+`src/test/netGuard.test.ts` is the guard's own evidence: a deliberate unmocked
+`fetch("http://127.0.0.1:9/health")` is refused with that message, a `vi.stubGlobal`
+stub records nothing, a `data:` URL records nothing, an XHR `open` to http records, a
+swallowed rejection is still recorded, and a `?raw` read of `vite.config.js` pins the
+`setupFiles` wiring, so deleting the wiring fails even though the implementation test
+would still pass.
+
 ### Snapshots against a real filesystem
 
 `tests/test_snapshots_integration.py` is the only evidence that a snapshot is a

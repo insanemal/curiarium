@@ -101,6 +101,11 @@ export default defineConfig({
     allowedHosts: resolvedAllowedHosts,
   },
   test: {
+    // One setup file for the whole suite: it installs the network guard that
+    // refuses (and reports) every request the tests would make, so a suite that
+    // forgets a mock fails here instead of reading whatever is listening on the
+    // host. See src/test/netGuard.ts and the DEVELOPMENT.md subsection.
+    setupFiles: ["./src/test/setup.ts"],
     // Vitest blanks CSS imports by default; `palette.test.ts` reads the real
     // stylesheet through Vite's `?raw` query, so that file is processed.
     css: { include: [/src\/index\.css/] },

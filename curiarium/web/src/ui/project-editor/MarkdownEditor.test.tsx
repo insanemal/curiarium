@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useState, type ReactElement } from "react";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 
 import { stableFileUrl, type Asset } from "../../lib/api";
+import { configureGrantMinter, resetFileGrants } from "../../lib/fileGrants";
 import Markdown from "../Markdown";
 import MarkdownEditor from "./MarkdownEditor";
 
@@ -47,7 +48,21 @@ function fakeClipboard(data: Record<string, string>): DataTransfer {
   } as unknown as DataTransfer;
 }
 
-afterEach(cleanup);
+// An image in the body queues a grant mint, and `flushPending` posts it then
+// swallows the failure - so an unmocked run reached the host's API and silently
+// rendered every URL plain. Minting nothing is the honest answer here (the
+// assertions below are about the editor's markup, not about granted URLs), and
+// it is the idiom `Markdown.test.tsx` and `deferredFileGrants.test.tsx` use.
+beforeEach(() => {
+  resetFileGrants();
+  configureGrantMinter(async () => {});
+});
+
+afterEach(() => {
+  cleanup();
+  configureGrantMinter(null);
+  resetFileGrants();
+});
 
 describe("MarkdownEditor toolbar", () => {
   type ToolbarCase = {

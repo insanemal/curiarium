@@ -42,6 +42,17 @@ vi.mock("../lib/api/trash", () => ({
 // Every network touchpoint of Settings is mocked. Settings keeps the storage
 // template, the capabilities card and the snapshot card, and nothing else: the
 // storage rescan and the trash queue both moved to REVIEW (ADR 0011).
+//
+// "Every" now includes the ledger read the storage card's re-encode action
+// makes: `RegenerateThumbsAction` renders `OperationPanel`, whose in-flight
+// lookup reads `GET /operations` from the DOMAIN module - which the barrel mock
+// below cannot stand in for. It reached the host's API on :8000 (14 requests a
+// run) until the network guard in src/test/setup.ts made that a failure.
+const operationsApi = vi.hoisted(() => ({ listOperations: vi.fn() }));
+vi.mock("../lib/api/operations", async importOriginal => ({
+  ...(await importOriginal<typeof import("../lib/api/operations")>()),
+  listOperations: operationsApi.listOperations,
+}));
 vi.mock("../lib/api", () => ({
   UnauthorizedError: class UnauthorizedError extends Error {},
   createFolder: vi.fn(),
@@ -107,6 +118,13 @@ const updateMountImportSettingsMock = vi.mocked(updateMountImportSettings);
 const updateStorageSettingsMock = vi.mocked(updateStorageSettings);
 const getTrashMock = vi.mocked(getTrash);
 const purgeTrashMock = vi.mocked(purgeTrash);
+
+// Nothing is walking for the storage card's re-encode door in this file, so the
+// in-flight read answers "no row" rather than the host's ledger.
+beforeEach(() => {
+  operationsApi.listOperations.mockReset();
+  operationsApi.listOperations.mockResolvedValue([]);
+});
 
 const settings: AppSettings = {
   slicer: { enabled: false, selected: "orca" },

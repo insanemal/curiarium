@@ -91,12 +91,14 @@ const operationsApi = vi.hoisted(() => ({
   planOperation: vi.fn(),
   submitOperation: vi.fn(),
   listOperations: vi.fn(),
+  getOperation: vi.fn(),
 }));
 vi.mock("../lib/api/operations", async importOriginal => ({
   ...(await importOriginal<typeof import("../lib/api/operations")>()),
   planOperation: operationsApi.planOperation,
   submitOperation: operationsApi.submitOperation,
   listOperations: operationsApi.listOperations,
+  getOperation: operationsApi.getOperation,
 }));
 
 vi.mock("../lib/settings", async importOriginal => {
@@ -317,6 +319,11 @@ beforeEach(() => {
   submitScanMock.mockResolvedValue(scanRow());
   operationsApi.listOperations.mockReset();
   operationsApi.listOperations.mockResolvedValue([]);
+  // The poll's read. A `running` row keeps `isTerminal` false, so this shell's
+  // poll never reports the completion itself: the scan finishes through
+  // `getLibraryScanStatus`, and a terminal row here would announce it twice.
+  operationsApi.getOperation.mockReset();
+  operationsApi.getOperation.mockResolvedValue(scanRow());
 });
 
 afterEach(() => {

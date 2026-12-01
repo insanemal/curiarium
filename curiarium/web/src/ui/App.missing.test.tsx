@@ -88,12 +88,14 @@ const operationsApi = vi.hoisted(() => ({
   planOperation: vi.fn(),
   submitOperation: vi.fn(),
   listOperations: vi.fn(),
+  getOperation: vi.fn(),
 }));
 vi.mock("../lib/api/operations", async importOriginal => ({
   ...(await importOriginal<typeof import("../lib/api/operations")>()),
   planOperation: operationsApi.planOperation,
   submitOperation: operationsApi.submitOperation,
   listOperations: operationsApi.listOperations,
+  getOperation: operationsApi.getOperation,
 }));
 
 // The queue's hook imports its pair from the DOMAIN module, while the card's
@@ -505,6 +507,11 @@ beforeEach(() => {
   submitScanMock.mockResolvedValue(scanRow());
   ledgerRows = [];
   operationsApi.listOperations.mockImplementation(async () => ledgerRows);
+  // The poll's read. A `running` row keeps `isTerminal` false, so the queue's
+  // poll never reports the completion itself: the scan finishes through
+  // `getLibraryScanStatus`, and a terminal row here would announce it twice.
+  operationsApi.getOperation.mockReset();
+  operationsApi.getOperation.mockResolvedValue(scanRow());
 
   getCardScanStatusMock.mockReset();
   getCardScanStatusMock.mockResolvedValue(makeStatus());

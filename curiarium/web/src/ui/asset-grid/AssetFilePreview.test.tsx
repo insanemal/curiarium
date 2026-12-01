@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { useState, type ReactElement } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import type { AssetFile } from "../../lib/api";
@@ -17,7 +17,38 @@ vi.mock("../../lib/api", async importOriginal => ({
 
 afterEach(() => {
   cleanup();
+  // Restores the transport the setup file installed, not the browser's: the
+  // network guard is what `stubGlobal` found when this file first shadowed it.
   vi.unstubAllGlobals();
+});
+
+/** The shape `mintFileGrants` reads out of `POST /file-grants`. */
+function grantsAnswer(): Response {
+  return {
+    ok: true,
+    status: 200,
+    json: async () => ({ grants: [] }),
+    text: async () => "",
+  } as unknown as Response;
+}
+
+beforeEach(() => {
+  // The one network touch this file has is the grant mint a preview's render
+  // queues: `flushPending` POSTs `/file-grants` and swallows the failure, so an
+  // unstubbed run reached the host's API (4 requests) and looked exactly like
+  // "no grant". Answering "no grants" is the honest default - every URL here is
+  // a plain one - and the test that asserts the inline read installs its own
+  // stub on top of this one. Anything else is refused rather than answered, so
+  // a read this file did not intend stays loud instead of hiding in the stub.
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: unknown) => {
+      if (String(input).endsWith("/file-grants")) return grantsAnswer();
+      throw new Error(
+        `AssetFilePreview.test.tsx answers only /file-grants; it was asked for ${String(input)}`,
+      );
+    }),
+  );
 });
 
 // `.stl` under `application/octet-stream` has no preview kind, so the body never

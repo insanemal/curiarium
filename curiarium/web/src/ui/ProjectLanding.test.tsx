@@ -43,6 +43,7 @@ const operationsApi = vi.hoisted(() => ({
   submitOperation: vi.fn(),
   getOperation: vi.fn(),
   undoOperation: vi.fn(),
+  listOperations: vi.fn(),
 }));
 vi.mock("../lib/api/operations", async importOriginal => ({
   ...(await importOriginal<typeof import("../lib/api/operations")>()),
@@ -50,6 +51,7 @@ vi.mock("../lib/api/operations", async importOriginal => ({
   submitOperation: operationsApi.submitOperation,
   getOperation: operationsApi.getOperation,
   undoOperation: operationsApi.undoOperation,
+  listOperations: operationsApi.listOperations,
 }));
 
 // The landing delegates the member list to the real grid; this stub records
@@ -249,6 +251,10 @@ beforeEach(() => {
     makeAsset({ id: "new1", name: "Widget", filename: uploadedFile.name, size: uploadedFile.size }),
   );
   uploadAssetFileMock.mockImplementation(async id => makeAsset({ id }));
+  // The panel's in-flight read: nothing is walking for a project's doors unless
+  // a test says so. Leaving it to the network is what the guard now refuses.
+  operationsApi.listOperations.mockReset();
+  operationsApi.listOperations.mockResolvedValue([]);
 });
 
 afterEach(() => {

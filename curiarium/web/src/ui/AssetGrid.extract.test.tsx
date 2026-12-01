@@ -19,6 +19,7 @@ const operationsApi = vi.hoisted(() => ({
   submitOperation: vi.fn(),
   getOperation: vi.fn(),
   undoOperation: vi.fn(),
+  listOperations: vi.fn(),
 }));
 vi.mock("../lib/api/operations", async importOriginal => ({
   ...(await importOriginal<typeof import("../lib/api/operations")>()),
@@ -26,6 +27,7 @@ vi.mock("../lib/api/operations", async importOriginal => ({
   submitOperation: operationsApi.submitOperation,
   getOperation: operationsApi.getOperation,
   undoOperation: operationsApi.undoOperation,
+  listOperations: operationsApi.listOperations,
 }));
 
 vi.mock("../lib/api", () => ({
@@ -248,6 +250,10 @@ beforeEach(() => {
   submitOperationMock.mockResolvedValue(queuedRow());
   getOperationMock.mockReset();
   getOperationMock.mockResolvedValue(finishedRow(EXTRACTED));
+  // The panel's in-flight read: nothing is walking for these doors unless a test
+  // says so. A row left over from another door would block the extract action.
+  operationsApi.listOperations.mockReset();
+  operationsApi.listOperations.mockResolvedValue([]);
 });
 
 afterEach(cleanup);
