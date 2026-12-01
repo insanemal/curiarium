@@ -1,6 +1,7 @@
-// One storage-scan action, one wording, four surfaces: the status bar, the
-// missing queue's panel, that queue's empty state and an unresolved detection
-// row. The `data-scan-surface` attribute is test-only metadata, not styling.
+// One storage-scan action, one wording, four surfaces: the Library toolbar,
+// the missing queue's panel, that queue's empty state and an unresolved
+// detection row. The `data-scan-surface` attribute is test-only metadata, not
+// styling.
 //
 // The door is the shared operation surface now: `library-scan` is a workflow like
 // any other, so a press asks for a plan, the plan is REVIEWED (its steps and the
@@ -14,9 +15,9 @@ import type { LibraryScanState } from "./useLibraryScan";
 
 /** Where a mount lives, so a test can tell the surfaces apart. Test-only
  *  metadata: no styling and no behaviour reads it. There is no `header` surface
- *  any more: the shell's page header is gone, and the one global mount is the
- *  status bar. */
-type ScanSurface = "status-bar" | "panel" | "empty" | "detail";
+ *  any more: the shell's page header is gone, and the one library-wide mount is
+ *  the Library toolbar, beside Add files. */
+type ScanSurface = "library-toolbar" | "panel" | "empty" | "detail";
 
 type Props = {
   state: LibraryScanState;
@@ -28,9 +29,9 @@ type Props = {
   surface: ScanSurface;
   /**
    * What the scan walks: "" is the whole library, anything else is a
-   * library-relative folder. The status bar and the missing queue's surfaces name
-   * no scope because they are library-wide entries; a detection row passes its
-   * own folder key so the plan names what it will walk.
+   * library-relative folder. The Library toolbar and the missing queue's
+   * surfaces name no scope because they are library-wide entries; a detection
+   * row passes its own folder key so the plan names what it will walk.
    */
   scope?: string;
   /** The shell's one change signal, so a submitted scan is adopted by the
@@ -53,12 +54,19 @@ function scanScopeLine(scan: LibraryScanStatus): string | null {
   return scan.scope ? `Walked: ${scan.scope}` : "Walked: the whole library";
 }
 
-/** The trigger's own words, per surface. The status bar is the library-wide entry
- *  point, so it names the library; the queue's three surfaces keep their queue
- *  wording. */
+/** Whether this surface has anything to say: either the role may scan or there
+ *  is a read (a status or an error line) to report. Exported so a host can gate
+ *  its own row instead of mounting one around an empty action. */
+export function hasScanSurface(state: LibraryScanState, canContribute: boolean): boolean {
+  return canContribute || state.scan !== null || (state.error ?? null) !== null;
+}
+
+/** The trigger's own words, per surface. The Library toolbar is the library-wide
+ *  entry point, so it names the library; the queue's three surfaces keep their
+ *  queue wording. */
 function triggerLabel(surface: ScanSurface, running: boolean): string {
   if (running) return "Scanning...";
-  return surface === "status-bar" ? "Scan library" : "Rescan storage folder";
+  return surface === "library-toolbar" ? "Scan library" : "Rescan storage folder";
 }
 
 export default function ScanStorageAction({
@@ -74,7 +82,7 @@ export default function ScanStorageAction({
   const coverage = scan ? scanScopeLine(scan) : null;
 
   // Nothing to say: no control for this role and no read to report.
-  if (!canContribute && !scan && !error) return null;
+  if (!hasScanSurface(state, canContribute)) return null;
 
   return (
     <div className="flex items-center gap-3 flex-wrap" data-scan-surface={surface}>

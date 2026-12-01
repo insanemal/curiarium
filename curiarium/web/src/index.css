@@ -217,13 +217,51 @@ html, body, #root { height: 100%; }
   .asset-card-preview { height: var(--mv-density-card-preview-h); }
   .asset-card-body { padding: var(--mv-density-card-pad); gap: var(--mv-density-card-gap); }
 
-  /* The single header row above the shell: the rail's drawer toggle and the
-     destination on the left, identity and theme on the right. It sits outside
-     the rail, so it owns its padding and no margins the rail's padding used to
-     absorb. */
+  /* The single header row above the shell: the brand on the left, the work that
+     is happening in the middle, ONE account control on the right. It sits
+     outside the rail, so it owns its padding and no margins the rail's padding
+     used to absorb. The bar is state and work, not commands: a command lives
+     with its object (scan with the Library toolbar, the theme behind the
+     account control). */
   .status-bar {
     @apply flex shrink-0 flex-wrap items-center justify-between gap-3 px-3.5 py-2;
     border-bottom: 1px solid var(--mv-border);
+    background: var(--mv-panel-strong);
+  }
+
+  /* The middle cluster. `margin-inline: auto` centres it between the brand and
+     the account control while `justify-between` still pins those two to the
+     edges when the cluster is absent (it is not mounted at all then, so it
+     adds no gap). */
+  .status-bar-work {
+    @apply flex shrink-0 items-center gap-1.5;
+    margin-inline: auto;
+  }
+
+  .status-bar-account {
+    @apply relative shrink-0;
+  }
+
+  .status-bar-account-trigger {
+    @apply inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[12px] font-medium transition-colors;
+    color: var(--mv-text-muted);
+    border-color: transparent;
+  }
+
+  .status-bar-account-trigger:hover { color: var(--mv-text); background: var(--mv-panel-soft); }
+
+  /* The account panel: absolute, not fixed, so it hangs off the trigger and
+     takes no space in the bar. z-index 40 clears the sticky BulkActionBar's 30
+     while the rail sheet at 50 still wins; the scrim shares 40 but sits below
+     the header's own stacking context, so the sheet keeps the top. */
+  .status-bar-account-panel {
+    @apply absolute flex flex-col gap-2 rounded-lg border p-3 shadow-xl;
+    inset-block-start: calc(100% + 0.25rem);
+    inset-inline-end: 0;
+    z-index: 40;
+    min-width: 14rem;
+    color: var(--mv-text);
+    border-color: var(--mv-border-strong);
     background: var(--mv-panel-strong);
   }
 

@@ -175,6 +175,49 @@ describe("OperationPanel", () => {
     expect(submitOperationMock).not.toHaveBeenCalled();
   });
 
+  it("does not announce a row it found already in flight as a submit", async () => {
+    // Catches adopting a row another mount queued and announcing it as this
+    // door's submit, which refetches the host's library on a mere navigation
+    // (entering the Library during a running scan, Mf-ifmn / App.missing.test.tsx).
+    listOperationsMock.mockResolvedValue([
+      makeOperation({ id: "op-9", status: "running", submitted_by: "u2" }),
+    ]);
+    // The polled row stays running forever, so a legitimate finish-announcement
+    // (onChanged, primed by changedReported) can never fire in this case.
+    getOperationMock.mockResolvedValue(
+      makeOperation({ id: "op-9", status: "running", submitted_by: "u2" }),
+    );
+    const onSubmitted = vi.fn();
+    const onChanged = vi.fn();
+    renderPanel({ onSubmitted, onChanged });
+
+    expect(await screen.findByText(/already in flight/)).toBeTruthy();
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(onSubmitted).not.toHaveBeenCalled();
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  it("announces the row its own submit queued exactly once", async () => {
+    // This half stops someone "fixing" the case above by deleting the
+    // announcement (the chip adoption and useLibraryScan's poll hang off this
+    // signal): the guard must key on the row found at MOUNT, not silence every
+    // submit.
+    const onSubmitted = vi.fn();
+    renderPanel({ onSubmitted });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Split into 3 projects" }));
+    await waitFor(() => expect(onSubmitted).toHaveBeenCalledTimes(1));
+
+    // The poll re-renders the same id and must not re-announce it.
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(onSubmitted).toHaveBeenCalledTimes(1);
+  });
+
   it("does not resume a terminal row for the target, and offers the review instead", async () => {
     // Catches a resume of finished work: a done row is not in flight, so its
     // confirm must be offered again rather than re-narrating an old operation.

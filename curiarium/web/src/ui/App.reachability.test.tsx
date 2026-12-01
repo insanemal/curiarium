@@ -366,9 +366,14 @@ async function renderApp(path: string, role: Role): Promise<HTMLElement> {
   // The rail's Review entry is both the positive signal that `/me` landed and
   // the entry this matrix is about: waiting on it fails loudly when no such
   // entry is rendered at all, which is the regression this file exists to
-  // catch. The role chip then confirms which role answered.
+  // catch. The account trigger's name then confirms which role answered - the
+  // identity testids live inside the closed panel - so open it, read the role
+  // chip and close it again, leaving the bar as the rest of the cell expects.
   await screen.findByRole("link", { name: "Review" });
+  const account = await screen.findByRole("button", { name: `Account: ${role}` });
+  fireEvent.click(account);
   await waitFor(() => expect(screen.getByTestId("signed-in-role").textContent).toBe(role));
+  fireEvent.click(account);
   return container;
 }
 
@@ -377,10 +382,20 @@ async function renderAppWithUnknownRole(path: string): Promise<HTMLElement> {
   startAt(path);
   getMeMock.mockResolvedValue(UNKNOWN_ROLE_ME);
   const { container } = render(<App />);
-  // `signed-in-username` still renders because `/me` answered; the role chip is
-  // what is absent, and that is asserted in the cell.
-  await waitFor(() => expect(screen.getByTestId("signed-in-username").textContent).toBe("guest"));
+  // `/me` answered with a username but no known rank, so the account trigger is
+  // present and named; the role chip is what is absent, and that is asserted in
+  // the cell (inside the open panel, where the identity lives).
+  await screen.findByRole("button", { name: "Account: guest" });
   return container;
+}
+
+/** Changes the theme through the account panel, where it lives now, then closes
+ *  the panel again so the caller's destination assertions see a closed bar. */
+function changeTheme(id: string): void {
+  const account = screen.getByRole("button", { name: /^Account/ });
+  fireEvent.click(account);
+  fireEvent.change(screen.getByRole("combobox", { name: "Theme" }), { target: { value: id } });
+  fireEvent.click(account);
 }
 
 /** Resolves after real timers have had a chance to fire anything they hold. */
@@ -655,10 +670,13 @@ describe("App destination reachability with no role", () => {
       const context = `${destination.name} with no role`;
       await renderAppWithUnknownRole(destination.path);
 
+      const account = screen.getByRole("button", { name: "Account: guest" });
+      fireEvent.click(account);
       expect(
         screen.queryAllByTestId("signed-in-role"),
         `${context}: no role chip for an unknown role`,
       ).toHaveLength(0);
+      fireEvent.click(account);
       expectRail(null, context);
       expect(
         screen.queryAllByRole("tablist"),
@@ -695,11 +713,10 @@ describe("App review destination lifecycle (AC-3, AC-6)", () => {
     const panelId = screen.getByRole("tabpanel").id;
     await waitFor(() => expect(getBundleReportMock).toHaveBeenCalledTimes(1));
 
-    // A control in the status bar - outside the destination - must not disturb
-    // the open queue: same tab set, same panel, no refetch.
-    fireEvent.change(screen.getByRole("combobox", { name: "Theme" }), {
-      target: { value: "dark" },
-    });
+    // A control in the status bar - outside the destination, behind the account
+    // disclosure - must not disturb the open queue: same tab set, same panel,
+    // no refetch.
+    changeTheme("dark");
 
     expect(
       screen.getAllByRole("tablist"),
@@ -791,9 +808,7 @@ describe("App review destination lifecycle (AC-3, AC-6)", () => {
     expect(getTrashMock, `${context}: activating imports reads no trash`).toHaveBeenCalledTimes(0);
 
     // a shell control that is not a navigation issues nothing either.
-    fireEvent.change(screen.getByRole("combobox", { name: "Theme" }), {
-      target: { value: "dark" },
-    });
+    changeTheme("dark");
     await settle(30);
     expect(
       getMountImportStatusMock,

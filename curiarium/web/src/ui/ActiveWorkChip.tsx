@@ -23,6 +23,15 @@ const LINK_CLASS = `${CHIP_CLASS} hover:bg-panel`;
 const DISCLOSURE_CLASS =
   "text-xs px-2.5 py-1.5 rounded-md border border-panel-strong bg-panel-soft";
 
+/**
+ * Whether there is work worth a status: a failed read is not an authority on how
+ * much work there is, so it shows nothing rather than "0 active". Exported so
+ * the chip's own early return and the bar's cluster wrapper cannot drift.
+ */
+export function showsActiveWork(state: ActiveWorkState): boolean {
+  return state.error === null && state.active.length > 0;
+}
+
 /** `1 operation` / `3 operations`, so the count of one does not read as a bug.
  *  The workflow and status words come from `queueRows`, so the chip and the
  *  queue cannot word the same row differently. */
@@ -45,8 +54,7 @@ export default function ActiveWorkChip(props: {
   onToggle: () => void;
 }): ReactElement | null {
   const { state, open, onToggle } = props;
-  if (state.error !== null) return null;
-  if (state.active.length === 0) return null;
+  if (!showsActiveWork(state)) return null;
 
   const rows = queueRows(state.active);
 
@@ -84,8 +92,7 @@ export default function ActiveWorkChip(props: {
 export function ActiveWorkPanel(props: { state: ActiveWorkState; open: boolean }): ReactElement | null {
   const { state, open } = props;
   if (!open) return null;
-  if (state.error !== null) return null;
-  if (state.active.length === 0) return null;
+  if (!showsActiveWork(state)) return null;
 
   return (
     <div id={ACTIVE_WORK_PANEL_ID} className="active-work-panel">

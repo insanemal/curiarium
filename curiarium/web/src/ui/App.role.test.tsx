@@ -158,6 +158,23 @@ function destinations(): HTMLElement {
   return screen.getByRole("navigation", { name: "Destinations" });
 }
 
+/** Opens the account panel by the account's own name, so a test can assert the
+ *  session surfaces (identity, theme, Log out) where they live now. */
+async function openAccount(username: string): Promise<HTMLElement> {
+  const trigger = await screen.findByRole("button", { name: `Account: ${username}` });
+  fireEvent.click(trigger);
+  return trigger;
+}
+
+/** Waits for `/me` to land through the account trigger's name, reads the role
+ *  chip inside the open panel, then closes it again so the rest of the test sees
+ *  the bar it expects. */
+async function readIdentity(role: string): Promise<void> {
+  const trigger = await openAccount(role);
+  await waitFor(() => expect(screen.getByTestId("signed-in-role").textContent).toBe(role));
+  fireEvent.click(trigger);
+}
+
 beforeEach(() => {
   installMemoryStorage();
   storeToken("access-token");
@@ -180,9 +197,9 @@ describe("App role-gated destinations (AC-3)", () => {
 
     render(<App />);
 
-    // `signed-in-role` is the positive signal that `/me` landed: before that
-    // the rail also hides the entry, so absence alone would prove nothing.
-    await waitFor(() => expect(screen.getByTestId("signed-in-role").textContent).toBe("viewer"));
+    // The account trigger naming the account is the positive signal that `/me`
+    // landed; the role chip inside the panel then confirms which role answered.
+    await readIdentity("viewer");
     const rail = destinations();
     expect(within(rail).getByRole("link", { name: "Library" })).toBeTruthy();
     expect(within(rail).getByRole("link", { name: "Settings" })).toBeTruthy();
@@ -196,7 +213,7 @@ describe("App role-gated destinations (AC-3)", () => {
 
     render(<App />);
 
-    await waitFor(() => expect(screen.getByTestId("signed-in-role").textContent).toBe("admin"));
+    await readIdentity("admin");
     const auditLink = within(destinations()).getByRole("link", { name: "Audit" });
     expect(auditLink.getAttribute("href")).toBe("/audit");
 
@@ -217,7 +234,7 @@ describe("App /audit deep link by role (AC-3)", () => {
 
       render(<App />);
 
-      await waitFor(() => expect(screen.getByTestId("signed-in-role").textContent).toBe(role));
+      await readIdentity(role);
 
       // Both lines of the screen the API's own 403 would reach, not a blank page.
       expect(await screen.findByText("Not permitted")).toBeTruthy();
@@ -226,7 +243,9 @@ describe("App /audit deep link by role (AC-3)", () => {
       // screen says where you cannot go without stranding you.
       expect(screen.getByRole("banner")).toBeTruthy();
       expect(within(destinations()).getByRole("link", { name: "Library" })).toBeTruthy();
-      expect(screen.getByRole("button", { name: "Log out" })).toBeTruthy();
+      const account = await openAccount(role);
+      expect(within(screen.getByRole("group")).getByRole("button", { name: "Log out" })).toBeTruthy();
+      fireEvent.click(account);
       // ...and it is neither the audit page nor a redirect: the address stays
       // where the operator put it.
       expect(screen.queryByText("Audit view")).toBeNull();
@@ -268,7 +287,7 @@ describe("App write gating by role", () => {
    */
   async function capabilitySnapshot(role: string) {
     render(<App />);
-    await waitFor(() => expect(screen.getByTestId("signed-in-role").textContent).toBe(role));
+    await readIdentity(role);
 
     const grid = await screen.findByTestId("asset-grid");
     const snapshot = {
@@ -336,10 +355,13 @@ describe("App permission honesty in the shell (AC-3)", () => {
 
     render(<App />);
 
-    await waitFor(() => expect(screen.getByTestId("signed-in-role").textContent).toBe("viewer"));
+    await readIdentity("viewer");
 
-    // The status bar: the whole-root rescan is CONTRIBUTE, so there is no scan
-    // button (its read-only status line has nothing to report yet).
+    // A viewer still sees the account control: identity, theme and Log out are
+    // session surfaces, not writes.
+    expect(screen.getByRole("button", { name: "Account: viewer" })).toBeTruthy();
+    // Scan is a command with an object, in the Library toolbar and contribute
+    // gated, so no scan control exists in the shell for a viewer.
     expect(screen.queryByRole("button", { name: /Scan library|Rescan/ })).toBeNull();
     // The Library's route region: its upload control is contribute-gated, so
     // nothing is there to upload with.

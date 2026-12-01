@@ -391,13 +391,28 @@ export default function OperationPanel(props: Props): React.ReactElement | null 
     onResultRef.current?.(operation);
   }, [operation]);
 
-  // A submit is news before the run finishes: when a row this panel queued first
+  // The ID of the row this panel's own in-flight lookup found at MOUNT. Assigned
+  // during render, not in an effect: an effect would be one render stale on the
+  // adopt -> `operation` transition this guard exists for.
+  const inFlightIdRef = React.useRef<string | null>(null);
+  inFlightIdRef.current = inFlight?.id ?? null;
+
+  // A submit is news before the run finishes: when a row this panel QUEUED first
   // appears, the host hears about it once, by ID, so the chip can follow it.
+  //
+  // A row found already in flight at mount was queued by another mount, so
+  // adopting it is not a submit and announces nothing: announcing it refetched
+  // the host's library on a mere navigation (entering the Library during a
+  // running scan, Mf-ifmn - App.missing.test.tsx pins the tree as stale until
+  // the run finishes). The same reason `useOperationRun`'s `changedReported`
+  // primes a row that was already terminal at mount: the host must not hear
+  // about work it did not start.
   const submittedRef = React.useRef<string | null>(null);
   const onSubmittedRef = React.useRef(onSubmitted);
   onSubmittedRef.current = onSubmitted;
   React.useEffect(() => {
     if (operation === null || submittedRef.current === operation.id) return;
+    if (operation.id === inFlightIdRef.current) return;
     submittedRef.current = operation.id;
     onSubmittedRef.current?.();
   }, [operation]);

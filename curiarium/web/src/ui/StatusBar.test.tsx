@@ -4,41 +4,11 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import type { ComponentProps } from "react";
 
 import type { Operation } from "../lib/api/operations";
-import type { LibraryScanStatus } from "../lib/api/settings";
 import { THEME_OPTIONS } from "../lib/settings";
 import type { ActiveWorkState } from "./operations/useActiveWork";
-import type { LibraryScanState } from "./review/useLibraryScan";
 import StatusBar from "./StatusBar";
 
 type StatusBarProps = ComponentProps<typeof StatusBar>;
-
-function makeScanStatus(overrides: Partial<LibraryScanStatus> = {}): LibraryScanStatus {
-  return {
-    running: false,
-    started_at: 1,
-    finished_at: 2,
-    scope: "",
-    registered: 3,
-    known: 10,
-    ignored: 4,
-    missing: 1,
-    failed: 0,
-    errors: [],
-    ...overrides,
-  };
-}
-
-function makeScanState(overrides: Partial<LibraryScanState> = {}): LibraryScanState {
-  return {
-    scan: makeScanStatus(),
-    running: false,
-    error: null,
-    loaded: true,
-    refresh: vi.fn(),
-    adopt: () => undefined,
-    ...overrides,
-  };
-}
 
 function makeOperation(overrides: Partial<Operation> = {}): Operation {
   return {
@@ -71,9 +41,6 @@ function renderBar(overrides: Partial<StatusBarProps> = {}) {
     resolvedTheme: "purple",
     onThemeChange: () => undefined,
     apiUp: true,
-    libraryScan: makeScanState(),
-    canContribute: true,
-    onScanChanged: () => undefined,
     activeWork: makeWorkState(),
     workOpen: false,
     onToggleWork: () => undefined,
@@ -93,22 +60,28 @@ function bar(): HTMLElement {
   return header;
 }
 
+/** The account control's trigger, named after the account rather than an icon. */
+function accountTrigger(): HTMLElement {
+  return within(bar()).getByRole("button", { name: /^Account/ });
+}
+
+/** Opens the account panel, which is where identity, theme and Log out live now. */
+function openAccount(): void {
+  fireEvent.click(accountTrigger());
+}
+
 /**
- * The bar's direct children, in DOM order, named by what each one is. The chip
- * is recognised by the link it carries, because its wrapper is the component's
- * own markup, not the bar's.
+ * The bar's direct children, in DOM order, named by what each one is. An
+ * unnameable child is an error on purpose: the bar has a fixed inventory, and a
+ * new control must be a decision, not a silent extra.
  */
 function barOrder(): string[] {
   return Array.from(bar().children).map(element => {
     if (element.classList.contains("workspace-drawer-toggle")) return "drawer";
     if (element.classList.contains("status-bar-brand")) return "brand";
     if (element.classList.contains("status-bar-api")) return "api";
-    if (element.hasAttribute("data-scan-surface")) return "scan";
-    if (element.classList.contains("theme-picker")) return "theme";
-    if (element.classList.contains("status-bar-identity")) return "identity";
-    if (element.classList.contains("status-bar-operations")) return "operations";
-    if (element.querySelector('a[href^="/review/operations"]')) return "work";
-    if (element.classList.contains("status-bar-logout")) return "logout";
+    if (element.classList.contains("status-bar-work")) return "work";
+    if (element.classList.contains("status-bar-account")) return "account";
     throw new Error(`unrecognised status bar child: ${element.className}`);
   });
 }
@@ -125,24 +98,21 @@ describe("StatusBar", () => {
     expect(bar().className).toBe("status-bar");
   });
 
-  it("orders its contents: brand, scan, theme, identity, operations, work, log out", () => {
+  it("orders its contents: brand, work, account", () => {
     // Catches the bar reassembling itself between renders: the order is the
     // spec, and a status that moves is a status nobody finds twice.
-    const onLogout = vi.fn();
-    renderBar({
-      activeWork: makeWorkState({ active: [makeOperation()] }),
-      onLogout,
-    });
+    renderBar();
 
-    expect(barOrder()).toEqual([
-      "brand",
-      "scan",
-      "theme",
-      "identity",
-      "operations",
-      "work",
-      "logout",
-    ]);
+    expect(barOrder()).toEqual(["brand", "work", "account"]);
+  });
+
+  it("puts the API warning between the brand and the work cluster", () => {
+    // Catches the warning rendered before the brand (it is a status, not an
+    // entry point) or after the account control (where it reads as a session
+    // surface).
+    renderBar({ apiUp: false });
+
+    expect(barOrder()).toEqual(["brand", "api", "work", "account"]);
   });
 
   it("puts the drawer toggle first at narrow, and none at wide", () => {
@@ -156,8 +126,100 @@ describe("StatusBar", () => {
     expect(barOrder()).not.toContain("drawer");
   });
 
-  it("names who is signed in and how", () => {
+  it("carries the brand as a link home named Curiarium", () => {
+    // Catches a brand that navigates nowhere or is an unnamed image.
+    renderBar();
+
+    const brand = screen.getByRole("link", { name: "Curiarium" });
+    expect(brand.getAttribute("href")).toBe("/library");
+  });
+
+  it("says API unreachable only when /health failed", () => {
+    // Catches the warning shown before /health answers (`null`) or after it
+    // recovers (`true`).
+    renderBar({ apiUp: false });
+    expect(screen.getByText("API unreachable")).toBeTruthy();
+    expect(barOrder()).toContain("api");
+
+    cleanup();
+    renderBar({ apiUp: true });
+    expect(screen.queryByText("API unreachable")).toBeNull();
+    expect(barOrder()).not.toContain("api");
+
+    cleanup();
+    renderBar({ apiUp: null });
+    expect(screen.queryByText("API unreachable")).toBeNull();
+    expect(barOrder()).not.toContain("api");
+  });
+
+  it("puts the chip and the Operations door inside one work cluster", () => {
+    // Catches a chip or a door floating as a direct child, and the door
+    // rendered before the chip that reports the work it opens.
+    renderBar({ activeWork: makeWorkState({ active: [makeOperation()] }) });
+
+    const cluster = bar().querySelector(".status-bar-work");
+    expect(cluster).not.toBeNull();
+    const chip = cluster?.querySelector<HTMLAnchorElement>('a[aria-label^="Work:"]');
+    const door = within(cluster as HTMLElement).getByRole("link", { name: "Operations queue" });
+    expect(chip).not.toBeNull();
+    expect(chip?.compareDocumentPosition(door)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("keeps the Operations door in the cluster while work is idle", () => {
+    // Catches the cluster mounted only when the chip has something to say.
+    renderBar({ activeWork: makeWorkState() });
+
+    const cluster = bar().querySelector(".status-bar-work");
+    expect(cluster).not.toBeNull();
+    expect(within(cluster as HTMLElement).getByRole("link", { name: "Operations queue" })).toBeTruthy();
+  });
+
+  it("mounts no work cluster for an unknown role while idle", () => {
+    // AC-8: a component that renders nothing must disturb no layout. The wrapper
+    // itself must be absent, not an empty 12px gap in the bar.
+    renderBar({ role: null, activeWork: makeWorkState() });
+
+    expect(bar().querySelector(".status-bar-work")).toBeNull();
+    expect(barOrder()).toEqual(["brand", "account"]);
+  });
+
+  it("mounts the cluster for an unknown role when work is active", () => {
+    // Fail-closed only hides the queue door: the chip is a read, and a session
+    // that cannot open Operations still deserves to see work is moving.
+    renderBar({ role: null, activeWork: makeWorkState({ active: [makeOperation()] }) });
+
+    const cluster = bar().querySelector(".status-bar-work");
+    expect(cluster).not.toBeNull();
+    expect(cluster?.querySelector('a[aria-label^="Work:"]')).not.toBeNull();
+    expect(screen.queryByRole("link", { name: "Operations queue" })).toBeNull();
+  });
+
+  it("carries exactly one account control, named after the account", () => {
+    // Catches a second identity affordance or an unnamed trigger.
+    renderBar();
+
+    expect(within(bar()).getAllByRole("button", { name: /^Account/ })).toHaveLength(1);
+    expect(accountTrigger().getAttribute("aria-label")).toBe("Account: ada");
+  });
+
+  it("carries no scan control, for a contributor or a viewer", () => {
+    // AC-2: Scan library is a command with an object (the Library), so it is
+    // not in the bar for any role.
+    renderBar({ role: "editor" });
+    expect(within(bar()).queryByRole("button", { name: /Scan library|Rescan/ })).toBeNull();
+    expect(bar().querySelector("[data-scan-surface]")).toBeNull();
+
+    cleanup();
+    renderBar({ role: "viewer" });
+    expect(within(bar()).queryByRole("button", { name: /Scan library|Rescan/ })).toBeNull();
+    expect(bar().querySelector("[data-scan-surface]")).toBeNull();
+  });
+
+  it("names who is signed in and how, inside the panel", () => {
+    // Catches the identity left in the bar, and the panel not being wired to the
+    // component that owns it.
     renderBar({ role: "editor", username: "ada", kind: "break-glass" });
+    openAccount();
 
     expect(screen.getByTestId("signed-in-username").textContent).toBe("ada");
     expect(screen.getByTestId("signed-in-role").textContent).toBe("editor");
@@ -170,6 +232,7 @@ describe("StatusBar", () => {
     // `/me` can answer a role without a username on a password-less
     // deployment, and the block still renders because the role is there.
     renderBar({ username: null, role: "viewer" });
+    openAccount();
 
     expect(screen.getByTestId("signed-in-username").textContent).toBe("auth disabled");
     expect(screen.getByTestId("signed-in-role").textContent).toBe("viewer");
@@ -178,19 +241,21 @@ describe("StatusBar", () => {
   it("renders no identity block when neither username nor role is known", () => {
     // The old rule, kept: an empty identity block is chrome that says nothing.
     renderBar({ username: null, role: null });
+    openAccount();
 
     expect(bar().querySelector(".status-bar-identity")).toBeNull();
     expect(screen.queryByTestId("signed-in-username")).toBeNull();
     expect(screen.queryByTestId("signed-in-role")).toBeNull();
   });
 
-  it("logs out without a native dialog", () => {
+  it("logs out from the panel without a native dialog", () => {
     // Catches `window.confirm` creeping back in: dialogs are app-owned
     // (`ConfirmDialog`), and App owns the one Log out opens.
     const confirmSpy = vi.spyOn(window, "confirm");
     const alertSpy = vi.spyOn(window, "alert");
     const onLogout = vi.fn();
     renderBar({ onLogout });
+    openAccount();
 
     fireEvent.click(screen.getByRole("button", { name: "Log out" }));
 
@@ -201,11 +266,12 @@ describe("StatusBar", () => {
     alertSpy.mockRestore();
   });
 
-  it("lists the six theme ids in order and reports the picked one", () => {
+  it("lists the six theme ids in order and reports the picked one, inside the panel", () => {
     // Catches a subset of the themes, a reordered list, or the id passed through
     // as a bare string the settings layer would then reject.
     const onThemeChange = vi.fn();
     renderBar({ onThemeChange });
+    openAccount();
 
     const select = screen.getByLabelText("Theme") as HTMLSelectElement;
     expect(Array.from(select.options).map(option => option.value)).toEqual(
@@ -216,49 +282,6 @@ describe("StatusBar", () => {
 
     expect(onThemeChange).toHaveBeenCalledTimes(1);
     expect(onThemeChange).toHaveBeenCalledWith("neon");
-  });
-
-  it("says API unreachable only when /health failed", () => {
-    // Catches the warning shown before /health answers (`null`) or after it
-    // recovers (`true`).
-    renderBar({ apiUp: false });
-    expect(screen.getByText("API unreachable")).toBeTruthy();
-
-    cleanup();
-    renderBar({ apiUp: true });
-    expect(screen.queryByText("API unreachable")).toBeNull();
-
-    cleanup();
-    renderBar({ apiUp: null });
-    expect(screen.queryByText("API unreachable")).toBeNull();
-  });
-
-  it("offers Scan library to a contributor and the last scan line to everybody", () => {
-    renderBar({ canContribute: true });
-    expect(screen.getByRole("button", { name: "Scan library" })).toBeTruthy();
-
-    cleanup();
-    renderBar({ canContribute: false });
-
-    expect(screen.queryByRole("button", { name: "Scan library" })).toBeNull();
-    expect(
-      screen.getByText("Last scan: 3 new, 10 known, 1 missing, 0 failed"),
-    ).toBeTruthy();
-  });
-
-  it("shows the work chip only while work is active, and links to the queue", () => {
-    // Scoped to the chip's own link: the bar also carries the Operations queue
-    // entry on the same path, so a bare href lookup would always find a link.
-    renderBar({ activeWork: makeWorkState() });
-    expect(bar().querySelector('a[aria-label^="Work:"]')).toBeNull();
-
-    cleanup();
-    renderBar({ activeWork: makeWorkState({ active: [makeOperation()] }) });
-
-    const chip = bar().querySelector<HTMLAnchorElement>('a[aria-label^="Work:"]');
-    expect(chip).not.toBeNull();
-    expect(chip?.getAttribute("aria-label")).toMatch(/1 active operation/);
-    expect(chip?.getAttribute("href")).toBe("/review/operations");
   });
 
   it("offers the Operations queue while work is idle", () => {
@@ -315,6 +338,8 @@ describe("StatusBar", () => {
     // The boundary: the bar names no destination and no location. Its one entry
     // is the Operations queue, a Review tab, so "Operations" must NOT join the
     // forbidden list - that would assert the opposite of what the bar offers.
+    // The panel is CLOSED here: opened, it legitimately contains "Theme" and
+    // "Log out", and the identity is the account's own name, not a location.
     renderBar();
 
     expect(bar().querySelector('[class~="status-bar-destination"]')).toBeNull();
@@ -328,15 +353,19 @@ describe("StatusBar", () => {
 
   it("keeps an accessible name on every control at narrow", () => {
     // Catches a narrow bar that hides a label and leaves an unnamed control -
-    // the drawer toggle, the theme select and Log out all stay named.
+    // the drawer toggle, the account trigger, the theme select and Log out all
+    // stay named.
     renderBar({ narrow: true, drawerOpen: true });
 
     const toggle = screen.getByRole("button", { name: "Destinations" });
     expect(toggle.getAttribute("aria-controls")).toBe("app-rail");
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("link", { name: "Curiarium" })).toBeTruthy();
+    expect(accountTrigger().textContent).toBe("ada");
+
+    openAccount();
     expect(screen.getByLabelText("Theme")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Log out" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Curiarium" })).toBeTruthy();
   });
 
   it("passes the drawer toggle's own click through", () => {
