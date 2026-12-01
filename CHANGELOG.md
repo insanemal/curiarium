@@ -4,6 +4,44 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.0.2] — 2026-12-01
+
+Two interface-level corrections and one that only affects people building this repo. No API
+module, route, schema, dependency or migration changed.
+
+### The status bar
+
+It carried nine controls — brand, an API warning, Scan library, a theme picker, the username,
+the role, an Operations link, an active-work chip and Log out — each defensible alone, and a
+row of nine that was not. It now carries three: **brand**, **work that is happening** (the
+chip and the Operations link) and **one account control** opening a panel with the identity
+line, the appearance control and Log out. `Scan library` moved to the Library toolbar beside
+`Add files`, where the scope it will walk is visible, with its permission and its
+plan-to-review flow unchanged.
+
+The rule is written into the component: a bar is for state and work, not for commands;
+commands live where their object is. That sentence is why the theme picker and the scan
+button should never have been there.
+
+### The test environment has no network
+
+A web suite was reaching a **real API on `localhost:8000`**, so the fast gate went red
+whenever the app was running locally — the normal state while working on it. Measured: 51
+requests escaped from three call sites across eight files; with a listener up the suite
+failed 2 files, and with the port free it passed while making those 51 requests to nothing.
+
+The test environment now refuses every network request and **fails the test that made it**,
+naming the method, the URL and the fix. Deny-all rather than a `localhost` allow-list,
+because the API base derives from a configured public URL. Two tests had been passing only
+because the leaked read failed; both are re-pointed and now assert what they meant.
+
+A race the in-image gate caught is also fixed: a deferred grant mint could land after its
+test unstubbed the transport (1 in 6 runs); it is answered at the module seam instead, proven
+across 16 uncached in-container runs.
+
+### Upgrading
+
+Nothing to do beyond pulling: no schema change (17), no migration, no new dependency.
 ## [6.0.1] — 2026-12-01
 
 A polish release: six tickets over the interface 6.0.0 shipped — one owner where there had
