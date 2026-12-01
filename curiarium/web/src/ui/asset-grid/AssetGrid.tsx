@@ -17,6 +17,8 @@ import ConfirmDialog from "../ConfirmDialog";
 import FolderBreadcrumbs, { FolderTiles } from "../FolderNav";
 import AddFilesControl from "../library/AddFilesControl";
 import ProjectPickerDialog from "../ProjectPickerDialog";
+import ScanStorageAction, { hasScanSurface } from "../review/ScanStorageAction";
+import type { LibraryScanState } from "../review/useLibraryScan";
 import ArchiveExtractDialog, { type ExtractTarget } from "../archive/ArchiveExtractDialog";
 import { filesScope, libraryScopeKey, uploadDestination } from "../filesScope";
 import { useUpload } from "../useUpload";
@@ -113,6 +115,14 @@ type Props = {
    * panel and empty state describe the scan that produced its rows.
    */
   onScanStatus?: (status: LibraryScanStatus) => void;
+  /**
+   * The shell's single scan read, passed only on the Library route: the toolbar's
+   * scan action and why its status line follows the run the operator started.
+   * Optional so a project page or the harnesses may mount the grid without one.
+   */
+  libraryScan?: LibraryScanState;
+  /** The shell's one change signal, adopted by the active-work chip. */
+  onScanChanged?: () => void;
 };
 
 function errorMessage(err: unknown, fallback: string): string {
@@ -149,8 +159,17 @@ export default function AssetGrid({
   onAssetsFiled,
   onScanStatus,
   onFoldersChanged,
+  libraryScan,
+  onScanChanged,
 }: Props) {
   const isProject = projectId != null;
+  // The Library toolbar row: Add files and the scan door, beside the scope they
+  // act on. Gated on there being something to put in it, so a host that mounts
+  // no scan read adds no empty row and no phantom gap.
+  const showLibraryToolbar =
+    !isProject &&
+    !missingOnly &&
+    (canContribute || (libraryScan !== undefined && hasScanSurface(libraryScan, canContribute)));
   // Project membership is not asset ownership: removing a member drops a join
   // row, never the file. `DELETE /project/{id}/assets` is a CONTRIBUTE route
   // while `DELETE /asset/{id}` is WRITE, so in project mode no child may hold
@@ -661,16 +680,27 @@ export default function AssetGrid({
       {!isProject && !missingOnly && (
         <FolderBreadcrumbs folders={folders} folderId={folderId ?? null} unfiled={isUnfiled} />
       )}
-      {!isProject && !missingOnly && (
-        <AddFilesControl
-          canContribute={canContribute}
-          destination={destination}
-          uploader={uploader}
-          onUploaded={() => {
-            void refresh({ keepLoadedPages: true });
-          }}
-          onUnauthorized={onUnauthorized}
-        />
+      {showLibraryToolbar && (
+        <div className="flex flex-wrap items-start gap-3" data-library-toolbar>
+          <AddFilesControl
+            canContribute={canContribute}
+            destination={destination}
+            uploader={uploader}
+            onUploaded={() => {
+              void refresh({ keepLoadedPages: true });
+            }}
+            onUnauthorized={onUnauthorized}
+          />
+          {libraryScan && (
+            <ScanStorageAction
+              state={libraryScan}
+              canContribute={canContribute}
+              surface="library-toolbar"
+              onChanged={onScanChanged}
+              onUnauthorized={onUnauthorized}
+            />
+          )}
+        </div>
       )}
       <BulkActionBar
         canContribute={canContribute}

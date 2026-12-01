@@ -171,11 +171,20 @@ describe("App chunk load failure", () => {
     expect(screen.getByRole("button", { name: "Reload app" })).toBeTruthy();
 
     // The boundary wraps the routed views, not the shell: the status bar, the
-    // rail and <main> (with Log out in the bar) survive a dead view.
+    // rail and <main> (with the account control's Log out) survive a dead view.
     expect(screen.getByRole("banner")).toBeTruthy();
     expect(screen.getByRole("navigation", { name: "Destinations" })).toBeTruthy();
     expect(document.querySelector("main")).not.toBeNull();
-    expect(screen.getByRole("button", { name: "Log out" })).toBeTruthy();
+
+    // Log out lives behind the account control now. Clicking it must still open
+    // the app's own ConfirmDialog and never a native dialog.
+    fireEvent.click(screen.getByRole("button", { name: "Account: admin" }));
+    const confirmSpy = vi.spyOn(window, "confirm");
+    const alertSpy = vi.spyOn(window, "alert");
+    fireEvent.click(screen.getByRole("button", { name: "Log out" }));
+    expect(screen.getByText("Log out?")).toBeTruthy();
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(alertSpy).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "Reload app" }));
     expect(reloadMock).toHaveBeenCalledTimes(1);

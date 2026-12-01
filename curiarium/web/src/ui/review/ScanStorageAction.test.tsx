@@ -8,7 +8,7 @@ import {
   type LibraryScanStatus,
 } from "../../lib/api/settings";
 import type { Operation, OperationPlan } from "../../lib/api/operations";
-import ScanStorageAction from "./ScanStorageAction";
+import ScanStorageAction, { hasScanSurface } from "./ScanStorageAction";
 import type { LibraryScanState } from "./useLibraryScan";
 
 const operationsApi = vi.hoisted(() => ({
@@ -150,7 +150,7 @@ function makeState(overrides: Partial<LibraryScanState> = {}): LibraryScanState 
 
 function renderAction(
   state: LibraryScanState,
-  props: { surface?: "status-bar" | "panel" | "empty" | "detail"; canContribute?: boolean; scope?: string } = {},
+  props: { surface?: "library-toolbar" | "panel" | "empty" | "detail"; canContribute?: boolean; scope?: string } = {},
 ) {
   return render(
     <ScanStorageAction
@@ -182,15 +182,18 @@ describe("ScanStorageAction", () => {
     expect(screen.getByRole("button", { name: "Rescan storage folder" })).toBeTruthy();
   });
 
-  it("names the library on the status-bar surface and carries its surface", () => {
-    const { container } = renderAction(makeState(), { surface: "status-bar" });
+  it("names the library on the Library toolbar surface and carries its surface", () => {
+    const { container } = renderAction(makeState(), { surface: "library-toolbar" });
 
-    // The shell's one global mount is the status bar, and it names the library
-    // rather than "the storage folder": the queue's three surfaces keep the
-    // detail-scale wording (`Rescan storage folder`), asserted below.
+    // The one library-wide mount is the Library toolbar beside Add files, and it
+    // names the library rather than "the storage folder": the queue's three
+    // surfaces keep the detail-scale wording (`Rescan storage folder`), asserted
+    // below.
     const button = screen.getByRole("button", { name: "Scan library" });
     expect(button.textContent).toBe("Scan library");
-    expect(container.querySelector('[data-scan-surface="status-bar"]')).toBeTruthy();
+    expect(
+      container.querySelector('[data-scan-surface="library-toolbar"]'),
+    ).toBeTruthy();
   });
 
   it("keeps the queue surfaces' own wording", () => {
@@ -255,7 +258,7 @@ describe("ScanStorageAction", () => {
   });
 
   it("asks for the whole library when no scope is given", async () => {
-    renderAction(makeState(), { surface: "status-bar" });
+    renderAction(makeState(), { surface: "library-toolbar" });
 
     fireEvent.click(screen.getByRole("button", { name: "Scan library" }));
 
@@ -356,11 +359,25 @@ describe("ScanStorageAction", () => {
 
   it("renders nothing when it has nothing to show", () => {
     const { container } = renderAction(makeState({ scan: null, loaded: false }), {
-      surface: "status-bar",
+      surface: "library-toolbar",
       canContribute: false,
     });
 
     expect(container.firstChild).toBeNull();
     expect(container.querySelector("[data-scan-surface]")).toBeNull();
+  });
+});
+
+describe("hasScanSurface", () => {
+  it("is false when there is no control and no read", () => {
+    // A viewer with a cold read must mount nothing at all.
+    expect(hasScanSurface(makeState({ scan: null, loaded: false }), false)).toBe(false);
+  });
+
+  it("is true for a contributor, for a status read and for an error line", () => {
+    // Each of the three ways the surface becomes worth mounting, stated alone.
+    expect(hasScanSurface(makeState({ scan: null, loaded: false }), true)).toBe(true);
+    expect(hasScanSurface(makeState(), false)).toBe(true);
+    expect(hasScanSurface(makeState({ scan: null, error: "no scan status" }), false)).toBe(true);
   });
 });

@@ -140,6 +140,20 @@ Three constraints shaped the answer:
    `ui/ModeSwitch.tsx`, `ui/ThemeToggle.tsx`, `ui/views.ts`, `lib/mode.ts` and
    `lib/modeBootstrap.ts` are deleted with their tests.
 
+   **Amended (Mf-ifmn, 2026-12-01).** The bar is now three parts: the brand on
+   the left, the work that is happening in the middle (the active-work chip and
+   the Operations queue door), and ONE account control on the right that opens a
+   non-modal panel (`role="group"`, the Add-files disclosure's precedent - not a
+   dialog, no `aria-modal`, no focus trap) holding the identity line, the theme
+   `<select>` and Log out. The rule behind the shape is that a bar is for state
+   and work, not for commands: a command lives where its object is, so the
+   library scan left the bar for the Library toolbar beside Add files
+   (`surface="library-toolbar"`, where the scope it walks is visible), and the
+   theme moved behind the account control with the other session surfaces. What
+   still holds: the bar carries no location line - a destination renders its own
+   trail (`ui/Breadcrumbs.tsx`) - and its one path beyond the brand's home is
+   still the Operations queue, which is a Review tab, not a destination.
+
 6. **Canonical spellings replace; unknown paths are a page.** `/` and a
    non-canonical spelling (`/library/`, `/library//`) are rewritten with
    `replace`, so a redirect never costs a Back press; a path the map does not

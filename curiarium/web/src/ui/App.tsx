@@ -395,8 +395,8 @@ export default function App() {
   // there is no client-side arm flag and no second poller.
   //
   // The ledger is the arm: a `library-scan` row that is still moving keeps the
-  // one poller alive, so a scan started from the status bar or a detection row
-  // is still observed - and still announces its finish - after the operator
+  // one poller alive, so a scan started from the Library toolbar or a detection
+  // row is still observed - and still announces its finish - after the operator
   // leaves the missing queue (Mf-9hhd). Nothing client-side is sticky.
   const scanInFlight = activeWork.active.some(operation => operation.workflow === "library-scan");
   const libraryScan = useLibraryScan({
@@ -728,12 +728,14 @@ export default function App() {
   return (
     <div className="h-screen flex flex-col">
       {/* The one header landmark, and App's first child: the brand, the API's
-          health, the library's scan state, the theme, the identity, the
-          Operations queue entry, the active-work chip and Log out. It carries
-          no top-level destination entry - those live in the rail - and its one
+          health while it is down, the work that is happening (the active-work
+          chip and the Operations queue door) and ONE account control holding
+          the identity, the theme and Log out. It carries no top-level
+          destination entry - those live in the rail - and its one
           destination-path link beyond the brand's home is the Operations queue,
           which is a Review tab (decision 7), not a destination - so it is a
-          STATUS bar, not a second navigation. */}
+          STATUS bar, not a second navigation. Scan is a command, so it lives
+          in the Library toolbar with the scope it walks. */}
       <StatusBar
         role={role}
         username={identity.username}
@@ -742,10 +744,6 @@ export default function App() {
         resolvedTheme={resolvedTheme}
         onThemeChange={handleThemeChange}
         apiUp={apiUp}
-        libraryScan={libraryScan}
-        canContribute={canContribute}
-        onScanChanged={handleScanChanged}
-        onUnauthorized={handleUnauthorized}
         activeWork={activeWork}
         workOpen={workOpen}
         onToggleWork={() => setWorkOpen(current => !current)}
@@ -824,6 +822,8 @@ export default function App() {
                   onNavigateFolder={handleSelectFolder}
                   onProjectsChanged={handleAssetsChanged}
                   onProjectCreated={handleProjectCreated}
+                  libraryScan={libraryScan}
+                  onScanChanged={handleScanChanged}
                 />
               </>
             )}

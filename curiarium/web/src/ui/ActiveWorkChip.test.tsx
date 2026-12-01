@@ -4,7 +4,11 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 import type { Operation, OperationStep } from "../lib/api/operations";
 import type { ActiveWorkState } from "./operations/useActiveWork";
-import ActiveWorkChip, { ACTIVE_WORK_PANEL_ID, ActiveWorkPanel } from "./ActiveWorkChip";
+import ActiveWorkChip, {
+  ACTIVE_WORK_PANEL_ID,
+  ActiveWorkPanel,
+  showsActiveWork,
+} from "./ActiveWorkChip";
 
 function makeOperation(overrides: Partial<Operation> = {}): Operation {
   return {
@@ -122,6 +126,33 @@ describe("ActiveWorkChip", () => {
     render(<ActiveWorkPanel state={makeState({ active: [makeOperation()] })} open />);
 
     expect(screen.queryByRole("button", { name: /cancel|undo/i })).toBeNull();
+  });
+});
+
+describe("showsActiveWork", () => {
+  it("is false while idle, false on a failed read, and true with an active row", () => {
+    // Catches a failed read read as "0 active": a read that failed is not an
+    // authority on how much work there is.
+    expect(showsActiveWork(makeState())).toBe(false);
+    expect(showsActiveWork(makeState({ active: [makeOperation()], error: "no ledger" }))).toBe(false);
+    expect(showsActiveWork(makeState({ active: [makeOperation()] }))).toBe(true);
+  });
+
+  it("agrees with what the chip renders", () => {
+    // Catches the exported predicate and the chip's own early return drifting:
+    // the bar gates its wrapper on this, so a disagreement leaves a phantom gap
+    // or hides a status that exists.
+    const states = [
+      makeState(),
+      makeState({ active: [makeOperation()], error: "no ledger" }),
+      makeState({ active: [makeOperation()] }),
+    ];
+
+    for (const state of states) {
+      const { container } = renderChip(state);
+      expect(container.querySelector('a[aria-label^="Work:"]') !== null).toBe(showsActiveWork(state));
+      cleanup();
+    }
   });
 });
 

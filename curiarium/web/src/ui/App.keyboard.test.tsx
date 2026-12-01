@@ -316,26 +316,25 @@ describe("the shell's keyboard pass (AC-4)", () => {
 
     const bar = statusBar();
     const stops = tabbableIn(bar, BAR_TABBABLE);
-    // Brand, scan (contributor+), theme, the Operations queue entry and Log out:
-    // five stops in the bar's own order, and no dead control among them.
-    expect(stops.map(element => element.tagName)).toEqual([
-      "A",
-      "BUTTON",
-      "SELECT",
-      "A",
-      "BUTTON",
-    ]);
+    // Brand, the Operations door in the work cluster, and the account trigger:
+    // three stops in the bar's own order, and no dead control among them. The
+    // chip and the theme/Log out controls only add stops when they are shown
+    // (the chip has no active work in this test; the account panel is closed).
+    expect(stops.map(element => element.tagName)).toEqual(["A", "A", "BUTTON"]);
     expect(stops[0].getAttribute("href")).toBe("/library");
-    expect(stops[1].textContent).toBe("Scan library");
-    expect(stops[2].getAttribute("aria-label")).toBe("Theme");
-    expect(stops[3].getAttribute("aria-label")).toBe("Operations queue");
-    expect(stops[3].getAttribute("href")).toBe("/review/operations");
+    expect(stops[1].getAttribute("aria-label")).toBe("Operations queue");
+    expect(stops[1].getAttribute("href")).toBe("/review/operations");
+    expect(stops[2].getAttribute("aria-label")).toBe("Account: admin");
     // No private ring: the shell's single `:focus-visible` rule (Mf-e9gl) is the
-    // only focus styling, so the entry adds no class of its own for one.
-    expect(stops[3].className).toBe("status-bar-operations");
-    expect(stops[4].textContent).toBe("Log out");
+    // only focus styling, so neither entry adds a class of its own for one.
+    expect(stops[1].className).toBe("status-bar-operations");
+    expect(stops[2].className).toBe("status-bar-account-trigger");
 
-    fireEvent.change(stops[2], { target: { value: "dark" } });
+    // Opening the account panel moves no focus, so click it explicitly before
+    // reaching for the select that lives inside it.
+    fireEvent.click(stops[2]);
+    const theme = screen.getByLabelText("Theme") as HTMLSelectElement;
+    fireEvent.change(theme, { target: { value: "dark" } });
     await waitFor(() =>
       expect(document.documentElement.classList.contains("dark")).toBe(true),
     );

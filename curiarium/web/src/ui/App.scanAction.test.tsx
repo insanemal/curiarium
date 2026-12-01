@@ -275,10 +275,10 @@ function scanRow(overrides: Partial<Operation> = {}): Operation {
   };
 }
 
-/** Press the status bar's door and confirm the review it shows. Two gestures on
- *  purpose: the plan is a READ the operator asks for, and the review is the
- *  thing they approve. */
-async function startScanFromBar(): Promise<void> {
+/** Press the Library toolbar's door and confirm the review it shows. Two
+ *  gestures on purpose: the plan is a READ the operator asks for, and the review
+ *  is the thing they approve. */
+async function startScanFromToolbar(): Promise<void> {
   fireEvent.click(screen.getByRole("button", { name: "Scan library" }));
   await flush();
   // `getByRole`, not `findByRole`: this helper runs under fake timers, and a
@@ -325,8 +325,8 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
 });
 
-describe("App storage scan from the cold library status bar (Mf-7mio)", () => {
-  it("starts a scan from the status bar and polls it to the last-scan line", async () => {
+describe("App storage scan from the cold Library toolbar (Mf-7mio)", () => {
+  it("starts a scan from the library toolbar and polls it to the last-scan line", async () => {
     getMeMock.mockResolvedValue(me("editor"));
     getScanStatusMock
       // The activation read and the read the submit triggers: the scan is
@@ -339,12 +339,16 @@ describe("App storage scan from the cold library status bar (Mf-7mio)", () => {
     await renderApp();
     await settle(30);
 
-    // Nothing is fetched on app load: the bar's action only renders.
+    // Nothing is fetched on app load: the toolbar action only renders.
     expect(getScanStatusMock).not.toHaveBeenCalled();
 
-    const barAction = screen.getByRole("button", { name: "Scan library" });
-    expect(barAction.closest('[data-scan-surface="status-bar"]')).toBeTruthy();
-    // The cold library shows exactly one scan surface - the status bar's.
+    const toolbarAction = screen.getByRole("button", { name: "Scan library" });
+    expect(toolbarAction.closest('[data-scan-surface="library-toolbar"]')).toBeTruthy();
+    // The command shares the Library toolbar row with Add files, where the
+    // scope it walks is visible - and it is not in the banner.
+    expect(toolbarAction.closest("[data-library-toolbar]")?.querySelector("[data-add-files]")).toBeTruthy();
+    expect(document.querySelector("header [data-scan-surface]")).toBeNull();
+    // The cold library shows exactly one scan surface - the toolbar's.
     expect(screen.queryAllByText("Scan library")).toHaveLength(1);
 
     // Mutation note: the ledger is the arm now, so a test whose queue is not
@@ -353,7 +357,7 @@ describe("App storage scan from the cold library status bar (Mf-7mio)", () => {
     operationsApi.listOperations.mockResolvedValue([scanRow()]);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
-      fireEvent.click(barAction);
+      fireEvent.click(toolbarAction);
       await flush();
       // The plan is a READ the press asks for; the submit is the one write.
       expect(planOperationMock).toHaveBeenCalledWith({
@@ -364,9 +368,9 @@ describe("App storage scan from the cold library status bar (Mf-7mio)", () => {
       fireEvent.click(screen.getByRole("button", { name: "Scan the whole library" }));
       await flush();
       expect(submitScanMock).toHaveBeenCalledTimes(1);
-      // The one line beside the action, inside the bar's own surface.
+      // The one line beside the action, inside the toolbar's own surface.
       expect(
-        screen.getByText("Scan in progress").closest('[data-scan-surface="status-bar"]'),
+        screen.getByText("Scan in progress").closest('[data-scan-surface="library-toolbar"]'),
       ).toBeTruthy();
       expect(screen.queryByText(/Last scan:/)).toBeNull();
 
@@ -378,16 +382,16 @@ describe("App storage scan from the cold library status bar (Mf-7mio)", () => {
       expect(
         screen
           .getByText("Last scan: 3 new, 1 known, 1 missing, 0 failed")
-          .closest('[data-scan-surface="status-bar"]'),
+          .closest('[data-scan-surface="library-toolbar"]'),
       ).toBeTruthy();
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("refreshes the folder tree and the grid once when a status-bar-started scan finishes (Mf-9hhd)", async () => {
+  it("refreshes the folder tree and the grid once when a toolbar-started scan finishes (Mf-9hhd)", async () => {
     getScanStatusMock
-      // Entry read: the scan the status bar started is still walking.
+      // Entry read: the scan the Library toolbar started is still walking.
       .mockResolvedValueOnce(makeStatus({ running: true, finished_at: null }))
       // The poll after POLL_MS: it finished and registered 3 files, so it
       // created folders as well as assets.
@@ -403,14 +407,14 @@ describe("App storage scan from the cold library status bar (Mf-7mio)", () => {
     const listAssetsBefore = listAssetsMock.mock.calls.length;
 
     operationsApi.listOperations.mockResolvedValue([scanRow()]);
-    const barAction = screen.getByRole("button", { name: "Scan library" });
-    // The status bar, not the queue's panel: the submitted row is on the
+    const toolbarAction = screen.getByRole("button", { name: "Scan library" });
+    // The Library toolbar, not the queue's panel: the submitted row is on the
     // ledger, which is what keeps the poll loop alive without the queue.
-    expect(barAction.closest('[data-scan-surface="status-bar"]')).toBeTruthy();
+    expect(toolbarAction.closest('[data-scan-surface="library-toolbar"]')).toBeTruthy();
 
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
-      await startScanFromBar();
+      await startScanFromToolbar();
 
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1600);
@@ -436,7 +440,7 @@ describe("App storage scan from the cold library status bar (Mf-7mio)", () => {
     // library destination - which is exactly what a queue-initiated rescan used
     // to miss: it stopped being observed the moment its own view unmounted.
     getScanStatusMock
-      // Entry read: the scan the status bar started is still walking.
+      // Entry read: the scan the Library toolbar started is still walking.
       .mockResolvedValueOnce(makeStatus({ running: true, finished_at: null }))
       // The poll after POLL_MS: it finished and registered 3 files.
       .mockResolvedValue(makeStatus({ finished_at: 200, registered: 3, missing: 1 }));
@@ -452,7 +456,7 @@ describe("App storage scan from the cold library status bar (Mf-7mio)", () => {
 
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
-      await startScanFromBar();
+      await startScanFromToolbar();
       expect(submitScanMock).toHaveBeenCalledTimes(1);
 
       // Navigate to Review while the scan is still walking: the folder tree is
@@ -483,23 +487,23 @@ describe("App storage scan from the cold library status bar (Mf-7mio)", () => {
     expect(tree().getAttribute("data-folders-version")).toBe("1");
   });
 
-  // The bar's action moved down to CONTRIBUTE (Mf-gciy), so the persona this
-  // ticket exists for is the one that cannot delete: a contributor still gets
-  // the whole-root rescan from the cold library.
-  it("gives a contributor the status-bar action", async () => {
+  // The toolbar's action moved down to CONTRIBUTE (Mf-gciy), so the persona
+  // this ticket exists for is the one that cannot delete: a contributor still
+  // gets the whole-root rescan from the cold library.
+  it("gives a contributor the library toolbar's action", async () => {
     getMeMock.mockResolvedValue(me("contributor"));
 
     await renderApp();
     await settle(30);
 
-    const barAction = screen.getByRole("button", { name: "Scan library" });
-    expect(barAction.closest('[data-scan-surface="status-bar"]')).toBeTruthy();
+    const toolbarAction = screen.getByRole("button", { name: "Scan library" });
+    expect(toolbarAction.closest('[data-scan-surface="library-toolbar"]')).toBeTruthy();
     // Mounting reads nothing: the entry read happens when the scan is armed.
     expect(getScanStatusMock).not.toHaveBeenCalled();
     expect(planOperationMock).not.toHaveBeenCalled();
     expect(submitScanMock).not.toHaveBeenCalled();
 
-    await startScanFromBar();
+    await startScanFromToolbar();
 
     expect(submitScanMock).toHaveBeenCalledTimes(1);
   });
@@ -512,9 +516,9 @@ describe("App storage scan from the cold library status bar (Mf-7mio)", () => {
 
     // Absent from the DOM, not disabled: the rescan is the `library-scan`
     // operation row, and the workflow is CONTRIBUTE. With no status read yet
-    // there is also nothing to report, so the whole surface is absent.
+    // there is also nothing to report, so the whole toolbar row is absent.
     expect(screen.queryByRole("button", { name: /Scan library|Rescan/ })).toBeNull();
-    expect(document.querySelector('[data-scan-surface="status-bar"]')).toBeNull();
+    expect(document.querySelector('[data-scan-surface="library-toolbar"]')).toBeNull();
     expect(planOperationMock).not.toHaveBeenCalled();
     expect(submitScanMock).not.toHaveBeenCalled();
     expect(getScanStatusMock).not.toHaveBeenCalled();
@@ -532,7 +536,7 @@ describe("App storage scan from the cold library status bar (Mf-7mio)", () => {
     fireEvent.click(screen.getByRole("link", { name: "Library" }));
     await flush();
 
-    expect(document.querySelector('[data-scan-surface="status-bar"]')).toBeTruthy();
+    expect(document.querySelector('[data-scan-surface="library-toolbar"]')).toBeTruthy();
     expect(screen.getByText("Last scan: 3 new, 1 known, 1 missing, 0 failed")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Scan library|Rescan/ })).toBeNull();
     expect(planOperationMock).not.toHaveBeenCalled();
