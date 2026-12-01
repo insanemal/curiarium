@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 
 import type { AssetFile } from "../../lib/api";
 import { PDF_INLINE_MAX_BYTES } from "../../lib/documentPreview";
+import { configureGrantMinter, resetFileGrants } from "../../lib/fileGrants";
 import ConfirmDialog from "../ConfirmDialog";
 import AssetFilePreview from "./AssetFilePreview";
 
@@ -17,38 +18,31 @@ vi.mock("../../lib/api", async importOriginal => ({
 
 afterEach(() => {
   cleanup();
+  // A grant mint queued by a render is a promise chain, not an event: it can
+  // still be in flight when the test ends, and `flushPending` swallows the
+  // failure. Drop the queue BEFORE the transport is restored - a queue left
+  // standing is sent by the flush that runs after `unstubAllGlobals()`, so it
+  // reaches the network guard instead of this file's stub and the escape is
+  // charged to the test that queued it (measured, in-container: 1 run in 6).
+  configureGrantMinter(null);
+  resetFileGrants();
   // Restores the transport the setup file installed, not the browser's: the
-  // network guard is what `stubGlobal` found when this file first shadowed it.
+  // network guard is what `stubGlobal` found when a test first shadowed it.
   vi.unstubAllGlobals();
 });
 
-/** The shape `mintFileGrants` reads out of `POST /file-grants`. */
-function grantsAnswer(): Response {
-  return {
-    ok: true,
-    status: 200,
-    json: async () => ({ grants: [] }),
-    text: async () => "",
-  } as unknown as Response;
-}
-
 beforeEach(() => {
   // The one network touch this file has is the grant mint a preview's render
-  // queues: `flushPending` POSTs `/file-grants` and swallows the failure, so an
-  // unstubbed run reached the host's API (4 requests) and looked exactly like
-  // "no grant". Answering "no grants" is the honest default - every URL here is
-  // a plain one - and the test that asserts the inline read installs its own
-  // stub on top of this one. Anything else is refused rather than answered, so
-  // a read this file did not intend stays loud instead of hiding in the stub.
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: unknown) => {
-      if (String(input).endsWith("/file-grants")) return grantsAnswer();
-      throw new Error(
-        `AssetFilePreview.test.tsx answers only /file-grants; it was asked for ${String(input)}`,
-      );
-    }),
-  );
+  // queues, and `flushPending` swallows the failure - so an unmocked run reached
+  // the host's API (4 requests) and looked exactly like "no grant". Answering the
+  // mint at the module's own seam mints nothing and issues NO request at all,
+  // which is what makes this deterministic: a file-level
+  // `vi.stubGlobal("fetch", ...)` only covers the turns of the event loop this
+  // file controls, and the deferred flush outlived the test. Same idiom as
+  // `MarkdownEditor.test.tsx`. A read this file did not intend is refused by the
+  // guard rather than answered by a stub that reaches further than it should.
+  resetFileGrants();
+  configureGrantMinter(async () => {});
 });
 
 // `.stl` under `application/octet-stream` has no preview kind, so the body never
@@ -215,10 +209,17 @@ const HTML_FILE: AssetFile = {
 
 describe("AssetFilePreview supporting-file policy", () => {
   it("previews a text/html supporting file as plain text through ?inline=1", async () => {
+    // The inline read is the ONE request this file makes on purpose, so this test
+    // - not the file - shadows the transport. The mint is not answered here: the
+    // `beforeEach` answers it at the module's seam, so there is no `/file-grants`
+    // branch to keep, and anything that is not the read below throws instead of
+    // being answered by accident.
     const fetchMock = vi.fn(async (input: unknown) => {
       const url = String(input);
-      if (url.endsWith("/file-grants")) {
-        return { ok: true, status: 200, json: async () => ({ grants: [] }), text: async () => "" };
+      if (!url.startsWith(`${HTML_FILE.url}?`)) {
+        throw new Error(
+          `AssetFilePreview.test.tsx answers only ${HTML_FILE.url}; it was asked for ${url}`,
+        );
       }
       return {
         ok: true,

@@ -185,6 +185,36 @@ or `vi.stubGlobal("fetch", …)` where it asserts the URL or transport itself, w
 `vi.unstubAllGlobals()` in `afterEach` restoring the guard. Suites that only need *no
 mint* use `configureGrantMinter(async () => {})` with `resetFileGrants()`.
 
+A grant mint is the one read that is not finished when the test body returns:
+`primeGrants` queues the path and `flushPending` sends it from a microtask, and it
+swallows the failure by design. A file-level `vi.stubGlobal("fetch", …)` therefore
+only answers the turns of the event loop the test controls: `vi.unstubAllGlobals()`
+restores the guard synchronously, so a flush that has not run yet is sent to the
+guard instead of the stub. That is not hypothetical — it is the one in-container
+failure the guard caught after it landed: `POST http://localhost:8000/file-grants`
+charged to `src/ui/asset-grid/AssetFilePreview.test.tsx` › "a PDF over the inline cap
+offers the download", 1 whole-suite in-image run in 6 at `d8e49d59`, green on the
+host. Two rules follow.
+
+1. Prefer the module seam over the transport: `resetFileGrants()` and
+   `configureGrantMinter(async () => {})` in `beforeEach` issue no request at all. The
+   flush still runs — but it has no transport to reach, so nothing it does can outlive
+   the test. This is what `MarkdownEditor.test.tsx` and
+   `asset-grid/AssetFilePreview.test.tsx` do.
+2. A suite that does stub the transport must drop the queue BEFORE the unstub:
+   `configureGrantMinter(null)`, `resetFileGrants()`, then `vi.unstubAllGlobals()`. A
+   queue dropped there is never sent; a queue left standing is sent to the guard and
+   charged to the test that queued it.
+
+`src/test/setup.ts` cannot enforce rule 2 for a suite: a file's `afterEach` runs
+before the setup file's (after-hooks are LIFO), so the harness never sees the queue in
+time. It must not try either — disabling the minter or emptying the grant cache for
+every file would open every grant gate in the suite (`useFileGrants` answers `true`
+with no transport) and change cross-test state for 210 files, which hides the class of
+bug instead of closing it. The rule is pinned where it can be: `src/test/netGuard.test.ts`
+› "the window between a queued grant mint and the unstub" stages the escape and shows
+the reset closing it.
+
 Installing the guard reddened 8 of 209 files and 41 tests, and no other file moved:
 
 | File | Requests | The read it was making |

@@ -17,6 +17,25 @@
  * than a red one. Draining here is what turns it back into a failure, and it is
  * `afterEach` rather than `afterAll` on purpose - the violation is charged to
  * the test that made it, with that test's name on the line.
+ *
+ * One thing this file cannot do for a suite is order its teardown. A grant mint
+ * is queued by a render and flushed from a microtask, so it can outlive the test
+ * that queued it; a suite's `afterEach` runs before this file's (Vitest's
+ * after-hooks are LIFO) and `vi.unstubAllGlobals()` restores this guard
+ * synchronously, so there is no seam here between the two. A suite that stubs the
+ * transport must therefore drop the queue first - `configureGrantMinter(null)`
+ * and `resetFileGrants()` BEFORE `vi.unstubAllGlobals()` - or the deferred flush
+ * is sent to this guard and charged to the test that queued it. Better still, a
+ * suite that needs no transport answers the minter at its own seam
+ * (`configureGrantMinter(async () => {})`): the flush still runs, but it has no
+ * transport to reach, so the order of the teardown stops mattering.
+ *
+ * Making it structural here instead - disabling the minter or emptying the grant
+ * cache for every file - would open every grant gate in the suite
+ * (`useFileGrants` answers `true` with no transport) and change cross-test state
+ * for 210 files: that is hiding the class of bug, not closing it. The rule is
+ * therefore documented and pinned by an executable example in
+ * `src/test/netGuard.test.ts`.
  */
 
 import { afterEach, beforeEach } from "vitest";

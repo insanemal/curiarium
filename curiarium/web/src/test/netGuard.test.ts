@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { configureGrantMinter, primeGrants, resetFileGrants } from "../lib/fileGrants";
 
 import viteConfigSource from "../../vite.config.js?raw";
 
@@ -123,3 +125,67 @@ describe("the guard survives a suite that stubs the transport", () => {
     expect(takeNetworkViolations()).toEqual([]);
   });
 });
+
+/**
+ * The window between a queued grant mint and the unstub.
+ *
+ * This is the one escape the guard caught AFTER it shipped, and it is why a
+ * file-level `vi.stubGlobal("fetch", …)` is not a hermetic answer for a grant
+ * mint: `primeGrants` queues the path and `flushPending` sends it from a
+ * microtask, so the flush can run after `vi.unstubAllGlobals()` has already put
+ * the guard back - and `flushPending` swallows the failure, so only the drain in
+ * `src/test/setup.ts` can report it. The first case is that escape, deliberately
+ * staged; the second is the rule that closes it.
+ */
+describe("the window between a queued grant mint and the unstub", () => {
+  const REL = "/asset/a1/files/sf1";
+
+  afterEach(() => {
+    configureGrantMinter(null);
+    resetFileGrants();
+  });
+
+  it("escapes to the guard when the transport is restored before the queue is dropped", async () => {
+    const stub = vi.fn(async () => okAnswer());
+    vi.stubGlobal("fetch", stub);
+    configureGrantMinter(async function mintThroughFetch(): Promise<void> {
+      await fetch("http://127.0.0.1:9/file-grants", { method: "POST" });
+    });
+
+    void primeGrants([REL]); // queues the path and schedules the flush microtask
+    vi.unstubAllGlobals(); // teardown, before that microtask has run
+    await settle();
+
+    // Not one request reached the stub: the answer this suite installed was gone
+    // by the time the flush ran, so the guard is what it hit instead.
+    expect(stub).not.toHaveBeenCalled();
+    expect(takeNetworkViolations().map(violation => `${violation.method} ${violation.url}`)).toEqual(
+      ["POST http://127.0.0.1:9/file-grants"],
+    );
+  });
+
+  it("sends nothing when the queue is dropped before the transport is restored", async () => {
+    const stub = vi.fn(async () => okAnswer());
+    vi.stubGlobal("fetch", stub);
+    const minted = vi.fn(async function mintThroughFetch(): Promise<void> {
+      await fetch("http://127.0.0.1:9/file-grants", { method: "POST" });
+    });
+    configureGrantMinter(minted);
+
+    void primeGrants([REL]);
+    // The rule, in one line: the queue dies with the test's transport.
+    resetFileGrants();
+    vi.unstubAllGlobals();
+    await settle();
+
+    expect(minted).not.toHaveBeenCalled();
+    expect(stub).not.toHaveBeenCalled();
+    expect(takeNetworkViolations()).toEqual([]);
+  });
+});
+
+/** Lets the queued `flushPending` microtask and its awaits run. */
+async function settle(): Promise<void> {
+  await new Promise(resolve => setTimeout(resolve, 0));
+  await Promise.resolve();
+}
