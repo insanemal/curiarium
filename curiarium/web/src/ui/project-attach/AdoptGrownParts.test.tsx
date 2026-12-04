@@ -239,8 +239,10 @@ async function settleAction(): Promise<void> {
 beforeEach(() => {
   vi.resetAllMocks();
   resetToasts();
-  // The run's in-flight lookup is a READ on mount; nothing is running for this
-  // target unless a test says so.
+  // The in-flight lookup is a READ the HOST does now (`useProjectAdoptPlan`):
+  // this door hands its run in as `injectedRun`, and an injected panel plans and
+  // looks up nothing of its own. The stub stays so a direct mount of the panel in
+  // this suite is still answering `[]` rather than reaching the network.
   listOperationsMock.mockResolvedValue([]);
 });
 

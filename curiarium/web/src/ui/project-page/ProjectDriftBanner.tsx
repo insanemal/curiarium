@@ -78,8 +78,13 @@ export default function ProjectDriftBanner({
   const partsLine = driftNoticeLine(drift.state, drift.count);
   // The run may still be on the server when the drift has already been driven to
   // zero by the run itself; keeping the banner mounted is what lets the operator
-  // read the result line and press the undo.
-  if (pending === null && partsLine === null && !active) return null;
+  // read the result line and press the undo. `run.operation` is the row ITSELF and
+  // not the `active` flag `AdoptGrownParts` reports, because that report comes from
+  // the panel this guard decides to mount: a row restored from the server after a
+  // reload (a plan that never answered, so `pending` is null) would otherwise have
+  // nothing to unmount it from.
+  const running = run.operation !== null;
+  if (pending === null && partsLine === null && !active && !running) return null;
 
   const filesLine = pending !== null && pending.files > 0;
   const groups = pending === null ? 0 : pending.groups;
@@ -123,8 +128,10 @@ export default function ProjectDriftBanner({
           the action from a plan that has not answered as nothing, and draws the
           progress dialog from a submitted row. `active` keeps it mounted after
           the run has driven the drift to zero, which is when the result line and
-          the undo are the whole point. */}
-      {canContribute && (canAdopt || active) && (
+          the undo are the whole point; `running` is the same promise for a row
+          this mount did not submit (a reload during an adopt), where `active` has
+          not been reported yet and there may be no plan to draw an action from. */}
+      {canContribute && (canAdopt || active || running) && (
         <AdoptGrownParts
           run={run}
           projectId={projectId}

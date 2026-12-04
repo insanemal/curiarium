@@ -1962,6 +1962,68 @@ describe("ProjectPage one plan object", () => {
     });
   });
 
+  it("resumes the adopt row the server already has instead of offering a second", async () => {
+    // A reload during an adopt. The panel that used to own this door is injected
+    // now - it deliberately issues no plan and no in-flight lookup of its own -
+    // so the PAGE has to ask, or the row walks on with no progress and no undo
+    // and the re-planned action invites a second submit over the same paths.
+    getProjectBundleDriftMock.mockResolvedValue(measuredDrift());
+    // The planner still answers, which is the trap: a plan alone puts an action
+    // back on screen beside a run that is already walking.
+    planOperationMock.mockResolvedValue(stagetopPlan());
+    operationsApi.listOperations.mockResolvedValue([
+      makeAdoptOperation({ id: "op-running", status: "running", submitted_by: "u2" }),
+    ]);
+    getOperationMock.mockResolvedValue(
+      makeAdoptOperation({ id: "op-running", status: "running", submitted_by: "u2" }),
+    );
+
+    renderPage({ project: makeProject({ metadata_json: { _bundle: BUNDLE_MARKER } }) });
+
+    // The row the server kept is the page's run: the progress dialog is on screen
+    // (it is the panel's, drawn from `run.operation`) ...
+    const dialog = await screen.findByRole("dialog", { name: "Adopt progress" });
+    expect(dialog.getAttribute("data-adopt-dialog")).toBe("true");
+    // ... the lookup was for THIS project ...
+    expect(operationsApi.listOperations).toHaveBeenCalledWith({
+      workflow: "adopt",
+      target: "p1",
+      limit: 20,
+    });
+    // ... and no second action is offered beside it, so there is nothing to
+    // submit over paths another mount already queued.
+    await waitFor(() => expect(document.querySelector(ADOPT_ACTION)).toBeNull());
+    expect(submitOperationMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps the resumed run on screen when the planner refuses it a plan", async () => {
+    // The same reload, plus a planner that answers 409 ("already holds every
+    // file", or a scan is running): there is no plan, so there is no action to
+    // draw - and the banner is held up by the parts sentence alone. The run is
+    // still the operator's, so its progress and its undo must still be reachable.
+    getProjectBundleDriftMock.mockResolvedValue(
+      driftAnswer({ state: "known", count: 3, asset_ids: ["a", "b", "c"] }),
+    );
+    planOperationMock.mockRejectedValue(
+      new Error("'Hydra' already holds every file under 'import/Hydra'"),
+    );
+    operationsApi.listOperations.mockResolvedValue([
+      makeAdoptOperation({ id: "op-running", status: "running", submitted_by: "u2" }),
+    ]);
+    getOperationMock.mockResolvedValue(
+      makeAdoptOperation({ id: "op-running", status: "running", submitted_by: "u2" }),
+    );
+
+    renderPage({ project: makeProject({ metadata_json: { _bundle: BUNDLE_MARKER } }) });
+
+    const dialog = await screen.findByRole("dialog", { name: "Adopt progress" });
+    expect(dialog.getAttribute("data-adopt-dialog")).toBe("true");
+    // No plan answered, so the plan's detail is not offered either: the only
+    // surfaces here are the parts sentence and the run.
+    expect(screen.queryByRole("button", { name: "What will happen" })).toBeNull();
+    expect(document.querySelector(ADOPT_ACTION)).toBeNull();
+  });
+
   it("states the plan's 171 files, 8 groups and 12 loose files once", async () => {
     getProjectBundleDriftMock.mockResolvedValue(measuredDrift());
     planOperationMock.mockResolvedValue(stagetopPlan());

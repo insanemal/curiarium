@@ -221,8 +221,15 @@ type InFlightLookup = {
  * reload rather than being a client guess. A failed lookup is NOT the door's
  * failure: the review outranks it, so nothing is shown and the operator can still
  * start the work. A 401 is the host's cue to sign the operator out.
+ *
+ * Exported because a host that owns its own run has to do this read ITSELF: the
+ * panel skips both its lookup and its plan when a run is injected (`injected`
+ * below), so the door it renders cannot be the one who remembers a row a reload
+ * left behind. `useProjectAdoptPlan` is that host - it passes the answer back in
+ * as `useOperationRun`'s `adopt`, which is what makes the resume rule hold for
+ * the project page the same way it holds for every panel that plans here.
  */
-function useInFlightOperation(
+export function useInFlightOperation(
   workflow: string,
   target: string,
   enabled: boolean,

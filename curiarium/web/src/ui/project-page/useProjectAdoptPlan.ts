@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 // door does; this hook is where the PAGE owns the one adopt run.
 import type { Operation } from "../../lib/api/operations";
 import { useOperationRun, type OperationRun } from "../operations/useOperationRun";
-import { wordsFor } from "../operations/OperationPanel";
+import { useInFlightOperation, wordsFor } from "../operations/OperationPanel";
 import { pendingOf, type PendingNumbers } from "./projectPageCounts";
 
 /**
@@ -30,6 +30,18 @@ import { pendingOf, type PendingNumbers } from "./projectPageCounts";
  * page failure: `run.plan` stays null, the banner falls back to the drift read
  * (or to nothing at all), and the panel's own failure line names the server's
  * sentence. Nothing here dereferences `review` without a plan.
+ *
+ * ## The resume rule is the HOST's now
+ *
+ * `AdoptGrownParts` hands this run to `OperationPanel` as `injectedRun`, and an
+ * injected panel deliberately issues no in-flight lookup of its own (the host
+ * owns the run, so it owns the read). That makes this hook the one place the
+ * reload case can be answered: `useInFlightOperation` finds the row the server
+ * still has for (adopt, this project) and `useOperationRun`'s `adopt` seeds it,
+ * so a reload mid-adopt shows the progress and the undo it would have shown had
+ * the operator never left - and offers no second submit over the same paths.
+ * Without it the page re-planned and re-offered the action, which is exactly the
+ * double-queue the `adopt` prop exists to prevent.
  */
 export type ProjectAdoptPlan = {
   run: OperationRun;
@@ -65,10 +77,20 @@ export function useProjectAdoptPlan(options: {
   // itself does not reword its failures.
   const words = useMemo(() => wordsFor("adopt"), []);
 
+  // The row the server already has for this project, if any: a viewer neither
+  // plans nor resumes, and a project with no marker has nothing to adopt.
+  const lookup = useInFlightOperation(
+    "adopt",
+    projectId,
+    canContribute && hasMarker,
+    onUnauthorized,
+  );
+
   const run = useOperationRun({
     workflow: "adopt",
     target: projectId,
     enabled: canContribute && hasMarker,
+    adopt: lookup.operation,
     onChanged,
     onUnauthorized,
     planFailureFallback: words.planFailure,
