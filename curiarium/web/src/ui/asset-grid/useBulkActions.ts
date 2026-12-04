@@ -81,8 +81,6 @@ export type BulkActionsApi = {
    */
   bulkDelete: (ids: string[]) => Promise<BatchFailure[]>;
   bulkMoveToFolder: (targetFolderId: string | null) => Promise<void>;
-  bulkAddTags: (tags: string[]) => Promise<void>;
-  bulkRemoveTags: (tags: string[]) => Promise<void>;
   bulkSetTags: (add: string[], remove: string[]) => Promise<void>;
   /** Resolves with the request-level error, or null when the run was accepted. */
   bulkSetMeta: (change: BatchMetaChange) => Promise<string | null>;
@@ -337,14 +335,6 @@ export function useBulkActions({
     await bulkMoveAssets(targetFolderId);
   });
 
-  const bulkAddTags = useStableCallback(async (tags: string[]) => {
-    await bulkSetTags(tags, []);
-  });
-
-  const bulkRemoveTags = useStableCallback(async (tags: string[]) => {
-    await bulkSetTags([], tags);
-  });
-
   // Deliberately a thin passthrough: the bar's contract stays uniform (one
   // callback per action) and the empty-selection guard stays here, next to the
   // selection it protects.
@@ -395,8 +385,6 @@ export function useBulkActions({
     dismissBulkFailures,
     bulkDelete,
     bulkMoveToFolder,
-    bulkAddTags,
-    bulkRemoveTags,
     bulkSetTags,
     bulkSetMeta,
     bulkAddToProject,

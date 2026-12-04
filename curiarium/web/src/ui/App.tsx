@@ -842,6 +842,7 @@ export default function App() {
                   foldersVersion={folderVersion}
                   assetsVersion={assetsVersion}
                   countsVersion={countsVersion}
+                  counts={counts}
                   onAssetsFiled={handleAssetsFiled}
                   onFoldersChanged={handleFoldersChanged}
                   onUnauthorized={handleUnauthorized}

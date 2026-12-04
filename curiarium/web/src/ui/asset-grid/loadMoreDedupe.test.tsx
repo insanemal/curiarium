@@ -78,7 +78,12 @@ import AssetGrid from "./AssetGrid";
 import { rowsBatchSizeForWidth } from "./assetGridMeta";
 
 const TOTAL = 47;
-/** 1200px is 4 columns, and a first page is 5 rows. */
+/**
+ * 1200px is 6 columns at redesign-3b's 176px card floor plus its 12px gap, and
+ * a first page is 5 rows - so a page is 30 items. (Before 3b the floor was
+ * 260/16, 1200px held 4 columns and a page was 20; the canned numbers below
+ * were re-derived, not loosened.)
+ */
 const VIEW_WIDTH = 1200;
 const PAGE = rowsBatchSizeForWidth(VIEW_WIDTH);
 
@@ -190,7 +195,7 @@ beforeEach(() => {
   Object.defineProperty(window, "innerHeight", { value: 1000, configurable: true });
   installServer();
   // The measured page size; the canned numbers below assume it.
-  expect(PAGE).toBe(20);
+  expect(PAGE).toBe(30);
 });
 
 afterEach(() => {
@@ -214,9 +219,9 @@ describe("Load more", () => {
     await settle();
 
     expect(listAssetsMock).toHaveBeenCalledTimes(2);
-    expect(requestedWindows()).toEqual(["0/20", "20/20"]);
+    expect(requestedWindows()).toEqual(["0/30", "30/30"]);
     const ids = cardIds();
-    expect(ids).toHaveLength(40);
+    expect(ids).toHaveLength(TOTAL);
     expect(new Set(ids).size).toBe(ids.length);
   });
 
@@ -238,8 +243,8 @@ describe("Load more", () => {
 
     expect(listAssetsMock).toHaveBeenCalledTimes(2);
     const ids = cardIds();
-    expect(ids).toHaveLength(40);
-    expect(new Set(ids).size).toBe(40);
+    expect(ids).toHaveLength(TOTAL);
+    expect(new Set(ids).size).toBe(TOTAL);
   });
 
   it("reaches the server's asset count exactly once paging ends", async () => {
@@ -254,7 +259,7 @@ describe("Load more", () => {
       await settle();
     }
 
-    expect(requestedWindows()).toEqual(["0/20", "20/20", "40/20"]);
+    expect(requestedWindows()).toEqual(["0/30", "30/30"]);
     const ids = cardIds();
     expect(ids).toHaveLength(TOTAL);
     expect(new Set(ids).size).toBe(TOTAL);

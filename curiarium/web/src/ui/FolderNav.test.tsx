@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 
 import type { Folder } from "../lib/api";
-import FolderBreadcrumbs, { FolderTiles } from "./FolderNav";
+import FolderBreadcrumbs from "./FolderNav";
+import SubfolderRow from "./asset-grid/SubfolderRow";
 
 const folders: Folder[] = [
   { id: "parts", name: "Parts", tags: [], storage_path: "Parts" },
@@ -25,10 +26,10 @@ function currentCrumb(nav: HTMLElement): HTMLElement {
   return crumb;
 }
 
-function folderTiles(): HTMLElement {
-  const section = document.querySelector<HTMLElement>("[data-folder-tiles]");
-  if (!section) throw new Error("folder tiles not rendered");
-  return section;
+function subfolderRow(): HTMLElement {
+  const row = document.querySelector<HTMLElement>("[data-subfolder-row]");
+  if (!row) throw new Error("subfolder row not rendered");
+  return row;
 }
 
 afterEach(cleanup);
@@ -48,15 +49,16 @@ describe("FolderBreadcrumbs", () => {
     expect(within(nav).queryAllByRole("button")).toEqual([]);
   });
 
-  it("says what each scope contains, in a note outside the nav landmark", () => {
+  it("keeps the trail to crumbs only: the scope note belongs to the page header", () => {
+    // 3b moved the one sentence about what a scope contains into the Library
+    // page header's meta line, beside the count it describes. The trail is a
+    // link landmark, so prose must not live inside it either - and it must not
+    // be duplicated outside it.
     render(<FolderBreadcrumbs folders={folders} folderId={null} />);
 
     const nav = screen.getByRole("navigation", { name: "Breadcrumb" });
-    const note = document.querySelector<HTMLElement>("[data-scope-note]");
-    expect(note?.textContent).toBe("Every file in the library, in every folder.");
-    // The nav is a link landmark: the prose must not live inside it.
     expect(nav.querySelector("[data-scope-note]")).toBeNull();
-    expect(nav.nextElementSibling).toBe(note);
+    expect(document.querySelector("[data-scope-note]")).toBeNull();
   });
 
   it("names Unfiled as the page and offers Library as the way back", () => {
@@ -71,15 +73,11 @@ describe("FolderBreadcrumbs", () => {
     expect(current.textContent).toBe("Unfiled");
     expect(current.getAttribute("href")).toBeNull();
     expect(within(nav).queryAllByRole("button")).toEqual([]);
-    expect(document.querySelector("[data-scope-note]")?.textContent).toBe(
-      "Files at the library root: no folder owns them.",
-    );
   });
 
   it("hides the trail while a selected folder's path cannot be resolved", () => {
     render(<FolderBreadcrumbs folders={folders} folderId="ghost" />);
     expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
-    expect(document.querySelector("[data-scope-note]")).toBeNull();
   });
 
   it("lists every ancestor in root → current order with aria-current on the page crumb", () => {
@@ -102,9 +100,6 @@ describe("FolderBreadcrumbs", () => {
     expect(current.textContent).toBe("Corners");
     expect(current.getAttribute("href")).toBeNull();
     expect(within(nav).queryAllByRole("button")).toEqual([]);
-    expect(document.querySelector("[data-scope-note]")?.textContent).toBe(
-      "Direct contents of Corners. Subfolders are tiles, not included here.",
-    );
   });
 
   it("titles each linked crumb with the full path up to it", () => {
@@ -133,59 +128,53 @@ describe("FolderBreadcrumbs", () => {
   });
 });
 
-describe("FolderTiles", () => {
-  it("renders nothing at the root or for a leaf folder", () => {
-    const root = render(
-      <FolderTiles folders={folders} folderId={null} onNavigate={vi.fn()} />,
-    );
-    expect(root.container.querySelector("[data-folder-tiles]")).toBeNull();
+describe("SubfolderRow", () => {
+  it("renders nothing at the library root or for a leaf folder", () => {
+    const root = render(<SubfolderRow folders={folders} folderId={null} />);
+    expect(root.container.querySelector("[data-subfolder-row]")).toBeNull();
     root.unmount();
 
-    const leaf = render(
-      <FolderTiles folders={folders} folderId="clamps" onNavigate={vi.fn()} />,
+    const leaf = render(<SubfolderRow folders={folders} folderId="clamps" />);
+    expect(leaf.container.querySelector("[data-subfolder-row]")).toBeNull();
+  });
+
+  it("collapses every direct child into ONE group row, with its count", () => {
+    render(<SubfolderRow folders={folders} folderId="parts" />);
+
+    const row = within(subfolderRow());
+    const head = row.getByRole("button", { name: /^Subfolders/ });
+    expect(head.getAttribute("aria-expanded")).toBe("false");
+    // The count is announced with its noun, and the preview names the first
+    // few so the row is informative while closed.
+    expect(row.getByLabelText("2 subfolders")).toBeTruthy();
+    expect(row.getByText(/Brackets, Clamps/)).toBeTruthy();
+    // A closed row offers no folder links: that is what collapsing means.
+    expect(row.queryAllByRole("link")).toEqual([]);
+  });
+
+  it("expands to exactly the direct children as links", () => {
+    render(<SubfolderRow folders={folders} folderId="parts" />);
+
+    fireEvent.click(screen.getByRole("button", { name: /^Subfolders/ }));
+
+    const row = within(subfolderRow());
+    expect(screen.getByRole("button", { name: /^Subfolders/ }).getAttribute("aria-expanded")).toBe(
+      "true",
     );
-    expect(leaf.container.querySelector("[data-folder-tiles]")).toBeNull();
-  });
-
-  it("shows exactly the direct children of the open folder", () => {
-    render(<FolderTiles folders={folders} folderId="parts" onNavigate={vi.fn()} />);
-
-    const tiles = within(folderTiles());
-    expect(tiles.getByRole("heading", { name: "Subfolders" })).toBeTruthy();
+    expect(row.getAllByRole("link").map(link => link.textContent)).toEqual(["Brackets", "Clamps"]);
     expect(
-      tiles.getAllByRole("button").map(button => button.getAttribute("data-folder-tile")),
-    ).toEqual(["brackets", "clamps"]);
-    expect(tiles.getByRole("button", { name: /Brackets/ })).toBeTruthy();
-    // Only Brackets itself has a child in the fixture.
-    expect(tiles.getByRole("button", { name: /1 subfolder/ })).toBeTruthy();
-    expect(tiles.queryByRole("button", { name: /Corners/ })).toBeNull();
-    expect(tiles.queryByRole("button", { name: /Elsewhere/ })).toBeNull();
+      within(subfolderRow())
+        .getAllByRole("link")
+        .map(link => link.getAttribute("href")),
+    ).toEqual(["/library/folders/brackets", "/library/folders/clamps"]);
+    // No grandchild and nothing from another branch.
+    expect(row.queryByRole("link", { name: "Corners" })).toBeNull();
+    expect(row.queryByRole("link", { name: "Elsewhere" })).toBeNull();
   });
 
-  it("navigates on click, Enter and Space", () => {
-    const onNavigate = vi.fn();
-    render(<FolderTiles folders={folders} folderId="parts" onNavigate={onNavigate} />);
-
-    fireEvent.click(screen.getByRole("button", { name: /Brackets/ }));
-    expect(onNavigate).toHaveBeenLastCalledWith("brackets");
-
-    const clamps = screen.getByRole("button", { name: /Clamps/ });
-    fireEvent.keyDown(clamps, { key: "Enter" });
-    expect(onNavigate).toHaveBeenLastCalledWith("clamps");
-
-    onNavigate.mockClear();
-    fireEvent.keyDown(clamps, { key: " " });
-    expect(onNavigate).toHaveBeenLastCalledWith("clamps");
-
-    // Unrelated keys must not navigate.
-    onNavigate.mockClear();
-    fireEvent.keyDown(clamps, { key: "a" });
-    expect(onNavigate).not.toHaveBeenCalled();
-  });
-
-  it("flags a subfolder that is not linked to a directory", () => {
-    // A migrated legacy row keeps a NULL storage path - and the API may hand
-    // the empty string - because its assets cannot be pinned to one directory.
+  it("says so in text when a subfolder is not linked to a directory", () => {
+    // A migrated legacy row keeps a NULL storage path - and the API may hand the
+    // empty string - because its assets cannot be pinned to one directory.
     const mixed: Folder[] = [
       { id: "parts", name: "Parts", tags: [], storage_path: "Parts" },
       { id: "clamps", name: "Clamps", tags: [], parent_id: "parts", storage_path: "Parts/Clamps" },
@@ -193,28 +182,18 @@ describe("FolderTiles", () => {
       { id: "blank", name: "Blank", tags: [], parent_id: "parts", storage_path: "" },
     ];
 
-    render(<FolderTiles folders={mixed} folderId="parts" onNavigate={vi.fn()} />);
+    render(<SubfolderRow folders={mixed} folderId="parts" />);
+    fireEvent.click(screen.getByRole("button", { name: /^Subfolders/ }));
 
-    const tiles = within(folderTiles());
+    const items = Array.from(
+      subfolderRow().querySelectorAll<HTMLElement>("[data-subfolder-item]"),
+    );
+    const byId = new Map(items.map(item => [item.getAttribute("data-subfolder-item"), item]));
 
-    function expectNoDirectory(tile: HTMLElement) {
-      expect(tile.getAttribute("data-folder-tile-no-directory")).toBe("true");
-      expect(tile.getAttribute("title")).toBe(
-        "No directory on disk - files are grouped by metadata only",
-      );
-      const contents = within(tile);
-      expect(contents.getByText("No directory")).toBeTruthy();
-      // The note is screen-reader text, not a tooltip-only hint.
-      expect(contents.getByText(/files are grouped by metadata only/)).toBeTruthy();
+    for (const id of ["legacy", "blank"]) {
+      // The note is text, not a tooltip-only hint.
+      expect(byId.get(id)?.textContent).toContain("No directory on disk");
     }
-
-    expectNoDirectory(tiles.getByRole("button", { name: /Legacy/ }));
-    expectNoDirectory(tiles.getByRole("button", { name: /Blank/ }));
-
-    // A linked child carries neither the attribute nor the badge.
-    const linked = tiles.getByRole("button", { name: /Clamps/ });
-    expect(linked.hasAttribute("data-folder-tile-no-directory")).toBe(false);
-    expect(linked.getAttribute("title")).toBeNull();
-    expect(within(linked).queryByText("No directory")).toBeNull();
+    expect(byId.get("clamps")?.textContent).toBe("Clamps");
   });
 });

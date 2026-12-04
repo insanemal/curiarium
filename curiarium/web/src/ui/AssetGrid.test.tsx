@@ -72,7 +72,7 @@ vi.mock("./LightBurnPreview", () => ({
   default: () => null,
 }));
 
-import { assetHref } from "../lib/route";
+import { assetHref, folderHref } from "../lib/route";
 import AssetGrid from "./asset-grid/AssetGrid";
 import { GROUP_CARD_CAP } from "./asset-grid/assetGridMeta";
 import Toaster from "./Toaster";
@@ -188,9 +188,12 @@ function callQuery(index: number) {
   return { ...params, limit, offset };
 }
 
-/** The per-card selectors only: the toolbar filter is a checkbox too. */
+/**
+ * The per-card selectors only. Each card's checkbox is named "Select <asset>"
+ * (3b), so the `Select ` prefix is what keeps the (now chip-based) toolbar out.
+ */
 function cardCheckboxes(): HTMLInputElement[] {
-  return screen.getAllByRole("checkbox", { name: "Select" }) as HTMLInputElement[];
+  return screen.getAllByRole("checkbox", { name: /^Select / }) as HTMLInputElement[];
 }
 
 /** Cards are the only nodes carrying the asset id, so this is never ambiguous. */
@@ -341,9 +344,7 @@ async function renderFirstBatch(): Promise<HTMLInputElement> {
   await waitFor(() => expect(listAssets).toHaveBeenCalledTimes(1));
   await screen.findByText("Calibration cube");
   await waitFor(() => expect(screen.queryByText("Loading...")).toBeNull());
-  return screen.getByPlaceholderText(
-    "Search title, filename, notes...",
-  ) as HTMLInputElement;
+  return screen.getByRole("searchbox", { name: "Search" }) as HTMLInputElement;
 }
 
 function sortSelect(): HTMLSelectElement {
@@ -439,8 +440,9 @@ function mountedRowIndexes(): number[] {
 }
 
 function checkboxCount(): number {
-  // Card selectors only: the toolbar's "Not in any project" filter is a checkbox too.
-  return screen.queryAllByRole("checkbox", { name: "Select" }).length;
+  // Card selectors only: each is named "Select <asset>" (the toolbar's filters
+  // are chips now, so this is belt-and-braces rather than load-bearing).
+  return screen.queryAllByRole("checkbox", { name: /^Select / }).length;
 }
 
 /** Observers still observing `target` (a `disconnect` empties the target list). */
@@ -540,18 +542,22 @@ describe("AssetGrid asset refresh", () => {
     const firstCall = callQuery(0);
     expect(firstCall.offset).toBe(0);
 
-    const searchInput = screen.getByPlaceholderText(
-      "Search title, filename, notes...",
-    ) as HTMLInputElement;
+    const searchInput = screen.getByRole("searchbox", { name: "Search" }) as HTMLInputElement;
     fireEvent.change(searchInput, { target: { value: "cube" } });
+    expect(searchInput.value).toBe("cube");
+
+    // The sort setting is the `Select` labelled `Sort` (3b): one control, and
+    // the direction lives on its own `Sort ascending/descending` button.
+    const sort = sortSelect();
+    fireEvent.change(sort, { target: { value: "size" } });
+    expect(sort.value).toBe("size");
+    await waitFor(() => expect(listAssetsMock.mock.calls.length).toBe(2));
+    expect(callQuery(1).sort).toBe("size");
+    await waitFor(() => expect(screen.queryByText("Loading...")).toBeNull());
 
     const selection = cardCheckboxes()[0];
     fireEvent.click(selection);
     expect(selection.checked).toBe(true);
-
-    const sort = sortSelect();
-    fireEvent.change(sort, { target: { value: "size" } });
-    expect(sort.value).toBe("size");
 
     const callsBefore = listAssetsMock.mock.calls.length;
 
@@ -563,21 +569,22 @@ describe("AssetGrid asset refresh", () => {
 
     const refreshCall = callQuery(callsBefore);
     expect(refreshCall.q).toBe("cube");
+    expect(refreshCall.sort).toBe("size");
     expect(refreshCall.offset).toBe(0);
     expect(refreshCall.limit).toBe(Math.max(firstCall.limit, assets.length));
 
-    const searchAfter = screen.getByPlaceholderText(
-      "Search title, filename, notes...",
-    ) as HTMLInputElement;
-    expect(searchAfter).toBe(searchInput);
-    expect(searchAfter.value).toBe("cube");
-
+    // The selection survives the refetch of the SAME listing.
     const selectionAfter = cardCheckboxes().find(el => el === selection);
     expect(selectionAfter).toBe(selection);
     expect(selection.isConnected).toBe(true);
     expect(selection.checked).toBe(true);
 
-    expect(sortSelect()).toBe(sort);
+    // 3b: the selection bar REPLACES the toolbar in place, so clearing the
+    // selection is what brings the sort control back. Its value is the grid's
+    // `sortKey` state, which the refetch could not have reset.
+    fireEvent.click(
+      within(screen.getByTestId("bulk-action-bar")).getByRole("button", { name: "Clear" }),
+    );
     expect(sortSelect().value).toBe("size");
   });
 
@@ -703,13 +710,15 @@ describe("AssetGrid asset refresh", () => {
       expect(enterCall.q).toBe("cube");
       expect(enterCall.offset).toBe(0);
 
+      // The old toolbar's `Search` button is gone (3b: `SearchField` commits on
+      // Enter only), so the second query is committed the same way.
       fireEvent.change(searchInput, { target: { value: "spool" } });
-      fireEvent.click(screen.getByRole("button", { name: "Search" }));
+      fireEvent.keyDown(searchInput, { key: "Enter" });
 
       await waitFor(() => expect(listAssetsMock.mock.calls.length).toBe(3));
-      const buttonCall = callQuery(2);
-      expect(buttonCall.q).toBe("spool");
-      expect(buttonCall.offset).toBe(0);
+      const secondCall = callQuery(2);
+      expect(secondCall.q).toBe("spool");
+      expect(secondCall.offset).toBe(0);
     });
   });
 
@@ -717,7 +726,7 @@ describe("AssetGrid asset refresh", () => {
   // every card's preview work is repeated. `fileUrl` call counts pin that.
   describe("card-body executions", () => {
     it("pins card-body executions per interaction", async () => {
-      const searchInput = await renderFirstBatch();
+      await renderFirstBatch();
       const checkboxes = cardCheckboxes();
 
       // Selection toggle: the clicked card repaints itself (+1); its neighbours
@@ -728,6 +737,8 @@ describe("AssetGrid asset refresh", () => {
       expect(cardBodyCounts()[flatAssets[1].id]).toBe(baseline[flatAssets[1].id] + 1);
       expect(cardBodyCounts()[flatAssets[0].id]).toBe(baseline[flatAssets[0].id]);
       expect(cardBodyCounts()[flatAssets[2].id]).toBe(baseline[flatAssets[2].id]);
+      // The bar replaced the toolbar in place, so the search box is gone.
+      expect(screen.queryByRole("searchbox", { name: "Search" })).toBeNull();
 
       // Opening a kebab menu: the open state lives inside `CardMenu`, so the
       // card body is NOT re-executed (0). The plan for this ticket anticipated
@@ -738,9 +749,14 @@ describe("AssetGrid asset refresh", () => {
       expect(cardBodyCounts()).toEqual(beforeMenu);
       closeCardMenu(menu);
 
-      // Typing in the search box owns its draft inside `AssetSearch`, so no
-      // card body runs (0) and no refetch is issued.
+      // The selection bar replaced the toolbar in place, so clearing is what
+      // mounts the search box again. Typing in it owns its draft in the DOM (the
+      // field is uncontrolled), so no card body runs (0) and no refetch is issued.
+      fireEvent.click(
+        within(screen.getByTestId("bulk-action-bar")).getByRole("button", { name: "Clear" }),
+      );
       const beforeTyping = cardBodyCounts();
+      const searchInput = screen.getByRole("searchbox", { name: "Search" }) as HTMLInputElement;
       fireEvent.change(searchInput, { target: { value: "c" } });
       fireEvent.change(searchInput, { target: { value: "cu" } });
       expect(cardBodyCounts()).toEqual(beforeTyping);
@@ -789,12 +805,15 @@ describe("AssetGrid asset refresh", () => {
       closeCardMenu(menu);
       commits.length = 0;
 
-      // Two characters arriving in one input event are a single commit of the
-      // search box's own draft state: `AssetSearch` owns it, so no card and no
-      // grid state re-renders (the `card-body executions` test pins that too).
-      const searchInput = screen.getByPlaceholderText(
-        "Search title, filename, notes...",
-      ) as HTMLInputElement;
+      // Two characters arriving in one input event do not commit a card or a
+      // grid state: the field is uncontrolled, so only the DOM text changes (the
+      // `card-body executions` test pins that too). Clearing the selection first
+      // brings the toolbar (and its search box) back after the bar replaced it.
+      fireEvent.click(
+        within(screen.getByTestId("bulk-action-bar")).getByRole("button", { name: "Clear" }),
+      );
+      commits.length = 0;
+      const searchInput = screen.getByRole("searchbox", { name: "Search" }) as HTMLInputElement;
       fireEvent.change(searchInput, { target: { value: "cu" } });
       logDurations("typing");
       expect(commits.length).toBeLessThanOrEqual(1);
@@ -863,7 +882,10 @@ describe("AssetGrid creator facet and server sort", () => {
     render(<AssetGrid canContribute canDelete theme="dark" />);
     await screen.findByText("Calibration cube");
 
-    const creator = await screen.findByRole("combobox", { name: "Creator" });
+    // 3b: the creator select lives behind the `Creator` chip, and only exists
+    // once the facet has loaded a name.
+    fireEvent.click(await screen.findByRole("button", { name: "Creator" }));
+    const creator = screen.getByRole("combobox", { name: "Creator" });
     expect(screen.getByRole("option", { name: "All creators" })).toBeTruthy();
 
     fireEvent.change(creator, { target: { value: "Ada" } });
@@ -887,7 +909,8 @@ describe("AssetGrid creator facet and server sort", () => {
     await waitFor(() => expect(listAssetsMock.mock.calls.length).toBe(2));
     expect(callQuery(1).sort).toBe("creator");
 
-    fireEvent.change(await screen.findByRole("combobox", { name: "Creator" }), {
+    fireEvent.click(await screen.findByRole("button", { name: "Creator" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Creator" }), {
       target: { value: "Ada" },
     });
     await waitFor(() => expect(listAssetsMock.mock.calls.length).toBe(3));
@@ -909,46 +932,9 @@ describe("AssetGrid creator facet and server sort", () => {
   });
 });
 
-describe("AssetGrid attribution", () => {
-  beforeEach(() => {
-    resetToasts();
-    listAssetsMock.mockReset();
-    fileUrlMock.mockClear();
-  });
-
-  afterEach(cleanup);
-
-  /** One card, so the assertions cannot accidentally match a neighbour. */
-  async function renderCard(overrides: Partial<Asset>) {
-    listAssetsMock.mockResolvedValue({
-      items: [{ ...assets[0], ...overrides }],
-      hasMore: false,
-    });
-    render(<AssetGrid canContribute canDelete theme="dark" />);
-    await screen.findByText("Calibration cube");
-  }
-
-  it("shows the uploader beside the designer, never instead of it", async () => {
-    await renderCard({ creator: "Grace Hopper", created_by: "Ada", created_via: "upload" });
-
-    expect(screen.getByText("By Grace Hopper")).toBeTruthy();
-    expect(screen.getByText("Added by Ada")).toBeTruthy();
-  });
-
-  it("renders the uploader on a card with no designer", async () => {
-    await renderCard({ created_by: "Ada", created_via: "zip-import" });
-
-    expect(screen.queryByText(/^By /)).toBeNull();
-    expect(screen.getByText("Added by Ada")).toBeTruthy();
-  });
-
-  it("renders nothing for an anonymous asset", async () => {
-    await renderCard({ created_by: null, created_via: "upload" });
-
-    expect(screen.queryByText(/Added by/)).toBeNull();
-  });
-});
-
+// Attribution left the card in 3b: a grid reads by picture and name, so the
+// designer ("By …") and uploader ("Added by …") lines are stated by the asset
+// page's facts panel instead - `asset-page/AssetFacts.test.tsx`.
 describe("files-mode \"not in any project\" filter", () => {
   beforeEach(() => {
     resetToasts();
@@ -959,8 +945,9 @@ describe("files-mode \"not in any project\" filter", () => {
 
   afterEach(cleanup);
 
-  function notInProjectBox(): HTMLInputElement {
-    return screen.getByRole("checkbox", { name: "Not in any project" }) as HTMLInputElement;
+  /** 3b: the filter is a `Chip` (a pressed button), not a checkbox. */
+  function notInProjectChip(): HTMLButtonElement {
+    return screen.getByRole("button", { name: "Not in any project" }) as HTMLButtonElement;
   }
 
   it("narrows the grid and the tag chips to unassigned assets when checked", async () => {
@@ -968,7 +955,7 @@ describe("files-mode \"not in any project\" filter", () => {
     await screen.findByText("Calibration cube");
     const callsBefore = listAssetsMock.mock.calls.length;
 
-    fireEvent.click(notInProjectBox());
+    fireEvent.click(notInProjectChip());
 
     await waitFor(() => expect(listAssetsMock.mock.calls.length).toBe(callsBefore + 1));
     const refreshCall = callQuery(callsBefore);
@@ -987,11 +974,11 @@ describe("files-mode \"not in any project\" filter", () => {
     render(<AssetGrid canContribute canDelete theme="dark" />);
     await screen.findByText("Calibration cube");
 
-    fireEvent.click(notInProjectBox());
-    await waitFor(() => expect(notInProjectBox().checked).toBe(true));
+    fireEvent.click(notInProjectChip());
+    await waitFor(() => expect(notInProjectChip().getAttribute("aria-pressed")).toBe("true"));
 
     const callsBefore = listAssetsMock.mock.calls.length;
-    fireEvent.click(notInProjectBox());
+    fireEvent.click(notInProjectChip());
 
     await waitFor(() => expect(listAssetsMock.mock.calls.length).toBe(callsBefore + 1));
     expect(callQuery(callsBefore).not_in_project).toBeFalsy();
@@ -1004,7 +991,7 @@ describe("files-mode \"not in any project\" filter", () => {
     render(<AssetGrid canContribute canDelete theme="dark" />);
     await screen.findByText("Calibration cube");
 
-    expect(notInProjectBox().checked).toBe(false);
+    expect(notInProjectChip().getAttribute("aria-pressed")).toBe("false");
     expect(callQuery(0).not_in_project).toBeFalsy();
     expect(listTagsMock).toHaveBeenCalledTimes(1);
     expect(listTagsMock.mock.calls[0][0]).toEqual(
@@ -1075,6 +1062,8 @@ describe("files-mode Unfiled pile", () => {
     await screen.findByText("Nothing unfiled");
 
     // A tag filter that matches nothing is an empty result, not an empty pile.
+    // 3b: the tag chips only exist once the `Tag` chip reveals the panel.
+    fireEvent.click(await screen.findByRole("button", { name: "Tag" }));
     fireEvent.click(await screen.findByRole("button", { name: "pla" }));
     await waitFor(() => expect(listAssetsMock.mock.calls.length).toBe(2));
     expect(callQuery(1).tags).toEqual(["pla"]);
@@ -1083,9 +1072,7 @@ describe("files-mode Unfiled pile", () => {
     expect(document.querySelector("[data-unfiled-empty-filter]")).toBeTruthy();
 
     // The same holds for a search: the pile is only "empty" when nothing narrows it.
-    const searchInput = screen.getByPlaceholderText(
-      "Search title, filename, notes...",
-    ) as HTMLInputElement;
+    const searchInput = screen.getByRole("searchbox", { name: "Search" }) as HTMLInputElement;
     fireEvent.change(searchInput, { target: { value: "cube" } });
     fireEvent.keyDown(searchInput, { key: "Enter" });
 
@@ -1124,9 +1111,7 @@ describe("Files-scope labels and empty states (Mf-qmhx)", () => {
 
   /** Types into the toolbar search and submits it, which is what narrows the grid. */
   async function searchFor(text: string): Promise<void> {
-    const input = screen.getByPlaceholderText(
-      "Search title, filename, notes...",
-    ) as HTMLInputElement;
+    const input = screen.getByRole("searchbox", { name: "Search" }) as HTMLInputElement;
     const callsBefore = listAssetsMock.mock.calls.length;
     fireEvent.change(input, { target: { value: text } });
     fireEvent.keyDown(input, { key: "Enter" });
@@ -1204,6 +1189,8 @@ describe("Files-scope labels and empty states (Mf-qmhx)", () => {
     const { container } = renderHarness({ unfiled: true });
     await screen.findByText("Nothing unfiled");
 
+    // 3b: the chips are behind the `Tag` disclosure chip.
+    fireEvent.click(await screen.findByRole("button", { name: "Tag" }));
     fireEvent.click(await screen.findByRole("button", { name: "pla" }));
 
     await waitFor(() =>
@@ -1235,11 +1222,12 @@ describe("Files-scope labels and empty states (Mf-qmhx)", () => {
 
     const nav = screen.getByRole("navigation", { name: "Breadcrumb" });
     if (!nav) throw new Error("breadcrumbs not rendered");
-    const note = nav.nextElementSibling as HTMLElement | null;
-    expect(note?.hasAttribute("data-scope-note")).toBe(true);
+    // 3b moved the note out of the trail's sibling and into the page head's
+    // meta line; the trail still must never hold prose of its own.
+    const note = document.querySelector<HTMLElement>("[data-scope-note]");
+    expect(note).not.toBeNull();
     expect(note?.textContent).toMatch(/library root/);
-    // The note sits beside the link landmark, never inside it.
-    expect(nav.querySelector("[data-scope-note]")).toBeNull();
+    expect(nav.contains(note)).toBe(false);
   });
 
   it("clears the selection when the Library scope changes but not when the listing is refetched", async () => {
@@ -1272,7 +1260,7 @@ describe("Files-scope labels and empty states (Mf-qmhx)", () => {
 
     const breadcrumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
     const addFiles = document.querySelector("[data-add-files]");
-    const toolbar = screen.getByPlaceholderText("Search title, filename, notes...");
+    const toolbar = screen.getByRole("searchbox", { name: "Search" });
     if (!breadcrumbs || !addFiles) throw new Error("breadcrumbs or Add files not rendered");
 
     // DOM order is tab order: the location, then the one way to add to it, then
@@ -1307,10 +1295,9 @@ describe("virtualized flat grid", () => {
     stubGridRect(scroller);
 
     // Derive the expectation from the shipped constants instead of hardcoding:
-    // a 768px viewport covers 3 rows of 360 + 16, and the window never renders
-    // more than that plus overscan on the far side.
+    // the window never renders more than the rows a 768px viewport covers plus
+    // overscan on the far side.
     const cols = colsForWidth(window.innerWidth);
-    expect(cols).toBe(3);
     const stride = ESTIMATED_ROW_HEIGHT + GRID_GAP_PX;
     const visibleRows = Math.ceil(768 / stride);
     const expectedTopRows = Math.min(Math.ceil(total / cols), visibleRows + OVERSCAN_ROWS);
@@ -1328,7 +1315,9 @@ describe("virtualized flat grid", () => {
     expect(bottomSpacer).toBeTruthy();
     expect(Number.parseFloat(bottomSpacer?.style.height ?? "0")).toBeGreaterThan(0);
 
-    const middleOffset = 125_000;
+    // A deep offset, derived from the shipped stride so the row (and therefore
+    // the first asset) under the viewport top is a fixture, not a guess.
+    const middleOffset = stride * 100;
     scrollGrid(scroller, middleOffset);
 
     await waitFor(() => expect(screen.queryByText("Asset 1")).toBeNull());
@@ -1358,7 +1347,6 @@ describe("virtualized flat grid", () => {
 
     await waitFor(() => expect(screen.queryByText("Asset 1")).toBeNull());
     const firstVisibleRow = Math.floor(offset / stride);
-    expect(firstVisibleRow).toBe(3);
     expect(screen.getByText(`Asset ${firstVisibleRow * cols + 1}`)).toBeTruthy();
     // The DOM is exactly the geometry's window at this offset; the visible row
     // count depends on the offset's phase inside a row, so it is derived rather
@@ -1369,7 +1357,9 @@ describe("virtualized flat grid", () => {
     // client-side: the window stays at the same offset.
     fireEvent.change(sortSelect(), { target: { value: "size" } });
 
-    await waitFor(() => expect(screen.getByText("Asset 10")).toBeTruthy());
+    await waitFor(() =>
+      expect(screen.getByText(`Asset ${firstVisibleRow * cols + 1}`)).toBeTruthy(),
+    );
     expect(scroller.scrollTop).toBe(offset);
     expect(screen.queryByText("Asset 60")).toBeNull();
     expect(screen.queryByText("Asset 1")).toBeNull();
@@ -1384,21 +1374,21 @@ describe("virtualized flat grid", () => {
     }));
     listAssetsMock.mockResolvedValue({ items: filtered, hasMore: false });
 
-    const searchInput = screen.getByPlaceholderText(
-      "Search title, filename, notes...",
-    ) as HTMLInputElement;
+    const searchInput = screen.getByRole("searchbox", { name: "Search" }) as HTMLInputElement;
     fireEvent.change(searchInput, { target: { value: "needle" } });
     fireEvent.keyDown(searchInput, { key: "Enter" });
 
     await waitFor(() => expect(listAssetsMock.mock.calls.length).toBe(3));
     await waitFor(() => expect(screen.queryByText("Loading...")).toBeNull());
     // The "size" sort is still active, so the window is unchanged: the same
-    // mid-list position now holds the filtered set's 10th item.
-    await waitFor(() => expect(screen.getByText("Filtered 10")).toBeTruthy());
+    // mid-list position now holds the filtered set's same-index item.
+    await waitFor(() =>
+      expect(screen.getByText(`Filtered ${firstVisibleRow * cols + 1}`)).toBeTruthy(),
+    );
 
     expect(scroller.scrollTop).toBe(offset);
     expect(screen.queryByText("Filtered 60")).toBeNull();
-    expect(screen.queryByText("Asset 10")).toBeNull();
+    expect(screen.queryByText(`Asset ${firstVisibleRow * cols + 1}`)).toBeNull();
     expect(checkboxCount()).toBeLessThan(100);
   });
 
@@ -1442,7 +1432,9 @@ describe("virtualized flat grid", () => {
   });
 
   it("keeps the focused row mounted while the window moves", async () => {
-    const total = 60;
+    // Long enough that a far jump can leave the focused row behind without
+    // clamping against the end of the content.
+    const total = 300;
     listAssetsMock.mockResolvedValue({ items: makeSyntheticBatch(total), hasMore: false });
 
     const { scroller } = renderHarness();
@@ -1451,31 +1443,34 @@ describe("virtualized flat grid", () => {
     stubGridRect(scroller);
 
     const stride = ESTIMATED_ROW_HEIGHT + GRID_GAP_PX;
-    scrollGrid(scroller, 1400);
+    const scrollOffset = 1400;
+    scrollGrid(scroller, scrollOffset);
     await waitFor(() => expect(screen.queryByText("Asset 1")).toBeNull());
 
-    // Row 1 is rendered (overscan) but not visible; it is the first row that a
-    // three-row scroll would leave behind.
-    const bootRow = document.querySelector('[data-row-index="1"]');
+    // The first row the window renders is the overscan row just above the
+    // first visible one; it is what a three-row scroll would leave behind.
+    const firstVisibleRow = Math.floor(scrollOffset / stride);
+    const bootRowIndex = firstVisibleRow - OVERSCAN_ROWS;
+    const bootRow = document.querySelector(`[data-row-index="${bootRowIndex}"]`);
     if (!bootRow) throw new Error("overscan row was not rendered");
     const focused = bootRow.querySelector<HTMLButtonElement>("button");
     if (!focused) throw new Error("row has no button");
     focused.focus();
     expect(document.activeElement).toBe(focused);
 
-    scrollGrid(scroller, 1400 + stride * 3);
-    await waitFor(() => expect(mountedRowIndexes()[0]).toBe(1));
-    const pinnedRow = document.querySelector('[data-row-index="1"]');
+    scrollGrid(scroller, scrollOffset + stride * 3);
+    await waitFor(() => expect(mountedRowIndexes()[0]).toBe(bootRowIndex));
+    const pinnedRow = document.querySelector(`[data-row-index="${bootRowIndex}"]`);
     expect(pinnedRow?.contains(document.activeElement)).toBe(true);
 
     // A long jump drops the pin (the DOM must stay bounded by the viewport) and
     // the row - with the focus inside it - is unmounted as usual.
-    scrollGrid(scroller, 6000);
-    const jumpOffset = 6000;
+    const jumpOffset = stride * 40;
+    scrollGrid(scroller, jumpOffset);
     await waitFor(() =>
       expect(mountedRowIndexes()[0]).toBe(Math.floor(jumpOffset / stride) - OVERSCAN_ROWS),
     );
-    expect(document.querySelector('[data-row-index="1"]')).toBeNull();
+    expect(document.querySelector(`[data-row-index="${bootRowIndex}"]`)).toBeNull();
     expect(document.activeElement).not.toBe(focused);
 
     const cols = colsForWidth(window.innerWidth);
@@ -1545,17 +1540,19 @@ describe("virtualized flat grid", () => {
     await screen.findByText("Asset 1");
     stubGridRect(scroller);
 
-    // A 1200px wrapper fits four columns: 12 assets chunk into three rows.
-    const fourColsWidth = 1200;
-    expect(colsForWidth(fourColsWidth)).toBe(4);
+    // A 1200px wrapper fits SIX 176px tracks plus their gaps (3b), so 12 assets
+    // chunk into two rows.
+    const wideWidth = 1200;
+    const wideCols = colsForWidth(wideWidth);
+    expect(wideCols).toBe(6);
     const firstWrap = document.querySelector<HTMLElement>("[data-virtual-grid]");
     if (!firstWrap) throw new Error("virtual grid wrapper not rendered");
     const mountObservers = liveObserversFor(firstWrap);
     expect(mountObservers).toHaveLength(1);
-    act(() => FakeResizeObserver.trigger(firstWrap, { width: fourColsWidth }));
+    act(() => FakeResizeObserver.trigger(firstWrap, { width: wideWidth }));
 
-    await waitFor(() => expect(rowCardCount(0)).toBe(4));
-    expect(mountedRowIndexes()).toEqual([0, 1, 2]);
+    await waitFor(() => expect(rowCardCount(0)).toBe(wideCols));
+    expect(mountedRowIndexes()).toEqual([0, 1]);
 
     // Grouped sorts never render `[data-virtual-grid]`, and the ref detaches...
     fireEvent.change(sortSelect(), { target: { value: "type" } });
@@ -1564,7 +1561,7 @@ describe("virtualized flat grid", () => {
 
     // ...and switching back attaches the ref to the wrapper again (whether or
     // not React reuses the DOM node). That attachment must observe the width
-    // afresh: a one-shot effect at mount would leave `cols` frozen at four.
+    // afresh: a one-shot effect at mount would leave `cols` frozen at six.
     fireEvent.change(sortSelect(), { target: { value: "name" } });
     const remountedWrap = await waitFor(() => {
       const element = document.querySelector<HTMLElement>("[data-virtual-grid]");
@@ -1575,9 +1572,9 @@ describe("virtualized flat grid", () => {
     expect(remountObservers).toHaveLength(1);
     expect(mountObservers).not.toContain(remountObservers[0]);
 
-    const twoColsWidth = 600;
-    expect(colsForWidth(twoColsWidth)).toBe(2);
-    act(() => FakeResizeObserver.trigger(remountedWrap, { width: twoColsWidth }));
+    const narrowWidth = 400;
+    expect(colsForWidth(narrowWidth)).toBe(2);
+    act(() => FakeResizeObserver.trigger(remountedWrap, { width: narrowWidth }));
 
     await waitFor(() => expect(rowCardCount(0)).toBe(2));
     expect(rowCardCount(1)).toBe(2);
@@ -1624,23 +1621,26 @@ describe("AssetGrid missing assets", () => {
     cleanup();
   });
 
-  it("shows a missing-file banner without hiding the asset", async () => {
+  it("shows a missing badge without hiding the asset", async () => {
     render(<AssetGrid canContribute canDelete theme="dark" />);
 
-    await screen.findByText(/File missing/i);
+    // 3b: the card's `File missing` banner is one danger `Badge` on the art; the
+    // date lives in its `title`/`aria-label`, never in the visible word.
+    await screen.findByLabelText(/^Missing since /);
     expect(screen.getByText(missingAsset.name)).toBeTruthy();
     expect(screen.getByText("Calibration cube")).toBeTruthy();
 
-    // The card keeps only the headline: the sentence that dates the loss needs
-    // room, and the asset page is where it lives now ("says when the file went
-    // missing, which the card has no room to say" in `AssetPage.test.tsx`).
+    const badge = within(cardFor(missingAsset.id)).getByLabelText(/^Missing since /);
+    expect(badge.textContent).toBe("Missing");
+    // The sentence that dates the loss is the asset page's ("says when the file
+    // went missing, which the card has no room to say" in `AssetPage.test.tsx`).
     expect(within(cardFor(missingAsset.id)).queryByText(/since/)).toBeNull();
   });
 
   it("Forget entry opens the same delete dialog and requires the typed file name", async () => {
     render(<AssetGrid canContribute canDelete theme="dark" />);
 
-    await screen.findByText(/File missing/i);
+    await screen.findByLabelText(/^Missing since /);
     // `Forget entry` moved behind the card's kebab; the menu is portalled, so it
     // is queried at screen scope, never `within(card)`.
     const menu = openCardMenu(cardFor(missingAsset.id));
@@ -1671,7 +1671,7 @@ describe("AssetGrid missing assets", () => {
 
     render(<AssetGrid canContribute canDelete theme="dark" />);
 
-    await screen.findByText(/File missing/i);
+    await screen.findByLabelText(/^Missing since /);
     const callsBefore = listAssetsMock.mock.calls.length;
 
     fireEvent.click(
@@ -1689,7 +1689,7 @@ describe("AssetGrid missing assets", () => {
 
     render(<AssetGrid canContribute canDelete theme="dark" onScanStatus={onScanStatus} />);
 
-    await screen.findByText(/File missing/i);
+    await screen.findByLabelText(/^Missing since /);
     fireEvent.click(
       within(openCardMenu(cardFor(missingAsset.id))).getByRole("menuitem", { name: "Re-scan" }),
     );
@@ -1747,7 +1747,7 @@ describe("AssetGrid bulk actions", () => {
     const callsBefore = listAssetsMock.mock.calls.length;
 
     selectCards(3);
-    fireEvent.click(bulkBar().getByRole("button", { name: "Delete" }));
+    fireEvent.click(bulkBar().getByRole("button", { name: "Delete…" }));
     fireEvent.click(deleteDialog().getByRole("button", { name: "Delete 3 items" }));
 
     await waitFor(() => expect(batchDeleteAssetsMock).toHaveBeenCalledTimes(1));
@@ -1771,7 +1771,7 @@ describe("AssetGrid bulk actions", () => {
     await waitForGrid();
 
     const boxes = selectCards(3);
-    fireEvent.click(bulkBar().getByRole("button", { name: "Delete" }));
+    fireEvent.click(bulkBar().getByRole("button", { name: "Delete…" }));
     // The dialog is titled from the target snapshot, so a selection change must
     // not shrink the request behind it.
     fireEvent.click(boxes[0]);
@@ -1797,7 +1797,7 @@ describe("AssetGrid bulk actions", () => {
     const callsBefore = listAssetsMock.mock.calls.length;
 
     selectCards(3);
-    fireEvent.click(bulkBar().getByRole("button", { name: "Delete" }));
+    fireEvent.click(bulkBar().getByRole("button", { name: "Delete…" }));
     fireEvent.click(deleteDialog().getByRole("button", { name: "Delete 3 items" }));
 
     await waitFor(() => expect(screen.queryByText("Calibration cube")).toBeNull());
@@ -1833,7 +1833,7 @@ describe("AssetGrid bulk actions", () => {
     const callsBefore = listAssetsMock.mock.calls.length;
 
     selectCards(3);
-    fireEvent.click(bulkBar().getByRole("button", { name: "Delete" }));
+    fireEvent.click(bulkBar().getByRole("button", { name: "Delete…" }));
     fireEvent.click(deleteDialog().getByRole("button", { name: "Delete 3 items" }));
 
     await waitFor(() => expect(batchDeleteAssetsMock).toHaveBeenCalledTimes(1));
@@ -1871,7 +1871,7 @@ describe("AssetGrid bulk actions", () => {
     expect(callQuery(0).offset).toBe(0);
 
     selectCards(2);
-    fireEvent.click(bulkBar().getByRole("button", { name: "Delete" }));
+    fireEvent.click(bulkBar().getByRole("button", { name: "Delete…" }));
     fireEvent.click(deleteDialog().getByRole("button", { name: "Delete 2 items" }));
     await waitFor(() => expect(batchDeleteAssetsMock).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.queryByText("Asset 1")).toBeNull());
@@ -1896,11 +1896,14 @@ describe("AssetGrid bulk actions", () => {
     const callsBefore = listAssetsMock.mock.calls.length;
 
     selectCards(3);
-    const bar = bulkBar();
-    fireEvent.change(bar.getByRole("textbox", { name: "Tags" }), {
+    // 3b: the bar is verbs only - the tag fields moved into the
+    // "Edit tags & details…" dialog, which sends both lists as ONE request.
+    fireEvent.click(bulkBar().getByRole("button", { name: "Edit tags & details…" }));
+    const dialog = within(screen.getByRole("dialog", { name: /Edit 3 selected files/ }));
+    fireEvent.change(dialog.getByRole("textbox", { name: "Add tags" }), {
       target: { value: "bulk" },
     });
-    fireEvent.click(bar.getByRole("button", { name: "Add tags" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(batchSetTagsMock).toHaveBeenCalledTimes(1));
     const [ids, change] = batchSetTagsMock.mock.calls[0];
@@ -1909,11 +1912,19 @@ describe("AssetGrid bulk actions", () => {
     expect(change).toEqual({ add: ["bulk"], remove: [] });
     expect(setTagsMock).not.toHaveBeenCalled();
 
-    // One badge per card (the filter chip row also gains the new tag, so count
-    // card badges only).
-    await waitFor(() =>
-      expect(screen.getAllByText("bulk").filter(el => el.tagName === "SPAN")).toHaveLength(3),
-    );
+    // The card no longer draws a tag row (3b), so "rows updated in place" is
+    // proven where the tag is still rendered: the facet chip appears because the
+    // optimistic row update fed `allTags`, with no refetch. Close the dialog and
+    // clear the selection first, so the toolbar (and its Tag chip) is back.
+    fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(bulkBar().getByRole("button", { name: "Clear" }));
+    fireEvent.click(screen.getByRole("button", { name: "Tag" }));
+    const chips = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>("[data-tag-filter]");
+      if (!found) throw new Error("tag filter did not open");
+      return found;
+    });
+    expect(within(chips).getByRole("button", { name: "bulk" })).toBeTruthy();
     expect(listAssetsMock.mock.calls.length).toBe(callsBefore);
   });
 
@@ -1931,9 +1942,9 @@ describe("AssetGrid bulk actions", () => {
     const callsBefore = listAssetsMock.mock.calls.length;
 
     selectCards(3);
-    fireEvent.click(bulkBar().getByRole("button", { name: "Edit metadata…" }));
+    fireEvent.click(bulkBar().getByRole("button", { name: "Edit tags & details…" }));
 
-    const dialog = within(screen.getByRole("dialog", { name: /Edit metadata/ }));
+    const dialog = within(screen.getByRole("dialog", { name: /Edit 3 selected files/ }));
     fireEvent.change(dialog.getByRole("textbox", { name: "Creator" }), {
       target: { value: "  Ada   Lovelace " },
     });
@@ -1945,11 +1956,14 @@ describe("AssetGrid bulk actions", () => {
     expect(ids).toEqual(expect.arrayContaining(["a1", "b2", "c3"]));
     expect(change).toEqual({ creator: "Ada Lovelace" });
 
-    // Rows are reconciled from the server answer, so no refetch and no per-card save.
-    await waitFor(() => expect(screen.getAllByText("By Ada Lovelace")).toHaveLength(3));
+    // Rows are reconciled from the server answer, so no refetch and no per-card
+    // save. Attribution left the card in 3b, so the reconciled creator is not
+    // painted here; the batch response is what proves the rows were replaced.
     expect(updateAssetMetaMock).not.toHaveBeenCalled();
     expect(listAssetsMock.mock.calls.length).toBe(callsBefore);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // The reconciled rows are still on screen (they did not disappear).
+    expect(screen.getByText("Calibration cube")).toBeTruthy();
   });
 
   it("a bulk creator edit drops rows that leave the active creator facet", async () => {
@@ -1973,17 +1987,17 @@ describe("AssetGrid bulk actions", () => {
     render(<AssetGrid canContribute canDelete theme="dark" />);
     await waitForGrid();
 
-    fireEvent.change(await screen.findByRole("combobox", { name: "Creator" }), {
+    fireEvent.click(await screen.findByRole("button", { name: "Creator" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Creator" }), {
       target: { value: "Ada" },
     });
     await waitFor(() => expect(listAssetsMock.mock.calls.length).toBe(2));
     expect(callQuery(1).creator).toBe("Ada");
-    await waitFor(() => expect(screen.getAllByText("By Ada")).toHaveLength(3));
     const callsBefore = listAssetsMock.mock.calls.length;
 
     selectCards(3);
-    fireEvent.click(bulkBar().getByRole("button", { name: "Edit metadata…" }));
-    const dialog = within(screen.getByRole("dialog", { name: /Edit metadata/ }));
+    fireEvent.click(bulkBar().getByRole("button", { name: "Edit tags & details…" }));
+    const dialog = within(screen.getByRole("dialog", { name: /Edit 3 selected files/ }));
     fireEvent.change(dialog.getByRole("textbox", { name: "Creator" }), {
       target: { value: "Grace" },
     });
@@ -1996,7 +2010,6 @@ describe("AssetGrid bulk actions", () => {
     await waitFor(() => expect(screen.queryByText("Calibration cube")).toBeNull());
     expect(screen.queryByText("Spool holder")).toBeNull();
     expect(screen.queryByText("Engraved sign")).toBeNull();
-    expect(screen.queryByText("By Ada")).toBeNull();
     // ... reconciled locally, so no refetch was needed.
     expect(listAssetsMock.mock.calls.length).toBe(callsBefore);
   });
@@ -2026,10 +2039,14 @@ describe("AssetGrid bulk actions", () => {
 
     selectCards(2);
     const bar = bulkBar();
-    fireEvent.click(bar.getByRole("button", { name: /^Target folder:/ }));
+    // 3b: the target picker lives in the `Move…` dialog, chosen and confirmed in
+    // one act; the bar is only a row of verbs.
+    fireEvent.click(bar.getByRole("button", { name: "Move…" }));
+    const move = within(screen.getByRole("dialog", { name: /Move 2 selected files/ }));
+    fireEvent.click(move.getByRole("button", { name: /^Target folder:/ }));
     const picker = within(screen.getByRole("dialog", { name: "Target folder" }));
     fireEvent.click(picker.getByRole("treeitem", { name: "Two" }));
-    fireEvent.click(bar.getByRole("button", { name: "Move" }));
+    fireEvent.click(move.getByRole("button", { name: "Move here" }));
 
     await waitFor(() => expect(batchMoveAssetsMock).toHaveBeenCalledTimes(1));
     expect(batchMoveAssetsMock.mock.calls[0][1]).toBe("f2");
@@ -2079,10 +2096,12 @@ describe("files-updated signal", () => {
 
     for (const box of cardCheckboxes().slice(0, 2)) fireEvent.click(box);
     const bar = within(screen.getByTestId("bulk-action-bar"));
-    fireEvent.click(bar.getByRole("button", { name: /^Target folder:/ }));
+    fireEvent.click(bar.getByRole("button", { name: "Move…" }));
+    const move = within(screen.getByRole("dialog", { name: /Move 2 selected files/ }));
+    fireEvent.click(move.getByRole("button", { name: /^Target folder:/ }));
     const picker = within(screen.getByRole("dialog", { name: "Target folder" }));
     fireEvent.click(picker.getByRole("treeitem", { name: "Folder one" }));
-    fireEvent.click(bar.getByRole("button", { name: "Move" }));
+    fireEvent.click(move.getByRole("button", { name: "Move here" }));
 
     await waitFor(() => expect(batchMoveAssetsMock).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(onAssetsFiled).toHaveBeenCalledTimes(1));
@@ -2450,7 +2469,7 @@ describe("AssetGrid card surface", () => {
       // ...and neither do the controls it was built from.
       expect(card.querySelectorAll("select, textarea, input[type=file]")).toHaveLength(0);
       // The only named controls are the selection checkbox and the kebab.
-      expect(within(card).getByRole("checkbox", { name: "Select" })).toBeTruthy();
+      expect(within(card).getByRole("checkbox", { name: /^Select / })).toBeTruthy();
       expect(
         within(card).getAllByRole("button").map(button => button.getAttribute("aria-label")),
       ).toEqual(["More actions"]);
@@ -2605,8 +2624,7 @@ describe("folder cards", () => {
   });
 
   it("shows the breadcrumb trail and the direct subfolders of the open folder", async () => {
-    const onNavigateFolder = vi.fn();
-    renderHarness({ folderId: "p", onNavigateFolder });
+    renderHarness({ folderId: "p" });
 
     const nav = await waitFor(() => screen.getByRole("navigation", { name: "Breadcrumb" }));
     // The page is the open folder, so only its ancestor is a link.
@@ -2619,51 +2637,60 @@ describe("folder cards", () => {
     expect(current?.getAttribute("href")).toBeNull();
     expect(within(nav).queryAllByRole("button")).toEqual([]);
 
-    // The scope note is the nav's sibling (a link landmark holds links, not
-    // prose) and it names the open folder's direct contents.
-    const note = nav.nextElementSibling as HTMLElement | null;
-    expect(note?.hasAttribute("data-scope-note")).toBe(true);
-    expect(nav.querySelector("[data-scope-note]")).toBeNull();
+    // 3b: the scope note moved into the page head's meta line; the trail still
+    // holds links, never prose.
+    const note = document.querySelector<HTMLElement>("[data-scope-note]");
+    expect(note).not.toBeNull();
+    expect(nav.contains(note)).toBe(false);
 
-    const tiles = await waitFor(() => {
-      const found = document.querySelector<HTMLElement>("[data-folder-tiles]");
-      if (!found) throw new Error("folder tiles not rendered");
+    // 3b replaced the subfolder tiles with ONE disclosure row. Its links are
+    // real addresses, so navigating is a push to the folder's own href.
+    const row = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>('[data-subfolder-row="p"]');
+      if (!found) throw new Error("subfolder row not rendered");
       return found;
     });
+    const disclosure = within(row).getByRole("button", { name: /^Subfolders/ });
+    expect(disclosure.getAttribute("aria-expanded")).toBe("false");
+    expect(row.querySelector("ul")).toBeNull();
+
+    fireEvent.click(disclosure);
+    expect(disclosure.getAttribute("aria-expanded")).toBe("true");
     expect(
-      Array.from(tiles.querySelectorAll("[data-folder-tile]")).map(el =>
-        el.getAttribute("data-folder-tile"),
+      Array.from(row.querySelectorAll("[data-subfolder-item]")).map(el =>
+        el.getAttribute("data-subfolder-item"),
       ),
     ).toEqual(["c1", "c2"]);
-    expect(within(tiles).getByRole("button", { name: /Brackets/ })).toBeTruthy();
-    expect(within(tiles).getByRole("button", { name: /Clamps/ })).toBeTruthy();
+    const brackets = within(row).getByRole("link", { name: "Brackets" });
+    const clamps = within(row).getByRole("link", { name: "Clamps" });
+    expect(brackets.getAttribute("href")).toBe(folderHref("c1"));
+    expect(clamps.getAttribute("href")).toBe(folderHref("c2"));
     // Direct children only: a sibling root is not a subfolder of "Parts".
-    expect(within(tiles).queryByRole("button", { name: /Elsewhere/ })).toBeNull();
+    expect(within(row).queryByRole("link", { name: /Elsewhere/ })).toBeNull();
 
-    fireEvent.click(within(tiles).getByRole("button", { name: /Brackets/ }));
-    expect(onNavigateFolder).toHaveBeenLastCalledWith("c1");
-
-    fireEvent.keyDown(within(tiles).getByRole("button", { name: /Clamps/ }), { key: "Enter" });
-    expect(onNavigateFolder).toHaveBeenLastCalledWith("c2");
+    fireEvent.click(brackets);
+    expect(window.location.pathname).toBe(folderHref("c1"));
+    fireEvent.click(clamps);
+    expect(window.location.pathname).toBe(folderHref("c2"));
   });
 
-  it("keeps the virtualizer intact with subfolder tiles above the grid", async () => {
+  it("keeps the virtualizer intact with the subfolder row above the grid", async () => {
     const total = 60;
     listAssetsMock.mockResolvedValue({ items: makeSyntheticBatch(total), hasMore: false });
 
-    const { scroller } = renderHarness({ folderId: "p", onNavigateFolder: vi.fn() });
+    const { scroller } = renderHarness({ folderId: "p" });
 
     await screen.findByText("Asset 1");
     await waitFor(() =>
-      expect(document.querySelector("[data-folder-tiles]")).toBeTruthy(),
+      expect(document.querySelector("[data-subfolder-row]")).toBeTruthy(),
     );
     const gridWrap = stubGridRect(scroller);
 
-    // The tiles are their own block above the grid: never inside the wrapper
-    // the virtualizer measures, or the offset math would be wrong.
-    const tiles = document.querySelector("[data-folder-tiles]");
-    expect(tiles).toBeTruthy();
-    expect(gridWrap.contains(tiles)).toBe(false);
+    // The row is its own block above the grid: never inside the wrapper the
+    // virtualizer measures, or the offset math would be wrong.
+    const row = document.querySelector("[data-subfolder-row]");
+    expect(row).toBeTruthy();
+    expect(gridWrap.contains(row)).toBe(false);
 
     const rows = mountedRowIndexes();
     expect(rows.length).toBeGreaterThan(0);
@@ -2810,9 +2837,7 @@ describe("missing files queue (Mf-1tx3)", () => {
     await waitFor(() => expect(listAssetsMock).toHaveBeenCalledTimes(1));
     await expectPinned("first load");
 
-    const search = screen.getByPlaceholderText(
-      "Search title, filename, notes...",
-    ) as HTMLInputElement;
+    const search = screen.getByRole("searchbox", { name: "Search" }) as HTMLInputElement;
     await runControl("search submit", () => {
       fireEvent.change(search, { target: { value: "lost" } });
       fireEvent.keyDown(search, { key: "Enter" });
@@ -2822,20 +2847,26 @@ describe("missing files queue (Mf-1tx3)", () => {
       fireEvent.change(sortSelect(), { target: { value: "size" } });
     });
 
+    // 3b: the asc/desc text button is one `IconButton` whose name is what it
+    // will DO, so at ascending it reads "Sort descending".
     await runControl("sort direction toggle", () => {
-      fireEvent.click(screen.getByRole("button", { name: "Asc" }));
+      fireEvent.click(screen.getByRole("button", { name: "Sort descending" }));
     });
 
     await runControl("creator select", () => {
-      fireEvent.change(screen.getByLabelText("Creator"), { target: { value: "Ada" } });
+      // The select lives behind the `Creator` chip (revealing it refetches nothing).
+      fireEvent.click(screen.getByRole("button", { name: "Creator" }));
+      fireEvent.change(screen.getByRole("combobox", { name: "Creator" }), { target: { value: "Ada" } });
     });
 
     await runControl("tag chip", () => {
+      // Likewise, the tag chips only exist once the `Tag` chip reveals the panel.
+      fireEvent.click(screen.getByRole("button", { name: "Tag" }));
       fireEvent.click(screen.getByRole("button", { name: "pla" }));
     });
 
     await runControl("not in any project", () => {
-      fireEvent.click(screen.getByRole("checkbox", { name: "Not in any project" }));
+      fireEvent.click(screen.getByRole("button", { name: "Not in any project" }));
     });
 
     // `loadMore` fetches no facets on purpose: only the listing extends.
@@ -2857,11 +2888,14 @@ describe("missing files queue (Mf-1tx3)", () => {
     await waitFor(() => expect(listAssetsMock).toHaveBeenCalledTimes(1));
     await settleGrid();
 
+    // 3b: tags and the creator live behind their chips.
+    fireEvent.click(screen.getByRole("button", { name: "Tag" }));
     fireEvent.click(screen.getByRole("button", { name: "pla" }));
     await waitFor(() => expect(listAssetsMock.mock.calls.length).toBe(2));
     await settleGrid();
 
-    fireEvent.change(screen.getByLabelText("Creator"), { target: { value: "Ada" } });
+    fireEvent.click(screen.getByRole("button", { name: "Creator" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Creator" }), { target: { value: "Ada" } });
     await waitFor(() => expect(listAssetsMock.mock.calls.length).toBe(3));
     await settleGrid();
 
@@ -2953,12 +2987,12 @@ describe("missing files queue (Mf-1tx3)", () => {
     // Select-all fills the bar with exactly the loaded rows.
     fireEvent.click(cardCheckboxes()[0]);
     const bar = within(screen.getByTestId("bulk-action-bar"));
-    fireEvent.click(bar.getByRole("button", { name: "Select all" }));
+    fireEvent.click(bar.getByRole("button", { name: /^Select all/ }));
     expect(bar.getByText("4 selected")).toBeTruthy();
 
     // A missing file is not a place: the folder chrome is gone entirely.
     expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
-    expect(document.querySelector("[data-folder-tiles]")).toBeNull();
+    expect(document.querySelector("[data-subfolder-row]")).toBeNull();
 
     // The card opens the ASSET, not a preview: its one door is the title link,
     // and the missing-file sentence the old preview carried is the page's
@@ -3072,9 +3106,7 @@ describe("missing files queue (Mf-1tx3)", () => {
     renderQueue();
     await waitFor(() => expect(listAssetsMock).toHaveBeenCalledTimes(1));
     await settleGrid();
-    const search = screen.getByPlaceholderText(
-      "Search title, filename, notes...",
-    ) as HTMLInputElement;
+    const search = screen.getByRole("searchbox", { name: "Search" }) as HTMLInputElement;
     fireEvent.change(search, { target: { value: "nothing-matches" } });
     fireEvent.keyDown(search, { key: "Enter" });
     await waitFor(() => expect(document.querySelector("[data-missing-empty-filter]")).toBeTruthy());
@@ -3085,7 +3117,8 @@ describe("missing files queue (Mf-1tx3)", () => {
     // A creator filter that matched nothing.
     renderQueue();
     await settleGrid();
-    fireEvent.change(screen.getByLabelText("Creator"), { target: { value: "Ada" } });
+    fireEvent.click(screen.getByRole("button", { name: "Creator" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Creator" }), { target: { value: "Ada" } });
     await waitFor(() => expect(document.querySelector("[data-missing-empty-filter]")).toBeTruthy());
     expect(screen.queryByText(/is on disk/)).toBeNull();
     cleanup();
@@ -3093,7 +3126,7 @@ describe("missing files queue (Mf-1tx3)", () => {
     // "Not in any project" on an empty queue.
     renderQueue();
     await settleGrid();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Not in any project" }));
+    fireEvent.click(screen.getByRole("button", { name: "Not in any project" }));
     await waitFor(() => expect(document.querySelector("[data-missing-empty-filter]")).toBeTruthy());
     expect(screen.queryByText(/is on disk/)).toBeNull();
   });

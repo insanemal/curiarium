@@ -471,7 +471,7 @@ function mountedRowIndexes(): number[] {
 }
 
 function cardCheckboxes(): HTMLInputElement[] {
-  return screen.getAllByRole("checkbox", { name: "Select" }) as HTMLInputElement[];
+  return screen.getAllByRole("checkbox", { name: /^Select / }) as HTMLInputElement[];
 }
 
 /**
@@ -612,15 +612,17 @@ describe("App folder drawer", () => {
   it("a selection from the grid does not steal focus", async () => {
     await renderFilesApp();
     // Into Alpha through the sheet, then one level deeper through the grid's own
-    // subfolder tile, so a parent crumb exists to move back through.
+    // subfolder disclosure, so a parent crumb exists to move back through.
     openDrawer();
     fireEvent.click(within(treeRow("folder-a")).getByRole("link", { name: "Alpha" }));
-    const childTile = await waitFor(() => {
-      const tile = document.querySelector<HTMLElement>('[data-folder-tile="folder-a-1"]');
-      if (!tile) throw new Error("subfolder tile not rendered");
-      return tile;
+    // Subfolders live in a collapsible row now, not in a tile per folder.
+    fireEvent.click(await screen.findByRole("button", { name: /^Subfolders/ }));
+    const childLink = await waitFor(() => {
+      const item = document.querySelector<HTMLElement>('[data-subfolder-item="folder-a-1"]');
+      if (!item) throw new Error("subfolder item not rendered");
+      return within(item).getByRole("link", { name: "Alpha child" });
     });
-    fireEvent.click(childTile);
+    fireEvent.click(childLink);
     await waitFor(() => expect(lastListAssetsParams().folder_id).toBe("folder-a-1"));
 
     // Scoped to the trail: the sidebar tree also has a link named Alpha.
@@ -1194,7 +1196,7 @@ describe("App project picker hand-off", () => {
 
   /** Tick one card and open the picker from the bulk bar. */
   async function openPickerFromSelection(): Promise<HTMLElement> {
-    const boxes = screen.getAllByRole("checkbox", { name: "Select" }) as HTMLInputElement[];
+    const boxes = screen.getAllByRole("checkbox", { name: /^Select / }) as HTMLInputElement[];
     fireEvent.click(boxes[0]);
     const bar = within(screen.getByTestId("bulk-action-bar"));
     fireEvent.click(bar.getByRole("button", { name: "Add to project…" }));

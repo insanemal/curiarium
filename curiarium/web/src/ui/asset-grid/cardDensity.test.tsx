@@ -1,11 +1,20 @@
 // @vitest-environment jsdom
 //
-// M1 density deliverable: the card used to render a file-management console on
-// every card (download <select>, folder <select>, hidden input[type=file],
-// Add files, inline rename/notes/tag editors, supporting-file rows and a Model
-// details panel). It is now preview + name + fact line + filename + attribution
-// + tags + the `Select` checkbox + ONE kebab menu. These probes pin that
-// reduction with the numbers measured at base 2731ec9 and after the change.
+// Density probe for one card: the card must stay a picture, a name and one fact
+// line, and this file is what stops a second metadata surface growing back.
+//
+// M1 measured the reduction from a file-management console (download <select>,
+// folder <select>, hidden input[type=file], Add files, inline editors,
+// supporting-file rows) down to preview + name + fact line + filename +
+// attribution + tags + `Select` + one kebab.
+//
+// Mf-gg4t (redesign 3b) measured the reduction again, from that card down to
+// preview + name + ONE fact line + the two overlay controls. The filename line,
+// the attribution line, the tag row, the "No tags" placeholder, the visible
+// "Select" label, the `File missing` banner and the inline prepared-print box
+// are all gone, so every budget below FELL; they are tightened to the new
+// measurement plus one node of headroom rather than left at the old values,
+// which is the only way a budget stays a ratchet.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
@@ -152,17 +161,18 @@ const PREPARED = makeAsset("prepared", {
   },
   supporting_file_count: 1,
 });
-// Base: 44 / 12. After: 18 / 2, i.e. 18 / 3 with the title link.
+// M1: 44 / 12. Mf-gg4t: 14 / 3 - one neutral `Prepared` badge replaces the
+// summary box, its title span, its four facts and its Clear button.
 
 const MISSING = makeAsset("missing", { missing_since: "2026-10-27T11:31:34+00:00" });
-// Base: 45 / 13. After: 16 / 2, i.e. 16 / 3 with the title link.
+// M1: 45 / 13. Mf-gg4t: 17 / 3 - a danger `Missing` badge replaces the banner.
 
 const cardCases = [
-  // name / fixture / budget / base nodes+interactive -> after nodes+interactive
-  { name: "bare", asset: BARE, budget: 16 }, // 39/11 -> 14/3
-  { name: "tagged", asset: TAGGED, budget: 22 }, // 47/11 -> 19/3
-  { name: "prepared-print", asset: PREPARED, budget: 20 }, // 44/12 -> 18/3
-  { name: "missing", asset: MISSING, budget: 18 }, // 45/13 -> 16/3
+  // name / fixture / budget (measured + 1) / M1 -> Mf-gg4t nodes:interactive
+  { name: "bare", asset: BARE, budget: 12 }, // 39/11 -> 11/3
+  { name: "tagged", asset: TAGGED, budget: 13 }, // 47/11 -> 12/3
+  { name: "prepared-print", asset: PREPARED, budget: 15 }, // 44/12 -> 14/3
+  { name: "missing", asset: MISSING, budget: 18 }, // 45/13 -> 17/3
 ];
 
 describe("AssetCard per-variant density", () => {
@@ -178,8 +188,8 @@ describe("AssetCard per-variant density", () => {
       expect(card).not.toBeNull();
       const counts = measure(card as HTMLElement);
 
-      // Budget carries headroom over the measured after-value; the base->after
-      // pair for this variant is recorded next to its fixture above.
+      // One node of headroom over the measured value; the measured pair for
+      // this variant is recorded next to its fixture above.
       expect(counts.nodes).toBeLessThanOrEqual(budget);
       // 3 = the Select checkbox, the kebab trigger and the title's `<a href>`.
       // The +1 over the old 2 is the title link, measured rather than assumed.
@@ -236,13 +246,17 @@ describe("grouped (type-sort) grid density", () => {
     // headroom), so the budgets are kept and the measurement is recorded rather
     // than the assertion loosened.
     // Mf-yj5s re-measured with the card's title as a real `<a href>`: 421 nodes
-    // / 81 interactive. The element count did NOT move - the anchor replaced the
-    // title `<div>` one-for-one - and the interactive count rose by exactly 24,
-    // one per card. So the node budget stays 520 (Mf-wvvg's, already above 421)
-    // and the interactive budget moves 64 -> 88, which is +24 and keeps the same
-    // 7 of headroom rather than loosening the probe.
+    // / 81 interactive.
+    //
+    // Mf-gg4t re-measured after the card lost its filename line, attribution
+    // line, tag row and "No tags" placeholder: 397 document nodes / 83
+    // interactive across the same 24 cards. The element count FELL by 24 (one
+    // per card), and the interactive count rose by exactly 2, which is the
+    // toolbar's sort-direction icon button replacing the old 24 per-card
+    // {Asc,Desc} pair. Both budgets are tightened to the new measurement plus
+    // headroom rather than left where they were.
     expect(cards).toHaveLength(24);
-    expect(documentNodes).toBeLessThanOrEqual(520);
+    expect(documentNodes).toBeLessThanOrEqual(400);
     expect(documentInteractive).toBeLessThanOrEqual(88);
     expect(perCardTotals("select")).toBe(0);
     expect(perCardTotals('input[type="file"]')).toBe(0);

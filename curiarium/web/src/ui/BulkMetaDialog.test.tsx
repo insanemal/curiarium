@@ -12,6 +12,7 @@ type RenderOptions = {
 
 function renderDialog(options: RenderOptions = {}) {
   const onSubmit = vi.fn<(change: BatchMetaChange) => void>();
+  const onSubmitTags = vi.fn<(change: { add: string[]; remove: string[] }) => void>();
   const onCancel = vi.fn();
   render(
     <BulkMetaDialog
@@ -21,9 +22,10 @@ function renderDialog(options: RenderOptions = {}) {
       requestError={options.requestError ?? null}
       onCancel={onCancel}
       onSubmit={onSubmit}
+      onSubmitTags={onSubmitTags}
     />,
   );
-  return { onSubmit, onCancel };
+  return { onSubmit, onSubmitTags, onCancel };
 }
 
 function saveButton(): HTMLButtonElement {
@@ -120,6 +122,42 @@ describe("BulkMetaDialog", () => {
     expect(saveButton().disabled).toBe(true);
   });
 
+  it("sends both tag lists in ONE request, never one verb at a time", () => {
+    const { onSubmitTags, onSubmit } = renderDialog();
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Add tags" }), {
+      target: { value: "  pla , PLA, strong  plastic , ," },
+    });
+    fireEvent.change(screen.getByRole("textbox", { name: "Remove tags" }), {
+      target: { value: " draft " },
+    });
+    fireEvent.click(saveButton());
+
+    // Normalised the way `TagInput` normalises, de-duplicated case-insensitively,
+    // and both lists in the one call the server's batch route takes.
+    expect(onSubmitTags).toHaveBeenCalledTimes(1);
+    expect(onSubmitTags).toHaveBeenCalledWith({ add: ["pla", "strong plastic"], remove: ["draft"] });
+    // No meta field was edited, so no meta payload is sent alongside.
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("refuses a tag that would be added and removed in the same change", () => {
+    const { onSubmitTags, onSubmit } = renderDialog();
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Add tags" }), {
+      target: { value: "pla" },
+    });
+    fireEvent.change(screen.getByRole("textbox", { name: "Remove tags" }), {
+      target: { value: "PLA" },
+    });
+
+    expect(screen.getByRole("alert").textContent).toMatch(/cannot be added and removed/);
+    expect(saveButton().disabled).toBe(true);
+    fireEvent.click(saveButton());
+    expect(onSubmitTags).not.toHaveBeenCalled();
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
   it("renders nothing when closed", () => {
     const { container } = render(
       <BulkMetaDialog
@@ -128,6 +166,7 @@ describe("BulkMetaDialog", () => {
         busy={false}
         onCancel={vi.fn()}
         onSubmit={vi.fn()}
+        onSubmitTags={vi.fn()}
       />,
     );
     expect(container.firstChild).toBeNull();

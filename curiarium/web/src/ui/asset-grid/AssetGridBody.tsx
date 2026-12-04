@@ -2,7 +2,6 @@ import { type ReactNode, type RefObject } from "react";
 
 import { type Asset, type Folder } from "../../lib/api";
 import type { ProjectGroupTree } from "../../lib/projectGroups";
-import { GRID_GAP_PX } from "../../lib/virtualGrid";
 import { type FilesScopeKind } from "../filesScope";
 import type { VirtualRowsResult } from "../useVirtualRows";
 import {
@@ -10,16 +9,30 @@ import {
   SERVER_SORT_KEYS,
   type GroupBucket,
   type MissingScanOutcome,
+  type SortDir,
   type SortKey,
 } from "./assetGridMeta";
+import AssetListBody from "./AssetListBody";
+import type { AssetRowProps } from "./AssetRow";
 import ProjectContents from "./ProjectContents";
+import type { ViewMode } from "./useViewMode";
 
 type AssetGridBodyProps = {
   /** Virtualization result from the root; its refs are attached verbatim. */
   virtual: VirtualRowsResult;
   renderedRows: Asset[][];
   renderCard: (item: Asset) => React.ReactNode;
+  /** The list view's row renderer; the grid never calls it. */
+  renderRow: (item: Asset) => Omit<AssetRowProps, "rowIndex" | "rowRef">;
+  /** Which of the two views is on screen. */
+  viewMode: ViewMode;
+  /** True while any card or row is selected, for `.grid.has-selection`. */
+  hasSelection: boolean;
+  /** The subfolder disclosure, mounted above the virtual grid and outside it. */
+  subfolderRow?: ReactNode;
   sortKey: SortKey;
+  sortDir: SortDir;
+  onSort: (key: SortKey) => void;
   folderGroups: GroupBucket[];
   typeGroups: GroupBucket[];
   collapsedGroups: Set<string>;
@@ -66,7 +79,13 @@ export default function AssetGridBody({
   virtual,
   renderedRows,
   renderCard,
+  renderRow,
+  viewMode,
+  hasSelection,
+  subfolderRow,
   sortKey,
+  sortDir,
+  onSort,
   folderGroups,
   typeGroups,
   collapsedGroups,
@@ -123,7 +142,7 @@ export default function AssetGridBody({
     <div
       ref={virtual.setGridWrapRef}
       data-virtual-grid
-      style={{ display: "flex", flexDirection: "column", gap: GRID_GAP_PX }}
+      style={{ display: "flex", flexDirection: "column", gap: virtual.gap }}
     >
       {virtual.startRow > 0 && (
         <div data-virtual-spacer="top" aria-hidden="true" style={{ height: virtual.topSpacer }} />
@@ -135,8 +154,14 @@ export default function AssetGridBody({
             key={rowIndex}
             data-row-index={rowIndex}
             ref={virtual.setRowRef(rowIndex)}
-            className="grid gap-4"
-            style={{ gridTemplateColumns: `repeat(${virtual.cols}, minmax(0, 1fr))` }}
+            className={hasSelection ? "grid has-selection" : "grid"}
+            // The COUNT is the virtualiser's (`colsForWidth`), the FLOOR is the
+            // stylesheet's (`--mv-card-min`): both come from `CARD_BOX`, so a
+            // row always fits its track and no card can be narrower than the
+            // token allows.
+            style={{
+              gridTemplateColumns: `repeat(${virtual.cols}, minmax(var(--mv-card-min), 1fr))`,
+            }}
           >
             {row.map(item => renderCard(item))}
           </div>
@@ -151,6 +176,21 @@ export default function AssetGridBody({
       )}
     </div>
   );
+
+  // The list is the same window driven in list mode: one item per row, no gap,
+  // the row's own border as the separator.
+  const flatList = (
+    <AssetListBody
+      virtual={virtual}
+      renderedRows={renderedRows}
+      rowProps={renderRow}
+      sortKey={sortKey}
+      sortDir={sortDir}
+      onSort={onSort}
+    />
+  );
+
+  const flatView = viewMode === "list" ? flatList : flatGrid;
 
   return (
     <>
@@ -282,11 +322,13 @@ export default function AssetGridBody({
         </div>
       )}
 
+      {subfolderRow}
+
       {kindSections ? (
         <ProjectContents
           members={items}
           tree={groupTree ?? null}
-          modelsGrid={flatGrid}
+          modelsGrid={flatView}
           renderCard={renderCard}
           hasMore={hasMore}
           projectAssetCount={projectAssetCount ?? 0}
@@ -341,7 +383,7 @@ export default function AssetGridBody({
           })}
         </div>
       ) : (
-        flatGrid
+        flatView
       )}
       {hasMore && (
         <div className="flex justify-center pt-2">

@@ -382,9 +382,7 @@ describe("MissingFilesReviewView empty state", () => {
     const { container } = renderView();
     await screen.findByText("Every file an asset points at is on disk.");
 
-    const searchInput = screen.getByPlaceholderText(
-      "Search title, filename, notes...",
-    ) as HTMLInputElement;
+    const searchInput = screen.getByRole("searchbox", { name: "Search" }) as HTMLInputElement;
     fireEvent.change(searchInput, { target: { value: "cube" } });
     fireEvent.keyDown(searchInput, { key: "Enter" });
 

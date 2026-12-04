@@ -2,23 +2,18 @@ import { describe, expect, it } from "vitest";
 
 import css from "../index.css?raw";
 import {
-  CARD_ATTRIBUTION_PX,
-  CARD_BODY_GAPS,
-  CARD_BORDER_PX,
   CARD_BOX,
-  CARD_FACT_PX,
-  CARD_FILENAME_PX,
-  CARD_FOOTER_PX,
-  CARD_MIN_WIDTH_PX,
-  CARD_NAME_PX,
-  CARD_TAG_ROW_PX,
+  CARD_TEXT_PX,
   ESTIMATED_ROW_HEIGHT,
   GRID_GAP_PX,
   OVERSCAN_ROWS,
+  ROW_HEIGHT,
   chunkRows,
   colsForWidth,
+  columnWidthFor,
   computeVirtualWindow,
   estimatedRowHeight,
+  rowHeight,
   rowHeightAt,
   rowOffsets,
   rowsTotal,
@@ -43,27 +38,90 @@ function estimatedRowAt(y: number): number {
 
 describe("colsForWidth", () => {
   it("matches the card min-width plus gap arithmetic", () => {
-    expect(CARD_MIN_WIDTH_PX).toBe(260);
-    expect(GRID_GAP_PX).toBe(16);
+    expect(CARD_BOX.comfortable.minWidth).toBe(176);
+    expect(CARD_BOX.compact.minWidth).toBe(140);
+    expect(GRID_GAP_PX).toBe(12);
 
-    expect(colsForWidth(1024)).toBe(3);
-    expect(colsForWidth(1292)).toBe(4);
-    expect(colsForWidth(276)).toBe(1);
+    // 176 + 12 = 188 per stride: five columns fit at 940 and six at 1128.
+    expect(colsForWidth(940, "comfortable")).toBe(5);
+    expect(colsForWidth(1128, "comfortable")).toBe(6);
+  });
+
+  it("packs more columns at compact density, which is the point of it", () => {
+    // 140 + 12 = 152 per stride vs 188: the same container takes a whole extra
+    // column at 1144, and never fewer than comfortable takes.
+    expect(colsForWidth(1144, "compact")).toBe(7);
+    expect(colsForWidth(1144, "comfortable")).toBe(6);
+    for (const width of [276, 500, 940, 1128, 1440, 1920]) {
+      expect(colsForWidth(width, "compact"), `${width}px`).toBeGreaterThanOrEqual(
+        colsForWidth(width, "comfortable"),
+      );
+    }
   });
 
   it("steps at the exact column boundaries", () => {
     // N columns fit once width + gap >= N * (min width + gap).
-    expect(colsForWidth(535)).toBe(1);
-    expect(colsForWidth(536)).toBe(2);
-    expect(colsForWidth(811)).toBe(2);
-    expect(colsForWidth(812)).toBe(3);
+    expect(colsForWidth(363, "comfortable")).toBe(1);
+    expect(colsForWidth(364, "comfortable")).toBe(2);
+    expect(colsForWidth(551, "comfortable")).toBe(2);
+    expect(colsForWidth(552, "comfortable")).toBe(3);
   });
 
   it("never returns less than one column", () => {
-    expect(colsForWidth(0)).toBe(1);
-    expect(colsForWidth(-500)).toBe(1);
-    expect(colsForWidth(Number.NaN)).toBe(1);
-    expect(colsForWidth(Number.POSITIVE_INFINITY)).toBe(1);
+    for (const width of [0, -500, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(colsForWidth(width), String(width)).toBe(1);
+      expect(colsForWidth(width, "compact"), String(width)).toBe(1);
+    }
+  });
+});
+
+describe("columnWidthFor", () => {
+  it("is the container less the gaps, shared out", () => {
+    expect(columnWidthFor(1128, "comfortable")).toBe(178);
+    expect(columnWidthFor(1144, "compact")).toBeCloseTo(1072 / 7, 10);
+  });
+
+  it("never exceeds the container, and covers it once the gaps are added back", () => {
+    for (const density of ["comfortable", "compact"] as const) {
+      for (const width of [276, 640, 940, 1128, 1440, 1920]) {
+        const cols = colsForWidth(width, density);
+        const column = columnWidthFor(width, density);
+        expect(column, `${density} ${width}px`).toBeLessThanOrEqual(width);
+        expect(column * cols + GRID_GAP_PX * (cols - 1), `${density} ${width}px`).toBeCloseTo(
+          width,
+          9,
+        );
+      }
+    }
+  });
+
+  it("is zero for a container with no width to share", () => {
+    expect(columnWidthFor(0)).toBe(0);
+    expect(columnWidthFor(Number.NaN)).toBe(0);
+  });
+});
+
+describe("col x visible-row capacity", () => {
+  // SCREENS.md §1: "auto-fill columns at a minimum of 176px. That's 6 columns
+  // at 1440 comfortable and 7 compact, so 18 cards fully visible where today
+  // there are ~4". Three rows of cards is what fits in a 900px-tall window
+  // under the shell, the header and the toolbar.
+  const VISIBLE_ROWS = 3;
+
+  it("shows 18 cards at 1440 comfortable and 21 at compact", () => {
+    const comfortableCols = colsForWidth(1128, "comfortable");
+    expect(comfortableCols * VISIBLE_ROWS).toBe(18);
+
+    const compactCols = colsForWidth(1144, "compact");
+    expect(compactCols * VISIBLE_ROWS).toBe(21);
+  });
+
+  it("puts those 18 cards in exactly three virtual rows", () => {
+    const comfortableCols = colsForWidth(1128, "comfortable");
+    expect(chunkRows(new Array(18).fill(0), comfortableCols)).toHaveLength(VISIBLE_ROWS);
+
+    const compactCols = colsForWidth(1144, "compact");
+    expect(chunkRows(new Array(21).fill(0), compactCols)).toHaveLength(VISIBLE_ROWS);
   });
 });
 
@@ -77,8 +135,7 @@ describe("chunkRows", () => {
   });
 
   it("keeps the remainder in a short trailing row", () => {
-    const rows = chunkRows([1, 2, 3, 4, 5, 6, 7], 3);
-    expect(rows).toEqual([[1, 2, 3], [4, 5, 6], [7]]);
+    expect(chunkRows([1, 2, 3, 4, 5, 6, 7], 3)).toEqual([[1, 2, 3], [4, 5, 6], [7]]);
   });
 
   it("handles empty input and single-column layouts", () => {
@@ -125,6 +182,13 @@ describe("rowOffsets / rowsTotal", () => {
     expect(rowOffsets([0, 0, 0], 50, 10)).toEqual([0, 60, 120]);
     expect(rowsTotal([0, 0, 0], 50, 10)).toBe(3 * 50 + 2 * 10);
   });
+
+  it("takes a zero gap for the list view, which has no space between rows", () => {
+    const heights = new Array<number>(4).fill(0);
+    const estimate = rowHeight("comfortable");
+    expect(rowOffsets(heights, estimate, 0)).toEqual([0, 36, 72, 108]);
+    expect(rowsTotal(heights, estimate, 0)).toBe(144);
+  });
 });
 
 describe("computeVirtualWindow", () => {
@@ -138,8 +202,6 @@ describe("computeVirtualWindow", () => {
   it("renders overscan on both sides in the middle", () => {
     const { tops, total } = estimatedRows(20);
     const offset = 1400;
-    // The viewport bottom now lands in row 6 (it was row 5 at the old 360
-    // estimate), so the window ends on 6 + overscan.
     expect(
       computeVirtualWindow({ offset, viewportHeight: 768, tops, total }),
     ).toEqual({
@@ -289,62 +351,119 @@ function topLevelBlocks(sheet: string): Map<string, string> {
 
 const CSS_BLOCKS = topLevelBlocks(css);
 
-/** The `--mv-density-*` declarations of the top-level block `selector`. */
-function densityTokens(selector: string): Map<string, string> {
-  const tokens = new Map<string, string>();
+/** The `--mv-*` declarations of the top-level block `selector`, filtered by prefix. */
+function tokens(selector: string, prefix: string): Map<string, string> {
+  const found = new Map<string, string>();
   const body = CSS_BLOCKS.get(selector) ?? "";
-  for (const match of body.matchAll(/(--mv-density-[a-z-]+)\s*:\s*([^;]+);/g)) {
-    tokens.set(match[1], match[2].trim());
+  for (const match of body.matchAll(/(--mv-[a-z0-9-]+)\s*:\s*([^;]+);/g)) {
+    if (match[1].startsWith(prefix)) found.set(match[1], match[2].trim());
   }
-  return tokens;
+  return found;
 }
 
-/** The density-independent terms, summed the way `estimatedRowHeight` does. */
-const FIXED_TERMS =
-  CARD_BORDER_PX +
-  CARD_NAME_PX +
-  CARD_FACT_PX +
-  CARD_FILENAME_PX +
-  CARD_ATTRIBUTION_PX +
-  CARD_TAG_ROW_PX +
-  CARD_FOOTER_PX;
+describe("CARD_BOX is the stylesheet's own numbers", () => {
+  it("matches --mv-card-min and --mv-card-pad in both density blocks", () => {
+    const comfortable = tokens("html", "--mv-card-");
+    const compact = tokens('html[data-density="compact"]', "--mv-card-");
+
+    for (const [density, block] of [
+      ["comfortable", comfortable],
+      ["compact", compact],
+    ] as const) {
+      expect(CARD_BOX[density].minWidth, density).toBe(
+        Number.parseInt(block.get("--mv-card-min") as string, 10),
+      );
+      expect(CARD_BOX[density].pad, density).toBe(
+        Number.parseInt(block.get("--mv-card-pad") as string, 10),
+      );
+    }
+    // The card reads those very tokens: no literal min/gap stands in for them.
+    expect(css).toContain("minmax(var(--mv-card-min), 1fr)");
+    expect(css).toContain("padding: var(--mv-card-pad)");
+  });
+
+  it("matches --mv-row-h in both density blocks", () => {
+    const comfortable = tokens("html", "--mv-row-h");
+    const compact = tokens('html[data-density="compact"]', "--mv-row-h");
+    expect(ROW_HEIGHT.comfortable).toBe(
+      Number.parseInt(comfortable.get("--mv-row-h") as string, 10),
+    );
+    expect(ROW_HEIGHT.compact).toBe(
+      Number.parseInt(compact.get("--mv-row-h") as string, 10),
+    );
+    expect(rowHeight("comfortable")).toBe(36);
+    expect(rowHeight("compact")).toBe(28);
+  });
+
+  it("no longer ships the three card geometry tokens the card used to read", () => {
+    // 3b moved the card's box onto --mv-card-min/--mv-card-pad. The legacy
+    // preview-height token would now be a second, contradictory source of the
+    // one number the row estimate is derived from.
+    expect(css).not.toContain("--mv-density-card-");
+  });
+});
 
 describe("estimatedRowHeight", () => {
-  it("is the comfortable default, 344, and the exported constant names it", () => {
-    expect(ESTIMATED_ROW_HEIGHT).toBe(344);
-    expect(estimatedRowHeight("comfortable")).toBe(344);
-    expect(ESTIMATED_ROW_HEIGHT).toBe(estimatedRowHeight("comfortable"));
+  it("is 236 for a 1440px comfortable container's 178px column", () => {
+    expect(estimatedRowHeight("comfortable", 178)).toBe(236);
   });
 
-  it("is 292 at compact density, and smaller than comfortable", () => {
-    expect(estimatedRowHeight("compact")).toBe(292);
-    expect(estimatedRowHeight("compact")).toBeLessThan(estimatedRowHeight("comfortable"));
+  it("is 208 for a 1440px compact container's 1072/7 column", () => {
+    expect(estimatedRowHeight("compact", 1072 / 7)).toBe(208);
   });
 
-  it("rounds every density up to a multiple of 4", () => {
+  it("states the card's vertical terms explicitly, so a retune is deliberate", () => {
+    // The name line (18), the fact line's 2px margin and the fact line (18). The
+    // round-to-4 below absorbs a +/-1 change, so the acceptance numbers alone
+    // cannot catch a one-pixel retune: this pin can.
+    expect(CARD_TEXT_PX).toBe(38);
+  });
+
+  it("is derived from the terms, not from two magic numbers", () => {
     for (const density of ["comfortable", "compact"] as const) {
-      expect(estimatedRowHeight(density) % 4, density).toBe(0);
+      for (const columnWidth of [140, 153.142857, 176, 178, 260, 344]) {
+        const raw = Math.round(columnWidth) + 2 * CARD_BOX[density].pad + CARD_TEXT_PX;
+        expect(estimatedRowHeight(density, columnWidth), `${density} ${columnWidth}`).toBe(
+          Math.ceil(raw / 4) * 4,
+        );
+      }
     }
   });
 
-  it("is derived from the itemised terms, not from two magic numbers", () => {
+  it("rounds every result up to a multiple of 4", () => {
     for (const density of ["comfortable", "compact"] as const) {
-      const box = CARD_BOX[density];
-      const raw = box.preview + 2 * box.pad + FIXED_TERMS + CARD_BODY_GAPS * box.gap;
-      expect(estimatedRowHeight(density), density).toBe(Math.ceil(raw / 4) * 4);
+      for (const columnWidth of [140, 141.5, 178, 200.25, 300]) {
+        expect(estimatedRowHeight(density, columnWidth) % 4, `${density} ${columnWidth}`).toBe(0);
+      }
     }
   });
 
-  it("matches the token values the stylesheet actually ships", () => {
-    const comfortable = densityTokens("html");
-    const compact = densityTokens('html[data-density="compact"]');
+  it("grows with the column and is shorter at compact", () => {
+    // A wider column means a taller square preview, so a taller row.
+    expect(estimatedRowHeight("comfortable", 264)).toBeGreaterThan(
+      estimatedRowHeight("comfortable", 178),
+    );
+    // Same column width, tighter block padding: never taller.
+    expect(estimatedRowHeight("compact", 178)).toBeLessThanOrEqual(
+      estimatedRowHeight("comfortable", 178),
+    );
+  });
 
-    expect(CARD_BOX.comfortable.preview).toBe(Number.parseInt(comfortable.get("--mv-density-card-preview-h") as string, 10));
-    expect(CARD_BOX.comfortable.pad).toBe(Number.parseInt(comfortable.get("--mv-density-card-pad") as string, 10));
-    expect(CARD_BOX.comfortable.gap).toBe(Number.parseInt(comfortable.get("--mv-density-card-gap") as string, 10));
+  it("states the unmeasured fallback, and it agrees with the 1440 layout", () => {
+    // Before a container is measured the hook estimates from the narrowest a
+    // card can be - the same number a 1440 comfortable container happens to
+    // produce, so a jsdom test's arithmetic matches a browser's.
+    expect(ESTIMATED_ROW_HEIGHT).toBe(236);
+    expect(ESTIMATED_ROW_HEIGHT).toBe(
+      estimatedRowHeight("comfortable", CARD_BOX.comfortable.minWidth),
+    );
+    expect(ESTIMATED_ROW_HEIGHT).toBe(estimatedRowHeight("comfortable", 178));
+  });
 
-    expect(CARD_BOX.compact.preview).toBe(Number.parseInt(compact.get("--mv-density-card-preview-h") as string, 10));
-    expect(CARD_BOX.compact.pad).toBe(Number.parseInt(compact.get("--mv-density-card-pad") as string, 10));
-    expect(CARD_BOX.compact.gap).toBe(Number.parseInt(compact.get("--mv-density-card-gap") as string, 10));
+  it("survives a missing or nonsense width by measuring from zero", () => {
+    // 0 + 2 x 10 + 38 = 58, rounded up to the next multiple of 4.
+    for (const columnWidth of [0, -10, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(estimatedRowHeight("comfortable", columnWidth), String(columnWidth)).toBe(60);
+    }
   });
 });

@@ -42,8 +42,8 @@ const createFolderMock = vi.mocked(createFolder);
 
 const ENGINEERING = { folderId: "folder-12", label: "Engineering" };
 
-/** The four sources, in the order the panel offers them. */
-const SOURCE_BUTTONS = ["File...", "Folder...", "ZIP...", "Link..."];
+/** The four sources the split button's menu offers, in order. */
+const MENU_SOURCES = ["Files…", "Folder…", "ZIP…", "From a link…"];
 
 /** A stub with the two behaviours label-only cases need: a spy to submit with
  *  and an idle `busy` so the action stays enabled. */
@@ -89,7 +89,8 @@ function pickFiles(
   fireEvent.change(input, { target: { files } });
 }
 
-function openPanel(): void {
+/** The primary half of the split button: opens the dialog on Files. */
+function openDialog(): void {
   fireEvent.click(screen.getByRole("button", { name: "Add files" }));
 }
 
@@ -103,7 +104,11 @@ function controlRegion(): HTMLElement {
   return control;
 }
 
-/** The URL import door's own control, inside the open source group. */
+function dialog(): HTMLElement {
+  return screen.getByRole("dialog", { name: "Add files" });
+}
+
+/** The URL import door's own control, inside the open dialog. */
 function importLinkInput(): HTMLElement | null {
   return screen.queryByRole("textbox", { name: "Import link" });
 }
@@ -122,16 +127,19 @@ afterEach(() => {
 });
 
 describe("AddFilesControl role capability", () => {
-  it("shows the whole write panel, URL import included, to an editor", () => {
-    render(<AddFilesControl canContribute destination={ENGINEERING} uploader={stubUploader()} onUploaded={vi.fn()} />);
-    openPanel();
+  it("shows the whole dialog, URL import included, to an editor", () => {
+    render(
+      <AddFilesControl canContribute destination={ENGINEERING} uploader={stubUploader()} onUploaded={vi.fn()} />,
+    );
+    openDialog();
 
-    for (const name of SOURCE_BUTTONS) {
-      expect(screen.getByRole("button", { name })).toBeTruthy();
+    const panel = within(dialog());
+    for (const name of MENU_SOURCES) {
+      expect(panel.getByRole("button", { name })).toBeTruthy();
     }
-    // The URL-import family that left with three routes is back (Mf-x65b), in
-    // the same panel the local sources live in, behind its own source button.
-    fireEvent.click(screen.getByRole("button", { name: "Link..." }));
+    // The URL-import door is in the same dialog the local sources live in,
+    // behind its own source button.
+    fireEvent.click(panel.getByRole("button", { name: "From a link…" }));
     expect(importLinkInput()).toBeTruthy();
     expect(screen.getByRole("button", { name: "Check the link" })).toBeTruthy();
   });
@@ -148,7 +156,7 @@ describe("AddFilesControl role capability", () => {
 
     // No wrapper, no gap, no reserved space: not even an empty div.
     expect(container.innerHTML).toBe("");
-    for (const name of [...SOURCE_BUTTONS, "Add files"]) {
+    for (const name of [...MENU_SOURCES, "Add files", "More ways to add"]) {
       expect(screen.queryByRole("button", { name })).toBeNull();
     }
     expect(importLinkInput()).toBeNull();
@@ -156,33 +164,41 @@ describe("AddFilesControl role capability", () => {
 });
 
 describe("AddFilesControl sources", () => {
-  it("offers exactly one Add files entry with the four sources, and nothing at all to a viewer", () => {
-    const contributor = render(
+  it("is ONE split button: a primary entry and a menu of the other three sources", () => {
+    const { container } = render(
       <AddFilesControl canContribute destination={ENGINEERING} uploader={stubUploader()} onUploaded={vi.fn()} />,
     );
 
     expect(screen.getAllByRole("button", { name: "Add files" })).toHaveLength(1);
-    // Closed: no panel, no source, no hidden picker is in the DOM.
-    expect(contributor.container.querySelector("[data-add-files-panel]")).toBeNull();
-    expect(contributor.container.querySelectorAll('input[type="file"]')).toHaveLength(0);
+    const disclosure = screen.getByRole("button", { name: "More ways to add" });
+    expect(disclosure.getAttribute("aria-expanded")).toBe("false");
 
-    openPanel();
-    for (const name of SOURCE_BUTTONS) {
-      expect(screen.getByRole("button", { name })).toBeTruthy();
-    }
-    contributor.unmount();
+    // Closed: no dialog, no source, no hidden picker is in the DOM.
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(container.querySelector("[data-add-files-panel]")).toBeNull();
+    expect(container.querySelectorAll('input[type="file"]')).toHaveLength(0);
 
-    const viewer = render(
-      <AddFilesControl
-        canContribute={false}
-        destination={ENGINEERING}
-        uploader={stubUploader()}
-        onUploaded={vi.fn()}
-      />,
+    fireEvent.click(disclosure);
+    expect(screen.getByRole("button", { name: "More ways to add" }).getAttribute("aria-expanded")).toBe(
+      "true",
     );
-    expect(viewer.container.innerHTML).toBe("");
-    expect(screen.queryByRole("button", { name: "Add files" })).toBeNull();
-    expect(viewer.container.querySelectorAll('input[type="file"]')).toHaveLength(0);
+    for (const name of MENU_SOURCES) {
+      expect(screen.getByRole("menuitem", { name })).toBeTruthy();
+    }
+  });
+
+  it("opens the dialog on the source the chevron's menu was asked for", () => {
+    render(
+      <AddFilesControl canContribute destination={ENGINEERING} uploader={stubUploader()} onUploaded={vi.fn()} />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "More ways to add" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "From a link…" }));
+
+    // "From a link…" that landed on a dialog the operator then has to click
+    // again would be a wasted press, so the link panel is already open.
+    expect(dialog()).toBeTruthy();
+    expect(importLinkInput()).toBeTruthy();
   });
 
   it("names the current location as the destination in all three scopes", () => {
@@ -191,17 +207,21 @@ describe("AddFilesControl sources", () => {
     const scopes = [
       {
         destination: uploadDestination(
-          filesScope({ folderId: "folder-12", unfiled: false, folders: [{ id: "folder-12", name: "Engineering" }] }),
+          filesScope({
+            folderId: "folder-12",
+            unfiled: false,
+            folders: [{ id: "folder-12", name: "Engineering" }],
+          }),
         ),
-        expected: "Add to: Engineering",
+        expected: "Engineering",
       },
       {
         destination: uploadDestination(filesScope({ folderId: null, unfiled: true, folders: [] })),
-        expected: "Add to: Unfiled",
+        expected: "Unfiled",
       },
       {
         destination: uploadDestination(filesScope({ folderId: null, unfiled: false, folders: [] })),
-        expected: "Add to: the library root",
+        expected: "the library root",
       },
     ];
 
@@ -214,10 +234,10 @@ describe("AddFilesControl sources", () => {
           onUploaded={vi.fn()}
         />,
       );
-      openPanel();
+      openDialog();
       expect(
         view.container.querySelector("[data-add-files-destination]")?.textContent,
-      ).toBe(scope.expected);
+      ).toBe(`Adding to ${scope.expected}.`);
       view.unmount();
     }
   });
@@ -229,26 +249,30 @@ describe("AddFilesControl staging", () => {
     const { container } = render(
       <AddFilesControl canContribute destination={ENGINEERING} uploader={uploader} onUploaded={vi.fn()} />,
     );
-    openPanel();
+    openDialog();
+
+    // Before a pick the primary cannot act, and says so rather than looking
+    // like the dialog's outcome (§6.1).
+    expect(
+      (screen.getByRole("button", { name: "Choose files" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
 
     pickFiles(container, makeFiles(12));
 
-    // Picking stages. Nothing has been transferred, and the row says exactly
+    // Picking stages. Nothing has been transferred, and the action says exactly
     // what pressing it will do - not "Upload".
     expect(uploader.upload).not.toHaveBeenCalled();
-    const action = within(container.querySelector<HTMLElement>("[data-add-files-staged]")!).getByRole(
-      "button",
+    expect(container.querySelector("[data-add-files-staged]")?.textContent).toBe(
+      "Add 12 files to Engineering",
     );
-    expect(action.textContent).toBe("Add 12 files to Engineering");
+    const action = screen.getByRole("button", { name: "Add 12 files to Engineering" });
 
     fireEvent.click(action);
 
     await waitFor(() => expect(uploader.upload).toHaveBeenCalledTimes(1));
     expect((uploader.upload as unknown as ReturnType<typeof vi.fn>).mock.calls[0][0]).toHaveLength(12);
-    // The staged row clears once the batch is handed over.
-    await waitFor(() =>
-      expect(container.querySelector("[data-add-files-staged]")).toBeNull(),
-    );
+    // The dialog closes once the batch is handed over.
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("hands the labelled batch to the transfer queue", async () => {
@@ -264,12 +288,10 @@ describe("AddFilesControl staging", () => {
     }) as never);
 
     const { container } = render(<RealUploaderHarness folderId="folder-12" label="Engineering" />);
-    openPanel();
+    openDialog();
     pickFiles(container, makeFiles(12));
 
-    fireEvent.click(
-      within(container.querySelector<HTMLElement>("[data-add-files-staged]")!).getByRole("button"),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Add 12 files to Engineering" }));
 
     // The batch is on the app's ONE queue, one row per task, each carrying the
     // folder the label named.
@@ -298,18 +320,14 @@ describe("AddFilesControl staging", () => {
     const { container } = render(
       <AddFilesControl canContribute destination={ENGINEERING} uploader={uploader} onUploaded={vi.fn()} />,
     );
-    openPanel();
+    openDialog();
 
     pickFiles(container, makeFiles(1, () => "bundle.zip"), "zip");
 
-    const action = within(container.querySelector<HTMLElement>("[data-add-files-staged]")!).getByRole(
-      "button",
+    expect(container.querySelector("[data-add-files-staged]")?.textContent).toBe(
+      "Add 1 ZIP to Engineering — choose files",
     );
-    // The members are chosen later in the shared prompt, so the label promises a
-    // choice rather than a total.
-    expect(action.textContent).toBe("Add 1 ZIP to Engineering . choose files");
-
-    fireEvent.click(action);
+    fireEvent.click(screen.getByRole("button", { name: "Add 1 ZIP to Engineering — choose files" }));
     await waitFor(() => expect(uploader.upload).toHaveBeenCalledTimes(1));
     expect((uploader.upload as unknown as ReturnType<typeof vi.fn>).mock.calls[0][0]).toHaveLength(1);
   });
@@ -318,30 +336,29 @@ describe("AddFilesControl staging", () => {
     const { container } = render(
       <AddFilesControl canContribute destination={ENGINEERING} uploader={stubUploader()} onUploaded={vi.fn()} />,
     );
-    openPanel();
+    openDialog();
 
     const files = makeFiles(12);
     files[4] = new File(["x"], "bundle.zip");
     pickFiles(container, files);
 
-    expect(
-      within(container.querySelector<HTMLElement>("[data-add-files-staged]")!).getByRole("button")
-        .textContent,
-    ).toBe("Add 12 files to Engineering . 1 ZIP to choose");
+    expect(container.querySelector("[data-add-files-staged]")?.textContent).toBe(
+      "Add 12 files to Engineering — 1 ZIP to choose",
+    );
   });
 
   it("shows the server plan's own label for a link and never a count of its own", () => {
     const { container } = render(
       <AddFilesControl canContribute destination={ENGINEERING} uploader={stubUploader()} onUploaded={vi.fn()} />,
     );
-    openPanel();
+    openDialog();
 
-    fireEvent.click(screen.getByRole("button", { name: "Link..." }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: "From a link…" }));
 
     // The shipped door, mounted only while its source is open, told where to land.
     expect(urlPanelProps).toHaveLength(1);
     expect(urlPanelProps[0]).toMatchObject({ folderId: "folder-12", canContribute: true });
-    expect(within(controlRegion()).getByRole("textbox", { name: "Import link" })).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "Import link" })).toBeTruthy();
 
     // Nothing of the control's own invents a count while the plan is pending: a
     // link's numbers come from review.members through the operation's label.
@@ -351,14 +368,14 @@ describe("AddFilesControl staging", () => {
     expect(container.querySelector("[data-add-files-staged]")).toBeNull();
 
     // Closing the source unmounts it, so a stale plan can never be submitted.
-    fireEvent.click(screen.getByRole("button", { name: "Link..." }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: "From a link…" }));
     expect(importLinkInput()).toBeNull();
   });
 });
 
 describe("AddFilesControl keyboard contract", () => {
-  it("sits between the breadcrumbs and the toolbar in the tab order, opens with Enter, closes with Escape and gives focus back to its trigger, and renders no control at all while closed", () => {
-    const { container } = render(
+  it("is one tab stop, opens a focus-trapped dialog, and gives focus back on Escape", () => {
+    render(
       <>
         <FolderBreadcrumbs folders={[]} folderId={null} unfiled={false} />
         <AddFilesControl
@@ -379,39 +396,28 @@ describe("AddFilesControl keyboard contract", () => {
     expect(follows(breadcrumbs, control)).toBe(true);
     expect(follows(control, toolbar)).toBe(true);
 
-    // Closed: the trigger is the entry's only tab stop, and no source exists.
+    // Closed: two triggers (the entry and its disclosure) and no source at all.
     const trigger = within(control).getByRole("button", { name: "Add files" });
-    expect(within(control).getAllByRole("button")).toEqual([trigger]);
-    expect(screen.queryByRole("button", { name: "File..." })).toBeNull();
-    expect(container.querySelectorAll('input[type="file"]')).toHaveLength(0);
-    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(within(control).getAllByRole("button")).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "Files…" })).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
 
-    // A plain click is what Enter does to a button; the sources appear in place.
     fireEvent.click(trigger);
-    expect(trigger.getAttribute("aria-expanded")).toBe("true");
-    for (const name of SOURCE_BUTTONS) {
-      expect(screen.getByRole("button", { name })).toBeTruthy();
-    }
-    const panel = container.querySelector<HTMLElement>("[data-add-files-panel]")!;
-    expect(panel.getAttribute("role")).toBe("group");
-    expect(panel.getAttribute("aria-label")).toBe("Add files");
-    expect(panel.getAttribute("aria-modal")).toBeNull();
-    // Not modal, so there is no focus trap to own and no roving tabindex.
-    expect(panel.querySelectorAll('[tabindex="-1"]')).toHaveLength(0);
+
+    // It is a MODAL now: a dialog, focus-trapped, with `aria-modal`. The in-place
+    // group the panel used to be could not hold Tab.
+    const panel = dialog();
+    expect(panel.getAttribute("aria-modal")).toBe("true");
+    expect(within(panel).getByRole("button", { name: "Files…" })).toBeTruthy();
+    // Focus starts on the dialog's first control, not on the page behind it.
+    expect(panel.contains(document.activeElement)).toBe(true);
 
     fireEvent.keyDown(panel, { key: "Escape" });
 
-    expect(container.querySelector("[data-add-files-panel]")).toBeNull();
-    expect(screen.queryByRole("button", { name: "File..." })).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Files…" })).toBeNull();
+    // The operator lands back on the control they opened it with.
     expect(document.activeElement).toBe(trigger);
-
-    // Opening does not move focus, so the first Escape a keyboard user presses
-    // lands on the trigger; it must close the panel and keep focus there.
-    trigger.focus();
-    fireEvent.click(trigger);
-    expect(trigger.getAttribute("aria-expanded")).toBe("true");
-    fireEvent.keyDown(trigger, { key: "Escape" });
-    expect(container.querySelector("[data-add-files-panel]")).toBeNull();
-    expect(document.activeElement).toBe(trigger);
+    expect(control.querySelectorAll('input[type="file"]')).toHaveLength(0);
   });
 });

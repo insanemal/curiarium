@@ -158,7 +158,7 @@ function cardFor(assetId: string): HTMLElement {
 
 /** The card's own selection box, scoped so two cards can never be confused. */
 function checkboxFor(assetId: string): HTMLInputElement {
-  return within(cardFor(assetId)).getByRole("checkbox", { name: "Select" }) as HTMLInputElement;
+  return within(cardFor(assetId)).getByRole("checkbox", { name: /^Select / }) as HTMLInputElement;
 }
 
 function openCardMenu(assetId: string): HTMLElement {
@@ -556,7 +556,7 @@ describe("AssetGrid in project mode", () => {
     const bar = within(screen.getByTestId("bulk-action-bar"));
     expect(bar.getByRole("button", { name: "Remove from project" })).toBeTruthy();
     expect(bar.getByText("1 selected")).toBeTruthy();
-    expect(bar.queryByRole("button", { name: "Delete" })).toBeNull();
+    expect(bar.queryByRole("button", { name: "Delete…" })).toBeNull();
   });
 
   it("still renders every member of a folder-less project (unchanged flat grid)", async () => {
@@ -614,14 +614,17 @@ describe("AssetGrid in project mode", () => {
 
     expect(within(container).queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
     expect(container.querySelector("[data-folder-tiles]")).toBeNull();
+    expect(container.querySelector("[data-subfolder-row]")).toBeNull();
     expect(screen.queryByRole("button", { name: /^Folder:/ })).toBeNull();
-
-    const sortSelect = screen
-      .getAllByRole("combobox")
-      .find(element =>
-        Array.from((element as HTMLSelectElement).options).some(option => option.value === "size"),
-      ) as HTMLSelectElement;
-    expect(Array.from(sortSelect.options).map(option => option.value)).not.toContain("folder");
+    // Sorting by folder is a folder affordance too: membership IS a project's
+    // scope, so there is nothing to group by.
+    const sort = screen.getByRole("combobox", { name: "Sort" }) as HTMLSelectElement;
+    expect(Array.from(sort.options).map(option => option.value)).toEqual([
+      "name",
+      "size",
+      "creator",
+      "type",
+    ]);
   });
 
   it("ignores file drags instead of offering an upload", async () => {
@@ -652,10 +655,9 @@ describe("AssetGrid in project mode", () => {
     projectGrid();
     await screen.findByText("Calibration cube");
 
-    fireEvent.change(screen.getByPlaceholderText("Search title, filename, notes..."), {
-      target: { value: "cube" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    const search = screen.getByRole("searchbox", { name: "Search" });
+    fireEvent.change(search, { target: { value: "cube" } });
+    fireEvent.keyDown(search, { key: "Enter" });
 
     await waitFor(() =>
       expect(listProjectAssetsMock).toHaveBeenLastCalledWith(
@@ -680,10 +682,9 @@ describe("AssetGrid in project mode", () => {
     // A submitted query that matched nothing is an empty result, not an empty
     // project, so the empty-project copy must stay off.
     expect(await screen.findByText("This project has no files yet.")).toBeTruthy();
-    fireEvent.change(screen.getByPlaceholderText("Search title, filename, notes..."), {
-      target: { value: "nothing-matches" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    const search = screen.getByRole("searchbox", { name: "Search" });
+    fireEvent.change(search, { target: { value: "nothing-matches" } });
+    fireEvent.keyDown(search, { key: "Enter" });
 
     await waitFor(() => expect(screen.queryByText("This project has no files yet.")).toBeNull());
   });
@@ -694,8 +695,10 @@ describe("AssetGrid in project mode", () => {
 
     projectGrid();
 
-    // The creator select is mounted in project mode too, so a creator that
-    // matches nothing in this project is an empty result, not an empty project.
+    // The creator filter is behind the "Creator" chip now; opening it mounts
+    // the select, which is in project mode too, so a creator that matches
+    // nothing in this project is an empty result, not an empty project.
+    fireEvent.click(await screen.findByRole("button", { name: "Creator" }));
     const creatorSelect = await screen.findByRole("combobox", { name: "Creator" });
     expect(await screen.findByText("This project has no files yet.")).toBeTruthy();
     fireEvent.change(creatorSelect, { target: { value: "Ada" } });
@@ -719,7 +722,9 @@ describe("AssetGrid in project mode", () => {
     projectGrid();
     await screen.findByText("This project has no files yet.");
 
-    // A tag chip that matches nothing is an empty result, not an empty project.
+    // Tag chips live behind the "Tag" chip now. A tag chip that matches
+    // nothing is an empty result, not an empty project.
+    fireEvent.click(await screen.findByRole("button", { name: "Tag" }));
     fireEvent.click(await screen.findByRole("button", { name: "pla" }));
 
     const filterBlock = await waitFor(() => {
@@ -823,7 +828,7 @@ describe("AssetGrid project membership", () => {
     renderProjectGrid({ onProjectsChanged });
     await screen.findByText("Calibration cube");
 
-    for (const box of screen.getAllByRole("checkbox", { name: "Select" })) {
+    for (const box of screen.getAllByRole("checkbox", { name: /^Select / })) {
       fireEvent.click(box);
     }
     const bar = within(screen.getByTestId("bulk-action-bar"));
@@ -873,10 +878,10 @@ describe("AssetGrid project membership", () => {
     expect(screen.queryByRole("button", { name: /delete/i })).toBeNull();
     fireEvent.keyDown(menu, { key: "Escape" });
 
-    fireEvent.click(screen.getAllByRole("checkbox", { name: "Select" })[0]);
+    fireEvent.click(screen.getAllByRole("checkbox", { name: /^Select / })[0]);
     const bar = within(screen.getByTestId("bulk-action-bar"));
     expect(bar.getByRole("button", { name: "Remove from project" })).toBeTruthy();
-    expect(bar.queryByRole("button", { name: "Delete" })).toBeNull();
+    expect(bar.queryByRole("button", { name: "Delete…" })).toBeNull();
   });
 
   it("keeps the flat grid virtualised for a large project", async () => {
@@ -1112,7 +1117,7 @@ describe("AssetGrid project membership", () => {
     // card first; Select all then fills in the rest of the loaded window.
     fireEvent.click(checkboxFor("a1"));
     const bar = within(screen.getByTestId("bulk-action-bar"));
-    fireEvent.click(bar.getByRole("button", { name: "Select all" }));
+    fireEvent.click(bar.getByRole("button", { name: /^Select all / }));
 
     await waitFor(() => expect(bar.getByText("2 selected")).toBeTruthy());
     expect(checkboxFor("a1").checked).toBe(true);
@@ -1179,7 +1184,7 @@ describe("AssetGrid project picker hand-off", () => {
    * sequence `AssetGrid.projectPicker.test.tsx` drives.
    */
   async function openPickerFromCard(utils: RenderResult): Promise<HTMLElement> {
-    const boxes = screen.getAllByRole("checkbox", { name: "Select" });
+    const boxes = screen.getAllByRole("checkbox", { name: /^Select / });
     expect(boxes).toHaveLength(2);
     boxes.forEach(box => fireEvent.click(box));
     return openPickerFromMenu(utils);

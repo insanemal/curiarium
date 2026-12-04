@@ -1,15 +1,17 @@
 import React from "react";
+import { AlertTriangle } from "lucide-react";
 
 import type { Asset } from "../../lib/api";
 import { navigate } from "../../lib/navigation";
 import { assetHref } from "../../lib/route";
 import { useFileGrants } from "../../lib/useFileGrants";
 import Link from "../Link";
-import TagBadge from "../TagBadge";
+import Badge from "../primitives/Badge";
+import Checkbox from "../primitives/Checkbox";
 import CardMenu, { type CardMenuItem, type CardMenuSection } from "./CardMenu";
-import { ENGRAVING_EXTS, MODEL_EXTS, extOf } from "./assetGridMeta";
-import { cardFacts } from "./cardFacts";
-import { PreparedPrintSummary, renderPreviewContent } from "./preview";
+import { ENGRAVING_EXTS, MODEL_EXTS, extOf, formatMissingSince } from "./assetGridMeta";
+import { cardFactSegments, preparedBadgeLine } from "./cardFacts";
+import { renderPreviewContent } from "./preview";
 import type { AssetCardProps } from "./assetCardProps";
 
 type Props = AssetCardProps & {
@@ -20,6 +22,35 @@ type Props = AssetCardProps & {
   onRemoveFromProject?: (asset: Asset) => void;
 };
 
+/**
+ * One asset in the grid: a square preview, the name, and ONE fact line.
+ *
+ * The card this replaced spent seven stacked blocks on the same asset - a
+ * height-fixed preview, a "File missing" banner, a prepared-print summary box,
+ * the name, the fact line, the filename, the attribution line, a tag row and a
+ * footer holding a visible "Select" label. Every one of those was a second copy
+ * of something the asset page already states, and together they made a card
+ * three times the height of its own picture (SCREENS §1, F26).
+ *
+ * What is left is what the design asks for:
+ *
+ * - `.preview` is `aspect-ratio: 1/1`, so the card's height follows its column
+ *   width. That is the whole reason `estimatedRowHeight` takes a width.
+ * - `.over` carries the two controls: a `Select {name}` checkbox and the
+ *   `More actions` menu. They are overlaid rather than stacked so they cost no
+ *   height, and they are always reachable by keyboard - `.card:focus-within`
+ *   reveals them, which is what stops a mouse-only affordance becoming a
+ *   keyboard-only dead end.
+ * - `.state` carries at most two badges, on the art: the danger `Missing` word
+ *   and one neutral `Prepared` word whose full line lives in its `title`.
+ * - `.body` is the name `Link` and one `.facts` line. The filename, the
+ *   attribution, the tag row and the "No tags" placeholder are gone: the design
+ *   puts all four on the asset page, and a card grid reads by picture and name.
+ *
+ * Nothing is hidden to look tidy. A missing file, a prepared print and a
+ * supporting-file count all still announce themselves; they just say it in one
+ * line instead of five.
+ */
 const AssetCard = React.memo(function AssetCard({
   item,
   canContribute,
@@ -141,10 +172,22 @@ const AssetCard = React.memo(function AssetCard({
     sections.push({ items: destructiveItems });
   }
 
+  const missingLine = item.missing_since
+    ? `Missing since ${formatMissingSince(item.missing_since)}`
+    : null;
+  const preparedLine = item.prepared_print ? preparedBadgeLine(item.prepared_print) : null;
+
   return (
-    <div
-      className="rounded-lg border border-panel overflow-hidden bg-panel-soft"
+    <article
+      className={[
+        "card",
+        selected ? "is-selected" : null,
+        item.missing_since ? "is-missing" : null,
+      ]
+        .filter(Boolean)
+        .join(" ")}
       data-asset-id={item.id}
+      data-selected={selected ? "true" : undefined}
     >
       {/* ONE door, and it is the address. The title is a real `<a href>` (so it
           is copyable, openable in a new tab and readable by a link-aware app),
@@ -152,63 +195,48 @@ const AssetCard = React.memo(function AssetCard({
           no query and no side-channel store: the URL is the only navigation
           state, which is what makes a card shareable (ADR 0012/0013). */}
       <div
-        className="asset-card-preview relative cursor-pointer"
+        className="preview"
         onDoubleClick={() => navigate(assetHref(item.id))}
         title="Double-click to open"
-        onClick={event => event.stopPropagation()}
       >
         {renderPreviewContent(item, "card", theme, previewMode, onAssetChanged)}
-      </div>
-      {item.missing_since && (
-        <div
-          role="status"
-          className="m-3 mb-0 rounded-md border border-danger bg-danger-soft px-3 py-2 text-sm"
-        >
-          <span className="font-semibold text-danger">File missing</span>
-        </div>
-      )}
-      <div className="asset-card-body flex flex-col">
-        {item.prepared_print && <PreparedPrintSummary prepared={item.prepared_print} />}
-        <Link
-          to={assetHref(item.id)}
-          className="truncate text-sm font-medium"
-          title={`${item.name} · ${item.filename}`}
-        >
-          {item.name}
-        </Link>
-        <div className="text-[11px] truncate text-subtle" data-card-facts>
-          {cardFacts(item).join(" · ")}
-        </div>
-        <div className="text-[11px] truncate text-subtle" title={item.filename}>
-          {item.filename}
-        </div>
-        {(item.creator || item.created_by) && (
-          <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted">
-            {item.creator && <span>By {item.creator}</span>}
-            {item.created_by && <span>Added by {item.created_by}</span>}
-          </div>
-        )}
-        <div className="flex flex-wrap gap-1">
-          {item.tags.length ? (
-            item.tags.map(tag => <TagBadge key={tag} tag={tag} />)
-          ) : (
-            <span className="text-xs opacity-60">No tags</span>
-          )}
-        </div>
-        <div className="flex items-center justify-between gap-2">
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={selected}
-              onChange={() => onToggleSelected(item.id)}
-              className="w-4 h-4"
-            />
-            <span>Select</span>
-          </label>
+        <div className="over">
+          <Checkbox
+            checked={selected}
+            onChange={() => onToggleSelected(item.id)}
+            ariaLabel={`Select ${item.name}`}
+            className="check"
+          />
           <CardMenu label="More actions" sections={sections} />
         </div>
+        {(missingLine || preparedLine) && (
+          <div className="state">
+            {/* The word, not a colour, and the art under it - never the word -
+                loses contrast. A danger word at 50 % opacity would fail AA. */}
+            {missingLine && (
+              <Badge tone="danger" icon={AlertTriangle} title={missingLine} aria-label={missingLine}>
+                Missing
+              </Badge>
+            )}
+            {preparedLine && (
+              <Badge tone="neutral" title={preparedLine} aria-label={preparedLine}>
+                Prepared
+              </Badge>
+            )}
+          </div>
+        )}
       </div>
-    </div>
+      <div className="body">
+        <Link to={assetHref(item.id)} className="name" title={item.filename}>
+          {item.name}
+        </Link>
+        <div className="facts num" data-card-facts>
+          {cardFactSegments(item).map(segment => (
+            <span key={segment}>{segment}</span>
+          ))}
+        </div>
+      </div>
+    </article>
   );
 });
 

@@ -64,9 +64,6 @@ function densityTokens(block: string): Map<string, string> {
 }
 
 const TOKEN_NAMES = [
-  "--mv-density-card-pad",
-  "--mv-density-card-gap",
-  "--mv-density-card-preview-h",
   "--mv-density-row-pad-y",
   "--mv-density-row-thumb",
   "--mv-density-rail-row-min-h",
@@ -74,10 +71,11 @@ const TOKEN_NAMES = [
   "--mv-density-rail-pad-x",
 ];
 
-/** The three tokens used as a height/min-height, whose compact value must keep
- *  the existing 32px hit-target floor (`h-8` controls). */
+/** The height-bearing token whose compact value must keep the 32px hit-target
+ *  floor (`h-8` controls). The card's preview left this list with 3b: it is now
+ *  the square `aspect-ratio` of a `--mv-card-min` track, so it has no height
+ *  token of its own to floor. */
 const HEIGHT_TOKENS = [
-  "--mv-density-card-preview-h",
   "--mv-density-row-thumb",
   "--mv-density-rail-row-min-h",
 ];
@@ -235,7 +233,7 @@ describe("index.css density tokens", () => {
   const comfortable = densityTokens(BLOCKS.get("html") ?? "");
   const compact = densityTokens(BLOCKS.get('html[data-density="compact"]') ?? "");
 
-  it("declares all eight density tokens on `html` and on the compact block", () => {
+  it("declares all five density tokens on `html` and on the compact block", () => {
     for (const name of TOKEN_NAMES) {
       expect(comfortable.has(name), `html is missing ${name}`).toBe(true);
       expect(compact.has(name), `compact is missing ${name}`).toBe(true);

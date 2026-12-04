@@ -1,100 +1,131 @@
 /**
- * Pure geometry for the virtualized asset grid.
+ * Pure geometry for the virtualized asset grid and list.
  *
- * The grid is chunked into fixed rows of `cols` cards. Row heights are not
- * assumed to be uniform (missing banner, prepared-print block, expanded
- * supporting files, wrapped tags and the notes editor all change a card's
- * height), so callers measure them and feed the measurements back here as a
- * sparse `heights` array: `0`/`undefined` means "not measured yet" and the
- * estimate is used instead.
+ * Both views are chunked into fixed rows: the grid's rows hold `cols` cards, the
+ * list's hold one row each. Row heights are not assumed to be uniform (a card's
+ * square preview follows the column width; a list row can wrap; an expanded
+ * supporting-files block or a notes editor changes either), so callers measure
+ * them and feed the measurements back here as a sparse `heights` array:
+ * `0`/`undefined` means "not measured yet" and the estimate is used instead.
  *
- * Everything in this module is pure so the geometry can be unit-tested
- * without a DOM. The density import is `import type` only, so it is erased at
- * compile time and this module stays free of React and of the DOM.
+ * Everything in this module is pure so the geometry can be unit-tested without
+ * a DOM. The density import is `import type` only, so it is erased at compile
+ * time and this module stays free of React and of the DOM.
  */
 
 import type { Density } from "./density";
 
-/** Minimum width of one card, mirrored by the grid's `grid-template-columns`. */
-export const CARD_MIN_WIDTH_PX = 260;
-/** Gap between cards and between rows, mirrored by Tailwind's `gap-4`. */
-export const GRID_GAP_PX = 16;
 /** Extra rows rendered above and below the viewport (and the column count). */
 export const OVERSCAN_ROWS = 2;
+/** Gap between cards and between rows, mirrored by `components.css` `.grid`. */
+export const GRID_GAP_PX = 12;
 
-/** A card's 1 px border on each side. */
-export const CARD_BORDER_PX = 2;
-/** The name line (`text-sm`). */
-export const CARD_NAME_PX = 20;
-/** The fact line (`text-[11px]`). */
-export const CARD_FACT_PX = 15;
-/** The filename line (`text-[11px]`). */
-export const CARD_FILENAME_PX = 15;
-/** The attribution line (`text-xs`). */
-export const CARD_ATTRIBUTION_PX = 16;
-/** The tag row: a `TagBadge` or the "No tags" span. */
-export const CARD_TAG_ROW_PX = 22;
-/** The footer row: the `Select` checkbox and the kebab trigger. */
-export const CARD_FOOTER_PX = 28;
-/** How many `gap`-sized gaps separate the body's blocks. */
-export const CARD_BODY_GAPS = 5;
+/** The density-dependent width terms of one card, in CSS pixels. */
+export type CardBox = {
+  /** The minimum track width `--mv-card-min` the auto-fill grid packs to. */
+  minWidth: number;
+  /** `--mv-card-pad`, the body's block AND inline padding. */
+  pad: number;
+};
 
 /**
- * The density-dependent part of a card's box, in CSS pixels: the preview's
- * height and the body's padding and gap. These are the SAME numbers the
- * stylesheet's `--mv-density-*` tokens carry, so the estimate below cannot
- * drift from what the card actually renders.
+ * `--mv-card-min` / `--mv-card-pad`, one entry per density. These are the SAME
+ * numbers `index.css` declares on `html` and `html[data-density="compact"]`, so
+ * the column count and the row estimate cannot drift from what the card lays
+ * out. `virtualGrid.test.ts` parses the stylesheet and fails if they do.
  */
-export const CARD_BOX = {
-  comfortable: { preview: 160, pad: 12, gap: 8 },
-  compact: { preview: 128, pad: 8, gap: 6 },
-} as const;
-
-/** Sum of the density-independent vertical terms of a card's box. */
-export const CARD_FIXED_PX =
-  CARD_BORDER_PX +
-  CARD_NAME_PX +
-  CARD_FACT_PX +
-  CARD_FILENAME_PX +
-  CARD_ATTRIBUTION_PX +
-  CARD_TAG_ROW_PX +
-  CARD_FOOTER_PX;
+export const CARD_BOX: Record<Density, CardBox> = {
+  comfortable: { minWidth: 176, pad: 10 },
+  compact: { minWidth: 140, pad: 8 },
+};
 
 /**
- * Height assumed for a row until it has actually been measured, itemised from
- * the card's box for `density` and rounded up to a multiple of 4.
+ * The card's density-independent vertical terms UNDER the square preview: the
+ * name line (`--mv-lh-sm`, 18 px), the fact line's 2 px top margin and the fact
+ * line itself (18 px).
+ *
+ * The card's two 1 px borders are deliberately NOT here. The preview is
+ * `aspect-ratio: 1/1` inside those borders, so it measures `columnWidth - 2`
+ * and the borders cancel exactly against the 2 px it loses. Adding them would
+ * double-count.
+ */
+export const CARD_TEXT_PX = 38;
+
+/** `--mv-row-h`, the height of one list row, per density. */
+export const ROW_HEIGHT: Record<Density, number> = { comfortable: 36, compact: 28 };
+
+/** The density's list-row height: `--mv-row-h`, 36 comfortable / 28 compact. */
+export function rowHeight(density: Density): number {
+  return ROW_HEIGHT[density];
+}
+
+function finiteOrZero(value: number): number {
+  return Number.isFinite(value) ? Math.max(0, value) : 0;
+}
+
+/**
+ * Number of columns an auto-fill grid of `minWidth` tracks fits in `width` CSS
+ * pixels, i.e. how many `minWidth + gap` strides fit once `gap` is added to the
+ * container for the trailing gutter the last column does not occupy.
+ */
+export function colsForWidth(width: number, density: Density = "comfortable"): number {
+  const safeWidth = finiteOrZero(width);
+  const { minWidth } = CARD_BOX[density];
+  return Math.max(
+    1,
+    Math.floor((safeWidth + GRID_GAP_PX) / (minWidth + GRID_GAP_PX)),
+  );
+}
+
+/**
+ * The width one card of that grid actually gets: the container less the gaps
+ * between the columns, shared out. This is the number the card's square preview
+ * is as wide as, so it is what the row estimate starts from.
+ */
+export function columnWidthFor(width: number, density: Density = "comfortable"): number {
+  const safeWidth = finiteOrZero(width);
+  const cols = colsForWidth(safeWidth, density);
+  return (safeWidth - GRID_GAP_PX * (cols - 1)) / cols;
+}
+
+/**
+ * Height assumed for a grid row until it has actually been measured: the card's
+ * outer width, plus its block padding twice, plus {@link CARD_TEXT_PX}, rounded
+ * up to a multiple of 4.
  *
  * The box is DERIVED, not measured: there is no browser harness in
  * `curiarium/web` and jsdom returns zero rects, so the estimate is built from
- * the same tokens the card's CSS uses - the density's preview height plus two
- * paddings plus the fixed type/footer terms plus one gap per body gap. A
- * slight overshoot is safer than an undershoot for scroll stability; the
- * grouped mode is the non-virtualised safety net.
+ * the same tokens the card's CSS uses. The derivation, at 1440 px in Neon
+ * Purple's comfortable density: the rail takes 264 and the page's gutter 24 a
+ * side, leaving 1128; six 176 px tracks plus five 12 px gaps fit exactly, so a
+ * column is (1128 - 60) / 6 = 178; 178 + 2 x 10 + 38 = 236. Compact at 1144:
+ * seven 140 px tracks plus six 12 px gaps fit, so a column is 1072 / 7; rounded
+ * to 153 that is 153 + 2 x 8 + 38 = 207, and rounding up to the next multiple of
+ * 4 gives 208.
+ *
+ * A slight overshoot is safer than an undershoot for scroll stability; the
+ * grouped mode is the non-virtualised safety net. Residual error self-corrects
+ * through the row observers.
  */
-export function estimatedRowHeight(density: Density): number {
-  const box = CARD_BOX[density];
-  const raw =
-    box.preview +
-    2 * box.pad +
-    CARD_FIXED_PX +
-    CARD_BODY_GAPS * box.gap;
+export function estimatedRowHeight(density: Density, columnWidth: number): number {
+  const raw = Math.round(finiteOrZero(columnWidth)) + 2 * CARD_BOX[density].pad + CARD_TEXT_PX;
   return Math.ceil(raw / 4) * 4;
 }
 
-/** The default (comfortable) row height: 344 px. */
-export const ESTIMATED_ROW_HEIGHT = estimatedRowHeight("comfortable");
+/**
+ * The estimate a grid uses before its container has been measured at all - the
+ * first paint, and every jsdom render. It is the comfortable density's estimate
+ * at its minimum column width, which happens to be the same 236 a 1440 px
+ * comfortable container measures, so a test's arithmetic and a browser's layout
+ * agree.
+ */
+export const ESTIMATED_ROW_HEIGHT = estimatedRowHeight(
+  "comfortable",
+  CARD_BOX.comfortable.minWidth,
+);
 
 function isPositive(value: number | undefined): value is number {
   return typeof value === "number" && Number.isFinite(value) && value > 0;
-}
-
-/** Number of cards per row for a container of `width` CSS pixels. */
-export function colsForWidth(width: number): number {
-  const safeWidth = Number.isFinite(width) ? Math.max(0, width) : 0;
-  return Math.max(
-    1,
-    Math.floor((safeWidth + GRID_GAP_PX) / (CARD_MIN_WIDTH_PX + GRID_GAP_PX)),
-  );
 }
 
 /** Split a flat item list into rows of at most `cols` items (at least 1). */

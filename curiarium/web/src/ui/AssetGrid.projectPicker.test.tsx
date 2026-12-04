@@ -112,8 +112,9 @@ const hundredAssets: Asset[] = Array.from({ length: 100 }, (_, index) =>
 );
 
 function cardCheckboxes(): HTMLInputElement[] {
-  // The files-mode toolbar also renders a checkbox, so name-scope to card selectors.
-  return screen.getAllByRole("checkbox", { name: "Select" }) as HTMLInputElement[];
+  // Every card's box is named "Select <asset name>"; the "Not in any project"
+  // filter is a Chip button now, so only the cards carry checkboxes.
+  return screen.getAllByRole("checkbox", { name: /^Select / }) as HTMLInputElement[];
 }
 
 beforeEach(() => {
@@ -168,7 +169,7 @@ describe("AssetGrid add-to-project", () => {
     // The bulk bar only renders once something is selected.
     fireEvent.click(cardCheckboxes()[0]);
     const bar = within(screen.getByTestId("bulk-action-bar"));
-    fireEvent.click(bar.getByRole("button", { name: "Select all" }));
+    fireEvent.click(bar.getByRole("button", { name: /^Select all / }));
     expect(screen.getByText("100 selected")).toBeTruthy();
 
     fireEvent.click(bar.getByRole("button", { name: "Add to project…" }));

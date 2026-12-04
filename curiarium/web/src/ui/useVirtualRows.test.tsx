@@ -6,9 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setDensity } from "../lib/density";
 import {
+  CARD_BOX,
   ESTIMATED_ROW_HEIGHT,
   GRID_GAP_PX,
   OVERSCAN_ROWS,
+  ROW_HEIGHT,
   chunkRows,
   computeVirtualWindow,
   estimatedRowHeight,
@@ -85,14 +87,24 @@ type GridProps = {
   scrollElementRef: React.RefObject<HTMLElement | null>;
   items: readonly Item[];
   onCardClick?: (id: string) => void;
+  /** Which view is being virtualised; the harness renders both the same way. */
+  mode?: "grid" | "list";
+  /** Seed column count; the default three matches `makeItems(47)`'s 16 rows. */
+  colsSeed?: number;
 };
 
 /** Renders the hook's window the way the grid does, without the grid's API. */
-function Grid({ scrollElementRef, items, onCardClick }: GridProps) {
-  const virtual = useVirtualRows({ scrollElementRef, items, cols: 3 });
+function Grid({ scrollElementRef, items, onCardClick, mode = "grid", colsSeed = 3 }: GridProps) {
+  const virtual = useVirtualRows({ scrollElementRef, items, cols: colsSeed, mode });
   const rows = chunkRows(items, virtual.cols);
   return (
-    <div ref={virtual.setGridWrapRef} data-virtual-grid>
+    <div
+      ref={virtual.setGridWrapRef}
+      data-virtual-grid
+      data-gap={virtual.gap}
+      data-cols={virtual.cols}
+      style={{ display: "flex", flexDirection: "column", gap: virtual.gap }}
+    >
       {/* The two spacers the real grid paints, so a test can read the exact
           geometry the hook reports instead of inferring it from row indexes. */}
       <div data-top-spacer style={{ height: virtual.topSpacer }} />
@@ -414,8 +426,8 @@ describe("density changes (Mf-2h7w)", () => {
 
   it("invalidates the measured heights and re-anchors when the density changes", async () => {
     const { scroller, comfortableStride } = await scrollAndMeasure();
-    const comfortable = estimatedRowHeight("comfortable");
-    const compact = estimatedRowHeight("compact");
+    const comfortable = estimatedRowHeight("comfortable", CARD_BOX.comfortable.minWidth);
+    const compact = estimatedRowHeight("compact", CARD_BOX.compact.minWidth);
     const compactStride = compact + GRID_GAP_PX;
 
     // The measurement is live before the switch.
@@ -475,7 +487,7 @@ describe("density changes (Mf-2h7w)", () => {
 
   it("keeps comfortable geometry when the density never changes", async () => {
     const { scroller, comfortableStride } = await scrollAndMeasure();
-    const comfortable = estimatedRowHeight("comfortable");
+    const comfortable = estimatedRowHeight("comfortable", CARD_BOX.comfortable.minWidth);
     const heights = heightsWithTallRow(ROWS_OF_47, MEASURED_ROW, MEASURED_HEIGHT);
 
     // No density change: nothing re-anchors and the measurement stays live, so
@@ -494,6 +506,201 @@ describe("density changes (Mf-2h7w)", () => {
     expect(scroller.scrollTop).toBe(MEASURED_ROW * comfortableStride);
     expect(bottomSpacerHeight()).toBeCloseTo(
       expectedBottomSpacer(heights, comfortable, MEASURED_ROW * comfortableStride),
+      5,
+    );
+  });
+});
+
+describe("view mode and measured width (Mf-gg4t)", () => {
+  beforeEach(() => {
+    installMemoryStorage();
+    window.localStorage.clear();
+    document.documentElement.removeAttribute("data-density");
+    FakeResizeObserver.instances = [];
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+  });
+
+  afterEach(() => {
+    cleanup();
+    document.documentElement.removeAttribute("data-density");
+    window.localStorage.clear();
+    vi.unstubAllGlobals();
+  });
+
+  /** Mount the harness and arm the scroller; returns the pieces a test needs. */
+  function mount(items: readonly Item[], props: Partial<GridProps> = {}) {
+    const scrollElementRef = createRef<HTMLDivElement>();
+    const view = render(
+      <div ref={scrollElementRef} data-testid="scroller">
+        <Grid scrollElementRef={scrollElementRef} items={items} {...props} />
+      </div>,
+    );
+    const scroller = document.querySelector<HTMLElement>('[data-testid="scroller"]');
+    if (!scroller) throw new Error("scroll harness did not mount");
+    armScroller(scroller);
+    stubGridRect(scroller);
+    return { scrollElementRef, scroller, view };
+  }
+
+  function gridWrap(): HTMLElement {
+    const wrap = document.querySelector<HTMLElement>("[data-virtual-grid]");
+    if (!wrap) throw new Error("grid wrapper not rendered");
+    return wrap;
+  }
+
+  /** Bottom spacer for one item per row, with no gap between the rows. */
+  function expectedListBottomSpacer(rowCount: number, estimate: number, scrollTop: number): number {
+    const heights = new Array<number>(rowCount).fill(0);
+    const tops = rowOffsets(heights, estimate, 0);
+    const total = rowsTotal(heights, estimate, 0);
+    const window = computeVirtualWindow({
+      offset: scrollTop,
+      viewportHeight: 768,
+      tops,
+      total,
+      overscanRows: OVERSCAN_ROWS,
+    });
+    if (window.endRow < 0 || window.endRow >= tops.length - 1) return 0;
+    return Math.max(0, total - tops[window.endRow]);
+  }
+
+  it("puts one item per row, with no gap and the list row height", async () => {
+    const items = makeItems(47);
+    const { scroller } = mount(items, { mode: "list" });
+
+    // The three numbers that make the list a list and not a one-column grid.
+    expect(gridWrap().getAttribute("data-cols")).toBe("1");
+    expect(gridWrap().getAttribute("data-gap")).toBe("0");
+
+    expect(bottomSpacerHeight()).toBeCloseTo(
+      expectedListBottomSpacer(47, ROW_HEIGHT.comfortable, 0),
+      5,
+    );
+
+    // 47 rows of 36px, and not a gap anywhere: the total is the row height
+    // times the count, exactly.
+    await scrollTo(scroller, 47 * ROW_HEIGHT.comfortable - 1);
+    const rows = rowIndexes();
+    expect(rows[rows.length - 1]).toBe(46);
+    expect(document.querySelector('[data-card-id="asset-46"]')).toBeTruthy();
+  });
+
+  it("uses the compact row height in list mode", async () => {
+    act(() => setDensity("compact"));
+    const items = makeItems(47);
+    mount(items, { mode: "list" });
+
+    expect(bottomSpacerHeight()).toBeCloseTo(
+      expectedListBottomSpacer(47, ROW_HEIGHT.compact, 0),
+      5,
+    );
+    // 28 is the compact --mv-row-h, so the reserved height is strictly shorter
+    // than the comfortable list's.
+    expect(expectedListBottomSpacer(47, ROW_HEIGHT.compact, 0)).toBeLessThan(
+      expectedListBottomSpacer(47, ROW_HEIGHT.comfortable, 0),
+    );
+  });
+
+  it("derives the estimate from the measured width, not the seed", async () => {
+    const items = makeItems(47);
+    mount(items, { mode: "grid", colsSeed: 3 });
+
+    expect(gridWrap().getAttribute("data-cols")).toBe("3");
+
+    const width = 1128;
+    act(() => FakeResizeObserver.trigger(gridWrap(), { width }));
+
+    // Six 176px tracks plus five 12px gaps: the auto-fill count for 1128.
+    expect(gridWrap().getAttribute("data-cols")).toBe("6");
+
+    const column = (width - GRID_GAP_PX * 5) / 6;
+    const estimate = estimatedRowHeight("comfortable", column);
+    const heights = new Array<number>(Math.ceil(47 / 6)).fill(0);
+    expect(bottomSpacerHeight()).toBeCloseTo(
+      expectedBottomSpacer(heights, estimate, 0),
+      5,
+    );
+  });
+
+  it("moves the column count and the estimate together on a density x width gesture", async () => {
+    const items = makeItems(47);
+    mount(items, { mode: "grid" });
+
+    const comfortableWidth = 1128;
+    act(() => FakeResizeObserver.trigger(gridWrap(), { width: comfortableWidth }));
+    const comfortableCols = gridWrap().getAttribute("data-cols");
+
+    // One gesture: the operator both switches density and the window resizes.
+    // Both halves move cols AND the estimate, and neither may be computed from
+    // the other's stale pair.
+    act(() => {
+      setDensity("compact");
+      FakeResizeObserver.trigger(gridWrap(), { width: 1144 });
+    });
+
+    expect(comfortableCols).toBe("6");
+    expect(gridWrap().getAttribute("data-cols")).toBe("7");
+    const compactSpacer = bottomSpacerHeight();
+
+    const compactColumn = (1144 - GRID_GAP_PX * 6) / 7;
+    const compactEstimate = estimatedRowHeight("compact", compactColumn);
+    const compactRows = new Array<number>(Math.ceil(47 / 7)).fill(0);
+    expect(bottomSpacerHeight()).toBeCloseTo(
+      expectedBottomSpacer(compactRows, compactEstimate, 0),
+      5,
+    );
+
+    // The optimistic mix - compact columns with the comfortable estimate, or
+    // the reverse - is a different number, so the pair above is discriminating.
+    expect(compactSpacer).not.toBeCloseTo(
+      expectedBottomSpacer(compactRows, estimatedRowHeight("comfortable", compactColumn), 0),
+      5,
+    );
+  });
+
+  it("discards every measured height when the mode changes", async () => {
+    const items = makeItems(47);
+    // One column in BOTH modes, so `cols` is unchanged and `mode` is the only
+    // thing that can invalidate the cache.
+    const { scrollElementRef, scroller, view } = mount(items, {
+      mode: "grid",
+      colsSeed: 1,
+    });
+
+    const rowIndex = 4;
+    const stride = ESTIMATED_ROW_HEIGHT + GRID_GAP_PX;
+    await scrollTo(scroller, rowIndex * stride);
+
+    const row = document.querySelector<HTMLElement>(`[data-row-index="${rowIndex}"]`);
+    if (!row) throw new Error("the measured row is not rendered");
+    act(() => FakeResizeObserver.trigger(row, { height: MEASURED_HEIGHT }));
+
+    const measured = heightsWithTallRow(47, rowIndex, MEASURED_HEIGHT);
+    expect(bottomSpacerHeight()).toBeCloseTo(
+      expectedBottomSpacer(measured, ESTIMATED_ROW_HEIGHT, rowIndex * stride),
+      5,
+    );
+
+    // Same items, same one column, other mode: every row boundary moved, so the
+    // measurement is a height this view does not have.
+    const tree = (mode: "grid" | "list") => (
+      <div ref={scrollElementRef} data-testid="scroller">
+        <Grid scrollElementRef={scrollElementRef} items={items} mode={mode} colsSeed={1} />
+      </div>
+    );
+    view.rerender(tree("list"));
+    await flushFrame();
+    await scrollTo(scroller, scroller.scrollTop);
+
+    // The cache is empty and the list's own geometry is what is reserved: the
+    // 900px measurement contributes nothing.
+    expect(bottomSpacerHeight()).toBeCloseTo(
+      expectedListBottomSpacer(47, ROW_HEIGHT.comfortable, scroller.scrollTop),
+      5,
+    );
+    expect(bottomSpacerHeight()).not.toBeCloseTo(
+      expectedListBottomSpacer(47, ROW_HEIGHT.comfortable, scroller.scrollTop) +
+        (MEASURED_HEIGHT - ESTIMATED_ROW_HEIGHT),
       5,
     );
   });

@@ -823,7 +823,10 @@ describe("App missing queue coherence (Mf-1tx3)", () => {
     await waitFor(() => expect(badgeText()).toBe("1"));
 
     const card = await findCard(missingAsset.id);
-    expect(within(card).getByText("File missing")).toBeTruthy();
+    // `missing_since` is a danger Badge: the word "Missing" with the full
+    // "Missing since …" line as its accessible name.
+    expect(within(card).getByText("Missing")).toBeTruthy();
+    expect(within(card).getByLabelText(/^Missing since /)).toBeTruthy();
 
     // Forget entry is the missing card's delete: the same typed confirmation
     // the server demands (`confirm_name`).
@@ -1201,7 +1204,10 @@ describe("App missing queue roles (Mf-1tx3)", () => {
     // The tab and the queue are READ surfaces: a viewer keeps both.
     expect(missingTab().getAttribute("aria-selected")).toBe("true");
     const card = await findCard(missingAsset.id);
-    expect(within(card).getByText("File missing")).toBeTruthy();
+    // `missing_since` is a danger Badge: the word "Missing" with the full
+    // "Missing since …" line as its accessible name.
+    expect(within(card).getByText("Missing")).toBeTruthy();
+    expect(within(card).getByLabelText(/^Missing since /)).toBeTruthy();
 
     // Absent from the DOM, not disabled: the rescan is the `library-scan`
     // operation row, and the workflow is CONTRIBUTE.

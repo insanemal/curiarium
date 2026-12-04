@@ -2,23 +2,34 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 
 import { useDensityMode } from "../lib/density";
 import {
+  CARD_BOX,
   GRID_GAP_PX,
   OVERSCAN_ROWS,
   colsForWidth,
+  columnWidthFor,
   computeVirtualWindow,
   estimatedRowHeight,
+  rowHeight,
   rowOffsets,
   rowsTotal,
   type VirtualWindow,
 } from "../lib/virtualGrid";
 
 /**
- * Virtualization for the flat asset grid.
+ * Virtualization for the flat asset grid and the flat asset list.
  *
  * Only the rows covering the viewport (plus {@link OVERSCAN_ROWS} on each side)
  * are rendered. Row heights are measured with a `ResizeObserver` when the
  * runtime has one (jsdom and other CSS-less environments do not), and fall back
- * to `ESTIMATED_ROW_HEIGHT` until a real measurement exists.
+ * to an estimate until a real measurement exists.
+ *
+ * The two views differ in exactly three numbers, and `mode` is what selects
+ * them: the grid packs `colsForWidth(width)` cards into a row, estimates that
+ * row from the card's own square preview at the measured column width, and
+ * spaces rows by {@link GRID_GAP_PX}; the list holds one row per item, estimates
+ * `rowHeight(density)` and has no gap (the row borders separate it). The scroll,
+ * measurement, retention and re-anchoring machinery below is shared verbatim, so
+ * the list view could not drift from the grid even if someone tried.
  *
  * The scroll container is either an explicit `scrollElementRef` (the app's
  * `<main>`), or the window when the ref is absent/null. The listener is not
@@ -34,13 +45,21 @@ import {
  * compensation or resize re-anchoring.
  */
 
+/** Which view is being virtualised. The two share every mechanism but the maths. */
+export type VirtualRowsMode = "grid" | "list";
+
 export type VirtualRowsOptions = {
   /** Scroll container. When absent (or null) the window is used. */
   scrollElementRef?: React.RefObject<HTMLElement | null>;
   /** Flat, already-sorted items; only `id` is used, for height-cache retention. */
   items: readonly { id: string }[];
-  /** Cards per row before the container has been measured. */
+  /** Cards per row before the container has been measured (grid mode only). */
   cols: number;
+  /**
+   * `grid` packs cards into rows; `list` renders one item per row with no gap.
+   * Defaults to `grid` so an existing call site keeps its geometry.
+   */
+  mode?: VirtualRowsMode;
 };
 
 export type VirtualRowsResult = {
@@ -49,6 +68,8 @@ export type VirtualRowsResult = {
   rowCount: number;
   startRow: number;
   endRow: number;
+  /** Distance between adjacent rows: {@link GRID_GAP_PX} in grid mode, 0 in list. */
+  gap: number;
   /** Height of the spacer above the rendered rows (excluding the flex gap). */
   topSpacer: number;
   /** Height of the spacer below the rendered rows (excluding the flex gap). */
@@ -128,17 +149,30 @@ export function useVirtualRows({
   scrollElementRef,
   items,
   cols: seedCols,
+  mode = "grid",
 }: VirtualRowsOptions): VirtualRowsResult {
   const gridWrapRef = useRef<HTMLDivElement | null>(null);
   const widthObserverRef = useRef<ResizeObserver | null>(null);
   /** Last reported container width; guards against sub-pixel observer churn. */
   const measuredWidthRef = useRef(0);
   const [measuredWidth, setMeasuredWidth] = useState(0);
-  const cols = measuredWidth > 0 ? colsForWidth(measuredWidth) : seedCols;
+  const density = useDensityMode();
+  const listMode = mode === "list";
+  // The list has no columns to fit, so its one row spans the container. Until a
+  // width is measured the grid estimates from its minimum column width, which is
+  // the narrowest a card can be - the same number `ESTIMATED_ROW_HEIGHT` states.
+  const cols = listMode
+    ? 1
+    : measuredWidth > 0
+      ? colsForWidth(measuredWidth, density)
+      : seedCols;
+  const columnWidth = measuredWidth > 0
+    ? columnWidthFor(measuredWidth, density)
+    : CARD_BOX[density].minWidth;
+  const gap = listMode ? 0 : GRID_GAP_PX;
   const itemCount = items.length;
   const rowCount = cols > 0 ? Math.ceil(itemCount / cols) : 0;
-  const density = useDensityMode();
-  const estimate = estimatedRowHeight(density);
+  const estimate = listMode ? rowHeight(density) : estimatedRowHeight(density, columnWidth);
 
   // Sparse row-height cache. Measurements are written from callback refs and
   // `ResizeObserver` callbacks, so the cached array is mirrored in a ref for
@@ -151,8 +185,8 @@ export function useVirtualRows({
     [cachedHeights, rowCount],
   );
 
-  const tops = useMemo(() => rowOffsets(heights, estimate), [heights, estimate]);
-  const total = useMemo(() => rowsTotal(heights, estimate), [heights, estimate]);
+  const tops = useMemo(() => rowOffsets(heights, estimate, gap), [heights, estimate, gap]);
+  const total = useMemo(() => rowsTotal(heights, estimate, gap), [heights, estimate, gap]);
 
   // Latest geometry for the imperative (scroll/measurement) paths.
   const geometryRef = useRef({ tops, total, rowCount });
@@ -422,6 +456,7 @@ export function useVirtualRows({
   });
   const colsRef = useRef(cols);
   const densityRef = useRef(density);
+  const modeRef = useRef(mode);
 
   useEffect(() => {
     const previousCols = colsRef.current;
@@ -431,6 +466,14 @@ export function useVirtualRows({
     const previousDensity = densityRef.current;
     const densityChanged = previousDensity !== density;
     densityRef.current = density;
+
+    // Grid and list share no row boundary: one grid row is `cols` cards, one
+    // list row is one. Every measurement taken in the other mode is a height
+    // this view does not have, so switching modes invalidates the cache exactly
+    // as a density change does.
+    const previousMode = modeRef.current;
+    const modeChanged = previousMode !== mode;
+    modeRef.current = mode;
 
     const firstId = itemCount > 0 ? items[0].id : null;
     const identity = identityRef.current;
@@ -445,6 +488,7 @@ export function useVirtualRows({
     const retained =
       !colsChanged &&
       !densityChanged &&
+      !modeChanged &&
       firstId !== null &&
       firstId === identity.firstId &&
       itemCount >= identity.length;
@@ -457,7 +501,7 @@ export function useVirtualRows({
       }
     }
 
-    if (densityChanged && !colsChanged) {
+    if ((densityChanged || modeChanged) && !colsChanged) {
       // Every card's box changed under the row boundaries, so the cached
       // measurements above the viewport are stale and every spacer below the
       // first stale row would be wrong — the invalidated heights plus a re-anchor
@@ -473,7 +517,8 @@ export function useVirtualRows({
       );
       const anchorTops = rowOffsets(
         new Array<number>(nextRowCount).fill(0),
-        estimatedRowHeight(density),
+        listMode ? rowHeight(density) : estimatedRowHeight(density, columnWidth),
+        gap,
       );
       scrollElement.scrollTop = anchorTops[anchorRow] ?? 0;
       return;
@@ -489,9 +534,13 @@ export function useVirtualRows({
     const nextRowCount = Math.ceil(itemCount / cols);
     if (nextRowCount <= 0) return;
     const anchorRow = Math.min(nextRowCount - 1, Math.floor(anchorItem / cols));
-    const anchorTops = rowOffsets(new Array<number>(nextRowCount).fill(0));
+    const anchorTops = rowOffsets(
+      new Array<number>(nextRowCount).fill(0),
+      listMode ? rowHeight(density) : estimatedRowHeight(density, columnWidth),
+      gap,
+    );
     scrollElement.scrollTop = anchorTops[anchorRow] ?? 0;
-  }, [cols, density, itemCount, items, scrollElementRef]);
+  }, [cols, density, mode, listMode, columnWidth, gap, itemCount, items, scrollElementRef]);
 
   // ---- spacers ------------------------------------------------------------
 
@@ -499,14 +548,15 @@ export function useVirtualRows({
   let topSpacer = 0;
   let bottomSpacer = 0;
   if (hasRange) {
-    // The wrapper is a flex column with `gap: GRID_GAP_PX`, so flex already
-    // inserts one gap before and after the rendered rows: each spacer only
-    // covers the remaining distance, which keeps the scroll height exact.
+    // The wrapper is a flex column with `gap: gap`, so flex already inserts one
+    // gap before and after the rendered rows: each spacer only covers the
+    // remaining distance, which keeps the scroll height exact. In list mode the
+    // gap is 0, so a spacer is the plain distance.
     if (range.startRow > 0) {
-      topSpacer = Math.max(0, (tops[range.startRow] ?? 0) - GRID_GAP_PX);
+      topSpacer = Math.max(0, (tops[range.startRow] ?? 0) - gap);
     }
     if (range.endRow < rowCount - 1) {
-      const rowBottom = (tops[range.endRow] ?? 0) + heights[range.endRow] + GRID_GAP_PX;
+      const rowBottom = (tops[range.endRow] ?? 0) + heights[range.endRow] + gap;
       bottomSpacer = Math.max(0, total - rowBottom);
     }
   }
@@ -516,6 +566,7 @@ export function useVirtualRows({
     rowCount,
     startRow: hasRange ? range.startRow : 0,
     endRow: hasRange ? range.endRow : -1,
+    gap,
     topSpacer,
     bottomSpacer,
     setGridWrapRef,

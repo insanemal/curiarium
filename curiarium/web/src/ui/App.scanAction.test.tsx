@@ -351,9 +351,10 @@ describe("App storage scan from the cold Library toolbar (Mf-7mio)", () => {
 
     const toolbarAction = screen.getByRole("button", { name: "Scan library" });
     expect(toolbarAction.closest('[data-scan-surface="library-toolbar"]')).toBeTruthy();
-    // The command shares the Library toolbar row with Add files, where the
-    // scope it walks is visible - and it is not in the banner.
-    expect(toolbarAction.closest("[data-library-toolbar]")?.querySelector("[data-add-files]")).toBeTruthy();
+    // The command shares the Library page head's action row with Add files,
+    // where the scope it walks is visible - and it is not in the banner. Both
+    // moved out of the sticky filter toolbar with the 3b redesign.
+    expect(toolbarAction.closest(".page-actions")?.querySelector("[data-add-files]")).toBeTruthy();
     expect(document.querySelector("header [data-scan-surface]")).toBeNull();
     // The cold library shows exactly one scan surface - the toolbar's.
     expect(screen.queryAllByText("Scan library")).toHaveLength(1);

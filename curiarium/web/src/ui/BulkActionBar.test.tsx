@@ -3,23 +3,18 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 
 import type { BatchFailure } from "../lib/api";
-import BulkActionBar, { BulkActionBarProps } from "./BulkActionBar";
+import BulkActionBar, { type BulkActionBarProps } from "./BulkActionBar";
 
 function renderBar(overrides: Partial<BulkActionBarProps> = {}) {
   const props: BulkActionBarProps = {
     canContribute: true,
     canDelete: true,
     count: 3,
-    folders: [
-      { id: "f1", name: "Folder one", tags: [], parent_id: null },
-      { id: "f2", name: "Folder two", tags: [], parent_id: null },
-    ],
+    selectableCount: 249,
     busy: null,
     failures: null,
     failureLabels: [],
     onMove: vi.fn(),
-    onAddTags: vi.fn(),
-    onRemoveTags: vi.fn(),
     onEditMeta: vi.fn(),
     onAddToProject: vi.fn(),
     onDownload: vi.fn(),
@@ -41,68 +36,50 @@ describe("BulkActionBar", () => {
     expect(container.querySelector('[data-testid="bulk-action-bar"]')).toBeNull();
   });
 
-  it("shows the selected count and the scope of the actions", () => {
+  it("is one toolbar named after the selection, and states the count", () => {
     renderBar({ count: 3 });
-    expect(screen.getByText("3 selected")).toBeTruthy();
-    expect(
-      screen.getByText("These actions apply to exactly the 3 selected items."),
-    ).toBeTruthy();
+
+    const toolbar = screen.getByRole("toolbar", { name: "3 files selected" });
+    expect(toolbar.getAttribute("aria-orientation")).toBe("horizontal");
+    expect(within(toolbar).getByText("3 selected")).toBeTruthy();
     expect(screen.getByTestId("bulk-action-bar")).toBeTruthy();
   });
 
-  it("moves the selection to the chosen folder", () => {
+  it("says one file when one is selected", () => {
+    renderBar({ count: 1 });
+    expect(screen.getByRole("toolbar", { name: "1 file selected" })).toBeTruthy();
+  });
+
+  it("offers Select all with the number it would select", () => {
+    const { props } = renderBar({ count: 3, selectableCount: 249 });
+
+    fireEvent.click(screen.getByRole("button", { name: "Select all 249" }));
+
+    expect(props.onSelectAll).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens the Move dialog instead of holding a folder picker of its own", () => {
     const { props } = renderBar();
 
-    fireEvent.click(screen.getByRole("button", { name: /^Target folder:/ }));
-    const picker = within(screen.getByRole("dialog", { name: "Target folder" }));
-    fireEvent.click(picker.getByRole("treeitem", { name: "Folder two" }));
-    fireEvent.click(screen.getByRole("button", { name: "Move" }));
+    fireEvent.click(screen.getByRole("button", { name: "Move…" }));
 
     expect(props.onMove).toHaveBeenCalledTimes(1);
-    // The committed folder id reaches the handler, not just the button press.
-    expect(props.onMove).toHaveBeenCalledWith("f2");
-  });
-
-  it("hides the move control when folder controls are disabled", () => {
-    renderBar({ showFolderControls: false });
-
+    // The picker and the tag field moved into their own dialogs: a bar with a
+    // form in it is a form, not a bar.
     expect(screen.queryByRole("button", { name: /^Target folder:/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Move" })).toBeNull();
-    // Everything else stays available.
-    expect(screen.getByRole("button", { name: "Add tags" })).toBeTruthy();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("combobox")).toBeNull();
   });
 
-  it("moves the selection to unassigned by default", () => {
+  it("opens the tags-and-details editor from one verb", () => {
     const { props } = renderBar();
 
-    fireEvent.click(screen.getByRole("button", { name: "Move" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit tags & details…" }));
 
-    expect(props.onMove).toHaveBeenCalledWith(null);
-  });
-
-  it("passes normalized comma-separated tags to add and remove", () => {
-    const { props } = renderBar();
-    const input = screen.getByRole("textbox", { name: "Tags" });
-
-    fireEvent.change(input, { target: { value: "  pla , PLA, strong   plastic , ," } });
-    fireEvent.click(screen.getByRole("button", { name: "Add tags" }));
-
-    expect(props.onAddTags).toHaveBeenCalledTimes(1);
-    expect(props.onAddTags).toHaveBeenCalledWith(["pla", "strong plastic"]);
-
-    fireEvent.change(input, { target: { value: " old ,retired" } });
-    fireEvent.click(screen.getByRole("button", { name: "Remove tags" }));
-
-    expect(props.onRemoveTags).toHaveBeenCalledTimes(1);
-    expect(props.onRemoveTags).toHaveBeenCalledWith(["old", "retired"]);
-  });
-
-  it("downloads the selection as one zip", () => {
-    const { props } = renderBar();
-
-    fireEvent.click(screen.getByRole("button", { name: "Download zip" }));
-
-    expect(props.onDownload).toHaveBeenCalledTimes(1);
+    expect(props.onEditMeta).toHaveBeenCalledTimes(1);
+    // The two tag verbs the dialog replaced are gone outright.
+    expect(screen.queryByRole("button", { name: "Add tags" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove tags" })).toBeNull();
   });
 
   it("opens the project picker for the selection", () => {
@@ -113,27 +90,19 @@ describe("BulkActionBar", () => {
     expect(props.onAddToProject).toHaveBeenCalledTimes(1);
   });
 
-  it("opens the bulk metadata editor from the action bar", () => {
+  it("downloads the selection as one archive", () => {
     const { props } = renderBar();
 
-    fireEvent.click(screen.getByRole("button", { name: "Edit metadata…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Download" }));
 
-    expect(props.onEditMeta).toHaveBeenCalledTimes(1);
-  });
-
-  it("disables the metadata editor while another bulk action is busy", () => {
-    renderBar({ busy: { label: "Deleting", count: 2 } });
-
-    expect(
-      (screen.getByRole("button", { name: "Edit metadata…" }) as HTMLButtonElement).disabled,
-    ).toBe(true);
+    expect(props.onDownload).toHaveBeenCalledTimes(1);
   });
 
   it("opens the confirm dialog with one click instead of confirming inline", () => {
     const { props } = renderBar();
     const bar = within(screen.getByTestId("bulk-action-bar"));
 
-    fireEvent.click(bar.getByRole("button", { name: "Delete" }));
+    fireEvent.click(bar.getByRole("button", { name: "Delete…" }));
 
     // The bar has no second step of its own: the dialog it opens is the step.
     expect(props.onDelete).toHaveBeenCalledTimes(1);
@@ -141,13 +110,11 @@ describe("BulkActionBar", () => {
     expect(screen.queryByText(/Permanently delete/)).toBeNull();
   });
 
-  it("clears and selects all through the explicit controls", () => {
+  it("clears the selection through the explicit control", () => {
     const { props } = renderBar();
 
-    fireEvent.click(screen.getByRole("button", { name: "Select all" }));
     fireEvent.click(screen.getByRole("button", { name: "Clear" }));
 
-    expect(props.onSelectAll).toHaveBeenCalledTimes(1);
     expect(props.onClear).toHaveBeenCalledTimes(1);
   });
 
@@ -155,11 +122,57 @@ describe("BulkActionBar", () => {
     renderBar({ busy: { label: "Deleting", count: 2 } });
 
     expect(screen.getByText(/Deleting 2 items/)).toBeTruthy();
-    for (const name of ["Move", "Add tags", "Remove tags", "Edit metadata…", "Download zip", "Delete", "Select all", "Clear"]) {
+    for (const name of [
+      "Move…",
+      "Edit tags & details…",
+      "Add to project…",
+      "Download",
+      "Delete…",
+      "Select all 249",
+      "Clear",
+    ]) {
       expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
     }
-    expect((screen.getByRole("button", { name: /^Target folder:/ }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole("textbox", { name: "Tags" }) as HTMLInputElement).disabled).toBe(true);
+  });
+
+  it("keeps ONE tab stop and moves it with the arrow keys", () => {
+    renderBar();
+
+    const stops = screen
+      .getAllByRole("button")
+      .filter(button => button.tabIndex === 0)
+      .map(button => button.textContent);
+    expect(stops).toHaveLength(1);
+    expect(stops[0]).toBe("Select all 249");
+
+    const toolbar = screen.getByRole("toolbar");
+    fireEvent.keyDown(toolbar, { key: "ArrowRight" });
+    expect(
+      screen
+        .getAllByRole("button")
+        .filter(button => button.tabIndex === 0)
+        .map(button => button.textContent),
+    ).toEqual(["Clear"]);
+
+    fireEvent.keyDown(toolbar, { key: "End" });
+    expect(
+      screen
+        .getAllByRole("button")
+        .filter(button => button.tabIndex === 0)
+        .map(button => button.textContent),
+    ).toEqual(["Delete…"]);
+
+    // End then one more step wraps back to the first action, not off the end.
+    fireEvent.keyDown(toolbar, { key: "ArrowRight" });
+    expect(
+      screen
+        .getAllByRole("button")
+        .filter(button => button.tabIndex === 0)
+        .map(button => button.textContent),
+    ).toEqual(["Select all 249"]);
+
+    fireEvent.keyDown(toolbar, { key: "Home" });
+    expect(screen.getByRole("button", { name: "Select all 249" }).tabIndex).toBe(0);
   });
 
   it("lists one failure line per asset without offering a retry", () => {
@@ -198,10 +211,10 @@ describe("BulkActionBar", () => {
     expect(screen.getByRole("alert").textContent).toBe("Bulk delete failed.");
   });
 
-  it("hides the Delete button from a role without the destroy capability", () => {
+  it("hides Delete from a role without the destroy capability", () => {
     renderBar({ canDelete: false });
 
-    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Delete…" })).toBeNull();
   });
 
   it("offers Remove from project only when the project-mode prop is passed", () => {
@@ -212,7 +225,7 @@ describe("BulkActionBar", () => {
     const { props } = renderBar({ onRemoveFromProject: vi.fn() });
     const button = screen.getByRole("button", { name: "Remove from project" });
     // Unlinking a membership must never read as a delete.
-    expect(screen.queryByRole("button", { name: "Delete" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Delete…" })).toBeTruthy();
     expect(button.textContent).not.toMatch(/delete/i);
 
     fireEvent.click(button);
@@ -223,31 +236,25 @@ describe("BulkActionBar", () => {
     renderBar({ onRemoveFromProject: vi.fn() });
 
     const button = screen.getByRole("button", { name: "Remove from project" });
-    expect(button.className).not.toContain("text-danger");
-    expect(button.className).not.toContain("border-danger");
+    expect(button.className).not.toContain("btn-danger");
     // The destroy control keeps its own danger styling.
-    expect(screen.getByRole("button", { name: "Delete" }).className).toContain("btn-danger-ghost");
+    expect(screen.getByRole("button", { name: "Delete…" }).className).toContain("btn-danger-ghost");
   });
 });
 
 describe("BulkActionBar role capability", () => {
   afterEach(cleanup);
 
-  /** Tag, metadata and project actions are CONTRIBUTE routes. */
-  const CONTRIBUTE_CONTROLS = ["Add tags", "Remove tags", "Edit metadata…", "Add to project…"];
+  /** Tag/metadata and project actions are CONTRIBUTE routes. */
+  const CONTRIBUTE_CONTROLS = ["Edit tags & details…", "Add to project…"];
   /** Moving and deleting are WRITE routes, so they need the narrower capability. */
-  const DELETE_CONTROLS = ["Move", "Delete"];
-  const READ_CONTROLS = ["Download zip", "Select all", "Clear"];
+  const DELETE_CONTROLS = ["Move…", "Delete…"];
+  const READ_CONTROLS = ["Download", "Select all 249", "Clear"];
 
   it("offers every bulk write action to an editor", () => {
     renderBar({ canContribute: true, canDelete: true });
 
-    for (const name of [...CONTRIBUTE_CONTROLS, ...DELETE_CONTROLS]) {
-      expect(screen.getByRole("button", { name })).toBeTruthy();
-    }
-    expect(screen.getByRole("button", { name: /^Target folder:/ })).toBeTruthy();
-    expect(screen.getByRole("textbox", { name: "Tags" })).toBeTruthy();
-    for (const name of READ_CONTROLS) {
+    for (const name of [...CONTRIBUTE_CONTROLS, ...DELETE_CONTROLS, ...READ_CONTROLS]) {
       expect(screen.getByRole("button", { name })).toBeTruthy();
     }
   });
@@ -262,13 +269,9 @@ describe("BulkActionBar role capability", () => {
     for (const name of CONTRIBUTE_CONTROLS) {
       expect(screen.getByRole("button", { name })).toBeTruthy();
     }
-    expect(screen.getByRole("textbox", { name: "Tags" })).toBeTruthy();
-
     for (const name of DELETE_CONTROLS) {
       expect(screen.queryByRole("button", { name })).toBeNull();
     }
-    expect(screen.queryByRole("button", { name: /^Target folder:/ })).toBeNull();
-
     // Reads are never capability-gated.
     for (const name of READ_CONTROLS) {
       expect(screen.getByRole("button", { name })).toBeTruthy();
@@ -285,8 +288,6 @@ describe("BulkActionBar role capability", () => {
     for (const name of [...CONTRIBUTE_CONTROLS, ...DELETE_CONTROLS]) {
       expect(screen.queryByRole("button", { name })).toBeNull();
     }
-    expect(screen.queryByRole("button", { name: /^Target folder:/ })).toBeNull();
-    expect(screen.queryByRole("textbox", { name: "Tags" })).toBeNull();
   });
 
   it("still reports what already happened, dismissible, to a viewer", () => {

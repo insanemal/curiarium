@@ -76,6 +76,7 @@ vi.mock("./LightBurnPreview", () => ({
 
 import AssetGrid from "./asset-grid/AssetGrid";
 import Toaster from "./Toaster";
+import { VIEW_MODE_STORAGE_KEY } from "./asset-grid/useViewMode";
 import { resetToasts } from "../lib/toast";
 import {
   addProjectAssets,
@@ -367,6 +368,9 @@ describe("AssetGrid role capability", () => {
 
   beforeEach(() => {
     resetToasts();
+    // The view toggle persists in sessionStorage; a sweep that clicked "List"
+    // in an earlier case must not leave this one rendering the list.
+    sessionStorage.removeItem(VIEW_MODE_STORAGE_KEY);
     vi.clearAllMocks();
     // `handleApiError` reports through console.error; keep the test output clean.
     consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -395,10 +399,18 @@ describe("AssetGrid role capability", () => {
 
       const card = cardFor("a1");
       // The card face is exactly two controls now.
-      expect(within(card).getByRole("checkbox", { name: "Select" })).toBeTruthy();
+      expect(
+        within(card).getByRole("checkbox", { name: "Select Calibration cube" }),
+      ).toBeTruthy();
       expect(within(card).getByRole("button", { name: "More actions" })).toBeTruthy();
-      expect(within(card).getByText("By Ada")).toBeTruthy();
-      expect(within(card).getByText("pla")).toBeTruthy();
+      // The name is a link and the fact line is the card's one read line; the
+      // attribution, tag row and filename moved to the asset page with the
+      // redesign, so they are no longer read here.
+      expect(within(card).getByRole("link", { name: "Calibration cube" })).toBeTruthy();
+      const facts = card.querySelector<HTMLElement>("[data-card-facts]");
+      if (!facts) throw new Error("the card's fact line is missing");
+      expect(within(facts).getByText("Image · PNG")).toBeTruthy();
+      expect(within(facts).getByText("1 supporting file")).toBeTruthy();
 
       // Reads stay in the menu (the download select it replaced is gone from
       // every surface): the card's one door and the download. Every write item
@@ -435,12 +447,15 @@ describe("AssetGrid role capability", () => {
     // `asset-page/AssetPage.role.test.tsx`, "shows the read-only Not set / Add
     // notes block on an undocumented asset".
 
-    it("keeps the missing-file banner but not its repair controls", async () => {
+    it("keeps the missing-file badge but not its repair controls", async () => {
       renderGrid(VIEWER);
       await screen.findByText("Lost model");
 
       const card = cardFor("m3");
-      expect(within(card).getByText("File missing")).toBeTruthy();
+      // `missing_since` is a danger Badge whose visible word is "Missing" and
+      // whose full "Missing since …" line is its accessible name.
+      expect(within(card).getByText("Missing")).toBeTruthy();
+      expect(within(card).getByLabelText(/^Missing since /)).toBeTruthy();
       const menu = openCardMenu(card);
       expect(within(menu).queryByRole("menuitem", { name: "Re-scan" })).toBeNull();
       expect(within(menu).queryByRole("menuitem", { name: "Forget entry" })).toBeNull();
@@ -451,7 +466,10 @@ describe("AssetGrid role capability", () => {
       await screen.findByText("Prepared spool");
 
       const card = cardFor("b2");
-      expect(within(card).getByText("Prepared for X1C")).toBeTruthy();
+      // `prepared_print` is ONE neutral Badge: the word "Prepared", with the
+      // full "Prepared for …" line as its accessible name.
+      expect(within(card).getByText("Prepared")).toBeTruthy();
+      expect(within(card).getByLabelText(/^Prepared for X1C/)).toBeTruthy();
       const menu = openCardMenu(card);
       expect(within(menu).queryByRole("menuitem", { name: "Clear prepared print" })).toBeNull();
     });
@@ -472,28 +490,25 @@ describe("AssetGrid role capability", () => {
       renderGrid(VIEWER);
       await screen.findByText("Calibration cube");
 
-      const boxes = screen.getAllByRole("checkbox", { name: "Select" });
+      const boxes = screen.getAllByRole("checkbox", { name: /^Select / });
       fireEvent.click(boxes[0]);
       fireEvent.click(boxes[1]);
 
       const bar = within(screen.getByTestId("bulk-action-bar"));
       expect(bar.getByText("2 selected")).toBeTruthy();
-      for (const name of [
-        "Move",
-        "Add tags",
-        "Remove tags",
-        "Edit metadata…",
-        "Add to project…",
-        "Delete",
-      ]) {
+      // The bar's grammar is verbs only: the destructive and contribute
+      // actions a viewer loses are absent, not disabled.
+      for (const name of ["Move…", "Edit tags & details…", "Add to project…", "Delete…"]) {
         expect(bar.queryByRole("button", { name })).toBeNull();
       }
+      // The target picker and tag field now live in the Move / Edit dialogs.
       expect(bar.queryByRole("button", { name: /^Target folder:/ })).toBeNull();
       expect(bar.queryByRole("textbox", { name: "Tags" })).toBeNull();
 
-      for (const name of ["Download zip", "Select all", "Clear"]) {
-        expect(bar.getByRole("button", { name })).toBeTruthy();
-      }
+      // What a viewer keeps: the read actions.
+      expect(bar.getByRole("button", { name: "Download" })).toBeTruthy();
+      expect(bar.getByRole("button", { name: /^Select all / })).toBeTruthy();
+      expect(bar.getByRole("button", { name: "Clear" })).toBeTruthy();
     });
 
     it("gives a viewer no Add files entry and no drop overlay", async () => {
@@ -614,10 +629,10 @@ describe("AssetGrid role capability", () => {
 
       // Selecting reveals the bar: the entry exists for a contributor, the
       // destructive half of the bar still does not.
-      fireEvent.click(screen.getAllByRole("checkbox", { name: "Select" })[0]);
+      fireEvent.click(screen.getAllByRole("checkbox", { name: /^Select / })[0]);
       const bar = await screen.findByTestId("bulk-action-bar");
-      expect(within(bar).queryByRole("button", { name: "Move" })).toBeNull();
-      expect(within(bar).queryByRole("button", { name: "Delete" })).toBeNull();
+      expect(within(bar).queryByRole("button", { name: "Move…" })).toBeNull();
+      expect(within(bar).queryByRole("button", { name: "Delete…" })).toBeNull();
     });
 
     it("loses the Forget control and keeps the Re-scan, which scans the card's folder", async () => {
@@ -672,22 +687,22 @@ describe("AssetGrid role capability", () => {
       renderGrid(CONTRIBUTOR);
       await screen.findByText("Calibration cube");
 
-      const boxes = screen.getAllByRole("checkbox", { name: "Select" });
+      const boxes = screen.getAllByRole("checkbox", { name: /^Select / });
       fireEvent.click(boxes[0]);
       fireEvent.click(boxes[1]);
 
       const bar = within(screen.getByTestId("bulk-action-bar"));
-      for (const name of ["Add tags", "Remove tags", "Edit metadata…", "Add to project…"]) {
+      // Contribute verbs stay; move and destroy are delete-gated.
+      for (const name of ["Edit tags & details…", "Add to project…"]) {
         expect(bar.getByRole("button", { name })).toBeTruthy();
       }
-      for (const name of ["Move", "Delete"]) {
+      for (const name of ["Move…", "Delete…"]) {
         expect(bar.queryByRole("button", { name })).toBeNull();
       }
       expect(bar.queryByRole("button", { name: /^Target folder:/ })).toBeNull();
 
-      // A contribute route, so the batch tag call is allowed to fire; the
-      // destroy routes are not.
-      fireEvent.click(bar.getByRole("button", { name: "Add tags" }));
+      // A contribute route: the dialog opens, and no destroy route may fire.
+      fireEvent.click(bar.getByRole("button", { name: "Edit tags & details…" }));
 
       for (const mock of destructiveMocks) {
         expect(mock).not.toHaveBeenCalled();
@@ -777,8 +792,11 @@ describe("AssetGrid role capability", () => {
       const viewerCards = cardCount();
 
       // Expectations derived from the shipped constants, never hardcoded.
+      // jsdom reports a 1024 px innerWidth, which the comfortable 176 px track
+      // (min + 12 px gap = 188 stride) splits into five columns:
+      // floor((1024 + 12) / 188) === 5.
       const cols = colsForWidth(window.innerWidth);
-      expect(cols).toBe(3);
+      expect(cols).toBe(5);
       const stride = ESTIMATED_ROW_HEIGHT + GRID_GAP_PX;
       const visibleRows = Math.ceil(768 / stride);
       const expectedTopRows = Math.min(Math.ceil(total / cols), visibleRows + OVERSCAN_ROWS);

@@ -752,12 +752,15 @@ describe("FolderPicker", () => {
     // Fails loudly rather than silently passing on an empty glob.
     expect(files.length).toBeGreaterThan(30);
     expect(files).toContain("ui/Sidebar.tsx");
-    expect(files).toContain("ui/BulkActionBar.tsx");
+    expect(files).toContain("ui/library/MoveDialog.tsx");
     expect(files).toContain("ui/asset-grid/AssetDetailsEditor.tsx");
 
+    // Redesign 3b moved the selection bar's target picker out of the bar and
+    // into the Move dialog, so the ratchet follows it there. The bar itself no
+    // longer names a folder at all, which is why it is no longer a call site.
     const callSites = [
       "ui/Sidebar.tsx",
-      "ui/BulkActionBar.tsx",
+      "ui/library/MoveDialog.tsx",
       "ui/asset-grid/AssetDetailsEditor.tsx",
     ];
     const flatSelects = callSites.filter(file => /<select/.test(SOURCES[file]));

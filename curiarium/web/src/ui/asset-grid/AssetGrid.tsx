@@ -1,38 +1,52 @@
-import React, { useEffect, useMemo, useState, type ReactNode } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 
-import { type Asset, type BatchFailure, type BatchMetaChange, type LibraryScanStatus, type Project, UnauthorizedError, deleteAsset, removeProjectAssets } from "../../lib/api";
+import {
+  type Asset,
+  type BatchFailure,
+  type BatchMetaChange,
+  type LibraryScanStatus,
+  type Project,
+  UnauthorizedError,
+  deleteAsset,
+  removeProjectAssets,
+} from "../../lib/api";
 import { AssetNotFoundError } from "../../lib/api/assets";
 import { classifyMemberRole } from "../../lib/assetKinds";
 import { dropIds, failureLines } from "../../lib/bulkUi";
 import { chunkRows, colsForWidth } from "../../lib/virtualGrid";
 import type { ProjectGroupTree } from "../../lib/projectGroups";
 import { previewQueue } from "../../lib/previewQueue";
-import { EngravingSettings, PreviewSettings, ResolvedTheme, SlicerSettings, engraverLabelFor, slicerLabelFor } from "../../lib/settings";
+import {
+  EngravingSettings,
+  PreviewSettings,
+  ResolvedTheme,
+  SlicerSettings,
+  engraverLabelFor,
+  slicerLabelFor,
+} from "../../lib/settings";
 import { notifyError } from "../../lib/toast";
 import { useStableCallback } from "../../lib/useStableCallback";
-import AssetDeleteDialog, { type AssetDeleteFailure } from "../AssetDeleteDialog";
+import type { AssetDeleteFailure } from "../AssetDeleteDialog";
 import BulkActionBar from "../BulkActionBar";
-import BulkMetaDialog from "../BulkMetaDialog";
-import ConfirmDialog from "../ConfirmDialog";
-import FolderBreadcrumbs, { FolderTiles } from "../FolderNav";
-import AddFilesControl from "../library/AddFilesControl";
-import ProjectPickerDialog from "../ProjectPickerDialog";
-import ScanStorageAction, { hasScanSurface } from "../review/ScanStorageAction";
-import type { LibraryScanState } from "../review/useLibraryScan";
-import ArchiveExtractDialog, { type ExtractTarget } from "../archive/ArchiveExtractDialog";
+import FolderBreadcrumbs from "../FolderNav";
+import type { ExtractTarget } from "../archive/ArchiveExtractDialog";
 import { filesScope, libraryScopeKey, uploadDestination } from "../filesScope";
-import PageHeader from "../primitives/PageHeader";
 import { useUpload } from "../useUpload";
 import { useVirtualRows } from "../useVirtualRows";
 import AssetGridBody from "./AssetGridBody";
-import AssetToolbar from "./AssetToolbar";
+import AssetGridDialogs from "./AssetGridDialogs";
+import type { AssetRowProps } from "./AssetRow";
 import AssetCard from "./AssetCard";
-import { noop, type MissingScanOutcome } from "./assetGridMeta";
+import LibraryPageHead from "./LibraryPageHead";
+import LibraryToolbar from "./LibraryToolbar";
+import SubfolderRow from "./SubfolderRow";
+import type { MissingScanOutcome } from "./assetGridMeta";
 import { useAssetActions } from "./useAssetActions";
 import { useAssetDrop, type DropPolicy } from "./useAssetDrop";
 import { useAssetList } from "./useAssetList";
 import { useAssetSorting } from "./useAssetSorting";
 import { useBulkActions } from "./useBulkActions";
+import { useViewMode } from "./useViewMode";
 
 type Props = {
   /** Contribute capability: upload, import, tag, organise. Required, no default. */
@@ -54,22 +68,12 @@ type Props = {
    * empty-state copy is chosen from it.
    */
   missingScan?: MissingScanOutcome;
-  /** Rendered inside the missing-queue empty state, after its explanation. */
-  missingEmptyAction?: ReactNode;
+  missingEmptyAction?: React.ReactNode;
   /** When set, the grid shows this project's assets and hides all folder chrome. */
   projectId?: string | null;
   /** Display-only context for project mode (the caller renders the heading). */
   projectName?: string | null;
-  /**
-   * The served group tree for `projectId`, or null when the server could not
-   * measure one. Optional so files mode (and a project whose drift never
-   * loaded) keep the flat grid; `treeOf` is what decides.
-   */
   groupTree?: ProjectGroupTree | null;
-  /**
-   * The project row's asset_count, for the Models heading's loaded-vs-total
-   * line. The listing is one page, so a page short of the project says so.
-   */
   projectAssetCount?: number;
   foldersVersion?: number;
   assetsVersion?: number;
@@ -79,6 +83,13 @@ type Props = {
    * reconciled locally, and refetching the listing for it would be a new fetch.
    */
   countsVersion?: number;
+  /**
+   * The library-wide totals from `GET /assets/counts`, the SAME payload the rail
+   * reads. The page's `h1` count, the rail's "All files" row and the toolbar's
+   * "1–N of TOTAL" denominator all come from here, so the three cannot disagree.
+   * `null` while unknown, which renders an en dash rather than a zero.
+   */
+  counts?: { total: number; unfiled: number; missing: number } | null;
   onUnauthorized?: () => void;
   slicerSettings?: SlicerSettings;
   engravingSettings?: EngravingSettings;
@@ -86,43 +97,15 @@ type Props = {
   theme: ResolvedTheme;
   /** Scroll container the grid lives in (the app's `<main>`). */
   scrollElementRef?: React.RefObject<HTMLElement | null>;
-  /** Navigate to a folder (or the root) from the breadcrumbs/tiles. */
+  /** Navigate to a folder (or the root) from the breadcrumbs. */
   onNavigateFolder?: (id: string | null) => void;
-  /**
-   * Fires after the project picker created a project or changed its membership,
-   * so App can refresh the counts it owns (it bumps `assetsVersion`).
-   */
   onProjectsChanged?: () => void;
-  /**
-   * The row the server returned for a project the picker created, passed straight
-   * through to it. The grid has no opinion about it: App owns the project list and
-   * appends, which is what keeps the new card reachable without a reload.
-   */
   onProjectCreated?: (project: Project) => void;
-  /**
-   * A single-card or bulk move landed. Moves are reconciled locally and never
-   * bump `assetsVersion`, so App needs this signal to refresh `/assets/counts`.
-   */
   onAssetsFiled?: () => void;
-  /**
-   * Fires once a per-card Re-scan settles: a finished scan creates folder rows,
-   * so App's `foldersVersion` must bump or the sidebar tree stays stale. The
-   * card path starts its scan through the other pair and announces nothing
-   * through `useLibraryScan`, so this is its only tree signal.
-   */
   onFoldersChanged?: () => void;
-  /**
-   * Fires for each status the per-card Re-scan reads, so the missing queue's
-   * panel and empty state describe the scan that produced its rows.
-   */
   onScanStatus?: (status: LibraryScanStatus) => void;
-  /**
-   * The shell's single scan read, passed only on the Library route: the toolbar's
-   * scan action and why its status line follows the run the operator started.
-   * Optional so a project page or the harnesses may mount the grid without one.
-   */
-  libraryScan?: LibraryScanState;
-  /** The shell's one change signal, adopted by the active-work chip. */
+  /** The shell's single scan read, passed only on the Library route. */
+  libraryScan?: import("../review/useLibraryScan").LibraryScanState;
   onScanChanged?: () => void;
 };
 
@@ -145,16 +128,19 @@ export default function AssetGrid({
   projectAssetCount,
   foldersVersion = 0,
   assetsVersion = 0,
-  // App passes its counts generation down; the grid itself refetches nothing on
-  // it (see the Props comment). The underscore keeps lint honest about that.
   countsVersion: _countsVersion,
+  counts = null,
   onUnauthorized,
   slicerSettings,
   engravingSettings,
   previewSettings,
   theme,
   scrollElementRef,
-  onNavigateFolder,
+  // Accepted for parity with App, but no longer consumed: every subfolder is a
+  // real `<a href>` now (`SubfolderRow`), so the router owns the navigation and
+  // no click handler has to. The underscore keeps lint honest about that, the
+  // same way `countsVersion` above does.
+  onNavigateFolder: _onNavigateFolder,
   onProjectsChanged,
   onProjectCreated,
   onAssetsFiled,
@@ -164,35 +150,26 @@ export default function AssetGrid({
   onScanChanged,
 }: Props) {
   const isProject = projectId != null;
-  // The Library toolbar row: Add files and the scan door, beside the scope they
-  // act on. Gated on there being something to put in it, so a host that mounts
-  // no scan read adds no empty row and no phantom gap.
-  const showLibraryToolbar =
-    !isProject &&
-    !missingOnly &&
-    (canContribute || (libraryScan !== undefined && hasScanSurface(libraryScan, canContribute)));
+  const filesMode = !isProject && !missingOnly;
   // Project membership is not asset ownership: removing a member drops a join
   // row, never the file. `DELETE /project/{id}/assets` is a CONTRIBUTE route
   // while `DELETE /asset/{id}` is WRITE, so in project mode no child may hold
-  // the destroy capability at any role. Nothing below may hand raw `canDelete`
-  // to a project-mode child.
+  // the destroy capability at any role.
   const canDeleteAssets = canDelete && !isProject;
-  // The one archive the card kebab asked to extract, or null when its dialog is
-  // closed. Holding the path+label pair keeps `storage_path` narrowing where it
-  // happened, so the dialog never needs a non-null assertion.
+
+  const [viewMode, setViewMode] = useViewMode();
+  const [showTagFilter, setShowTagFilter] = useState(false);
+  const [showCreatorFilter, setShowCreatorFilter] = useState(false);
+
   const [extractTarget, setExtractTarget] = useState<ExtractTarget | null>(null);
-  // The assets the user asked to delete, or null when the dialog is closed. The
-  // parent stays the only owner of the request so the grid's optimistic update
-  // and selection retention keep a single path.
   const [deleteTargets, setDeleteTargets] = useState<Asset[] | null>(null);
-  // Unlink state is deliberately separate from the delete dialog's: removing a
-  // membership is a contribute write, not a destroy, so it reports through the
-  // bar like a bulk tag edit instead of the stepped delete dialog.
   const [unlinkBusy, setUnlinkBusy] = useState<{ label: string; count: number } | null>(null);
   const [unlinkFailures, setUnlinkFailures] = useState<BatchFailure[] | null>(null);
   const [unlinkRequestError, setUnlinkRequestError] = useState<string | null>(null);
   const [metaDialogOpen, setMetaDialogOpen] = useState(false);
   const [metaRequestError, setMetaRequestError] = useState<string | null>(null);
+  const [moveDialogOpen, setMoveDialogOpen] = useState(false);
+
   const slicerEnabled = Boolean(slicerSettings?.enabled);
   const slicerLabel = slicerLabelFor(slicerSettings?.selected);
   const engravingEnabled = Boolean(engravingSettings?.enabled);
@@ -269,8 +246,6 @@ export default function AssetGrid({
     dismissBulkFailures,
     bulkDelete,
     bulkMoveToFolder,
-    bulkAddTags,
-    bulkRemoveTags,
     bulkSetTags,
     bulkSetMeta,
     bulkAddToProject,
@@ -361,9 +336,6 @@ export default function AssetGrid({
     try {
       const result = await removeProjectAssets(projectId, ids);
       const failedIds = new Set(result.failed.map(failure => failure.id));
-      // A failed unlink means the membership is still there: put those rows
-      // back from the snapshot (the cursor is recomputed absolutely, never
-      // patched).
       const remaining = before.filter(
         item => !ids.includes(item.id) || failedIds.has(item.id),
       );
@@ -388,8 +360,7 @@ export default function AssetGrid({
       }
       if (result.removed.length > 0) {
         // The files stay in the library; only memberships moved, so App has to
-        // refetch the project counts/list rather than the asset listing. This
-        // also holds for a partial success: the successful rows really left.
+        // refetch the project counts/list rather than the asset listing.
         onProjectsChanged?.();
       }
     } catch (err) {
@@ -399,8 +370,6 @@ export default function AssetGrid({
         onUnauthorized?.();
         return;
       }
-      // A whole-request failure has no per-asset ids to report honestly, so the
-      // single path toasts and the bulk path uses the bar's request-error slot.
       const fallback =
         targets.length === 1
           ? "Failed to remove the file from this project."
@@ -460,9 +429,6 @@ export default function AssetGrid({
       return { failed };
     }
     const [asset] = targets;
-    // One row, reconciled like a batch of one: the optimistic drop rewinds the
-    // cursor by exactly the row that left the loaded window, and a failure puts
-    // both back from the snapshot without a refetch.
     const before = items;
     const startOffset = offset;
     const dropped = before.some(item => item.id === asset.id) ? 1 : 0;
@@ -470,19 +436,20 @@ export default function AssetGrid({
     setOffset(Math.max(0, startOffset - dropped));
     try {
       await deleteAsset(asset.id, asset.filename);
-      // The row is really gone, so App's counts must refetch too (this also
-      // fixes a pre-existing sidebar-count staleness after a single delete).
       onAssetsFiled?.();
       return { failed: [] };
     } catch (err) {
       if (err instanceof UnauthorizedError) {
         onUnauthorized?.();
         // No rollback: the session is gone and the delete may still have applied.
-        return { failed: [{ id: asset.id, message: "You were signed out. The delete may still have been applied." }] };
+        return {
+          failed: [
+            { id: asset.id, message: "You were signed out. The delete may still have been applied." },
+          ],
+        };
       }
       if (err instanceof AssetNotFoundError) {
         // Already gone server-side: the row is correctly absent, keep the rewind.
-        // The counts must refetch for the same reason as the success path.
         onAssetsFiled?.();
         return { failed: [] };
       }
@@ -501,8 +468,6 @@ export default function AssetGrid({
 
   const closeDeleteDialog = useStableCallback(() => setDeleteTargets(null));
 
-  // The grid's only in-place retry of a failed listing; stable so the body's
-  // button keeps its identity across renders.
   const retryAssets = useStableCallback(() => {
     void refresh();
   });
@@ -536,6 +501,25 @@ export default function AssetGrid({
     setMetaRequestError(error);
   });
 
+  // The tags half of the same dialog. `bulkSetTags(add, remove)` is ONE request
+  // carrying both lists; the two buttons it replaces each sent one and could
+  // race each other on a busy bar.
+  const submitTags = useStableCallback(async (change: { add: string[]; remove: string[] }) => {
+    await bulkSetTags(change.add, change.remove);
+  });
+
+  const openMoveDialog = useStableCallback(() => {
+    if (!selectedIds.size) return;
+    setMoveDialogOpen(true);
+  });
+
+  const closeMoveDialog = useStableCallback(() => setMoveDialogOpen(false));
+
+  const confirmMove = useStableCallback((targetFolderId: string | null) => {
+    setMoveDialogOpen(false);
+    void bulkMoveToFolder(targetFolderId);
+  });
+
   const {
     sortedItems,
     folderGroups,
@@ -557,7 +541,8 @@ export default function AssetGrid({
 
   // Flat-grid virtualization: chunk the grid's items into rows and render only
   // those covering the viewport. `colsForWidth(window.innerWidth)` is the seed;
-  // the hook refines it from the container's measured width when it can.
+  // the hook refines it from the container's measured width when it can and
+  // switches to one-row-per-item when the list view is on.
   //
   // In project mode the virtualized grid IS the Models section: every other kind
   // has its own section in `ProjectContents`, so feeding it the whole listing
@@ -573,6 +558,7 @@ export default function AssetGrid({
     scrollElementRef,
     items: gridItems,
     cols: colsForWidth(typeof window === "undefined" ? 0 : window.innerWidth),
+    mode: viewMode === "list" ? "list" : "grid",
   });
   const virtualRows = useMemo(
     () => chunkRows(gridItems, virtual.cols),
@@ -593,8 +579,6 @@ export default function AssetGrid({
   // The scope owns the destination name: the old sorting-hook value said
   // "All Items" for the root and could not tell Unfiled from All files.
   const scope = filesScope({ folderId: folderId ?? null, unfiled: isUnfiled, folders });
-  // The same scope's answer to "where do new bytes land", so the entry and the
-  // breadcrumb can never name different places.
   const destination = uploadDestination(scope);
   // Missing mode hides the folder chrome: a breadcrumb would navigate away and
   // unmount the queue, and a missing file is not a place to drop a new one, so
@@ -604,8 +588,6 @@ export default function AssetGrid({
     if (scope.dropPolicy === "upload") {
       dropPolicy = { kind: "upload", name: scope.label };
     } else {
-      // All files spans every folder, so no single folder could own an upload
-      // dropped there: the overlay names the scopes that can instead.
       dropPolicy = {
         kind: "refuse",
         message: "All files is a result scope. Drop on Unfiled or a folder to upload.",
@@ -622,41 +604,75 @@ export default function AssetGrid({
     handleDrop,
   } = useAssetDrop({ policy: dropPolicy, canContribute, uploader });
 
-  // Single source of truth for card props so the virtualized flat grid and the
-  // grouped rows render exactly the same cards. All callbacks are stable, so
-  // `AssetCard`'s memo still skips untouched cards.
-  const renderCard = (item: Asset) => (
-    <AssetCard
-      key={item.id}
-      item={item}
-      canContribute={canContribute}
-      // Never the raw capability in project mode: unlink is not destroy.
-      canDelete={canDeleteAssets}
-      onDownloadSingle={downloadSingle}
-      onDownloadByTag={downloadByTag}
-      downloading={downloadingId === item.id}
-      onDelete={removeAsset}
-      onAddToProject={addToProject}
-      onRemoveFromProject={canRemoveFromProject ? removeFromProject : undefined}
-      selected={selectedIds.has(item.id)}
-      onToggleSelected={toggleSelected}
-      slicerEnabled={slicerEnabled}
-      slicerLabel={slicerLabel}
-      onOpenInSlicer={openInSlicer}
-      engravingEnabled={engravingEnabled}
-      engraverLabel={engraverLabel}
-      onOpenInEngraving={openInEngraving}
-      theme={theme}
-      previewMode={previewSettings?.mode || "automatic"}
-      onAssetChanged={replaceAsset}
-      onForgetMissing={forgetMissingAsset}
-      onRescanMissing={rescanMissing}
-      onExtractArchive={requestExtract}
-      rescanning={rescanning}
-      onClearPreparedPrint={clearPreparedPrint}
-      preparedClearing={preparedClearingId === item.id}
-    />
-  );
+  // The one set of per-item props, shared by the card and the row so the two
+  // views cannot offer different doors for the same asset. All callbacks are
+  // stable, so `AssetCard`/`AssetRow`'s memo still skips untouched items.
+  const itemProps = (item: Asset) => ({
+    item,
+    canContribute,
+    // Never the raw capability in project mode: unlink is not destroy.
+    canDelete: canDeleteAssets,
+    onDownloadSingle: downloadSingle,
+    onDownloadByTag: downloadByTag,
+    downloading: downloadingId === item.id,
+    onDelete: removeAsset,
+    onAddToProject: addToProject,
+    onRemoveFromProject: canRemoveFromProject ? removeFromProject : undefined,
+    selected: selectedIds.has(item.id),
+    onToggleSelected: toggleSelected,
+    slicerEnabled,
+    slicerLabel,
+    onOpenInSlicer: openInSlicer,
+    engravingEnabled,
+    engraverLabel,
+    onOpenInEngraving: openInEngraving,
+    theme,
+    previewMode: previewSettings?.mode || "automatic",
+    onAssetChanged: replaceAsset,
+    onForgetMissing: forgetMissingAsset,
+    onRescanMissing: rescanMissing,
+    onExtractArchive: requestExtract,
+    rescanning,
+    onClearPreparedPrint: clearPreparedPrint,
+    preparedClearing: preparedClearingId === item.id,
+  });
+
+  const renderCard = (item: Asset) => <AssetCard key={item.id} {...itemProps(item)} />;
+  const renderRow = (item: Asset): Omit<AssetRowProps, "rowIndex" | "rowRef"> =>
+    itemProps(item);
+
+  const selectionBar =
+    selectedIds.size > 0 ? (
+      <BulkActionBar
+        canContribute={canContribute}
+        canDelete={canDeleteAssets}
+        count={selectedIds.size}
+        selectableCount={items.length}
+        busy={bulkBusy ?? unlinkBusy}
+        failures={bulkFailures ?? unlinkFailures}
+        failureLabels={[...bulkFailureLabels, ...unlinkFailureLabels]}
+        requestError={bulkRequestError ?? unlinkRequestError}
+        onMove={openMoveDialog}
+        onEditMeta={openMetaDialog}
+        onAddToProject={bulkAddToProject}
+        onRemoveFromProject={canRemoveFromProject ? removeSelectionFromProject : undefined}
+        onDownload={downloadSelected}
+        onDelete={openBulkDelete}
+        onClear={clearSelection}
+        onSelectAll={selectAllLoaded}
+        onDismissFailures={dismissUnlinkFailures}
+      />
+    ) : null;
+
+  // Only an UNSCOPED, UNFILTERED listing has a truthful denominator: `counts.total`
+  // is the library's size, not the size of a folder, the missing queue or a
+  // search result. Everywhere else the denominator is unknown and says so with an
+  // en dash rather than a number that would be a different question's answer.
+  const narrowed =
+    Boolean(queryRef.current) || activeTags.length > 0 || activeCreator !== null || notInProject;
+  const summaryTotal = scope.kind === "all" && !narrowed ? counts?.total ?? null : null;
+  const headTotal =
+    scope.kind === "all" ? counts?.total ?? null : scope.kind === "unfiled" ? counts?.unfiled ?? null : null;
 
   return (
     <div
@@ -676,163 +692,143 @@ export default function AssetGrid({
         </div>
       )}
       <div className="flex flex-col gap-4">
-      {/* Deliberately non-sticky: `BulkActionBar` is the single sticky element
-          in this column (top-0 z-30), so the two cannot fight over the slot. */}
-      {!isProject && !missingOnly && (
-        <FolderBreadcrumbs folders={folders} folderId={folderId ?? null} unfiled={isUnfiled} />
-      )}
-      {/* The page's heading, under the scope's own crumb row. The toolbar below
-          keeps its Scan/Add commands until phase 3b rebuilds it. */}
-      {!isProject && !missingOnly && <PageHeader title={scope.label} />}
-      {showLibraryToolbar && (
-        <div className="flex flex-wrap items-start gap-3" data-library-toolbar>
-          <AddFilesControl
+        {filesMode && (
+          <FolderBreadcrumbs folders={folders} folderId={folderId ?? null} unfiled={isUnfiled} />
+        )}
+        {filesMode && (
+          <LibraryPageHead
+            scope={scope}
+            total={headTotal}
+            missing={counts?.missing ?? null}
+            subfolderCount={subfolders.length}
             canContribute={canContribute}
+            libraryScan={libraryScan}
+            onScanChanged={onScanChanged}
+            onUnauthorized={onUnauthorized}
             destination={destination}
             uploader={uploader}
             onUploaded={() => {
               void refresh({ keepLoadedPages: true });
             }}
-            onUnauthorized={onUnauthorized}
           />
-          {libraryScan && (
-            <ScanStorageAction
-              state={libraryScan}
-              canContribute={canContribute}
-              surface="library-toolbar"
-              onChanged={onScanChanged}
-              onUnauthorized={onUnauthorized}
-            />
-          )}
-        </div>
-      )}
-      <BulkActionBar
-        canContribute={canContribute}
-        canDelete={canDeleteAssets}
-        count={selectedIds.size}
-        folders={folders}
-        showFolderControls={!isProject}
-        busy={bulkBusy ?? unlinkBusy}
-        failures={bulkFailures ?? unlinkFailures}
-        failureLabels={[...bulkFailureLabels, ...unlinkFailureLabels]}
-        requestError={bulkRequestError ?? unlinkRequestError}
-        onMove={bulkMoveToFolder}
-        onAddTags={bulkAddTags}
-        onRemoveTags={bulkRemoveTags}
-        onEditMeta={openMetaDialog}
-        onAddToProject={bulkAddToProject}
-        onRemoveFromProject={canRemoveFromProject ? removeSelectionFromProject : undefined}
-        onDownload={downloadSelected}
-        onDelete={openBulkDelete}
-        onClear={clearSelection}
-        onSelectAll={selectAllLoaded}
-        onDismissFailures={dismissUnlinkFailures}
-      />
-      {!isProject && !missingOnly && canContribute && uploader.modal}
-      <AssetToolbar
-        isProject={isProject}
-        loading={loading}
-        sortKey={sortKey}
-        setSortKey={setSortKey}
-        sortDir={sortDir}
-        setSortDir={setSortDir}
-        allTags={allTags}
-        activeTags={activeTags}
-        toggleTag={toggleTag}
-        creators={creators}
-        activeCreator={activeCreator}
-        setActiveCreator={setActiveCreator}
-        notInProject={notInProject}
-        onToggleNotInProject={toggleNotInProject}
-        onReset={resetFilters}
-        onQueryChange={query => { queryRef.current = query; }}
-        onSearch={query => { refresh({ search: query }); }}
-      />
-      {!isProject && !missingOnly && (
-        <FolderTiles
-          folders={folders}
-          folderId={folderId ?? null}
-          onNavigate={onNavigateFolder ?? noop}
+        )}
+        {filesMode && canContribute && uploader.modal}
+        <LibraryToolbar
+          scopeLabel={scope.label}
+          loading={loading}
+          sortKey={sortKey}
+          setSortKey={setSortKey}
+          allowFolderSort={!isProject}
+          sortDir={sortDir}
+          setSortDir={setSortDir}
+          allTags={allTags}
+          activeTags={activeTags}
+          toggleTag={toggleTag}
+          creators={creators}
+          activeCreator={activeCreator}
+          setActiveCreator={setActiveCreator}
+          notInProject={notInProject}
+          onToggleNotInProject={toggleNotInProject}
+          onReset={resetFilters}
+          onQueryChange={query => {
+            queryRef.current = query;
+          }}
+          onSearch={query => {
+            void refresh({ search: query });
+          }}
+          // Read at each mount of the uncontrolled field, which is what restores
+          // the text when the selection bar gives the sticky slot back.
+          initialQuery={queryRef.current}
+          rangeStart={items.length ? 1 : 0}
+          rangeEnd={items.length}
+          total={summaryTotal}
+          viewMode={viewMode}
+          onViewMode={setViewMode}
+          selectionBar={selectionBar}
+          showTagFilter={showTagFilter}
+          showCreatorFilter={showCreatorFilter}
+          onShowTagFilter={setShowTagFilter}
+          onShowCreatorFilter={setShowCreatorFilter}
         />
-      )}
-      <AssetGridBody
-        virtual={virtual}
-        renderedRows={renderedRows}
-        renderCard={renderCard}
-        sortKey={sortKey}
-        folderGroups={folderGroups}
-        typeGroups={typeGroups}
-        scopeKind={scope.kind}
-        missingOnly={missingOnly}
-        missingScan={missingScan}
-        missingEmptyAction={missingEmptyAction}
-        collapsedGroups={collapsedGroups}
-        expandedGroups={expandedGroups}
-        toggleGroup={toggleGroup}
-        toggleGroupExpanded={toggleGroupExpanded}
-        isProject={isProject}
-        groupTree={groupTree}
-        projectAssetCount={projectAssetCount}
-        subfolders={subfolders}
-        loading={loading}
-        error={error}
-        onRetry={retryAssets}
-        items={items}
-        queryRef={queryRef}
-        activeTags={activeTags}
-        activeCreator={activeCreator}
-        notInProject={notInProject}
-        hasMore={hasMore}
-        loadingMore={loadingMore}
-        loadMore={loadMore}
-      />
+        <AssetGridBody
+          virtual={virtual}
+          renderedRows={renderedRows}
+          renderCard={renderCard}
+          renderRow={renderRow}
+          viewMode={viewMode}
+          hasSelection={selectedIds.size > 0}
+          subfolderRow={
+            filesMode ? <SubfolderRow folders={folders} folderId={folderId ?? null} /> : null
+          }
+          sortKey={sortKey}
+          sortDir={sortDir}
+          onSort={key => setSortKey(key)}
+          folderGroups={folderGroups}
+          typeGroups={typeGroups}
+          scopeKind={scope.kind}
+          missingOnly={missingOnly}
+          missingScan={missingScan}
+          missingEmptyAction={missingEmptyAction}
+          collapsedGroups={collapsedGroups}
+          expandedGroups={expandedGroups}
+          toggleGroup={toggleGroup}
+          toggleGroupExpanded={toggleGroupExpanded}
+          isProject={isProject}
+          groupTree={groupTree}
+          projectAssetCount={projectAssetCount}
+          subfolders={subfolders}
+          loading={loading}
+          error={error}
+          onRetry={retryAssets}
+          items={items}
+          queryRef={queryRef}
+          activeTags={activeTags}
+          activeCreator={activeCreator}
+          notInProject={notInProject}
+          hasMore={hasMore}
+          loadingMore={loadingMore}
+          loadMore={loadMore}
+        />
       </div>
-      {extractTarget && (
-        <ArchiveExtractDialog
-          targets={[extractTarget]}
-          canContribute={canContribute}
-          onExtracted={results => { void refreshAfterExtract(results); }}
-          onClose={() => setExtractTarget(null)}
-        />
-      )}
-      {pendingConfirm && (
-        <ConfirmDialog
-          title={pendingConfirm.title}
-          body={pendingConfirm.body}
-          confirmLabel={pendingConfirm.confirmLabel}
-          danger={pendingConfirm.danger}
-          busy={confirmBusy}
-          onCancel={() => setPendingConfirm(null)}
-          onConfirm={() => { void runPendingConfirm(); }}
-        />
-      )}
-      {deleteTargets && (
-        <AssetDeleteDialog
-          assets={deleteTargets}
-          onDelete={runDelete}
-          onCancel={closeDeleteDialog}
-          onClosed={closeDeleteDialog}
-        />
-      )}
-      {metaDialogOpen && (
-        <BulkMetaDialog
-          open={metaDialogOpen}
-          count={selectedIds.size}
-          busy={Boolean(bulkBusy)}
-          requestError={metaRequestError}
-          onCancel={closeMetaDialog}
-          onSubmit={change => { void submitMeta(change); }}
-        />
-      )}
-      {projectPickerIds && (
-        <ProjectPickerDialog
-          assetIds={projectPickerIds}
-          onClose={() => setProjectPickerIds(null)}
-          onChanged={onProjectsChanged}
-          onProjectCreated={onProjectCreated}
-          onUnauthorized={onUnauthorized}
-        />
-      )}
+      <AssetGridDialogs
+        canContribute={canContribute}
+        onUnauthorized={onUnauthorized}
+        extractTarget={extractTarget}
+        onExtractClosed={() => setExtractTarget(null)}
+        onExtracted={results => {
+          void refreshAfterExtract(results);
+        }}
+        pendingConfirm={pendingConfirm}
+        confirmBusy={confirmBusy}
+        onConfirmCancel={() => setPendingConfirm(null)}
+        onConfirmRun={() => {
+          void runPendingConfirm();
+        }}
+        deleteTargets={deleteTargets}
+        onDelete={runDelete}
+        onDeleteClosed={closeDeleteDialog}
+        metaOpen={metaDialogOpen}
+        metaCount={selectedIds.size}
+        metaBusy={Boolean(bulkBusy)}
+        metaRequestError={metaRequestError}
+        onMetaCancel={closeMetaDialog}
+        onMetaSubmit={change => {
+          void submitMeta(change);
+        }}
+        onMetaSubmitTags={change => {
+          void submitTags(change);
+        }}
+        moveOpen={moveDialogOpen}
+        moveCount={selectedIds.size}
+        moveBusy={Boolean(bulkBusy)}
+        folders={folders}
+        onMoveCancel={closeMoveDialog}
+        onMoveConfirm={confirmMove}
+        projectPickerIds={projectPickerIds}
+        onProjectPickerClose={() => setProjectPickerIds(null)}
+        onProjectsChanged={onProjectsChanged}
+        onProjectCreated={onProjectCreated}
+      />
     </div>
   );
 }

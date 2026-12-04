@@ -112,11 +112,11 @@ function leafRules(sheet: string): Map<string, string> {
 const BLOCKS = topLevelBlocks(css);
 const RULES = leafRules(css);
 
-/** The `--mv-density-*` declarations of one top-level block. */
-function densityTokens(block: string): Map<string, string> {
+/** The `--mv-card-*` and `--mv-density-*` declarations of one top-level block. */
+function tokensOf(block: string, prefix: string): Map<string, string> {
   const tokens = new Map<string, string>();
-  for (const match of block.matchAll(/(--mv-density-[a-z-]+)\s*:\s*([^;]+);/g)) {
-    tokens.set(match[1], match[2].trim());
+  for (const match of block.matchAll(/(--mv-[a-z0-9-]+)\s*:\s*([^;]+);/g)) {
+    if (match[1].startsWith(prefix)) tokens.set(match[1], match[2].trim());
   }
   return tokens;
 }
@@ -172,6 +172,14 @@ const TAGGED = makeAsset("tagged", {
   tags: ["pla", "strong", "gift"],
   creator: "Grace Hopper",
   created_by: "Ada",
+  prepared_print: {
+    printer: "X1C",
+    slicer: "OrcaSlicer",
+    material: "PLA",
+    nozzle_mm: 0.4,
+    estimated_seconds: 7200,
+    removable: true,
+  },
 });
 
 /** Classes of one element as a list, so a utility can be matched exactly. An
@@ -180,18 +188,23 @@ function classesOf(element: Element): string[] {
   return (element.getAttribute("class") ?? "").split(/\s+/).filter(Boolean);
 }
 
-describe("AssetCard spacing tokens (Mf-2h7w)", () => {
+function renderCard(item: Asset = TAGGED): HTMLElement {
+  const view = render(<AssetCard {...cardProps(item)} />);
+  const card = view.container.querySelector<HTMLElement>(`[data-asset-id="${item.id}"]`);
+  if (!card) throw new Error("card did not render");
+  return card;
+}
+
+describe("AssetCard spacing tokens (Mf-gg4t)", () => {
   afterEach(cleanup);
 
-  it("takes the preview's height from the token, not from a literal utility", () => {
-    const view = render(<AssetCard {...cardProps(TAGGED)} />);
-    const card = view.container.querySelector<HTMLElement>('[data-asset-id="tagged"]');
-    if (!card) throw new Error("card did not render");
-
-    const preview = card.querySelector<HTMLElement>(".asset-card-preview");
+  it("makes the preview square, so the card's height follows its column width", () => {
+    const card = renderCard();
+    const preview = card.querySelector<HTMLElement>(".preview");
     expect(preview).not.toBeNull();
-    expect(classesOf(preview as HTMLElement)).not.toContain("h-40");
-    // No element inside the card carries a fixed preview height any more.
+
+    // No element inside the card carries a fixed preview height any more: the
+    // square is the whole reason the row estimate takes a width.
     for (const node of Array.from(card.querySelectorAll<HTMLElement>("*"))) {
       for (const utility of ["h-32", "h-36", "h-40", "h-44"]) {
         expect(classesOf(node), utility).not.toContain(utility);
@@ -200,40 +213,44 @@ describe("AssetCard spacing tokens (Mf-2h7w)", () => {
     expect((preview as HTMLElement).getAttribute("style")).toBeNull();
   });
 
-  it("takes the body's padding and gap from the token, not from literals", () => {
-    const view = render(<AssetCard {...cardProps(TAGGED)} />);
-    const card = view.container.querySelector<HTMLElement>('[data-asset-id="tagged"]');
-    if (!card) throw new Error("card did not render");
-
-    const body = card.querySelector<HTMLElement>(".asset-card-body");
+  it("takes the body's padding from --mv-card-pad, not from literals", () => {
+    const card = renderCard();
+    const body = card.querySelector<HTMLElement>(".body");
     expect(body).not.toBeNull();
     const classes = classesOf(body as HTMLElement);
-    for (const utility of ["p-3", "p-2", "gap-2", "gap-1", "px-3", "py-2"]) {
+    for (const utility of ["p-3", "p-2", "p-4", "gap-2", "gap-1", "px-3", "py-2"]) {
       expect(classes, utility).not.toContain(utility);
     }
   });
 
-  it("parses the stylesheet declarations the card's two wrappers rely on", () => {
-    expect(RULES.get(".asset-card-preview")).toBe("height: var(--mv-density-card-preview-h);");
-    expect(RULES.get(".asset-card-body")).toBe(
-      "padding: var(--mv-density-card-pad); gap: var(--mv-density-card-gap);",
-    );
+  it("parses the stylesheet declarations the card and the grid rely on", () => {
+    const preview = RULES.get(".card .preview") ?? "";
+    expect(preview).toContain("aspect-ratio: 1 / 1");
+    expect(RULES.get(".card .body")).toBe("padding: var(--mv-card-pad);");
+    // The auto-fill track floor is the same number the row estimate is built
+    // from, and the gap is the same 12 the virtualiser spaces rows by.
+    expect(RULES.get(".grid") ?? "").toContain("minmax(var(--mv-card-min), 1fr)");
+    expect(RULES.get(".grid") ?? "").toContain("gap: 12px");
+  });
 
-    const comfortable = densityTokens(BLOCKS.get("html") ?? "");
-    const compact = densityTokens(BLOCKS.get('html[data-density="compact"]') ?? "");
-    // The values the row estimate is built from: 160 -> 128 preview, 12 -> 8
-    // padding, 8 -> 6 gap.
-    expect(comfortable.get("--mv-density-card-preview-h")).toBe("160px");
-    expect(comfortable.get("--mv-density-card-pad")).toBe("12px");
-    expect(comfortable.get("--mv-density-card-gap")).toBe("8px");
-    expect(compact.get("--mv-density-card-preview-h")).toBe("128px");
-    expect(compact.get("--mv-density-card-pad")).toBe("8px");
-    expect(compact.get("--mv-density-card-gap")).toBe("6px");
+  it("reads the tokens the row estimate is derived from", () => {
+    const comfortable = tokensOf(BLOCKS.get("html") ?? "", "--mv-card-");
+    const compact = tokensOf(BLOCKS.get('html[data-density="compact"]') ?? "", "--mv-card-");
+    // 176 -> 140 min width, 10 -> 8 padding: the values CARD_BOX carries.
+    expect(comfortable.get("--mv-card-min")).toBe("176px");
+    expect(comfortable.get("--mv-card-pad")).toBe("10px");
+    expect(compact.get("--mv-card-min")).toBe("140px");
+    expect(compact.get("--mv-card-pad")).toBe("8px");
+  });
+
+  it("no longer declares the three card tokens this ticket retired", () => {
+    // The preview height is now the square's job and the body's gap is gone, so
+    // re-adding either token would be a second, contradictory source for the one
+    // number the row estimate depends on.
+    expect(css).not.toContain("--mv-density-card-");
   });
 
   it("routes the compact tokens through the attribute the stylesheet matches", () => {
-    // Wiring, not computed pixels: the sheet carries the compact selector, and
-    // the attribute round-trips on the element that selector targets.
     expect(BLOCKS.has('html[data-density="compact"]')).toBe(true);
     expect(css).toContain('html[data-density="compact"]');
 
@@ -244,15 +261,15 @@ describe("AssetCard spacing tokens (Mf-2h7w)", () => {
   });
 
   it("leaves the card's hit targets untouched", () => {
-    const view = render(<AssetCard {...cardProps(TAGGED)} />);
+    const card = renderCard();
 
-    const select = view.container.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    const select = card.querySelector<HTMLInputElement>('input[type="checkbox"]');
     expect(select).not.toBeNull();
-    // `w-4 h-4` (16px) is the card's own control size and does not shrink with
-    // the density: the spacing tokens never touch a control.
-    expect(classesOf(select as HTMLElement)).toEqual(expect.arrayContaining(["w-4", "h-4"]));
+    // `.check` is the primitive's own 16px box and does not shrink with the
+    // density: the spacing tokens never touch a control.
+    expect(classesOf(select as HTMLElement)).toContain("check");
 
-    const kebab = view.container.querySelector<HTMLElement>('button[aria-label="More actions"]');
+    const kebab = card.querySelector<HTMLElement>('button[aria-label="More actions"]');
     expect(kebab).not.toBeNull();
   });
 });

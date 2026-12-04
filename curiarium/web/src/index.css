@@ -278,14 +278,13 @@ html {
   --mv-gutter: 24px;
   --mv-section-gap: 24px;
 
-  /* Legacy density geometry. These eight names are independent literals, not
+  /* Legacy density geometry. These five names are independent literals, not
      aliases of the `--mv-control-h`/`--mv-row-h`/... set above and not aliased
-     by it: density.test.ts pins the set (eight names, each `^\d+px$`, compact
-     strictly tighter) and cardSpacing.test.tsx pins 160/128/12/8/8/6. They are
-     retained until phase 3 moves their consumers onto the new names. */
-  --mv-density-card-pad: 12px;
-  --mv-density-card-gap: 8px;
-  --mv-density-card-preview-h: 160px;
+     by it: density.test.ts pins the set (five names, each `^\d+px$`, compact
+     strictly tighter). 3b retired the three card tokens that used to sit here -
+     the card now reads `--mv-card-min` / `--mv-card-pad` directly, because those
+     are the same numbers the row estimate is derived from. The rest are retained
+     until phases 3e-3g move their consumers onto the new names. */
   --mv-density-row-pad-y: 6px;
   --mv-density-row-thumb: 40px;
   --mv-density-rail-row-min-h: 38px;
@@ -304,10 +303,7 @@ html[data-density="compact"] {
   --mv-gutter: 16px;
   --mv-section-gap: 16px;
 
-  /* The legacy set, compact: same eight names, own literals. */
-  --mv-density-card-pad: 8px;
-  --mv-density-card-gap: 6px;
-  --mv-density-card-preview-h: 128px;
+  /* The legacy set, compact: same five names, own literals. */
   --mv-density-row-pad-y: 4px;
   --mv-density-row-thumb: 32px;
   --mv-density-rail-row-min-h: 32px;
@@ -406,11 +402,338 @@ html, body, #root { height: 100%; }
      the only thing `hidden` still means is "the narrow sheet is closed". */
   .library-rail[hidden] { display: none; }
 
-  /* The card's own box, tokenised: the virtual grid's row estimate is derived
-     from the same numbers, so a density change and the spacer math can never
-     disagree. No literal height/padding utilities stay on these elements. */
-  .asset-card-preview { height: var(--mv-density-card-preview-h); }
-  .asset-card-body { padding: var(--mv-density-card-pad); gap: var(--mv-density-card-gap); }
+  /* ---------- The Library's grid, card and list (Mf-gg4t, redesign 3b) ----------
+     Ported token-for-token from the design mockup's `.toolbar` / `.sticky-bar` /
+     `.selbar` / `.grid` / `.card` / `.table` / `.rowthumb` / `.split` blocks.
+     Every colour is a --mv-* token and every length is a token or a 4px multiple.
+
+     The card's box is where the virtualiser's arithmetic and the pixels meet, so
+     it is the one place in this sheet that MUST read the density tokens:
+     `--mv-card-min` is the auto-fill track floor and `--mv-card-pad` is the
+     body's padding, and `lib/virtualGrid.ts` carries the same four numbers as
+     `CARD_BOX` to derive the row estimate from. `virtualGrid.test.ts` parses
+     this file and fails if the two disagree. */
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(var(--mv-card-min), 1fr));
+    gap: 12px;
+  }
+
+  .card {
+    position: relative;
+    min-width: 0;
+    border-radius: var(--mv-radius-md);
+    background: var(--mv-surface-1);
+    border: 1px solid var(--mv-border);
+    overflow: hidden;
+    transition: border-color var(--mv-dur-fast) var(--mv-ease);
+  }
+  .card:hover { border-color: var(--mv-border-control); }
+  .card.is-selected { border-color: var(--mv-accent); box-shadow: 0 0 0 1px var(--mv-accent); }
+
+  /* Square, and the reason the row estimate is width-dependent: the card is as
+     tall as its track is wide. */
+  .card .preview {
+    aspect-ratio: 1 / 1;
+    background: var(--mv-surface-sunken);
+    display: grid;
+    place-items: center;
+    position: relative;
+    overflow: hidden;
+  }
+  .card .preview img { width: 100%; height: 100%; object-fit: cover; }
+  /* `TypeTile` is passed `h-full w-full` so the grid cell never moves when a
+     preview appears. Inside a square that stretches its three rows over the
+     whole box, which pushes the honest line down into the badge row; centring
+     the CONTENT keeps the tile compact and leaves the corner for `.state`. */
+  .card .preview .typetile { align-content: center; }
+
+  /* The overlay layer: the select checkbox left, the kebab right. Hidden until
+     the card is hovered, selected, or any card is selected - the last case is
+     what makes a whole-grid selection state visible without hunting. */
+  .card .over {
+    position: absolute;
+    inset: 6px 6px auto 6px;
+    display: flex;
+    justify-content: space-between;
+    opacity: 0;
+    transition: opacity var(--mv-dur-fast) var(--mv-ease);
+  }
+  .card:hover .over,
+  .card:focus-within .over,
+  .card.is-selected .over,
+  .grid.has-selection .over { opacity: 1; }
+  .card .over .check {
+    background: color-mix(in srgb, var(--mv-surface-1) 85%, transparent);
+  }
+  .card .over .check:checked { background: var(--mv-accent); }
+  .card .over .icon-btn {
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    background: color-mix(in srgb, var(--mv-surface-1) 85%, transparent);
+    border: 1px solid var(--mv-border-strong);
+  }
+
+  /* The missing badge sits on the art, and the art - never the word - is what
+     loses contrast, so the badge's text keeps its AA ratio. Two badges at most
+     (Missing, Prepared), laid out in one row so neither costs a card line. */
+  .card .state {
+    position: absolute;
+    left: 6px;
+    right: 6px;
+    bottom: 6px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--mv-space-1);
+    justify-content: flex-start;
+    pointer-events: none;
+  }
+  .card.is-missing .preview img,
+  .card.is-missing .preview .typetile svg,
+  .card.is-missing .preview .typetile .ext {
+    opacity: 0.5;
+    filter: grayscale(1);
+  }
+
+  .card .body { padding: var(--mv-card-pad); }
+  .card .name {
+    font-weight: 500;
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* One line, two or three facts, each dimmed separator drawn by CSS: a
+     separator element would be a node per fact for no semantic gain, and the
+     row budget in `cardDensity.test.tsx` is measured against what the card
+     actually renders. */
+  .card .facts {
+    margin-top: 2px;
+    font-size: var(--mv-text-xs);
+    color: var(--mv-text-subtle);
+    display: flex;
+    gap: 6px;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .card .facts > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex: 0 1 auto;
+  }
+  .card .facts > span + span::before {
+    content: " \00b7 ";
+    color: var(--mv-border-control);
+  }
+
+  /* The one sticky row: the filter toolbar, or the selection bar in its place.
+     Never both - they compete for the same slot and the same scroller. */
+  .sticky-bar {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    background: var(--mv-surface-0);
+  }
+
+  .toolbar {
+    display: flex;
+    align-items: center;
+    gap: var(--mv-space-2);
+    min-height: 40px;
+    padding: var(--mv-space-1) 0;
+    flex-wrap: wrap;
+  }
+  .toolbar .grow { flex: 1 1 auto; }
+  /* The search box and its `/` hint: siblings, so the hint never becomes part
+     of the field's accessible name. */
+  /* 320px is the design's field width: wide enough for the scope-bearing
+     placeholder to be read whole rather than clipped mid-word. */
+  .toolbar-search {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--mv-space-1_5);
+    width: 320px;
+    flex: none;
+  }
+  .toolbar-search .field-label { width: 100%; }
+  /* The design's search field is a single row with the scope in the
+     placeholder, unlike the settings fields that carry their name in the box.
+     The label stays in the DOM - it is the control's accessible name and it is
+     what a screen reader announces - but it is not drawn, so the row keeps the
+     mockup's one-line height beside the sort select and the chips. */
+  .toolbar-search .field-label > .label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+  .toolbar .summary { font-size: var(--mv-text-xs); color: var(--mv-text-subtle); }
+
+  .selbar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 40px;
+    padding: var(--mv-space-1) 6px var(--mv-space-1) 10px;
+    margin: var(--mv-space-1) 0;
+    border-radius: var(--mv-radius-md);
+    background: var(--mv-surface-2);
+    border: 1px solid var(--mv-accent-border);
+    box-shadow: var(--mv-shadow-pop);
+    flex-wrap: wrap;
+  }
+  /* The bar and its failure reports share one host: the reports are full-width
+     blocks BELOW the bar, never flex items competing with the verbs for a line. */
+  .selbar-host {
+    display: flex;
+    flex-direction: column;
+    gap: var(--mv-space-1);
+    margin: var(--mv-space-1) 0;
+  }
+  .selbar-host .selbar { margin: 0; }
+  .selbar .what { font-weight: 600; margin-right: 6px; }
+  .selbar .divider { width: 1px; height: 20px; background: var(--mv-border-strong); margin: 0 var(--mv-space-1); }
+  .selbar .grow { flex: 1 1 auto; }
+
+  /* The subfolder group row: a disclosure that sits above the virtual grid and
+     outside it, so the virtualiser's row cache never mistakes it for a card row
+     and a scroll never unmounts its open state. It is drawn as the table's own
+     first row would be, so the two views read as one list. */
+  .subfolder-row {
+    border-bottom: 1px solid var(--mv-border-strong);
+  }
+  .subfolder-row-head {
+    display: flex;
+    align-items: center;
+    gap: var(--mv-space-2);
+    width: 100%;
+    min-height: var(--mv-row-h);
+    padding: 0 10px;
+    background: none;
+    border: 0;
+    text-align: left;
+    color: var(--mv-text-muted);
+    font-size: var(--mv-text-sm);
+  }
+  .subfolder-row-head:hover { background: var(--mv-hover); }
+  .subfolder-row-head .n { color: var(--mv-text); font-weight: 500; }
+  .subfolder-row-head .subtle {
+    color: var(--mv-text-subtle);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .subfolder-row-head svg { width: 14px; height: 14px; flex: none; }
+  .subfolder-row-chevron { transition: transform var(--mv-dur-med) var(--mv-ease); }
+  .subfolder-row-chevron[data-open="true"] { transform: rotate(90deg); }
+  .subfolder-row-list {
+    display: flex;
+    flex-direction: column;
+    padding: 0 10px var(--mv-space-2) 32px;
+    font-size: var(--mv-text-sm);
+  }
+  .subfolder-row-list li { min-height: var(--mv-rail-row-h); display: flex; align-items: center; }
+  .subfolder-row-list a { color: var(--mv-text); }
+  .subfolder-row-list a:hover { text-decoration: underline; text-underline-offset: 2px; }
+
+  /* The tag chips' colour dot. The colour is the tag's own palette entry, set
+     inline; the class only says where it goes. */
+  .tag-swatch {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex: none;
+  }
+
+  /* A primary button with a chevron button beside it, one shape. */
+  .split { display: inline-flex; }
+  .split .btn:first-child {
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+  }
+  .split .btn:last-child {
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+    padding: 0 var(--mv-space-2);
+    border-left: 1px solid color-mix(in srgb, var(--mv-accent-contrast) 25%, transparent);
+  }
+
+  /* ---------- The list view's table ---------- */
+  .table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: var(--mv-text-sm);
+  }
+  .table th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    height: 30px;
+    padding: 0 10px;
+    text-align: left;
+    font-size: var(--mv-text-2xs);
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--mv-text-subtle);
+    background: var(--mv-surface-0);
+    border-bottom: 1px solid var(--mv-border-strong);
+    white-space: nowrap;
+  }
+  .table th .sort { color: var(--mv-text-muted); }
+  .table td {
+    height: var(--mv-row-h);
+    padding: 0 10px;
+    border-bottom: 1px solid var(--mv-border);
+    white-space: nowrap;
+    max-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--mv-text-muted);
+  }
+  .table td.num, .table th.num { text-align: right; }
+  /* `width: 1%` is the "shrink to content" idiom for a table: the auto layout
+     gives these columns their content's width and hands the remainder to Name
+     and Tags. `max-width: none` undoes the ellipsis constraint above, which a
+     checkbox and a 28px thumb must not be clipped by. */
+  .table td.fit, .table th.fit { width: 1%; max-width: none; }
+  .table tr:hover td { background: var(--mv-hover); }
+  .table tr.is-selected td { background: var(--mv-selected); }
+  .table .namecell { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .table .namecell .n {
+    font-weight: 500;
+    color: var(--mv-text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .table .check { flex: none; }
+
+  .rowthumb {
+    width: var(--mv-row-thumb);
+    height: var(--mv-row-thumb);
+    border-radius: var(--mv-radius-sm);
+    background: var(--mv-surface-sunken);
+    border: 1px solid var(--mv-border);
+    flex: none;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    font-family: var(--mv-font-mono);
+    font-size: 8px;
+    font-weight: 500;
+    color: var(--mv-text-subtle);
+    letter-spacing: 0.02em;
+  }
+  .rowthumb img { width: 100%; height: 100%; object-fit: cover; }
 
   /* The top bar: the wordmark on the left, work and the account on the right.
      44 px, one row, never a second line. The bar is state, not commands. */

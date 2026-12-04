@@ -475,7 +475,7 @@ describe("project file grants", () => {
     // so the honest trigger is the card's own interaction, not a parent pass.
     const card = screen.getByText("Body").closest("[data-asset-id]");
     if (!card) throw new Error("expected the model card");
-    fireEvent.click(within(card as HTMLElement).getByRole("checkbox", { name: "Select" }));
+    fireEvent.click(within(card as HTMLElement).getByRole("checkbox", { name: /^Select / }));
     await flush();
     const rerenderedSig = sigOf(imgSrc(gridCardThumb("model1")));
     expect(rerenderedSig).not.toBeNull();

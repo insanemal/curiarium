@@ -1,31 +1,26 @@
-import React, { useState } from "react";
+import { Fragment, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
 
-import type { BatchFailure, Folder } from "../lib/api";
-import FolderPicker from "./FolderPicker";
+import type { BatchFailure } from "../lib/api";
 import Banner from "./primitives/Banner";
 import Button from "./primitives/Button";
-import { disabledWithReason } from "./primitives/disabled";
 
 export type BulkActionBarProps = {
   /** Contribute capability: tags, metadata and project membership.
-   * `Download zip`, `Select all`, `Clear` and the failure reports stay. */
+   * `Download`, `Select all`, `Clear` and the failure reports stay. */
   canContribute: boolean;
   /** Delete capability: move and destroy. */
   canDelete: boolean;
   count: number;
-  /** Every folder, so the target picker can browse and search the tree. */
-  folders: readonly Folder[];
-  /** Project mode hides the move control: projects have no folders. */
-  showFolderControls?: boolean;
+  /** How many rows "Select all" would select, for the bar's own sentence. */
+  selectableCount: number;
   busy: { label: string; count: number } | null;
   failures: BatchFailure[] | null;
   failureLabels: { id: string; label: string; message: string }[];
   /** Request-level (not per-asset) error, e.g. the network died mid-bulk. */
   requestError?: string | null;
-  onMove: (folderId: string | null) => void;
-  onAddTags: (tags: string[]) => void;
-  onRemoveTags: (tags: string[]) => void;
-  /** Opens the in-app batch creator/notes editor. */
+  /** Opens the Move dialog; the target picker lives there, not in the bar. */
+  onMove: () => void;
+  /** Opens the tags-and-details dialog. */
   onEditMeta: () => void;
   /** Opens the project picker for the whole selection. */
   onAddToProject: () => void;
@@ -41,39 +36,41 @@ export type BulkActionBarProps = {
   onDismissFailures: () => void;
 };
 
-/** Normalises a comma-separated tag draft the same way `TagInput` does. */
-function parseTagList(raw: string): string[] {
-  const out: string[] = [];
-  for (const part of raw.split(",")) {
-    const tag = part.trim().replace(/\s+/g, " ");
-    if (!tag) continue;
-    if (out.some(existing => existing.toLowerCase() === tag.toLowerCase())) continue;
-    out.push(tag);
-  }
-  return out;
-}
+/** One control the bar can offer. Built into a list so the roving stop can index it. */
+type BarAction = {
+  key: string;
+  label: string;
+  onClick: () => void;
+  variant?: "secondary" | "ghost" | "danger-ghost";
+  /** A run separator before this action. */
+  divider?: boolean;
+};
 
 /**
- * Sticky bar for actions that apply to exactly the current selection.
+ * The selection bar: what replaces the toolbar while a selection exists.
  *
- * Presentational only: every action delegates to a caller-provided callback,
- * and the parent owns busy/error state. Delete delegates straight to
- * `onDelete`, which opens the caller's confirmation dialog: the stepped confirm
- * (and the typed name on the single-asset path) lives there, never in the bar.
+ * It is the design's grammar - "3 selected · Select all 249 · Clear | Move… ·
+ * Edit tags & details… · Add to project… · Download | Delete…" - and the two
+ * things that made the bar it replaces a form rather than a bar are gone: the
+ * target-folder picker and the tag text field now live in the Move and Edit
+ * dialogs they belong to, so the bar is one row of verbs and nothing that can
+ * disagree with a dialog about what it is about to do.
+ *
+ * `role="toolbar"` with ONE tab stop: a toolbar is a composite widget, so
+ * Left/Right/Home/End move between its actions and Tab enters and leaves it
+ * once. Without the roving stop, eleven buttons put eleven tab stops between a
+ * keyboard user and the grid they came from.
  */
 export default function BulkActionBar({
   canContribute,
   canDelete,
   count,
-  folders,
-  showFolderControls = true,
+  selectableCount,
   busy,
   failures,
   failureLabels,
   requestError,
   onMove,
-  onAddTags,
-  onRemoveTags,
   onEditMeta,
   onAddToProject,
   onRemoveFromProject,
@@ -82,9 +79,9 @@ export default function BulkActionBar({
   onClear,
   onSelectAll,
   onDismissFailures,
-}: BulkActionBarProps) {
-  const [moveTarget, setMoveTarget] = useState("");
-  const [tagDraft, setTagDraft] = useState("");
+}: BulkActionBarProps): ReactElement | null {
+  const [active, setActive] = useState(0);
+  const toolbarRef = useRef<HTMLDivElement | null>(null);
 
   // A bulk action is RUNNING: every control here is busy, not refused for a
   // precondition, so it keeps its label and shows the spinner instead of a
@@ -93,127 +90,96 @@ export default function BulkActionBar({
 
   if (count <= 0) return null;
 
-  const tags = parseTagList(tagDraft);
+  // The roving stop covers EVERY control in the bar, not only the verbs: a
+  // selection that put "Select all" and "Clear" outside the ring would leave
+  // two extra tab stops behind the one the toolbar promises.
+  const actions: BarAction[] = [
+    { key: "select-all", label: `Select all ${selectableCount}`, onClick: onSelectAll, variant: "ghost" },
+    { key: "clear", label: "Clear", onClick: onClear, variant: "ghost" },
+  ];
+  if (canDelete) actions.push({ key: "move", label: "Move…", onClick: onMove });
+  if (canContribute) {
+    actions.push({ key: "edit", label: "Edit tags & details…", onClick: onEditMeta });
+    actions.push({ key: "project", label: "Add to project…", onClick: onAddToProject });
+  }
+  actions.push({ key: "download", label: "Download", onClick: onDownload });
+  if (onRemoveFromProject) {
+    // Neutral on purpose: removing a project membership is not a delete.
+    actions.push({ key: "unproject", label: "Remove from project", onClick: onRemoveFromProject });
+  }
+  if (canDelete) {
+    actions.push({ key: "delete", label: "Delete…", onClick: onDelete, variant: "danger-ghost", divider: true });
+  }
 
-  const submitTags = (apply: (tags: string[]) => void) => {
-    if (!tags.length) return;
-    apply(tags);
-    setTagDraft("");
+  // The roving index is clamped only for the first render, before any action
+  // list change could leave it past the end.
+  const activeIndex = Math.max(0, Math.min(active, actions.length - 1));
+
+  const focusAction = (index: number): void => {
+    const buttons = toolbarRef.current?.querySelectorAll<HTMLButtonElement>("[data-bar-action]");
+    buttons?.[index]?.focus();
+  };
+
+  const move = (index: number): void => {
+    const next = (index + actions.length) % actions.length;
+    setActive(next);
+    focusAction(next);
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    if (!actions.length) return;
+    switch (event.key) {
+      case "ArrowRight":
+        event.preventDefault();
+        move(activeIndex + 1);
+        break;
+      case "ArrowLeft":
+        event.preventDefault();
+        move(activeIndex - 1);
+        break;
+      case "Home":
+        event.preventDefault();
+        move(0);
+        break;
+      case "End":
+        event.preventDefault();
+        move(actions.length - 1);
+        break;
+      default:
+    }
   };
 
   return (
-    <div
-      data-testid="bulk-action-bar"
-      className="sticky top-0 z-30 flex flex-col gap-3 rounded-lg border border-panel-strong bg-panel p-3 shadow-sm"
-    >
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-        <span className="font-medium">{count} selected</span>
-        <span className="text-muted">
-          These actions apply to exactly the {count} selected item{count === 1 ? "" : "s"}.
-        </span>
+    <div data-testid="bulk-action-bar" className="selbar-host">
+      <div
+        ref={toolbarRef}
+        role="toolbar"
+        aria-orientation="horizontal"
+        aria-label={`${count} file${count === 1 ? "" : "s"} selected`}
+        className="selbar"
+        onKeyDown={handleKeyDown}
+      >
+        <span className="what">{count} selected</span>
         {busy && (
           <span role="status" className="text-accent">
             {busy.label} {busy.count} items…
           </span>
         )}
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        {canDelete && showFolderControls && (
-          <>
-            <FolderPicker
-              id="bulk-move-target"
-              label="Target folder"
-              folders={folders}
-              value={moveTarget || null}
-              onChange={id => setMoveTarget(id ?? "")}
-              rootLabel="Unassigned (top level)"
-              disabled={disabled}
-            />
-            <Button size="sm" loading={disabled} onClick={() => onMove(moveTarget || null)}>
-              Move
+        {actions.map((action, index) => (
+          <Fragment key={action.key}>
+            {action.divider && <span className="divider" aria-hidden="true" />}
+            <Button
+              size="sm"
+              variant={action.variant ?? "secondary"}
+              loading={disabled}
+              tabIndex={index === activeIndex ? 0 : -1}
+              data-bar-action=""
+              onClick={action.onClick}
+            >
+              {action.label}
             </Button>
-          </>
-        )}
-
-        {canContribute && (
-          <>
-            <input
-              aria-label="Tags"
-              value={tagDraft}
-              onChange={e => setTagDraft(e.target.value)}
-              placeholder="tag-a, tag-b"
-              disabled={disabled}
-              className="px-2 py-1 rounded-md border border-panel-strong bg-panel-soft disabled:opacity-60"
-            />
-            {/* The two tag doors answer to both a busy bar and an empty draft:
-                busy keeps the spinner, an empty draft has to say what is
-                missing. */}
-            {disabled ? (
-              <Button size="sm" loading onClick={() => submitTags(onAddTags)}>
-                Add tags
-              </Button>
-            ) : (
-              <Button
-                size="sm"
-                {...disabledWithReason(tags.length === 0 ? "Type one or more tags first" : null)}
-                onClick={() => submitTags(onAddTags)}
-              >
-                Add tags
-              </Button>
-            )}
-            {disabled ? (
-              <Button size="sm" loading onClick={() => submitTags(onRemoveTags)}>
-                Remove tags
-              </Button>
-            ) : (
-              <Button
-                size="sm"
-                {...disabledWithReason(tags.length === 0 ? "Type one or more tags first" : null)}
-                onClick={() => submitTags(onRemoveTags)}
-              >
-                Remove tags
-              </Button>
-            )}
-
-            <Button size="sm" loading={disabled} onClick={onEditMeta}>
-              Edit metadata…
-            </Button>
-
-            <Button size="sm" loading={disabled} onClick={onAddToProject}>
-              Add to project…
-            </Button>
-          </>
-        )}
-
-        <Button size="sm" loading={disabled} onClick={onDownload}>
-          Download zip
-        </Button>
-
-        {onRemoveFromProject && (
-          // Neutral on purpose: removing a project membership is not a delete.
-          <Button size="sm" loading={disabled} onClick={onRemoveFromProject}>
-            Remove from project
-          </Button>
-        )}
-
-        {canDelete && (
-          <Button
-            size="sm"
-            variant="danger-ghost"
-            loading={disabled}
-            onClick={onDelete}
-          >
-            Delete
-          </Button>
-        )}
-
-        <Button size="sm" loading={disabled} onClick={onSelectAll}>
-          Select all
-        </Button>
-        <Button size="sm" loading={disabled} onClick={onClear}>
-          Clear
-        </Button>
+          </Fragment>
+        ))}
       </div>
 
       {requestError && (
