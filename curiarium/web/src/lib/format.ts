@@ -11,6 +11,16 @@ export function formatBytes(bytes: number): string {
 }
 
 /**
+ * The same size, exact: `(5,423,279 bytes)` beside the rounded form. A fixed
+ * `en-US` formatter, not the host locale, so a screenshot and a test read the
+ * same digits on every machine.
+ */
+export function formatBytesExact(bytes: number): string {
+  if (!bytes && bytes !== 0) return "";
+  return `${new Intl.NumberFormat("en-US").format(bytes)} bytes`;
+}
+
+/**
  * Short human date for project/asset timestamps ("Jan 2, 2026"). Returns ""
  * for empty or unparseable input rather than rendering "Invalid Date".
  */

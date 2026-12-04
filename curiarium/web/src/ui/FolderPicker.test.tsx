@@ -753,15 +753,15 @@ describe("FolderPicker", () => {
     expect(files.length).toBeGreaterThan(30);
     expect(files).toContain("ui/Sidebar.tsx");
     expect(files).toContain("ui/library/MoveDialog.tsx");
-    expect(files).toContain("ui/asset-grid/AssetDetailsEditor.tsx");
 
     // Redesign 3b moved the selection bar's target picker out of the bar and
-    // into the Move dialog, so the ratchet follows it there. The bar itself no
-    // longer names a folder at all, which is why it is no longer a call site.
+    // into the Move dialog, so the ratchet follows it there. 3c did the same to
+    // the asset page: its Details panel no longer carries a folder control, and
+    // a move goes through the same Move dialog, so the editor stops being a
+    // call site (and `MoveDialog.tsx` is now the only move path).
     const callSites = [
       "ui/Sidebar.tsx",
       "ui/library/MoveDialog.tsx",
-      "ui/asset-grid/AssetDetailsEditor.tsx",
     ];
     const flatSelects = callSites.filter(file => /<select/.test(SOURCES[file]));
     expect(flatSelects).toEqual([]);

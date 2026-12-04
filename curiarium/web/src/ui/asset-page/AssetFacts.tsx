@@ -4,11 +4,14 @@ import { useId, type ReactElement, type ReactNode } from "react";
 // that barrel with a fixed object, and a named import the mock lacks throws
 // "No export is defined on the mock" in files outside this ticket's touch-set.
 import type { Asset } from "../../lib/api/assets";
-import { formatBytes } from "../../lib/format";
-import { projectsHref } from "../../lib/route";
+import type { Folder } from "../../lib/api/folders";
+import { fileKindLabel } from "../../lib/assetKinds";
+import { folderPath } from "../../lib/folderTree";
+import { formatBytes, formatBytesExact } from "../../lib/format";
+import { folderHref, projectsHref, unfiledHref } from "../../lib/route";
 import { formatMissingSince } from "../asset-grid/assetGridMeta";
+import { filesScope } from "../filesScope";
 import Link from "../Link";
-import Count from "../primitives/Count";
 import { formatUnknown } from "../primitives/unknown";
 
 /**
@@ -18,7 +21,9 @@ import { formatUnknown } from "../primitives/unknown";
  * is an ATTRIBUTE rather than a class name: "what a person entered" and "what
  * the app read out of the file" are claims about provenance, so a test (or a
  * reader of the DOM) must be able to tell them apart without knowing this
- * file's styling.
+ * file's styling. The human half is `AssetDetailsEditor`'s, so every row here
+ * is parsed - the prop stays because the marker, not the caller's mood, is the
+ * contract.
  */
 function FactRow({
   label,
@@ -33,37 +38,60 @@ function FactRow({
     <div
       data-asset-fact={parsed ? undefined : ""}
       data-asset-parsed={parsed ? "" : undefined}
-      className="flex justify-between gap-3 border-b border-panel-soft py-1 last:border-b-0"
+      className="contents"
     >
-      <dt className="text-muted">{label}</dt>
-      <dd className="text-right break-words">{children}</dd>
+      <dt>{label}</dt>
+      <dd>{children}</dd>
     </div>
   );
 }
 
 /**
- * The metadata panel the large-preview modal never had: one asset's facts, split
- * by who knows them.
+ * The API's `created_via` set, said as a person says it.
  *
- * Three structurally distinct blocks, because the three answers are different
- * claims:
+ * The raw enum is a column name, not a sentence, and "Library scan" is what the
+ * row's door is called in the UI; an unknown or absent value goes through
+ * `formatUnknown` instead of inventing a label for a door this build does not
+ * know.
+ */
+export function addedViaLabel(via: string | null | undefined): string {
+  switch (via) {
+    case "upload":
+      return "Upload";
+    case "link-import":
+      return "Link import";
+    case "zip-import":
+      return "ZIP import";
+    case "mount-import":
+      return "Mounted folder import";
+    case "scan":
+      return "Library scan";
+    case "system":
+      return "System";
+    default:
+      return formatUnknown(via);
+  }
+}
+
+/**
+ * The inspector's File section, plus the one line about licence and source.
  *
- * 1. what a person entered - the name, the model's designer/source and the
- *    notes. Human-typed, editable in the editor below.
- * 2. what the app read out of the file - filename, type, size, attribution and
- *    counts. Subordinate and dashed, the shape
- *    `ui/review/GuidedImportPanel.tsx` uses for values the engine derived: a
- *    reader must not mistake them for something the operator wrote.
- * 3. where licence and source live. `Asset`/`AssetOut` have no
- *    licence/licence_url/source_url/description column at all - those are
- *    PROJECT columns, and there is no asset->projects reverse read - so the
- *    honest block says so and links to the Projects destination. It never
- *    invents a value and never renders a blank.
+ * These are the facts about the file itself - what the app read, and what the
+ * library recorded about where it came from - and they are all READ-ONLY. The
+ * rows a person can edit (name, designer, notes, tags) live in
+ * `AssetDetailsEditor`, and the split is structural: an element carries
+ * `data-asset-parsed` here or `data-asset-fact` there, never both, because "the
+ * app read this" and "a person typed this" are different claims.
  *
- * Prepared print is deliberately absent: its one rendering is the page header's
- * `PreparedPrintSummary`, which owns that vocabulary (and the Clear action). A
- * second per-fact copy here would be the duplicate this panel exists to avoid,
- * so the page renders the summary and this panel lists no prepared-print fact.
+ * The size states both forms: the rounded one a reader scans, and the exact
+ * byte count beside it, because "5.2 MB" cannot tell 5,423,279 from 5,199,999
+ * when a scan is being reconciled.
+ *
+ * WHERE LICENCE AND SOURCE LIVE is deliberately a one-line sentence rather than
+ * a block: `Asset`/`AssetOut` have no licence/licence_url/source_url/description
+ * column at all - those are PROJECT columns, and there is no asset->projects
+ * reverse read - so the honest answer is that fact plus a link to the Projects
+ * destination. It never invents a value and never renders a blank.
  *
  * ATTRIBUTION IS THE SERVER'S, VERBATIM. `created_by` is rendered exactly as the
  * server sends it, and a null becomes `formatUnknown`'s "Not set". It is never
@@ -74,56 +102,64 @@ function FactRow({
  * from the audit context: the two attribution columns disagree, so a client
  * that guessed "local" for a file would be lying about who added it. The
  * operations queue's own `identity.username ?? ""` assumption is a separate bug
- * and must not be copied here. `created_via` gets the same discipline.
+ * and must not be copied here. `created_via` gets the same discipline, said
+ * through `addedViaLabel` above.
  */
-export default function AssetFacts({ asset }: { asset: Asset }): ReactElement {
-  const enteredHeadingId = useId();
-  const parsedHeadingId = useId();
-  const projectHeadingId = useId();
+export default function AssetFacts({
+  asset,
+  folders,
+}: {
+  asset: Asset;
+  folders: readonly Folder[];
+}): ReactElement {
+  const fileHeadingId = useId();
+  const licenceHeadingId = useId();
 
-  const notes = asset.notes?.trim();
+  // `filesScope` is the one namer of the library root, and the last `folderPath`
+  // segment names a folder the same way the trail does. An id the fetched list
+  // does not carry falls back to `filesScope`'s "this folder": the folder is
+  // real, this page just cannot name it.
+  const path = folderPath(folders, asset.folder_id ?? null);
+  let folderLink: ReactElement;
+  if (asset.folder_id === null || asset.folder_id === undefined) {
+    folderLink = (
+      <Link to={unfiledHref()}>{filesScope({ folderId: null, unfiled: true, folders }).label}</Link>
+    );
+  } else {
+    const name =
+      path[path.length - 1]?.name ??
+      filesScope({ folderId: asset.folder_id, unfiled: false, folders }).label;
+    folderLink = <Link to={folderHref(asset.folder_id)}>{name}</Link>;
+  }
 
   return (
-    <div className="flex flex-col gap-4 text-sm">
-      <section aria-labelledby={enteredHeadingId} className="flex flex-col gap-2">
-        <h2 id={enteredHeadingId} className="text-sm font-semibold">
-          What a person entered
-        </h2>
-        <dl className="flex flex-col">
-          <FactRow label="Name">{asset.name}</FactRow>
-          <FactRow label="Designer or source">{formatUnknown(asset.creator)}</FactRow>
-          <FactRow label="Notes">
-            {notes ? <span className="whitespace-pre-wrap">{notes}</span> : formatUnknown(null)}
-          </FactRow>
-        </dl>
-      </section>
-
-      <section
-        aria-labelledby={parsedHeadingId}
-        data-asset-parsed-block=""
-        className="flex flex-col gap-2 rounded-md border border-dashed border-panel-strong bg-panel-soft/40 p-3 text-xs text-muted"
-      >
-        <h2 id={parsedHeadingId} className="text-sm font-semibold">
-          What the app read out of the file
-        </h2>
-        {/* ONE provenance line, because every row under it makes the same
-            claim: the app read this, the operator did not type it. */}
-        <p>Parsed from the file</p>
-        <dl className="flex flex-col">
+    <div>
+      <section className="inspector-sec" aria-labelledby={fileHeadingId} data-asset-parsed-block="">
+        <div className="sec-head">
+          <h2 id={fileHeadingId}>File</h2>
+        </div>
+        <dl className="kv">
           <FactRow parsed label="Filename">
-            {asset.filename}
+            <span className="font-mono">{asset.filename}</span>
           </FactRow>
-          <FactRow parsed label="Type">
-            {asset.mime}
+          <FactRow parsed label="Kind">
+            {fileKindLabel(asset)}
           </FactRow>
           <FactRow parsed label="Size">
-            {formatBytes(asset.size)}
+            {formatBytes(asset.size)}{" "}
+            <span className="text-subtle">({formatBytesExact(asset.size)})</span>
+          </FactRow>
+          <FactRow parsed label="Folder">
+            {folderLink}
+          </FactRow>
+          <FactRow parsed label="Path">
+            <span className="font-mono text-subtle">{formatUnknown(asset.storage_path)}</span>
+          </FactRow>
+          <FactRow parsed label="Added via">
+            {addedViaLabel(asset.created_via)}
           </FactRow>
           <FactRow parsed label="Added by">
             {formatUnknown(asset.created_by)}
-          </FactRow>
-          <FactRow parsed label="Added via">
-            {formatUnknown(asset.created_via)}
           </FactRow>
           {/* Only when the file IS missing: absence is the normal case, and a
               row reading "not missing" on every healthy asset would be noise. */}
@@ -132,32 +168,22 @@ export default function AssetFacts({ asset }: { asset: Asset }): ReactElement {
               {formatMissingSince(asset.missing_since)}
             </FactRow>
           )}
-          <FactRow parsed label="Supporting files">
-            <Count
-              value={asset.supporting_file_count}
-              noun="supporting files"
-              reason="The file list was never counted"
-            />
-          </FactRow>
         </dl>
       </section>
 
       <section
-        aria-labelledby={projectHeadingId}
+        className="inspector-sec"
+        aria-labelledby={licenceHeadingId}
         data-asset-project-facts=""
-        className="flex flex-col gap-2 rounded-md border border-panel-strong p-3 text-xs text-muted"
       >
-        <h2 id={projectHeadingId} className="text-sm font-semibold">
-          Where licence and source live
-        </h2>
-        <p>
-          Licence and source are recorded on a project, not on a file: the asset
-          record has no licence or source of its own, and the library keeps no
-          reverse read from a file to the projects that hold it. Open{" "}
+        <div className="sec-head">
+          <h2 id={licenceHeadingId}>Licence &amp; source</h2>
+        </div>
+        <p className="text-xs text-muted">
+          Recorded on projects, not on single files.{" "}
           <Link to={projectsHref()} className="underline underline-offset-2">
-            Projects
-          </Link>{" "}
-          to read or change them.
+            Browse projects
+          </Link>
         </p>
       </section>
     </div>

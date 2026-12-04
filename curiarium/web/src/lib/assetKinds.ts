@@ -138,6 +138,55 @@ export function isDocumentAsset(asset: AssetKindSource): boolean {
   return DOCUMENT_EXTS.has(extOf(asset.filename));
 }
 
+/**
+ * A label table, never a MIME map: a key is an extension and a missing key falls
+ * back to `<EXT> file` in `fileKindLabel` below, because a fallback label is
+ * still a kind a person reads while `application/octet-stream` is not.
+ */
+const KIND_LABELS: Readonly<Record<string, string>> = {
+  stl: "STL model",
+  "3mf": "3MF model",
+  step: "STEP model",
+  stp: "STEP model",
+  obj: "OBJ model",
+  lbrn: "LightBurn project",
+  lbrn2: "LightBurn project",
+  png: "PNG image",
+  jpg: "JPEG image",
+  jpeg: "JPEG image",
+  gif: "GIF image",
+  webp: "WebP image",
+  avif: "AVIF image",
+  bmp: "BMP image",
+  svg: "SVG image",
+  tif: "TIFF image",
+  tiff: "TIFF image",
+  pdf: "PDF document",
+  txt: "Text file",
+  md: "Markdown file",
+  html: "Web page",
+  htm: "Web page",
+  rtf: "Rich text",
+  zip: "ZIP archive",
+  gcode: "G-code",
+  gco: "G-code",
+  bgcode: "Binary G-code",
+  csv: "CSV file",
+  json: "JSON file",
+};
+
+/**
+ * THE humanised kind: what a person calls this file, never a MIME type.
+ * `application/octet-stream` is the API's fallback for anything it does not
+ * recognise, and printing that in a fact row tells a reader nothing; the
+ * extension is the honest evidence, so the label is derived from it.
+ */
+export function fileKindLabel(asset: AssetKindSource): string {
+  const ext = extOf(asset.filename);
+  if (!ext) return "File";
+  return KIND_LABELS[ext] ?? `${ext.toUpperCase()} file`;
+}
+
 /** Short uppercase type chip for compact file rows ("STL", "PDF", "FILE"). */
 export function typeLabelFor(asset: AssetKindSource): string {
   const ext = extOf(asset.filename);

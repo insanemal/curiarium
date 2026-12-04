@@ -45,6 +45,7 @@ import {
   documentPreviewLabel,
 } from "../../lib/documentPreview";
 import AssetPage, { type AssetPageProps } from "./AssetPage";
+import { previewTile } from "../asset-grid/assetGridMeta";
 
 /** Every `POST /file-grants` body path list, one entry per request. */
 let mintRequests: string[][] = [];
@@ -449,7 +450,10 @@ describe("AssetPage documents", () => {
     installFetch();
     const { container } = renderAsset(sketch);
 
-    await screen.findByText("Preview unavailable");
+    // The modal fallback is the ONE placeholder the card face also draws
+    // (`previewTile`), so the page's sentence is read from the same function the
+    // grid reads: a page-local sentence would fail this lookup.
+    await screen.findByText(previewTile(sketch).line);
     expect(container.querySelector("iframe")).toBeNull();
     expect(probeRequests()).toHaveLength(0);
     // "No download" is about the PREVIEW BODY (the page's own Download button is
