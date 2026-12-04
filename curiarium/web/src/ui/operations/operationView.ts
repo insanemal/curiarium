@@ -580,6 +580,58 @@ export function workflowLabel(workflow: string, mode?: string): string {
   }
 }
 
+/** The chip's short present-participle for a running workflow ("Extracting").
+ *  An unknown workflow falls back to `workflowLabel`, so the chip is never
+ *  blank - it names the run even when this client has no short verb for it. */
+export function workChipVerb(workflow: string, mode?: string): string {
+  switch (workflow) {
+    case "extract":
+    case "extract-and-create":
+      return "Extracting";
+    case "library-scan":
+      return "Scanning";
+    case "regenerate-thumbs":
+      return "Rendering thumbnails";
+    case "create-project":
+      return "Creating a project";
+    case "split-and-create":
+      return "Splitting into projects";
+    case "adopt":
+      return "Adopting grown files";
+    case "import-link":
+    case "import-zip":
+    case "mount-import":
+      return "Importing";
+    case "enrich":
+      return "Enriching";
+    default:
+      return workflowLabel(workflow, mode);
+  }
+}
+
+/** The work chip's whole label: "No work running" | "Extracting \u00b7 2 of 4" |
+ *  "1 failed". A failed run outranks whatever else is moving, because a failed
+ *  row is the news; a single failure still reads `failed`, never `failures`. */
+export function workChipText(operation: Operation | null, failedCount: number): string {
+  if (failedCount > 0) return `${failedCount} failed`;
+  if (operation === null) return "No work running";
+  const verb = workChipVerb(operation.workflow);
+  if (operation.steps.length === 0) return verb;
+  const done = operation.steps.filter(step => step.status === "done").length;
+  return `${verb} \u00b7 ${done} of ${operation.steps.length}`;
+}
+
+/** The chip's tone word, which maps to its class: "idle" | "running" | "failed".
+ *  Failed wins over running, for the same reason it wins in `workChipText`. */
+export function workChipTone(
+  operation: Operation | null,
+  failedCount: number,
+): "idle" | "running" | "failed" {
+  if (failedCount > 0) return "failed";
+  if (operation !== null) return "running";
+  return "idle";
+}
+
 /** The noun a workflow's status sentence is built around. Unknown workflows fall
  *  back to their own key, so the sentence still names what is running. */
 function operationNoun(workflow: string, mode?: string): string {

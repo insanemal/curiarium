@@ -681,19 +681,20 @@ describe("App folder drawer", () => {
     const root = rail();
     openDrawer();
 
-    const newFolder = document.querySelector<HTMLElement>(".sidebar-new-button")!;
-    const searchInput = document.querySelector<HTMLElement>('input[aria-label="Search folders"]')!;
     // Scoped to the rail: the grid's breadcrumbs are links too, and they are
-    // outside this Tab cycle.
+    // outside this Tab cycle. The Library's own section reads top to bottom -
+    // the two scopes, the one create control, the filter, then the tree.
     const allFiles = within(root).getByRole("link", { name: "All files" });
     const unfiled = within(root).getByRole("link", { name: "Unfiled" });
+    const newFolder = within(root).getByRole("button", { name: "New folder" });
+    const searchInput = within(root).getByRole("searchbox", { name: "Filter folders" });
     const rowA = treeRow("folder-a");
     const summaryA = summaryOf(rowA);
     const summaryChild = summaryOf(treeRow("folder-a-1"));
     const summaryB = summaryOf(treeRow("folder-b"));
     // Root folders are default-expanded, so the child row is in the DOM too:
     // its summary is tabbable, its row is not (it is not the roving stop).
-    const walk = [newFolder, searchInput, allFiles, unfiled, rowA, summaryA, summaryChild, summaryB];
+    const walk = [allFiles, unfiled, newFolder, searchInput, rowA, summaryA, summaryChild, summaryB];
 
     expect(treeRow("folder-a-1").getAttribute("tabindex")).toBe("-1");
     expect(treeRow("folder-b").getAttribute("tabindex")).toBe("-1");
@@ -710,7 +711,7 @@ describe("App folder drawer", () => {
       next!.focus();
       expect(document.activeElement).toBe(walk[index + 1]);
       // The trap must never land inside a closed row menu.
-      expect(document.activeElement!.closest("details:not([open]) .sidebar-folder-menu")).toBeNull();
+      expect(document.activeElement!.closest("details:not([open]) .rail-folder-menu")).toBeNull();
     }
 
     // One more Tab from the last member wraps back to the first. The rail's
@@ -747,10 +748,15 @@ describe("App folder drawer", () => {
     const summaryA = summaryOf(treeRow("folder-a"));
     const summaryChild = summaryOf(treeRow("folder-a-1"));
     const unfiled = within(rail()).getByRole("link", { name: "Unfiled" });
+    const newFolder = within(rail()).getByRole("button", { name: "New folder" });
+    const filter = within(rail()).getByRole("searchbox", { name: "Filter folders" });
     unfiled.focus();
-    // Row A's own row is out of the cycle now; its summary and its child's
-    // summary are still in it, and the tab stop is row B.
-    expect(nativeNext(root, unfiled, false)).toBe(summaryA);
+    // Between Unfiled and the tree sit the section's one create control and the
+    // filter. Row A's own row is out of the cycle now; its summary and its
+    // child's summary are still in it, and the tab stop is row B.
+    expect(nativeNext(root, unfiled, false)).toBe(newFolder);
+    expect(nativeNext(root, newFolder, false)).toBe(filter);
+    expect(nativeNext(root, filter, false)).toBe(summaryA);
     expect(nativeNext(root, summaryA, false)).toBe(summaryChild);
     expect(nativeNext(root, summaryChild, false)).toBe(treeRow("folder-b"));
     expect(nativeNext(root, treeRow("folder-b"), false)).toBe(summaryOf(treeRow("folder-b")));
@@ -763,7 +769,7 @@ describe("App folder drawer", () => {
 
     const rowA = treeRow("folder-a");
     const summaryA = summaryOf(rowA);
-    const closedMenuButton = rowA.querySelector<HTMLElement>(".sidebar-folder-menu button")!;
+    const closedMenuButton = rowA.querySelector<HTMLElement>(".rail-folder-menu button")!;
     expect(closedMenuButton).toBeTruthy();
 
     // Negative control: with the menu closed the native successor of the
@@ -777,21 +783,30 @@ describe("App folder drawer", () => {
     const next = nativeNext(root, summaryA, false);
     expect(next).toBe(closedMenuButton);
     next!.focus();
-    expect(document.activeElement!.closest("details:not([open]) .sidebar-folder-menu")).toBeNull();
+    expect(document.activeElement!.closest("details:not([open]) .rail-folder-menu")).toBeNull();
   });
 
-  it("starts the tree's cycle at the search field for a viewer", async () => {
+  it("puts the filter straight after Unfiled for a viewer", async () => {
     await renderFilesApp({ role: "viewer" });
+    const root = rail();
     openDrawer();
 
-    // A viewer cannot create folders, so the tree's own first member is the
-    // search field. The destination list's links sit ahead of it in the same
-    // rail, so the tree is measured on the sidebar's own subtree.
-    expect(document.querySelector(".sidebar-new-button")).toBeNull();
-    const searchInput = document.querySelector<HTMLElement>('input[aria-label="Search folders"]')!;
+    // A viewer cannot create folders, so there is no `New folder` control and
+    // the Library section's cycle runs All files, Unfiled, the filter, then the
+    // tree. The destination list's links sit ahead of it in the same rail, so
+    // the section is measured on the sidebar's own subtree.
+    expect(screen.queryByRole("button", { name: "New folder" })).toBeNull();
+    const searchInput = within(root).getByRole("searchbox", { name: "Filter folders" });
+    const allFiles = within(root).getByRole("link", { name: "All files" });
+    const unfiled = within(root).getByRole("link", { name: "Unfiled" });
     const sidebar = rail().querySelector<HTMLElement>("aside");
     if (!sidebar) throw new Error("the rail holds no sidebar");
-    expect(tabbableIn(sidebar, DRAWER_TABBABLE_SELECTOR)[0]).toBe(searchInput);
+    expect(tabbableIn(sidebar, DRAWER_TABBABLE_SELECTOR).slice(0, 3)).toEqual([
+      allFiles,
+      unfiled,
+      searchInput,
+    ]);
+    expect(nativeNext(root, unfiled, false)).toBe(searchInput);
     const first = firstRailMember();
     expect(first).toBe(destinationLink("Library"));
 
@@ -817,7 +832,7 @@ describe("App folder drawer", () => {
     openDrawer();
 
     // The Sidebar's own create-folder editor is a dialog inside the sheet.
-    fireEvent.click(document.querySelector<HTMLElement>(".sidebar-new-button")!);
+    fireEvent.click(screen.getByRole("button", { name: "New folder" }));
     const editor = await screen.findByRole("dialog", { name: "Create folder" });
     const nameInput = within(editor).getByPlaceholderText("Folder name");
     expect(document.activeElement).toBe(nameInput);
@@ -832,7 +847,7 @@ describe("App folder drawer", () => {
     expect(document.querySelector("dialog")).toBeNull();
 
     // Now the editor's nested picker: it owns Tab and Escape while it is open.
-    fireEvent.click(document.querySelector<HTMLElement>(".sidebar-new-button")!);
+    fireEvent.click(screen.getByRole("button", { name: "New folder" }));
     const reopened = await screen.findByRole("dialog", { name: "Create folder" });
     fireEvent.click(reopened.querySelector<HTMLElement>(".folder-picker-trigger")!);
     const picker = await screen.findByRole("dialog", { name: "Location" });
@@ -909,7 +924,9 @@ describe("App folder drawer", () => {
 
     // Move the caret somewhere that is not the roving row, the way an operator
     // typing in the search field would.
-    const searchInput = document.querySelector<HTMLInputElement>('input[aria-label="Search folders"]')!;
+    const searchInput = screen.getByRole("searchbox", {
+      name: "Filter folders",
+    }) as HTMLInputElement;
     searchInput.focus();
     expect(document.activeElement).toBe(searchInput);
 

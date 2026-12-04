@@ -94,7 +94,7 @@ describe("first-run setup entry on the sign-in page", () => {
   it("shows the setup form only when the status says it is available", async () => {
     getFirstRunStatusMock.mockResolvedValue(availableStatus);
 
-    render(<Login onSuccess={vi.fn()} apiUp={true} theme="light" />);
+    render(<Login onSuccess={vi.fn()} apiUp={true} />);
 
     expect(await screen.findByLabelText("Confirm password")).toBeTruthy();
     expect(screen.getByText("Set up your administrator account")).toBeTruthy();
@@ -104,7 +104,7 @@ describe("first-run setup entry on the sign-in page", () => {
   it("shows no setup form when the endpoint returns 404", async () => {
     getFirstRunStatusMock.mockResolvedValue(null);
 
-    render(<Login onSuccess={vi.fn()} apiUp={true} theme="light" />);
+    render(<Login onSuccess={vi.fn()} apiUp={true} />);
 
     expect(await screen.findByText("Sign in")).toBeTruthy();
     expect(screen.queryByLabelText("Confirm password")).toBeNull();
@@ -115,7 +115,7 @@ describe("first-run setup entry on the sign-in page", () => {
     getFirstRunStatusMock.mockResolvedValue(availableStatus);
     firstRunSetupMock.mockRejectedValue(new FirstRunSetupError(reason, [], 409));
 
-    render(<Login onSuccess={vi.fn()} apiUp={true} theme="light" />);
+    render(<Login onSuccess={vi.fn()} apiUp={true} />);
     await screen.findByLabelText("Confirm password");
     fillSetupForm();
     fireEvent.click(screen.getByText("Create administrator"));
@@ -131,7 +131,7 @@ describe("first-run setup entry on the sign-in page", () => {
     loginMock.mockResolvedValue({ token: "existing-access", expires_in: 900, refresh_token: "existing-refresh" });
     const onSuccess = vi.fn();
 
-    render(<Login onSuccess={onSuccess} apiUp={true} theme="light" />);
+    render(<Login onSuccess={onSuccess} apiUp={true} />);
 
     expect((await screen.findByRole("status")).textContent).toContain("AUTH_MODE=oidc refuses local password sign-in.");
     expect(screen.getByText("Sign in")).toBeTruthy();

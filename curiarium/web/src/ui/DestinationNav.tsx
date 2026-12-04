@@ -1,3 +1,4 @@
+import { BookOpen, Layers3, ListChecks, Package, SlidersHorizontal } from "lucide-react";
 import type { ReactElement } from "react";
 
 import { roleAtLeast, type Role } from "../lib/auth";
@@ -22,8 +23,10 @@ type Props = {
   resolvedQueue: ReviewQueueKey | null;
 };
 
-function linkClass(selected: boolean): string {
-  return selected ? "destination-link is-selected" : "destination-link";
+/** A destination other than Library, current or not: the selected wash and the
+ *  accent bar are the bar's own, not a per-destination vocabulary. */
+function destinationClass(current: boolean): string {
+  return current ? "nav-row is-current" : "nav-row";
 }
 
 /**
@@ -38,6 +41,13 @@ function linkClass(selected: boolean): string {
  * so a sub-view inside a destination (`/library/folders/12`,
  * `/settings/users`) still names its destination as current.
  *
+ * The Library destination is the one split in two states: on every `/library*`
+ * route the innermost current item is a row in the Library's own scope list
+ * (`All files`, `Unfiled`, or a folder in the tree below), so the destination
+ * row is `is-parent` - named, not boxed, and never `is-current` - while the
+ * scope row below carries the wash and the accent bar. The other destinations
+ * have no such sub-list, so their row is `is-current` when it is the page.
+ *
  * Gates, stated once: Library is every session including an unknown role;
  * Projects, Review and Settings need a KNOWN role, because a null role is a
  * session the server has not vouched for (pre-`/me`, forbidden, or signed out)
@@ -46,7 +56,8 @@ function linkClass(selected: boolean): string {
  * additionally needs a queue this role may open; Audit is admin-and-above.
  * There is deliberately NO count badge on Review - `ReviewQueueTabs` owns the
  * per-queue counts, and a second badge vocabulary for the same number was
- * rejected.
+ * rejected. No destination carries a count for the same reason: the client has
+ * no honest per-destination source, and a guessed number is worse than none.
  */
 export default function DestinationNav({ role, route, resolvedQueue }: Props): ReactElement {
   // An asset page is a page inside the Library destination, so Library stays
@@ -59,48 +70,53 @@ export default function DestinationNav({ role, route, resolvedQueue }: Props): R
   const signedIn = role !== null;
 
   return (
-    <nav aria-label="Destinations" className="destination-nav">
+    <nav aria-label="Destinations" className="rail-nav">
       <Link
         to={libraryHref()}
-        className={linkClass(current === "library")}
+        className={current === "library" ? "nav-row is-parent" : "nav-row"}
         aria-current={current === "library" ? "page" : undefined}
       >
-        Library
+        <Layers3 aria-hidden="true" />
+        <span>Library</span>
       </Link>
       {signedIn && (
         <Link
           to={projectsHref()}
-          className={linkClass(current === "projects")}
+          className={destinationClass(current === "projects")}
           aria-current={current === "projects" ? "page" : undefined}
         >
-          Projects
+          <Package aria-hidden="true" />
+          <span>Projects</span>
         </Link>
       )}
       {resolvedQueue !== null && (
         <Link
           to={reviewHref(resolvedQueue)}
-          className={linkClass(current === "review")}
+          className={destinationClass(current === "review")}
           aria-current={current === "review" ? "page" : undefined}
         >
-          Review
+          <ListChecks aria-hidden="true" />
+          <span>Review</span>
         </Link>
       )}
       {signedIn && (
         <Link
           to={settingsHref()}
-          className={linkClass(current === "settings")}
+          className={destinationClass(current === "settings")}
           aria-current={current === "settings" ? "page" : undefined}
         >
-          Settings
+          <SlidersHorizontal aria-hidden="true" />
+          <span>Settings</span>
         </Link>
       )}
       {roleAtLeast(role, "admin") && (
         <Link
           to={AUDIT_PATH}
-          className={linkClass(current === "audit")}
+          className={destinationClass(current === "audit")}
           aria-current={current === "audit" ? "page" : undefined}
         >
-          Audit
+          <BookOpen aria-hidden="true" />
+          <span>Audit</span>
         </Link>
       )}
     </nav>

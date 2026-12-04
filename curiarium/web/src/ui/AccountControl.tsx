@@ -1,8 +1,12 @@
 import type { ReactElement } from "react";
 
 import type { Role } from "../lib/auth";
+import { setDensity, useDensityMode, type Density } from "../lib/density";
 import type { ThemeId } from "../lib/settings";
 import { Menu } from "./primitives/Menu";
+import Button from "./primitives/Button";
+import SectionLabel from "./primitives/SectionLabel";
+import Segmented from "./primitives/Segmented";
 import ThemePicker from "./ThemePicker";
 
 /** How this session was authenticated, for the identity tooltip; an unknown
@@ -20,18 +24,26 @@ function signedInVia(kind: string | null): string | null {
   }
 }
 
+const DENSITY_OPTIONS = [
+  { id: "comfortable", label: "Comfortable" },
+  { id: "compact", label: "Compact" },
+] as const;
+
 type Props = {
   role: Role | null;
   username: string | null;
   kind: string | null;
   themeId: ThemeId;
   onThemeChange: (id: ThemeId) => void;
+  /** Whether sign-in is disabled, which hides Log out and says so on the trigger. */
+  authOff: boolean;
   onLogout: () => void;
 };
 
 /**
  * The bar's ONE account control: a disclosure named after the account, opening a
- * non-modal panel that holds the identity line, the theme picker and Log out.
+ * non-modal panel that holds the identity line, the theme radio list, density
+ * and Log out.
  *
  * It is the shared `Menu` disclosure: the trigger carries `aria-expanded` and an
  * `aria-controls` naming an id nothing carries while it is closed, the panel is
@@ -41,14 +53,13 @@ type Props = {
  * it without stealing focus.
  *
  * It is deliberately a POPOVER and not a roving `role="menu"`: its contents are
- * ordinary controls - a native `<select>` theme picker and a Log out button - so
- * it has two tab stops while open, not one. The card kebab is the other half of
- * the primitive and IS a roving menu; both share the surface, the item model,
- * the keyboard engine and the disclosure rules, and neither is a copy of the
- * other's JSX.
+ * ordinary controls - a theme radio group (one stop, the checked row), a density
+ * segmented control (one stop, the selected option) and Log out - so it has
+ * four tab stops while open, not one.
  *
- * Identity, theme and Log out are SESSION surfaces - none is a write - so a
- * viewer keeps all three.
+ * Identity, theme, density and Log out are SESSION surfaces - none is a write -
+ * so a viewer keeps all of them. Log out is hidden when sign-in is off, because
+ * there is nothing to sign out of.
  *
  * Log out only calls `onLogout`: the app owns the `ConfirmDialog` it opens, and
  * this component must never reach for a native dialog (`lib/noNativeDialogs.test.ts`).
@@ -59,33 +70,33 @@ export default function AccountControl({
   kind,
   themeId,
   onThemeChange,
+  authOff,
   onLogout,
 }: Props): ReactElement {
-  // The accessible name always says whose account it is, so a bare chevron can
+  // The accessible name always says whose account it is, so a bare avatar can
   // never stand in for an unnamed control.
   const accountLabel = username ? `Account: ${username}` : "Account";
   const howSignedIn = signedInVia(kind);
+  const initial = (username ?? "Account").slice(0, 1).toUpperCase();
+  const density = useDensityMode();
 
   return (
     <Menu
       label={accountLabel}
       className="status-bar-account"
-      triggerClassName="status-bar-account-trigger"
+      triggerClassName="account-btn"
       panelClassName="status-bar-account-panel flex flex-col gap-2"
       triggerContent={
         <>
+          <span className="avatar" aria-hidden="true">
+            {initial}
+          </span>
           <span aria-hidden="true">{username ?? "Account"}</span>
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 16 16"
-            width="12"
-            height="12"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-          >
-            <path d="M4 6.5 8 10.5 12 6.5" />
-          </svg>
+          {authOff ? (
+            <span className="auth-off" aria-hidden="true">
+              · sign-in off
+            </span>
+          ) : null}
         </>
       }
     >
@@ -98,10 +109,22 @@ export default function AccountControl({
           {role && <span data-testid="signed-in-role">{role}</span>}
         </div>
       )}
+      <SectionLabel>Theme</SectionLabel>
       <ThemePicker value={themeId} onChange={onThemeChange} />
-      <button type="button" className="status-bar-logout" onClick={onLogout}>
-        Log out
-      </button>
+      <SectionLabel>Density</SectionLabel>
+      <Segmented
+        aria-label="Density"
+        value={density}
+        // The control's only options are the two `Density` values above, so the
+        // segmented string id is one of them by construction.
+        onChange={id => setDensity(id as Density)}
+        options={DENSITY_OPTIONS}
+      />
+      {!authOff && (
+        <Button variant="ghost" onClick={onLogout}>
+          Log out
+        </Button>
+      )}
     </Menu>
   );
 }

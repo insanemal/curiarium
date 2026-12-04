@@ -33,6 +33,9 @@ import {
   statusLabel,
   stepLine,
   undoLine,
+  workChipText,
+  workChipTone,
+  workChipVerb,
   workflowLabel,
 } from "./operationView";
 
@@ -1304,5 +1307,63 @@ describe("the panel's mode wiring (source scan)", () => {
       "ui/review/RegenerateThumbsAction.tsx",
       "ui/settings/StorageSection.tsx",
     ]);
+  });
+});
+
+describe("the work chip's words", () => {
+  it("names each workflow with a present participle, and falls back to the workflow label", () => {
+    // Catches a blank chip, a raw workflow key leaking through, and a verb that
+    // speaks the subsystem's language instead of the operator's.
+    const table: Array<[string, string]> = [
+      ["extract", "Extracting"],
+      ["extract-and-create", "Extracting"],
+      ["library-scan", "Scanning"],
+      ["regenerate-thumbs", "Rendering thumbnails"],
+      ["create-project", "Creating a project"],
+      ["split-and-create", "Splitting into projects"],
+      ["adopt", "Adopting grown files"],
+      ["import-link", "Importing"],
+      ["import-zip", "Importing"],
+      ["mount-import", "Importing"],
+      ["enrich", "Enriching"],
+    ];
+    for (const [workflow, expected] of table) {
+      expect(workChipVerb(workflow)).toBe(expected);
+    }
+    // An unknown workflow is never blank: it falls back to the label.
+    expect(workChipVerb("brand-new-workflow")).toBe(workflowLabel("brand-new-workflow"));
+  });
+
+  it("builds the three label shapes: idle, running, failed", () => {
+    // Catches a chip that words a progress line wrong, that reads a failed row
+    // as running, and a zero-step operation that invents "0 of 0".
+    expect(workChipText(null, 0)).toBe("No work running");
+
+    const running = makeOperation({
+      workflow: "extract",
+      status: "running",
+      steps: [
+        step("extract", "done"),
+        step("extract", "done"),
+        step("extract", "running"),
+        step("extract", "pending"),
+      ],
+    });
+    expect(workChipText(running, 0)).toBe("Extracting · 2 of 4");
+
+    const zeroStep = makeOperation({ workflow: "library-scan", status: "running", steps: [] });
+    expect(workChipText(zeroStep, 0)).toBe("Scanning");
+
+    expect(workChipText(running, 1)).toBe("1 failed");
+    expect(workChipText(null, 3)).toBe("3 failed");
+  });
+
+  it("maps the tone to idle, running or failed", () => {
+    // Catches a failed run painted as running, and an idle bar painting accent.
+    const running = makeOperation({ workflow: "extract", status: "running" });
+    expect(workChipTone(null, 0)).toBe("idle");
+    expect(workChipTone(running, 0)).toBe("running");
+    expect(workChipTone(running, 2)).toBe("failed");
+    expect(workChipTone(null, 1)).toBe("failed");
   });
 });

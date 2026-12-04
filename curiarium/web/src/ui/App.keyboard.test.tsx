@@ -179,16 +179,32 @@ vi.mock("../lib/settings", async importOriginal => ({
 }));
 
 // The screens are stand-ins; the rail and the bar are real, because they are
-// what this pass is about.
-vi.mock("./asset-grid/AssetGrid", () => ({ default: () => <p>grid</p> }));
-vi.mock("./ProjectView", () => ({ default: () => <p>projects</p> }));
-vi.mock("./settings/Settings", () => ({ default: () => <p>settings</p> }));
-vi.mock("./AuditLog", () => ({ default: () => <p>audit log</p> }));
+// what this pass is about. Each stand-in renders the REAL `PageHeader`, so a
+// mocked destination keeps the heading-and-focus contract the real screens have
+// - a bare `<p>` here would exempt four of the five destinations from the last
+// case in this file without failing anything.
+vi.mock("./asset-grid/AssetGrid", async () => {
+  const { default: PageHeader } = await import("./primitives/PageHeader");
+  return { default: () => <PageHeader title="All files" /> };
+});
+vi.mock("./ProjectView", async () => {
+  const { default: PageHeader } = await import("./primitives/PageHeader");
+  return { default: () => <PageHeader title="Projects" /> };
+});
+vi.mock("./settings/Settings", async () => {
+  const { default: PageHeader } = await import("./primitives/PageHeader");
+  return { default: () => <PageHeader title="Settings" /> };
+});
+vi.mock("./AuditLog", async () => {
+  const { default: PageHeader } = await import("./primitives/PageHeader");
+  return { default: () => <PageHeader title="Audit log" /> };
+});
 vi.mock("./UploadQueuePanel", () => ({ default: () => null }));
 vi.mock("./Login", () => ({ default: () => null }));
 
 import App from "./App";
 import { storeToken } from "../lib/auth";
+import { navigate } from "../lib/navigation";
 
 /** The bar's tab stops. A `select` is natively tabbable and is not in
  *  `DRAWER_TABBABLE_SELECTOR`, which exists for the drawer's own trap. */
@@ -232,6 +248,24 @@ function destinations(): HTMLElement {
 
 function statusBar(): HTMLElement {
   return screen.getByRole("banner");
+}
+
+/**
+ * The one heading rule, at one destination: exactly one `h1`, it names the
+ * destination, and it is what holds focus - the marker `PageHeader` puts on it
+ * and the element the browser would send the next keystroke to are the same.
+ *
+ * `context` names the destination in every failure, because the loop below runs
+ * this six times and "expected 1, received 2" alone would not say where.
+ */
+async function expectHeadingOwnsFocus(context: string, name: string): Promise<void> {
+  const headings = await screen.findAllByRole("heading", { level: 1 });
+  expect(headings, `${context}: exactly one level-1 heading`).toHaveLength(1);
+  expect(headings[0].textContent, `${context}: the heading names the destination`).toContain(name);
+
+  const marked = document.querySelector("[data-page-heading]");
+  expect(marked, `${context}: the heading carries the focus marker`).toBe(headings[0]);
+  expect(document.activeElement, `${context}: focus landed on the heading, not <body>`).toBe(marked);
 }
 
 beforeEach(() => {
@@ -310,31 +344,26 @@ describe("the shell's keyboard pass (AC-4)", () => {
     expect(current[0].getAttribute("href")).toBe("/projects");
   });
 
-  it("makes every bar control reachable, and the theme select operable", async () => {
+  it("makes every bar control reachable, and the theme radios operable", async () => {
     render(<App />);
     await screen.findByRole("link", { name: "Library" });
 
     const bar = statusBar();
     const stops = tabbableIn(bar, BAR_TABBABLE);
-    // Brand, the Operations door in the work cluster, and the account trigger:
-    // three stops in the bar's own order, and no dead control among them. The
-    // chip and the theme/Log out controls only add stops when they are shown
-    // (the chip has no active work in this test; the account panel is closed).
-    expect(stops.map(element => element.tagName)).toEqual(["A", "A", "BUTTON"]);
+    // Brand, the work chip, and the account trigger: three stops in the bar's
+    // own order, and no dead control among them. The account panel is closed,
+    // so its theme/density/Log out controls add no stops here.
+    expect(stops.map(element => element.tagName)).toEqual(["A", "BUTTON", "BUTTON"]);
     expect(stops[0].getAttribute("href")).toBe("/library");
-    expect(stops[1].getAttribute("aria-label")).toBe("Operations queue");
-    expect(stops[1].getAttribute("href")).toBe("/review/operations");
+    expect(stops[1].className).toBe("work-chip");
+    expect(stops[1].textContent).toBe("No work running");
     expect(stops[2].getAttribute("aria-label")).toBe("Account: admin");
-    // No private ring: the shell's single `:focus-visible` rule (Mf-e9gl) is the
-    // only focus styling, so neither entry adds a class of its own for one.
-    expect(stops[1].className).toBe("status-bar-operations");
-    expect(stops[2].className).toBe("status-bar-account-trigger");
+    expect(stops[2].className).toBe("account-btn");
 
     // Opening the account panel moves no focus, so click it explicitly before
-    // reaching for the select that lives inside it.
+    // reaching for the theme radio that lives inside it.
     fireEvent.click(stops[2]);
-    const theme = screen.getByLabelText("Theme") as HTMLSelectElement;
-    fireEvent.change(theme, { target: { value: "dark" } });
+    fireEvent.click(screen.getByRole("radio", { name: "Dark" }));
     await waitFor(() =>
       expect(document.documentElement.classList.contains("dark")).toBe(true),
     );
@@ -387,6 +416,40 @@ describe("the shell's keyboard pass (AC-4)", () => {
     } finally {
       bundleState.rows = [];
     }
+  });
+
+  it("gives every destination exactly one h1, and lands focus on it", async () => {
+    // The contract `PageHeader` owns, pinned end to end rather than per screen:
+    // every destination renders ONE level-1 heading and starts with focus on it.
+    // Catches a destination that renders no heading at all (a keyboard user is
+    // left on `<body>` with no title and no announcement), a screen that renders
+    // TWO (its own plus the header's), and a destination whose focus was taken
+    // back by the rail, the sheet or the scroll reset after navigation.
+    render(<App />);
+    await screen.findByRole("link", { name: "Library" });
+
+    // The five destinations an admin can open, in rail order, each with the
+    // title its real screen shows. `/library` is where the mount already is, and
+    // clicking its own link is the no-op navigation of a current destination.
+    const destinationsToWalk = [
+      { link: "Library", path: "/library", title: "All files" },
+      { link: "Projects", path: "/projects", title: "Projects" },
+      { link: "Review", path: "/review/bundles", title: "Bundles to confirm" },
+      { link: "Settings", path: "/settings", title: "Settings" },
+      { link: "Audit", path: "/audit", title: "Audit log" },
+    ] as const;
+
+    for (const destination of destinationsToWalk) {
+      fireEvent.click(screen.getByRole("link", { name: destination.link }));
+      await waitFor(() => expect(pathname()).toBe(destination.path));
+      await expectHeadingOwnsFocus(destination.path, destination.title);
+    }
+
+    // The sixth has no rail link to click: an address this app cannot parse is
+    // an OPEN, and the screen it lands on is a destination too.
+    navigate("/nope/thing");
+    await waitFor(() => expect(pathname()).toBe("/nope/thing"));
+    await expectHeadingOwnsFocus("/nope/thing", "Not found");
   });
 
   it("opens the narrow sheet from the toggle and closes it with Escape, returning focus", async () => {

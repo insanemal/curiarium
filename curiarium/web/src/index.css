@@ -332,9 +332,12 @@ html, body, #root { height: 100%; }
 @layer base {
   /* ONE focus treatment for the whole app: a 2px ring in the theme's accent,
      offset clear of the control. Every control inherits it; the private rings
-     are deleted (noPrivateFocusRing.test.ts fails if one comes back). The two
-     search fields, the tag field and the phase-2a `.field` box paint the ring
-     on the field, not on the input inside it. */
+     are deleted (noPrivateFocusRing.test.ts fails if one comes back). A search
+     field, the tag field and the phase-2a `.field` box paint the ring on the
+     field box, not on the input inside it. The `.sidebar-search` selector here
+     is kept BY NAME on purpose: the guard pins this rule's selector list
+     verbatim, and `ProjectView` still renders that box, so the next rail change
+     must re-point both the guard and that call site together. */
   :focus-visible,
   .sidebar-search:has(:focus-visible),
   .tag-input-field:has(:focus-visible),
@@ -343,11 +346,11 @@ html, body, #root { height: 100%; }
     outline-offset: 2px;
   }
 
-  /* The three fields' inner controls (the two `.sidebar-search` inputs, the tag
-     field's input and the `.field` box's input/textarea) must not double the
-     ring the field already draws. Their clear/remove buttons are covered by the
-     same descendant selector. Nothing else may suppress an outline: the guard
-     asserts exactly one suppression rule and exactly one ring rule. */
+  /* The fields' inner controls must not double the ring the field already
+     draws; `.sidebar-search` is pinned by the guard for the reason above. Their
+     clear/remove buttons are covered by the same descendant selector. Nothing
+     else may suppress an outline: the guard asserts exactly one suppression
+     rule and exactly one ring rule. */
   .sidebar-search :focus,
   .tag-input-field :focus,
   .field :focus {
@@ -387,10 +390,12 @@ html, body, #root { height: 100%; }
   .border-accent-soft { border-color: var(--mv-accent-border); }
   .text-accent { color: var(--mv-accent); }
 
-  /* Column that hosts whichever sidebar is active. The rail and its shell share
-     one surface so there is no seam. */
+  /* The one rail node at every destination and width: the destination list and,
+     on the Library destination, the folder tree. 264px of one surface. */
   .library-rail {
-    @apply flex h-full w-[19rem] min-w-[19rem] flex-col;
+    @apply flex flex-col;
+    width: var(--mv-rail-w); min-width: var(--mv-rail-w); min-height: 0;
+    padding: 8px 8px 0;
     background: var(--mv-surface-1);
     border-right: 1px solid var(--mv-border);
   }
@@ -407,38 +412,93 @@ html, body, #root { height: 100%; }
   .asset-card-preview { height: var(--mv-density-card-preview-h); }
   .asset-card-body { padding: var(--mv-density-card-pad); gap: var(--mv-density-card-gap); }
 
-  /* The single header row above the shell: the brand on the left, the work that
-     is happening in the middle, ONE account control on the right. It sits
-     outside the rail, so it owns its padding and no margins the rail's padding
-     used to absorb. The bar is state and work, not commands: a command lives
-     with its object (scan with the Library toolbar, the theme behind the
-     account control). */
-  .status-bar {
-    @apply flex shrink-0 flex-wrap items-center justify-between gap-3 px-3.5 py-2;
+  /* The top bar: the wordmark on the left, work and the account on the right.
+     44 px, one row, never a second line. The bar is state, not commands. */
+  .topbar {
+    @apply flex shrink-0 items-center gap-2 pl-4 pr-3;
+    height: var(--mv-topbar-h);
     border-bottom: 1px solid var(--mv-border);
-    background: var(--mv-panel-strong);
+    background: var(--mv-surface-1);
   }
 
-  /* The middle cluster. `margin-inline: auto` centres it between the brand and
-     the account control while `justify-between` still pins those two to the
-     edges when the cluster is absent (it is not mounted at all then, so it
-     adds no gap). */
-  .status-bar-work {
-    @apply flex shrink-0 items-center gap-1.5;
-    margin-inline: auto;
+  .topbar-spacer { flex: 1 1 auto; }
+
+  /* The wordmark's column matches the rail's width, so the bar's left edge and
+     the rail's rows line up; at narrow it shrinks to its text. */
+  .brand {
+    @apply flex min-w-0 items-center gap-2 text-[14px] font-semibold tracking-[-0.01em];
+    width: calc(var(--mv-rail-w) - 16px);
+    color: var(--mv-text);
   }
+
+  .brand-mark {
+    @apply grid shrink-0 place-items-center;
+    width: 22px;
+    height: 22px;
+    border-radius: var(--mv-radius-md);
+    border: 1px solid var(--mv-accent-border);
+    background: var(--mv-accent-soft);
+    color: var(--mv-accent);
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .status-bar-work { @apply flex shrink-0 items-center gap-1.5; }
+  .work-cluster { @apply relative flex shrink-0 items-center; }
+
+  /* The work chip: one control that says what is happening now. The dot is
+     decoration, the text is the state, and the tone is a class (idle, running,
+     failed) so the colour follows the theme instead of a literal. */
+  .work-chip {
+    @apply inline-flex items-center gap-2 whitespace-nowrap;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: var(--mv-radius-pill);
+    border: 1px solid var(--mv-border-strong);
+    color: var(--mv-text-muted);
+    font-size: 12px;
+  }
+
+  .work-chip:hover { color: var(--mv-text); }
+  .work-chip .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--mv-text-subtle); }
+  .work-chip.is-running { color: var(--mv-text); border-color: var(--mv-accent-border); background: var(--mv-accent-soft); }
+  .work-chip.is-running .dot { background: var(--mv-accent); box-shadow: 0 0 0 3px var(--mv-accent-soft); }
+  .work-chip.is-failed { color: var(--mv-danger); border-color: var(--mv-danger); background: var(--mv-danger-soft); }
+  .work-chip.is-failed .dot { background: var(--mv-danger); }
+
+  /* The one door to the queue: the first row of the panel the chip opens. */
+  .work-panel-link { @apply inline-flex items-center; height: 26px; font-size: 12px; font-weight: 500; color: var(--mv-accent); }
 
   .status-bar-account {
     @apply relative shrink-0;
   }
 
-  .status-bar-account-trigger {
-    @apply inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[12px] font-medium transition-colors;
+  .account-btn {
+    @apply inline-flex items-center gap-2;
+    height: 28px;
+    padding: 0 8px 0 4px;
+    border-radius: var(--mv-radius-md);
     color: var(--mv-text-muted);
-    border-color: transparent;
   }
 
-  .status-bar-account-trigger:hover { color: var(--mv-text); background: var(--mv-hover); }
+  .account-btn:hover { background: var(--mv-hover); color: var(--mv-text); }
+
+  .avatar {
+    @apply grid place-items-center;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    border: 1px solid var(--mv-border-strong);
+    background: var(--mv-surface-2);
+    color: var(--mv-text);
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  .auth-off { font-size: 12px; color: var(--mv-text-subtle); }
+
+  /* The theme radio list: a vertical stack, one row per theme. */
+  .radio-list { @apply flex flex-col gap-1; }
 
   /* The account panel's PLACEMENT only: the surface (radius, padding, border,
      background, shadow, min-width) is `.menu`, shared with the card kebab, so the
@@ -452,46 +512,61 @@ html, body, #root { height: 100%; }
     color: var(--mv-text);
   }
 
-  .sidebar-shell {
-    @apply h-full w-[19rem] min-w-[19rem] flex flex-col border-r pb-3 pt-4;
-    gap: var(--mv-density-rail-gap);
-    padding-left: var(--mv-density-rail-pad-x);
-    padding-right: var(--mv-density-rail-pad-x);
-    background: var(--mv-surface-1);
-    border-color: var(--mv-border);
+  /* ---------- The rail ---------- */
+  /* The rail: destinations, then (on the Library destination) the two scopes,
+     the Folders section and the tree. 264px, one surface, its own scroll. */
+  .rail-nav { @apply flex flex-col; gap: 1px; padding-bottom: 8px; border-bottom: 1px solid var(--mv-border); }
+  /* The Library destination's scope rows sit under a second `.rail-nav`, which
+     has no rule of its own to draw: it is the same list, split by a divider. */
+  .rail-scope { padding-top: 8px; border-bottom: 0; }
+
+  /* One row grammar for a destination and a scope: 30px, icon, name, count. */
+  .nav-row {
+    @apply relative flex items-center;
+    gap: 10px; height: var(--mv-rail-row-h); padding: 0 8px;
+    border-radius: var(--mv-radius-md);
+    color: var(--mv-text-muted); font-weight: 500;
   }
-
-  /* Inside the rail the aside fills it exactly: the rail already owns the right
-     border, so a 19rem shell would double-border and overflow by its padding. */
-  .library-rail .sidebar-shell { width: 100%; min-width: 0; border-right: 0; }
-
-  .sidebar-header {
-    @apply flex min-h-[48px] items-center justify-between gap-3 px-1;
+  .nav-row:hover { background: var(--mv-hover); color: var(--mv-text); }
+  .nav-row svg { width: 15px; height: 15px; flex: none; }
+  .nav-row .count { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--mv-text-subtle); }
+  .nav-row.is-current { background: var(--mv-selected); color: var(--mv-text); }
+  .nav-row.is-current::before {
+    content: ""; position: absolute; left: -8px; top: 6px; bottom: 6px; width: 3px;
+    border-radius: 0 3px 3px 0; background: var(--mv-accent);
   }
+  .nav-row.is-current svg { color: var(--mv-accent); }
+  /* The destination whose sub-scope is current: named, not boxed. */
+  .nav-row.is-parent { color: var(--mv-text); }
+  .nav-row.is-parent svg { color: var(--mv-accent); }
 
-  .sidebar-eyebrow {
-    @apply mb-0.5 text-[10px] font-semibold uppercase tracking-[0.16em];
-    color: var(--mv-text-subtle);
+  .rail-section {
+    @apply flex items-center justify-between;
+    padding: 12px 8px 4px; font-size: 12px; font-weight: 600; color: var(--mv-text-subtle);
   }
+  .rail-section .count { font-weight: 400; margin-left: 6px; }
+  .rail-filter { margin: 0 0 4px; }
+  .rail-filter .field { height: calc(var(--mv-rail-row-h) - 2px); }
+  /* The field's accessible name is the label; in the rail the label is for
+     assistive tech only, because the placeholder already says "Filter folders"
+     and the rail is 264px wide. */
+  .rail-filter .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-  .sidebar-title {
-    @apply truncate text-[19px] font-semibold tracking-[-0.02em];
-  }
+  .rail-side { @apply flex min-h-0 flex-1 flex-col; }
+  .rail-tree { @apply min-h-0 flex-1 overflow-auto; padding-bottom: 12px; scrollbar-width: thin; }
 
+  /* A count badge that is not the rail's: `Segmented`'s icons-with-counts and
+     `ReviewQueueTabs`' per-queue numbers still wear this name and its shape, so
+     the rename to `.count` above stops at the nav rows. */
   .sidebar-count {
     @apply inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-semibold;
     color: var(--mv-text-muted);
     background: color-mix(in srgb, var(--mv-text-muted) 12%, transparent);
   }
 
-  .sidebar-new-button {
-    @apply inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors;
-    color: var(--mv-accent-contrast);
-    background: var(--mv-accent);
-  }
-
-  .sidebar-new-button:hover { background: var(--mv-accent-strong); }
-
+  /* The search box `ProjectView` still renders (it is outside this slice), and
+     the `@layer base` ring rule still names `.sidebar-search`, so the box keeps
+     its look until that call site moves to `SearchField`. */
   .sidebar-search {
     @apply flex h-10 items-center gap-2 rounded-lg border px-3 transition-colors;
     color: var(--mv-text-muted);
@@ -510,89 +585,56 @@ html, body, #root { height: 100%; }
   .sidebar-search > button { @apply -mr-1 grid h-6 w-6 place-items-center rounded-md; }
   .sidebar-search > button:hover { background: var(--mv-hover); color: var(--mv-text); }
 
-  .sidebar-navigation {
-    @apply min-h-0 flex-1 overflow-y-auto overflow-x-hidden;
-    padding-inline: 4px;
-    scrollbar-color: color-mix(in srgb, var(--mv-text-muted) 30%, transparent) transparent;
-    scrollbar-width: thin;
-  }
+  /* tree rows: 30px, the same row grammar as a nav row */
+  .rail-tree-node { @apply relative min-w-0; }
 
-  .sidebar-all-items {
-    @apply mb-4 flex h-10 w-full items-center gap-2.5 rounded-lg border border-transparent px-2.5 text-[13px] font-medium transition-colors;
+  .rail-tree-row {
+    @apply flex w-full items-center;
+    height: var(--mv-rail-row-h); gap: 4px;
+    padding-right: 8px;
+    border-radius: var(--mv-radius-md);
     color: var(--mv-text-muted);
   }
 
-  .sidebar-all-items:hover { color: var(--mv-text); background: var(--mv-hover); }
-  .sidebar-all-items.is-selected { color: var(--mv-text); background: var(--mv-accent-soft); }
-  .sidebar-all-items.is-selected .sidebar-all-icon { color: var(--mv-accent); background: color-mix(in srgb, var(--mv-accent) 14%, transparent); }
+  .rail-tree-row:hover { background: var(--mv-hover); color: var(--mv-text); }
+  .rail-tree-row.is-selected { background: var(--mv-selected); color: var(--mv-text); }
 
-  .sidebar-all-items.is-drop-target,
-  .sidebar-tree-row.is-drop-target {
-    border-color: var(--mv-accent);
+  .rail-tree-row.is-drop-target {
     box-shadow: inset 0 0 0 1px var(--mv-accent), 0 0 0 3px var(--mv-accent-soft);
   }
 
-  .sidebar-all-icon {
-    @apply grid h-7 w-7 shrink-0 place-items-center rounded-md;
-    color: var(--mv-text-muted);
-    background: color-mix(in srgb, var(--mv-text-muted) 9%, transparent);
-  }
-
-  .sidebar-section-heading {
-    @apply mb-1.5 flex items-center justify-between px-2 text-[10px] font-semibold uppercase tracking-[0.14em];
+  .rail-tree-chevron,
+  .rail-tree-spacer {
+    width: 16px; height: 16px; flex: none; @apply grid place-items-center;
     color: var(--mv-text-subtle);
   }
 
-  .sidebar-section-heading span:last-child { @apply tracking-normal; }
-  .sidebar-tree { @apply flex flex-col gap-0.5 pb-3; }
-  .sidebar-tree-node { @apply relative min-w-0; }
+  .rail-tree-chevron svg { width: 12px; height: 12px; }
 
-  .sidebar-tree-row {
-    @apply flex w-full items-center gap-1 rounded-lg border border-transparent pr-1.5 text-[13px] transition-colors;
-    min-height: var(--mv-density-rail-row-min-h);
-    color: var(--mv-text-muted);
-  }
+  .rail-tree-label { @apply flex min-w-0 flex-1 items-center; gap: 6px; }
+  .rail-folder-icon { width: 15px; height: 15px; flex: none; color: var(--mv-text-subtle); }
+  .rail-tree-row.is-selected .rail-folder-icon { color: var(--mv-accent); }
 
-  .sidebar-tree-row:hover { color: var(--mv-text); background: var(--mv-hover); }
-  .sidebar-tree-row.is-selected { color: var(--mv-text); background: var(--mv-accent-soft); }
-  .sidebar-tree-row.is-selected::before {
-    content: "";
-    @apply absolute left-0 h-5 w-0.5 rounded-full;
-    background: var(--mv-accent);
-  }
-
-  .sidebar-tree-chevron,
-  .sidebar-tree-spacer {
-    @apply grid h-6 w-5 shrink-0 place-items-center rounded-md;
-  }
-
-  .sidebar-tree-chevron { color: var(--mv-text-subtle); }
-  .sidebar-tree-chevron:hover { color: var(--mv-text); background: color-mix(in srgb, var(--mv-text-muted) 10%, transparent); }
-
-  .sidebar-tree-label { @apply flex min-w-0 flex-1 items-center gap-2 py-1 text-left font-medium; }
-  .sidebar-folder-icon { @apply h-4 w-4 shrink-0; color: var(--mv-text-subtle); }
-  .sidebar-tree-row.is-selected .sidebar-folder-icon { color: var(--mv-accent); }
-
-  .sidebar-tree-children {
-    @apply relative ml-[19px] pl-0.5;
+  .rail-tree-children {
+    @apply relative ml-[19px];
     border-left: 1px solid color-mix(in srgb, var(--mv-border-strong) 68%, transparent);
   }
 
-  .sidebar-folder-actions { @apply shrink-0 opacity-0 transition-opacity; }
-  .sidebar-tree-row:hover .sidebar-folder-actions,
-  .sidebar-folder-actions:focus-within,
-  .sidebar-folder-actions:has(details[open]) { @apply opacity-100; }
+  .rail-folder-actions { @apply shrink-0 opacity-0 transition-opacity; }
+  .rail-tree-row:hover .rail-folder-actions,
+  .rail-folder-actions:focus-within,
+  .rail-folder-actions:has(details[open]) { @apply opacity-100; }
 
-  .sidebar-action-trigger {
+  .rail-action-trigger {
     @apply grid h-7 w-7 cursor-pointer list-none place-items-center rounded-md;
     color: var(--mv-text-muted);
   }
 
-  .sidebar-action-trigger::-webkit-details-marker { display: none; }
-  .sidebar-action-trigger:hover,
-  details[open] > .sidebar-action-trigger { color: var(--mv-text); background: color-mix(in srgb, var(--mv-text-muted) 12%, transparent); }
+  .rail-action-trigger::-webkit-details-marker { display: none; }
+  .rail-action-trigger:hover,
+  details[open] > .rail-action-trigger { color: var(--mv-text); background: color-mix(in srgb, var(--mv-text-muted) 12%, transparent); }
 
-  .sidebar-folder-menu {
+  .rail-folder-menu {
     @apply absolute right-0 z-30 mt-1 w-[180px] rounded-xl border p-1 shadow-2xl;
     overflow: clip;
     overflow-clip-margin: 4px;
@@ -655,25 +697,6 @@ html, body, #root { height: 100%; }
   .sidebar-editor-actions button.primary { color: var(--mv-accent-contrast); border-color: var(--mv-accent); background: var(--mv-accent); }
   .sidebar-editor-actions button:disabled { @apply cursor-not-allowed opacity-50; }
 
-  /* The rail's destination list: a vertical list at every width, sized by the
-     rail so a 320px viewport never gets a horizontal scrollbar. */
-  .destination-nav { @apply flex w-full min-w-0 flex-col gap-0.5 px-1; }
-
-  .destination-link {
-    @apply flex min-w-0 items-center gap-2 rounded-lg border border-transparent px-2.5 py-1.5 text-[12px] font-medium transition-colors;
-    color: var(--mv-text-muted);
-  }
-
-  .destination-link:hover { color: var(--mv-text); background: var(--mv-hover); }
-
-  .destination-link.is-selected {
-    color: var(--mv-text);
-    background: var(--mv-accent-soft);
-    box-shadow: inset 0 0 0 1px var(--mv-accent-border);
-  }
-
-  .destination-link.is-selected svg { color: var(--mv-accent); }
-
   /* The narrow-only drawer toggle. It opens the rail as a sheet, and it is the
      only control in the bar that is not rendered at wide widths. */
   .workspace-drawer-toggle {
@@ -690,12 +713,6 @@ html, body, #root { height: 100%; }
     background: var(--mv-accent-soft);
   }
 
-  /* The compact brand mark in the bar: the wordmark, not the first-run banner. */
-  .status-bar-brand {
-    @apply inline-flex shrink-0 items-center gap-2 text-[13px] font-semibold tracking-[-0.01em];
-    color: var(--mv-text);
-  }
-
   /* The API state chip: the same height as the bar's controls. */
   .status-bar-api {
     @apply inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium;
@@ -709,33 +726,9 @@ html, body, #root { height: 100%; }
     color: var(--mv-text-muted);
   }
 
-  .status-bar-logout {
-    @apply inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-transparent px-2.5 text-[12px] font-medium transition-colors;
-    color: var(--mv-text-muted);
-  }
-
-  .status-bar-logout:hover { color: var(--mv-text); background: var(--mv-hover); }
-
-  /* The bar's one queue entry: a link, not a second queue, and not a
-     destination - Operations stays a Review tab. */
-  .status-bar-operations {
-    @apply inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-lg px-2.5 text-[12px] font-medium transition-colors;
-    color: var(--mv-text-muted);
-  }
-
-  .status-bar-operations:hover { color: var(--mv-text); background: var(--mv-hover); }
-
-  /* The theme select, sized to sit in the bar rather than read as a form field. */
-  .theme-picker {
-    @apply h-8 shrink-0 cursor-pointer rounded-lg border px-2 text-[12px];
-    color: var(--mv-text);
-    border-color: var(--mv-border-strong);
-    background: var(--mv-surface-sunken);
-  }
-
-  /* The non-modal active-work panel the shell appends AFTER <main>. Fixed, so it
-     takes no space in App's flex row and cannot reflow the shell when it
-     appears; z-index 20 stays under the rail sheet (50) and its scrim (40). */
+  /* The non-modal active-work panel the chip opens. Fixed, so it takes no space
+     in the bar and cannot reflow the shell when it appears; z-index 20 stays
+     under the rail sheet (50) and its scrim (40). */
   .active-work-panel {
     @apply fixed z-20 flex flex-col gap-2 rounded-lg border p-3 shadow-xl;
     inset-block-end: 1rem;
@@ -810,7 +803,7 @@ html, body, #root { height: 100%; }
   }
 
   /* The bundle queue's dense list and its detail panel (Mf-f3c2). Filter pills
-     mirror `.destination-link.is-selected` so the two selection idioms match. */
+     mirror `.nav-row.is-current` so the two selection idioms match. */
   .review-toolbar { @apply flex flex-wrap items-center gap-2; }
 
   .review-filter {
@@ -852,6 +845,14 @@ html, body, #root { height: 100%; }
     .review-layout { grid-template-columns: minmax(0, 1fr); }
     .review-detail { position: static; }
 
+    /* The wordmark drops its rail-width column so the narrow bar fits its
+       controls on one row: the name ellipsises rather than pushing the chip and
+       the account off the edge, and the "· sign-in off" suffix goes (the panel
+       still says it). The bar keeps 44px and never scrolls sideways. */
+    .brand { width: auto; }
+    .brand > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .auth-off { display: none; }
+
     /* Below the breakpoint the rail leaves the flex row and becomes a
        full-height sheet over the grid, leaving <main> the full width (a layout
        outcome a browser has to confirm); the virtualiser keeps its scroller,
@@ -863,7 +864,7 @@ html, body, #root { height: 100%; }
       inset-block: 0;
       inset-inline-start: 0;
       z-index: 50;
-      width: min(19rem, 92vw);
+      width: min(var(--mv-rail-w), 92vw);
       min-width: 0;
     }
 

@@ -53,6 +53,9 @@ describe("DestinationNav", () => {
       { pathname: "/library", href: "/library", queue: "missing" },
       { pathname: "/library/folders/12", href: "/library", queue: "missing" },
       { pathname: "/library/unfiled", href: "/library", queue: "missing" },
+      // An asset page is a page inside the Library destination: this router
+      // spells it `/asset/<id>` (`/library/assets/9` is NOT a route here).
+      { pathname: "/asset/9", href: "/library", queue: "missing" },
       { pathname: "/projects/abc", href: "/projects", queue: "missing" },
       { pathname: "/review/trash", href: "/review/trash", queue: "trash" },
       { pathname: "/settings/users", href: "/settings", queue: "missing" },
@@ -66,6 +69,43 @@ describe("DestinationNav", () => {
       const current = document.querySelectorAll('[aria-current="page"]');
       expect(current).toHaveLength(1);
       expect(current[0].getAttribute("href")).toBe(href);
+    }
+  });
+
+  it("names the Library destination without boxing it, because its scope row is the innermost current item", () => {
+    // SCREENS §0: "If a sub-item inside it is current (a folder, All files), the
+    // destination shows text-only emphasis, and the bar moves to the innermost
+    // item". So on every `/library*` route the destination row is `is-parent`
+    // and never `is-current`, and no other destination is current either.
+    for (const pathname of ["/library", "/library/unfiled", "/library/folders/12", "/asset/9"]) {
+      cleanup();
+      renderNav({ route: parseRoute(pathname) });
+
+      const library = screen.getAllByRole("link").find(link => link.textContent === "Library");
+      expect(library, `${pathname}: the Library row exists`).toBeTruthy();
+      expect(library!.getAttribute("class"), `${pathname}: the parent state`).toBe("nav-row is-parent");
+      expect(library!.getAttribute("aria-current"), `${pathname}: still the current page group`).toBe(
+        "page",
+      );
+      const boxed = screen
+        .getAllByRole("link")
+        .filter(link => link.classList.contains("is-current"));
+      expect(boxed, `${pathname}: the wash belongs to the row inside the destination`).toHaveLength(0);
+    }
+  });
+
+  it("boxes the current destination when it has no sub-list of its own", () => {
+    for (const pathname of ["/projects", "/review/missing", "/settings/users", "/audit"]) {
+      cleanup();
+      renderNav({ route: parseRoute(pathname), resolvedQueue: "missing" });
+
+      const current = screen
+        .getAllByRole("link")
+        .filter(link => link.getAttribute("aria-current") === "page");
+      expect(current, `${pathname}: exactly one current row`).toHaveLength(1);
+      expect(current[0].getAttribute("class"), `${pathname}: the selected wash`).toBe(
+        "nav-row is-current",
+      );
     }
   });
 
@@ -122,18 +162,28 @@ describe("DestinationNav", () => {
   });
 
   it("selects its links and marks only the current one", () => {
-    // Catches `is-selected` drifting from `aria-current`: the styling hook and
+    // Catches `is-current` drifting from `aria-current`: the styling hook and
     // the accessibility marker must describe the same single link.
     renderNav({ route: parseRoute("/settings/users") });
 
     const selected = screen
       .getAllByRole("link")
-      .filter(link => link.classList.contains("is-selected"));
+      .filter(link => link.classList.contains("is-current"));
 
     expect(selected).toHaveLength(1);
     expect(selected[0].getAttribute("href")).toBe("/settings");
     for (const link of screen.getAllByRole("link")) {
-      expect(link.classList.contains("destination-link")).toBe(true);
+      expect(link.classList.contains("nav-row")).toBe(true);
+      expect(link.classList.contains("destination-link")).toBe(false);
+    }
+  });
+
+  it("gives every destination its icon, hidden from assistive tech", () => {
+    // The name is the text, never the glyph: an unlabelled icon is a guess.
+    renderNav();
+
+    for (const link of screen.getAllByRole("link")) {
+      expect(link.querySelector("svg[aria-hidden='true']")).toBeTruthy();
     }
   });
 });

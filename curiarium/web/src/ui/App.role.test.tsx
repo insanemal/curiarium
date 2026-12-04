@@ -366,10 +366,10 @@ describe("App permission honesty in the shell (AC-3)", () => {
     // The Library's route region: its upload control is contribute-gated, so
     // nothing is there to upload with.
     expect(screen.queryByRole("button", { name: /^Upload/ })).toBeNull();
-    // The active-work chip exists (there is work), and it is read-only: a status
-    // that links to the queue, never a Cancel or an Undo.
-    const chip = await screen.findByRole("link", { name: /^Work: 1 active operation/ });
-    expect(chip.getAttribute("href")).toBe("/review/operations");
+    // The active-work chip exists (there is work), and it is read-only: one
+    // button that says what is running, never a Cancel or an Undo.
+    const chip = await screen.findByRole("button", { name: "Scanning" });
+    expect(chip.className).toBe("work-chip is-running");
     expect(within(screen.getByRole("banner")).queryByRole("button", { name: /Cancel|Undo/ })).toBeNull();
     // The rail: Audit is admin-and-above.
     expect(within(destinations()).queryByRole("link", { name: "Audit" })).toBeNull();

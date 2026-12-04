@@ -33,7 +33,7 @@ const assignMock = vi.fn<(url: string) => void>();
 
 function renderLogin(ssoError?: string | null) {
   const onSuccess = vi.fn();
-  render(<Login onSuccess={onSuccess} apiUp={true} theme="light" ssoError={ssoError} />);
+  render(<Login onSuccess={onSuccess} apiUp={true} ssoError={ssoError} />);
   return { onSuccess };
 }
 
@@ -166,7 +166,7 @@ describe("Login SSO error copy", () => {
 
     for (const [code, copy] of cases) {
       const { unmount } = render(
-        <Login onSuccess={vi.fn()} apiUp={true} theme="light" ssoError={code} />,
+        <Login onSuccess={vi.fn()} apiUp={true} ssoError={code} />,
       );
       expect(await screen.findByText(copy)).toBeTruthy();
       unmount();
@@ -189,13 +189,16 @@ describe("Login SSO error copy", () => {
   });
 });
 
-describe("Login brand lockup", () => {
-  it("shows the purple lockup on the purple theme", async () => {
-    render(<Login onSuccess={vi.fn()} apiUp={true} theme="purple" ssoError={null} />);
+describe("Login brand wordmark", () => {
+  it("shows the wordmark and no per-theme image", async () => {
+    const { container } = render(<Login onSuccess={vi.fn()} apiUp={true} ssoError={null} />);
 
-    // Purple is the brand default, so its lockup is the one a fresh install sees.
-    const logo = await screen.findByRole("img", { name: "Curiarium" });
-    expect(logo.getAttribute("src")).toBe("/img/purple_theme/Neon_Purple_logo_bgrm.png");
+    // One link home, named by the visible word; the per-theme raster lockups
+    // are gone, so no image and no `.png` may be anywhere in the card.
+    const wordmark = await screen.findByRole("link", { name: "Curiarium" });
+    expect(wordmark.getAttribute("href")).toBe("/library");
+    expect(container.querySelectorAll("img")).toHaveLength(0);
+    expect(container.innerHTML).not.toContain(".png");
   });
 });
 

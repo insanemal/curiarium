@@ -12,7 +12,6 @@ import Breadcrumbs from "./Breadcrumbs";
 import NotPermitted from "./NotPermitted";
 import ErrorBoundary from "./ErrorBoundary";
 import UploadQueuePanel from "./UploadQueuePanel";
-import { ActiveWorkPanel } from "./ActiveWorkChip";
 import {
   UnauthorizedError,
   apiHealth,
@@ -161,11 +160,12 @@ function clearSsoFragment(): void {
 /**
  * The FALLBACK landing for a destination that renders no `PageHeader`.
  *
- * The route-change focus contract lives on the page header now: its `h1` is
- * marked `data-page-heading` and takes focus once per route. This function
- * exists for the two destinations that have no header to own it - `NotFound` and
- * `NotPermitted` - where the rail's active link is still the honest place for a
- * keyboard user to restart from.
+ * The route-change focus contract lives on the page header: its `h1` is marked
+ * `data-page-heading` and takes focus once per route. Every destination owns one
+ * now - including the two state screens, `NotFound` and `NotPermitted` - so this
+ * function is the backstop for a screen that ships no header at all (a new one),
+ * where the rail's active link is still the honest place for a keyboard user to
+ * restart from.
  *
  * It is reached only when nothing connected holds focus, so a screen that already
  * landed focus on its heading (which happens first: React flushes child effects
@@ -499,10 +499,10 @@ export default function App() {
    * and a keyboard user would restart at the top of the document.
    *
    * The page header already answered this for every screen that renders one; see
-   * `primitives/PageHeader.tsx`. This is the FALLBACK, for a destination with no
-   * header (`NotFound`, `NotPermitted`): land on the rail's active destination
-   * link, which stays mounted. A control that is still connected kept focus on
-   * purpose and is left alone.
+   * `primitives/PageHeader.tsx`. This is the FALLBACK, for a screen that ships no
+   * header at all: land on the rail's active destination link, which stays
+   * mounted. A control that is still connected kept focus on purpose and is left
+   * alone.
    */
   React.useEffect(() => {
     if (mainScrollRef.current) mainScrollRef.current.scrollTop = 0;
@@ -750,7 +750,7 @@ export default function App() {
     }
     return (
       <div className="min-h-screen flex items-center justify-center">
-        <Login onSuccess={handleLogin} apiUp={apiUp} theme={resolvedTheme} ssoError={ssoError} />
+        <Login onSuccess={handleLogin} apiUp={apiUp} ssoError={ssoError} />
       </div>
     );
   }
@@ -771,7 +771,6 @@ export default function App() {
         username={identity.username}
         kind={identity.kind}
         themeId={settings.theme.selected}
-        resolvedTheme={resolvedTheme}
         onThemeChange={handleThemeChange}
         apiUp={apiUp}
         activeWork={activeWork}
@@ -781,6 +780,7 @@ export default function App() {
         drawerOpen={drawerOpen}
         onToggleDrawer={handleToggleDrawer}
         drawerToggleRef={drawerToggleRef}
+        authOff={!authRequired}
         onLogout={() => setConfirmingLogout(true)}
       />
       <div className="flex min-h-0 flex-1">
@@ -1030,9 +1030,6 @@ export default function App() {
             scroller; a remount is still a real loss, because it throws away the
             grid's search, selection and loaded pages. */}
         {narrow && drawerOpen && <div className="folder-drawer-scrim" aria-hidden="true" />}
-        {/* The chip's details panel: non-modal, appended after <main> for the
-            reason above, and it traps no focus because it is not a dialog. */}
-        <ActiveWorkPanel state={activeWork} open={workOpen} />
       </div>
       {confirmingLogout && (
         <ConfirmDialog

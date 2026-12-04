@@ -40,11 +40,18 @@ const ACTIVE_STATES = ["queued", "running", "cancelling"] as const;
 /** How often a known active row is re-read. Same interval the queue polls at. */
 export const ACTIVE_WORK_POLL_MS = 1500;
 
+/** The most failed rows the chip will count. The API caps `limit`, and the chip
+ *  only needs an exact small number; above the cap the count is a floor, which
+ *  is still honest for "1 failed" and for "50 failed" alike. */
+export const FAILED_WORK_LIMIT = 50;
+
 const ERROR_FALLBACK = "Active work is unavailable right now.";
 
 export type ActiveWorkState = {
   /** Active (queued/running/cancelling) operations, newest first. */
   active: Operation[];
+  /** How many failed operations the chip names; 0 when the read failed too. */
+  failedCount: number;
   /** A read is in flight. */
   busy: boolean;
   /** The last read's failure sentence, or null. */
@@ -89,6 +96,7 @@ function mergeActive(answers: Operation[][]): Operation[] {
 
 export function useActiveWork({ onUnauthorized }: Props): ActiveWorkState {
   const [active, setActive] = React.useState<Operation[]>([]);
+  const [failedCount, setFailedCount] = React.useState(0);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   // Advanced after every settled non-auth read; see the hook's doc comment.
@@ -105,17 +113,21 @@ export function useActiveWork({ onUnauthorized }: Props): ActiveWorkState {
     const id = ++seq.current;
     setBusy(true);
     try {
-      // THREE reads, not one: `GET /operations` takes a single `state` token,
-      // and the ledger answers newest first. A branch that has been running for
-      // a while can sit outside any fixed page window of a `state=`-less read,
-      // so one query per active state with `limit: 1` is the only shape that
-      // finds the newest queued, the newest running and the newest cancelling
-      // row without inventing a query parameter or an endpoint.
-      const answers = await Promise.all(
-        ACTIVE_STATES.map(state => listOperations({ state, limit: 1 })),
-      );
+      // THREE reads for the active states, not one: `GET /operations` takes a
+      // single `state` token, and the ledger answers newest first. A branch that
+      // has been running for a while can sit outside any fixed page window of a
+      // `state=`-less read, so one query per active state with `limit: 1` is the
+      // only shape that finds the newest queued, the newest running and the
+      // newest cancelling row without inventing a query parameter or an endpoint.
+      // The fourth read is the failed count the chip names, capped at the API's
+      // own limit.
+      const [answers, failed] = await Promise.all([
+        Promise.all(ACTIVE_STATES.map(state => listOperations({ state, limit: 1 }))),
+        listOperations({ state: "failed", limit: FAILED_WORK_LIMIT }),
+      ]);
       if (id !== seq.current) return;
       setActive(mergeActive(answers));
+      setFailedCount(failed.filter(operation => operation.status === "failed").length);
       setError(null);
       setPollTick(tick => tick + 1);
     } catch (err) {
@@ -128,6 +140,8 @@ export function useActiveWork({ onUnauthorized }: Props): ActiveWorkState {
         return;
       }
       setError(failureDetail(err));
+      // A failed read is not an authority on how many runs failed either.
+      setFailedCount(0);
       // The next poll must survive a failure that changed no row.
       setPollTick(tick => tick + 1);
     } finally {
@@ -162,5 +176,5 @@ export function useActiveWork({ onUnauthorized }: Props): ActiveWorkState {
     void read();
   }, [read]);
 
-  return { active, busy, error, refresh };
+  return { active, failedCount, busy, error, refresh };
 }

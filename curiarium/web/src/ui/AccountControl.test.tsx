@@ -1,12 +1,56 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ComponentProps } from "react";
 
+import { DENSITY_STORAGE_KEY } from "../lib/density";
 import { THEME_OPTIONS } from "../lib/settings";
 import AccountControl from "./AccountControl";
 
 type AccountControlProps = ComponentProps<typeof AccountControl>;
+
+/** jsdom may resolve `window.localStorage` to undefined; install a real one. */
+function installMemoryStorage(): void {
+  const store = new Map<string, string>();
+  const storage: Storage = {
+    get length(): number {
+      return store.size;
+    },
+    clear(): void {
+      store.clear();
+    },
+    getItem(key: string): string | null {
+      return store.has(key) ? (store.get(key) as string) : null;
+    },
+    key(index: number): string | null {
+      return Array.from(store.keys())[index] ?? null;
+    },
+    removeItem(key: string): void {
+      store.delete(key);
+    },
+    setItem(key: string, value: string): void {
+      store.set(key, value);
+    },
+  };
+  Object.defineProperty(window, "localStorage", { value: storage, configurable: true });
+}
+
+/**
+ * The element that actually has a tab stop, modelled as a browser would: a
+ * `tabindex="-1"` element is skipped, and a checked radio is its group's ONE
+ * stop while every unchecked radio in the same group is not.
+ */
+function tabStops(root: HTMLElement): HTMLElement[] {
+  return Array.from(
+    root.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    ),
+  )
+    .filter(element => element.getAttribute("tabindex") !== "-1")
+    .filter(
+      element => !(element instanceof HTMLInputElement && element.type === "radio") || element.checked,
+    );
+}
 
 function renderControl(overrides: Partial<AccountControlProps> = {}) {
   const props: AccountControlProps = {
@@ -15,13 +59,21 @@ function renderControl(overrides: Partial<AccountControlProps> = {}) {
     kind: "password",
     themeId: "purple",
     onThemeChange: () => undefined,
+    authOff: false,
     onLogout: () => undefined,
     ...overrides,
   };
   return render(<AccountControl {...props} />);
 }
 
-afterEach(cleanup);
+beforeEach(() => {
+  installMemoryStorage();
+});
+
+afterEach(() => {
+  cleanup();
+  delete document.documentElement.dataset.density;
+});
 
 describe("AccountControl", () => {
   it("is closed by default: one tab stop, no panel, aria-controls names an absent id", () => {
@@ -35,10 +87,11 @@ describe("AccountControl", () => {
     expect(controls).toBeTruthy();
     expect(document.getElementById(controls as string)).toBeNull();
     expect(screen.queryByRole("group")).toBeNull();
-    expect(container.querySelectorAll("button, select")).toHaveLength(1);
+    // Only the trigger.
+    expect(tabStops(container)).toHaveLength(1);
   });
 
-  it("names the trigger after the account, never a bare chevron", () => {
+  it("names the trigger after the account, never a bare avatar", () => {
     // Catches an icon-only control whose accessible name is empty.
     renderControl();
     expect(screen.getByRole("button", { name: "Account: ada" })).toBeTruthy();
@@ -46,6 +99,18 @@ describe("AccountControl", () => {
     cleanup();
     renderControl({ username: null, role: "viewer" });
     expect(screen.getByRole("button", { name: "Account" })).toBeTruthy();
+  });
+
+  it("says sign-in is off on the trigger and hides Log out when auth is off", () => {
+    // Catches a Log out offered where there is no sign-in to end, and the
+    // removed "auth disabled admin" string coming back.
+    renderControl({ authOff: true });
+
+    const trigger = screen.getByRole("button", { name: "Account: ada" });
+    expect(trigger.textContent).toContain("sign-in off");
+
+    fireEvent.click(trigger);
+    expect(screen.queryByRole("button", { name: "Log out" })).toBeNull();
   });
 
   it("opens a non-modal group, not a dialog", () => {
@@ -99,23 +164,40 @@ describe("AccountControl", () => {
     expect(screen.queryByTestId("signed-in-role")).toBeNull();
   });
 
-  it("keeps the theme picker inside the panel and reports the picked id", () => {
-    // Catches the theme left in the bar, a subset of the themes, or the id
-    // passed through as a bare string the settings layer would reject.
+  it("keeps the theme picker inside the panel as six radios in order, and reports the picked id", () => {
+    // Catches a subset of the themes, a reordered list, a native select coming
+    // back, or the id passed through as a bare string the settings layer rejects.
     const onThemeChange = vi.fn();
     renderControl({ onThemeChange });
     fireEvent.click(screen.getByRole("button", { name: "Account: ada" }));
 
-    const panel = screen.getByRole("group");
-    const select = within(panel).getByLabelText("Theme") as HTMLSelectElement;
-    expect(Array.from(select.options).map(option => option.value)).toEqual(
-      THEME_OPTIONS.map(option => option.id),
+    const group = within(screen.getByRole("group")).getByRole("radiogroup", { name: "Theme" });
+    const radios = within(group).getAllByRole("radio");
+    expect(radios.map(radio => radio.parentElement?.textContent)).toEqual(
+      THEME_OPTIONS.map(option => option.label),
     );
 
-    fireEvent.change(select, { target: { value: "neon" } });
+    fireEvent.click(within(group).getByRole("radio", { name: "Neon Green" }));
 
     expect(onThemeChange).toHaveBeenCalledTimes(1);
     expect(onThemeChange).toHaveBeenCalledWith("neon");
+  });
+
+  it("reflects the density preference and writes the picked one to storage and <html>", () => {
+    // Catches a density control wired to nothing, or one that writes a value
+    // the first-paint reader would ignore.
+    renderControl();
+    fireEvent.click(screen.getByRole("button", { name: "Account: ada" }));
+
+    const density = within(screen.getByRole("group")).getByRole("radiogroup", { name: "Density" });
+    expect(within(density).getByRole("radio", { name: "Comfortable" }).getAttribute("aria-checked")).toBe(
+      "true",
+    );
+
+    fireEvent.click(within(density).getByRole("radio", { name: "Compact" }));
+
+    expect(window.localStorage.getItem(DENSITY_STORAGE_KEY)).toBe("compact");
+    expect(document.documentElement.dataset.density).toBe("compact");
   });
 
   it("keeps Log out inside the panel and opens no native dialog", () => {
@@ -160,9 +242,9 @@ describe("AccountControl", () => {
     const trigger = screen.getByRole("button", { name: "Account: ada" });
     fireEvent.click(trigger);
 
-    const select = within(screen.getByRole("group")).getByLabelText("Theme");
-    (select as HTMLElement).focus();
-    fireEvent.keyDown(select, { key: "Escape" });
+    const radio = within(screen.getByRole("group")).getByRole("radio", { name: "Dark" });
+    radio.focus();
+    fireEvent.keyDown(radio, { key: "Escape" });
 
     expect(screen.queryByRole("group")).toBeNull();
     expect(document.activeElement).toBe(trigger);
@@ -212,7 +294,7 @@ describe("AccountControl", () => {
     fireEvent.click(trigger);
     const panel = screen.getByRole("group");
 
-    fireEvent.mouseDown(within(panel).getByLabelText("Theme"));
+    fireEvent.mouseDown(within(panel).getByRole("radio", { name: "Dark" }));
     expect(screen.queryByRole("group")).not.toBeNull();
 
     fireEvent.mouseDown(document.body);
@@ -247,14 +329,17 @@ describe("AccountControl", () => {
     expect(screen.queryByRole("group")).toBeNull();
   });
 
-  it("adds more tab stops only while open", () => {
-    // Catches the panel's controls being reachable while it is collapsed.
-    const { container } = renderControl();
-    expect(container.querySelectorAll("button, select")).toHaveLength(1);
-
+  it("measures four tab stops while open, and three with auth off", () => {
+    // Closed: the trigger. Open: trigger + the theme group's checked radio +
+    // the density group's selected option + Log out. Auth off drops Log out.
+    const closed = renderControl();
+    expect(tabStops(closed.container)).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Account: ada" }));
+    expect(tabStops(closed.container)).toHaveLength(4);
+    cleanup();
 
-    // Trigger, the theme select and Log out.
-    expect(container.querySelectorAll("button, select")).toHaveLength(3);
+    const noAuth = renderControl({ authOff: true });
+    fireEvent.click(screen.getByRole("button", { name: "Account: ada" }));
+    expect(tabStops(noAuth.container)).toHaveLength(3);
   });
 });

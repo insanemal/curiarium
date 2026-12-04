@@ -229,10 +229,10 @@ export default function Settings({
           />
         );
       case "imports":
-        if (!isAdmin) return <NotPermitted />;
+        if (!isAdmin) return <NotPermitted heading={false} />;
         return <ImportsSection mount={mount} onBack={() => requestExit(null)} />;
       case "storage":
-        if (!isAdmin) return <NotPermitted />;
+        if (!isAdmin) return <NotPermitted heading={false} />;
         return (
           <StorageSection
             storage={storage}
@@ -241,7 +241,7 @@ export default function Settings({
           />
         );
       case "users":
-        if (!isAdmin) return <NotPermitted />;
+        if (!isAdmin) return <NotPermitted heading={false} />;
         return (
           <UsersSection
             username={username}

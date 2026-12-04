@@ -150,6 +150,7 @@ import { getTrash, type TrashList } from "../lib/api/trash";
 import indexCss from "../index.css?raw";
 import { storeToken, type Role } from "../lib/auth";
 import type { ReviewQueueKey } from "../lib/route";
+import { THEME_OPTIONS } from "../lib/settings";
 
 const getMeMock = vi.mocked(getMe);
 const getBundleReportMock = vi.mocked(getBundleReport);
@@ -389,12 +390,15 @@ async function renderAppWithUnknownRole(path: string): Promise<HTMLElement> {
   return container;
 }
 
-/** Changes the theme through the account panel, where it lives now, then closes
- *  the panel again so the caller's destination assertions see a closed bar. */
+/** Changes the theme through the account panel's radio list, where it lives now,
+ *  then closes the panel again so the caller's destination assertions see a
+ *  closed bar. */
 function changeTheme(id: string): void {
   const account = screen.getByRole("button", { name: /^Account/ });
   fireEvent.click(account);
-  fireEvent.change(screen.getByRole("combobox", { name: "Theme" }), { target: { value: id } });
+  const label = THEME_OPTIONS.find(option => option.id === id)?.label;
+  if (!label) throw new Error(`no theme label for ${id}`);
+  fireEvent.click(screen.getByRole("radio", { name: label }));
   fireEvent.click(account);
 }
 
@@ -442,8 +446,8 @@ function expectRail(role: Role | null, context: string, activeQueue?: ReviewQueu
     entries.map(link => link.getAttribute("href")),
     `${context}: each entry names its own address`,
   ).toEqual(expected.map(row => row.href));
-  // No top-level destination is entered from the bar; the one queue entry it
-  // carries reaches a Review tab, not a destination (Mf-2f6f).
+  // No top-level destination is entered from the bar; the bar's one work
+  // control is a button, and the queue door lives inside the panel it opens.
   const banner = screen.getByRole("banner");
   expect(
     within(banner).queryByRole("link", {
@@ -451,21 +455,20 @@ function expectRail(role: Role | null, context: string, activeQueue?: ReviewQueu
     }),
     `${context}: no top-level destination is entered from the status bar`,
   ).toBeNull();
-  const operations = within(banner).queryByRole("link", { name: "Operations queue" });
+  const chips = within(banner).queryAllByRole("button", { name: "No work running" });
   if (role === null) {
-    expect(
-      operations,
-      `${context}: an unknown role gets no queue entry at all (fail-closed)`,
-    ).toBeNull();
+    // Fail-closed: no resolved queue means no work cluster while idle.
+    expect(chips, `${context}: an unknown role gets no idle work chip`).toHaveLength(0);
   } else {
+    expect(chips, `${context}: exactly one idle work chip`).toHaveLength(1);
+    // The Operations door is reachable: open the chip, then follow the link.
+    fireEvent.click(chips[0]);
+    const operations = within(banner).getByRole("link", { name: "Open Operations queue" });
     expect(
-      operations,
-      `${context}: the Operations queue entry reaches a Review tab`,
-    ).not.toBeNull();
-    expect(
-      operations?.getAttribute("href"),
-      `${context}: the entry names the operations queue`,
+      operations.getAttribute("href"),
+      `${context}: the Operations door reaches a Review tab`,
     ).toBe("/review/operations");
+    fireEvent.click(chips[0]);
   }
 }
 
@@ -649,14 +652,14 @@ describe("App destination reachability matrix (AC-2)", () => {
   });
 
   it("opens Operations from a destination that is not Review, as a viewer", async () => {
-    // Catches the queue reachable only through Review: the bar's entry is one
-    // click from any destination, and a viewer - who reads `GET /operations` -
-    // is the strongest case.
+    // Catches the queue reachable only through Review: the chip is one click
+    // from any destination, and a viewer - who reads `GET /operations` - is the
+    // strongest case.
     await renderApp("/projects", "viewer");
 
-    fireEvent.click(
-      within(screen.getByRole("banner")).getByRole("link", { name: "Operations queue" }),
-    );
+    const banner = screen.getByRole("banner");
+    fireEvent.click(within(banner).getByRole("button", { name: "No work running" }));
+    fireEvent.click(within(banner).getByRole("link", { name: "Open Operations queue" }));
 
     await waitFor(() => expect(window.location.pathname).toBe("/review/operations"));
     expect(await screen.findByTestId("operations-review-view")).toBeTruthy();
@@ -861,7 +864,7 @@ describe("App review destination lifecycle (AC-3, AC-6)", () => {
       header.tagName,
       "the status bar is the one header landmark, a direct child of the root",
     ).toBe("HEADER");
-    expect(header.classList.contains("status-bar"), "and it is the status bar").toBe(true);
+    expect(header.classList.contains("topbar"), "and it is the top bar").toBe(true);
     expect(container.querySelectorAll("header"), "exactly one header on screen").toHaveLength(1);
 
     const row = header.nextElementSibling as HTMLElement;

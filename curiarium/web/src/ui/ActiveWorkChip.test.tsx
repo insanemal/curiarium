@@ -42,7 +42,14 @@ function makeStep(overrides: Partial<OperationStep> = {}): OperationStep {
 }
 
 function makeState(overrides: Partial<ActiveWorkState> = {}): ActiveWorkState {
-  return { active: [], busy: false, error: null, refresh: () => undefined, ...overrides };
+  return {
+    active: [],
+    failedCount: 0,
+    busy: false,
+    error: null,
+    refresh: () => undefined,
+    ...overrides,
+  };
 }
 
 /** The chip as the shell renders it: `open` is App's own state. */
@@ -50,16 +57,23 @@ function renderChip(state: ActiveWorkState, open = false, onToggle = (): void =>
   return render(<ActiveWorkChip state={state} open={open} onToggle={onToggle} />);
 }
 
+/** An extracting run with four steps, two of them done: the `2 of 4` fixture. */
+function extracting(): Operation {
+  return makeOperation({
+    workflow: "extract",
+    status: "running",
+    steps: [
+      makeStep({ index: 0, op: "extract", status: "done" }),
+      makeStep({ index: 1, op: "extract", status: "done" }),
+      makeStep({ index: 2, op: "extract", status: "running" }),
+      makeStep({ index: 3, op: "extract", status: "pending" }),
+    ],
+  });
+}
+
 afterEach(cleanup);
 
 describe("ActiveWorkChip", () => {
-  it("renders nothing at all without an active operation", () => {
-    // Catches a placeholder chip - and a wrapper element - appearing in the bar
-    // whenever the ledger happens to be settled, which would shift the layout.
-    const { container } = renderChip(makeState());
-    expect(container.firstChild).toBeNull();
-  });
-
   it("renders nothing at all when the last read failed", () => {
     // Catches a failed read shown as "0 active": a chip is a status, and a read
     // that failed is not an authority on how much work there is.
@@ -69,57 +83,76 @@ describe("ActiveWorkChip", () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it("links to the queue with the count and the newest row's words", () => {
-    // Catches a chip that navigates nowhere, that counts finished work, and one
-    // whose accessible name only says a number.
-    renderChip(makeState({ active: [makeOperation({ status: "running" })] }));
+  it("renders one idle control reading `No work running`", () => {
+    // Catches the chip hidden while idle: the queue is always a door.
+    renderChip(makeState());
 
-    const link = screen.getByRole("link");
-    expect(link.textContent).toBe("Work · 1");
-    expect(link.getAttribute("href")).toBe("/review/operations");
-    expect(link.getAttribute("aria-label")).toBe(
-      "Work: 1 active operation — Library scan, running. Open the operations queue.",
-    );
+    const button = screen.getByRole("button", { name: "No work running" });
+    expect(button.className).toBe("work-chip");
   });
 
-  it("pluralises for two rows and names the newest one", () => {
-    // Catches "1 operations" and a label built from the oldest row on screen.
-    renderChip(
-      makeState({
-        active: [
-          makeOperation({ id: "op-new", status: "queued", created_at: "2026-01-01T00:00:05Z" }),
-          makeOperation({ id: "op-old", status: "running", created_at: "2026-01-01T00:00:01Z" }),
-        ],
-      }),
-    );
+  it("words a running operation with its progress and paints it running", () => {
+    // Catches a chip that says a raw workflow key, that miscounts done steps,
+    // and one that paints work in the danger tone.
+    renderChip(makeState({ active: [extracting()] }));
 
-    const link = screen.getByRole("link");
-    expect(link.textContent).toBe("Work · 2");
-    expect(link.getAttribute("aria-label")).toBe(
-      "Work: 2 active operations — Library scan, queued. Open the operations queue.",
-    );
+    const button = screen.getByRole("button", { name: "Extracting · 2 of 4" });
+    expect(button.className).toBe("work-chip is-running");
   });
 
-  it("drives the disclosure button from the open prop and names the panel", () => {
-    // Catches a disclosure whose state is its own (so the shell cannot open it)
-    // and an `aria-controls` naming an id no element carries.
+  it("words a failure and paints it failed", () => {
+    // Catches a failed run shown as running, and a singular that reads
+    // "1 failures".
+    renderChip(makeState({ failedCount: 1 }));
+
+    const button = screen.getByRole("button", { name: "1 failed" });
+    expect(button.className).toBe("work-chip is-failed");
+  });
+
+  it("carries exactly one work control in the cluster", () => {
+    // Catches a second control (a link, a second button) smuggled in beside the
+    // chip: the bar gives work one control.
+    const { container } = renderChip(makeState({ active: [extracting()] }), true);
+
+    expect(container.querySelectorAll(".work-chip")).toHaveLength(1);
+    expect(container.querySelector(".work-cluster")).not.toBeNull();
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+  });
+
+  it("opens the panel's one door as its first child", () => {
+    // Catches a door that navigates elsewhere, or one buried under the rows.
+    const { container } = renderChip(makeState({ active: [extracting()] }), true);
+
+    const panel = container.querySelector(`#${ACTIVE_WORK_PANEL_ID}`);
+    expect(panel).not.toBeNull();
+    const first = panel?.firstElementChild as HTMLElement | null;
+    expect(first?.tagName).toBe("A");
+    expect(first?.textContent).toBe("Open Operations queue");
+    expect(first?.getAttribute("href")).toBe("/review/operations");
+  });
+
+  it("drives the disclosure from the open prop, names the panel, and calls onToggle once", () => {
+    // Catches a disclosure whose state is its own (so the shell cannot open it),
+    // an `aria-controls` naming an id no element carries, and a double toggle.
     const onToggle = vi.fn();
-    const { rerender } = renderChip(makeState({ active: [makeOperation()] }), false, onToggle);
+    const { rerender } = renderChip(makeState({ active: [extracting()] }), false, onToggle);
 
-    const button = screen.getByRole("button", { name: "Work details" });
+    const button = screen.getByRole("button", { name: "Extracting · 2 of 4" });
     expect(button.getAttribute("aria-expanded")).toBe("false");
     expect(button.getAttribute("aria-controls")).toBe(ACTIVE_WORK_PANEL_ID);
 
     fireEvent.click(button);
     expect(onToggle).toHaveBeenCalledTimes(1);
 
-    rerender(<ActiveWorkChip state={makeState({ active: [makeOperation()] })} open onToggle={onToggle} />);
+    rerender(
+      <ActiveWorkChip state={makeState({ active: [extracting()] })} open onToggle={onToggle} />,
+    );
     expect(
-      screen.getByRole("button", { name: "Work details" }).getAttribute("aria-expanded"),
+      screen.getByRole("button", { name: "Extracting · 2 of 4" }).getAttribute("aria-expanded"),
     ).toBe("true");
   });
 
-  it("offers no Cancel and no Undo to a viewer", () => {
+  it("offers no Cancel and no Undo", () => {
     // Catches an action smuggled into a read-only status chip, where a viewer
     // would be shown a button the server refuses.
     renderChip(makeState({ active: [makeOperation()] }), true);
@@ -131,28 +164,12 @@ describe("ActiveWorkChip", () => {
 
 describe("showsActiveWork", () => {
   it("is false while idle, false on a failed read, and true with an active row", () => {
-    // Catches a failed read read as "0 active": a read that failed is not an
-    // authority on how much work there is.
+    // A read that failed is not an authority on how much work there is.
     expect(showsActiveWork(makeState())).toBe(false);
-    expect(showsActiveWork(makeState({ active: [makeOperation()], error: "no ledger" }))).toBe(false);
+    expect(showsActiveWork(makeState({ active: [makeOperation()], error: "no ledger" }))).toBe(
+      false,
+    );
     expect(showsActiveWork(makeState({ active: [makeOperation()] }))).toBe(true);
-  });
-
-  it("agrees with what the chip renders", () => {
-    // Catches the exported predicate and the chip's own early return drifting:
-    // the bar gates its wrapper on this, so a disagreement leaves a phantom gap
-    // or hides a status that exists.
-    const states = [
-      makeState(),
-      makeState({ active: [makeOperation()], error: "no ledger" }),
-      makeState({ active: [makeOperation()] }),
-    ];
-
-    for (const state of states) {
-      const { container } = renderChip(state);
-      expect(container.querySelector('a[aria-label^="Work:"]') !== null).toBe(showsActiveWork(state));
-      cleanup();
-    }
   });
 });
 
@@ -180,8 +197,8 @@ describe("ActiveWorkPanel", () => {
   });
 
   it("is a plain disclosure body: no dialog role, no aria-modal, no trap", () => {
-    // The Oracle gate note: OperationProgress hardcodes `role="dialog"` and
-    // cannot be made inert, so a non-modal disclosure must not render it.
+    // A non-modal disclosure must not render `OperationProgress`, which
+    // hardcodes `role="dialog"`.
     const { container } = render(<ActiveWorkPanel state={makeState({ active: [operation] })} open />);
 
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -190,20 +207,26 @@ describe("ActiveWorkPanel", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("renders nothing when closed or when there is nothing active", () => {
+  it("renders nothing when closed or when the read failed", () => {
     // Catches a panel that stays in the DOM while the disclosure is collapsed,
     // and one that keeps rendering the last row it saw.
     const closed = render(<ActiveWorkPanel state={makeState({ active: [operation] })} open={false} />);
     expect(closed.container.firstChild).toBeNull();
     closed.unmount();
 
-    const empty = render(<ActiveWorkPanel state={makeState()} open />);
-    expect(empty.container.firstChild).toBeNull();
-    empty.unmount();
-
     const failed = render(
       <ActiveWorkPanel state={makeState({ active: [operation], error: "no ledger" })} open />,
     );
     expect(failed.container.firstChild).toBeNull();
+  });
+
+  it("still carries the Operations door while idle", () => {
+    // The queue is reachable whether or not work is moving; the panel is the
+    // door's home now that the bar's separate link is gone.
+    const { container } = render(<ActiveWorkPanel state={makeState()} open />);
+
+    const link = screen.getByRole("link", { name: "Open Operations queue" });
+    expect(link.getAttribute("href")).toBe("/review/operations");
+    expect(container.querySelector("ul")).toBeNull();
   });
 });

@@ -89,6 +89,19 @@ function resetPath(path = "/library"): void {
   window.history.replaceState(null, "", path);
 }
 
+/** The rail's one create control, found by role and accessible name - never by
+ *  class, so a restyle cannot silently stop testing it. */
+function newFolderButton(): HTMLElement {
+  return screen.getByRole("button", { name: "New folder" });
+}
+
+/** The `.count` span the `Count` primitive renders inside a row or a section. */
+function countIn(scope: HTMLElement): HTMLElement {
+  const count = scope.querySelector<HTMLElement>(".count");
+  if (!count) throw new Error("no count in this scope");
+  return count;
+}
+
 describe("Sidebar folder deletion", () => {
   beforeEach(() => {
     resetToasts();
@@ -424,7 +437,7 @@ describe("Sidebar write controls by role", () => {
     render(<Sidebar {...navProps} selectedId={null} role="viewer" />);
     await screen.findByText("Keep");
 
-    expect(screen.queryByTitle("New folder")).toBeNull();
+    expect(screen.queryByRole("button", { name: "New folder" })).toBeNull();
 
     const menu = folderMenu("Keep");
     expect(within(menu).getByText("Download ZIP")).toBeTruthy();
@@ -437,7 +450,7 @@ describe("Sidebar write controls by role", () => {
     render(<Sidebar {...navProps} selectedId={null} role="editor" />);
     await screen.findByText("Keep");
 
-    expect(screen.getByTitle("New folder")).toBeTruthy();
+    expect(newFolderButton()).toBeTruthy();
 
     const menu = folderMenu("Keep");
     expect(within(menu).getByText("Download ZIP")).toBeTruthy();
@@ -452,7 +465,7 @@ describe("Sidebar write controls by role", () => {
     render(<Sidebar {...navProps} selectedId={null} role="contributor" />);
     await screen.findByText("Keep");
 
-    expect(screen.getByTitle("New folder")).toBeTruthy();
+    expect(newFolderButton()).toBeTruthy();
 
     const menu = folderMenu("Keep");
     expect(within(menu).getByText("Download ZIP")).toBeTruthy();
@@ -471,7 +484,7 @@ describe("Sidebar write controls by role", () => {
     render(<Sidebar {...navProps} selectedId={null} role="contributor" />);
     await screen.findByText("Keep");
 
-    fireEvent.click(screen.getByTitle("New folder"));
+    fireEvent.click(newFolderButton());
 
     const dialog = await screen.findByRole("dialog", { name: "Create folder" });
     expect(within(dialog).getByRole("button", { name: "Create" })).toBeTruthy();
@@ -572,7 +585,7 @@ describe("Sidebar new folder parent", () => {
     await screen.findByText("Keep");
 
     for (const [i, name] of ["One", "Two", "Three"].entries()) {
-      fireEvent.click(screen.getByTitle("New folder"));
+      fireEvent.click(newFolderButton());
       const dialog = await screen.findByRole("dialog", { name: "Create folder" });
       submitCreate(dialog, name);
       await waitFor(() => expect(createFolderMock).toHaveBeenCalledTimes(i + 1));
@@ -601,7 +614,7 @@ describe("Sidebar new folder parent", () => {
     render(<Sidebar {...navProps} selectedId="f1" role="editor" />);
     await screen.findByText("Keep");
 
-    fireEvent.click(screen.getByTitle("New folder"));
+    fireEvent.click(newFolderButton());
     const dialog = await screen.findByRole("dialog", { name: "Create folder" });
     // The picker's trigger carries the current location, so the default is
     // readable before anything is opened.
@@ -619,7 +632,7 @@ describe("Sidebar new folder parent", () => {
     render(<Sidebar {...navProps} selectedId="f1" role="editor" />);
     await screen.findByText("Keep");
 
-    fireEvent.click(screen.getByTitle("New folder"));
+    fireEvent.click(newFolderButton());
     const dialog = await screen.findByRole("dialog", { name: "Create folder" });
     fireEvent.click(within(dialog).getByRole("button", { name: /^Location:/ }));
 
@@ -740,11 +753,11 @@ describe("Sidebar library rows", () => {
     expect(screen.getByRole("link", { name: "Unfiled" }).getAttribute("aria-current")).toBe("page");
   });
 
-  it("leaves both rows unselected while a folder is open", () => {
+  it("leaves both scope rows unselected while a folder is open", () => {
     render(<Sidebar {...navProps} selectedId="f1" />);
 
-    expect(screen.getByRole("link", { name: "All files" }).className).not.toContain("is-selected");
-    expect(screen.getByRole("link", { name: "Unfiled" }).className).not.toContain("is-selected");
+    expect(screen.getByRole("link", { name: "All files" }).className).not.toContain("is-current");
+    expect(screen.getByRole("link", { name: "Unfiled" }).className).not.toContain("is-current");
   });
 
   it("renders each count beside its own row", () => {
@@ -760,19 +773,42 @@ describe("Sidebar library rows", () => {
     const allFiles = screen.getByRole("link", { name: "All files" });
     const unfiled = screen.getByRole("link", { name: "Unfiled" });
 
-    expect(within(allFiles).getByText("42")).toBeTruthy();
-    expect(within(unfiled).getByText("3")).toBeTruthy();
-    expect(within(allFiles).queryByText("3")).toBeNull();
+    expect(countIn(allFiles).textContent).toBe("42");
+    expect(countIn(unfiled).textContent).toBe("3");
+    expect(allFiles.querySelectorAll(".count")).toHaveLength(1);
+    expect(screen.getAllByText("42")).toHaveLength(1);
   });
 
-  it("shows no number at all until the counts arrive", () => {
+  it("shows an en dash until the counts arrive", () => {
+    // Unknown is an en dash carrying its reason in `title` (the `Count`
+    // primitive), never blank - a blank cell reads as a bug - and never `0`,
+    // which is a fact.
     render(<Sidebar {...navProps} selectedId={null} />);
 
-    expect(
-      screen.getByRole("link", { name: "All files" }).querySelector(".sidebar-count"),
-    ).toBeNull();
-    expect(
-      screen.getByRole("link", { name: "Unfiled" }).querySelector(".sidebar-count"),
-    ).toBeNull();
+    for (const name of ["All files", "Unfiled"]) {
+      const count = countIn(screen.getByRole("link", { name }));
+      expect(count.textContent, `${name}: unknown count`).toBe("\u2013");
+      expect(count.getAttribute("title")).toBe("Counts have not loaded yet");
+    }
+  });
+
+  it("has no rail header block", async () => {
+    // F7: the "CURIARIUM / Library 805 / + New" header was an upstream leftover.
+    // The rail opens on the destination list and the Library's own scope rows;
+    // the Folders section carries the count and the one create control.
+    render(<Sidebar {...navProps} selectedId={null} role="editor" />);
+    await screen.findByText("Keep");
+
+    const rail = screen.getByRole("complementary", { name: "Main" });
+    expect(rail.querySelector(".sidebar-header")).toBeNull();
+    expect(within(rail).queryByText(/curiarium/i)).toBeNull();
+    expect(within(rail).queryByRole("heading", { level: 2 })).toBeNull();
+
+    const section = rail.querySelector(".rail-section") as HTMLElement;
+    expect(section, "the Folders section label").toBeTruthy();
+    expect(section.textContent).toContain("Folders");
+    // The tree this describe renders holds four folders.
+    expect(countIn(section).textContent).toBe("4");
+    expect(within(section).getByRole("button", { name: "New folder" })).toBeTruthy();
   });
 });

@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ComponentProps } from "react";
 
-import type { Operation } from "../lib/api/operations";
+import type { Operation, OperationStep } from "../lib/api/operations";
 import { THEME_OPTIONS } from "../lib/settings";
 import type { ActiveWorkState } from "./operations/useActiveWork";
 import StatusBar from "./StatusBar";
@@ -28,8 +28,42 @@ function makeOperation(overrides: Partial<Operation> = {}): Operation {
   };
 }
 
+function makeStep(overrides: Partial<OperationStep> = {}): OperationStep {
+  return {
+    index: 0,
+    op: "extract",
+    status: "running",
+    result: null,
+    error: null,
+    started_at: null,
+    finished_at: null,
+    ...overrides,
+  };
+}
+
+/** An extracting run with four steps, two done - the chip's `2 of 4` fixture. */
+function extracting(): Operation {
+  return makeOperation({
+    workflow: "extract",
+    status: "running",
+    steps: [
+      makeStep({ index: 0, status: "done" }),
+      makeStep({ index: 1, status: "done" }),
+      makeStep({ index: 2, status: "running" }),
+      makeStep({ index: 3, status: "pending" }),
+    ],
+  });
+}
+
 function makeWorkState(overrides: Partial<ActiveWorkState> = {}): ActiveWorkState {
-  return { active: [], busy: false, error: null, refresh: () => undefined, ...overrides };
+  return {
+    active: [],
+    failedCount: 0,
+    busy: false,
+    error: null,
+    refresh: () => undefined,
+    ...overrides,
+  };
 }
 
 function renderBar(overrides: Partial<StatusBarProps> = {}) {
@@ -38,7 +72,6 @@ function renderBar(overrides: Partial<StatusBarProps> = {}) {
     username: "ada",
     kind: "password",
     themeId: "purple",
-    resolvedTheme: "purple",
     onThemeChange: () => undefined,
     apiUp: true,
     activeWork: makeWorkState(),
@@ -47,6 +80,7 @@ function renderBar(overrides: Partial<StatusBarProps> = {}) {
     narrow: false,
     drawerOpen: false,
     onToggleDrawer: () => undefined,
+    authOff: false,
     onLogout: () => undefined,
     ...overrides,
   };
@@ -55,9 +89,7 @@ function renderBar(overrides: Partial<StatusBarProps> = {}) {
 
 /** The one header landmark. */
 function bar(): HTMLElement {
-  const header = document.querySelector("header");
-  if (!header) throw new Error("status bar not rendered");
-  return header;
+  return screen.getByRole("banner");
 }
 
 /** The account control's trigger, named after the account rather than an icon. */
@@ -65,9 +97,36 @@ function accountTrigger(): HTMLElement {
   return within(bar()).getByRole("button", { name: /^Account/ });
 }
 
-/** Opens the account panel, which is where identity, theme and Log out live now. */
+/** Opens the account panel, which is where identity, theme, density and Log out live. */
 function openAccount(): void {
   fireEvent.click(accountTrigger());
+}
+
+/** jsdom may resolve `window.localStorage` to undefined; install a real one so
+ *  the density control can be read without throwing. */
+function installMemoryStorage(): void {
+  const store = new Map<string, string>();
+  const storage: Storage = {
+    get length(): number {
+      return store.size;
+    },
+    clear(): void {
+      store.clear();
+    },
+    getItem(key: string): string | null {
+      return store.has(key) ? (store.get(key) as string) : null;
+    },
+    key(index: number): string | null {
+      return Array.from(store.keys())[index] ?? null;
+    },
+    removeItem(key: string): void {
+      store.delete(key);
+    },
+    setItem(key: string, value: string): void {
+      store.set(key, value);
+    },
+  };
+  Object.defineProperty(window, "localStorage", { value: storage, configurable: true });
 }
 
 /**
@@ -78,60 +137,68 @@ function openAccount(): void {
 function barOrder(): string[] {
   return Array.from(bar().children).map(element => {
     if (element.classList.contains("workspace-drawer-toggle")) return "drawer";
-    if (element.classList.contains("status-bar-brand")) return "brand";
+    if (element.classList.contains("brand")) return "brand";
     if (element.classList.contains("status-bar-api")) return "api";
+    if (element.classList.contains("topbar-spacer")) return "spacer";
     if (element.classList.contains("status-bar-work")) return "work";
     if (element.classList.contains("status-bar-account")) return "account";
     throw new Error(`unrecognised status bar child: ${element.className}`);
   });
 }
 
-afterEach(cleanup);
+beforeEach(installMemoryStorage);
+afterEach(() => {
+  cleanup();
+  delete document.documentElement.dataset.density;
+});
 
 describe("StatusBar", () => {
-  it("is the one header landmark, and its class is status-bar", () => {
+  it("is the one header landmark, and its class is topbar", () => {
     // Catches a second header creeping back in beside the bar, and a bar that
-    // wears the deleted `workspace-header` class instead of its own.
+    // still wears the retired `status-bar` class.
     renderBar();
 
     expect(document.querySelectorAll("header")).toHaveLength(1);
-    expect(bar().className).toBe("status-bar");
+    expect(bar().className).toBe("topbar");
   });
 
-  it("orders its contents: brand, work, account", () => {
+  it("orders its contents: brand, spacer, work, account", () => {
     // Catches the bar reassembling itself between renders: the order is the
     // spec, and a status that moves is a status nobody finds twice.
     renderBar();
 
-    expect(barOrder()).toEqual(["brand", "work", "account"]);
+    expect(barOrder()).toEqual(["brand", "spacer", "work", "account"]);
   });
 
-  it("puts the API warning between the brand and the work cluster", () => {
+  it("puts the API warning between the brand and the spacer", () => {
     // Catches the warning rendered before the brand (it is a status, not an
     // entry point) or after the account control (where it reads as a session
     // surface).
     renderBar({ apiUp: false });
 
-    expect(barOrder()).toEqual(["brand", "api", "work", "account"]);
+    expect(barOrder()).toEqual(["brand", "api", "spacer", "work", "account"]);
   });
 
   it("puts the drawer toggle first at narrow, and none at wide", () => {
     // Catches the toggle rendered after the brand (out of thumb reach on the
     // left edge) or rendered at wide, where the rail is always visible.
     renderBar({ narrow: true });
-    expect(barOrder()[0]).toBe("drawer");
+    expect(barOrder()).toEqual(["drawer", "brand", "spacer", "work", "account"]);
 
     cleanup();
     renderBar({ narrow: false });
     expect(barOrder()).not.toContain("drawer");
   });
 
-  it("carries the brand as a link home named Curiarium", () => {
-    // Catches a brand that navigates nowhere or is an unnamed image.
+  it("carries the wordmark as a link home named Curiarium", () => {
+    // Catches a brand that navigates nowhere, is an unnamed image, or wears a
+    // second link.
     renderBar();
 
     const brand = screen.getByRole("link", { name: "Curiarium" });
     expect(brand.getAttribute("href")).toBe("/library");
+    expect(brand.className).toBe("brand");
+    expect(within(brand).queryAllByRole("img")).toHaveLength(0);
   });
 
   it("says API unreachable only when /health failed", () => {
@@ -152,26 +219,34 @@ describe("StatusBar", () => {
     expect(barOrder()).not.toContain("api");
   });
 
-  it("puts the chip and the Operations door inside one work cluster", () => {
-    // Catches a chip or a door floating as a direct child, and the door
-    // rendered before the chip that reports the work it opens.
-    renderBar({ activeWork: makeWorkState({ active: [makeOperation()] }) });
+  it("carries one work control, idle and named `No work running`", () => {
+    // Catches the cluster mounted only when the chip has something to report,
+    // and a chip that renders as a link instead of the one button that opens
+    // the queue door.
+    renderBar();
 
     const cluster = bar().querySelector(".status-bar-work");
     expect(cluster).not.toBeNull();
-    const chip = cluster?.querySelector<HTMLAnchorElement>('a[aria-label^="Work:"]');
-    const door = within(cluster as HTMLElement).getByRole("link", { name: "Operations queue" });
-    expect(chip).not.toBeNull();
-    expect(chip?.compareDocumentPosition(door)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    const controls = within(cluster as HTMLElement).getAllByRole("button");
+    expect(controls).toHaveLength(1);
+    expect(controls[0].textContent).toBe("No work running");
+    expect(controls[0].className).toBe("work-chip");
   });
 
-  it("keeps the Operations door in the cluster while work is idle", () => {
-    // Catches the cluster mounted only when the chip has something to say.
-    renderBar({ activeWork: makeWorkState() });
+  it("carries the chip's label when work is active", () => {
+    // Catches a chip frozen on idle while the ledger has a running row.
+    renderBar({ activeWork: makeWorkState({ active: [extracting()] }) });
 
     const cluster = bar().querySelector(".status-bar-work");
-    expect(cluster).not.toBeNull();
-    expect(within(cluster as HTMLElement).getByRole("link", { name: "Operations queue" })).toBeTruthy();
+    const chip = within(cluster as HTMLElement).getByRole("button", { name: "Extracting · 2 of 4" });
+    expect(chip.className).toBe("work-chip is-running");
+  });
+
+  it("carries no separate Operations link anywhere in the bar", () => {
+    // The chip IS the door now: the bar carries no second link to the queue.
+    renderBar();
+    expect(within(bar()).queryByRole("link", { name: "Operations" })).toBeNull();
+    expect(within(bar()).queryByRole("link", { name: "Operations queue" })).toBeNull();
   });
 
   it("mounts no work cluster for an unknown role while idle", () => {
@@ -180,18 +255,17 @@ describe("StatusBar", () => {
     renderBar({ role: null, activeWork: makeWorkState() });
 
     expect(bar().querySelector(".status-bar-work")).toBeNull();
-    expect(barOrder()).toEqual(["brand", "account"]);
+    expect(barOrder()).toEqual(["brand", "spacer", "account"]);
   });
 
   it("mounts the cluster for an unknown role when work is active", () => {
     // Fail-closed only hides the queue door: the chip is a read, and a session
     // that cannot open Operations still deserves to see work is moving.
-    renderBar({ role: null, activeWork: makeWorkState({ active: [makeOperation()] }) });
+    renderBar({ role: null, activeWork: makeWorkState({ active: [extracting()] }) });
 
     const cluster = bar().querySelector(".status-bar-work");
     expect(cluster).not.toBeNull();
-    expect(cluster?.querySelector('a[aria-label^="Work:"]')).not.toBeNull();
-    expect(screen.queryByRole("link", { name: "Operations queue" })).toBeNull();
+    expect(within(cluster as HTMLElement).getByRole("button", { name: "Extracting · 2 of 4" })).toBeTruthy();
   });
 
   it("carries exactly one account control, named after the account", () => {
@@ -200,6 +274,7 @@ describe("StatusBar", () => {
 
     expect(within(bar()).getAllByRole("button", { name: /^Account/ })).toHaveLength(1);
     expect(accountTrigger().getAttribute("aria-label")).toBe("Account: ada");
+    expect(accountTrigger().className).toBe("account-btn");
   });
 
   it("carries no scan control, for a contributor or a viewer", () => {
@@ -266,84 +341,41 @@ describe("StatusBar", () => {
     alertSpy.mockRestore();
   });
 
+  it("hides Log out when sign-in is off", () => {
+    // Catches a Log out offered where there is no sign-in to end.
+    renderBar({ authOff: true });
+    openAccount();
+
+    expect(screen.queryByRole("button", { name: "Log out" })).toBeNull();
+  });
+
   it("lists the six theme ids in order and reports the picked one, inside the panel", () => {
-    // Catches a subset of the themes, a reordered list, or the id passed through
-    // as a bare string the settings layer would then reject.
+    // Catches a subset of the themes, a reordered list, a native select coming
+    // back, or the id passed through as a bare string the settings layer rejects.
     const onThemeChange = vi.fn();
     renderBar({ onThemeChange });
     openAccount();
 
-    const select = screen.getByLabelText("Theme") as HTMLSelectElement;
-    expect(Array.from(select.options).map(option => option.value)).toEqual(
-      THEME_OPTIONS.map(option => option.id),
+    const group = within(bar()).getByRole("radiogroup", { name: "Theme" });
+    const radios = within(group).getAllByRole("radio");
+    expect(radios.map(radio => radio.parentElement?.textContent)).toEqual(
+      THEME_OPTIONS.map(option => option.label),
     );
 
-    fireEvent.change(select, { target: { value: "neon" } });
+    fireEvent.click(within(group).getByRole("radio", { name: "Neon Green" }));
 
     expect(onThemeChange).toHaveBeenCalledTimes(1);
     expect(onThemeChange).toHaveBeenCalledWith("neon");
   });
 
-  it("offers the Operations queue while work is idle", () => {
-    // Catches the entry hidden behind the chip: the queue must be reachable
-    // from any destination whether or not the chip has anything to report.
-    renderBar({ activeWork: makeWorkState() });
-
-    const entry = screen.getByRole("link", { name: "Operations queue" });
-    expect(entry.getAttribute("href")).toBe("/review/operations");
-  });
-
-  it("offers the Operations queue while work is running", () => {
-    // Catches the entry rendered only when work is idle, or one that changes
-    // identity while the chip appears beside it.
-    renderBar({ activeWork: makeWorkState({ active: [makeOperation()] }) });
-
-    const entry = screen.getByRole("link", { name: "Operations queue" });
-    expect(entry.getAttribute("href")).toBe("/review/operations");
-  });
-
-  it("renders the queue entry as a link, not a second queue", () => {
-    // Catches a count, a row list or a `<nav>` creeping into the bar: the entry
-    // is a door, and `ReviewQueueTabs` stays the only count vocabulary.
-    renderBar();
-
-    const entry = screen.getByRole("link", { name: "Operations queue" });
-    expect(entry.textContent).toBe("Operations");
-    expect(entry.children.length).toBe(0);
-  });
-
-  it("offers the Operations queue to a viewer", () => {
-    // `GET /operations` is READ, so a viewer reads the queue: the entry follows
-    // the queue's own threshold rather than a contributor gate.
-    renderBar({ role: "viewer" });
-
-    expect(screen.getByRole("link", { name: "Operations queue" })).toBeTruthy();
-  });
-
-  it("offers no Operations queue entry to an unknown role", () => {
-    // Fail-closed, like the routes: no role means no visible queue, so the bar
-    // renders no link rather than one to a `NotPermitted` page.
-    renderBar({ role: null });
-
-    expect(screen.queryByRole("link", { name: "Operations queue" })).toBeNull();
-  });
-
   it("carries no location at all", () => {
     // The bar is global chrome only now: a destination renders its own trail, so
-    // the bar cannot disagree with the page about where the operator is. A
-    // location line creeping back in fails three ways - the class, the
-    // navigation landmark, and the destination's name appearing in the header -
-    // and `barOrder()` throws on any child it cannot name, which is why every
-    // other test in this file would fail on it too.
-    // The boundary: the bar names no destination and no location. Its one entry
-    // is the Operations queue, a Review tab, so "Operations" must NOT join the
-    // forbidden list - that would assert the opposite of what the bar offers.
-    // The panel is CLOSED here: opened, it legitimately contains "Theme" and
-    // "Log out", and the identity is the account's own name, not a location.
+    // the bar cannot disagree with the page about where the operator is. The
+    // panel is CLOSED here, so it legitimately holds no "Theme"/"Log out" text.
     renderBar();
 
-    expect(bar().querySelector('[class~="status-bar-destination"]')).toBeNull();
     expect(within(bar()).queryByRole("navigation")).toBeNull();
+    expect(bar().querySelector(`#active-work-panel`)).toBeNull();
 
     const text = bar().textContent ?? "";
     for (const destination of ["Library", "Projects", "Review", "Settings", "Audit"]) {
@@ -353,7 +385,7 @@ describe("StatusBar", () => {
 
   it("keeps an accessible name on every control at narrow", () => {
     // Catches a narrow bar that hides a label and leaves an unnamed control -
-    // the drawer toggle, the account trigger, the theme select and Log out all
+    // the drawer toggle, the account trigger, the theme radios and Log out all
     // stay named.
     renderBar({ narrow: true, drawerOpen: true });
 
@@ -361,10 +393,10 @@ describe("StatusBar", () => {
     expect(toggle.getAttribute("aria-controls")).toBe("app-rail");
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByRole("link", { name: "Curiarium" })).toBeTruthy();
-    expect(accountTrigger().textContent).toBe("ada");
+    expect(accountTrigger().getAttribute("aria-label")).toBe("Account: ada");
 
     openAccount();
-    expect(screen.getByLabelText("Theme")).toBeTruthy();
+    expect(screen.getByRole("radiogroup", { name: "Theme" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Log out" })).toBeTruthy();
   });
 

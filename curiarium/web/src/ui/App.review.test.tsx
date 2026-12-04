@@ -60,7 +60,7 @@ const operationsApi = vi.hoisted(() => ({
   submitOperation: vi.fn(),
   // Inlined rather than shared with the hook: a module-level const is still in
   // its temporal dead zone when this hoisted factory first runs.
-  activeWorkStates: ["queued", "running", "cancelling"],
+  activeWorkStates: ["queued", "running", "cancelling", "failed"],
 }));
 vi.mock("../lib/api/operations", async importOriginal => ({
   ...(await importOriginal<typeof import("../lib/api/operations")>()),

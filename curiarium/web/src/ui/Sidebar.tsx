@@ -26,6 +26,10 @@ import Link from "./Link";
 import TagInput from "./TagInput";
 import FolderDeleteDialog from "./FolderDeleteDialog";
 import FolderPicker from "./FolderPicker";
+import { cn } from "./primitives/cn";
+import Count from "./primitives/Count";
+import IconButton from "./primitives/IconButton";
+import SearchField from "./primitives/SearchField";
 
 type Props = {
   selectedId?: string | null;
@@ -367,9 +371,9 @@ export default function Sidebar({
     return (
       // `role="none"`: the wrapper only carries indentation, so the treeitem
       // stays directly owned by the tree/group.
-      <div key={folder.id} role="none" className="sidebar-tree-node">
+      <div key={folder.id} role="none" className="rail-tree-node">
         <div
-          className={`sidebar-tree-row ${isSelected ? "is-selected" : ""}`}
+          className={cn("rail-tree-row", isSelected && "is-selected")}
           style={{ paddingLeft: 10 }}
           role="treeitem"
           aria-level={depth + 1}
@@ -384,7 +388,7 @@ export default function Sidebar({
             <button
               type="button"
               onClick={() => toggleExpand(folder.id)}
-              className="sidebar-tree-chevron"
+              className="rail-tree-chevron"
               aria-label={isOpen ? "Collapse" : "Expand"}
               aria-expanded={isOpen}
               tabIndex={-1}
@@ -392,27 +396,27 @@ export default function Sidebar({
               <ChevronRight className={`h-3.5 w-3.5 transition-transform ${isOpen ? "rotate-90" : ""}`} />
             </button>
           ) : (
-            <span className="sidebar-tree-spacer" aria-hidden="true" />
+            <span className="rail-tree-spacer" aria-hidden="true" />
           )}
           <Link
             to={folderHref(folder.id)}
-            className="sidebar-tree-label"
+            className="rail-tree-label"
             title={pathLabel(folder)}
             tabIndex={-1}
           >
             {isOpen && children.length ? (
-              <FolderOpen className="sidebar-folder-icon" aria-hidden="true" />
+              <FolderOpen className="rail-folder-icon" aria-hidden="true" />
             ) : (
-              <FolderIcon className="sidebar-folder-icon" aria-hidden="true" />
+              <FolderIcon className="rail-folder-icon" aria-hidden="true" />
             )}
             <span className="truncate">{folder.name || "Untitled"}</span>
           </Link>
-          <div className="relative sidebar-folder-actions">
+          <div className="relative rail-folder-actions">
             <details>
-              <summary className="sidebar-action-trigger" aria-label={`Actions for ${folder.name || "Untitled"}`}>
+              <summary className="rail-action-trigger" aria-label={`Actions for ${folder.name || "Untitled"}`}>
                 <MoreHorizontal className="h-4 w-4" />
               </summary>
-              <div className="sidebar-folder-menu">
+              <div className="rail-folder-menu">
                 {canContribute && (
                   <button
                     className="sidebar-menu-item"
@@ -455,7 +459,7 @@ export default function Sidebar({
           </div>
         </div>
         {isOpen && hasChildren && (
-          <div className="sidebar-tree-children" role="group">
+          <div className="rail-tree-children" role="group">
             {children.map(child => renderFolderNode(child, depth + 1))}
           </div>
         )}
@@ -464,106 +468,96 @@ export default function Sidebar({
   };
 
   return (
-    // It is no longer a Files-mode rail: the destinations sit above it in the
-    // same rail, and this landmark is the library's location picker. It owns no
-    // uploader and no drop target on purpose.
-    <aside className="sidebar-shell" aria-label="Main">
-      <div className="sidebar-header">
-        <div className="min-w-0">
-          <p className="sidebar-eyebrow">Curiarium</p>
-          <div className="flex items-center gap-2">
-            <h2 className="sidebar-title">Library</h2>
-            <span className="sidebar-count" title={`${folders.length} folders`}>{folders.length}</span>
-          </div>
-        </div>
-        {canContribute && (
-          <button className="sidebar-new-button" onClick={() => startCreate(null)} title="New folder">
-            <Plus className="h-4 w-4" />
-            <span>New</span>
-          </button>
-        )}
-      </div>
-
-      <label className="sidebar-search">
-        <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
-        <input
-          value={query}
-          onChange={event => setQuery(event.target.value)}
-          placeholder="Search folders"
-          aria-label="Search folders"
-        />
-        {query && (
-          <button type="button" onClick={() => setQuery("")} aria-label="Clear folder search">
-            <X className="h-3.5 w-3.5" />
-          </button>
-        )}
-      </label>
-
-      <nav className="sidebar-navigation" aria-label="Library folders">
-        {/* Every row here is a link to a real destination: the URL is the
-            selection (ADR 0012). The rail only navigates - adding files happens
-            through the Library's one Add files entry, which names where it
-            lands, so a drop here starts nothing for any role. */}
+    // The Library destination's rail: the two scopes, the Folders section, the
+    // filter and the tree. The destination list sits above it in the same rail,
+    // so this landmark is the library's location picker and nothing else - it
+    // owns no uploader and no drop target on purpose.
+    <aside className="rail-side" aria-label="Main">
+      {/* Every row here is a link to a real destination: the URL is the
+          selection (ADR 0012). The rail only navigates - adding files happens
+          through the Library's one Add files entry, which names where it
+          lands, so a drop here starts nothing for any role. */}
+      <nav className="rail-nav rail-scope" aria-label="Library folders">
         <Link
           to={libraryHref()}
-          className={`sidebar-all-items ${!selectedId && !unfiled ? "is-selected" : ""}`}
+          className={cn("nav-row", !unfiled && selectedId == null && "is-current")}
           aria-label="All files"
-          aria-current={!selectedId && !unfiled ? "page" : undefined}
+          aria-current={!unfiled && selectedId == null ? "page" : undefined}
           onKeyDown={event => {
             if (event.key !== "ArrowDown") return;
             event.preventDefault();
             focusTreeRow(treeRows[0]?.id ?? null);
           }}
         >
-          <span className="sidebar-all-icon"><Layers3 className="h-4 w-4" /></span>
+          <Layers3 aria-hidden="true" />
           <span className="flex-1 text-left">All files</span>
-          {totalCount !== null && <span className="sidebar-count">{totalCount}</span>}
+          <Count value={totalCount} noun="files" reason="Counts have not loaded yet" />
         </Link>
 
         <Link
           to={unfiledHref()}
-          className={`sidebar-all-items ${!selectedId && unfiled ? "is-selected" : ""}`}
+          className={cn("nav-row", unfiled && "is-current")}
           aria-label="Unfiled"
-          aria-current={!selectedId && unfiled ? "page" : undefined}
+          aria-current={unfiled ? "page" : undefined}
           onKeyDown={event => {
             if (event.key !== "ArrowDown") return;
             event.preventDefault();
             focusTreeRow(treeRows[0]?.id ?? null);
           }}
         >
-          <span className="sidebar-all-icon"><Inbox className="h-4 w-4" /></span>
+          <Inbox aria-hidden="true" />
           <span className="flex-1 text-left">Unfiled</span>
-          {unfiledCount !== null && <span className="sidebar-count">{unfiledCount}</span>}
+          <Count value={unfiledCount} noun="files" reason="Counts have not loaded yet" />
         </Link>
-
-        <div className="sidebar-section-heading">
-          <span>Folders</span>
-          <span>{visibleFolderIds ? visibleFolderIds.size : folders.length}</span>
-        </div>
-
-        <div
-          className="sidebar-tree"
-          role="tree"
-          aria-label="Folders"
-          onKeyDown={handleTreeKeyDown}
-        >
-          {(childrenMap[ROOT_GROUP] ?? []).map(f => renderFolderNode(f, 0))}
-          {folders.length === 0 && (
-            <div className="sidebar-empty" role="none">
-              <FolderPlus className="h-5 w-5" />
-              <span>No folders yet</span>
-              {canContribute && <button onClick={() => startCreate(null)}>Create your first folder</button>}
-            </div>
-          )}
-          {!!folders.length && visibleFolderIds?.size === 0 && (
-            <div className="sidebar-empty" role="none">
-              <Search className="h-5 w-5" />
-              <span>No matching folders</span>
-              <button onClick={() => setQuery("")}>Clear search</button>
-            </div>
-          )}
-        </div>
       </nav>
+
+      <div className="rail-section">
+        <span>
+          Folders
+          <Count value={folders.length} noun="folders" reason="This library has no folders yet" />
+        </span>
+        {canContribute && (
+          <IconButton
+            size="sm"
+            aria-label="New folder"
+            title="New folder"
+            onClick={() => startCreate(null)}
+          >
+            <Plus aria-hidden="true" />
+          </IconButton>
+        )}
+      </div>
+
+      <SearchField
+        className="rail-filter"
+        label="Filter folders"
+        placeholder="Filter folders"
+        value={query}
+        onChange={event => setQuery(event.target.value)}
+      />
+
+      <div
+        className="rail-tree"
+        role="tree"
+        aria-label="Folders"
+        onKeyDown={handleTreeKeyDown}
+      >
+        {(childrenMap[ROOT_GROUP] ?? []).map(f => renderFolderNode(f, 0))}
+        {folders.length === 0 && (
+          <div className="sidebar-empty" role="none">
+            <FolderPlus className="h-5 w-5" />
+            <span>No folders yet</span>
+            {canContribute && <button onClick={() => startCreate(null)}>Create your first folder</button>}
+          </div>
+        )}
+        {!!folders.length && visibleFolderIds?.size === 0 && (
+          <div className="sidebar-empty" role="none">
+            <Search className="h-5 w-5" />
+            <span>No matching folders</span>
+            <button onClick={() => setQuery("")}>Clear search</button>
+          </div>
+        )}
+      </div>
 
       {/* Wrapped too: a demotion mid-edit must not leave a Create/Save dialog
           on screen whose submit the API will refuse. */}

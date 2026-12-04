@@ -10,17 +10,15 @@ import {
   type FirstRunStatus,
   type MfaChallenge,
 } from "../lib/api";
-import { logoForTheme } from "../lib/brand";
-import { ResolvedTheme } from "../lib/settings";
 import Banner from "./primitives/Banner";
 import Button from "./primitives/Button";
 import Field from "./primitives/Field";
 import FirstRunSetup from "./FirstRunSetup";
+import Wordmark from "./Wordmark";
 
 type Props = {
   onSuccess: (token: string, expires_in: number, refresh_token: string) => void;
   apiUp: boolean | null;
-  theme: ResolvedTheme;
   /** A frozen `sso_error` value from the redirect fragment, or null. */
   ssoError?: string | null;
 };
@@ -37,7 +35,7 @@ function openSetupWindow(
   }
 }
 
-export default function Login({ onSuccess, apiUp, theme, ssoError }: Props) {
+export default function Login({ onSuccess, apiUp, ssoError }: Props) {
   const [username, setUsername] = React.useState("");
   const [password, setPassword] = React.useState("");
   const [loading, setLoading] = React.useState(false);
@@ -226,11 +224,7 @@ export default function Login({ onSuccess, apiUp, theme, ssoError }: Props) {
     <div className="w-full max-w-md rounded-xl border border-panel bg-panel-soft p-6 shadow-xl backdrop-blur">
       <div className="mb-6 text-center space-y-3">
         <div className="flex justify-center">
-          <img
-            src={logoForTheme(theme)}
-            alt="Curiarium"
-            className="max-h-40 w-auto"
-          />
+          <Wordmark />
         </div>
         <p className="text-sm text-muted">{headerCopy}</p>
       </div>
