@@ -73,7 +73,7 @@ export default function SubfolderRow({ folders, folderId }: Props): ReactElement
                     design when their assets cannot be pinned to one directory,
                     so the row says so instead of implying every folder owns one.
                     The tooltip alone would not be an accessible note. */}
-                {noDirectory && <span className="subtle"> · No directory on disk</span>}
+                {noDirectory && <span className="text-subtle"> · No directory on disk</span>}
               </li>
             );
           })}

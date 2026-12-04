@@ -193,6 +193,13 @@ describe("SubfolderRow", () => {
     for (const id of ["legacy", "blank"]) {
       // The note is text, not a tooltip-only hint.
       expect(byId.get(id)?.textContent).toContain("No directory on disk");
+      // And it carries the class the stylesheet can colour: the rule that used
+      // to style it was scoped to `.subfolder-row-head`, so the note rendered
+      // at full `--mv-text` (3b shipped that).
+      const note = Array.from(byId.get(id)?.querySelectorAll<HTMLElement>("span") ?? []).find(
+        element => element.textContent?.includes("No directory on disk"),
+      );
+      expect(note?.className).toBe("text-subtle");
     }
     expect(byId.get("clamps")?.textContent).toBe("Clamps");
   });

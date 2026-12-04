@@ -312,7 +312,7 @@ export default function CardMenu({ label, sections }: CardMenuProps): ReactEleme
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={label}
-        className="rounded-md border border-panel-strong px-2 py-1 text-sm leading-none disabled:opacity-60"
+        className="icon-btn rounded-md border border-panel-strong px-2 py-1 text-sm leading-none disabled:opacity-60"
         onClick={toggle}
       >
         <span aria-hidden="true">⋮</span>

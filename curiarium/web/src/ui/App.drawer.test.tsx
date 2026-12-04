@@ -471,7 +471,10 @@ function mountedRowIndexes(): number[] {
 }
 
 function cardCheckboxes(): HTMLInputElement[] {
-  return screen.getAllByRole("checkbox", { name: /^Select / }) as HTMLInputElement[];
+  // Cards only: the selection bar's tri-state box is named "Select all".
+  return (screen.getAllByRole("checkbox", { name: /^Select / }) as HTMLInputElement[]).filter(
+    checkbox => checkbox.closest('[data-testid="bulk-action-bar"]') === null,
+  );
 }
 
 /**
@@ -1196,7 +1199,7 @@ describe("App project picker hand-off", () => {
 
   /** Tick one card and open the picker from the bulk bar. */
   async function openPickerFromSelection(): Promise<HTMLElement> {
-    const boxes = screen.getAllByRole("checkbox", { name: /^Select / }) as HTMLInputElement[];
+    const boxes = cardCheckboxes();
     fireEvent.click(boxes[0]);
     const bar = within(screen.getByTestId("bulk-action-bar"));
     fireEvent.click(bar.getByRole("button", { name: "Add to project…" }));

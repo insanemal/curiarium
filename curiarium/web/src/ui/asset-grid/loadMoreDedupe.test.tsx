@@ -12,13 +12,19 @@
 // dispatches, so the hook sees ten activations while `loadingMore` is still
 // false in its closure.
 //
-// Measured against a canned 47-asset paginated server, page size 20:
+// Measured against a canned paginated server, page size 20:
 //   * pre-fix hook (421ed23^): 11 listAssets calls (offset 0, then offset 20 ten
-//     times), 220 cards, 40 distinct ids, 180 duplicate rows - 47 assets served.
+//     times), 220 cards, 40 distinct ids, 180 duplicate rows.
 //   * HEAD hook (Mf-m45p latch): 2 calls (0, 20), 40 cards, 40 distinct, 0
-//     duplicates; paging to the end reaches 3 calls (0, 20, 40), 47 distinct,
-//     and no Load more button. Real-input semantics: 1 effective click out of
-//     10, the same 2 calls and 40 cards.
+//     duplicates; paging to the end reaches 3 calls (0, 20, 40) and the served
+//     total, and no Load more button. Real-input semantics: 1 effective click
+//     out of 10, the same 2 calls and 40 cards.
+//
+// S10 (batch 86 fix-forward): the fixture is 77 assets, not 47. At 47 the third
+// page request (offset 60) was past the end, so the suite only ever exercised
+// two windows and the partial-page dedupe was a single-turn coincidence. At 77
+// the third window survives and is itself partial (17 of 30), which is the
+// shape the dedupe has to hold across.
 //
 // The canned server below mirrors `curiarium/api/routers/asset_helpers.py:
 // asset_page`: at most `limit` rows plus `hasMore`/`nextOffset`, where the
@@ -77,7 +83,7 @@ import { listAssets } from "../../lib/api";
 import AssetGrid from "./AssetGrid";
 import { rowsBatchSizeForWidth } from "./assetGridMeta";
 
-const TOTAL = 47;
+const TOTAL = 77;
 /**
  * 1200px is 6 columns at redesign-3b's 176px card floor plus its 12px gap, and
  * a first page is 5 rows - so a page is 30 items. (Before 3b the floor was
@@ -221,7 +227,7 @@ describe("Load more", () => {
     expect(listAssetsMock).toHaveBeenCalledTimes(2);
     expect(requestedWindows()).toEqual(["0/30", "30/30"]);
     const ids = cardIds();
-    expect(ids).toHaveLength(TOTAL);
+    expect(ids).toHaveLength(2 * PAGE);
     expect(new Set(ids).size).toBe(ids.length);
   });
 
@@ -243,8 +249,8 @@ describe("Load more", () => {
 
     expect(listAssetsMock).toHaveBeenCalledTimes(2);
     const ids = cardIds();
-    expect(ids).toHaveLength(TOTAL);
-    expect(new Set(ids).size).toBe(TOTAL);
+    expect(ids).toHaveLength(2 * PAGE);
+    expect(new Set(ids).size).toBe(2 * PAGE);
   });
 
   it("reaches the server's asset count exactly once paging ends", async () => {
@@ -259,7 +265,7 @@ describe("Load more", () => {
       await settle();
     }
 
-    expect(requestedWindows()).toEqual(["0/30", "30/30"]);
+    expect(requestedWindows()).toEqual(["0/30", "30/30", "60/30"]);
     const ids = cardIds();
     expect(ids).toHaveLength(TOTAL);
     expect(new Set(ids).size).toBe(TOTAL);

@@ -572,6 +572,10 @@ export default function AssetGrid({
     folderId,
     onUnauthorized,
     onUploaded: () => {
+      // An upload changes BOTH the listing and the library totals: without the
+      // counts bump the toolbar's "1–27 of 24" denominator goes stale while the
+      // numerator grows.
+      onAssetsFiled?.();
       void refresh({ keepLoadedPages: true });
     },
   });
@@ -580,6 +584,13 @@ export default function AssetGrid({
   // "All Items" for the root and could not tell Unfiled from All files.
   const scope = filesScope({ folderId: folderId ?? null, unfiled: isUnfiled, folders });
   const destination = uploadDestination(scope);
+  // The toolbar's placeholder names what the search runs over, and it is not
+  // always "All files": a project listing searches the project's members and
+  // the missing queue searches flagged files. 3b shipped "Search All files" on
+  // both, which named a scope the query cannot reach.
+  let toolbarScopeLabel = scope.label;
+  if (isProject) toolbarScopeLabel = projectName ?? "this project";
+  else if (missingOnly) toolbarScopeLabel = "Missing files";
   // Missing mode hides the folder chrome: a breadcrumb would navigate away and
   // unmount the queue, and a missing file is not a place to drop a new one, so
   // the drop hook stays inert there and in project mode.
@@ -708,13 +719,15 @@ export default function AssetGrid({
             destination={destination}
             uploader={uploader}
             onUploaded={() => {
+              onAssetsFiled?.();
               void refresh({ keepLoadedPages: true });
             }}
           />
         )}
         {filesMode && canContribute && uploader.modal}
         <LibraryToolbar
-          scopeLabel={scope.label}
+          scopeLabel={toolbarScopeLabel}
+          showNotInProject={!isProject}
           loading={loading}
           sortKey={sortKey}
           setSortKey={setSortKey}

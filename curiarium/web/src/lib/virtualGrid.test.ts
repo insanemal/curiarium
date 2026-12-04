@@ -419,6 +419,19 @@ describe("estimatedRowHeight", () => {
     expect(CARD_TEXT_PX).toBe(38);
   });
 
+  it("derives CARD_TEXT_PX from --mv-lh-sm, so a type-scale retune cannot drift", () => {
+    // The term is two lines of the default UI type plus the fact line's 2px
+    // margin. The token is parsed from the stylesheet exactly as
+    // `--mv-card-min`/`--mv-card-pad` are, so moving the type scale moves this
+    // estimate in the same commit instead of leaving 38 behind as a literal.
+    const lineHeight = Number.parseInt(
+      tokens("html", "--mv-lh-sm").get("--mv-lh-sm") as string,
+      10,
+    );
+    expect(lineHeight).toBe(18);
+    expect(CARD_TEXT_PX).toBe(2 * lineHeight + 2);
+  });
+
   it("is derived from the terms, not from two magic numbers", () => {
     for (const density of ["comfortable", "compact"] as const) {
       for (const columnWidth of [140, 153.142857, 176, 178, 260, 344]) {

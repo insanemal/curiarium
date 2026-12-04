@@ -112,9 +112,11 @@ const hundredAssets: Asset[] = Array.from({ length: 100 }, (_, index) =>
 );
 
 function cardCheckboxes(): HTMLInputElement[] {
-  // Every card's box is named "Select <asset name>"; the "Not in any project"
-  // filter is a Chip button now, so only the cards carry checkboxes.
-  return screen.getAllByRole("checkbox", { name: /^Select / }) as HTMLInputElement[];
+  // Every card's box is named "Select <asset name>". The selection bar's
+  // tri-state box is named "Select all", so the bar is excluded explicitly.
+  return (screen.getAllByRole("checkbox", { name: /^Select / }) as HTMLInputElement[]).filter(
+    checkbox => checkbox.closest('[data-testid="bulk-action-bar"]') === null,
+  );
 }
 
 beforeEach(() => {

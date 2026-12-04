@@ -4,6 +4,49 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.3.0] — 2026-12-05
+
+Phase 3 (first half) of the interface redesign: the shell (`3a`) and the Library (`3b`), landed as
+`a2a6cf5c` and `b1aaa7b1`. The information architecture is untouched — the same destinations, the same
+URLs, the same Operations-inside-Review — and nothing below the interface moved: no API module, no
+route, no schema (17), no migration and no new dependency.
+
+### The shell: a wordmark, one work chip, one account menu, a 264px rail
+
+The five per-theme logo PNGs and `logoForTheme` are gone; `Wordmark` draws the mark and the name from
+text, so it cannot depend on a webfont and the theme cannot swap a bitmap out from under it. The
+standalone Operations link became a stateful work chip — "No work running" / "Extracting · 2 of 4" /
+"1 failed" — whose panel holds the one door to the queue, backed by a fourth `state=failed` read. The
+account control holds the six theme radios, density and Log out (hidden when sign-in is off), and the
+rail is a 264px column with no header block: `DestinationNav` owns the destination rows, `Sidebar`
+keeps the "Folders N +" section, the filter and the All files / Unfiled rows. `NotFound` and
+`NotPermitted` take their title from `PageHeader`, so every destination renders exactly one `h1` and
+focus lands on it.
+
+### The Library: an auto-fill grid, a new card, a list view, a selection bar
+
+The grid packs `minmax(var(--mv-card-min), 1fr)` tracks (176 comfortable, 140 compact, 12 gap). The
+card is a square preview with an overlay select box and kebab, a name and one fact line; the list is a
+real virtualised table on the same `useVirtualRows` hook. A selection replaces the filter row in place
+— the tri-state select-all box, the count, Select all N, Clear, then the verbs with `Delete…` pushed
+to the far end — and the card kebab and the account panel share one menu surface. "Add files" is a
+split button whose dialog has four sources and one focus trap. Deleted in the same ticket:
+`AssetToolbar.tsx`, `FolderTiles`, the old card's filename/attribution/tag/No-tags/Select-label/
+File-missing/prepared-summary blocks, the bar's inline folder picker and tag field, and
+`bulkAddTags`/`bulkRemoveTags`. The `h1` count, the rail's All files row and the toolbar's
+"1–N of TOTAL" denominator all read the same `counts.total`, so the three cannot disagree.
+
+### The row estimate is derived, not measured
+
+`estimatedRowHeight(density, columnWidth) = round(columnWidth) + 2 * --mv-card-pad + 38`, rounded up
+to a multiple of 4: 38 is the name line plus the fact line's 2px margin plus the fact line, and
+`virtualGrid.test.ts` parses `--mv-lh-sm` and the card tokens to keep the terms honest. That is 236 at
+1440 comfortable and 208 at 1144 compact; a measured row replaces the estimate once it exists.
+
+### Upgrading
+
+Nothing to do beyond pulling: no schema change (17), no migration, no new dependency, no new route.
+
 ## [6.2.0] — 2026-12-04
 
 Phase 2 of the interface redesign: the repeated class strings and hard-coded colours became

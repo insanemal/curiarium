@@ -229,8 +229,8 @@ describe("AssetCard spacing tokens (Mf-gg4t)", () => {
     expect(RULES.get(".card .body")).toBe("padding: var(--mv-card-pad);");
     // The auto-fill track floor is the same number the row estimate is built
     // from, and the gap is the same 12 the virtualiser spaces rows by.
-    expect(RULES.get(".grid") ?? "").toContain("minmax(var(--mv-card-min), 1fr)");
-    expect(RULES.get(".grid") ?? "").toContain("gap: 12px");
+    expect(RULES.get(".card-grid") ?? "").toContain("minmax(var(--mv-card-min), 1fr)");
+    expect(RULES.get(".card-grid") ?? "").toContain("gap: 12px");
   });
 
   it("reads the tokens the row estimate is derived from", () => {

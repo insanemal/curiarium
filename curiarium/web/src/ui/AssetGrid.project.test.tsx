@@ -161,6 +161,13 @@ function checkboxFor(assetId: string): HTMLInputElement {
   return within(cardFor(assetId)).getByRole("checkbox", { name: /^Select / }) as HTMLInputElement;
 }
 
+/** Every CARD checkbox, never the selection bar's tri-state "Select all" box. */
+function cardCheckboxes(): HTMLInputElement[] {
+  return (screen.getAllByRole("checkbox", { name: /^Select / }) as HTMLInputElement[]).filter(
+    checkbox => checkbox.closest('[data-testid="bulk-action-bar"]') === null,
+  );
+}
+
 function openCardMenu(assetId: string): HTMLElement {
   fireEvent.click(within(cardFor(assetId)).getByRole("button", { name: "More actions" }));
   return screen.getByRole("menu");
@@ -643,8 +650,15 @@ describe("AssetGrid in project mode", () => {
     projectGrid();
     await screen.findByText("Calibration cube");
 
-    // Membership already scopes a project listing, so the checkbox is files-only.
+    // Membership already scopes a project listing, so the control is files-only.
+    // 3b shipped it as a Chip (a pressed button); the old assertion named the
+    // pre-3b checkbox and passed without proving anything.
+    expect(screen.queryByRole("button", { name: "Not in any project" })).toBeNull();
     expect(screen.queryByRole("checkbox", { name: "Not in any project" })).toBeNull();
+    // The search placeholder names the project, not the Library's default scope.
+    expect(
+      screen.getByRole("searchbox", { name: "Search" }).getAttribute("placeholder"),
+    ).toBe("Search Hydra — names, filenames, notes");
     for (const [params] of listProjectAssetsMock.mock.calls) {
       expect(params).not.toHaveProperty("not_in_project");
     }
@@ -828,7 +842,7 @@ describe("AssetGrid project membership", () => {
     renderProjectGrid({ onProjectsChanged });
     await screen.findByText("Calibration cube");
 
-    for (const box of screen.getAllByRole("checkbox", { name: /^Select / })) {
+    for (const box of cardCheckboxes()) {
       fireEvent.click(box);
     }
     const bar = within(screen.getByTestId("bulk-action-bar"));
@@ -878,7 +892,7 @@ describe("AssetGrid project membership", () => {
     expect(screen.queryByRole("button", { name: /delete/i })).toBeNull();
     fireEvent.keyDown(menu, { key: "Escape" });
 
-    fireEvent.click(screen.getAllByRole("checkbox", { name: /^Select / })[0]);
+    fireEvent.click(cardCheckboxes()[0]);
     const bar = within(screen.getByTestId("bulk-action-bar"));
     expect(bar.getByRole("button", { name: "Remove from project" })).toBeTruthy();
     expect(bar.queryByRole("button", { name: "Delete…" })).toBeNull();
@@ -1184,7 +1198,7 @@ describe("AssetGrid project picker hand-off", () => {
    * sequence `AssetGrid.projectPicker.test.tsx` drives.
    */
   async function openPickerFromCard(utils: RenderResult): Promise<HTMLElement> {
-    const boxes = screen.getAllByRole("checkbox", { name: /^Select / });
+    const boxes = cardCheckboxes();
     expect(boxes).toHaveLength(2);
     boxes.forEach(box => fireEvent.click(box));
     return openPickerFromMenu(utils);

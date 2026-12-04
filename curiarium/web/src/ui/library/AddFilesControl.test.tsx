@@ -31,6 +31,8 @@ vi.mock("../operations/UrlImportPanel", async importOriginal => {
 });
 
 import { createFolder, uploadAsset } from "../../lib/api";
+import css from "../../index.css?raw";
+import { DRAWER_TABBABLE_SELECTOR, tabbableIn } from "../../lib/focusTrap";
 import { clearFinishedUploads, getUploadTasks } from "../../lib/uploadQueue";
 import FolderBreadcrumbs from "../FolderNav";
 import { filesScope, uploadDestination } from "../filesScope";
@@ -164,6 +166,55 @@ describe("AddFilesControl role capability", () => {
 });
 
 describe("AddFilesControl sources", () => {
+  it("is two wrapped halves whose split rules reach only their own button", () => {
+    // 3b shipped `.split .btn:first-child` / `.btn:last-child`, but each half
+    // is its wrapper's only child, so both matched both rules: all four corners
+    // squared and a seam on the primary's outer edge. The structure is the
+    // contract, so the stylesheet can target each wrapper's own button.
+    const { container } = render(
+      <AddFilesControl canContribute destination={ENGINEERING} uploader={stubUploader()} onUploaded={vi.fn()} />,
+    );
+
+    const split = container.querySelector<HTMLElement>(".split");
+    if (!split) throw new Error("the split button is not rendered");
+
+    // The primary half: the span that holds the ref focus returns to.
+    const primaryWrapper = split.firstElementChild as HTMLElement;
+    expect(primaryWrapper.tagName).toBe("SPAN");
+    const primary = within(primaryWrapper).getByRole("button", { name: "Add files" });
+
+    // The chevron half: `Menu`'s own wrapper div, whose direct child is the
+    // trigger. The dialog becomes a later sibling, so neither `:last-child` nor
+    // a bare descendant selector is safe.
+    const menuWrapper = Array.from(split.children).find(
+      child => child.tagName === "DIV" && child.querySelector("button.btn"),
+    ) as HTMLElement | undefined;
+    expect(menuWrapper).toBeTruthy();
+    const chevron = within(menuWrapper as HTMLElement).getByRole("button", {
+      name: "More ways to add",
+    });
+
+    expect(primary.parentElement).toBe(primaryWrapper);
+    expect(chevron.parentElement).toBe(menuWrapper);
+
+    // Open the dialog: it is a third child of `.split`, which is exactly why a
+    // `:last-child` selector would have hit the scrim instead of the chevron.
+    openDialog();
+    expect(split.children).toHaveLength(3);
+    expect(split.lastElementChild?.className).toBe("scrim");
+  });
+
+  it("has split selectors that match that structure", () => {
+    // No browser in this suite: the stylesheet is asserted as text, and the
+    // rendered structure above is the other half of the same claim. Comments
+    // are stripped so the explanatory prose cannot satisfy or break the check.
+    const rules = css.replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(rules).toContain(".split > span > .btn");
+    expect(rules).toContain(".split > div > .btn");
+    expect(rules).not.toContain(".split .btn:first-child");
+    expect(rules).not.toContain(".split .btn:last-child");
+  });
+
   it("is ONE split button: a primary entry and a menu of the other three sources", () => {
     const { container } = render(
       <AddFilesControl canContribute destination={ENGINEERING} uploader={stubUploader()} onUploaded={vi.fn()} />,
@@ -374,6 +425,46 @@ describe("AddFilesControl staging", () => {
 });
 
 describe("AddFilesControl keyboard contract", () => {
+  it("never lets Tab or Shift+Tab reach the hidden file inputs, or leave the dialog", () => {
+    render(
+      <AddFilesControl
+        canContribute
+        destination={ENGINEERING}
+        uploader={stubUploader()}
+        onUploaded={vi.fn()}
+      />,
+    );
+    openDialog();
+    const panel = dialog();
+
+    // The three pickers are `display:none` and opened with a programmatic
+    // `.click()`, so they are not tab stops and the trap's ring excludes them.
+    const fileInputs = Array.from(panel.querySelectorAll<HTMLInputElement>('input[type="file"]'));
+    expect(fileInputs).toHaveLength(3);
+    for (const input of fileInputs) expect(input.tabIndex).toBe(-1);
+
+    const members = tabbableIn(panel, DRAWER_TABBABLE_SELECTOR);
+    expect(members.length).toBeGreaterThan(1);
+    expect(members.some(member => member.getAttribute("type") === "file")).toBe(false);
+
+    const first = members[0];
+    const last = members[members.length - 1];
+
+    // Tab from the last member wraps to the first; focus stays in the dialog.
+    last.focus();
+    expect(fireEvent.keyDown(last, { key: "Tab" })).toBe(false);
+    expect(document.activeElement).toBe(first);
+    expect(panel.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement?.getAttribute("type")).not.toBe("file");
+
+    // Shift+Tab from the first wraps to the last, never out of the modal.
+    first.focus();
+    expect(fireEvent.keyDown(first, { key: "Tab", shiftKey: true })).toBe(false);
+    expect(document.activeElement).toBe(last);
+    expect(panel.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement?.getAttribute("type")).not.toBe("file");
+  });
+
   it("is one tab stop, opens a focus-trapped dialog, and gives focus back on Escape", () => {
     render(
       <>

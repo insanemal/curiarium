@@ -190,10 +190,13 @@ function callQuery(index: number) {
 
 /**
  * The per-card selectors only. Each card's checkbox is named "Select <asset>"
- * (3b), so the `Select ` prefix is what keeps the (now chip-based) toolbar out.
+ * (3b), and the selection bar's tri-state box is named "Select all" (S3), so
+ * the bar is excluded explicitly rather than by the name regex.
  */
 function cardCheckboxes(): HTMLInputElement[] {
-  return screen.getAllByRole("checkbox", { name: /^Select / }) as HTMLInputElement[];
+  return (screen.getAllByRole("checkbox", { name: /^Select / }) as HTMLInputElement[]).filter(
+    checkbox => checkbox.closest('[data-testid="bulk-action-bar"]') === null,
+  );
 }
 
 /** Cards are the only nodes carrying the asset id, so this is never ambiguous. */
@@ -440,9 +443,11 @@ function mountedRowIndexes(): number[] {
 }
 
 function checkboxCount(): number {
-  // Card selectors only: each is named "Select <asset>" (the toolbar's filters
-  // are chips now, so this is belt-and-braces rather than load-bearing).
-  return screen.queryAllByRole("checkbox", { name: /^Select / }).length;
+  // Card selectors only: each is named "Select <asset>". The selection bar's
+  // tri-state box is named "Select all", so the bar is excluded explicitly.
+  return screen
+    .queryAllByRole("checkbox", { name: /^Select / })
+    .filter(checkbox => checkbox.closest('[data-testid="bulk-action-bar"]') === null).length;
 }
 
 /** Observers still observing `target` (a `disconnect` empties the target list). */
@@ -2822,6 +2827,18 @@ describe("missing files queue (Mf-1tx3)", () => {
     expect(first?.offset).toBe(0);
   });
 
+  it("names the missing scope in the toolbar, not the Library's All files", async () => {
+    renderQueue();
+
+    const search = await screen.findByRole("searchbox", { name: "Search" });
+    expect(search.getAttribute("placeholder")).toBe(
+      "Search Missing files — names, filenames, notes",
+    );
+    // `not_in_project` is still sent in this mode (only a project listing drops
+    // it), so the chip is offered here rather than withheld.
+    expect(screen.getByRole("button", { name: "Not in any project" })).toBeTruthy();
+  });
+
   it("keeps the pin on the facets and the listing through every toolbar control", async () => {
     // A unique page per offset so "Load more" cannot append duplicate rows.
     listAssetsMock.mockImplementation(async params => {
@@ -3168,5 +3185,80 @@ describe("missing files queue (Mf-1tx3)", () => {
 
     const line = await screen.findByText("Loading missing files…");
     expect(line.getAttribute("data-missing-loading")).not.toBeNull();
+  });
+});
+
+// S4 (batch 86 fix-forward): an upload changed the listing but not the library
+// totals, so the toolbar could print "1–27 of 24" while the h1 said 24. Both
+// numbers come from `counts.total`; the missing link was the counts BUMP, which
+// `onAssetsFiled` is the one door to.
+describe("upload bumps the counts so the denominator follows the h1", () => {
+  beforeEach(() => {
+    resetToasts();
+    listAssetsMock.mockReset();
+    listAssetsMock.mockResolvedValue({ items: assets, hasMore: false });
+    listFoldersMock.mockReset();
+    listFoldersMock.mockResolvedValue([]);
+    uploadAssetMock.mockReset();
+    uploadAssetMock.mockResolvedValue({ id: "uploaded" });
+    fileUrlMock.mockClear();
+  });
+
+  afterEach(cleanup);
+
+  function h1Count(): string {
+    const heading = screen.getByRole("heading", { level: 1 });
+    return heading.querySelector(".count")?.textContent?.trim() ?? "";
+  }
+
+  function summaryDenominator(): string {
+    const summary = document.querySelector("[data-range-summary]")?.textContent ?? "";
+    return summary.split(" of ")[1] ?? "";
+  }
+
+  it("bumps `onAssetsFiled` after an upload, and the two totals stay one number", async () => {
+    const onAssetsFiled = vi.fn();
+    const counts = (total: number) => ({ total, unfiled: total, missing: 0 });
+    const view = render(
+      <AssetGrid
+        canContribute
+        canDelete
+        theme="dark"
+        counts={counts(2)}
+        onAssetsFiled={onAssetsFiled}
+      />,
+    );
+    await screen.findByText("Calibration cube");
+
+    // Before the upload: the h1 count and the toolbar's denominator agree.
+    expect(h1Count()).toBe("2");
+    expect(summaryDenominator()).toBe("2");
+
+    // Upload one file through the Library's own Add files dialog.
+    fireEvent.click(screen.getByRole("button", { name: "Add files" }));
+    const input = document.querySelector<HTMLInputElement>(
+      'input[type="file"][accept^=".png"]',
+    );
+    if (!input) throw new Error("the files picker is not rendered");
+    fireEvent.change(input, { target: { files: [new File(["x"], "new-model.stl")] } });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Add 1 file to the library root" }),
+    );
+
+    // The regression: an upload must bump the app's counts generation.
+    await waitFor(() => expect(onAssetsFiled).toHaveBeenCalled());
+
+    // App's refetch lands with the new total; both numbers move together.
+    view.rerender(
+      <AssetGrid
+        canContribute
+        canDelete
+        theme="dark"
+        counts={counts(3)}
+        onAssetsFiled={onAssetsFiled}
+      />,
+    );
+    await waitFor(() => expect(h1Count()).toBe("3"));
+    expect(summaryDenominator()).toBe("3");
   });
 });

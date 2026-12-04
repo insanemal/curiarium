@@ -26,7 +26,7 @@ type AssetGridBodyProps = {
   renderRow: (item: Asset) => Omit<AssetRowProps, "rowIndex" | "rowRef">;
   /** Which of the two views is on screen. */
   viewMode: ViewMode;
-  /** True while any card or row is selected, for `.grid.has-selection`. */
+  /** True while any card or row is selected, for `.card-grid.has-selection`. */
   hasSelection: boolean;
   /** The subfolder disclosure, mounted above the virtual grid and outside it. */
   subfolderRow?: ReactNode;
@@ -154,7 +154,7 @@ export default function AssetGridBody({
             key={rowIndex}
             data-row-index={rowIndex}
             ref={virtual.setRowRef(rowIndex)}
-            className={hasSelection ? "grid has-selection" : "grid"}
+            className={hasSelection ? "card-grid has-selection" : "card-grid"}
             // The COUNT is the virtualiser's (`colsForWidth`), the FLOOR is the
             // stylesheet's (`--mv-card-min`): both come from `CARD_BOX`, so a
             // row always fits its track and no card can be narrower than the

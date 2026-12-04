@@ -166,6 +166,11 @@ export default function AddFilesDialog({
           accept={UPLOAD_ACCEPT}
           onChange={pick("files")}
           className="hidden"
+          // Opened with a programmatic `.click()`, which does not need a tab
+          // stop: a `display:none` file input that stayed in the Tab ring let
+          // Shift+Tab walk out of this `aria-modal` dialog and Tab from the last
+          // control call `.focus()` on a non-focusable input.
+          tabIndex={-1}
         />
         <input
           ref={folderRef}
@@ -173,6 +178,7 @@ export default function AddFilesDialog({
           multiple
           onChange={pick("files")}
           className="hidden"
+          tabIndex={-1}
         />
         <input
           ref={zipRef}
@@ -180,6 +186,7 @@ export default function AddFilesDialog({
           accept={ZIP_ACCEPT}
           onChange={pick("zip")}
           className="hidden"
+          tabIndex={-1}
         />
         {SOURCES.map(entry => {
           const Icon = entry.icon;

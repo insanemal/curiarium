@@ -41,6 +41,12 @@ type Props = {
   setActiveCreator: (creator: string | null) => void;
   notInProject: boolean;
   onToggleNotInProject: (next: boolean) => void;
+  /**
+   * Files mode only. A project listing is already scoped by membership (and
+   * `useAssetList` drops `not_in_project` there), so a chip that lights up and
+   * changes nothing is withheld rather than shown.
+   */
+  showNotInProject?: boolean;
   /** Clears the tag and creator filters together, with one refetch. */
   onReset: () => void;
   onQueryChange: (query: string) => void;
@@ -136,6 +142,7 @@ export default function LibraryToolbar({
   setActiveCreator,
   notInProject,
   onToggleNotInProject,
+  showNotInProject = true,
   onReset,
   onQueryChange,
   onSearch,
@@ -232,10 +239,12 @@ export default function LibraryToolbar({
               Creator
             </Chip>
           )}
-          <Chip on={notInProject} onClick={() => onToggleNotInProject(!notInProject)}>
-            <TagIcon aria-hidden="true" />
-            Not in any project
-          </Chip>
+          {showNotInProject && (
+            <Chip on={notInProject} onClick={() => onToggleNotInProject(!notInProject)}>
+              <TagIcon aria-hidden="true" />
+              Not in any project
+            </Chip>
+          )}
           {hasFilter && (
             <button type="button" className="chip" onClick={onReset}>
               Reset

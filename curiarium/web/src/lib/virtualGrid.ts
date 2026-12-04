@@ -17,7 +17,7 @@ import type { Density } from "./density";
 
 /** Extra rows rendered above and below the viewport (and the column count). */
 export const OVERSCAN_ROWS = 2;
-/** Gap between cards and between rows, mirrored by `components.css` `.grid`. */
+/** Gap between cards and between rows, mirrored by `index.css` `.card-grid`. */
 export const GRID_GAP_PX = 12;
 
 /** The density-dependent width terms of one card, in CSS pixels. */
@@ -42,7 +42,9 @@ export const CARD_BOX: Record<Density, CardBox> = {
 /**
  * The card's density-independent vertical terms UNDER the square preview: the
  * name line (`--mv-lh-sm`, 18 px), the fact line's 2 px top margin and the fact
- * line itself (18 px).
+ * line itself (18 px). `virtualGrid.test.ts` parses `--mv-lh-sm` out of
+ * `index.css` and derives this term as `2 * lh + 2`, so a type-scale retune
+ * moves the estimate in the same commit instead of drifting silently.
  *
  * The card's two 1 px borders are deliberately NOT here. The preview is
  * `aspect-ratio: 1/1` inside those borders, so it measures `columnWidth - 2`

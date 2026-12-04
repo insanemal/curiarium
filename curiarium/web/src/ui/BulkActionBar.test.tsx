@@ -135,44 +135,73 @@ describe("BulkActionBar", () => {
     }
   });
 
+  it("keeps mockup 02's grammar: a tri-state box, the count, and Delete at the end", () => {
+    const { props } = renderBar({ count: 3, selectableCount: 249 });
+    const toolbar = screen.getByRole("toolbar");
+
+    // The select-all box is the tri-state control the mockup opens with: a
+    // partial selection is `indeterminate`, not `checked`.
+    const box = within(toolbar).getByRole("checkbox", { name: "Select all" }) as HTMLInputElement;
+    expect(box.indeterminate).toBe(true);
+    expect(box.checked).toBe(false);
+    expect(within(toolbar).getByText("3 selected")).toBeTruthy();
+    expect(within(toolbar).getByRole("button", { name: "Select all 249" })).toBeTruthy();
+
+    // The one run separator sits after `Clear`, before the first verb - never
+    // before `Delete…` as 3b shipped it.
+    const children = Array.from(toolbar.children) as HTMLElement[];
+    const clearIndex = children.findIndex(child => child.textContent === "Clear");
+    expect(children[clearIndex + 1].className).toBe("divider");
+    expect(children[clearIndex + 2].textContent).toBe("Move…");
+    // The spacer pushes the destructive verb to the far end.
+    const downloadIndex = children.findIndex(child => child.textContent === "Download");
+    expect(children[downloadIndex + 1].className).toBe("grow");
+    expect(children[downloadIndex + 2].textContent).toBe("Delete…");
+
+    // Pressing the box toggles the loaded selection: some -> all, all -> none.
+    fireEvent.click(box);
+    expect(props.onSelectAll).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders the select-all box checked, and clears when it is pressed again", () => {
+    const { props } = renderBar({ count: 4, selectableCount: 4 });
+
+    const box = screen.getByRole("checkbox", { name: "Select all" }) as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    expect(box.indeterminate).toBe(false);
+
+    fireEvent.click(box);
+    expect(props.onClear).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps ONE tab stop and moves it with the arrow keys", () => {
     renderBar();
-
-    const stops = screen
-      .getAllByRole("button")
-      .filter(button => button.tabIndex === 0)
-      .map(button => button.textContent);
-    expect(stops).toHaveLength(1);
-    expect(stops[0]).toBe("Select all 249");
-
     const toolbar = screen.getByRole("toolbar");
+
+    /** The labels of the controls currently holding the roving tab stop. */
+    const stops = (): (string | null)[] =>
+      Array.from(toolbar.querySelectorAll<HTMLElement>("[data-bar-action]"))
+        .filter(control => control.tabIndex === 0)
+        .map(control => control.getAttribute("aria-label") ?? control.textContent);
+
+    // The tri-state box is the first stop; the verbs follow in grammar order.
+    expect(stops()).toEqual(["Select all"]);
+
     fireEvent.keyDown(toolbar, { key: "ArrowRight" });
-    expect(
-      screen
-        .getAllByRole("button")
-        .filter(button => button.tabIndex === 0)
-        .map(button => button.textContent),
-    ).toEqual(["Clear"]);
+    expect(stops()).toEqual(["Select all 249"]);
+
+    fireEvent.keyDown(toolbar, { key: "ArrowRight" });
+    expect(stops()).toEqual(["Clear"]);
 
     fireEvent.keyDown(toolbar, { key: "End" });
-    expect(
-      screen
-        .getAllByRole("button")
-        .filter(button => button.tabIndex === 0)
-        .map(button => button.textContent),
-    ).toEqual(["Delete…"]);
+    expect(stops()).toEqual(["Delete…"]);
 
-    // End then one more step wraps back to the first action, not off the end.
+    // End then one more step wraps back to the first stop, not off the end.
     fireEvent.keyDown(toolbar, { key: "ArrowRight" });
-    expect(
-      screen
-        .getAllByRole("button")
-        .filter(button => button.tabIndex === 0)
-        .map(button => button.textContent),
-    ).toEqual(["Select all 249"]);
+    expect(stops()).toEqual(["Select all"]);
 
     fireEvent.keyDown(toolbar, { key: "Home" });
-    expect(screen.getByRole("button", { name: "Select all 249" }).tabIndex).toBe(0);
+    expect(screen.getByRole("checkbox", { name: "Select all" }).tabIndex).toBe(0);
   });
 
   it("lists one failure line per asset without offering a retry", () => {

@@ -406,6 +406,12 @@ html, body, #root { height: 100%; }
      Ported token-for-token from the design mockup's `.toolbar` / `.sticky-bar` /
      `.selbar` / `.grid` / `.card` / `.table` / `.rowthumb` / `.split` blocks.
      Every colour is a --mv-* token and every length is a token or a 4px multiple.
+     One deliberate rename: the mockup's `.grid` is this sheet's `.card-grid`.
+     `grid` is a Tailwind utility, and `@apply grid` resolves to a same-named
+     `@layer components` class, so `.grid` silently inlined the card grid into
+     every component that applied it (`.avatar`, `.brand-mark`, the rail's
+     chevrons, the review thumbnails, …). `noComponentUtilityCollision.test.ts`
+     keeps a component class off every utility name this sheet applies.
 
      The card's box is where the virtualiser's arithmetic and the pixels meet, so
      it is the one place in this sheet that MUST read the density tokens:
@@ -413,7 +419,7 @@ html, body, #root { height: 100%; }
      body's padding, and `lib/virtualGrid.ts` carries the same four numbers as
      `CARD_BOX` to derive the row estimate from. `virtualGrid.test.ts` parses
      this file and fails if the two disagree. */
-  .grid {
+  .card-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(var(--mv-card-min), 1fr));
     gap: 12px;
@@ -462,7 +468,7 @@ html, body, #root { height: 100%; }
   .card:hover .over,
   .card:focus-within .over,
   .card.is-selected .over,
-  .grid.has-selection .over { opacity: 1; }
+  .card-grid.has-selection .over { opacity: 1; }
   .card .over .check {
     background: color-mix(in srgb, var(--mv-surface-1) 85%, transparent);
   }
@@ -625,6 +631,9 @@ html, body, #root { height: 100%; }
   }
   .subfolder-row-head:hover { background: var(--mv-hover); }
   .subfolder-row-head .n { color: var(--mv-text); font-weight: 500; }
+  /* `.subtle` is the disclosure's one-line name preview. The list's own
+     "No directory on disk" note uses the shared `.text-subtle` utility
+     instead (SubfolderRow), because the ellipsis rules here would clip it. */
   .subfolder-row-head .subtle {
     color: var(--mv-text-subtle);
     overflow: hidden;
@@ -653,13 +662,20 @@ html, body, #root { height: 100%; }
     flex: none;
   }
 
-  /* A primary button with a chevron button beside it, one shape. */
+  /* A primary button with a chevron button beside it, one shape.
+     Each half is wrapped: the primary by `AddFilesControl`'s span (so it can
+     hold the ref focus returns to) and the chevron by `Menu`'s wrapper. The
+     selectors walk to each wrapper's own button, because `.split .btn:first-child`
+     matched BOTH halves (each is its wrapper's first child) and squared all four
+     corners, drawing the seam on the primary's outer edge too. The dialog's
+     scrim is a later sibling of the menu wrapper, so `:last-child` is not used
+     either. */
   .split { display: inline-flex; }
-  .split .btn:first-child {
+  .split > span > .btn {
     border-top-right-radius: 0;
     border-bottom-right-radius: 0;
   }
-  .split .btn:last-child {
+  .split > div > .btn {
     border-top-left-radius: 0;
     border-bottom-left-radius: 0;
     padding: 0 var(--mv-space-2);

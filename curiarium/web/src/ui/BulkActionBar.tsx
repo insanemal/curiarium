@@ -3,6 +3,7 @@ import { Fragment, useRef, useState, type KeyboardEvent, type ReactElement } fro
 import type { BatchFailure } from "../lib/api";
 import Banner from "./primitives/Banner";
 import Button from "./primitives/Button";
+import Checkbox from "./primitives/Checkbox";
 
 export type BulkActionBarProps = {
   /** Contribute capability: tags, metadata and project membership.
@@ -46,20 +47,27 @@ type BarAction = {
   divider?: boolean;
 };
 
+/** The verbs after the selection controls; the mockup's one `│` sits before the
+ *  first of these, never before `Delete…`. */
+const VERB_KEYS = new Set(["move", "edit", "project", "download", "unproject", "delete"]);
+
 /**
  * The selection bar: what replaces the toolbar while a selection exists.
  *
- * It is the design's grammar - "3 selected · Select all 249 · Clear | Move… ·
- * Edit tags & details… · Add to project… · Download | Delete…" - and the two
- * things that made the bar it replaces a form rather than a bar are gone: the
- * target-folder picker and the tag text field now live in the Move and Edit
- * dialogs they belong to, so the bar is one row of verbs and nothing that can
- * disagree with a dialog about what it is about to do.
+ * It is the design's grammar - the tri-state `Select all` box · "3 selected" ·
+ * "Select all 249" · "Clear" │ "Move…" · "Edit tags & details…" · "Add to
+ * project…" · "Download" ⟨spacer⟩ "Delete…" - and the two things that made the
+ * bar it replaces a form rather than a bar are gone: the target-folder picker
+ * and the tag text field now live in the Move and Edit dialogs they belong to,
+ * so the bar is one row of verbs and nothing that can disagree with a dialog
+ * about what it is about to do. The spacer is what pushes `Delete…` to the far
+ * end; without it the destructive verb sat against `Download` (3b shipped
+ * that, and the `grow` rule had no consumer).
  *
  * `role="toolbar"` with ONE tab stop: a toolbar is a composite widget, so
- * Left/Right/Home/End move between its actions and Tab enters and leaves it
- * once. Without the roving stop, eleven buttons put eleven tab stops between a
- * keyboard user and the grid they came from.
+ * Left/Right/Home/End move between its controls - the tri-state box included -
+ * and Tab enters and leaves it once. Without the roving stop, eleven controls
+ * put eleven tab stops between a keyboard user and the grid they came from.
  */
 export default function BulkActionBar({
   canContribute,
@@ -90,9 +98,13 @@ export default function BulkActionBar({
 
   if (count <= 0) return null;
 
+  const allSelected = selectableCount > 0 && count >= selectableCount;
+  const someSelected = !allSelected;
+
   // The roving stop covers EVERY control in the bar, not only the verbs: a
   // selection that put "Select all" and "Clear" outside the ring would leave
-  // two extra tab stops behind the one the toolbar promises.
+  // two extra tab stops behind the one the toolbar promises. The tri-state box
+  // is the first stop, so every button's index is one past its `actions` index.
   const actions: BarAction[] = [
     { key: "select-all", label: `Select all ${selectableCount}`, onClick: onSelectAll, variant: "ghost" },
     { key: "clear", label: "Clear", onClick: onClear, variant: "ghost" },
@@ -108,26 +120,37 @@ export default function BulkActionBar({
     actions.push({ key: "unproject", label: "Remove from project", onClick: onRemoveFromProject });
   }
   if (canDelete) {
-    actions.push({ key: "delete", label: "Delete…", onClick: onDelete, variant: "danger-ghost", divider: true });
+    actions.push({ key: "delete", label: "Delete…", onClick: onDelete, variant: "danger-ghost" });
   }
+
+  // Mockup 02's one run separator: after `Clear`, before the first verb.
+  let verbStarted = false;
+  const stops = actions.map(action => {
+    if (VERB_KEYS.has(action.key) && !verbStarted) {
+      verbStarted = true;
+      return { ...action, divider: true };
+    }
+    return action;
+  });
 
   // The roving index is clamped only for the first render, before any action
   // list change could leave it past the end.
-  const activeIndex = Math.max(0, Math.min(active, actions.length - 1));
+  const totalStops = stops.length + 1;
+  const activeIndex = Math.max(0, Math.min(active, totalStops - 1));
 
-  const focusAction = (index: number): void => {
-    const buttons = toolbarRef.current?.querySelectorAll<HTMLButtonElement>("[data-bar-action]");
-    buttons?.[index]?.focus();
+  const focusStop = (index: number): void => {
+    const controls = toolbarRef.current?.querySelectorAll<HTMLElement>("[data-bar-action]");
+    controls?.[index]?.focus();
   };
 
   const move = (index: number): void => {
-    const next = (index + actions.length) % actions.length;
+    const next = (index + totalStops) % totalStops;
     setActive(next);
-    focusAction(next);
+    focusStop(next);
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
-    if (!actions.length) return;
+    if (!totalStops) return;
     switch (event.key) {
       case "ArrowRight":
         event.preventDefault();
@@ -143,7 +166,7 @@ export default function BulkActionBar({
         break;
       case "End":
         event.preventDefault();
-        move(actions.length - 1);
+        move(totalStops - 1);
         break;
       default:
     }
@@ -159,20 +182,30 @@ export default function BulkActionBar({
         className="selbar"
         onKeyDown={handleKeyDown}
       >
+        <Checkbox
+          ariaLabel="Select all"
+          checked={allSelected}
+          indeterminate={someSelected}
+          onChange={() => (allSelected ? onClear() : onSelectAll())}
+          tabIndex={activeIndex === 0 ? 0 : -1}
+          data-bar-action=""
+        />
         <span className="what">{count} selected</span>
         {busy && (
           <span role="status" className="text-accent">
             {busy.label} {busy.count} items…
           </span>
         )}
-        {actions.map((action, index) => (
+        {stops.map((action, index) => (
           <Fragment key={action.key}>
             {action.divider && <span className="divider" aria-hidden="true" />}
+            {/* Mockup 02: the destructive verb sits at the far end. */}
+            {action.key === "delete" && <span className="grow" aria-hidden="true" />}
             <Button
               size="sm"
               variant={action.variant ?? "secondary"}
               loading={disabled}
-              tabIndex={index === activeIndex ? 0 : -1}
+              tabIndex={index + 1 === activeIndex ? 0 : -1}
               data-bar-action=""
               onClick={action.onClick}
             >
