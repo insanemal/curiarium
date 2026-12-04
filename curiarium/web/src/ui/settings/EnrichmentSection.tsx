@@ -1,6 +1,7 @@
 import type { ReactElement } from "react";
 
 import type { AppSettings } from "../../lib/settings";
+import Panel from "../primitives/Panel";
 import ImportCookiesCard from "./ImportCookiesCard";
 import type { CookieDraft } from "./ImportsSection";
 import SectionHeader from "./SectionHeader";
@@ -61,7 +62,7 @@ export default function EnrichmentSection({
         onBack={onBack}
       />
 
-      <div className="rounded-lg border border-panel bg-panel-soft p-4 flex flex-col gap-2">
+      <Panel gap={2}>
         <label className="text-xs flex items-center gap-2">
           <input
             type="checkbox"
@@ -76,7 +77,7 @@ export default function EnrichmentSection({
             ? "Stored in this browser until you clear it."
             : "Forgotten when you close this tab."}
         </p>
-      </div>
+      </Panel>
 
       <ImportCookiesCard
         label="MakerWorld"

@@ -931,7 +931,7 @@ describe("BundleReviewView filters", () => {
 });
 
 describe("BundleReviewView confidence", () => {
-  it("gives each confidence its own colour", () => {
+  it("gives each confidence its own tone", () => {
     renderView(makeState({ report: makeReport([moai, mediumDragon, cableClip]) }));
 
     // The cell's own class, scoped to its row: its `title` is now the actable
@@ -945,16 +945,16 @@ describe("BundleReviewView confidence", () => {
     const medium = cell(mediumDragon.key);
     const low = cell(cableClip.key);
 
-    expect(high.className).toContain("text-emerald-400");
-    expect(medium.className).toContain("text-amber-400");
+    expect(high.dataset.tone).toBe("success");
+    expect(medium.dataset.tone).toBe("warning");
     // Low is deliberately the muted zinc, not amber: amber now means "medium,
     // worth a look", so amber on ~117 low rows would drown that signal.
-    expect(low.className).toContain("text-zinc-500");
+    expect(low.dataset.tone).toBe("neutral");
 
-    // Three distinct colours, not three spans sharing one: a two-way
-    // `confidenceClass` collapses two of these into one string.
-    const classNames = [high, medium, low].map(node => node.className);
-    expect(new Set(classNames).size).toBe(3);
+    // Three distinct tones, not three spans sharing one: a two-way
+    // `confidenceTone` collapses two of these into one string.
+    const tones = [high, medium, low].map(node => node.dataset.tone);
+    expect(new Set(tones).size).toBe(3);
   });
 });
 

@@ -1,4 +1,6 @@
 import Field from "../primitives/Field";
+import Panel from "../primitives/Panel";
+import SectionLabel from "../primitives/SectionLabel";
 import RegenerateThumbsAction from "../review/RegenerateThumbsAction";
 import SnapshotCard from "./SnapshotCard";
 import StorageCapabilitiesCard from "./StorageCapabilitiesCard";
@@ -53,7 +55,7 @@ export default function StorageSection({ storage, onUnauthorized, onBack }: Prop
         <button className="text-sm px-3 py-2 rounded-md border border-panel-strong" onClick={onBack}>Back</button>
       </div>
 
-      <div className="rounded-lg border border-panel bg-panel-soft p-4 flex flex-col gap-4">
+      <Panel gap={4}>
         <div>
           <div className="text-lg font-semibold">Path template</div>
           <p className="text-sm opacity-70">
@@ -95,7 +97,7 @@ export default function StorageSection({ storage, onUnauthorized, onBack }: Prop
           ))}
         </div>
         <div className="rounded-md border border-dashed border-panel-strong p-3">
-          <div className="text-[10px] uppercase tracking-wide text-muted">Example path</div>
+          <div><SectionLabel>Example path</SectionLabel></div>
           <div className="mt-1 break-all font-mono text-xs">{draftSample || storageSample || "Enter a template to preview its path"}</div>
         </div>
         <div className="flex items-center gap-3 flex-wrap">
@@ -108,7 +110,7 @@ export default function StorageSection({ storage, onUnauthorized, onBack }: Prop
           </button>
           {storageStatus && <span className="text-xs opacity-80">{storageStatus}</span>}
         </div>
-      </div>
+      </Panel>
 
       {/* The storage rescan and its failure report are work on the library,
           not configuration: they live in REVIEW → Missing files, and emptying
@@ -136,10 +138,7 @@ export default function StorageSection({ storage, onUnauthorized, onBack }: Prop
           doors - two modes, one operation, one path - because filling a blank
           and re-encoding a small thumb are different jobs on the same route. */}
       {storage.canManage && (
-        <div
-          className="rounded-lg border border-panel bg-panel-soft p-4 flex flex-col gap-3"
-          data-thumbs-card="true"
-        >
+        <Panel data-thumbs-card="true">
           <div>
             <div className="text-lg font-semibold">Thumbnails</div>
             <p className="text-sm opacity-70">
@@ -164,7 +163,7 @@ export default function StorageSection({ storage, onUnauthorized, onBack }: Prop
               onUnauthorized={onUnauthorized}
             />
           </div>
-        </div>
+        </Panel>
       )}
     </div>
   );

@@ -36,7 +36,6 @@ vi.mock("../LightBurnPreview", () => ({
 
 import { type Asset, type PreparedPrint } from "../../lib/api";
 import { PreparedPrintSummary, renderPreviewContent } from "./preview";
-import { PREVIEW_MISSING, PREVIEW_THUMB_MISSING } from "../PreviewThumb";
 
 afterEach(cleanup);
 
@@ -142,7 +141,7 @@ describe("renderPreviewContent card thumb fallback", () => {
   it("an image with no thumb_url shows the shared placeholder, not a broken glyph", () => {
     render(renderPreviewContent(cardAsset({}), "card", "dark"));
 
-    expect(screen.getByText(PREVIEW_THUMB_MISSING)).toBeTruthy();
+    expect(screen.getByText("Not rendered yet")).toBeTruthy();
     expect(screen.queryByRole("img")).toBeNull();
   });
 
@@ -154,7 +153,7 @@ describe("renderPreviewContent card thumb fallback", () => {
     const img = screen.getByRole("img", { name: "photo.jpg" });
     fireEvent.error(img);
 
-    expect(screen.getByText(PREVIEW_THUMB_MISSING)).toBeTruthy();
+    expect(screen.getByText("Not rendered yet")).toBeTruthy();
     expect(container.querySelector("img")).toBeNull();
   });
 
@@ -169,12 +168,12 @@ describe("renderPreviewContent card thumb fallback", () => {
 
     fireEvent.error(screen.getByRole("img", { name: "x.stl" }));
 
-    expect(await screen.findByText(PREVIEW_MISSING)).toBeTruthy();
+    expect(await screen.findByText("Not rendered yet")).toBeTruthy();
     expect(container.querySelector("img")).toBeNull();
     expect(modelSnapshotProps).toHaveLength(0);
   });
 
-  it("a non-image kind with no thumb keeps the existing No preview sentence", () => {
+  it("a non-image kind with no thumb says no preview FOR ITS EXTENSION", () => {
     const { container } = render(
       renderPreviewContent(
         cardAsset({ filename: "x.skp", mime: "application/octet-stream" }),
@@ -183,7 +182,9 @@ describe("renderPreviewContent card thumb fallback", () => {
       ),
     );
 
-    expect(screen.getByText("No preview")).toBeTruthy();
+    // `skp` is a kind that never renders in this app, so it names its extension
+    // rather than claiming a render is merely pending.
+    expect(screen.getByText("No preview for SKP")).toBeTruthy();
     expect(container.querySelector("img")).toBeNull();
   });
 });

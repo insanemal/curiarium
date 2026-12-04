@@ -84,7 +84,7 @@ export default function OperationProgress(props: Props): React.ReactElement {
       )}
       {pollFailure !== null && (
         <span
-          className="review-detail-reason text-red-500"
+          className="review-detail-reason text-danger"
           role="alert"
           {...flagged("poll-failure")}
         >
@@ -102,7 +102,7 @@ export default function OperationProgress(props: Props): React.ReactElement {
         <span {...flagged("result")}>{doneLine(operation, plan)}</span>
       )}
       {operation.status === "failed" && operation.error !== null && (
-        <span className="review-detail-reason text-red-500" role="alert" {...flagged("error")}>
+        <span className="review-detail-reason text-danger" role="alert" {...flagged("error")}>
           {operation.error}
         </span>
       )}
@@ -122,7 +122,7 @@ export default function OperationProgress(props: Props): React.ReactElement {
       )}
       {undoFailure !== null && (
         <span
-          className="review-detail-reason text-red-500"
+          className="review-detail-reason text-danger"
           role="alert"
           {...flagged("undo-failure")}
         >

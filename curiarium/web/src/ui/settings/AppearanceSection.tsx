@@ -8,6 +8,7 @@ import {
   type PreviewMode,
   type ThemeId,
 } from "../../lib/settings";
+import Panel from "../primitives/Panel";
 import SectionHeader from "./SectionHeader";
 
 const THEME_SWATCHES: Record<ThemeId, string> = {
@@ -88,7 +89,7 @@ export default function AppearanceSection({ settings, onChange, onBack }: Props)
         onBack={onBack}
       />
 
-      <section className="rounded-lg border border-panel bg-panel-soft p-4 flex flex-col gap-3">
+      <Panel as="section">
         <h3 className="text-lg font-semibold">Theme</h3>
         {THEME_OPTIONS.map(option => {
           const selected = settings.theme.selected === option.id;
@@ -128,9 +129,9 @@ export default function AppearanceSection({ settings, onChange, onBack }: Props)
             </label>
           );
         })}
-      </section>
+      </Panel>
 
-      <section className="rounded-lg border border-panel bg-panel-soft p-4 flex flex-col gap-3">
+      <Panel as="section">
         <h3 className="text-lg font-semibold">Density</h3>
         {DENSITY_OPTIONS.map(option => {
           const selected = density === option.id;
@@ -156,9 +157,9 @@ export default function AppearanceSection({ settings, onChange, onBack }: Props)
             </label>
           );
         })}
-      </section>
+      </Panel>
 
-      <section className="rounded-lg border border-panel bg-panel-soft p-4 flex flex-col gap-3">
+      <Panel as="section">
         <h3 className="text-lg font-semibold">Model previews</h3>
         <div className="grid gap-3">
           {PREVIEW_OPTIONS.map(option => (
@@ -188,7 +189,7 @@ export default function AppearanceSection({ settings, onChange, onBack }: Props)
         <p className="text-xs opacity-70">
           Embedded 3MF thumbnails and previously generated server thumbnails are always used when available.
         </p>
-      </section>
+      </Panel>
     </div>
   );
 }

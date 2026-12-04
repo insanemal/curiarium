@@ -13,7 +13,9 @@ import {
   normaliseNotes,
 } from "../../lib/metadataValidation";
 import FolderPicker from "../FolderPicker";
+import SectionLabel from "../primitives/SectionLabel";
 import TagInput from "../TagInput";
+import { formatUnknown } from "../primitives/unknown";
 
 type Props = {
   asset: Asset;
@@ -178,7 +180,7 @@ export default function AssetDetailsEditor({
       {canDelete && (
         <div className="flex flex-col gap-1">
           <label className="flex flex-col gap-1">
-            <span className="text-[10px] uppercase tracking-wide text-muted">Name</span>
+            <SectionLabel>Name</SectionLabel>
             <input
               aria-label="Name"
               value={nameValue}
@@ -192,7 +194,7 @@ export default function AssetDetailsEditor({
             />
           </label>
           {nameError && (
-            <p role="alert" className="text-xs text-red-700 dark:text-red-300">
+            <p role="alert" className="text-xs text-danger">
               {nameError}
             </p>
           )}
@@ -232,7 +234,7 @@ export default function AssetDetailsEditor({
       {canContribute ? (
         <div className="flex flex-col gap-2">
           <label className="flex flex-col gap-1">
-            <span className="text-[10px] uppercase tracking-wide text-muted">Creator</span>
+            <SectionLabel>Creator</SectionLabel>
             <input
               value={creatorValue}
               onChange={event => {
@@ -244,13 +246,13 @@ export default function AssetDetailsEditor({
               placeholder="Designer or source"
             />
             {creatorError && (
-              <p role="alert" className="text-xs text-red-700 dark:text-red-300">
+              <p role="alert" className="text-xs text-danger">
                 {creatorError}
               </p>
             )}
           </label>
           <label className="flex flex-col gap-1">
-            <span className="text-[10px] uppercase tracking-wide text-muted">Notes</span>
+            <SectionLabel>Notes</SectionLabel>
             <textarea
               value={notesValue}
               onChange={event => {
@@ -262,7 +264,7 @@ export default function AssetDetailsEditor({
               placeholder="Add some details about this asset"
             />
             {notesError && (
-              <p role="alert" className="text-xs text-red-700 dark:text-red-300">
+              <p role="alert" className="text-xs text-danger">
                 {notesError}
               </p>
             )}
@@ -287,8 +289,8 @@ export default function AssetDetailsEditor({
       ) : (
         <div className="flex flex-col gap-2">
           <div className="text-xs">
-            <span className="block text-[10px] uppercase text-muted">Creator</span>
-            {asset.creator || "Not set"}
+            <SectionLabel className="block">Creator</SectionLabel>
+            {formatUnknown(asset.creator)}
           </div>
           {asset.creator && <div className="text-xs text-muted">By {asset.creator}</div>}
           {asset.created_by && <div className="text-xs text-muted">Added by {asset.created_by}</div>}

@@ -1,5 +1,6 @@
 import React from "react";
 import { reloadWithFreshChunks } from "../lib/reload";
+import Panel from "./primitives/Panel";
 
 export type ErrorBoundaryProps = {
   children: React.ReactNode;
@@ -93,14 +94,11 @@ export default class ErrorBoundary extends React.Component<
     }
 
     return (
-      <div
-        role="alert"
-        className="rounded-lg border border-panel bg-panel-soft p-4 flex flex-col gap-3"
-      >
+      <Panel role="alert">
         <div className="text-lg font-semibold">{copy.title}</div>
         <p className="text-sm text-muted">{copy.body}</p>
         <div className="flex flex-wrap items-center gap-2">{this.renderActions(chunkFailed)}</div>
-      </div>
+      </Panel>
     );
   }
 }

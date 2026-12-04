@@ -1,3 +1,5 @@
+import Panel from "./primitives/Panel";
+
 /** Mirrors the notice AuditLog shows for a 403, so both read the same. */
 const FORBIDDEN_NOTICE = "Administrator access required.";
 
@@ -7,9 +9,9 @@ const FORBIDDEN_NOTICE = "Administrator access required.";
  */
 export default function NotPermitted() {
   return (
-    <div className="rounded-lg border border-panel bg-panel-soft p-4 flex flex-col gap-3">
+    <Panel>
       <div className="text-lg font-semibold">Not permitted</div>
       <p className="text-sm text-muted">{FORBIDDEN_NOTICE}</p>
-    </div>
+    </Panel>
   );
 }

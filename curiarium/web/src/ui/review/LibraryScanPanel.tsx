@@ -1,3 +1,4 @@
+import Panel from "../primitives/Panel";
 import LibraryScanFailures from "./LibraryScanFailures";
 import ScanStorageAction from "./ScanStorageAction";
 import type { LibraryScanState } from "./useLibraryScan";
@@ -40,7 +41,7 @@ export default function LibraryScanPanel({
   const { scan } = state;
 
   return (
-    <div className="rounded-lg border border-panel bg-panel-soft p-4 flex flex-col gap-3" data-library-scan>
+    <Panel data-library-scan>
       <div>
         <div className="text-lg font-semibold">Files added from outside Curiarium</div>
         <p className="text-sm opacity-70">
@@ -57,6 +58,6 @@ export default function LibraryScanPanel({
         onUnauthorized={onUnauthorized}
       />
       {scan && <LibraryScanFailures failed={scan.failed} errors={scan.errors} />}
-    </div>
+    </Panel>
   );
 }

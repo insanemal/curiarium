@@ -68,8 +68,13 @@ export default function ConfirmDialog({
     wrapTab(root, DRAWER_TABBABLE_SELECTOR, event);
   };
 
+  // The one destructive button that is not the `Button` primitive: 2a's type
+  // forbids a disabled `primary` (`DisabledButtonProps.variant` excludes it),
+  // and this control is `disabled={busy || confirmDisabled}` with `danger`
+  // false by default - so splitting it into two arms would restyle a dialog
+  // state that already moves focus to Cancel.
   const confirmClasses = danger
-    ? "bg-red-600 text-white"
+    ? "bg-danger-solid text-danger-contrast"
     : "bg-accent hover:bg-accent-strong";
 
   // A caller passes text for the common one-line body and a node when the body

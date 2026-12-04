@@ -311,7 +311,7 @@ export default function SupportingFilesPanel({
                         Cancel
                       </button>
                       {fileRenameError && (
-                        <p role="alert" className="w-full text-xs text-red-700 dark:text-red-300">
+                        <p role="alert" className="w-full text-xs text-danger">
                           {fileRenameError}
                         </p>
                       )}
@@ -370,7 +370,7 @@ export default function SupportingFilesPanel({
                             {canDelete && (
                               <button
                                 type="button"
-                                className="text-red-700 dark:text-red-300"
+                                className="text-danger"
                                 onClick={() => removeRelatedFile(file)}
                               >
                                 Remove

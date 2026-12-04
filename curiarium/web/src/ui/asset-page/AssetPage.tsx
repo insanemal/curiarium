@@ -41,6 +41,7 @@ import { extOf, formatMissingSince } from "../asset-grid/assetGridMeta";
 import { useAssetActions } from "../asset-grid/useAssetActions";
 import AssetFacts from "./AssetFacts";
 import AssetNav from "./AssetNav";
+import Button from "../primitives/Button";
 import { useAssetDetail } from "./useAssetDetail";
 
 export type AssetPageProps = {
@@ -444,7 +445,7 @@ export default function AssetPage({
       if (textError !== null) {
         return (
           <div className="flex flex-col items-center gap-2 p-4 text-center text-sm text-muted">
-            <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+            <p role="alert" className="text-sm text-danger">
               {textError}
             </p>
             <FileDownloadLink
@@ -547,7 +548,7 @@ export default function AssetPage({
       )}
 
       {asset.missing_since && (
-        <p role="status" className="text-xs text-red-700 dark:text-red-300">
+        <p role="status" className="text-xs text-danger">
           File missing from storage since {formatMissingSince(asset.missing_since)}.
         </p>
       )}
@@ -620,13 +621,9 @@ export default function AssetPage({
             dialog. It routes through the same hook method the card menu calls,
             which is what keeps the target set (and the capability) identical. */}
         {canDelete && (
-          <button
-            type="button"
-            className="rounded-md border border-red-400/70 px-3 py-2 text-sm text-red-700 dark:text-red-300"
-            onClick={() => actions.removeAsset(asset)}
-          >
+          <Button variant="danger-ghost" onClick={() => actions.removeAsset(asset)}>
             Delete…
-          </button>
+          </Button>
         )}
       </div>
 

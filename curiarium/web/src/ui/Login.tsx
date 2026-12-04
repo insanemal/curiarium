@@ -12,6 +12,7 @@ import {
 } from "../lib/api";
 import { logoForTheme } from "../lib/brand";
 import { ResolvedTheme } from "../lib/settings";
+import Banner from "./primitives/Banner";
 import Button from "./primitives/Button";
 import Field from "./primitives/Field";
 import FirstRunSetup from "./FirstRunSetup";
@@ -234,14 +235,14 @@ export default function Login({ onSuccess, apiUp, theme, ssoError }: Props) {
         <p className="text-sm text-muted">{headerCopy}</p>
       </div>
       {apiUp === false && (
-        <div className="mb-4 rounded-md bg-red-100 text-red-900 dark:bg-red-900/30 dark:text-red-100 px-3 py-2 text-sm">
+        <Banner tone="danger" className="mb-4">
           API appears offline. Ensure the API service is running.
-        </div>
+        </Banner>
       )}
       {error && (
-        <div className="mb-4 rounded-md bg-red-100 text-red-900 dark:bg-red-900/30 dark:text-red-100 px-3 py-2 text-sm">
+        <Banner tone="danger" className="mb-4">
           {error}
-        </div>
+        </Banner>
       )}
       {firstRunReason && (
         <p className="mb-4 text-sm text-muted" role="status">
@@ -252,9 +253,9 @@ export default function Login({ onSuccess, apiUp, theme, ssoError }: Props) {
       {/* Only the frozen copy table above can reach here; the API's own error
           detail is never rendered. */}
       {ssoMessage && (
-        <div className="mt-4 rounded-md bg-red-100 text-red-900 dark:bg-red-900/30 dark:text-red-100 px-3 py-2 text-sm">
+        <Banner tone="danger" className="mt-4">
           {ssoMessage}
-        </div>
+        </Banner>
       )}
     </div>
   );

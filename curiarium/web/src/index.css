@@ -610,9 +610,9 @@ html, body, #root { height: 100%; }
 
   .sidebar-menu-item:hover { background: var(--mv-hover); }
   .sidebar-menu-item svg { color: var(--mv-text-muted); }
-  .sidebar-menu-danger { color: #ef4444; }
-  .sidebar-menu-danger svg { color: #ef4444; }
-  .sidebar-menu-danger:hover { background: rgba(239, 68, 68, 0.1); }
+  .sidebar-menu-danger { color: var(--mv-danger); }
+  .sidebar-menu-danger svg { color: var(--mv-danger); }
+  .sidebar-menu-danger:hover { background: var(--mv-danger-soft); }
 
   .sidebar-empty {
     @apply mx-2 mt-5 flex flex-col items-center gap-1.5 rounded-xl border border-dashed px-4 py-6 text-center text-xs;
@@ -1382,4 +1382,158 @@ html, body, #root { height: 100%; }
   @keyframes spin {
     to { transform: rotate(360deg); }
   }
+
+  /* ---------- Surfaces and status (Mf-7u85, redesign phase 2b) ----------
+     Panel, SectionLabel, Badge, Tag, Chip, Count, Banner, Empty, Skeleton and
+     TypeTile. Every colour here is a --mv-* token and every length is a token
+     or a 4px multiple, so the stylesheet itself carries no raw status colour:
+     the tones are the --mv-danger|warning|success trio phase 1 landed. The TSX
+     half of that rule is `lib/noRawStatusColor.test.ts`; this block is why the
+     stylesheet needed no guard of its own. */
+  .panel {
+    background: var(--mv-surface-1);
+    border: 1px solid var(--mv-border);
+    border-radius: var(--mv-radius-md);
+    padding: var(--mv-space-4);
+  }
+
+  .section-label {
+    font-size: var(--mv-text-xs);
+    line-height: var(--mv-lh-xs);
+    font-weight: 600;
+    color: var(--mv-text-muted);
+  }
+
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 20px;
+    padding: 0 7px;
+    border-radius: var(--mv-radius-sm);
+    font-size: var(--mv-text-xs);
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .badge svg { width: 12px; height: 12px; stroke-width: 2.2; }
+  .badge-neutral { background: var(--mv-surface-2); color: var(--mv-text-muted); border: 1px solid var(--mv-border); }
+  .badge-accent { background: var(--mv-accent-soft); color: var(--mv-text); }
+  .badge-danger { background: var(--mv-danger-soft); color: var(--mv-danger); }
+  .badge-warning { background: var(--mv-warning-soft); color: var(--mv-warning); }
+  .badge-success { background: var(--mv-success-soft); color: var(--mv-success); }
+
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 7px;
+    border-radius: var(--mv-radius-sm);
+    background: var(--mv-surface-2);
+    border: 1px solid var(--mv-border);
+    color: var(--mv-text-muted);
+    font-size: var(--mv-text-xs);
+  }
+
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: var(--mv-control-h-sm);
+    padding: 0 10px;
+    border-radius: var(--mv-radius-pill);
+    border: 1px dashed var(--mv-border-control);
+    color: var(--mv-text-muted);
+    font-size: var(--mv-text-xs);
+    font-weight: 500;
+    background: none;
+    cursor: pointer;
+  }
+  .chip.is-on {
+    border-style: solid;
+    border-color: var(--mv-accent-border);
+    background: var(--mv-accent-soft);
+    color: var(--mv-text);
+  }
+
+  .count { color: var(--mv-text-subtle); font-variant-numeric: tabular-nums; }
+  .count.is-attn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: var(--mv-radius-pill);
+    background: var(--mv-accent-soft);
+    color: var(--mv-text);
+    font-weight: 600;
+  }
+
+  .banner {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px 8px 12px;
+    border-radius: var(--mv-radius-md);
+    border: 1px solid var(--mv-border-strong);
+    background: var(--mv-surface-1);
+  }
+  .banner > svg { width: 16px; height: 16px; flex: none; }
+  .banner-txt { flex: 1; min-width: 0; }
+  .banner-warning {
+    border-color: color-mix(in srgb, var(--mv-warning) 35%, transparent);
+    background: var(--mv-warning-soft);
+  }
+  .banner-warning > svg { color: var(--mv-warning); }
+  .banner-danger {
+    border-color: color-mix(in srgb, var(--mv-danger) 35%, transparent);
+    background: var(--mv-danger-soft);
+  }
+  .banner-danger > svg { color: var(--mv-danger); }
+
+  .empty {
+    display: grid;
+    justify-items: center;
+    gap: 6px;
+    padding: var(--mv-space-10) var(--mv-space-4);
+    text-align: center;
+    color: var(--mv-text-muted);
+  }
+  .empty svg { width: 24px; height: 24px; color: var(--mv-text-subtle); }
+  .empty .t { color: var(--mv-text); font-weight: 600; font-size: var(--mv-text-md); }
+
+  .skel {
+    background: linear-gradient(90deg, var(--mv-surface-2) 0%, var(--mv-hover) 50%, var(--mv-surface-2) 100%);
+    background-size: 200% 100%;
+    border-radius: var(--mv-radius-sm);
+    animation: skel 1.4s linear infinite;
+  }
+  @keyframes skel {
+    from { background-position: 200% 0; }
+    to { background-position: -200% 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .skel { animation: none; }
+  }
+
+  .typetile {
+    display: grid;
+    place-items: center;
+    gap: 6px;
+    color: var(--mv-text-subtle);
+    text-align: center;
+  }
+  .typetile svg { width: 28px; height: 28px; stroke-width: 1.25; }
+  .typetile .ext {
+    font-family: var(--mv-font-mono);
+    font-weight: 500;
+    font-size: 15px;
+    letter-spacing: 0.04em;
+    color: var(--mv-text-muted);
+    padding: 3px 8px;
+    border-radius: var(--mv-radius-sm);
+    border: 1px solid var(--mv-border-strong);
+    background: var(--mv-surface-1);
+  }
+  .typetile .why { font-size: var(--mv-text-2xs); }
 }

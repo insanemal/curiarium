@@ -37,7 +37,7 @@ export default function LibraryScanFailures({ failed, errors }: Props) {
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-3">
-        <p className="text-sm font-medium text-red-400">{headline(failed)}</p>
+        <p className="text-sm font-medium text-danger">{headline(failed)}</p>
         {errors.length > 0 && (
           <Button
             size="sm"

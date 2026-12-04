@@ -80,7 +80,7 @@ describe("StorageCapabilitiesCard", () => {
     expect(screen.getByText("The .snap directory is readable.")).toBeTruthy();
 
     const usable = screen.getByText("Usable");
-    expect(usable.className).toContain("text-emerald-400");
+    expect(usable.dataset.tone).toBe("success");
   });
 
   it("marks an unusable volume and keeps its reason", () => {
@@ -93,7 +93,7 @@ describe("StorageCapabilitiesCard", () => {
     renderCard(makeState(makeCapabilities(volume)));
 
     const notUsable = screen.getByText("Not usable");
-    expect(notUsable.className).toContain("text-red-400");
+    expect(notUsable.dataset.tone).toBe("danger");
     expect(screen.getByText("none")).toBeTruthy();
     expect(screen.getByText("No copy-on-write snapshot method is available here.")).toBeTruthy();
     expect(screen.queryByText(/Mounted at/)).toBeNull();

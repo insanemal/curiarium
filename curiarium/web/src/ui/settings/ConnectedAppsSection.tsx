@@ -2,6 +2,7 @@ import type { ReactElement } from "react";
 
 import { ENGRAVER_OPTIONS, SLICER_OPTIONS, type AppSettings } from "../../lib/settings";
 import { disabledWithReason } from "../primitives/disabled";
+import Panel from "../primitives/Panel";
 import Select from "../primitives/Select";
 import SectionHeader from "./SectionHeader";
 
@@ -43,7 +44,7 @@ export default function ConnectedAppsSection({ settings, onChange, onBack }: Pro
         onBack={onBack}
       />
 
-      <section className="rounded-lg border border-panel bg-panel-soft p-4 flex flex-col gap-4">
+      <Panel as="section" gap={4}>
         <h3 className="text-lg font-semibold">Slicer</h3>
         <p className="text-xs opacity-70">
           Requires the Slicer Bridge helper to be installed on each client to register
@@ -84,9 +85,9 @@ export default function ConnectedAppsSection({ settings, onChange, onBack }: Pro
         <p className="text-xs opacity-70">
           The Open in Slicer button launches the custom protocol with a signed download URL.
         </p>
-      </section>
+      </Panel>
 
-      <section className="rounded-lg border border-panel bg-panel-soft p-4 flex flex-col gap-4">
+      <Panel as="section" gap={4}>
         <h3 className="text-lg font-semibold">Engraving software</h3>
         <p className="text-xs opacity-70">
           Requires the Bridge helper to be installed on each client to register
@@ -129,7 +130,7 @@ export default function ConnectedAppsSection({ settings, onChange, onBack }: Pro
         <p className="text-xs opacity-70">
           The Open in Engraving Software button launches the custom protocol with a signed download URL.
         </p>
-      </section>
+      </Panel>
     </div>
   );
 }

@@ -4,6 +4,7 @@ import type { AssetCounts } from "../../lib/api/assets";
 import type { BundleReport } from "../../lib/api/bundles";
 import type { TrashList } from "../../lib/api/trash";
 import type { ReviewQueueKey } from "../../lib/route";
+import { formatCount } from "../primitives/unknown";
 import { needsDecision } from "./bundleRows";
 import type { BundleDetectState } from "./useBundleDetect";
 import type { MountImportState } from "./useMountImport";
@@ -74,7 +75,7 @@ export function trashBadgeCount(trash: TrashList | null): number | null {
 
 /** `null` is "not known yet", never zero. */
 export function formatReviewCount(count: number | null): string {
-  return count === null ? "\u2013" : String(count);
+  return formatCount(count);
 }
 
 /**

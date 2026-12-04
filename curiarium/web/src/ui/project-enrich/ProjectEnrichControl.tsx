@@ -239,7 +239,7 @@ export default function ProjectEnrichControl({
       )}
 
       {error !== null && (
-        <p role="alert" data-project-enrich-error="true" className="text-red-500">
+        <p role="alert" data-project-enrich-error="true" className="text-danger">
           {error}
         </p>
       )}

@@ -134,7 +134,7 @@ export default function AssetFilePreview({ assetId, file, onClose }: Props): Rea
       );
     }
     if (textLoading) return <p className="text-sm opacity-70">Loading preview...</p>;
-    if (textError) return <p role="alert" className="text-sm text-red-700 dark:text-red-300">{textError}</p>;
+    if (textError) return <p role="alert" className="text-sm text-danger">{textError}</p>;
     if (text === null) return null;
     if (isMarkdown) {
       return (

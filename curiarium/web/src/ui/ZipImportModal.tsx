@@ -2,6 +2,7 @@ import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ZipEntry } from "../lib/zipUtils";
 import { formatBytes } from "../lib/format";
 import { tabbableIn, wrapTab } from "../lib/focusTrap";
+import Banner from "./primitives/Banner";
 
 /**
  * What this prompt can Tab through.
@@ -457,9 +458,7 @@ function ZipImportModal({
           )}
 
           {error && (
-            <div className="text-sm text-red-600 border border-red-300 rounded-md px-3 py-2">
-              {error}
-            </div>
+            <Banner tone="danger">{error}</Banner>
           )}
         </div>
       </div>

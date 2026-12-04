@@ -1,9 +1,12 @@
+import { Archive, Box, File, FileText, Image, type LucideIcon } from "lucide-react";
+
 import {
   Asset,
   ListAssetsResult,
   listAssets,
   listProjectAssets,
 } from "../../lib/api";
+import { isImageAsset } from "../../lib/assetKinds";
 import type { FolderPathSegment } from "../../lib/folderTree";
 import { colsForWidth } from "../../lib/virtualGrid";
 
@@ -70,6 +73,59 @@ export function extOf(name: string) {
 
 export const MODEL_EXTS = new Set(["stl", "3mf", "step", "stp", "obj"]);
 export const LIGHTBURN_EXTS = new Set(["lbrn", "lbrn2"]);
+
+/** What `<TypeTile>` needs to say why a preview is not there. */
+export type PreviewTileSpec = {
+  ext: string | null;
+  icon: LucideIcon;
+  line: string;
+};
+
+/**
+ * THE one decision about what a missing preview says.
+ *
+ * The rule, in full: a kind that COULD have a preview (a model, a LightBurn
+ * file, an image) says "Not rendered yet"; any other kind says "No preview for
+ * <EXT>", naming the extension that will never render - or "No preview for this
+ * file" when the name carries no extension at all.
+ *
+ * Three older spellings retired into this one (F8): two of them told the same
+ * "a render is merely pending" story in different words, and the third claimed
+ * no preview was possible at all without ever naming the kind of file, so a
+ * reader could not tell which of the two situations they were looking at.
+ *
+ * The icon is the kind's own glyph rather than one "missing image" symbol
+ * (DESIGN-SYSTEM §6.9's one-icon-per-concept table, and the mockup's
+ * `KIND_ICON`): a ZIP that says "No preview for ZIP" should look like an
+ * archive, not like a broken picture.
+ *
+ * It lives in this feature folder rather than in the primitive because it reads
+ * `MODEL_EXTS`/`LIGHTBURN_EXTS`, and a primitive must not import from a feature.
+ */
+export function previewTile(asset: Asset): PreviewTileSpec {
+  const ext = extOf(asset.filename);
+  const couldHave = MODEL_EXTS.has(ext) || LIGHTBURN_EXTS.has(ext) || isImageAsset(asset);
+  return {
+    ext: ext || null,
+    icon: kindIcon(ext, couldHave),
+    line: couldHave ? "Not rendered yet" : neverRendersLine(ext),
+  };
+}
+
+/** DESIGN-SYSTEM §6.9: model → box, image → image, archive → archive, document → file-text. */
+function kindIcon(ext: string, couldHave: boolean): LucideIcon {
+  if (MODEL_EXTS.has(ext) || LIGHTBURN_EXTS.has(ext)) return Box;
+  if (couldHave) return Image;
+  if (ext === "zip") return Archive;
+  return ext ? FileText : File;
+}
+
+/** "No preview for SKP", or "No preview for this file" when the name has none. */
+function neverRendersLine(ext: string): string {
+  if (!ext) return "No preview for this file";
+  return `No preview for ${ext.toUpperCase()}`;
+}
+
 export const ENGRAVING_EXTS = new Set([
   "svg",
   "dxf",

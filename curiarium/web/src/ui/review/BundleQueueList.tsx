@@ -12,6 +12,7 @@ import { Check } from "lucide-react";
 
 import type { BundleDetectItem } from "../../lib/api/bundles";
 import type { ResolvedTheme } from "../../lib/settings";
+import Badge, { type BadgeTone } from "../primitives/Badge";
 import {
   actableReason,
   archiveExtractTitle,
@@ -22,13 +23,16 @@ import {
 } from "./bundleRows";
 import { CoverThumb } from "./BundleQueueChrome";
 
-/** The old card's colours, kept so a row's confidence reads the same way here:
+/** The old card's tones, kept so a row's confidence reads the same way here:
  *  high is the vendor telling us, medium is an id we inferred from the folder
- *  name (worth a look), low is a shape guess. */
-function confidenceClass(confidence: string): string {
-  if (confidence === "high") return "text-emerald-400";
-  if (confidence === "medium") return "text-amber-400";
-  return "text-zinc-500";
+ *  name (worth a look), low is a shape guess. Low used to be an ad-hoc
+ *  `text-zinc-500`; it is now the one neutral token (`--mv-text-muted`), which
+ *  is a desaturated cast rather than pure grey in the dark themes - that is the
+ *  point. */
+function confidenceTone(confidence: string): BadgeTone {
+  if (confidence === "high") return "success";
+  if (confidence === "medium") return "warning";
+  return "neutral";
 }
 
 /** The blocked-reason cell has two faces. It is a zip-only row's only door, so
@@ -197,12 +201,13 @@ export default function BundleQueueList({
           <span className="truncate">{row.title}</span>
         </span>
         <span className="review-row-path" title={row.rel_path}>{row.rel_path}</span>
-        <span
-          className={`review-row-confidence ${confidenceClass(row.confidence)}`}
+        <Badge
+          tone={confidenceTone(row.confidence)}
+          className="review-row-confidence"
           title={actableReason(row) ?? confidenceLabel(row.confidence)}
         >
           {row.confidence}
-        </span>
+        </Badge>
         {/* For a zip-only row the blocked reason IS the affordance: clicking
             it extracts the archive in place. Deliberately not a <button>, not
             `role="button"` and not `tabIndex` - nothing focusable may live

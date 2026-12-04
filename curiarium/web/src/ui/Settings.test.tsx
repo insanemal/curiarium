@@ -469,7 +469,7 @@ describe("Settings imports (AC-5)", () => {
     );
 
     // Both cookie cards have a Save button, so scope to the mount card.
-    const mountCard = screen.getByText("Mount import (server)").closest(".rounded-lg");
+    const mountCard = screen.getByText("Mount import (server)").closest(".panel");
     if (!mountCard) throw new Error("No mount-import card");
     fireEvent.click(within(mountCard as HTMLElement).getByRole("button", { name: "Save" }));
 
@@ -652,7 +652,7 @@ describe("Settings section split (AC-6)", () => {
 
     // The MakerWorld card is the first one; scope to it so the Thingiverse Save
     // button cannot answer for it.
-    const makerworld = screen.getByText("MakerWorld").closest(".rounded-lg");
+    const makerworld = screen.getByText("MakerWorld").closest(".panel");
     if (!makerworld) throw new Error("No MakerWorld card");
     fireEvent.change(within(makerworld as HTMLElement).getByRole("textbox"), {
       target: { value: "mw_session=abc" },

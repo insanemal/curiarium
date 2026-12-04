@@ -75,11 +75,11 @@ describe("ConfirmDialog", () => {
 
   it("styles the confirm button red only when danger is set", () => {
     const { unmount } = renderDialog({ danger: true });
-    expect(screen.getByRole("button", { name: "Confirm" }).className).toContain("bg-red-600");
+    expect(screen.getByRole("button", { name: "Confirm" }).className).toContain("bg-danger-solid");
     unmount();
 
     renderDialog();
-    expect(screen.getByRole("button", { name: "Confirm" }).className).not.toContain("bg-red-600");
+    expect(screen.getByRole("button", { name: "Confirm" }).className).not.toContain("bg-danger-solid");
   });
 
   // The trash queue's empty confirmation carries more than one paragraph, so a

@@ -577,13 +577,13 @@ export default function OperationPanel(props: Props): React.ReactElement | null 
   return (
     <div ref={containerRef} tabIndex={-1} className="flex flex-col gap-2">
       {planFailure !== null && (
-        <span className="review-detail-reason text-red-500" role="alert" {...flag("plan-failure")}>
+        <span className="review-detail-reason text-danger" role="alert" {...flag("plan-failure")}>
           {planFailure}
         </span>
       )}
       {submitFailure !== null && (
         <span
-          className="review-detail-reason text-red-500"
+          className="review-detail-reason text-danger"
           role="alert"
           {...flag("submit-failure")}
         >

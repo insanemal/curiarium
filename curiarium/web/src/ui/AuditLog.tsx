@@ -7,6 +7,8 @@ import {
 } from "../lib/api";
 import { useStableCallback } from "../lib/useStableCallback";
 import Breadcrumbs from "./Breadcrumbs";
+import Panel from "./primitives/Panel";
+import SectionLabel from "./primitives/SectionLabel";
 
 /** `assertOk` turns a 403 into exactly this message; the page replaces it. */
 const FORBIDDEN_MESSAGE = "Your role does not allow this action.";
@@ -153,7 +155,7 @@ export default function AuditLog({ onUnauthorized }: Props) {
   return (
     <div className="flex flex-col gap-4">
       <Breadcrumbs items={[{ label: "Audit" }]} />
-      <div className="rounded-lg border border-panel bg-panel-soft p-4 flex flex-col gap-3">
+      <Panel>
         <div>
           <div className="text-lg font-semibold">Audit log</div>
           <p className="text-sm text-muted">
@@ -247,10 +249,10 @@ export default function AuditLog({ onUnauthorized }: Props) {
             Clear
           </button>
         </div>
-      </div>
+      </Panel>
 
-      <div className="rounded-lg border border-panel bg-panel-soft p-4 flex flex-col gap-3">
-        {error && <p className="text-sm text-red-400">{error}</p>}
+      <Panel>
+        {error && <p className="text-sm text-danger">{error}</p>}
 
         {!error && loading && !page && <p className="text-sm text-muted">Loading audit log…</p>}
 
@@ -262,13 +264,25 @@ export default function AuditLog({ onUnauthorized }: Props) {
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="text-left text-xs uppercase tracking-wide text-muted">
-                  <th className="px-2 py-2 font-medium">When</th>
-                  <th className="px-2 py-2 font-medium">Actor</th>
-                  <th className="px-2 py-2 font-medium">Action</th>
-                  <th className="px-2 py-2 font-medium">Target</th>
-                  <th className="px-2 py-2 font-medium">Request</th>
-                  <th className="px-2 py-2 font-medium">Detail</th>
+                <tr className="text-left">
+                  <th className="px-2 py-2 font-medium">
+                    <SectionLabel>When</SectionLabel>
+                  </th>
+                  <th className="px-2 py-2 font-medium">
+                    <SectionLabel>Actor</SectionLabel>
+                  </th>
+                  <th className="px-2 py-2 font-medium">
+                    <SectionLabel>Action</SectionLabel>
+                  </th>
+                  <th className="px-2 py-2 font-medium">
+                    <SectionLabel>Target</SectionLabel>
+                  </th>
+                  <th className="px-2 py-2 font-medium">
+                    <SectionLabel>Request</SectionLabel>
+                  </th>
+                  <th className="px-2 py-2 font-medium">
+                    <SectionLabel>Detail</SectionLabel>
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-panel">
@@ -324,7 +338,7 @@ export default function AuditLog({ onUnauthorized }: Props) {
             </button>
           </div>
         </div>
-      </div>
+      </Panel>
     </div>
   );
 }

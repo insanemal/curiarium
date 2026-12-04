@@ -4,8 +4,9 @@ import { X } from "lucide-react";
 
 import { dismissToast, getToasts, subscribeToasts, type Toast } from "../lib/toast";
 
-const ERROR_CARD_CLASSES =
-  "rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300";
+// A toast is a card with details and actions, not a one-line banner (§6.8), so
+// it takes the danger tokens directly rather than rendering `Banner`.
+const ERROR_CARD_CLASSES = "rounded-md border border-danger bg-danger-soft px-3 py-2 text-sm text-danger";
 const INFO_CARD_CLASSES =
   "rounded-md border border-panel-strong bg-panel-strong px-3 py-2 text-sm shadow-lg";
 

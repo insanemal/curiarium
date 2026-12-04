@@ -267,7 +267,7 @@ export default function ModelViewer({ url, ext, assetId, theme }: ModelViewerPro
       className="w-full h-full bg-panel-soft rounded-md overflow-hidden relative"
     >
       {viewError && (
-        <div className="absolute inset-0 flex items-center justify-center px-4 text-center text-sm font-medium text-red-700 dark:text-red-300 bg-panel-overlay">
+        <div className="absolute inset-0 flex items-center justify-center px-4 text-center text-sm font-medium text-danger bg-panel-overlay">
           {viewError}
         </div>
       )}
@@ -285,7 +285,7 @@ export default function ModelViewer({ url, ext, assetId, theme }: ModelViewerPro
 export function StepSizeNotice({ notice }: { notice: string | null }) {
   if (!notice) return null;
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-panel-overlay px-3 py-2 text-xs font-medium text-amber-800 dark:text-amber-200">
+    <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-panel-overlay px-3 py-2 text-xs font-medium text-warning">
       {notice}
     </div>
   );

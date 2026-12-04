@@ -1,5 +1,7 @@
 import type { StorageVolumeCapability } from "../../lib/api";
 import { snapshotMethodLabel } from "../../lib/snapshotUi";
+import Badge from "../primitives/Badge";
+import Panel from "../primitives/Panel";
 import type { StorageCapabilitiesState } from "./useStorageCapabilities";
 
 const ROLE_LABELS: Record<string, string> = {
@@ -17,14 +19,13 @@ function roleLine(volume: StorageVolumeCapability): string {
 }
 
 function VolumeRow({ volume }: { volume: StorageVolumeCapability }) {
-  const usableLabel = volume.usable ? "Usable" : "Not usable";
-  const usableClass = volume.usable ? "text-emerald-400" : "text-red-400";
-
   return (
     <div className="flex flex-col gap-1 rounded-md border border-dashed border-panel-strong p-3">
       <div className="flex items-center justify-between gap-2">
         <span className="text-sm font-medium">{roleLine(volume)}</span>
-        <span className={`text-xs ${usableClass}`}>{usableLabel}</span>
+        <Badge tone={volume.usable ? "success" : "danger"}>
+          {volume.usable ? "Usable" : "Not usable"}
+        </Badge>
       </div>
       <div className="flex flex-wrap gap-2 text-xs opacity-80">
         <span>{volume.fstype}</span>
@@ -48,7 +49,7 @@ export default function StorageCapabilitiesCard({ state }: Props) {
   const ready = !state.loading && !state.error;
 
   return (
-    <div className="rounded-lg border border-panel bg-panel-soft p-4 flex flex-col gap-3">
+    <Panel>
       <div>
         <div className="text-lg font-semibold">Snapshot capability</div>
         <p className="text-sm opacity-70">
@@ -57,11 +58,11 @@ export default function StorageCapabilitiesCard({ state }: Props) {
         </p>
       </div>
       {state.loading && <p className="text-sm opacity-70">Checking snapshot capability…</p>}
-      {!state.loading && state.error && <p className="text-sm text-red-400">{state.error}</p>}
+      {!state.loading && state.error && <p className="text-sm text-danger">{state.error}</p>}
       {ready && volumes.length === 0 && (
         <p className="text-sm opacity-70">No storage volumes were reported.</p>
       )}
       {ready && volumes.map(volume => <VolumeRow key={volume.path} volume={volume} />)}
-    </div>
+    </Panel>
   );
 }

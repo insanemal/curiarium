@@ -8,22 +8,8 @@ import { formatBytes } from "../../lib/format";
 import { projectsHref } from "../../lib/route";
 import { formatMissingSince } from "../asset-grid/assetGridMeta";
 import Link from "../Link";
-
-/** The en dash a count that was never recorded renders as. Never `0`. */
-const NO_COUNT = "\u2013";
-
-/**
- * What a null attribution column renders as. The same words for `created_by`
- * and `created_via`, because the two columns can disagree with each other and
- * neither absence may be guessed at.
- */
-const NOT_RECORDED = "Not recorded";
-
-/** A trimmed string, or null when the server sent nothing usable. */
-function recorded(value: string | null | undefined): string | null {
-  const text = (value ?? "").trim();
-  return text ? text : null;
-}
+import Count from "../primitives/Count";
+import { formatUnknown } from "../primitives/unknown";
 
 /**
  * One labelled fact.
@@ -80,7 +66,7 @@ function FactRow({
  * so the page renders the summary and this panel lists no prepared-print fact.
  *
  * ATTRIBUTION IS THE SERVER'S, VERBATIM. `created_by` is rendered exactly as the
- * server sends it, and a null becomes the explicit `Not recorded`. It is never
+ * server sends it, and a null becomes `formatUnknown`'s "Not set". It is never
  * the string `local`, and this component reads no session identity at all (no
  * `useSessionRole`, no stored username). With auth disabled `require_auth`
  * returns None, so an uploaded asset is written `created_by = NULL`
@@ -95,11 +81,7 @@ export default function AssetFacts({ asset }: { asset: Asset }): ReactElement {
   const parsedHeadingId = useId();
   const projectHeadingId = useId();
 
-  const creator = recorded(asset.creator);
-  const notes = recorded(asset.notes);
-  const count = asset.supporting_file_count;
-  const supportingFiles =
-    typeof count === "number" && Number.isFinite(count) ? String(count) : NO_COUNT;
+  const notes = asset.notes?.trim();
 
   return (
     <div className="flex flex-col gap-4 text-sm">
@@ -109,9 +91,9 @@ export default function AssetFacts({ asset }: { asset: Asset }): ReactElement {
         </h2>
         <dl className="flex flex-col">
           <FactRow label="Name">{asset.name}</FactRow>
-          <FactRow label="Designer or source">{creator ?? "Not set"}</FactRow>
+          <FactRow label="Designer or source">{formatUnknown(asset.creator)}</FactRow>
           <FactRow label="Notes">
-            {notes ? <span className="whitespace-pre-wrap">{notes}</span> : "No notes yet"}
+            {notes ? <span className="whitespace-pre-wrap">{notes}</span> : formatUnknown(null)}
           </FactRow>
         </dl>
       </section>
@@ -138,10 +120,10 @@ export default function AssetFacts({ asset }: { asset: Asset }): ReactElement {
             {formatBytes(asset.size)}
           </FactRow>
           <FactRow parsed label="Added by">
-            {recorded(asset.created_by) ?? NOT_RECORDED}
+            {formatUnknown(asset.created_by)}
           </FactRow>
           <FactRow parsed label="Added via">
-            {recorded(asset.created_via) ?? NOT_RECORDED}
+            {formatUnknown(asset.created_via)}
           </FactRow>
           {/* Only when the file IS missing: absence is the normal case, and a
               row reading "not missing" on every healthy asset would be noise. */}
@@ -151,7 +133,11 @@ export default function AssetFacts({ asset }: { asset: Asset }): ReactElement {
             </FactRow>
           )}
           <FactRow parsed label="Supporting files">
-            {supportingFiles}
+            <Count
+              value={asset.supporting_file_count}
+              noun="supporting files"
+              reason="The file list was never counted"
+            />
           </FactRow>
         </dl>
       </section>

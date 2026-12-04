@@ -212,7 +212,7 @@ describe("AssetPage capabilities", () => {
     // With auth off `require_auth` returns None, so an ASSET row is written
     // `created_by = NULL` while an OPERATION row is `submitted_by = "local"`.
     // The page reports the server's column verbatim and derives nothing: a null
-    // uploader is `Not recorded`, never `local`, and no session identity is read.
+    // uploader is `Not set`, never `local`, and no session identity is read.
     const row = makeAsset({
       id: "a1",
       name: "Hollow box",
@@ -234,7 +234,7 @@ describe("AssetPage capabilities", () => {
     expect(screen.getByRole("button", { name: "Delete…" })).toBeTruthy();
 
     // The uploader and the door are absent, not invented.
-    expect(screen.getAllByText("Not recorded").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Not set").length).toBeGreaterThan(0);
     expect(container.textContent).not.toMatch(/local/i);
     expect(container.textContent).not.toMatch(/undefined/);
   });
@@ -275,10 +275,12 @@ describe("AssetPage role capability", () => {
     renderPage({ assetId: row.id, canContribute: false, canDelete: false });
     await screen.findByRole("heading", { level: 1, name: row.name });
 
-    // `Not set` is what the facts row says for a null creator too, so it is
-    // counted: two means the read-only editor block rendered as well, and
-    // `Add notes` appears in no other block at all.
-    expect(screen.getAllByText("Not set")).toHaveLength(2);
+    // `Not set` is the one unknown-value rule, and FIVE blocks say it here: the
+    // facts panel's Designer-or-source row, its Notes row, its Added by row, its
+    // Added via row, and the read-only editor block. Exactly five is the
+    // assertion - never `> 0` - because the count is what proves the editor block
+    // rendered; `Add notes` appears in no other block at all.
+    expect(screen.getAllByText("Not set")).toHaveLength(5);
     expect(screen.getByText("Add notes")).toBeTruthy();
   });
 

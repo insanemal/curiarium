@@ -10,6 +10,7 @@ import {
   statusLabel,
 } from "../../lib/mountImport";
 import type { MountImportState } from "./useMountImport";
+import Badge, { type BadgeTone } from "../primitives/Badge";
 
 const MAX_VISIBLE_ERRORS = 5;
 
@@ -30,14 +31,12 @@ function timingLine(status: MountImportStatus): string {
   return parts.join(" · ");
 }
 
-function statusToneClass(status: MountImportStatus): string {
-  if (isFailure(status)) return "text-red-400";
-  if (status.outcome === "skipped") return "text-muted";
-  return "opacity-80";
+function statusTone(status: MountImportStatus): BadgeTone {
+  return isFailure(status) ? "danger" : "neutral";
 }
 
 function reasonToneClass(status: MountImportStatus): string {
-  if (isFailure(status)) return "text-red-400";
+  if (isFailure(status)) return "text-danger";
   return "text-muted";
 }
 
@@ -77,12 +76,12 @@ function FinishedWalk({ status }: { status: MountImportStatus }) {
 
   return (
     <div className="flex flex-col gap-1">
-      <p className={`text-sm font-medium ${statusToneClass(status)}`}>{statusLabel(status)}</p>
+      <Badge tone={statusTone(status)}>{statusLabel(status)}</Badge>
       <p className="text-xs opacity-80">{modeLabel(status)}</p>
       <p className="text-xs opacity-80">{timingLine(status)}</p>
       <p className="text-xs opacity-80">{countsLine(status)}</p>
       {rejected && <p className="text-xs opacity-80">{rejected}</p>}
-      {status.error && <p className="text-xs text-red-400">{status.error}</p>}
+      {status.error && <p className="text-xs text-danger">{status.error}</p>}
       {why && <p className={`text-xs ${reasonToneClass(status)}`}>{why}</p>}
       <ErrorList errors={status.errors} />
     </div>
@@ -122,7 +121,7 @@ export default function MountImportPanel({ state }: { state: MountImportState })
       {!status && loading && <p className="text-sm">Loading the mount import...</p>}
       {!status && !loading && error && (
         <div className="flex flex-col gap-1">
-          <p className="text-sm text-red-400">{error}</p>
+          <p className="text-sm text-danger">{error}</p>
           <div>
             <button
               type="button"

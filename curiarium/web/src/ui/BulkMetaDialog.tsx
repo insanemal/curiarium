@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import type { BatchMetaChange } from "../lib/api";
 import { normaliseCreator, normaliseNotes } from "../lib/metadataValidation";
+import SectionLabel from "./primitives/SectionLabel";
 
 type Props = {
   open: boolean;
@@ -76,7 +77,7 @@ export default function BulkMetaDialog({
           </p>
 
           <label className="flex flex-col gap-1">
-            <span className="text-[10px] uppercase tracking-wide text-muted">Creator</span>
+            <SectionLabel>Creator</SectionLabel>
             <input
               aria-label="Creator"
               value={creatorValue}
@@ -89,7 +90,7 @@ export default function BulkMetaDialog({
               className="w-full rounded-md border border-panel-strong bg-panel-soft px-2 py-1.5 disabled:opacity-60"
             />
             {creatorError && (
-              <p role="alert" className="text-xs text-red-700 dark:text-red-300">
+              <p role="alert" className="text-xs text-danger">
                 {creatorError}
               </p>
             )}
@@ -106,7 +107,7 @@ export default function BulkMetaDialog({
           </label>
 
           <label className="flex flex-col gap-1">
-            <span className="text-[10px] uppercase tracking-wide text-muted">Notes</span>
+            <SectionLabel>Notes</SectionLabel>
             <textarea
               aria-label="Notes"
               value={notesValue}
@@ -119,7 +120,7 @@ export default function BulkMetaDialog({
               className="w-full min-h-[80px] rounded-md border border-panel-strong bg-panel-soft p-2 disabled:opacity-60"
             />
             {notesError && (
-              <p role="alert" className="text-xs text-red-700 dark:text-red-300">
+              <p role="alert" className="text-xs text-danger">
                 {notesError}
               </p>
             )}
@@ -136,7 +137,7 @@ export default function BulkMetaDialog({
           </label>
 
           {requestError && (
-            <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+            <p role="alert" className="text-sm text-danger">
               {requestError}
             </p>
           )}

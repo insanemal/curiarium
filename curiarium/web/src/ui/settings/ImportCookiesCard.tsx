@@ -1,4 +1,6 @@
 import Button from "../primitives/Button";
+import Panel from "../primitives/Panel";
+import SectionLabel from "../primitives/SectionLabel";
 
 type Props = {
   label: string;
@@ -24,15 +26,15 @@ export default function ImportCookiesCard({
   onSave,
 }: Props) {
   return (
-    <div className="rounded-lg border border-panel bg-panel-soft p-4 flex flex-col gap-3">
+    <Panel>
       <div>
         <div className="text-lg font-semibold">{label}</div>
         <p className="text-sm opacity-70">{summary}</p>
       </div>
       <p className="text-xs opacity-70">{description}</p>
       <div className="flex items-center justify-between gap-3">
-        <label className="text-xs uppercase tracking-wide text-muted">
-          Session cookie (rate-limit workaround)
+        <label>
+          <SectionLabel>Session cookie (rate-limit workaround)</SectionLabel>
         </label>
         {editing ? (
           <Button
@@ -60,6 +62,6 @@ export default function ImportCookiesCard({
           editing ? "" : "opacity-70"
         }`}
       />
-    </div>
+    </Panel>
   );
 }

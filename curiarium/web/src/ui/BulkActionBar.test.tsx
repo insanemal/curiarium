@@ -223,10 +223,10 @@ describe("BulkActionBar", () => {
     renderBar({ onRemoveFromProject: vi.fn() });
 
     const button = screen.getByRole("button", { name: "Remove from project" });
-    expect(button.className).not.toContain("text-red-700");
-    expect(button.className).not.toContain("border-red-300");
+    expect(button.className).not.toContain("text-danger");
+    expect(button.className).not.toContain("border-danger");
     // The destroy control keeps its own danger styling.
-    expect(screen.getByRole("button", { name: "Delete" }).className).toContain("text-red-700");
+    expect(screen.getByRole("button", { name: "Delete" }).className).toContain("btn-danger-ghost");
   });
 });
 

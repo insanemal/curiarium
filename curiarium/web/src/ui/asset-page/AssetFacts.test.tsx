@@ -91,13 +91,13 @@ describe("AssetFacts", () => {
     // With auth off, `require_auth` returns None, so an uploaded asset is written
     // `created_by = NULL` while an OPERATION row gets `submitted_by = "local"`
     // from the audit context. The asset page reports the server's own column: a
-    // missing uploader is `Not recorded`, and the client never guesses an
-    // identity of its own.
+    // missing uploader is `Not set`, and the client never guesses an identity of
+    // its own.
     const { container } = render(
       <AssetFacts asset={makeAsset({ created_by: null, created_via: null })} />,
     );
     expect(container.textContent).not.toMatch(/local/i);
-    expect(screen.getAllByText("Not recorded").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText("Not set").length).toBeGreaterThanOrEqual(2);
     expect(container.textContent).not.toMatch(/undefined/);
   });
 });

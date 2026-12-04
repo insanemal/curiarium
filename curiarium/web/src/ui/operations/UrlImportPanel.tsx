@@ -219,7 +219,7 @@ export default function UrlImportPanel(props: Props): React.ReactElement | null 
       {checkFailure !== null && (
         <span
           role="alert"
-          className="review-detail-reason text-red-500"
+          className="review-detail-reason text-danger"
           data-url-import-check-failure="true"
         >
           {checkFailure}
@@ -266,7 +266,7 @@ export default function UrlImportPanel(props: Props): React.ReactElement | null 
       {listFailure !== null && (
         <span
           role="alert"
-          className="review-detail-reason text-red-500"
+          className="review-detail-reason text-danger"
           data-url-import-list-failure="true"
         >
           {listFailure}

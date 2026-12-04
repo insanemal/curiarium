@@ -174,7 +174,7 @@ export default function UploadQueuePanel({
               </div>
 
               {task.status === "failed" && task.error && (
-                <span className="text-red-700 dark:text-red-300">{task.error}</span>
+                <span className="text-danger">{task.error}</span>
               )}
 
               {task.status === "failed" && task.job && (

@@ -3,6 +3,8 @@ import { type ReactElement, useState } from "react";
 import type { TrashPurgeResult } from "../../lib/api/trash";
 import { formatBytes } from "../../lib/format";
 import ConfirmDialog from "../ConfirmDialog";
+import Button from "../primitives/Button";
+import { disabledWithReason } from "../primitives/disabled";
 import ReviewQueueView from "./ReviewQueueView";
 import { describeQueueCount, trashBadgeCount } from "./useReviewCounts";
 import type { TrashState } from "./useTrash";
@@ -114,14 +116,13 @@ export default function TrashQueueView({ state, canPurge }: Props): ReactElement
           {/* Hidden, never disabled, below admin: a viewer, a contributor or an
               editor must have no path to a purge (ADR 0011 decisions 7/15). */}
           {canPurge && (
-            <button
-              type="button"
-              className="text-sm px-3 py-2 rounded-md bg-red-600 text-white disabled:opacity-60"
+            <Button
+              variant="danger"
+              {...disabledWithReason(entries.length === 0 ? "The trash is empty" : null)}
               onClick={() => setConfirming(true)}
-              disabled={entries.length === 0}
             >
               Empty trash
-            </button>
+            </Button>
           )}
         </div>
       )}
@@ -173,12 +174,12 @@ export default function TrashQueueView({ state, canPurge }: Props): ReactElement
                 </p>
               )}
               {purgeNotice?.action === "refuse" && (
-                <p className="text-red-400">
+                <p className="text-danger">
                   This storage volume cannot take snapshots, and this deployment refuses to
                   empty the trash without one. Nothing will be deleted.
                 </p>
               )}
-              {state.purgeError !== null && <p className="text-red-400">{state.purgeError}</p>}
+              {state.purgeError !== null && <p className="text-danger">{state.purgeError}</p>}
             </>
           }
           confirmLabel="Empty trash permanently"
@@ -213,7 +214,7 @@ function PurgeResult({ result }: { result: TrashPurgeResult }): ReactElement {
       {failed && result.purged === 0 && <div>Nothing was removed.</div>}
       {failed && result.purged > 0 && <div>Some entries could not be removed:</div>}
       {failed && (
-        <div className="mt-1 text-xs text-red-400">
+        <div className="mt-1 text-xs text-danger">
           {result.failed.map((message, index) => (
             <div key={index} className="break-all">{message}</div>
           ))}

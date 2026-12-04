@@ -14,6 +14,7 @@ import { UnauthorizedError } from "../../lib/api/http";
 import Button from "../primitives/Button";
 import { disabledWithReason } from "../primitives/disabled";
 import Field from "../primitives/Field";
+import Panel from "../primitives/Panel";
 import Toggle from "../primitives/Toggle";
 import MfaQrCode from "./MfaQrCode";
 import SectionHeader from "./SectionHeader";
@@ -166,7 +167,7 @@ export default function MfaSection({ role = null, onBack, onUnauthorized }: Prop
   };
 
   const recoveryCodesPanel = (codes: string[]) => (
-    <div className="rounded-lg border border-panel bg-panel-soft p-4 flex flex-col gap-3">
+    <Panel>
       <div>
         <div className="font-medium">Save your recovery codes</div>
         <p className="text-sm text-muted">
@@ -183,7 +184,7 @@ export default function MfaSection({ role = null, onBack, onUnauthorized }: Prop
       <Button type="button" variant="secondary" className="self-start" onClick={acknowledgeCodes}>
         I have saved these recovery codes
       </Button>
-    </div>
+    </Panel>
   );
 
   const canTogglePolicy = Boolean(status?.enrolled) && mfa.policyVerified && !mfa.saving && !busy;
@@ -203,8 +204,8 @@ export default function MfaSection({ role = null, onBack, onUnauthorized }: Prop
       />
 
       {mfa.loading && <p className="text-sm opacity-70">Loading two-factor status…</p>}
-      {mfa.error && <p className="text-xs text-red-400">{mfa.error}</p>}
-      {error && <p className="text-xs text-red-400">{error}</p>}
+      {mfa.error && <p className="text-xs text-danger">{mfa.error}</p>}
+      {error && <p className="text-xs text-danger">{error}</p>}
       {notice && <p className="text-xs opacity-70">{notice}</p>}
 
       {/* Rendered outside the enrolled/not-enrolled split: confirming enrolment
@@ -213,7 +214,7 @@ export default function MfaSection({ role = null, onBack, onUnauthorized }: Prop
       {flow.kind === "regenerate-codes" && recoveryCodesPanel(flow.codes)}
 
       {status && !status.enrolled && (
-        <div className="rounded-lg border border-panel bg-panel-soft p-4 flex flex-col gap-3">
+        <Panel>
           <div className="flex items-start justify-between gap-3">
             <div>
               <div className="font-medium">Authenticator app</div>
@@ -320,11 +321,11 @@ export default function MfaSection({ role = null, onBack, onUnauthorized }: Prop
               </form>
             </div>
           )}
-        </div>
+        </Panel>
       )}
 
       {status && status.enrolled && (
-        <div className="rounded-lg border border-panel bg-panel-soft p-4 flex flex-col gap-3">
+        <Panel>
           <div className="flex items-start justify-between gap-3">
             <div>
               <div className="font-medium">Authenticator app</div>
@@ -412,13 +413,13 @@ export default function MfaSection({ role = null, onBack, onUnauthorized }: Prop
               </div>
             </form>
           )}
-        </div>
+        </Panel>
       )}
 
       {/* Admin-only, and never rendered for a viewer: enabling it without
           stepping up is a 409, so the control is disabled until verified. */}
       {status && mfa.canManagePolicy && (
-        <div className="rounded-lg border border-panel bg-panel-soft p-4 flex flex-col gap-3">
+        <Panel>
           <div className="flex items-start justify-between gap-3">
             <div>
               <div className="font-medium">Require two-factor for administrators</div>
@@ -460,7 +461,7 @@ export default function MfaSection({ role = null, onBack, onUnauthorized }: Prop
               </div>
             </form>
           )}
-        </div>
+        </Panel>
       )}
     </div>
   );

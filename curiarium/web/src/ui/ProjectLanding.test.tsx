@@ -91,7 +91,6 @@ import {
 import { saveResponseToDisk } from "../lib/download";
 import { getProjectBundleDrift, type ProjectBundleDrift, type ProjectGroupNode } from "../lib/api/projects";
 import { treeOf } from "../lib/projectGroups";
-import { PREVIEW_THUMB_MISSING } from "./PreviewThumb";
 import {
   getOperation,
   planOperation,
@@ -345,7 +344,7 @@ describe("ProjectLanding hero", () => {
     const placeholder = screen.getByRole("img", { name: "Hydra cover" });
     expect(placeholder.tagName).toBe("DIV");
     expect(placeholder.className).toContain("aspect-[4/3]");
-    expect(placeholder.textContent).toBe(PREVIEW_THUMB_MISSING);
+    expect(placeholder.textContent).toBe("Not rendered yet");
     expect(view.container.querySelector('img[alt="Hydra cover"]')).toBeNull();
   });
 
@@ -359,7 +358,7 @@ describe("ProjectLanding hero", () => {
     const placeholder = within(gallery).getByRole("img", { name: "Photo one" });
     expect(placeholder.tagName).toBe("DIV");
     expect(placeholder.className).toContain("h-24 w-24");
-    expect(placeholder.textContent).toBe(PREVIEW_THUMB_MISSING);
+    expect(placeholder.textContent).toBe("Not rendered yet");
     // The anchor around the tile is untouched, so the tile is still clickable.
     expect(within(gallery).getByRole("link", { name: "Photo one" })).toBeTruthy();
   });

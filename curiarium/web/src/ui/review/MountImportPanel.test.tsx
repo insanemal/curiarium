@@ -194,7 +194,7 @@ describe("MountImportPanel finished states", () => {
     );
 
     const status = screen.getByText("Failed");
-    expect(status.className).toContain("text-red-400");
+    expect(status.dataset.tone).toBe("danger");
     expect(screen.getByText("The mount is unreadable")).toBeTruthy();
     expect(screen.getByText("Permission denied on /mnt/models")).toBeTruthy();
     expect(screen.getByText("a.stl: unreadable")).toBeTruthy();
@@ -212,7 +212,7 @@ describe("MountImportPanel finished states", () => {
     );
 
     const status = screen.getByText("Cancelled");
-    expect(status.className).not.toContain("text-red-400");
+    expect(status.dataset.tone).not.toBe("danger");
     expect(screen.getByText("e5")).toBeTruthy();
     expect(screen.queryByText("e6")).toBeNull();
     expect(screen.getByText("+2 more")).toBeTruthy();
@@ -230,8 +230,8 @@ describe("MountImportPanel finished states", () => {
     );
 
     const status = screen.getByText("Skipped");
-    expect(status.className).toContain("text-muted");
-    expect(status.className).not.toContain("text-red-400");
+    expect(status.dataset.tone).toBe("neutral");
+    expect(status.dataset.tone).not.toBe("danger");
     expect(screen.getByText("Mount path is not configured")).toBeTruthy();
   });
 

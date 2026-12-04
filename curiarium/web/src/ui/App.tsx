@@ -27,6 +27,8 @@ import {
 } from "../lib/api";
 import { notifyError } from "../lib/toast";
 import ConfirmDialog from "./ConfirmDialog";
+import Banner from "./primitives/Banner";
+import Button from "./primitives/Button";
 import {
   clearRefreshToken,
   clearToken,
@@ -778,18 +780,19 @@ export default function App() {
         {/* The asset grid's virtualizer compensates row-height changes itself (see useVirtualRows), so native scroll anchoring must not apply a second adjustment. */}
         <main ref={mainScrollRef} className="min-h-0 flex-1 p-4 overflow-auto" style={{ overflowAnchor: "none" }}>
           {apiUp === false && (
-            <div className="mb-3 p-2 rounded-md bg-red-100 text-red-900 dark:bg-red-900/30 dark:text-red-100 flex flex-wrap items-center gap-2">
-              <span>API unreachable at {getApiBase()}. Ensure the API container is running and reachable.</span>
-              {!!settings.network.publicUrl && (
-                <button
-                  className="px-2 py-1 rounded-md border border-red-400/70 text-xs font-medium"
-                  onClick={resetSavedProxyUrl}
-                  type="button"
-                >
-                  Reset saved proxy URL
-                </button>
-              )}
-            </div>
+            <Banner
+              tone="danger"
+              className="mb-3"
+              actions={
+                settings.network.publicUrl ? (
+                  <Button size="sm" onClick={resetSavedProxyUrl}>
+                    Reset saved proxy URL
+                  </Button>
+                ) : null
+              }
+            >
+              <>API unreachable at {getApiBase()}. Ensure the API container is running and reachable.</>
+            </Banner>
           )}
           {/* A rejected lazy chunk throws during render and React unwinds to
               the nearest boundary. Keying by the DESTINATION means leaving it

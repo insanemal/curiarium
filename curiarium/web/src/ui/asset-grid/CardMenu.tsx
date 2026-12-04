@@ -339,7 +339,7 @@ function CardMenuPanel({
       tabIndex={index === activeIndex ? 0 : -1}
       disabled={item.disabled}
       className={`w-full px-3 py-1.5 text-left disabled:opacity-50 ${
-        item.danger ? "text-red-700 dark:text-red-300" : ""
+        item.danger ? "text-danger" : ""
       }`}
       onClick={() => selectItem(item)}
     >

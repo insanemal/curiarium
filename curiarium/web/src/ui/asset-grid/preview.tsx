@@ -1,19 +1,15 @@
 import React from "react";
 import { type Asset, type PreparedPrint, fileUrl } from "../../lib/api";
-import { isImageAsset } from "../../lib/assetKinds";
 import type { PreviewSettings, ResolvedTheme } from "../../lib/settings";
 import ErrorBoundary from "../ErrorBoundary";
 import LightBurnPreview from "../LightBurnPreview";
-import {
-  PREVIEW_MISSING,
-  PREVIEW_THUMB_MISSING,
-  PreviewPlaceholder,
-  PreviewThumb,
-} from "../PreviewThumb";
+import TypeTile from "../primitives/TypeTile";
+import { PreviewThumb } from "../PreviewThumb";
 import {
   LIGHTBURN_EXTS,
   MODEL_EXTS,
   extOf,
+  previewTile,
   type PreviewVariant,
 } from "./assetGridMeta";
 
@@ -149,12 +145,7 @@ export function renderPreviewContent(
           loading="lazy"
           decoding="async"
           className={imgClass}
-          fallback={
-            <PreviewPlaceholder
-              className="h-full w-full"
-              label={is3d ? PREVIEW_MISSING : PREVIEW_THUMB_MISSING}
-            />
-          }
+          fallback={<TypeTile {...previewTile(asset)} className="h-full w-full" />}
         />
       );
     }
@@ -194,14 +185,9 @@ export function renderPreviewContent(
         />
       );
     }
-    if (isImageAsset(asset)) {
-      return <PreviewPlaceholder className="h-full w-full" label={PREVIEW_THUMB_MISSING} />;
-    }
-    return (
-      <div className="flex items-center justify-center w-full h-full text-sm opacity-60">
-        No preview
-      </div>
-    );
+    // An image with no thumb, and a kind that never renders, both explain
+    // themselves through `previewTile()`: the sentence differs, the tile does not.
+    return <TypeTile {...previewTile(asset)} className="h-full w-full" />;
   }
 
   if (is3d) {
@@ -221,7 +207,7 @@ export function renderPreviewContent(
         alt={asset.filename}
         decoding="async"
         className={imgClass}
-        fallback={<PreviewPlaceholder className="h-full w-full" label={PREVIEW_THUMB_MISSING} />}
+        fallback={<TypeTile {...previewTile(asset)} className="h-full w-full" />}
       />
     );
   }

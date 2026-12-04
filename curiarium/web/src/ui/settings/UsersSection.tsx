@@ -12,6 +12,7 @@ import ConfirmDialog from "../ConfirmDialog";
 import Button from "../primitives/Button";
 import { disabledWithReason } from "../primitives/disabled";
 import Field from "../primitives/Field";
+import Panel from "../primitives/Panel";
 import Select from "../primitives/Select";
 import SectionHeader from "./SectionHeader";
 import { formatLastUsed, sessionDeviceLabel } from "./SessionsSection";
@@ -113,7 +114,7 @@ function UserSessionsPanel({
     <div className="flex flex-col gap-2 rounded-md border border-panel-strong p-3">
       {loading && <p className="text-sm opacity-70">Loading devices…</p>}
 
-      {error && <p className="text-xs text-red-400">{error}</p>}
+      {error && <p className="text-xs text-danger">{error}</p>}
 
       {!loading && sessions.length === 0 && (
         <p className="text-sm opacity-70">No devices are signed in to this account.</p>
@@ -219,7 +220,7 @@ export default function UsersSection({ onBack, onUnauthorized, username = null }
         onBack={onBack}
       />
 
-      <div className="rounded-lg border border-panel bg-panel-soft p-4 flex flex-col gap-3">
+      <Panel>
         <div>
           <div className="text-lg font-semibold">Create account</div>
           <p className="text-sm opacity-70">
@@ -278,18 +279,18 @@ export default function UsersSection({ onBack, onUnauthorized, username = null }
             >
               Create account
             </button>
-            {createError && <p className="text-xs text-red-400">{createError}</p>}
+            {createError && <p className="text-xs text-danger">{createError}</p>}
           </div>
         </form>
-      </div>
+      </Panel>
 
       {users.loading && <p className="text-sm opacity-70">Loading accounts…</p>}
 
-      {users.error && <p className="text-xs text-red-400">{users.error}</p>}
+      {users.error && <p className="text-xs text-danger">{users.error}</p>}
 
-      {users.actionError && <p className="text-xs text-red-400">{users.actionError}</p>}
+      {users.actionError && <p className="text-xs text-danger">{users.actionError}</p>}
 
-      {users.notice && <p className="text-sm text-emerald-400">{users.notice}</p>}
+      {users.notice && <p className="text-sm text-success">{users.notice}</p>}
 
       {!users.loading && !users.error && users.users.length === 0 && (
         <div className="rounded-lg border border-dashed border-panel-strong bg-panel-soft px-4 py-8 text-center text-sm text-muted">
@@ -305,10 +306,7 @@ export default function UsersSection({ onBack, onUnauthorized, username = null }
       )}
 
       {users.users.map(user => (
-        <div
-          key={user.id}
-          className="rounded-lg border border-panel bg-panel-soft p-4 flex flex-col gap-3"
-        >
+        <Panel key={user.id}>
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="flex flex-col gap-1">
               <div className="flex flex-wrap items-center gap-2">
@@ -444,7 +442,7 @@ export default function UsersSection({ onBack, onUnauthorized, username = null }
           {sessionsFor === user.id && (
             <UserSessionsPanel userId={user.id} onUnauthorized={onUnauthorized} />
           )}
-        </div>
+        </Panel>
       ))}
 
       {/* Retiring is irreversible, so it is confirmed like a snapshot delete:

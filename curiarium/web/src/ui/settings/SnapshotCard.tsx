@@ -2,6 +2,7 @@ import React, { type ReactElement } from "react";
 import ConfirmDialog from "../ConfirmDialog";
 import Button from "../primitives/Button";
 import Field from "../primitives/Field";
+import Panel from "../primitives/Panel";
 import type { SnapshotEntry, SnapshotRetention } from "../../lib/api";
 import {
   DB_CAVEAT,
@@ -106,7 +107,7 @@ export default function SnapshotCard({
   };
 
   return (
-    <div className="rounded-lg border border-panel bg-panel-soft p-4 flex flex-col gap-3">
+    <Panel>
       <div>
         <div className="text-lg font-semibold">Filesystem snapshots</div>
         <p className="text-sm opacity-70">
@@ -115,7 +116,7 @@ export default function SnapshotCard({
       </div>
 
       {state.loading && <p className="text-sm opacity-70">Reading snapshots…</p>}
-      {!state.loading && state.error && <p className="text-sm text-red-400">{state.error}</p>}
+      {!state.loading && state.error && <p className="text-sm text-danger">{state.error}</p>}
       {!state.loading && !state.error && (
         <p className="text-sm opacity-70">{snapshotMethodLine(state.list?.method ?? "")}</p>
       )}
@@ -139,8 +140,8 @@ export default function SnapshotCard({
         </div>
       )}
 
-      {state.notice && <p className="text-sm text-emerald-400">{state.notice}</p>}
-      {state.actionError && <p className="text-sm text-red-400">{state.actionError}</p>}
+      {state.notice && <p className="text-sm text-success">{state.notice}</p>}
+      {state.actionError && <p className="text-sm text-danger">{state.actionError}</p>}
 
       {state.list && state.list.snapshots.length === 0 && (
         <p className="text-sm opacity-70">No snapshots have been taken yet.</p>
@@ -190,7 +191,7 @@ export default function SnapshotCard({
           </ul>
         </div>
       )}
-      {state.browseError && <p className="text-sm text-red-400">{state.browseError}</p>}
+      {state.browseError && <p className="text-sm text-danger">{state.browseError}</p>}
 
       {canManage && (
         <div className="rounded-md border border-dashed border-panel-strong p-3 flex flex-col gap-3">
@@ -198,7 +199,7 @@ export default function SnapshotCard({
           {state.retentionLoading && (
             <p className="text-sm opacity-70">Reading the retention policy…</p>
           )}
-          {state.retentionError && <p className="text-sm text-red-400">{state.retentionError}</p>}
+          {state.retentionError && <p className="text-sm text-danger">{state.retentionError}</p>}
           <Field
             label="Keep last N snapshots"
             type="number"
@@ -255,6 +256,6 @@ export default function SnapshotCard({
           onCancel={() => setPendingDelete(null)}
         />
       )}
-    </div>
+    </Panel>
   );
 }

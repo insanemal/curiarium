@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { getAssetDeletePreview, type Asset, type AssetDeletePreview } from "../lib/api";
 import { formatBytes } from "../lib/format";
+import Button from "./primitives/Button";
+import { disabledWithReason } from "./primitives/disabled";
 
 /** Per-asset failure the dialog lists instead of claiming a clean delete. */
 export type AssetDeleteFailure = { id: string; message: string };
@@ -180,13 +182,13 @@ export default function AssetDeleteDialog({ assets, onDelete, onCancel, onClosed
           )}
 
           {singleIsMissing && (
-            <p className="text-red-400">
+            <p className="text-danger">
               Its file is already missing from storage, so nothing moves to{" "}
               <code>.trash</code>: only the library record, thumbnail and sidecars go.
             </p>
           )}
           {!single && missingCount > 0 && (
-            <p className="text-red-400">
+            <p className="text-danger">
               {missingCount} of these have files missing from storage: nothing moves to{" "}
               <code>.trash</code> for those, only their library records go.
             </p>
@@ -226,7 +228,7 @@ export default function AssetDeleteDialog({ assets, onDelete, onCancel, onClosed
             </p>
           )}
           {isBulk && !previewLoading && notice?.action === "refuse" && (
-            <p className="text-red-400">
+            <p className="text-danger">
               This storage volume cannot take snapshots, and this deployment refuses to
               delete without one. Nothing will be deleted.
             </p>
@@ -269,11 +271,11 @@ export default function AssetDeleteDialog({ assets, onDelete, onCancel, onClosed
             </p>
           )}
 
-          {error && <p className="text-red-400">{error}</p>}
+          {error && <p className="text-danger">{error}</p>}
 
           {failed.length > 0 && (
-            <div role="alert" className="flex flex-col gap-1 rounded-md border border-red-400 p-3">
-              <p className="text-red-400">
+            <div role="alert" className="flex flex-col gap-1 rounded-md border border-danger p-3">
+              <p className="text-danger">
                 {failed.length} of {assets.length} could not be deleted. Their library
                 entries are unchanged.
               </p>
@@ -310,14 +312,13 @@ export default function AssetDeleteDialog({ assets, onDelete, onCancel, onClosed
               >
                 Cancel
               </button>
-              <button
-                type="button"
-                className="px-3 py-2 rounded-md bg-red-600 text-white text-sm disabled:opacity-60"
+              <Button
+                variant="danger"
+                {...disabledWithReason(canDelete ? null : "Nothing can be deleted yet")}
                 onClick={() => void confirmDelete()}
-                disabled={!canDelete}
               >
                 {busy ? busyLabel(assets) : confirmLabel(assets)}
-              </button>
+              </Button>
             </>
           )}
         </div>

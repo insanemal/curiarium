@@ -15,6 +15,7 @@ import {
   ExternalLink,
   Files,
   HardDrive,
+  ImageOff,
   Layers3,
   Pencil,
   Plus,
@@ -61,6 +62,10 @@ import { notifyError, notifyInfo } from "../lib/toast";
 import { DRIFT_KNOWN, driftNoticeLine } from "./projectBundleDrift";
 import { useFileGrants, useLiveFileGrants } from "../lib/useFileGrants";
 import ConfirmDialog, { type ConfirmRequest } from "./ConfirmDialog";
+import Button from "./primitives/Button";
+import Panel from "./primitives/Panel";
+import SectionLabel from "./primitives/SectionLabel";
+import TypeTile from "./primitives/TypeTile";
 import AssetGrid from "./asset-grid/AssetGrid";
 import LicenceChip from "./LicenceChip";
 import AttachFilesControl from "./project-attach/AttachFilesControl";
@@ -71,7 +76,7 @@ import ProjectEnrichControl from "./project-enrich/ProjectEnrichControl";
 import Markdown from "./Markdown";
 import MarkdownEditor from "./project-editor/MarkdownEditor";
 import TagBadge from "./TagBadge";
-import { PREVIEW_THUMB_MISSING, PreviewPlaceholder, PreviewThumb } from "./PreviewThumb";
+import { PreviewThumb } from "./PreviewThumb";
 
 type Props = {
   /**
@@ -160,11 +165,9 @@ function metadataEntries(metadata: Record<string, unknown>): MetadataEntry[] {
 
 const BUTTON_PRIMARY = `inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-2 text-sm font-semibold transition-colors hover:bg-accent-strong disabled:opacity-60`;
 const BUTTON_SECONDARY = `inline-flex items-center gap-1.5 rounded-md border border-panel-strong px-3 py-2 text-sm transition-colors hover:bg-panel-soft disabled:opacity-60`;
-const BUTTON_DANGER = `inline-flex items-center gap-1.5 rounded-md border border-red-700/60 px-3 py-2 text-sm text-red-500 transition-colors hover:bg-red-500/10 disabled:opacity-60`;
 const BUTTON_ICON = `inline-flex items-center justify-center rounded-md border border-panel-strong p-1.5 text-muted transition-colors hover:bg-panel-soft hover:text-foreground disabled:opacity-60`;
 const INPUT_BASE = `w-full min-w-0 rounded-md border border-panel-strong bg-panel px-3 py-2 text-sm`;
 const CHIP = `inline-flex items-center gap-1 rounded-full border border-panel-strong bg-panel-soft px-2.5 py-0.5 text-xs font-medium`;
-const EYEBROW = "text-xs font-semibold uppercase tracking-[0.14em] text-subtle";
 
 /**
  * The gallery thumbnail's `target="_blank"` file link keeps its own grant warm,
@@ -713,10 +716,12 @@ export default function ProjectLanding({
                 alt={`${project.name} cover`}
                 className="aspect-[4/3] w-full rounded-lg border border-panel object-cover"
                 fallback={
-                  <PreviewPlaceholder
+                  <TypeTile
+                    ext={null}
+                    icon={ImageOff}
+                    line="Not rendered yet"
                     className="aspect-[4/3] w-full rounded-lg border border-panel"
                     ariaLabel={`${project.name} cover`}
-                    label={PREVIEW_THUMB_MISSING}
                   />
                 }
               />
@@ -745,7 +750,7 @@ export default function ProjectLanding({
                   }}
                 />
                 {nameError && (
-                  <p role="alert" className="text-sm text-red-500">
+                  <p role="alert" className="text-sm text-danger">
                     {nameError}
                   </p>
                 )}
@@ -831,10 +836,12 @@ export default function ProjectLanding({
                         loading="lazy"
                         className="h-24 w-24 rounded-md border border-panel object-cover"
                         fallback={
-                          <PreviewPlaceholder
+                          <TypeTile
+                            ext={null}
+                            icon={ImageOff}
+                            line="Not rendered yet"
                             className="h-24 w-24 rounded-md border border-panel"
                             ariaLabel={asset.name}
-                            label={PREVIEW_THUMB_MISSING}
                           />
                         }
                       />
@@ -947,21 +954,18 @@ export default function ProjectLanding({
               </button>
             )}
             {canDelete && (
-              <button type="button" className={BUTTON_DANGER} onClick={requestDeleteProject}>
+              <Button variant="danger-ghost" onClick={requestDeleteProject}>
                 <Trash2 className="h-4 w-4" aria-hidden="true" />
                 Delete
-              </button>
+              </Button>
             )}
           </>
         )}
       </div>
 
-      <section
-        aria-labelledby="project-details-heading"
-        className="rounded-lg border border-panel bg-panel-soft p-4"
-      >
-        <h2 id="project-details-heading" className={EYEBROW}>
-          Details
+      <Panel as="section" gap={0} aria-labelledby="project-details-heading">
+        <h2 id="project-details-heading">
+          <SectionLabel>Details</SectionLabel>
         </h2>
         <dl className="mt-3 grid gap-x-4 gap-y-2 text-sm sm:grid-cols-[max-content_minmax(0,1fr)]">
           <dt className="text-muted">Origin</dt>
@@ -1072,7 +1076,9 @@ export default function ProjectLanding({
 
         {metaEntries.length > 0 && (
           <>
-            <h3 className={`mt-4 ${EYEBROW}`}>Print settings</h3>
+            <h3 className="mt-4">
+              <SectionLabel>Print settings</SectionLabel>
+            </h3>
             <div className="mt-2 overflow-x-auto">
               <table className="w-full text-sm">
                 <tbody>
@@ -1092,11 +1098,11 @@ export default function ProjectLanding({
             </div>
           </>
         )}
-      </section>
+      </Panel>
 
       <section aria-labelledby="project-description-heading" className="min-w-0">
-        <h2 id="project-description-heading" className={EYEBROW}>
-          Description
+        <h2 id="project-description-heading">
+          <SectionLabel>Description</SectionLabel>
         </h2>
         {editing ? (
           <MarkdownEditor
@@ -1138,8 +1144,8 @@ export default function ProjectLanding({
         onDrop={e => void attachDrop.handleDrop(e)}
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 id="project-files-heading" className={EYEBROW}>
-            Files
+          <h2 id="project-files-heading">
+            <SectionLabel>Files</SectionLabel>
           </h2>
           <div className="flex flex-wrap items-center gap-2">
             {/* The project's own count, not the loaded member window: the grid

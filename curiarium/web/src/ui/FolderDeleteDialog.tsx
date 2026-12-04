@@ -7,6 +7,8 @@ import {
   type FolderDeleteResult,
 } from "../lib/api";
 import { formatBytes } from "../lib/format";
+import Button from "./primitives/Button";
+import { disabledWithReason } from "./primitives/disabled";
 
 type Props = {
   folder: { id: string; name: string };
@@ -169,7 +171,7 @@ export default function FolderDeleteDialog({ folder, onCancel, onDeleted, onUnau
           )}
 
           {preview?.in_trash && (
-            <p className="text-red-400">This folder is already in the trash.</p>
+            <p className="text-danger">This folder is already in the trash.</p>
           )}
 
           {notice?.action === "snapshot" && (
@@ -188,14 +190,14 @@ export default function FolderDeleteDialog({ folder, onCancel, onDeleted, onUnau
             </p>
           )}
           {notice?.action === "refuse" && (
-            <p className="text-red-400">
+            <p className="text-danger">
               This storage volume cannot take snapshots, and this deployment refuses a folder
               delete without one. Nothing will be deleted.
             </p>
           )}
 
-          {previewError && <p className="text-red-400">{previewError}</p>}
-          {error && <p className="text-red-400">{error}</p>}
+          {previewError && <p className="text-danger">{previewError}</p>}
+          {error && <p className="text-danger">{error}</p>}
 
           <label className="flex flex-col gap-1">
             <span>
@@ -224,14 +226,13 @@ export default function FolderDeleteDialog({ folder, onCancel, onDeleted, onUnau
           >
             Cancel
           </button>
-          <button
-            type="button"
-            className="px-3 py-2 rounded-md bg-red-600 text-white text-sm disabled:opacity-60"
+          <Button
+            variant="danger"
+            {...disabledWithReason(canDelete ? null : "Nothing can be deleted yet")}
             onClick={() => void confirmDelete()}
-            disabled={!canDelete}
           >
             {busy ? "Deleting…" : "Delete folder"}
-          </button>
+          </Button>
         </div>
       </div>
     </div>

@@ -297,7 +297,7 @@ describe("TrashQueueView snapshot notices", () => {
     const refusal = screen.getByText(
       /this deployment refuses to empty the trash without one\. Nothing will be deleted/,
     );
-    expect(refusal.className).toContain("text-red-400");
+    expect(refusal.className).toContain("text-danger");
 
     const confirmButton = screen.getByRole("button", {
       name: "Empty trash permanently",

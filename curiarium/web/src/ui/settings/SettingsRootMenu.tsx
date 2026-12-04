@@ -5,6 +5,7 @@ import { isPlainLeftClick } from "../../lib/navigation";
 import { settingsHref } from "../../lib/route";
 import Link from "../Link";
 import Button from "../primitives/Button";
+import SectionLabel from "../primitives/SectionLabel";
 import type { Draft } from "./drafts";
 import { SECTION_ROWS, type Section, type SectionRow } from "./types";
 
@@ -97,8 +98,8 @@ export default function SettingsRootMenu({
           const id = `settings-group-${groupSlug(group.title)}`;
           return (
             <section key={group.title} aria-labelledby={id} className="flex flex-col gap-2">
-              <h2 id={id} className="text-xs uppercase tracking-wide text-muted">
-                {group.title}
+              <h2 id={id}>
+                <SectionLabel>{group.title}</SectionLabel>
               </h2>
               <ul className="flex flex-col gap-2">
                 {group.rows.map(row => (

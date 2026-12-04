@@ -6,6 +6,7 @@ import {
   type FirstRunSetupResult,
   type FirstRunStatus,
 } from "../lib/api";
+import Banner from "./primitives/Banner";
 import Field from "./primitives/Field";
 
 type Props = {
@@ -160,7 +161,7 @@ export default function FirstRunSetup({ status, onSuccess, onWindowClosed }: Pro
   return (
     <form className="space-y-4" onSubmit={handleSubmit}>
       {ruleErrors.length > 0 && (
-        <div role="alert" className="mb-4 rounded-md bg-red-100 text-red-900 dark:bg-red-900/30 dark:text-red-100 px-3 py-2 text-sm">
+        <Banner tone="danger" role="alert" className="mb-4">
           <p className="font-medium">Password requirements:</p>
           <ul className="mt-1 list-disc pl-5">
             {ruleErrors.map((rule, index) => (
@@ -169,12 +170,12 @@ export default function FirstRunSetup({ status, onSuccess, onWindowClosed }: Pro
               </li>
             ))}
           </ul>
-        </div>
+        </Banner>
       )}
       {errorMessage && (
-        <div role="alert" className="mb-4 rounded-md bg-red-100 text-red-900 dark:bg-red-900/30 dark:text-red-100 px-3 py-2 text-sm">
+        <Banner tone="danger" role="alert" className="mb-4">
           {errorMessage}
-        </div>
+        </Banner>
       )}
       <Field
         label="Username"

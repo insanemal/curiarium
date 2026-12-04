@@ -110,7 +110,7 @@ export default function ScanStorageAction({
           {coverage}
         </span>
       )}
-      {error && <span className="text-xs text-red-400">{error}</span>}
+      {error && <span className="text-xs text-danger">{error}</span>}
     </div>
   );
 }

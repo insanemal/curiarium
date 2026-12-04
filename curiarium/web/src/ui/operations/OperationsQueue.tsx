@@ -192,7 +192,7 @@ export default function OperationsQueue(props: Props): React.ReactElement {
 
       {state.loading && <p data-operations-loading="true">Loading operations...</p>}
       {state.error !== null && (
-        <p role="alert" data-operations-error="true" className="review-detail-reason text-red-500">
+        <p role="alert" data-operations-error="true" className="review-detail-reason text-danger">
           {state.error}
         </p>
       )}
@@ -299,7 +299,7 @@ export default function OperationsQueue(props: Props): React.ReactElement {
         <p
           role="alert"
           data-operations-failure="true"
-          className="review-detail-reason text-red-500"
+          className="review-detail-reason text-danger"
         >
           {failure}
         </p>

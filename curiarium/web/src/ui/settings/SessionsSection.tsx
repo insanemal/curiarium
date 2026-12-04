@@ -1,5 +1,6 @@
 import React from "react";
 import { UnauthorizedError, listSessions, revokeSession, type UserSession } from "../../lib/api";
+import Panel from "../primitives/Panel";
 import SectionHeader from "./SectionHeader";
 
 type Props = {
@@ -108,7 +109,7 @@ export default function SessionsSection({ onBack, onUnauthorized }: Props) {
 
       {loading && <p className="text-sm opacity-70">Loading sessions…</p>}
 
-      {error && <p className="text-xs text-red-400">{error}</p>}
+      {error && <p className="text-xs text-danger">{error}</p>}
 
       {!loading && sessions.length === 0 && (
         <p className="text-sm opacity-70">No devices are signed in.</p>
@@ -119,10 +120,7 @@ export default function SessionsSection({ onBack, onUnauthorized }: Props) {
       )}
 
       {sessions.map(session => (
-        <div
-          key={session.id}
-          className="rounded-lg border border-panel bg-panel-soft p-4 flex flex-col gap-2"
-        >
+        <Panel key={session.id} gap={2}>
           <div className="flex items-start justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-medium break-all">{sessionDeviceLabel(session)}</span>
@@ -144,7 +142,7 @@ export default function SessionsSection({ onBack, onUnauthorized }: Props) {
             <span>{session.client_ip || "Unknown address"}</span>
             <span>Last used {formatLastUsed(session.last_used_at)}</span>
           </div>
-        </div>
+        </Panel>
       ))}
     </div>
   );

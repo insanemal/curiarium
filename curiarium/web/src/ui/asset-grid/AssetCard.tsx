@@ -162,9 +162,9 @@ const AssetCard = React.memo(function AssetCard({
       {item.missing_since && (
         <div
           role="status"
-          className="m-3 mb-0 rounded-md border border-red-300 bg-red-50 dark:bg-red-950/40 px-3 py-2 text-sm"
+          className="m-3 mb-0 rounded-md border border-danger bg-danger-soft px-3 py-2 text-sm"
         >
-          <span className="font-semibold text-red-700 dark:text-red-300">File missing</span>
+          <span className="font-semibold text-danger">File missing</span>
         </div>
       )}
       <div className="asset-card-body flex flex-col">

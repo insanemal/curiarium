@@ -6,6 +6,7 @@ import { childFolders, folderPath } from "../lib/folderTree";
 import { folderHref, libraryHref } from "../lib/route";
 import Breadcrumbs, { type Crumb } from "./Breadcrumbs";
 import { filesScope } from "./filesScope";
+import Panel from "./primitives/Panel";
 
 type FolderNavProps = {
   folders: readonly Folder[];
@@ -93,11 +94,7 @@ export function FolderTiles({ folders, folderId, onNavigate }: FolderNavProps) {
   if (!children.length) return null;
 
   return (
-    <section
-      aria-label="Subfolders"
-      data-folder-tiles
-      className="rounded-lg border border-panel bg-panel-soft p-4"
-    >
+    <Panel as="section" gap={0} aria-label="Subfolders" data-folder-tiles>
       <h2 className="mb-3 text-sm font-medium opacity-80">Subfolders</h2>
       <div
         className="grid gap-4"
@@ -143,6 +140,6 @@ export function FolderTiles({ folders, folderId, onNavigate }: FolderNavProps) {
           );
         })}
       </div>
-    </section>
+    </Panel>
   );
 }

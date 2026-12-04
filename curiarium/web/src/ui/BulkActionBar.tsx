@@ -2,6 +2,7 @@ import React, { useState } from "react";
 
 import type { BatchFailure, Folder } from "../lib/api";
 import FolderPicker from "./FolderPicker";
+import Banner from "./primitives/Banner";
 import Button from "./primitives/Button";
 import { disabledWithReason } from "./primitives/disabled";
 
@@ -197,16 +198,9 @@ export default function BulkActionBar({
         )}
 
         {canDelete && (
-          // `className="text-red-700"` is a bridge, not a look:
-          // `BulkActionBar.test.tsx:229` pins `className` containing
-          // `text-red-700` (and pins that "Remove from project" does not), that
-          // test file is outside this ticket's touch-set, and phase 3b - which
-          // owns this bar and re-points that test - retires the literal red with
-          // the status-colour ratchet.
           <Button
             size="sm"
             variant="danger-ghost"
-            className="text-red-700"
             loading={disabled}
             onClick={onDelete}
           >
@@ -223,22 +217,9 @@ export default function BulkActionBar({
       </div>
 
       {requestError && (
-        <div className="flex items-start justify-between gap-2 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300">
-          <span role="alert">{requestError}</span>
-          <button
-            type="button"
-            onClick={onDismissFailures}
-            className="shrink-0 underline-offset-2 hover:underline"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
-
-      {failures && failures.length > 0 && (
-        <div className="flex flex-col gap-2 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300">
-          <div className="flex items-start justify-between gap-2">
-            <span>The successful items were applied; nothing was retried.</span>
+        <Banner
+          tone="danger"
+          actions={
             <button
               type="button"
               onClick={onDismissFailures}
@@ -246,18 +227,44 @@ export default function BulkActionBar({
             >
               Dismiss
             </button>
+          }
+        >
+          {/* The live region is the message, not the row: an alert that also
+              announced the Dismiss control's label would announce a button as
+              if it were part of the failure. `getByRole("alert")` still finds
+              exactly one. */}
+          <span role="alert">{requestError}</span>
+        </Banner>
+      )}
+
+      {failures && failures.length > 0 && (
+        <Banner
+          tone="danger"
+          className="flex-col items-stretch"
+          actions={
+            <button
+              type="button"
+              onClick={onDismissFailures}
+              className="shrink-0 underline-offset-2 hover:underline"
+            >
+              Dismiss
+            </button>
+          }
+        >
+          <div className="flex flex-col gap-2">
+            <span>The successful items were applied; nothing was retried.</span>
+            <ul data-testid="bulk-failures" className="flex flex-col gap-1">
+              {failures.map(failure => {
+                const line = failureLabels.find(entry => entry.id === failure.id);
+                return (
+                  <li key={failure.id} data-failed-id={failure.id}>
+                    {line?.label ?? failure.id} — {line?.message ?? failure.error}
+                  </li>
+                );
+              })}
+            </ul>
           </div>
-          <ul data-testid="bulk-failures" className="flex flex-col gap-1">
-            {failures.map(failure => {
-              const line = failureLabels.find(entry => entry.id === failure.id);
-              return (
-                <li key={failure.id} data-failed-id={failure.id}>
-                  {line?.label ?? failure.id} — {line?.message ?? failure.error}
-                </li>
-              );
-            })}
-          </ul>
-        </div>
+        </Banner>
       )}
     </div>
   );

@@ -1,5 +1,6 @@
 import Button from "../primitives/Button";
 import { disabledWithReason } from "../primitives/disabled";
+import Panel from "../primitives/Panel";
 import type { MountImportSettingsState } from "./useMountImportSettings";
 
 export default function MountImportCard({
@@ -20,7 +21,7 @@ export default function MountImportCard({
   const mountBusy = mountLoading || mountSaving;
 
   return (
-    <div className="rounded-lg border border-panel bg-panel-soft p-4 flex flex-col gap-3">
+    <Panel>
       <div>
         <div className="text-lg font-semibold">Mount import (server)</div>
         <p className="text-sm opacity-70">
@@ -74,6 +75,6 @@ export default function MountImportCard({
         )}
         {mountLoading && <span className="text-xs opacity-70">Loading settings...</span>}
       </div>
-    </div>
+    </Panel>
   );
 }

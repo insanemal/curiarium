@@ -89,7 +89,6 @@ import { resetToasts } from "../../lib/toast";
 import AssetPage, { type AssetPageProps } from "./AssetPage";
 import Toaster from "../Toaster";
 import { renderPreviewContent } from "../asset-grid/preview";
-import { PREVIEW_THUMB_MISSING } from "../PreviewThumb";
 
 /** One supporting-file record, with the contract's `position` field filled in. */
 function makeSupportingFile(
@@ -404,7 +403,7 @@ describe("AssetPage", () => {
     fireEvent.error(img);
 
     // The placeholder fills the page's own preview frame: the box never moves.
-    const placeholder = screen.getByText(PREVIEW_THUMB_MISSING);
+    const placeholder = screen.getByText("Not rendered yet");
     expect(placeholder.closest('div[class*="min-h-[400px]"]')).not.toBeNull();
     expect(screen.queryByRole("img", { name: png.filename })).toBeNull();
   });

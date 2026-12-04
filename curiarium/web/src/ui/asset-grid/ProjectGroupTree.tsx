@@ -15,6 +15,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement, typ
 import type { Asset } from "../../lib/api";
 import type { ProjectGroupNode } from "../../lib/api/projects";
 import type { ProjectGroupTree as GroupTree } from "../../lib/projectGroups";
+import Tag from "../primitives/Tag";
 
 type Props = {
   tree: GroupTree;
@@ -191,22 +192,8 @@ export default function ProjectGroupTree({ tree, byNode, renderCard }: Props): R
               <span className="text-xs opacity-70" data-group-count>
                 {node.members}
               </span>
-              {node.foreign && (
-                <span
-                  className="rounded-full border border-panel-strong px-2 py-0.5 text-[10px] uppercase tracking-wide opacity-80"
-                  data-group-foreign
-                >
-                  foreign
-                </span>
-              )}
-              {node.separable && (
-                <span
-                  className="rounded-full border border-panel-strong px-2 py-0.5 text-[10px] uppercase tracking-wide opacity-80"
-                  data-group-separable
-                >
-                  separable
-                </span>
-              )}
+              {node.foreign && <Tag data-group-foreign>foreign</Tag>}
+              {node.separable && <Tag data-group-separable>separable</Tag>}
             </button>
           </h3>
         </div>

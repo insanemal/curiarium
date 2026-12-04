@@ -11,6 +11,7 @@ import {
 } from "../../lib/api/bundles";
 import { loadSettings } from "../../lib/settings";
 import OperationPanel from "../operations/OperationPanel";
+import Badge from "../primitives/Badge";
 import { disabledWithReason } from "../primitives/disabled";
 import { type BundleCreateCover, bundleCreateParams } from "./bundleCreate";
 import SplitAndCreatePanel from "./SplitAndCreatePanel";
@@ -430,16 +431,13 @@ export default function GuidedImportPanel({
                 className={SUGGESTION_BOX}
               >
                 <span className="flex flex-wrap items-center gap-2">
-                  <span data-suggestion-tag="true" className="text-amber-400">
+                  <Badge tone="warning" data-suggestion-tag="true">
                     Suggested
-                  </span>{" "}
+                  </Badge>{" "}
                   {label}
-                  <span
-                    data-suggestion-accepted-tag="true"
-                    className="text-emerald-400"
-                  >
+                  <Badge tone="success" data-suggestion-accepted-tag="true">
                     Accepted
-                  </span>
+                  </Badge>
                 </span>
                 <span data-suggestion-value="true">
                   {accepted[suggestion.field] ?? suggestion.value}
@@ -468,9 +466,9 @@ export default function GuidedImportPanel({
               className={SUGGESTION_BOX}
             >
               <span>
-                <span data-suggestion-tag="true" className="text-amber-400">
+                <Badge tone="warning" data-suggestion-tag="true">
                   Suggested
-                </span>{" "}
+                </Badge>{" "}
                 {label}
               </span>
               <span data-suggestion-value="true">{suggestion.value}</span>

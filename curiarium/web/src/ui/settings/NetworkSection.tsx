@@ -1,6 +1,8 @@
 import { type AppSettings } from "../../lib/settings";
 import Button from "../primitives/Button";
 import { disabledWithReason } from "../primitives/disabled";
+import Panel from "../primitives/Panel";
+import SectionLabel from "../primitives/SectionLabel";
 import SectionHeader from "./SectionHeader";
 
 type Props = {
@@ -32,7 +34,7 @@ export default function NetworkSection({
         onBack={onBack}
       />
 
-      <div className="rounded-lg border border-panel bg-panel-soft p-4 flex flex-col gap-3">
+      <Panel>
         <div>
           <div className="text-lg font-semibold">Public URL</div>
           <p className="text-sm opacity-70">
@@ -50,8 +52,8 @@ export default function NetworkSection({
           <span>2) Save the public URL below, then open it in your browser.</span>
         </div>
         <div className="flex flex-col gap-1">
-          <label className="text-xs uppercase tracking-wide text-muted">
-            Reverse proxy URL
+          <label>
+            <SectionLabel>Reverse proxy URL</SectionLabel>
           </label>
           <input
             type="text"
@@ -89,7 +91,7 @@ export default function NetworkSection({
             Clear
           </Button>
         </div>
-      </div>
+      </Panel>
     </div>
   );
 }
