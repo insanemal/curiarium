@@ -183,7 +183,7 @@ describe("MfaSection admin policy", () => {
     const toggle = await screen.findByRole("switch", {
       name: "Require two-factor for administrators",
     });
-    expect((toggle as HTMLButtonElement).disabled).toBe(true);
+    expect((toggle as HTMLInputElement).disabled).toBe(true);
     expect(screen.getByText(/Verify this session with a code/)).toBeTruthy();
 
     typeInto("Code to verify this session", "123456");
@@ -194,7 +194,7 @@ describe("MfaSection admin policy", () => {
       expect(
         (screen.getByRole("switch", {
           name: "Require two-factor for administrators",
-        }) as HTMLButtonElement).disabled,
+        }) as HTMLInputElement).disabled,
       ).toBe(false),
     );
 

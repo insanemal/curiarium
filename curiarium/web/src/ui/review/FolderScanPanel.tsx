@@ -1,3 +1,5 @@
+import Button from "../primitives/Button";
+import { disabledWithReason } from "../primitives/disabled";
 import { SCAN_EXTS } from "./folderScan";
 import type { FolderScanState } from "./useFolderScan";
 
@@ -60,13 +62,23 @@ export default function FolderScanPanel({
         >
           {scanBusy ? "Uploading..." : totalSelected ? "Rescan now" : "Scan now"}
         </button>
-        <button
-          className="text-xs px-2 py-1 rounded-md border border-panel-strong disabled:opacity-60"
-          disabled={scanBusy || totalSelected === 0}
-          onClick={resetScan}
-        >
-          Clear
-        </button>
+        {/* Busy is the upload in flight; otherwise the door explains the one
+            thing the operator can fix. */}
+        {scanBusy ? (
+          <Button size="sm" loading onClick={resetScan}>
+            Clear
+          </Button>
+        ) : (
+          <Button
+            size="sm"
+            {...disabledWithReason(
+              totalSelected === 0 ? "Choose a folder with supported files first" : null,
+            )}
+            onClick={resetScan}
+          >
+            Clear
+          </Button>
+        )}
       </div>
       <div className="text-xs opacity-70">
         {totalSelected

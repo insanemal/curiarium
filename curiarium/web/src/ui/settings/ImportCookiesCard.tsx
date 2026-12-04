@@ -1,3 +1,5 @@
+import Button from "../primitives/Button";
+
 type Props = {
   label: string;
   summary: string;
@@ -33,22 +35,19 @@ export default function ImportCookiesCard({
           Session cookie (rate-limit workaround)
         </label>
         {editing ? (
-          <button
-            className="text-xs px-2 py-1 rounded-md border border-panel-strong disabled:opacity-60"
+          <Button
+            size="sm"
             onClick={() => {
               onSave(draft);
               setEditing(false);
             }}
           >
             Save
-          </button>
+          </Button>
         ) : (
-          <button
-            className="text-xs px-2 py-1 rounded-md border border-panel-strong"
-            onClick={() => setEditing(true)}
-          >
+          <Button size="sm" onClick={() => setEditing(true)}>
             Edit
-          </button>
+          </Button>
         )}
       </div>
       <textarea

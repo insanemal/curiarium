@@ -11,6 +11,7 @@ import {
 } from "../../lib/api/bundles";
 import { loadSettings } from "../../lib/settings";
 import OperationPanel from "../operations/OperationPanel";
+import { disabledWithReason } from "../primitives/disabled";
 import { type BundleCreateCover, bundleCreateParams } from "./bundleCreate";
 import SplitAndCreatePanel from "./SplitAndCreatePanel";
 import {
@@ -561,7 +562,15 @@ export default function GuidedImportPanel({
           variant="trigger"
           triggerLabel="Import project"
           dataPrefix="guided-import"
-          disabled={applyDisabled}
+          // The sentence is the one already on screen two lines above
+          // (`data-guided-needs-arranging`), not new copy: a shape the server
+          // cannot create says so in both places, so the shut door explains
+          // itself instead of failing silently.
+          gate={disabledWithReason(
+            applyDisabled
+              ? `Needs arranging: ${chosenMatch?.note ?? "the server cannot create this shape yet"}`
+              : null,
+          )}
           onChanged={onChanged}
           onUnauthorized={onUnauthorized}
         />

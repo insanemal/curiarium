@@ -9,6 +9,10 @@ import {
 } from "../../lib/api";
 import type { Role } from "../../lib/auth";
 import ConfirmDialog from "../ConfirmDialog";
+import Button from "../primitives/Button";
+import { disabledWithReason } from "../primitives/disabled";
+import Field from "../primitives/Field";
+import Select from "../primitives/Select";
 import SectionHeader from "./SectionHeader";
 import { formatLastUsed, sessionDeviceLabel } from "./SessionsSection";
 import { useUsers } from "./useUsers";
@@ -126,14 +130,14 @@ function UserSessionsPanel({
               Last used {formatLastUsed(session.last_used_at)}
             </span>
           </div>
-          <button
+          <Button
             type="button"
-            className="text-xs px-2 py-1 rounded-md border border-panel-strong disabled:opacity-60"
-            disabled={revoking !== null}
+            size="sm"
+            {...disabledWithReason(revoking !== null ? "A revoke is already running" : null)}
             onClick={() => void revoke(session.id)}
           >
             {revoking === session.id ? "Revoking…" : "Revoke"}
-          </button>
+          </Button>
         </div>
       ))}
     </div>
@@ -224,61 +228,47 @@ export default function UsersSection({ onBack, onUnauthorized, username = null }
         </div>
         <form className="flex flex-col gap-3" onSubmit={event => void submitCreate(event)}>
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="flex flex-col gap-1">
-              <span className="text-xs uppercase tracking-wide text-muted">Username</span>
-              <input
-                value={draft.username}
-                onChange={event => {
-                  setDraft(current => ({ ...current, username: event.target.value }));
-                  setCreateError(null);
-                }}
-                className="px-3 py-2 rounded-md border border-panel-strong bg-panel-strong text-sm"
-                autoComplete="off"
-              />
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-xs uppercase tracking-wide text-muted">Password</span>
-              <input
-                type="password"
-                value={draft.password}
-                onChange={event => {
-                  setDraft(current => ({ ...current, password: event.target.value }));
-                  setCreateError(null);
-                }}
-                className="px-3 py-2 rounded-md border border-panel-strong bg-panel-strong text-sm"
-                autoComplete="new-password"
-              />
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-xs uppercase tracking-wide text-muted">Role</span>
-              {/* `admin` must be offered even when the list is empty: the only
-                  account that can see an empty list is break-glass, and minting
-                  the first admin is exactly what this form is for (A11). */}
-              <select
-                value={draft.role}
-                onChange={event =>
-                  setDraft(current => ({ ...current, role: event.target.value as Role }))
-                }
-                className="px-3 py-2 rounded-md border border-panel-strong bg-panel-strong text-sm"
-              >
-                {ROLES.map(role => (
-                  <option key={role} value={role}>
-                    {role}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-xs uppercase tracking-wide text-muted">Email (optional)</span>
-              <input
-                value={draft.email}
-                onChange={event =>
-                  setDraft(current => ({ ...current, email: event.target.value }))
-                }
-                className="px-3 py-2 rounded-md border border-panel-strong bg-panel-strong text-sm"
-                autoComplete="off"
-              />
-            </label>
+            <Field
+              label="Username"
+              value={draft.username}
+              onChange={event => {
+                setDraft(current => ({ ...current, username: event.target.value }));
+                setCreateError(null);
+              }}
+              autoComplete="off"
+            />
+            <Field
+              label="Password"
+              type="password"
+              value={draft.password}
+              onChange={event => {
+                setDraft(current => ({ ...current, password: event.target.value }));
+                setCreateError(null);
+              }}
+              autoComplete="new-password"
+            />
+            {/* `admin` must be offered even when the list is empty: the only
+                account that can see an empty list is break-glass, and minting
+                the first admin is exactly what this form is for (A11). */}
+            <Select
+              label="Role"
+              value={draft.role}
+              onChange={event =>
+                setDraft(current => ({ ...current, role: event.target.value as Role }))
+              }
+            >
+              {ROLES.map(role => (
+                <option key={role} value={role}>
+                  {role}
+                </option>
+              ))}
+            </Select>
+            <Field
+              label="Email (optional)"
+              value={draft.email}
+              onChange={event => setDraft(current => ({ ...current, email: event.target.value }))}
+              autoComplete="off"
+            />
           </div>
           <div className="flex items-center gap-3">
             <button
@@ -346,21 +336,21 @@ export default function UsersSection({ onBack, onUnauthorized, username = null }
               </div>
             </div>
             <div className="flex flex-wrap items-center justify-end gap-2">
-              <select
-                aria-label={`Role for ${user.username}`}
+              <Select
+                label="Role"
+                ariaLabel={`Role for ${user.username}`}
                 value={user.role}
                 onChange={event =>
                   void users.setRole(user.id, event.target.value as Role)
                 }
-                disabled={users.busy}
-                className="px-2 py-1 rounded-md border border-panel-strong bg-panel-strong text-sm"
+                {...disabledWithReason(users.busy ? "Another write is in progress" : null)}
               >
                 {ROLES.map(role => (
                   <option key={role} value={role}>
                     {role}
                   </option>
                 ))}
-              </select>
+              </Select>
               <button
                 type="button"
                 className="text-sm px-3 py-2 rounded-md border border-panel-strong disabled:opacity-60"
@@ -398,18 +388,13 @@ export default function UsersSection({ onBack, onUnauthorized, username = null }
 
           {resetFor === user.id && (
             <div className="flex flex-col gap-2 rounded-md border border-panel-strong p-3">
-              <label className="flex flex-col gap-1">
-                <span className="text-xs uppercase tracking-wide text-muted">
-                  New password for {user.username}
-                </span>
-                <input
-                  type="password"
-                  value={resetPassword}
-                  onChange={event => setResetPassword(event.target.value)}
-                  className="px-3 py-2 rounded-md border border-panel-strong bg-panel-strong text-sm"
-                  autoComplete="new-password"
-                />
-              </label>
+              <Field
+                label={`New password for ${user.username}`}
+                type="password"
+                value={resetPassword}
+                onChange={event => setResetPassword(event.target.value)}
+                autoComplete="new-password"
+              />
               {user.disabled && (
                 <label className="flex items-start gap-2 text-sm">
                   <input

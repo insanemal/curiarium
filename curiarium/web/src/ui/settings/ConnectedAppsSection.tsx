@@ -1,6 +1,8 @@
 import type { ReactElement } from "react";
 
 import { ENGRAVER_OPTIONS, SLICER_OPTIONS, type AppSettings } from "../../lib/settings";
+import { disabledWithReason } from "../primitives/disabled";
+import Select from "../primitives/Select";
 import SectionHeader from "./SectionHeader";
 
 type Props = {
@@ -66,21 +68,18 @@ export default function ConnectedAppsSection({ settings, onChange, onBack }: Pro
           <span>Enable Open in Slicer</span>
         </label>
 
-        <div className="flex flex-col gap-1">
-          <label className="text-xs uppercase tracking-wide text-muted">Preferred slicer</label>
-          <select
-            value={settings.slicer.selected}
-            onChange={e => updateSlicer({ selected: e.target.value })}
-            disabled={!settings.slicer.enabled}
-            className="px-2 py-1 rounded-md border border-panel-strong bg-panel-strong text-sm"
-          >
-            {SLICER_OPTIONS.map(opt => (
-              <option key={opt.id} value={opt.id}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </div>
+        <Select
+          label="Preferred slicer"
+          value={settings.slicer.selected}
+          onChange={e => updateSlicer({ selected: e.target.value })}
+          {...disabledWithReason(settings.slicer.enabled ? null : "Enable Open in Slicer")}
+        >
+          {SLICER_OPTIONS.map(opt => (
+            <option key={opt.id} value={opt.id}>
+              {opt.label}
+            </option>
+          ))}
+        </Select>
 
         <p className="text-xs opacity-70">
           The Open in Slicer button launches the custom protocol with a signed download URL.
@@ -112,23 +111,20 @@ export default function ConnectedAppsSection({ settings, onChange, onBack }: Pro
           <span>Enable Open in Engraving Software</span>
         </label>
 
-        <div className="flex flex-col gap-1">
-          <label className="text-xs uppercase tracking-wide text-muted">
-            Preferred engraving software
-          </label>
-          <select
-            value={settings.engraving.selected}
-            onChange={e => updateEngraving({ selected: e.target.value })}
-            disabled={!settings.engraving.enabled}
-            className="px-2 py-1 rounded-md border border-panel-strong bg-panel-strong text-sm"
-          >
-            {ENGRAVER_OPTIONS.map(opt => (
-              <option key={opt.id} value={opt.id}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </div>
+        <Select
+          label="Preferred engraving software"
+          value={settings.engraving.selected}
+          onChange={e => updateEngraving({ selected: e.target.value })}
+          {...disabledWithReason(
+            settings.engraving.enabled ? null : "Enable Open in Engraving Software",
+          )}
+        >
+          {ENGRAVER_OPTIONS.map(opt => (
+            <option key={opt.id} value={opt.id}>
+              {opt.label}
+            </option>
+          ))}
+        </Select>
 
         <p className="text-xs opacity-70">
           The Open in Engraving Software button launches the custom protocol with a signed download URL.

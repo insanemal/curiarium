@@ -1,5 +1,6 @@
 import { copyText } from "../../lib/clipboard";
 import { notifyError, notifyInfo } from "../../lib/toast";
+import Button from "../primitives/Button";
 
 const MAX_VISIBLE_FAILURES = 10;
 
@@ -38,15 +39,14 @@ export default function LibraryScanFailures({ failed, errors }: Props) {
       <div className="flex items-center justify-between gap-3">
         <p className="text-sm font-medium text-red-400">{headline(failed)}</p>
         {errors.length > 0 && (
-          <button
-            type="button"
-            className="text-xs px-2 py-1 rounded-md border border-panel-strong"
+          <Button
+            size="sm"
             onClick={() => {
               void copyFailures(errors);
             }}
           >
             Copy
-          </button>
+          </Button>
         )}
       </div>
       {visible.length > 0 && (

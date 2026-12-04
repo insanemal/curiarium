@@ -12,6 +12,8 @@ import {
 } from "../lib/api";
 import { logoForTheme } from "../lib/brand";
 import { ResolvedTheme } from "../lib/settings";
+import Button from "./primitives/Button";
+import Field from "./primitives/Field";
 import FirstRunSetup from "./FirstRunSetup";
 
 type Props = {
@@ -151,26 +153,21 @@ export default function Login({ onSuccess, apiUp, theme, ssoError }: Props) {
     panel = (
       <form className="space-y-4" onSubmit={handleVerify}>
         <div className="flex flex-col gap-1">
-          <label className="text-sm font-medium" htmlFor="login-mfa-code">
-            Authentication code
-          </label>
           {/* Recovery codes are letters, digits and dashes, so the pattern is
               not digits-only: a `[0-9]*` pattern would make the browser refuse
               to submit the very recovery code this step also accepts. */}
-          <input
+          <Field
+            label="Authentication code"
+            hint="Enter the 6-digit code from your authenticator app, or one of your recovery codes."
             id="login-mfa-code"
             value={code}
             onChange={e => setCode(e.target.value.toUpperCase())}
-            className="px-3 py-2 rounded-md border border-panel-strong bg-panel-strong"
             autoComplete="one-time-code"
             inputMode="numeric"
             pattern="[0-9A-Za-z-]*"
             autoFocus
             required
           />
-          <p className="text-xs text-muted">
-            Enter the 6-digit code from your authenticator app, or one of your recovery codes.
-          </p>
         </div>
         <button
           type="submit"
@@ -179,40 +176,29 @@ export default function Login({ onSuccess, apiUp, theme, ssoError }: Props) {
         >
           {loading ? "Verifying..." : "Verify"}
         </button>
-        <button
-          type="button"
-          onClick={cancelChallenge}
-          disabled={loading}
-          className="w-full px-3 py-2 rounded-md border border-panel-strong bg-panel-strong font-medium disabled:opacity-60"
-        >
+        <Button type="button" onClick={cancelChallenge} loading={loading} className="w-full">
           Back
-        </button>
+        </Button>
       </form>
     );
   } else {
     panel = (
       <form className="space-y-4" onSubmit={handleSubmit}>
-        <div className="flex flex-col gap-1">
-          <label className="text-sm font-medium">Username</label>
-          <input
-            value={username}
-            onChange={e => setUsername(e.target.value)}
-            className="px-3 py-2 rounded-md border border-panel-strong bg-panel-strong"
-            autoComplete="username"
-            required
-          />
-        </div>
-        <div className="flex flex-col gap-1">
-          <label className="text-sm font-medium">Password</label>
-          <input
-            type="password"
-            value={password}
-            onChange={e => setPassword(e.target.value)}
-            className="px-3 py-2 rounded-md border border-panel-strong bg-panel-strong"
-            autoComplete="current-password"
-            required
-          />
-        </div>
+        <Field
+          label="Username"
+          value={username}
+          onChange={e => setUsername(e.target.value)}
+          autoComplete="username"
+          required
+        />
+        <Field
+          label="Password"
+          type="password"
+          value={password}
+          onChange={e => setPassword(e.target.value)}
+          autoComplete="current-password"
+          required
+        />
         <button
           type="submit"
           disabled={loading}
@@ -223,13 +209,13 @@ export default function Login({ onSuccess, apiUp, theme, ssoError }: Props) {
         {ssoEnabled && (
           // Secondary, not `bg-accent`: the local password form stays the
           // primary path and the only one that works offline.
-          <button
+          <Button
             type="button"
             onClick={() => window.location.assign(oidcStartUrl())}
-            className="w-full px-3 py-2 rounded-md border border-panel-strong bg-panel-strong font-medium"
+            className="w-full"
           >
             Sign in with SSO
-          </button>
+          </Button>
         )}
       </form>
     );

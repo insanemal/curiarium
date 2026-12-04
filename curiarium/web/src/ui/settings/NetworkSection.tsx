@@ -1,4 +1,6 @@
 import { type AppSettings } from "../../lib/settings";
+import Button from "../primitives/Button";
+import { disabledWithReason } from "../primitives/disabled";
 import SectionHeader from "./SectionHeader";
 
 type Props = {
@@ -63,9 +65,9 @@ export default function NetworkSection({
           API base: {apiPreview}
         </div>
         <div className="flex items-center gap-2 flex-wrap">
-          <button
-            className="text-xs px-2 py-1 rounded-md border border-panel-strong disabled:opacity-60"
-            disabled={!isDirty}
+          <Button
+            size="sm"
+            {...disabledWithReason(isDirty ? null : "No changes to save")}
             onClick={() => {
               const next = trimmedUrl;
               updateNetwork({ publicUrl: next });
@@ -73,17 +75,19 @@ export default function NetworkSection({
             }}
           >
             Save
-          </button>
-          <button
-            className="text-xs px-2 py-1 rounded-md border border-panel-strong disabled:opacity-60"
-            disabled={!settings.network.publicUrl}
+          </Button>
+          <Button
+            size="sm"
+            {...disabledWithReason(
+              settings.network.publicUrl ? null : "No reverse proxy URL is set yet",
+            )}
             onClick={() => {
               updateNetwork({ publicUrl: "" });
               setNetworkDraft("");
             }}
           >
             Clear
-          </button>
+          </Button>
         </div>
       </div>
     </div>

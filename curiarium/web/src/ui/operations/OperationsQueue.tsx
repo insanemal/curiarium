@@ -9,6 +9,8 @@ import {
   undoOperation,
 } from "../../lib/api/operations";
 import { UnauthorizedError } from "../../lib/api/http";
+import Button from "../primitives/Button";
+import Select from "../primitives/Select";
 import OperationProgress from "./OperationProgress";
 import {
   doneLine,
@@ -141,12 +143,12 @@ export default function OperationsQueue(props: Props): React.ReactElement {
       aria-label="Operations"
     >
       <div className="flex flex-wrap items-center gap-2 text-sm">
-        <select
-          aria-label="Filter by status"
+        <Select
+          label="Status"
+          ariaLabel="Filter by status"
           data-operations-filter-status="true"
           value={state.filters.state}
           onChange={event => state.setFilters({ state: event.target.value })}
-          className="px-2 py-1 rounded-md border border-panel-strong bg-panel"
         >
           <option value="">All</option>
           {STATUSES.map(status => (
@@ -154,13 +156,13 @@ export default function OperationsQueue(props: Props): React.ReactElement {
               {statusLabel(status)}
             </option>
           ))}
-        </select>
-        <select
-          aria-label="Filter by workflow"
+        </Select>
+        <Select
+          label="Workflow"
+          ariaLabel="Filter by workflow"
           data-operations-filter-workflow="true"
           value={state.filters.workflow}
           onChange={event => state.setFilters({ workflow: event.target.value })}
-          className="px-2 py-1 rounded-md border border-panel-strong bg-panel"
         >
           <option value="">All</option>
           {WORKFLOWS.map(workflow => (
@@ -168,7 +170,7 @@ export default function OperationsQueue(props: Props): React.ReactElement {
               {workflowLabel(workflow)}
             </option>
           ))}
-        </select>
+        </Select>
         <label className="flex items-center gap-1">
           <input
             type="checkbox"
@@ -231,16 +233,15 @@ export default function OperationsQueue(props: Props): React.ReactElement {
                 {row.undoState !== "none" && (
                   <span data-operations-undo-state={row.undoState}>{`undo ${row.undoState}`}</span>
                 )}
-                <button
-                  type="button"
-                  className="text-xs px-2 py-1 rounded-md border border-panel-strong"
+                <Button
+                  size="sm"
                   data-operations-expand="true"
                   aria-expanded={expanded}
                   aria-controls={detailId}
                   onClick={() => setExpandedId(previous => (previous === row.id ? null : row.id))}
                 >
                   {row.active ? "Resume" : "Details"}
-                </button>
+                </Button>
               </div>
 
               {expanded && (

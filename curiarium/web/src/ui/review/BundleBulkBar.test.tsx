@@ -174,6 +174,32 @@ describe("BundleBulkBar actions", () => {
     }
   });
 
+  it("makes Dismiss secondary while it cannot act, and primary while it can", () => {
+    // A disabled primary is not allowed: the loudest control on the bar must
+    // never be the one that cannot be pressed, so the look follows the reason.
+    const empty = renderBar({ selected: [] });
+
+    const shut = screen.getByRole("button", { name: "Dismiss selected (0)" });
+    expect((shut as HTMLButtonElement).disabled).toBe(true);
+    expect(shut.className).toContain("btn-secondary");
+    expect(shut.className).not.toContain("btn-primary");
+    expect(shut.title).toBe("Select at least one row to dismiss");
+    fireEvent.click(shut);
+    expect(empty.onDismiss).not.toHaveBeenCalled();
+
+    empty.unmount();
+
+    const chosen = renderBar({ selected: [makeRow()] });
+
+    const live = screen.getByRole("button", { name: "Dismiss selected (1)" });
+    expect((live as HTMLButtonElement).disabled).toBe(false);
+    expect(live.className).toContain("btn-primary");
+    expect(live.className).not.toContain("btn-secondary");
+    expect(live.hasAttribute("title")).toBe(false);
+    fireEvent.click(live);
+    expect(chosen.onDismiss).toHaveBeenCalledTimes(1);
+  });
+
   it("says why nothing in the selection can be enriched, in the same group", () => {
     renderBar({
       selected: [makeRow({ source_url: null })],

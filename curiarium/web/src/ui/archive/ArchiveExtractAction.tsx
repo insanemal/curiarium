@@ -8,6 +8,7 @@ import { notifyInfo } from "../../lib/toast";
 import { ArchiveEntryPicker } from "../operations/ImportEntriesDialog";
 import OperationPanel from "../operations/OperationPanel";
 import { extractResult, extractUndoLine } from "../operations/operationView";
+import { disabledWithReason } from "../primitives/disabled";
 
 type Props = {
   /** Contribute capability: extraction writes new bytes into the library. Required. */
@@ -21,16 +22,17 @@ type Props = {
   /**
    * Refuse every control this instance renders, at every stage: the caller has
    * another write in flight on the same archive and this one would race it.
+   *
+   * A plain boolean on purpose, and it stays one: this is a DOMAIN component, not
+   * a primitive, so its callers are allowed the `disabled` shorthand that
+   * `ArchiveExtractAction.test.tsx` renders. The sentence it maps to is this
+   * prop's own documented meaning - "another write is in progress" - not new
+   * copy invented at the call site, and it is attached to the panel's gate below.
    */
   disabled?: boolean;
   /** Fires after a successful extract so the caller can refresh what it shows. */
   onExtracted?: (result: ArchiveExtractResult) => void;
 };
-
-const DETAIL_BUTTON = "px-3 py-2 rounded-md border border-panel-strong text-sm disabled:opacity-60";
-// A compact bordered row button, for a dense list row or a settings card.
-const ROW_BUTTON =
-  "text-xs px-2 py-1 rounded-md border border-panel-strong self-start disabled:opacity-60";
 
 /** The news an undo answers with. The extracted files deliberately stay (the
  *  server documents the residue), so the news is the undo's own answer rather
@@ -52,8 +54,8 @@ function announceUndo(answer: OperationUndo): void {
  * with the runner.
  *
  * `variant` still names the two visual shapes the app mounts this control in,
- * but they now differ ONLY in the trigger button's classes: the review and the
- * dialog are the shared ones in both places.
+ * but they now differ ONLY in the trigger's size and its extra layout class: the
+ * review and the dialog are the shared ones in both places.
  *
  * The ENTRY PICKER is the plan's own listing (`review.entries` / `review.excluded`),
  * so the picker and the review cannot disagree about which members are
@@ -84,8 +86,6 @@ export default function ArchiveExtractAction({
     if (result !== null) onExtracted?.(result);
   }
 
-  const button = variant === "row" ? ROW_BUTTON : DETAIL_BUTTON;
-
   return (
     <OperationPanel
       workflow="extract"
@@ -94,8 +94,11 @@ export default function ArchiveExtractAction({
       canContribute={canContribute}
       variant="trigger"
       triggerLabel={`Extract ${label}`}
-      triggerClassName={`${button} bg-accent`}
-      disabled={disabled}
+      // The row shape is the small trigger at the start of a dense row; the
+      // detail footer takes the default one. Nothing else differs.
+      triggerSize={variant === "row" ? "sm" : "default"}
+      triggerClassName={variant === "row" ? "self-start" : undefined}
+      gate={disabledWithReason(disabled ? "Another write is in progress" : null)}
       dataPrefix="extract"
       onResult={report}
       onUndo={announceUndo}
