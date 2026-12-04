@@ -12,7 +12,6 @@ import { Layers3, Search, X } from "lucide-react";
 
 import { createProject, fileUrl, UnauthorizedError, type Project } from "../lib/api";
 import { sourceChipLabel } from "../lib/provenance";
-import { projectsHref } from "../lib/route";
 import type {
   EngravingSettings,
   PreviewSettings,
@@ -24,7 +23,7 @@ import { useFileGrants } from "../lib/useFileGrants";
 import PageHeader from "./primitives/PageHeader";
 import LicenceChip from "./LicenceChip";
 import NotFound from "./NotFound";
-import ProjectLanding from "./ProjectLanding";
+import ProjectPage from "./project-page/ProjectPage";
 import { PreviewThumb } from "./PreviewThumb";
 
 type Props = {
@@ -349,22 +348,14 @@ export default function ProjectView({
     : null;
 
   if (selectedProject) {
+    // The selected project's chrome - the trail, the Back control, the `h1`, the
+    // meta line and the commands - belongs to `ProjectPage`, which owns the one
+    // `PageHeader` for this screen. This pane keeps only what is NOT the page's:
+    // the boundary (Escape closes the selection, a dialog inside keeps it) and
+    // the focus return to the card that was opened.
     return (
       <div ref={containerRef} className="flex flex-col gap-4" onKeyDown={handleKeyDown}>
-        <PageHeader
-          crumbs={[{ label: "Projects", to: projectsHref() }, { label: selectedProject.name }]}
-          back={
-            <button
-              type="button"
-              onClick={handleBack}
-              aria-label="Back to projects"
-              className="text-xs text-muted hover:text-foreground"
-            >
-              ← All projects
-            </button>
-          }
-        />
-        <ProjectLanding
+        <ProjectPage
           canContribute={canContribute}
           canDelete={canDelete}
           project={selectedProject}
@@ -373,6 +364,7 @@ export default function ProjectView({
           onProjectDeleted={handleDelete}
           onAssetsChanged={onAssetsChanged}
           onFoldersChanged={onFoldersChanged}
+          onClose={handleBack}
           onUnauthorized={onUnauthorized}
           slicerSettings={slicerSettings}
           engravingSettings={engravingSettings}

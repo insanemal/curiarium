@@ -12,20 +12,12 @@ import { useMemo, type CSSProperties, type ReactElement, type ReactNode } from "
 import type { Asset } from "../../lib/api";
 import { classifyMemberRole, type MemberRole } from "../../lib/assetKinds";
 import { formatBytes } from "../../lib/format";
-import {
-  attributeMembers,
-  usesGroupTree,
-  type ProjectGroupTree as GroupTree,
-} from "../../lib/projectGroups";
 import { assetHref } from "../../lib/route";
 import Link from "../Link";
-import ProjectGroupTree from "./ProjectGroupTree";
 
 type Props = {
   /** The loaded listing (one page, `PROJECT_PAGE_SIZE`). */
   members: readonly Asset[];
-  /** The served tree, when the server could measure it. */
-  tree: GroupTree | null;
   /** The flat, virtualized Models grid built by the body (see `AssetGridBody`). */
   modelsGrid: ReactNode;
   renderCard: (item: Asset) => ReactNode;
@@ -67,50 +59,27 @@ function cardGrid(items: readonly Asset[], renderCard: (item: Asset) => ReactNod
   );
 }
 
-/** A secondary bucket of the Models section (root or out-of-root members). */
-function bucket(
-  label: string,
-  items: readonly Asset[],
-  renderCard: (item: Asset) => ReactNode,
-  marker: string,
-): ReactElement | null {
-  if (items.length === 0) return null;
-  return (
-    <div data-project-bucket={marker} className="space-y-2">
-      <h3 className="font-medium">
-        {label}
-        <span className="ml-2 text-xs opacity-70" data-bucket-count>
-          {items.length}
-        </span>
-      </h3>
-      {cardGrid(items, renderCard)}
-    </div>
-  );
-}
-
+/**
+ * The project's contents, grouped by file kind: five fixed sections, in the
+ * backend's own role order, with a section that holds nothing rendering nothing
+ * at all.
+ *
+ * This is the GRID view only. The design's project body is the tree pane plus the
+ * table, and the grid is what the Grid/List toggle still offers - so the group
+ * STRUCTURE moved to `project-page/ProjectTreePane` and this file no longer draws
+ * a tree of its own. Two trees would be two answers to "what is in this project",
+ * which is the defect (F1/F2) this screen exists to stop.
+ */
 export default function ProjectContents({
   members,
-  tree,
   modelsGrid,
   renderCard,
   hasMore,
   projectAssetCount,
 }: Props): ReactElement | null {
-  // Classification and attribution run ONCE for the whole page: the group tree
-  // and the section counts read the same buckets, so they cannot disagree.
-  const { partition, attribution } = useMemo(() => {
-    const byRole = partitionByRole(members);
-    return {
-      partition: byRole,
-      attribution: tree === null ? null : attributeMembers(tree, byRole.model),
-    };
-  }, [members, tree]);
+  const partition = useMemo(() => partitionByRole(members), [members]);
 
   if (members.length === 0) return null;
-
-  // One group is not structure: the flat grid stays for exactly the threshold
-  // the deleted path-derived view used, so a one-group project looks unchanged.
-  const groupTree = usesGroupTree(tree) ? tree : null;
 
   return (
     <div className="space-y-4" data-project-contents>
@@ -136,25 +105,7 @@ export default function ProjectContents({
               )}
             </h2>
             {section.role === "model" ? (
-              groupTree !== null && attribution !== null ? (
-                <>
-                  {groupTree.truncated && (
-                    <p className="text-xs opacity-70" data-tree-truncated>
-                      This folder was too large to measure completely, so the groups below
-                      describe only the part the scan reached.
-                    </p>
-                  )}
-                  <ProjectGroupTree
-                    tree={groupTree}
-                    byNode={attribution.byNode}
-                    renderCard={renderCard}
-                  />
-                  {bucket("At the top level", attribution.root, renderCard, "root")}
-                  {bucket("Not in this folder", attribution.outside, renderCard, "outside")}
-                </>
-              ) : (
-                modelsGrid
-              )
+              modelsGrid
             ) : section.role === "text" ? (
               <ul className="space-y-1" data-document-list>
                 {items.map(asset => (

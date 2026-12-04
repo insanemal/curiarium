@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent, type ReactElement } from "react";
-import { FolderUp, Link2, File as FileIcon, FileArchive } from "lucide-react";
+import { FolderUp, Layers3, Link2, File as FileIcon, FileArchive } from "lucide-react";
 
 import { entriesFromFileList, type UploadEntry } from "../../lib/uploadTree";
 import { isZipFile } from "../../lib/zipUtils";
@@ -8,19 +8,42 @@ import Button from "../primitives/Button";
 import Dialog from "../primitives/Dialog";
 import type { Uploader } from "../useUpload";
 import { disabledWithReason } from "../primitives/disabled";
+import type { AddDestination } from "./addDestination";
+import LibraryPickerPanel from "./LibraryPickerPanel";
 import { UPLOAD_ACCEPT, ZIP_ACCEPT, applyDirectoryAttributes } from "./uploadInputs";
 
-/** The four doors the design's split button offers. */
-export type AddSource = "files" | "folder" | "zip" | "link";
+/**
+ * The doors the one dialog offers.
+ *
+ * `library` is the fifth, and it is offered only for a PROJECT destination: the
+ * design's IA is that a file reaches a project either as bytes (the four upload
+ * doors) or as an existing library file (membership). It is the same dialog, not
+ * a second one, because F15/F19 are about how many doors say "Add files", not
+ * about how many ways there are to pick.
+ */
+export type AddSource = "files" | "folder" | "zip" | "link" | "library";
 
 type Staged = { entries: UploadEntry[]; mode: "files" | "zip" };
+
+/** A project destination's library source: what the panel needs and where the
+ *  tick set goes when it is submitted. */
+export type LibrarySource = {
+  projectId: string;
+  projectName: string;
+  /** Every id the project already holds, shown ticked and disabled. */
+  memberIds: ReadonlySet<string>;
+  /** Adds membership. Rejects on failure; the dialog reports the sentence. */
+  onAdd: (assetIds: string[]) => Promise<void>;
+};
 
 type Props = {
   /** Which door the trigger asked for; the dialog opens on it. */
   source: AddSource;
-  destination: { folderId: string | null; label: string };
+  destination: AddDestination;
   uploader: Uploader;
   canContribute: boolean;
+  /** Set for a project destination: enables the "From the library…" door. */
+  library?: LibrarySource | null;
   onClose: () => void;
   onUploaded: () => void;
   onUnauthorized?: () => void;
@@ -43,6 +66,7 @@ const SOURCES: { id: AddSource; label: string; icon: typeof FileIcon }[] = [
   { id: "folder", label: "Folder…", icon: FolderUp },
   { id: "zip", label: "ZIP…", icon: FileArchive },
   { id: "link", label: "From a link…", icon: Link2 },
+  { id: "library", label: "From the library…", icon: Layers3 },
 ];
 
 /**
@@ -65,16 +89,25 @@ export default function AddFilesDialog({
   destination,
   uploader,
   canContribute,
+  library = null,
   onClose,
   onUploaded,
   onUnauthorized,
 }: Props): ReactElement | null {
   const [staged, setStaged] = useState<Staged | null>(null);
   const [linkOpen, setLinkOpen] = useState(source === "link");
+  const [libraryOpen, setLibraryOpen] = useState(source === "library" && library !== null);
+  const [librarySelected, setLibrarySelected] = useState<string[]>([]);
+  const [libraryBusy, setLibraryBusy] = useState(false);
+  const [libraryError, setLibraryError] = useState<string | null>(null);
   const filesRef = useRef<HTMLInputElement | null>(null);
   const folderRef = useRef<HTMLInputElement | null>(null);
   const zipRef = useRef<HTMLInputElement | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
+
+  // The library door exists only where there is a project to join.
+  const sources = library === null ? SOURCES.filter(entry => entry.id !== "library") : SOURCES;
+  const busy = uploader.busy || libraryBusy;
 
   // The folder input only exists while this dialog is mounted, so the directory
   // attributes are applied each time it does.
@@ -118,6 +151,25 @@ export default function AddFilesDialog({
     onClose();
   }
 
+  /** The library door's submit: membership, not bytes. */
+  async function submitLibrary(): Promise<void> {
+    if (library === null || librarySelected.length === 0 || libraryBusy) return;
+    setLibraryBusy(true);
+    setLibraryError(null);
+    try {
+      await library.onAdd(librarySelected);
+      setLibrarySelected([]);
+      onUploaded();
+      onClose();
+    } catch (err) {
+      setLibraryError(
+        err instanceof Error && err.message ? err.message : "Failed to add the files.",
+      );
+    } finally {
+      setLibraryBusy(false);
+    }
+  }
+
   return (
     <Dialog
       labelledBy="add-files-title"
@@ -131,14 +183,30 @@ export default function AddFilesDialog({
           <Button
             variant="secondary"
             onClick={onClose}
-            {...disabledWithReason(uploader.busy ? "An upload is already in progress" : null)}
+            {...disabledWithReason(busy ? "An upload is already in progress" : null)}
           >
             Cancel
           </Button>
           {/* A primary that cannot act must not look like the page's outcome
               (§6.1), so the empty state is a secondary button that says what is
               missing and the real primary appears only once there is a batch. */}
-          {staged ? (
+          {libraryOpen && library !== null ? (
+            librarySelected.length > 0 ? (
+              <Button variant="primary" onClick={() => void submitLibrary()} loading={libraryBusy}>
+                {libraryBusy
+                  ? "Adding…"
+                  : `Add ${librarySelected.length} ${librarySelected.length === 1 ? "file" : "files"}`}
+              </Button>
+            ) : (
+              <Button
+                variant="secondary"
+                onClick={() => void submitLibrary()}
+                {...disabledWithReason("Choose at least one file first")}
+              >
+                Choose files
+              </Button>
+            )
+          ) : staged ? (
             <Button variant="primary" onClick={() => void submit()} loading={uploader.busy}>
               {stagedLabel(staged, destination.label)}
             </Button>
@@ -188,16 +256,26 @@ export default function AddFilesDialog({
           className="hidden"
           tabIndex={-1}
         />
-        {SOURCES.map(entry => {
+        {sources.map(entry => {
           const Icon = entry.icon;
           return (
             <Button
               key={entry.id}
               variant="secondary"
-              aria-pressed={entry.id === "link" ? linkOpen : undefined}
+              aria-pressed={
+                entry.id === "link"
+                  ? linkOpen
+                  : entry.id === "library"
+                    ? libraryOpen
+                    : undefined
+              }
               onClick={() => {
                 if (entry.id === "link") {
                   setLinkOpen(current => !current);
+                  return;
+                }
+                if (entry.id === "library") {
+                  setLibraryOpen(current => !current);
                   return;
                 }
                 const input =
@@ -211,6 +289,23 @@ export default function AddFilesDialog({
           );
         })}
       </div>
+
+      {libraryOpen && library !== null && (
+        <LibraryPickerPanel
+          projectId={library.projectId}
+          memberIds={library.memberIds}
+          selected={librarySelected}
+          onSelectedChange={setLibrarySelected}
+          onUnauthorized={onUnauthorized}
+          busy={libraryBusy}
+        />
+      )}
+
+      {libraryError !== null && (
+        <p role="alert" className="text-danger" data-library-error>
+          {libraryError}
+        </p>
+      )}
 
       {linkOpen && (
         <UrlImportPanel

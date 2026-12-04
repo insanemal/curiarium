@@ -55,9 +55,9 @@ vi.mock("../LightBurnPreview", () => ({
 
 import { chunkRows } from "../../lib/virtualGrid";
 import { useVirtualRows } from "../useVirtualRows";
-import AssetListBody from "./AssetListBody";
+import AssetListBody, { columnsFor } from "./AssetListBody";
 import type { AssetRowProps } from "./AssetRow";
-import type { SortKey } from "./assetGridMeta";
+import type { SortDir, SortKey } from "./assetGridMeta";
 
 const TOTAL = 2000;
 
@@ -108,16 +108,26 @@ function rowProps(item: Asset): Omit<AssetRowProps, "rowIndex" | "rowRef"> {
   };
 }
 
+type HarnessProps = {
+  items: readonly Asset[];
+  sortKey?: SortKey;
+  sortDir?: SortDir;
+  onSort?: (key: SortKey) => void;
+  variant?: "library" | "project";
+  groupOf?: (item: Asset) => string;
+  selectedId?: string;
+};
+
 /** The hook driven in list mode, exactly as `AssetGrid` drives it. */
 function Harness({
   items,
   sortKey = "name",
+  sortDir = "asc",
   onSort,
-}: {
-  items: readonly Asset[];
-  sortKey?: SortKey;
-  onSort?: (key: SortKey) => void;
-}) {
+  variant,
+  groupOf,
+  selectedId,
+}: HarnessProps) {
   const virtual = useVirtualRows({ items, cols: 3, mode: "list" });
   const rows = chunkRows(items, virtual.cols).slice(
     virtual.startRow,
@@ -127,10 +137,12 @@ function Harness({
     <AssetListBody
       virtual={virtual}
       renderedRows={rows}
-      rowProps={rowProps}
+      rowProps={item => ({ ...rowProps(item), selected: item.id === selectedId })}
       sortKey={sortKey}
-      sortDir="asc"
+      sortDir={sortDir}
       onSort={onSort ?? (() => {})}
+      variant={variant}
+      groupOf={groupOf}
     />
   );
 }
@@ -218,5 +230,71 @@ describe("AssetListBody", () => {
     expect(
       within(row as HTMLElement).getByRole("button", { name: "More actions" }),
     ).toBeTruthy();
+  });
+});
+
+describe("AssetListBody project variant", () => {
+  it("defaults to the library column set", () => {
+    render(<Harness items={ITEMS.slice(0, 1)} />);
+
+    const table = document.querySelector<HTMLTableElement>("[data-asset-table]");
+    expect(table?.dataset.assetTableVariant).toBe("library");
+    expect(columnsFor("library")).toHaveLength(7);
+  });
+
+  it("draws the project columns with the same sort indicators as the library", () => {
+    const view = render(<Harness items={ITEMS.slice(0, 1)} variant="project" />);
+
+    const table = document.querySelector<HTMLTableElement>("[data-asset-table]");
+    expect(table?.dataset.assetTableVariant).toBe("project");
+    const headers = Array.from(table!.querySelectorAll("th")).map(th => th.textContent);
+    expect(headers).toEqual(["", "Name ↑", "Group", "Ext", "Size", ""]);
+    expect(columnsFor("project")).toHaveLength(6);
+
+    // Descending is the same arrow the library's Size column shows.
+    view.unmount();
+    render(
+      <Harness items={ITEMS.slice(0, 1)} variant="project" sortKey="size" sortDir="desc" />,
+    );
+    expect(screen.getByRole("button", { name: "Sort by Size" }).textContent).toBe("Size ↓");
+    expect(screen.getByRole("button", { name: "Sort by Name" }).textContent).toBe("Name");
+  });
+
+  it("every project row lines up with the six project columns", () => {
+    render(<Harness items={ITEMS} variant="project" />);
+
+    const rows = Array.from(document.querySelectorAll("tr[data-row-index]"));
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) expect(row.querySelectorAll("td")).toHaveLength(6);
+  });
+
+  it("project rows carry the group label and keep the shared row grammar", () => {
+    render(
+      <Harness
+        items={ITEMS.slice(0, 2)}
+        variant="project"
+        groupOf={item => `Group of ${item.id}`}
+        selectedId="asset-1"
+      />,
+    );
+
+    const rows = Array.from(document.querySelectorAll<HTMLElement>("tr[data-row-index]"));
+    expect(rows[0].querySelector("[data-row-group]")?.textContent).toBe("Group of asset-0");
+    expect(rows[1].querySelector("[data-row-group]")?.textContent).toBe("Group of asset-1");
+    for (const row of rows) {
+      expect(row.querySelector(".namecell")).toBeTruthy();
+      expect(row.querySelector(".rowthumb")).toBeTruthy();
+    }
+    // The selection grammar is the library's own `tr.is-selected`.
+    expect(rows[1].classList.contains("is-selected")).toBe(true);
+    expect(rows[0].classList.contains("is-selected")).toBe(false);
+  });
+
+  it("the bottom spacer spans the six project columns", () => {
+    render(<Harness items={ITEMS} variant="project" />);
+
+    const bottom = document.querySelector<HTMLElement>('[data-virtual-spacer="bottom"]');
+    expect(bottom).not.toBeNull();
+    expect(bottom!.querySelector("td")!.getAttribute("colspan")).toBe("6");
   });
 });

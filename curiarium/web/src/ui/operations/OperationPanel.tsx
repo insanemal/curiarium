@@ -268,8 +268,11 @@ type Props = {
   canContribute: boolean;
   words?: Partial<OperationWords>;
   /** "always" shows the review inline (the default); "trigger" shows a button
-   *  first and opens the review from it (the archive door's two-stage shape). */
-  variant?: "always" | "trigger";
+   *  first and opens the review from it (the archive door's two-stage shape);
+   *  "one-click" renders the action button ALONE, for a host that already owns
+   *  the review (the project banner, whose "What will happen" dialog is the one
+   *  place the plan's detail is read). */
+  variant?: "always" | "trigger" | "one-click";
   /** The trigger button's label, for variant="trigger". */
   triggerLabel?: string;
   onChanged?: () => void;
@@ -316,6 +319,25 @@ type Props = {
    * accepts).
    */
   gate?: DisabledProps;
+  /**
+   * A run the HOST owns, for a screen that needs the same plan in more than one
+   * place.
+   *
+   * The project page is that screen: its banner sentence, its "Add N files"
+   * label, its "What will happen" dialog and the tree's pending nodes are four
+   * renderings of ONE `review`, and four panels would have been four plans that
+   * could disagree (CRITIQUE F1/F2). The host creates the run with
+   * `useOperationRun` and hands it here, so this panel narrates and submits the
+   * same object the rest of the page reads.
+   *
+   * The panel still calls its own `useOperationRun` unconditionally - hooks
+   * cannot be conditional - but it is handed `enabled: false`, so an injected
+   * panel issues no second plan and no second in-flight lookup. `ProjectPage`
+   * and `OperationPanel.test` both pin that: a seam that silently used the wrong
+   * run would fail as a DEAD SUBMIT BUTTON, not as a type error, which is why
+   * the injected path asserts busy, progress and undo and not just the label.
+   */
+  injectedRun?: OperationRun;
 };
 
 /** What this panel can Tab through. Deliberately not `DRAWER_TABBABLE_SELECTOR`:
@@ -396,7 +418,14 @@ export default function OperationPanel(props: Props): React.ReactElement | null 
     triggerClassName,
     triggerSize = "default",
     onOperation,
+    injectedRun,
   } = props;
+
+  // An injected run is the host's, so this panel plans nothing of its own. The
+  // hook below is STILL CALLED (hooks are unconditional) but with `enabled:
+  // false`, which makes it issue no read and no lookup - the rules-of-hooks lint
+  // and a `useOperationRun` that did nothing are what keep this honest.
+  const injected = injectedRun !== undefined;
 
   // The mode the door is going to SUBMIT, read out of its own params: the dialog
   // must narrate the run that will actually happen (a stale door's zero plan is
@@ -415,17 +444,23 @@ export default function OperationPanel(props: Props): React.ReactElement | null 
   // test harness answers late) would leave the operator staring at nothing while
   // a READ they already paid for was held back. The lookup only decides what the
   // runner ADOPTS, and until it answers the review is simply the honest shape.
-  const lookup = useInFlightOperation(workflow, target, canContribute, onUnauthorized);
-  const inFlight = lookup.operation;
+  const lookup = useInFlightOperation(
+    workflow,
+    target,
+    canContribute && !injected,
+    onUnauthorized,
+  );
+  const inFlight = injected ? null : lookup.operation;
   // A trigger door plans on PRESS, not on offer: `variant="always"` shows the
   // review the moment it mounts, and a trigger has nothing to review until the
   // operator asks for it. Without this gate, moving the active row would post a
-  // plan for every row it passed.
-  const run = useOperationRun({
+  // plan for every row it passed. A one-click door submits the host's plan, so it
+  // has nothing to plan either.
+  const ownRun = useOperationRun({
     workflow,
     target,
     params,
-    enabled: canContribute && (variant === "always" || revealed),
+    enabled: canContribute && !injected && (variant === "always" || revealed),
     adopt: inFlight,
     onChanged,
     onUnauthorized,
@@ -434,6 +469,7 @@ export default function OperationPanel(props: Props): React.ReactElement | null 
     pollFailureFallback: copy.pollFailure,
     undoFailureFallback: copy.undoFailure,
   });
+  const run = injectedRun ?? ownRun;
 
   const { plan, planFailure, submitFailure, operation, busy, orderedSteps, pollFailure, undoFailure } =
     run;
@@ -573,6 +609,16 @@ export default function OperationPanel(props: Props): React.ReactElement | null 
     operation === null &&
     plan !== null &&
     (variant === "always" || revealed);
+  // A one-click door shows its action and nothing else: the review it would have
+  // rendered is the host's, drawn in the host's own dialog. The button is the
+  // RUN's, so an injected plan that has not answered yet renders nothing - it
+  // never offers a count the operator could not be given.
+  const showOneClick =
+    variant === "one-click" &&
+    inFlight === null &&
+    operation === null &&
+    plan !== null &&
+    label !== null;
 
   return (
     <div ref={containerRef} tabIndex={-1} className="flex flex-col gap-2">
@@ -614,6 +660,18 @@ export default function OperationPanel(props: Props): React.ReactElement | null 
             // one only opens it.
             if (ended) run.reset();
           }}
+        />
+      )}
+
+      {showOneClick && (
+        <TriggerButton
+          label={label ?? workflowLabel(workflow, mode)}
+          size={triggerSize}
+          className={triggerClassName}
+          busy={controlsOff}
+          flags={flag("action")}
+          gate={gate}
+          onClick={() => void run.submit()}
         />
       )}
 

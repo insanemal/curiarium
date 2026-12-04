@@ -44,6 +44,17 @@ type AssetGridBodyProps = {
   groupTree?: ProjectGroupTree | null;
   /** The project row's asset_count, for the Models heading's loaded-vs-total line. */
   projectAssetCount?: number;
+  /**
+   * Project mode only: which table the list view draws and how it labels a row.
+   *
+   * The project page mounts the SAME table as the Library, with the project's
+   * column set (Name · Group · Ext · Size) and a Group cell read from the page's
+   * one `attributeMembers` attribution. A second table would be a second answer
+   * to "which files are in this project", which is what this screen exists to
+   * avoid.
+   */
+  listVariant?: "library" | "project";
+  groupOf?: (item: Asset) => string;
   /** The Files scope on screen, derived once by `filesScope`; the body only picks copy. */
   scopeKind: FilesScopeKind;
   /** Pinned missing-files mode; only affects the empty-state copy here. */
@@ -93,8 +104,10 @@ export default function AssetGridBody({
   toggleGroup,
   toggleGroupExpanded,
   isProject,
-  groupTree,
+  groupTree: _groupTree,
   projectAssetCount,
+  listVariant = "library",
+  groupOf,
   scopeKind,
   missingOnly,
   missingScan,
@@ -187,6 +200,8 @@ export default function AssetGridBody({
       sortKey={sortKey}
       sortDir={sortDir}
       onSort={onSort}
+      variant={listVariant}
+      groupOf={groupOf}
     />
   );
 
@@ -324,16 +339,20 @@ export default function AssetGridBody({
 
       {subfolderRow}
 
-      {kindSections ? (
+      {/* The project page's list view IS the table: it lists every member, so the
+          five kind sections (and the grouped sorts) are the GRID view's answer.
+          The Library is untouched: its grouped sorts still render their
+          disclosures whichever view is on. */}
+      {!(listVariant === "project" && viewMode === "list") && kindSections ? (
         <ProjectContents
           members={items}
-          tree={groupTree ?? null}
           modelsGrid={flatView}
           renderCard={renderCard}
           hasMore={hasMore}
           projectAssetCount={projectAssetCount ?? 0}
         />
-      ) : ["folder", "type"].includes(sortKey) ? (
+      ) : !(listVariant === "project" && viewMode === "list") &&
+        ["folder", "type"].includes(sortKey) ? (
         <div className="space-y-4">
           {(sortKey === "folder" ? folderGroups : typeGroups).map(group => {
             const collapsed = collapsedGroups.has(group.id);

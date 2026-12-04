@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactElement } from "react";
 
 // The panel reads and writes the domain module directly, so the mock lives
 // there. The original is spread back so every other export keeps working.
@@ -33,6 +33,8 @@ import {
 } from "../../lib/api/operations";
 import { UnauthorizedError } from "../../lib/api/http";
 import OperationPanel from "./OperationPanel";
+import { actionLabel } from "./operationView";
+import type { OperationRun } from "./useOperationRun";
 
 const planOperationMock = vi.mocked(planOperation);
 const submitOperationMock = vi.mocked(submitOperation);
@@ -95,6 +97,77 @@ function makeOperation(overrides: Partial<Operation> = {}): Operation {
     steps: [],
     ...overrides,
   };
+}
+
+/** An adopt plan with 171 files in 8 named groups, plus the folder's own `""`
+ *  bucket - which is root files, not a group, so the label counts 8. */
+function makeAdoptPlan(overrides: Partial<OperationPlan> = {}): OperationPlan {
+  const groups = Array.from({ length: 8 }, (_, index) => ({
+    name: `Group ${index + 1}`,
+    members: 20,
+    models: 20,
+  }));
+  groups.push({ name: "", members: 11, models: 11 });
+  return {
+    plan_id: "plan-adopt-1",
+    workflow: "adopt",
+    target: "p1",
+    steps: [{ index: 0, op: "adopt", summary: "add 171 files" }],
+    review: makeReview({
+      workflow: "adopt",
+      target: "p1",
+      moves: 0,
+      creates: 0,
+      adopts: 1,
+      members: 171,
+      groups,
+      by_role: { model: 171, image: 0, text: 0, archive: 0, other: 0 },
+      excluded: [{ path: "Hydra/notes.psd", reason: "does not hold a model" }],
+      existing_project_id: "p1",
+      existing_project_name: "Hydra",
+      move_list: [],
+      projects: [],
+    }),
+    ...overrides,
+  };
+}
+
+/** A complete run, so a test that reads ONE field cannot accidentally leave
+ *  another (`busy`, `undo`, `reset`) `undefined` and silently pass. */
+function makeRun(overrides: Partial<OperationRun> = {}): OperationRun {
+  return {
+    plan: makeAdoptPlan(),
+    planFailure: null,
+    submitFailure: null,
+    pollFailure: null,
+    undoFailure: null,
+    operation: null,
+    busy: false,
+    orderedSteps: [],
+    terminal: false,
+    submit: vi.fn(async () => {}),
+    undo: vi.fn(async () => null),
+    reset: vi.fn(),
+    ...overrides,
+  };
+}
+
+/** The host's run, handed to a one-click adopt door. */
+function injectedPanel(run: OperationRun): ReactElement {
+  return (
+    <OperationPanel
+      workflow="adopt"
+      target="p1"
+      canContribute
+      injectedRun={run}
+      variant="one-click"
+      dataPrefix="adopt"
+    />
+  );
+}
+
+function actionButton(): HTMLButtonElement | null {
+  return document.querySelector("[data-adopt-action]");
 }
 
 function renderPanel(
@@ -327,5 +400,167 @@ describe("OperationPanel", () => {
 
     expect(await screen.findByText("What will happen")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Split into 3 projects" })).toBeTruthy();
+  });
+});
+
+describe("OperationPanel with an injected run", () => {
+  it("draws the injected plan's label and asks the server for no plan of its own", async () => {
+    // THE seam this door exists for: the host already planned, so a second plan
+    // here would be a second answer that could disagree with the sentence the
+    // operator just read. The lookup is silent for the same reason.
+    const plan = makeAdoptPlan();
+    const run = makeRun({ plan });
+    render(injectedPanel(run));
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(actionButton()?.textContent).toBe(actionLabel("adopt", plan.review));
+    expect(actionButton()?.textContent).toBe("Add 171 files in 8 groups");
+    expect(planOperationMock).not.toHaveBeenCalled();
+    expect(listOperationsMock).not.toHaveBeenCalled();
+  });
+
+  it("reads busy off the injected run, not off a request of its own", () => {
+    // Catches a seam that draws the host's plan but keeps its own busy flag: the
+    // button would stay live while the host's submit is in flight and queue a
+    // second adopt of the same paths.
+    const { rerender } = render(injectedPanel(makeRun({ busy: true })));
+
+    expect(actionButton()?.disabled).toBe(true);
+    expect(actionButton()?.getAttribute("aria-busy")).toBe("true");
+
+    rerender(injectedPanel(makeRun({ busy: false })));
+
+    expect(actionButton()?.disabled).toBe(false);
+    expect(actionButton()?.hasAttribute("aria-busy")).toBe(false);
+  });
+
+  it("submits the injected run and never calls submitOperation itself", async () => {
+    // Catches a seam that renders the host's label over its OWN submit: the
+    // panel would queue an operation nobody's plan describes.
+    const run = makeRun();
+    render(injectedPanel(run));
+
+    fireEvent.click(actionButton() as HTMLButtonElement);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(run.submit).toHaveBeenCalledTimes(1);
+    expect(submitOperationMock).not.toHaveBeenCalled();
+  });
+
+  it("narrates progress off the injected run, from its row to its result", () => {
+    // Catches a seam that submits the host's run but narrates none of it: the
+    // operator would press the button and see nothing at all happen.
+    const { rerender } = render(
+      injectedPanel(makeRun({ operation: makeOperation({ workflow: "adopt", status: "queued" }) })),
+    );
+
+    const dialog = screen.getByRole("dialog", { name: "Adopt progress" });
+    expect(dialog.getAttribute("data-adopt-dialog")).toBe("true");
+    expect(dialog.textContent).toContain("The adopt is queued.");
+    // The action is the row's stage's only control, and it is gone while the row
+    // is on screen: a second submit over the same paths is what the resume rule
+    // forbids.
+    expect(actionButton()).toBeNull();
+
+    rerender(
+      injectedPanel(
+        makeRun({
+          operation: makeOperation({
+            workflow: "adopt",
+            status: "done",
+            finished_at: "2026-01-01T00:01:00Z",
+          }),
+        }),
+      ),
+    );
+
+    expect(document.querySelector("[data-adopt-result]")?.textContent).toBe(
+      "Done: 171 files added",
+    );
+  });
+
+  it("undoes through the injected run and never calls undoOperation itself", async () => {
+    // Catches a seam that draws the host's row but folds it back through its own
+    // request: the host's run would keep a row the server already undid, and the
+    // undo would answer a different mount's operation.
+    const run = makeRun({
+      operation: makeOperation({
+        workflow: "adopt",
+        status: "done",
+        finished_at: "2026-01-01T00:01:00Z",
+        undo_state: "available",
+      }),
+    });
+    render(injectedPanel(run));
+
+    fireEvent.click(document.querySelector("[data-adopt-undo]") as HTMLButtonElement);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(run.undo).toHaveBeenCalledTimes(1);
+    expect(undoOperationMock).not.toHaveBeenCalled();
+  });
+
+  it("offers no action for an injected run whose plan is null, and does not crash", () => {
+    // A plan that has not answered (or a 409 from the planner) is "nothing to
+    // offer yet": a button here would promise work no plan describes.
+    const { container } = render(injectedPanel(makeRun({ plan: null })));
+
+    expect(actionButton()).toBeNull();
+    expect(container.querySelector("[data-adopt-plan-failure]")).toBeNull();
+    expect(container.innerHTML).not.toBe("");
+  });
+
+  it("states the injected run's plan failure", () => {
+    // Catches a seam that swallows the host's refusal: the operator would see an
+    // empty banner and no reason for it.
+    render(injectedPanel(makeRun({ plan: null, planFailure: "Failed to plan the adopt." })));
+
+    const alert = screen.getByRole("alert");
+    expect(alert.getAttribute("data-adopt-plan-failure")).toBe("true");
+    expect(alert.textContent).toBe("Failed to plan the adopt.");
+    expect(actionButton()).toBeNull();
+  });
+
+  it("renders no review for the one-click door", () => {
+    // The plan's detail is the HOST's dialog on the project page; a second copy
+    // under the banner is what the rewrite removed. The label is the only place
+    // a count may appear here, so the facts are absent as their own rows.
+    render(injectedPanel(makeRun()));
+
+    expect(screen.queryByText("What will happen")).toBeNull();
+    expect(document.querySelector("[data-adopt-plan]")).toBeNull();
+    expect(document.querySelector("[data-adopt-facts]")).toBeNull();
+    expect(document.querySelector("[data-adopt-role]")).toBeNull();
+    // The exact fact text, not the count inside the label.
+    expect(screen.queryByText("171 files")).toBeNull();
+    expect(screen.queryByText("8 groups")).toBeNull();
+  });
+
+  it("renders nothing for a viewer even when a run is injected", async () => {
+    // The role gate is unchanged by the seam: a viewer gets no control at all,
+    // and the host's run is not even looked at.
+    const { container } = render(
+      <OperationPanel
+        workflow="adopt"
+        target="p1"
+        canContribute={false}
+        injectedRun={makeRun()}
+        variant="one-click"
+        dataPrefix="adopt"
+      />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(container.innerHTML).toBe("");
+    expect(planOperationMock).not.toHaveBeenCalled();
+    expect(listOperationsMock).not.toHaveBeenCalled();
   });
 });

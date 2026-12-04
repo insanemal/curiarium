@@ -82,6 +82,18 @@ export function usesGroupTree(tree: ProjectGroupTree | null): boolean {
 export type GroupMember = { id: string; storage_path?: string | null };
 
 /**
+ * The three buckets every loaded member lands in, plus the member list they
+ * partition. Named so the page's arithmetic module (`projectPageCounts`) can
+ * take it as a parameter instead of re-deriving the shape.
+ */
+export type GroupAttribution<T extends GroupMember = GroupMember> = {
+  byNode: Map<string, T[]>;
+  root: T[];
+  outside: T[];
+  total: number;
+};
+
+/**
  * Which bucket each member belongs to. Every member lands in exactly ONE of
  * `byNode`, `root` and `outside` - never two, never dropped - so the page can
  * state a count per group and still account for every loaded row:
@@ -102,7 +114,7 @@ export type GroupMember = { id: string; storage_path?: string | null };
 export function attributeMembers<T extends GroupMember>(
   tree: ProjectGroupTree,
   members: readonly T[],
-): { byNode: Map<string, T[]>; root: T[]; outside: T[]; total: number } {
+): GroupAttribution<T> {
   const declared = declaredIndex(tree.groups);
   const byNode = new Map<string, T[]>();
   for (const path of declared.values()) byNode.set(path, []);

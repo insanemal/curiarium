@@ -2027,9 +2027,24 @@ html, body, #root { height: 100%; }
 
   .page-head {
     display: flex;
+    /* A trail wraps onto its own line above the cover, the titles and the
+       commands, which is what the object header needs and what a page header
+       without a `leading` slot renders exactly as before (one line). */
+    flex-wrap: wrap;
     align-items: flex-end;
     gap: var(--mv-space-4);
     margin-bottom: var(--mv-space-3);
+  }
+  .page-head .page-trail { flex: 1 0 100%; min-width: 0; }
+  /* The object header puts the cover, the titles and the commands on one row and
+     centres them against the 56px cover. */
+  .page-head.is-object { align-items: center; }
+  .page-head .page-cover {
+    width: 56px;
+    height: 56px;
+    border-radius: var(--mv-radius-md);
+    overflow: hidden;
+    flex: none;
   }
   .page-head .titles { min-width: 0; flex: 1; }
 
@@ -2073,6 +2088,79 @@ html, body, #root { height: 100%; }
   }
   .page-meta .sep { color: var(--mv-border-control); }
   .page-actions { display: flex; flex: none; align-items: center; gap: var(--mv-space-2); }
+
+  /* ---------- The project page (Mf-5ewp, redesign phase 3d) ----------
+     The 288px group pane, the table beside it, and the two-line description.
+     Ported from the design mockup's `.gtree` / `.grow-row` / `.gtree-divider`
+     blocks. Every colour is a --mv-* token. */
+  .project-body {
+    display: grid;
+    grid-template-columns: 288px minmax(0, 1fr);
+    gap: 0;
+    margin-top: var(--mv-space-3);
+    border-top: 1px solid var(--mv-border);
+    min-height: 0;
+  }
+  .project-tree-pane {
+    padding: 10px 8px 24px var(--mv-gutter);
+    border-right: 1px solid var(--mv-border);
+    min-width: 0;
+  }
+  .project-tree-note {
+    margin: 0 0 var(--mv-space-2);
+    font-size: var(--mv-text-2xs);
+    color: var(--mv-text-subtle);
+  }
+  .project-files-pane { padding: 4px var(--mv-gutter) 24px 16px; min-width: 0; }
+  .project-description {
+    max-width: 72ch;
+    font-size: var(--mv-text-sm);
+  }
+  /* The scope trail above a selected node's table. */
+  .toolbar-crumbs {
+    display: flex;
+    align-items: baseline;
+    gap: var(--mv-space-2);
+    margin-bottom: var(--mv-space-2);
+    font-size: var(--mv-text-sm);
+    min-width: 0;
+  }
+
+  .gtree { display: flex; flex-direction: column; gap: 1px; }
+  .grow-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 30px;
+    padding: 0 8px;
+    border-radius: var(--mv-radius-md);
+    color: var(--mv-text-muted);
+    cursor: pointer;
+    font-size: var(--mv-text-sm);
+  }
+  .grow-row:hover { background: var(--mv-hover); color: var(--mv-text); }
+  .grow-row .chev { width: 14px; display: grid; place-items: center; color: var(--mv-text-subtle); flex: none; }
+  .grow-row .chev svg { width: 12px; height: 12px; }
+  .grow-row .trunc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .grow-row .count { margin-left: auto; font-size: var(--mv-text-2xs); color: var(--mv-text-subtle); flex: none; }
+  /* The current row's wash, and never a focus ring of its own: the row IS the
+     tab stop, so `:focus-visible` paints the app's one ring. */
+  .grow-row.is-current { background: var(--mv-selected); color: var(--mv-text); }
+  /* A group the folder holds and the project does not. Its count is the plan's,
+     drawn in the warning colour so a `+n` can never be read as a project count. */
+  .grow-row.is-pending { color: var(--mv-text-subtle); }
+  .grow-row.is-pending .count { color: var(--mv-warning); }
+  .gtree-divider {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 10px 8px 4px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--mv-text-subtle);
+    letter-spacing: 0.02em;
+  }
+  .gtree-divider::after { content: ""; flex: 1; height: 1px; background: var(--mv-border); }
 
   /* The menu surface: one box for the card kebab and the account panel. The
      position is deliberately NOT here - each call site anchors its own way

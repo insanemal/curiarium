@@ -4,6 +4,70 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.4.0] — 2026-12-05
+
+Phase 3 (second half) of the interface redesign: the asset page (`3c`) and the project page (`3d`).
+`3c` did not bump the mirrors, so both land under this one version. The information architecture is
+untouched — the same destinations, URLs and Operations-inside-Review — and nothing below the interface
+moved: no API module, no route, no schema (17), no migration, no new dependency and no API contract
+change.
+
+### The asset page: two columns, one inspector, Download in the header
+
+`AssetPage` is a two-column layout: the file's viewer and facts on the left, one inspector on the
+right. "Download" is a header action rather than the last control on a 1,964px page (CRITIQUE F17), and
+the three Save buttons (name / tags / details) became one form with one `Save`. The "licence and source
+are recorded on a project, not on a file" engineering note is gone from the screen; the inspector states
+what it knows and `Not set` for the rest.
+
+### The project page: one header, one plan, a tree and a table
+
+`ProjectLanding.tsx` (1,322 lines) is gone, split into `ui/project-page/`:
+
+- `ProjectPage` — the controller: three reads, the one plan, the dialogs, the two layouts;
+- `ProjectPageHeader` — `PageHeader` with the `← All projects` opener (accessible name
+  "Back to projects"), Projects › name crumbs, a 56px cover, the object `h1` and a meta line that states
+  each fact once: files · size · origin · licence · source · updated · Add description;
+- `ProjectDriftBanner` — one banner, fed by the plan;
+- `ProjectPlanDialog` — "What will happen", the server's plan read-only over the shared `OperationReview`;
+- `ProjectTreePane` — the 288px group pane, present only when the folder has two or more top-level groups;
+- `ProjectFilePane` — the selected node's trail and totals, then the shared list table;
+- `ProjectEditDialog` — the one edit surface: name, creator, licence, licence URL, source URL, markdown
+  description, the cover strip and the parsed print settings, in one dialog with one Save;
+- `ProjectDescription` — two clamped lines with `More`;
+- `projectPageCounts.ts` — the page's arithmetic, pure and React-free;
+- the four hooks: `useProjectMembers`, `useProjectDrift`, `useProjectAdoptPlan`, `useProjectUploader`.
+
+**One plan object.** Before this, the page told the same story three times with three numbers: the
+drift read counted *models* ("150 parts"), the adopt plan counted *files* ("171 files") and its button
+counted one of them as a group ("in 8 groups" against a plan with 9). `useProjectAdoptPlan` is the page's
+single `useOperationRun({ workflow: "adopt", target: project.id })` and its `plan.review` now feeds the
+banner's sentence, the button's label, the "What will happen" dialog and the tree's pending nodes.
+`review.groups` is keyed by the bundle-relative first path segment with `""` for the files at the folder's
+root, so the loose bucket is named as loose files and is never counted as a group. `drift.count` and
+`drift.groups[].members` remain models-only and appear only in a sentence that says "parts"; an unknown
+number renders `–`, never a guess.
+
+**The table is the shared grammar.** `AssetListBody` gained `variant: "library" | "project"` — Name ·
+Group · Ext · Size — and the Group cell reads the deepest declared node from the same
+`attributeMembers` attribution the tree's counts come from (`Top level` at the walk root, `Not in this
+folder` for members whose bytes live elsewhere). There is still exactly one
+`useVirtualRows({ mode: "list" })` call site, in `AssetGrid.tsx`.
+
+**One Add files.** `AttachFilesControl` is deleted; `AddFilesDialog` gained a fifth source, "From the
+library…", backed by the extracted `library/LibraryPickerPanel`, offered for a project destination. The
+project page's attach flow (`useAttachToProject`) is adapted to the `Uploader` shape that dialog
+consumes, so there is one dialog, one zip prompt and one upload queue.
+
+`OperationPanel` gained an `injectedRun` seam (it still calls its own `useOperationRun`, with
+`enabled: false`, so the hook order never changes) and a `variant: "one-click"` that draws the action
+alone for a host that owns the review. `AdoptGrownParts` is that host's door and submits the page's run.
+
+Deleted: `ProjectLanding.tsx`, `project-attach/AttachFilesControl.tsx`, and `ProjectContents`'s own group
+tree (the project's structure now has exactly one renderer). `ProjectGroupTree` was retargeted from a
+card disclosure to an APG `role="tree"` nav tree with a selection contract; `PageHeader` gained `leading`
+and `className` slots and nothing else.
+
 ## [6.3.0] — 2026-12-05
 
 Phase 3 (first half) of the interface redesign: the shell (`3a`) and the Library (`3b`), landed as

@@ -37,14 +37,21 @@ import { clearFinishedUploads, getUploadTasks } from "../../lib/uploadQueue";
 import FolderBreadcrumbs from "../FolderNav";
 import { filesScope, uploadDestination } from "../filesScope";
 import { useUpload, type Uploader } from "../useUpload";
+import type { AddDestination } from "./addDestination";
 import AddFilesControl from "./AddFilesControl";
 
 const uploadAssetMock = vi.mocked(uploadAsset);
 const createFolderMock = vi.mocked(createFolder);
 
-const ENGINEERING = { folderId: "folder-12", label: "Engineering" };
+const ENGINEERING: AddDestination = { folderId: "folder-12", label: "Engineering" };
 
-/** The four sources the split button's menu offers, in order. */
+/**
+ * The four doors a LIBRARY destination offers, in order.
+ *
+ * `AddDestination` is the library's own `{ folderId, label }` shape plus an
+ * optional `project`; the fifth door, "From the library…", is membership of a
+ * project and must not appear where there is no project to join.
+ */
 const MENU_SOURCES = ["Files…", "Folder…", "ZIP…", "From a link…"];
 
 /** A stub with the two behaviours label-only cases need: a spy to submit with
@@ -139,6 +146,10 @@ describe("AddFilesControl role capability", () => {
     for (const name of MENU_SOURCES) {
       expect(panel.getByRole("button", { name })).toBeTruthy();
     }
+    // A library destination has no project to join, so the membership door is
+    // not offered: the four upload doors are the whole list.
+    expect(panel.queryByRole("button", { name: "From the library…" })).toBeNull();
+    expect(within(dialog()).queryByRole("menuitem", { name: "From the library…" })).toBeNull();
     // The URL-import door is in the same dialog the local sources live in,
     // behind its own source button.
     fireEvent.click(panel.getByRole("button", { name: "From a link…" }));
@@ -236,6 +247,8 @@ describe("AddFilesControl sources", () => {
     for (const name of MENU_SOURCES) {
       expect(screen.getByRole("menuitem", { name })).toBeTruthy();
     }
+    // Still four: a library destination cannot add a project's membership.
+    expect(screen.queryByRole("menuitem", { name: "From the library…" })).toBeNull();
   });
 
   it("opens the dialog on the source the chevron's menu was asked for", () => {

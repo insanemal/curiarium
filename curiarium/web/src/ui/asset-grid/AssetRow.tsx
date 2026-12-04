@@ -21,6 +21,22 @@ export type AssetRowProps = AssetCardProps & {
   rowIndex: number;
   /** The virtualiser's row ref: it measures this element and caches its height. */
   rowRef: (element: HTMLTableRowElement | null) => void;
+  /**
+   * Which table the row belongs to.
+   *
+   * `library` is the Library's list: Name · Kind · Ext · Size · Tags.
+   * `project` is the project page's: Name · Group · Ext · Size, because a project
+   * listing is one kind mix by definition and its useful second column is the
+   * folder the file came from, not what kind of file it is.
+   *
+   * It is ONE component and one set of cells rather than a second table: the
+   * brief's rule is that a project mounts the shared grammar
+   * (`.table` / `.namecell` / `.rowthumb` / `tr.is-selected`) and never a table of
+   * its own.
+   */
+  variant?: "library" | "project";
+  /** Project mode only: the declared node the file belongs to. */
+  groupLabel?: string;
 };
 
 /** The kind word the list's Kind column states; `classifyMemberRole`'s answer. */
@@ -68,6 +84,8 @@ const AssetRow = memo(function AssetRow({
   preparedClearing,
   rowIndex,
   rowRef,
+  variant = "library",
+  groupLabel,
 }: AssetRowProps): ReactElement {
   // Same contract as the card: the row renders a `fileUrl()` src, so the grant
   // cache must stay warm for as long as the row is mounted.
@@ -147,17 +165,35 @@ const AssetRow = memo(function AssetRow({
           )}
         </div>
       </td>
-      <td className="fit">{kind}</td>
-      <td className="fit">
-        <span className="font-mono text-subtle">{ext || "\u2013"}</span>
-      </td>
-      <td className="num fit">{formatBytes(item.size)}</td>
-      <td className="text-subtle">{item.tags.length ? item.tags.join(", ") : "\u2013"}</td>
+      {variant === "project" ? (
+        <>
+          {/* Name · Group · Ext · Size. The Group cell is the deepest declared
+              node the file sits in, so the table and the tree describe a file's
+              place with the same words. */}
+          <td className="fit muted" data-row-group>
+            {groupLabel ?? "\u2013"}
+          </td>
+          <td className="fit">
+            <span className="font-mono text-subtle">{ext || "\u2013"}</span>
+          </td>
+          <td className="num fit">{formatBytes(item.size)}</td>
+        </>
+      ) : (
+        <>
+          <td className="fit">{kind}</td>
+          <td className="fit">
+            <span className="font-mono text-subtle">{ext || "\u2013"}</span>
+          </td>
+          <td className="num fit">{formatBytes(item.size)}</td>
+          <td className="text-subtle">
+            {item.tags.length ? item.tags.join(", ") : "\u2013"}
+          </td>
+        </>
+      )}
       <td className="fit">
         <CardMenu label="More actions" sections={sections} />
       </td>
     </tr>
   );
 });
-
 export default AssetRow;
