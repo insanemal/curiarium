@@ -19,3 +19,17 @@ fork-stance ticket in the local ticket store).
 
 No trademark rights are claimed over "MakersVault"; "Curiarium" is this fork's
 own name.
+
+Bundled fonts
+-------------
+
+The web client self-hosts IBM Plex Sans (400, 500, 600) and IBM Plex Mono (400,
+500) as Latin-subset woff2 files in curiarium/web/public/fonts/ — five files,
+100,620 bytes in total, copied verbatim from the upstream release. They are not
+fetched at runtime and no CDN is involved.
+
+IBM Plex is Copyright © 2017 IBM Corp. and is licensed under the SIL Open Font
+License, Version 1.1. The full licence text, including IBM's copyright line and
+the Reserved Font Name "Plex", travels with the binaries as
+curiarium/web/public/fonts/OFL.txt, which is what OFL §2 requires of a
+redistributed font. The files are unmodified, so the Reserved Font Name stands.

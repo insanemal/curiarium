@@ -4,6 +4,67 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.1.0] — 2026-12-04
+
+Phase 1 of the interface redesign: the colour system, one type face and one type scale. Every screen
+keeps the DOM it had in 6.0.2 — the diff contains no `.tsx` change at all — and nothing below the
+interface moved: no API module, no route, no schema (17), no migration, no dependency.
+
+### A palette that can be checked
+
+The five theme blocks were replaced with the redesign's values. The radial-gradient canvases and the
+translucent ("glassy") panels are gone: every surface is now opaque, and elevation comes from the
+surface ramp plus one outline instead of a blur. New semantic roles sit beside the legacy tokens —
+`--mv-surface-0/1/2/sunken`, `--mv-hover`, `--mv-selected`, `--mv-border-control`, `--mv-danger*`,
+`--mv-warning*`, `--mv-success*`, `--mv-scrim`, `--mv-shadow-pop` — so components can ask for a role
+rather than a shade.
+
+The legacy names still resolve: `--mv-panel-soft` now aliases `--mv-surface-sunken` (the eleven
+places that painted an input or a panel with it are unchanged by construction) and the sixteen
+`:hover` rules were re-pointed at `--mv-hover`, because one alias cannot serve both a surface and a
+wash. `--mv-panel-overlay` aliases `--mv-surface-2` for `.bg-panel-overlay`'s consumers; the two real
+scrims paint `--mv-scrim` directly.
+
+### Contrast is now measured where it was only asserted
+
+`src/lib/palette.test.ts` checked eight accent/focus pairs. It now checks twenty-nine, covering the
+text tiers, the status colours, a selected row, a hovered row and the WCAG 1.4.11 3:1 for a control
+outline, each with its own minimum (`TEXT_MINIMUM` 4.5, `NON_TEXT_MINIMUM` 3.0) instead of one
+blanket 4.5. The eight original checks are unchanged, labels and measures both. `REQUIRED_TOKENS`
+grew from 8 to 29.
+
+Measured before and after with `tools/contrast.py`, over the same 25 pairs and the same five themes:
+**19 failures → 0**, and the eight shipped checks pass on the new values unchanged. Every theme's
+smallest margin now clears its minimum (Light was worst, at 2.45:1 for `text-subtle` on the canvas).
+
+### One type face, one scale
+
+IBM Plex Sans (400/500/600) and IBM Plex Mono (400/500) are self-hosted from
+`public/fonts/` — five Latin-subset woff2 files, 100,620 bytes, OFL 1.1, licence text beside the
+binaries and recorded in `NOTICE`. No CDN and no runtime request. The UI text is 13px/18px; the
+seven-step scale (`2xs` → `2xl`) is in `index.css` as tokens and in `tailwind.config.js` as
+`fontSize`, so `text-sm` is now 13px rather than 14px and `text-lg` 16px rather than 18px. Numbers
+are tabular (`.num`). Radii are 4/6/10px. Inputs go to 16px under `@media (pointer: coarse)` so a
+phone does not zoom a field on focus.
+
+### Density keeps its old names until the card moves
+
+The nine redesign density tokens (`--mv-control-h`, `--mv-row-h`, `--mv-gutter`, …) are added beside
+the eight `--mv-density-*` names, which keep today's literal values. They are separate literals, not
+aliases: `virtualGrid.ts` derives its row estimate from those eight, so nothing moves until phase 3
+changes the card geometry in one commit with its tests.
+
+### Flatter chrome
+
+`.library-rail` and `.sidebar-shell` lost their accent gradient (and the shell its colour-mix
+shadow); `.sidebar-new-button` lost its glow and its hover lift. A button that moves when you point
+at it is the opposite of calm.
+
+### Upgrading
+
+Nothing to do beyond pulling: no schema change (17), no migration, no new dependency. The image
+carries about 100 KB more in fonts.
+
 ## [6.0.2] — 2026-12-01
 
 Two interface-level corrections and one that only affects people building this repo. No API

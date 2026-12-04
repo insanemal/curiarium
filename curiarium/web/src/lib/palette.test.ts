@@ -8,7 +8,7 @@ type Rgba = Rgb & { a: number };
 /** The five theme blocks, in stylesheet order. */
 const THEME_BLOCKS = [":root", "html.dark", "html.theme-neon", "html.theme-purple", "html.theme-blue"];
 
-/** Tokens every theme block must define to be a usable theme. */
+/** The token vocabulary a theme must define to be usable; the count (29) is asserted below. */
 const REQUIRED_TOKENS = [
   "--mv-accent",
   "--mv-accent-strong",
@@ -18,10 +18,34 @@ const REQUIRED_TOKENS = [
   "--mv-focus-ring",
   "--mv-bg",
   "--mv-panel",
+  "--mv-panel-strong",
+  "--mv-surface-0",
+  "--mv-surface-1",
+  "--mv-surface-2",
+  "--mv-surface-sunken",
+  "--mv-hover",
+  "--mv-selected",
+  "--mv-border",
+  "--mv-border-strong",
+  "--mv-border-control",
+  "--mv-text",
+  "--mv-text-muted",
+  "--mv-text-subtle",
+  "--mv-danger",
+  "--mv-danger-soft",
+  "--mv-danger-solid",
+  "--mv-danger-contrast",
+  "--mv-warning",
+  "--mv-warning-soft",
+  "--mv-success",
+  "--mv-success-soft",
 ];
 
 /** WCAG 2.x AA minimum for normal text. */
-const AA_MINIMUM = 4.5;
+const TEXT_MINIMUM = 4.5;
+
+/** WCAG 1.4.11 minimum for non-text UI: control outlines and focus rings. */
+const NON_TEXT_MINIMUM = 3;
 
 const HEX_PATTERN = /#(?:[0-9a-f]{6}|[0-9a-f]{3})\b/gi;
 const RGBA_PATTERN = /rgba?\(\s*([0-9.]+)[\s,]+([0-9.]+)[\s,]+([0-9.]+)(?:[\s,/]+([0-9.]+))?\s*\)/i;
@@ -143,6 +167,24 @@ type Palette = {
   card: Rgb;
   focusRing: Rgb;
   accentSoftOverPanel: Rgb;
+  surface0: Rgb;
+  surface1: Rgb;
+  surface2: Rgb;
+  sunken: Rgb;
+  text: Rgb;
+  textMuted: Rgb;
+  textSubtle: Rgb;
+  danger: Rgb;
+  dangerSoftOverSurface1: Rgb;
+  dangerSolid: Rgb;
+  dangerContrast: Rgb;
+  warning: Rgb;
+  warningSoftOverSurface1: Rgb;
+  success: Rgb;
+  successSoftOverSurface1: Rgb;
+  hoverOverSurface1: Rgb;
+  selectedOverSurface1: Rgb;
+  borderControl: Rgb;
 };
 
 const themeBlocks = parseThemeBlocks(css);
@@ -156,6 +198,17 @@ function token(tokens: Map<string, string>, name: string, selector: string): str
   return value;
 }
 
+/**
+ * One token colour as the browser paints it: a translucent wash is composited
+ * over the surface beneath it, anything else resolves to its last hex token -
+ * which also keeps a value that ever carries a gradient working. The TypeScript
+ * twin of `color()` in `.plans/ui-redesign/tools/contrast.py`.
+ */
+function tokenColor(tokens: Map<string, string>, name: string, under: Rgb, selector: string): Rgb {
+  const value = token(tokens, name, selector);
+  return RGBA_PATTERN.test(value) ? composite(parseRgb(value), under) : resolveSurface(value);
+}
+
 /** The colours a contrast check needs, all resolved and composited as the browser would. */
 function paletteFor(selector: string): Palette {
   const tokens = themeBlocks.get(selector);
@@ -165,6 +218,12 @@ function paletteFor(selector: string): Palette {
   const background = resolveSurface(token(tokens, "--mv-bg", selector));
   const panel = composite(parseRgb(token(tokens, "--mv-panel", selector)), background);
   const card = resolveSurface(token(tokens, "--mv-panel-strong", selector));
+  // Surfaces are opaque, so resolving them over `background` is the identity;
+  // it is expressed this way to mirror `contrast.py`.
+  const surface0 = tokenColor(tokens, "--mv-surface-0", background, selector);
+  const surface1 = tokenColor(tokens, "--mv-surface-1", background, selector);
+  const surface2 = tokenColor(tokens, "--mv-surface-2", background, selector);
+  const sunken = tokenColor(tokens, "--mv-surface-sunken", background, selector);
   return {
     accent: resolveSurface(token(tokens, "--mv-accent", selector)),
     accentStrong: resolveSurface(token(tokens, "--mv-accent-strong", selector)),
@@ -174,29 +233,184 @@ function paletteFor(selector: string): Palette {
     card,
     focusRing: resolveSurface(token(tokens, "--mv-focus-ring", selector)),
     accentSoftOverPanel: composite(parseRgb(token(tokens, "--mv-accent-soft", selector)), panel),
+    surface0,
+    surface1,
+    surface2,
+    sunken,
+    text: tokenColor(tokens, "--mv-text", surface1, selector),
+    textMuted: tokenColor(tokens, "--mv-text-muted", surface1, selector),
+    textSubtle: tokenColor(tokens, "--mv-text-subtle", surface1, selector),
+    danger: tokenColor(tokens, "--mv-danger", surface1, selector),
+    dangerSoftOverSurface1: tokenColor(tokens, "--mv-danger-soft", surface1, selector),
+    dangerSolid: tokenColor(tokens, "--mv-danger-solid", surface1, selector),
+    dangerContrast: tokenColor(tokens, "--mv-danger-contrast", surface1, selector),
+    warning: tokenColor(tokens, "--mv-warning", surface1, selector),
+    warningSoftOverSurface1: tokenColor(tokens, "--mv-warning-soft", surface1, selector),
+    success: tokenColor(tokens, "--mv-success", surface1, selector),
+    successSoftOverSurface1: tokenColor(tokens, "--mv-success-soft", surface1, selector),
+    hoverOverSurface1: tokenColor(tokens, "--mv-hover", surface1, selector),
+    selectedOverSurface1: tokenColor(tokens, "--mv-selected", surface1, selector),
+    borderControl: tokenColor(tokens, "--mv-border-control", surface1, selector),
   };
 }
 
 type ContrastCheck = {
   label: string;
+  minimum: number;
   measure: (palette: Palette) => number;
 };
 
+// The 25 pairs of `.plans/ui-redesign/tools/contrast.py`, minus the four that
+// measure the same two colours as a check above (panel is surface-1, card is
+// surface-2), so nothing is measured twice and nothing it guards is left out.
 const CONTRAST_CHECKS: ContrastCheck[] = [
-  { label: "accent on accent-contrast", measure: palette => contrastRatio(palette.accent, palette.accentContrast) },
+  {
+    label: "accent on accent-contrast",
+    minimum: TEXT_MINIMUM,
+    measure: palette => contrastRatio(palette.accent, palette.accentContrast),
+  },
   {
     label: "accent-strong on accent-contrast",
+    minimum: TEXT_MINIMUM,
     measure: palette => contrastRatio(palette.accentStrong, palette.accentContrast),
   },
-  { label: "accent on the background", measure: palette => contrastRatio(palette.accent, palette.background) },
-  { label: "accent on the composited panel", measure: palette => contrastRatio(palette.accent, palette.panel) },
+  {
+    label: "accent on the background",
+    minimum: TEXT_MINIMUM,
+    measure: palette => contrastRatio(palette.accent, palette.background),
+  },
+  {
+    label: "accent on the composited panel",
+    minimum: TEXT_MINIMUM,
+    measure: palette => contrastRatio(palette.accent, palette.panel),
+  },
   {
     label: "accent on accent-soft over the composited panel",
+    minimum: TEXT_MINIMUM,
     measure: palette => contrastRatio(palette.accent, palette.accentSoftOverPanel),
   },
-  { label: "focus ring on the background", measure: palette => contrastRatio(palette.focusRing, palette.background) },
-  { label: "focus ring on the composited panel", measure: palette => contrastRatio(palette.focusRing, palette.panel) },
-  { label: "focus ring on the card", measure: palette => contrastRatio(palette.focusRing, palette.card) },
+  {
+    label: "focus ring on the background",
+    minimum: TEXT_MINIMUM,
+    measure: palette => contrastRatio(palette.focusRing, palette.background),
+  },
+  {
+    label: "focus ring on the composited panel",
+    minimum: TEXT_MINIMUM,
+    measure: palette => contrastRatio(palette.focusRing, palette.panel),
+  },
+  {
+    label: "focus ring on the card",
+    minimum: TEXT_MINIMUM,
+    measure: palette => contrastRatio(palette.focusRing, palette.card),
+  },
+  {
+    label: "text on surface-1",
+    minimum: TEXT_MINIMUM,
+    measure: palette => contrastRatio(palette.text, palette.surface1),
+  },
+  {
+    label: "text-muted on surface-1",
+    minimum: TEXT_MINIMUM,
+    measure: palette => contrastRatio(palette.textMuted, palette.surface1),
+  },
+  {
+    label: "text-muted on surface-2",
+    minimum: TEXT_MINIMUM,
+    measure: palette => contrastRatio(palette.textMuted, palette.surface2),
+  },
+  {
+    label: "text-subtle on surface-0",
+    minimum: TEXT_MINIMUM,
+    measure: palette => contrastRatio(palette.textSubtle, palette.surface0),
+  },
+  {
+    label: "text-subtle on surface-1",
+    minimum: TEXT_MINIMUM,
+    measure: palette => contrastRatio(palette.textSubtle, palette.surface1),
+  },
+  {
+    label: "text-subtle on surface-2",
+    minimum: TEXT_MINIMUM,
+    measure: palette => contrastRatio(palette.textSubtle, palette.surface2),
+  },
+  {
+    label: "text-subtle on the sunken surface",
+    minimum: TEXT_MINIMUM,
+    measure: palette => contrastRatio(palette.textSubtle, palette.sunken),
+  },
+  {
+    label: "text on a selected row",
+    minimum: TEXT_MINIMUM,
+    measure: palette => contrastRatio(palette.text, palette.selectedOverSurface1),
+  },
+  {
+    label: "accent on surface-2",
+    minimum: TEXT_MINIMUM,
+    measure: palette => contrastRatio(palette.accent, palette.surface2),
+  },
+  {
+    label: "danger on surface-1",
+    minimum: TEXT_MINIMUM,
+    measure: palette => contrastRatio(palette.danger, palette.surface1),
+  },
+  {
+    label: "danger on surface-2",
+    minimum: TEXT_MINIMUM,
+    measure: palette => contrastRatio(palette.danger, palette.surface2),
+  },
+  {
+    label: "danger-contrast on danger-solid",
+    minimum: TEXT_MINIMUM,
+    measure: palette => contrastRatio(palette.dangerContrast, palette.dangerSolid),
+  },
+  {
+    label: "warning on surface-1",
+    minimum: TEXT_MINIMUM,
+    measure: palette => contrastRatio(palette.warning, palette.surface1),
+  },
+  {
+    label: "success on surface-1",
+    minimum: TEXT_MINIMUM,
+    measure: palette => contrastRatio(palette.success, palette.surface1),
+  },
+  {
+    label: "danger on danger-soft over surface-1",
+    minimum: TEXT_MINIMUM,
+    measure: palette => contrastRatio(palette.danger, palette.dangerSoftOverSurface1),
+  },
+  {
+    label: "warning on warning-soft over surface-1",
+    minimum: TEXT_MINIMUM,
+    measure: palette => contrastRatio(palette.warning, palette.warningSoftOverSurface1),
+  },
+  {
+    label: "success on success-soft over surface-1",
+    minimum: TEXT_MINIMUM,
+    measure: palette => contrastRatio(palette.success, palette.successSoftOverSurface1),
+  },
+  {
+    label: "text-muted on a selected row",
+    minimum: TEXT_MINIMUM,
+    measure: palette => contrastRatio(palette.textMuted, palette.selectedOverSurface1),
+  },
+  {
+    label: "text-subtle on a hovered row",
+    minimum: TEXT_MINIMUM,
+    measure: palette => contrastRatio(palette.textSubtle, palette.hoverOverSurface1),
+  },
+  // The control outline is a non-text boundary: WCAG 1.4.11 asks for 3:1, not
+  // the 4.5:1 of body text - which is why `minimum` is per-check, not one constant.
+  {
+    label: "border-control on surface-1",
+    minimum: NON_TEXT_MINIMUM,
+    measure: palette => contrastRatio(palette.borderControl, palette.surface1),
+  },
+  {
+    label: "border-control on the sunken surface",
+    minimum: NON_TEXT_MINIMUM,
+    measure: palette => contrastRatio(palette.borderControl, palette.sunken),
+  },
 ];
 
 describe("theme palette defined on disk", () => {
@@ -207,15 +421,30 @@ describe("theme palette defined on disk", () => {
     const missing = REQUIRED_TOKENS.filter(name => !tokens?.has(name));
     expect(missing, `${selector} is missing ${missing.join(", ")}`).toEqual([]);
   });
+
+  it("requires 29 tokens", () => {
+    expect(
+      REQUIRED_TOKENS.length,
+      `REQUIRED_TOKENS lists ${REQUIRED_TOKENS.length} tokens; the theme vocabulary is 29`,
+    ).toBe(29);
+  });
+
+  it("names every contrast check once", () => {
+    // A duplicated label would silently double-count a pair instead of adding one.
+    const labels = CONTRAST_CHECKS.map(check => check.label);
+    const duplicates = labels.filter((label, index) => labels.indexOf(label) !== index);
+    expect(duplicates, `CONTRAST_CHECKS repeats ${duplicates.join(", ")}`).toEqual([]);
+    expect(labels.length, `CONTRAST_CHECKS holds ${labels.length} checks; the pair list is 29`).toBe(29);
+  });
 });
 
 describe.each(THEME_BLOCKS)("%s contrast", selector => {
-  it.each(CONTRAST_CHECKS)("keeps $label at AA (>= 4.5:1)", ({ label, measure }) => {
+  it.each(CONTRAST_CHECKS)("keeps $label at AA (>= $minimum:1)", ({ label, minimum, measure }) => {
     const ratio = measure(paletteFor(selector));
 
     expect(
       ratio,
-      `${selector}: ${label} measures ${ratio.toFixed(2)}:1, below the AA minimum of ${AA_MINIMUM}:1`,
-    ).toBeGreaterThanOrEqual(AA_MINIMUM);
+      `${selector}: ${label} measures ${ratio.toFixed(2)}:1, below the minimum of ${minimum}:1`,
+    ).toBeGreaterThanOrEqual(minimum);
   });
 });

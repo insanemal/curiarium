@@ -2,39 +2,287 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Accents follow the brand purple lockup (mark #b76eff, accent #9d4edd, glow
-   #c77dff). Green now lives only in `html.theme-neon`. */
+/* Self-hosted IBM Plex, Latin subset woff2 from `public/fonts/`. The `src` is
+   absolute: a relative url("fonts/...") resolves against `src/` in Vite and
+   breaks the build. */
+@font-face { font-family: "IBM Plex Sans"; font-weight: 400; font-display: swap; src: url("/fonts/ibm-plex-sans-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Sans"; font-weight: 500; font-display: swap; src: url("/fonts/ibm-plex-sans-latin-500-normal.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Sans"; font-weight: 600; font-display: swap; src: url("/fonts/ibm-plex-sans-latin-600-normal.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Mono"; font-weight: 400; font-display: swap; src: url("/fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Mono"; font-weight: 500; font-display: swap; src: url("/fonts/ibm-plex-mono-latin-500-normal.woff2") format("woff2"); }
+
+/* The five palette blocks. Legacy names (`--mv-bg`, `--mv-panel`,
+   `--mv-panel-strong`, `--mv-accent*`, `--mv-focus-ring`) keep LITERAL values
+   because `src/lib/palette.test.ts` parses them as literals; the semantic role
+   tokens sit beside them, and the two panel aliases at the end of every block
+   re-point at the new ones. There are no gradients: elevation is a lighter
+   surface plus one outline, so `--mv-bg` is a flat hex in every theme. */
 :root {
-  color-scheme: light dark;
-  --mv-bg: #f8fafc;
-  --mv-panel: rgba(255, 255, 255, 0.92);
-  --mv-panel-soft: rgba(255, 255, 255, 0.72);
+  color-scheme: light;
+  /* legacy, literal — palette.test.ts */
+  --mv-bg: #f5f4f8;
+  --mv-panel: rgba(255, 255, 255, 1);
   --mv-panel-strong: #ffffff;
-  --mv-panel-overlay: rgba(255, 255, 255, 0.9);
-  --mv-border: #e5e7eb;
-  --mv-border-strong: #d1d5db;
-  --mv-text: #0f172a;
-  --mv-text-muted: #64748b;
-  --mv-text-subtle: #94a3b8;
   --mv-accent: #8b3cc7;
   --mv-accent-strong: #5a189a;
-  --mv-accent-soft: rgba(157, 78, 221, 0.16);
-  --mv-accent-border: #d8b4fe;
+  --mv-accent-soft: rgba(139, 60, 199, 0.12);
+  --mv-accent-border: #c9a3ec;
   --mv-accent-contrast: #ffffff;
   --mv-focus-ring: #8b3cc7;
+  /* surfaces */
+  --mv-surface-0: #f5f4f8;          /* canvas behind content */
+  --mv-surface-1: #ffffff;          /* rail, top bar, cards, panels */
+  --mv-surface-2: #ffffff;          /* popovers, menus, dialogs (+ shadow) */
+  --mv-surface-sunken: #efedf3;     /* inputs, preview wells, code */
+  --mv-hover: rgba(20, 18, 26, 0.05);
+  --mv-selected: rgba(139, 60, 199, 0.12);
+  /* borders */
+  --mv-border: #e7e4ec;             /* dividers between rows */
+  --mv-border-strong: #d7d3df;      /* card / panel outlines */
+  --mv-border-control: #8b8597;     /* input, checkbox, select outline: >= 3:1 */
+  /* text */
+  --mv-text: #16131d;
+  --mv-text-muted: #4d4859;
+  --mv-text-subtle: #676176;
+  /* status (text-on-surface tone, soft fill, solid fill + its text) */
+  --mv-danger: #b4232f;
+  --mv-danger-soft: rgba(180, 35, 47, 0.09);
+  --mv-danger-solid: #b4232f;
+  --mv-danger-contrast: #ffffff;
+  --mv-warning: #8a5a00;
+  --mv-warning-soft: rgba(196, 134, 0, 0.12);
+  --mv-success: #1d7a4a;
+  --mv-success-soft: rgba(29, 122, 74, 0.1);
+  /* overlay */
+  --mv-scrim: rgba(22, 19, 29, 0.42);
+  --mv-shadow-pop: 0 1px 2px rgba(22, 19, 29, 0.06), 0 8px 24px rgba(22, 19, 29, 0.12);
   --mv-model-color: #cbd5e1;
   --mv-model-emissive: #94a3b8;
+  /* legacy aliases: no colour literal of their own */
+  --mv-panel-soft: var(--mv-surface-1);
+  --mv-panel-overlay: var(--mv-surface-2);
 }
 
-/* Density tokens are LENGTHS for spacing and box geometry only: padding, gaps,
-   preview height, row height. No colour lives here, so there is no contrast
-   obligation to satisfy. They are declared on `html` (the comfortable default)
-   and on `html[data-density="compact"]`, which keeps them outside the five
-   theme blocks `palette.test.ts` parses — they are deliberately NOT part of its
-   `REQUIRED_TOKENS`. Density is a browser-local preference applied as
-   `data-density` on `<html>`; before any preference is stored the `html` block
-   is what a first paint uses. */
+/* Dark (neutral). */
+html.dark {
+  color-scheme: dark;
+  --mv-bg: #0b0c0f;
+  --mv-panel: rgba(19, 21, 26, 1);
+  --mv-panel-strong: #1a1d23;
+  --mv-accent: #c77dff;
+  --mv-accent-strong: #e4c8ff;
+  --mv-accent-soft: rgba(199, 125, 255, 0.14);
+  --mv-accent-border: #6b3d94;
+  --mv-accent-contrast: #0b0316;
+  --mv-focus-ring: #c77dff;
+  --mv-surface-0: #0b0c0f;
+  --mv-surface-1: #13151a;
+  --mv-surface-2: #1a1d23;
+  --mv-surface-sunken: #08090b;
+  --mv-hover: rgba(255, 255, 255, 0.045);
+  --mv-selected: rgba(199, 125, 255, 0.14);
+  --mv-border: #22252c;
+  --mv-border-strong: #2e323b;
+  --mv-border-control: #626875;
+  --mv-text: #eef0f4;
+  --mv-text-muted: #aeb4bf;
+  --mv-text-subtle: #8a909c;
+  --mv-danger: #ff8a8a;
+  --mv-danger-soft: rgba(255, 138, 138, 0.12);
+  --mv-danger-solid: #e5484d;
+  --mv-danger-contrast: #160303;
+  --mv-warning: #f0c060;
+  --mv-warning-soft: rgba(240, 192, 96, 0.12);
+  --mv-success: #63d297;
+  --mv-success-soft: rgba(99, 210, 151, 0.12);
+  --mv-scrim: rgba(0, 0, 0, 0.6);
+  --mv-shadow-pop: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 12px 32px rgba(0, 0, 0, 0.5);
+  --mv-model-color: #e2e8f0;
+  --mv-model-emissive: #475569;
+  --mv-panel-soft: var(--mv-surface-1);
+  --mv-panel-overlay: var(--mv-surface-2);
+}
+
+/* Neon Green. */
+html.theme-neon {
+  color-scheme: dark;
+  --mv-bg: #060a06;
+  --mv-panel: rgba(12, 19, 12, 1);
+  --mv-panel-strong: #121b11;
+  --mv-accent: #b6ff2b;
+  --mv-accent-strong: #d7ff6f;
+  --mv-accent-soft: rgba(182, 255, 43, 0.12);
+  --mv-accent-border: #3c5f2b;
+  --mv-accent-contrast: #071308;
+  --mv-focus-ring: #b6ff2b;
+  --mv-surface-0: #060a06;
+  --mv-surface-1: #0c130c;
+  --mv-surface-2: #121b11;
+  --mv-surface-sunken: #040704;
+  --mv-hover: rgba(214, 255, 190, 0.045);
+  --mv-selected: rgba(182, 255, 43, 0.12);
+  --mv-border: #1a2618;
+  --mv-border-strong: #263723;
+  --mv-border-control: #587a4f;
+  --mv-text: #e8f8dc;
+  --mv-text-muted: #a9c49c;
+  --mv-text-subtle: #86a27a;
+  --mv-danger: #ff8f7a;
+  --mv-danger-soft: rgba(255, 143, 122, 0.12);
+  --mv-danger-solid: #e5534b;
+  --mv-danger-contrast: #160403;
+  --mv-warning: #f3cc5c;
+  --mv-warning-soft: rgba(243, 204, 92, 0.12);
+  --mv-success: #7ee08f;
+  --mv-success-soft: rgba(126, 224, 143, 0.12);
+  --mv-scrim: rgba(0, 0, 0, 0.62);
+  --mv-shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.55);
+  --mv-model-color: #b6ff2b;
+  --mv-model-emissive: #3a7a1a;
+  --mv-panel-soft: var(--mv-surface-1);
+  --mv-panel-overlay: var(--mv-surface-2);
+}
+
+/* Neon Purple (the default theme). */
+html.theme-purple {
+  color-scheme: dark;
+  --mv-bg: #09070f;
+  --mv-panel: rgba(18, 14, 28, 1);
+  --mv-panel-strong: #1a1528;
+  --mv-accent: #c77dff;
+  --mv-accent-strong: #e4c8ff;
+  --mv-accent-soft: rgba(199, 125, 255, 0.15);
+  --mv-accent-border: #5a3690;
+  --mv-accent-contrast: #12071a;
+  --mv-focus-ring: #c77dff;
+  --mv-surface-0: #09070f;
+  --mv-surface-1: #120e1c;
+  --mv-surface-2: #1a1528;
+  --mv-surface-sunken: #07050c;
+  --mv-hover: rgba(232, 220, 255, 0.05);
+  --mv-selected: rgba(199, 125, 255, 0.15);
+  --mv-border: #221b33;
+  --mv-border-strong: #2f2645;
+  --mv-border-control: #6c5f8a;
+  --mv-text: #f1ecf9;
+  --mv-text-muted: #b8afc9;
+  --mv-text-subtle: #918aa6;
+  --mv-danger: #ff8a96;
+  --mv-danger-soft: rgba(255, 138, 150, 0.12);
+  --mv-danger-solid: #e5484d;
+  --mv-danger-contrast: #17040a;
+  --mv-warning: #f2c46a;
+  --mv-warning-soft: rgba(242, 196, 106, 0.12);
+  --mv-success: #6fd6a0;
+  --mv-success-soft: rgba(111, 214, 160, 0.12);
+  --mv-scrim: rgba(4, 2, 8, 0.66);
+  --mv-shadow-pop: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 12px 32px rgba(0, 0, 0, 0.55);
+  --mv-model-color: #c77dff;
+  --mv-model-emissive: #6a2da8;
+  --mv-panel-soft: var(--mv-surface-1);
+  --mv-panel-overlay: var(--mv-surface-2);
+}
+
+/* Neon Blue. */
+html.theme-blue {
+  color-scheme: dark;
+  --mv-bg: #060a11;
+  --mv-panel: rgba(12, 18, 29, 1);
+  --mv-panel-strong: #121a29;
+  --mv-accent: #74d4ff;
+  --mv-accent-strong: #b6ecff;
+  --mv-accent-soft: rgba(116, 212, 255, 0.13);
+  --mv-accent-border: #24507a;
+  --mv-accent-contrast: #061019;
+  --mv-focus-ring: #74d4ff;
+  --mv-surface-0: #060a11;
+  --mv-surface-1: #0c121d;
+  --mv-surface-2: #121a29;
+  --mv-surface-sunken: #04070c;
+  --mv-hover: rgba(220, 236, 255, 0.045);
+  --mv-selected: rgba(116, 212, 255, 0.13);
+  --mv-border: #19233a;
+  --mv-border-strong: #243250;
+  --mv-border-control: #577099;
+  --mv-text: #e6f1fb;
+  --mv-text-muted: #a8bad0;
+  --mv-text-subtle: #8496ad;
+  --mv-danger: #ff8f8f;
+  --mv-danger-soft: rgba(255, 143, 143, 0.12);
+  --mv-danger-solid: #e5484d;
+  --mv-danger-contrast: #170404;
+  --mv-warning: #f2c86a;
+  --mv-warning-soft: rgba(242, 200, 106, 0.12);
+  --mv-success: #6cd6a4;
+  --mv-success-soft: rgba(108, 214, 164, 0.12);
+  --mv-scrim: rgba(0, 3, 8, 0.64);
+  --mv-shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.55);
+  --mv-model-color: #74d4ff;
+  --mv-model-emissive: #1f5c9a;
+  --mv-panel-soft: var(--mv-surface-1);
+  --mv-panel-overlay: var(--mv-surface-2);
+}
+
+/* Theme-independent scale: type, spacing, radii, shell geometry, motion and
+   density. Every value here is a length (or a font stack), never a colour, so
+   there is no contrast obligation to satisfy - and they are declared on `html`,
+   which keeps them outside the five theme blocks `palette.test.ts` parses (they
+   are deliberately NOT part of its `REQUIRED_TOKENS`). Before any preference is
+   stored, this block is what a first paint uses. */
 html {
+  --mv-font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mv-font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+
+  /* type: size / line-height */
+  --mv-text-2xs: 11px; --mv-lh-2xs: 14px;  /* column headers, kbd */
+  --mv-text-xs: 12px;  --mv-lh-xs: 16px;   /* meta, counts, chips */
+  --mv-text-sm: 13px;  --mv-lh-sm: 18px;   /* DEFAULT UI text: rows, controls, nav */
+  --mv-text-md: 14px;  --mv-lh-md: 20px;   /* prose, descriptions, dialog body */
+  --mv-text-lg: 16px;  --mv-lh-lg: 22px;   /* section title, dialog title */
+  --mv-text-xl: 20px;  --mv-lh-xl: 26px;   /* page title (h1) */
+  --mv-text-2xl: 24px; --mv-lh-2xl: 30px;  /* object title on asset / project page */
+
+  /* spacing: 4 px grid */
+  --mv-space-0: 0; --mv-space-px: 1px;
+  --mv-space-0_5: 2px; --mv-space-1: 4px; --mv-space-1_5: 6px; --mv-space-2: 8px;
+  --mv-space-3: 12px; --mv-space-4: 16px; --mv-space-5: 20px; --mv-space-6: 24px;
+  --mv-space-8: 32px; --mv-space-10: 40px; --mv-space-12: 48px;
+
+  /* radii: two, plus pill */
+  --mv-radius-sm: 4px;   /* chips, checkboxes, thumbs in rows */
+  --mv-radius-md: 6px;   /* controls, cards, rows, menus */
+  --mv-radius-lg: 10px;  /* dialogs, popovers */
+  --mv-radius-pill: 999px;
+
+  /* shell */
+  --mv-topbar-h: 44px;
+  --mv-rail-w: 264px;
+  --mv-inspector-w: 380px;
+  --mv-prose-max: 68ch;
+  --mv-form-max: 720px;
+
+  /* motion */
+  --mv-ease: cubic-bezier(0.2, 0, 0, 1);
+  --mv-dur-fast: 120ms;   /* hover, press, colour */
+  --mv-dur-med: 160ms;    /* menus, popovers, disclosure chevrons */
+  --mv-dur-slow: 220ms;   /* dialogs, sheets */
+
+  /* density: comfortable (the default) */
+  --mv-control-h: 32px;
+  --mv-control-h-sm: 26px;
+  --mv-row-h: 36px;
+  --mv-row-thumb: 28px;
+  --mv-rail-row-h: 30px;
+  --mv-card-min: 176px;
+  --mv-card-pad: 10px;
+  --mv-gutter: 24px;
+  --mv-section-gap: 24px;
+
+  /* Legacy density geometry. These eight names are independent literals, not
+     aliases of the `--mv-control-h`/`--mv-row-h`/... set above and not aliased
+     by it: density.test.ts pins the set (eight names, each `^\d+px$`, compact
+     strictly tighter) and cardSpacing.test.tsx pins 160/128/12/8/8/6. They are
+     retained until phase 3 moves their consumers onto the new names. */
   --mv-density-card-pad: 12px;
   --mv-density-card-gap: 8px;
   --mv-density-card-preview-h: 160px;
@@ -46,6 +294,17 @@ html {
 }
 
 html[data-density="compact"] {
+  --mv-control-h: 28px;
+  --mv-control-h-sm: 24px;
+  --mv-row-h: 28px;
+  --mv-row-thumb: 20px;
+  --mv-rail-row-h: 26px;
+  --mv-card-min: 140px;
+  --mv-card-pad: 8px;
+  --mv-gutter: 16px;
+  --mv-section-gap: 16px;
+
+  /* The legacy set, compact: same eight names, own literals. */
   --mv-density-card-pad: 8px;
   --mv-density-card-gap: 6px;
   --mv-density-card-preview-h: 128px;
@@ -56,103 +315,16 @@ html[data-density="compact"] {
   --mv-density-rail-pad-x: 12px;
 }
 
-html.dark {
-  --mv-bg: #0a0b0c;
-  --mv-panel: rgba(15, 23, 42, 0.86);
-  --mv-panel-soft: rgba(15, 23, 42, 0.7);
-  --mv-panel-strong: #0f172a;
-  --mv-panel-overlay: rgba(2, 6, 23, 0.76);
-  --mv-border: #1f2937;
-  --mv-border-strong: #334155;
-  --mv-text: #f8fafc;
-  --mv-text-muted: #94a3b8;
-  --mv-text-subtle: #64748b;
-  --mv-accent: #c77dff;
-  --mv-accent-strong: #e4c8ff;
-  --mv-accent-soft: rgba(199, 125, 255, 0.2);
-  --mv-accent-border: #6b3d94;
-  /* Dark text: white on #c77dff is 2.69:1 and fails AA. */
-  --mv-accent-contrast: #0b0316;
-  --mv-focus-ring: #c77dff;
-  --mv-model-color: #e2e8f0;
-  --mv-model-emissive: #475569;
-}
-
-html.theme-neon {
-  color-scheme: dark;
-  --mv-bg: radial-gradient(1200px circle at 15% 10%, rgba(182, 255, 43, 0.2), transparent 60%),
-    radial-gradient(900px circle at 85% 0%, rgba(120, 255, 66, 0.14), transparent 55%),
-    #050b05;
-  --mv-panel: rgba(8, 18, 9, 0.9);
-  --mv-panel-soft: rgba(8, 18, 9, 0.74);
-  --mv-panel-strong: #0a1508;
-  --mv-panel-overlay: rgba(6, 14, 8, 0.85);
-  --mv-border: #1d2f1a;
-  --mv-border-strong: #2f4a25;
-  --mv-text: #e5ffd2;
-  --mv-text-muted: #9ad48a;
-  --mv-text-subtle: #6fa662;
-  --mv-accent: #b6ff2b;
-  --mv-accent-strong: #d7ff6f;
-  --mv-accent-soft: rgba(182, 255, 43, 0.18);
-  --mv-accent-border: #3c5f2b;
-  --mv-accent-contrast: #071308;
-  --mv-focus-ring: #b6ff2b;
-  --mv-model-color: #b6ff2b;
-  --mv-model-emissive: #3a7a1a;
-}
-
-html.theme-purple {
-  color-scheme: dark;
-  --mv-bg: radial-gradient(1200px circle at 18% 10%, rgba(199, 125, 255, 0.22), transparent 60%),
-    radial-gradient(900px circle at 82% 0%, rgba(146, 88, 255, 0.16), transparent 55%),
-    #080510;
-  --mv-panel: rgba(16, 10, 27, 0.9);
-  --mv-panel-soft: rgba(16, 10, 27, 0.74);
-  --mv-panel-strong: #12091f;
-  --mv-panel-overlay: rgba(12, 8, 20, 0.85);
-  --mv-border: #2b1e44;
-  --mv-border-strong: #3b2961;
-  --mv-text: #f3e8ff;
-  --mv-text-muted: #c4b5fd;
-  --mv-text-subtle: #8b79b8;
-  --mv-accent: #c77dff;
-  --mv-accent-strong: #e4c8ff;
-  --mv-accent-soft: rgba(199, 125, 255, 0.18);
-  --mv-accent-border: #4a2a73;
-  --mv-accent-contrast: #12071a;
-  --mv-focus-ring: #c77dff;
-  --mv-model-color: #c77dff;
-  --mv-model-emissive: #6a2da8;
-}
-
-html.theme-blue {
-  color-scheme: dark;
-  --mv-bg: radial-gradient(1200px circle at 20% 8%, rgba(116, 212, 255, 0.2), transparent 60%),
-    radial-gradient(900px circle at 80% 0%, rgba(66, 145, 255, 0.16), transparent 55%),
-    #050b12;
-  --mv-panel: rgba(8, 16, 28, 0.9);
-  --mv-panel-soft: rgba(8, 16, 28, 0.74);
-  --mv-panel-strong: #0a1324;
-  --mv-panel-overlay: rgba(6, 12, 22, 0.85);
-  --mv-border: #1b2a42;
-  --mv-border-strong: #274166;
-  --mv-text: #e0f2ff;
-  --mv-text-muted: #93c5fd;
-  --mv-text-subtle: #6b8dbb;
-  --mv-accent: #74d4ff;
-  --mv-accent-strong: #b6ecff;
-  --mv-accent-soft: rgba(116, 212, 255, 0.18);
-  --mv-accent-border: #24507a;
-  --mv-accent-contrast: #061019;
-  --mv-focus-ring: #74d4ff;
-  --mv-model-color: #74d4ff;
-  --mv-model-emissive: #1f5c9a;
+@media (prefers-reduced-motion: reduce) {
+  html { --mv-dur-fast: 0ms; --mv-dur-med: 0ms; --mv-dur-slow: 0ms; }
 }
 
 body {
-  background: var(--mv-bg);
+  background: var(--mv-surface-0);
   color: var(--mv-text);
+  font: 13px/18px var(--mv-font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 html, body, #root { height: 100%; }
@@ -177,6 +349,21 @@ html, body, #root { height: 100%; }
   .tag-input-field :focus {
     outline: none;
   }
+
+  /* Every number is tabular, so counts and sizes line up in a column. */
+  .num { font-variant-numeric: tabular-nums; }
+
+  /* Base heading sizes: one step each off the seven-step scale, never a literal
+     px. The tracking is the scale's, which has no token of its own. */
+  h1 { font-size: var(--mv-text-xl); line-height: var(--mv-lh-xl); font-weight: 600; letter-spacing: -0.015em; }
+  h2 { font-size: var(--mv-text-lg); line-height: var(--mv-lh-lg); font-weight: 600; letter-spacing: -0.01em; }
+  h3 { font-size: var(--mv-text-sm); line-height: var(--mv-lh-sm); font-weight: 600; }
+
+  /* A coarse pointer is a finger: 16px keeps iOS from zooming the field it
+     focuses. Font size only - the ring still comes from the one rule above. */
+  @media (pointer: coarse) {
+    input, select, textarea { font-size: 16px; }
+  }
 }
 
 @layer components {
@@ -197,11 +384,10 @@ html, body, #root { height: 100%; }
   .text-accent { color: var(--mv-accent); }
 
   /* Column that hosts whichever sidebar is active. The rail and its shell share
-     one panel background so there is no seam. */
+     one surface so there is no seam. */
   .library-rail {
     @apply flex h-full w-[19rem] min-w-[19rem] flex-col;
-    background:
-      linear-gradient(180deg, color-mix(in srgb, var(--mv-panel-strong) 96%, var(--mv-accent) 4%), var(--mv-panel-strong));
+    background: var(--mv-surface-1);
     border-right: 1px solid var(--mv-border);
   }
 
@@ -248,7 +434,7 @@ html, body, #root { height: 100%; }
     border-color: transparent;
   }
 
-  .status-bar-account-trigger:hover { color: var(--mv-text); background: var(--mv-panel-soft); }
+  .status-bar-account-trigger:hover { color: var(--mv-text); background: var(--mv-hover); }
 
   /* The account panel: absolute, not fixed, so it hangs off the trigger and
      takes no space in the bar. z-index 40 clears the sticky BulkActionBar's 30
@@ -270,10 +456,8 @@ html, body, #root { height: 100%; }
     gap: var(--mv-density-rail-gap);
     padding-left: var(--mv-density-rail-pad-x);
     padding-right: var(--mv-density-rail-pad-x);
-    background:
-      linear-gradient(180deg, color-mix(in srgb, var(--mv-panel-strong) 96%, var(--mv-accent) 4%), var(--mv-panel-strong));
+    background: var(--mv-surface-1);
     border-color: var(--mv-border);
-    box-shadow: 1px 0 0 color-mix(in srgb, var(--mv-border) 42%, transparent), 8px 0 28px rgba(0, 0, 0, 0.04);
   }
 
   /* Inside the rail the aside fills it exactly: the rail already owns the right
@@ -300,20 +484,18 @@ html, body, #root { height: 100%; }
   }
 
   .sidebar-new-button {
-    @apply inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-all;
+    @apply inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors;
     color: var(--mv-accent-contrast);
     background: var(--mv-accent);
-    box-shadow: 0 6px 16px color-mix(in srgb, var(--mv-accent) 20%, transparent);
   }
 
-  .sidebar-new-button:hover { background: var(--mv-accent-strong); transform: translateY(-1px); }
-  .sidebar-new-button:active { transform: translateY(0); }
+  .sidebar-new-button:hover { background: var(--mv-accent-strong); }
 
   .sidebar-search {
     @apply flex h-10 items-center gap-2 rounded-lg border px-3 transition-colors;
     color: var(--mv-text-muted);
     border-color: var(--mv-border-strong);
-    background: color-mix(in srgb, var(--mv-panel) 76%, transparent);
+    background: var(--mv-surface-sunken);
   }
 
   .sidebar-search:focus-within { color: var(--mv-text); }
@@ -325,7 +507,7 @@ html, body, #root { height: 100%; }
 
   .sidebar-search input::placeholder { color: var(--mv-text-subtle); }
   .sidebar-search > button { @apply -mr-1 grid h-6 w-6 place-items-center rounded-md; }
-  .sidebar-search > button:hover { background: var(--mv-panel-soft); color: var(--mv-text); }
+  .sidebar-search > button:hover { background: var(--mv-hover); color: var(--mv-text); }
 
   .sidebar-navigation {
     @apply min-h-0 flex-1 overflow-y-auto overflow-x-hidden;
@@ -339,7 +521,7 @@ html, body, #root { height: 100%; }
     color: var(--mv-text-muted);
   }
 
-  .sidebar-all-items:hover { color: var(--mv-text); background: var(--mv-panel-soft); }
+  .sidebar-all-items:hover { color: var(--mv-text); background: var(--mv-hover); }
   .sidebar-all-items.is-selected { color: var(--mv-text); background: var(--mv-accent-soft); }
   .sidebar-all-items.is-selected .sidebar-all-icon { color: var(--mv-accent); background: color-mix(in srgb, var(--mv-accent) 14%, transparent); }
 
@@ -370,7 +552,7 @@ html, body, #root { height: 100%; }
     color: var(--mv-text-muted);
   }
 
-  .sidebar-tree-row:hover { color: var(--mv-text); background: var(--mv-panel-soft); }
+  .sidebar-tree-row:hover { color: var(--mv-text); background: var(--mv-hover); }
   .sidebar-tree-row.is-selected { color: var(--mv-text); background: var(--mv-accent-soft); }
   .sidebar-tree-row.is-selected::before {
     content: "";
@@ -422,7 +604,7 @@ html, body, #root { height: 100%; }
     @apply flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs disabled:opacity-50;
   }
 
-  .sidebar-menu-item:hover { background: var(--mv-panel-soft); }
+  .sidebar-menu-item:hover { background: var(--mv-hover); }
   .sidebar-menu-item svg { color: var(--mv-text-muted); }
   .sidebar-menu-danger { color: #ef4444; }
   .sidebar-menu-danger svg { color: #ef4444; }
@@ -448,7 +630,7 @@ html, body, #root { height: 100%; }
   .sidebar-editor-heading strong { @apply block text-xs font-semibold; }
   .sidebar-editor-heading small { @apply block text-[10px]; color: var(--mv-text-subtle); }
   .sidebar-editor-heading > button { @apply grid h-7 w-7 place-items-center rounded-md; color: var(--mv-text-muted); }
-  .sidebar-editor-heading > button:hover { color: var(--mv-text); background: var(--mv-panel-soft); }
+  .sidebar-editor-heading > button:hover { color: var(--mv-text); background: var(--mv-hover); }
 
   .sidebar-editor-icon {
     @apply grid h-8 w-8 shrink-0 place-items-center rounded-lg;
@@ -463,12 +645,12 @@ html, body, #root { height: 100%; }
     @apply h-9 w-full rounded-lg border px-2.5 text-xs;
     color: var(--mv-text);
     border-color: var(--mv-border-strong);
-    background: var(--mv-panel-soft);
+    background: var(--mv-surface-sunken);
   }
 
   .sidebar-editor-actions { @apply mt-0.5 flex gap-2; }
   .sidebar-editor-actions button { @apply inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg border text-[11px] font-semibold; border-color: var(--mv-border-strong); }
-  .sidebar-editor-actions button:hover { background: var(--mv-panel-soft); }
+  .sidebar-editor-actions button:hover { background: var(--mv-hover); }
   .sidebar-editor-actions button.primary { color: var(--mv-accent-contrast); border-color: var(--mv-accent); background: var(--mv-accent); }
   .sidebar-editor-actions button:disabled { @apply cursor-not-allowed opacity-50; }
 
@@ -481,7 +663,7 @@ html, body, #root { height: 100%; }
     color: var(--mv-text-muted);
   }
 
-  .destination-link:hover { color: var(--mv-text); background: var(--mv-panel-soft); }
+  .destination-link:hover { color: var(--mv-text); background: var(--mv-hover); }
 
   .destination-link.is-selected {
     color: var(--mv-text);
@@ -497,7 +679,7 @@ html, body, #root { height: 100%; }
     @apply inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[12px] font-medium transition-colors;
     color: var(--mv-text-muted);
     border-color: var(--mv-border-strong);
-    background: var(--mv-panel-soft);
+    background: var(--mv-surface-sunken);
   }
 
   .workspace-drawer-toggle:hover { color: var(--mv-text); background: var(--mv-panel); }
@@ -518,7 +700,7 @@ html, body, #root { height: 100%; }
     @apply inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium;
     color: var(--mv-text-muted);
     border-color: var(--mv-border);
-    background: var(--mv-panel-soft);
+    background: var(--mv-surface-sunken);
   }
 
   .status-bar-identity {
@@ -531,7 +713,7 @@ html, body, #root { height: 100%; }
     color: var(--mv-text-muted);
   }
 
-  .status-bar-logout:hover { color: var(--mv-text); background: var(--mv-panel-soft); }
+  .status-bar-logout:hover { color: var(--mv-text); background: var(--mv-hover); }
 
   /* The bar's one queue entry: a link, not a second queue, and not a
      destination - Operations stays a Review tab. */
@@ -540,14 +722,14 @@ html, body, #root { height: 100%; }
     color: var(--mv-text-muted);
   }
 
-  .status-bar-operations:hover { color: var(--mv-text); background: var(--mv-panel-soft); }
+  .status-bar-operations:hover { color: var(--mv-text); background: var(--mv-hover); }
 
   /* The theme select, sized to sit in the bar rather than read as a form field. */
   .theme-picker {
     @apply h-8 shrink-0 cursor-pointer rounded-lg border px-2 text-[12px];
     color: var(--mv-text);
     border-color: var(--mv-border-strong);
-    background: var(--mv-panel-soft);
+    background: var(--mv-surface-sunken);
   }
 
   /* The non-modal active-work panel the shell appends AFTER <main>. Fixed, so it
@@ -578,7 +760,7 @@ html, body, #root { height: 100%; }
     background: transparent;
   }
 
-  .review-tab:hover { color: var(--mv-text); background: var(--mv-panel-soft); }
+  .review-tab:hover { color: var(--mv-text); background: var(--mv-hover); }
 
   .review-tab[aria-selected="true"] {
     color: var(--mv-text);
@@ -602,7 +784,7 @@ html, body, #root { height: 100%; }
     @apply inline-flex h-8 items-center rounded-lg border px-2.5 text-[11px] font-semibold transition-colors;
     color: var(--mv-text);
     border-color: var(--mv-border-strong);
-    background: var(--mv-panel-soft);
+    background: var(--mv-surface-sunken);
   }
 
   .review-refresh:hover { background: var(--mv-panel); }
@@ -637,7 +819,7 @@ html, body, #root { height: 100%; }
     background: transparent;
   }
 
-  .review-filter:hover { color: var(--mv-text); background: var(--mv-panel-soft); }
+  .review-filter:hover { color: var(--mv-text); background: var(--mv-hover); }
   .review-filter:disabled { @apply cursor-not-allowed opacity-50; }
 
   .review-filter.is-active {
@@ -688,7 +870,7 @@ html, body, #root { height: 100%; }
       position: fixed;
       inset: 0;
       z-index: 40;
-      background: color-mix(in srgb, var(--mv-panel-overlay) 72%, transparent);
+      background: var(--mv-scrim);
     }
   }
 
@@ -702,7 +884,7 @@ html, body, #root { height: 100%; }
     cursor: default;
   }
 
-  .review-row:hover { background: var(--mv-panel-soft); }
+  .review-row:hover { background: var(--mv-hover); }
   .review-row.is-selected { background: var(--mv-accent-soft); }
   .review-row.is-current { color: var(--mv-text); box-shadow: inset 0 0 0 1px var(--mv-accent-border); }
 
@@ -733,7 +915,7 @@ html, body, #root { height: 100%; }
     width: var(--mv-density-row-thumb);
     height: var(--mv-density-row-thumb);
     border-color: var(--mv-border-strong);
-    background: var(--mv-panel-soft);
+    background: var(--mv-surface-sunken);
   }
 
   .review-thumb img { @apply h-full w-full object-cover; }
@@ -798,7 +980,7 @@ html, body, #root { height: 100%; }
     @apply flex h-9 w-full items-center gap-2 rounded-lg border px-2.5 text-left text-xs;
     color: var(--mv-text);
     border-color: var(--mv-border-strong);
-    background: var(--mv-panel-soft);
+    background: var(--mv-surface-sunken);
   }
 
   .folder-picker-trigger:hover { border-color: var(--mv-accent-border); background: var(--mv-panel); }
@@ -811,7 +993,7 @@ html, body, #root { height: 100%; }
 
   .folder-picker-scrim {
     @apply fixed inset-0 z-50 flex items-center justify-center p-4;
-    background: color-mix(in srgb, var(--mv-panel-overlay) 72%, transparent);
+    background: var(--mv-scrim);
   }
 
   .folder-picker-panel {
@@ -845,7 +1027,7 @@ html, body, #root { height: 100%; }
     color: var(--mv-text);
   }
 
-  .folder-picker-row:hover { background: var(--mv-panel-soft); }
+  .folder-picker-row:hover { background: var(--mv-hover); }
   .folder-picker-row.is-active { background: var(--mv-accent-soft); }
 
   .folder-picker-row.is-current {
@@ -866,7 +1048,7 @@ html, body, #root { height: 100%; }
     color: var(--mv-text-subtle);
   }
 
-  .folder-picker-branch:hover { color: var(--mv-text); background: var(--mv-panel-soft); }
+  .folder-picker-branch:hover { color: var(--mv-text); background: var(--mv-hover); }
   .folder-picker-branch svg { @apply h-3.5 w-3.5; }
 
   .folder-picker-row-name { @apply min-w-0 truncate; }
@@ -886,5 +1068,5 @@ html, body, #root { height: 100%; }
     border-color: var(--mv-border-strong);
   }
 
-  .folder-picker-cancel:hover { background: var(--mv-panel-soft); }
+  .folder-picker-cancel:hover { background: var(--mv-hover); }
 }
