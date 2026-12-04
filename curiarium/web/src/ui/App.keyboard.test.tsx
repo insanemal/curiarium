@@ -443,6 +443,15 @@ describe("the shell's keyboard pass (AC-4)", () => {
       fireEvent.click(screen.getByRole("link", { name: destination.link }));
       await waitFor(() => expect(pathname()).toBe(destination.path));
       await expectHeadingOwnsFocus(destination.path, destination.title);
+
+      // The Operations queue is inside the Review destination, not its own rail
+      // link, and it used to render no `h1` at all. Activating its tab must put
+      // focus on its `PageHeader` heading like every other queue.
+      if (destination.link === "Review") {
+        fireEvent.click(screen.getByRole("tab", { name: /^Operations:/ }));
+        await waitFor(() => expect(pathname()).toBe("/review/operations"));
+        await expectHeadingOwnsFocus("/review/operations", "Operations");
+      }
     }
 
     // The sixth has no rail link to click: an address this app cannot parse is

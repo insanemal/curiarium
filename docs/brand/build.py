@@ -277,18 +277,10 @@ def main() -> None:
     # maskable icon: same art, 20% safe-zone padding on an opaque plate
     render(mark, PUBLIC / "icon-maskable-512.png", 512)
 
-    # login-screen logos, one per theme (the app swaps these by theme)
-    for variant, target in (
-        ("dark", "whitelogo.png"),
-        ("light", "blacklogo.png"),
-        ("neon-green", "green_theme/Neon_Green_bgrm.png"),
-        ("neon-purple", "purple_theme/Neon_Purple_logo_bgrm.png"),
-        ("neon-blue", "blue_theme/Blue_Theme_logo_bgrm.png"),
-    ):
-        src = HERE / f"curiarium-lockup-wide-{variant}.svg"
-        dest = PUBLIC / "img" / target
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        render(src, dest, 720)
+    # The five per-theme login-screen PNGs (whitelogo.png, blacklogo.png and the
+    # three *_theme/*_bgrm.png files) were deleted in redesign 3a (Mf-5ts5): the
+    # shell draws `Wordmark` from text, so nothing loads a themed bitmap any more.
+    # The canonical lockup SVGs above are still generated; no runtime PNG is.
 
     # social card: the lockup on a 1200x630 canvas (GitHub/social preview)
     card = PUBLIC / "_og-card.png"

@@ -917,6 +917,29 @@ describe("App folder drawer", () => {
     expect(document.activeElement).toBe(drawerToggle());
   });
 
+  it("one Escape closes the dialog over the sheet, never the sheet too", async () => {
+    await renderFilesApp();
+    openDrawer();
+
+    // A page-level modal (body-level sibling of the rail) opened over the sheet.
+    const opener = screen.getByRole("button", { name: "Add files" });
+    fireEvent.click(opener);
+    const dialog = await screen.findByRole("dialog", { name: "Add files" });
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    fireEvent.keyDown(document.activeElement ?? dialog, { key: "Escape" });
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add files" })).toBeNull());
+    // Exactly one surface closed: the sheet is still the open dialog.
+    expect(screen.getByRole("dialog", { name: "Library folders" })).toBe(rail());
+    expect(rail().hasAttribute("hidden")).toBe(false);
+    expect(drawerToggle().getAttribute("aria-expanded")).toBe("true");
+    // Focus went back to the control that opened the dialog, not to <body> and
+    // not out of the sheet's own tree.
+    expect(document.activeElement).toBe(opener);
+  });
+
   it("a narrow -> wide -> narrow resize keeps the sheet and steals no focus", async () => {
     let viewport: Viewport = { setMatches: () => {} };
     await renderFilesApp({

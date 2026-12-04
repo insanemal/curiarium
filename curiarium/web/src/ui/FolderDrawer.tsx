@@ -79,13 +79,24 @@ export default function FolderDrawer({
     function handleEscape(event: globalThis.KeyboardEvent): void {
       if (event.key !== "Escape") return;
       if (event.defaultPrevented) return;
-      // Sidebar's own create/edit editor is a dialog too, and its handlers do
-      // not preventDefault: without this guard one Escape would close the
-      // editor and the sheet together. The nested FolderPicker keeps its own
-      // Escape for the same reason - its panel carries `role="dialog"` and is a
-      // descendant of the rail, so this guard bails before its stopPropagation
-      // could ever matter.
-      if (rootRef.current?.querySelector('[role="dialog"]')) return;
+      // A modal open ANYWHERE owns this Escape, not only one inside the rail.
+      // The Library's Add files dialog, a confirm and the file preview are
+      // siblings rendered at body level; a rail-scoped guard let those close the
+      // sheet too (only z-index made the sheet look unreachable). The sheet is
+      // role="dialog" aria-modal="true" itself while it is open, so it is
+      // excluded by identity - and `querySelectorAll`, because the rail comes
+      // before `<main>` in document order and would win a single query.
+      //
+      // The rail's own create/edit editor is `role="dialog"` WITHOUT
+      // `aria-modal` and does not preventDefault, so it is still detected by
+      // the descendant query; without that half one Escape would close the
+      // editor and the sheet together.
+      const rail = rootRef.current;
+      const nested = rail?.querySelector('[role="dialog"]') ?? null;
+      const otherModal = Array.from(
+        document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]'),
+      ).some(element => element !== rail);
+      if (nested !== null || otherModal) return;
       event.preventDefault();
       onClose();
     }

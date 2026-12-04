@@ -134,6 +134,9 @@ export default function Dialog({
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (event.key === "Escape") {
+      // A nested surface (a menu with focus in the dialog, a picker inside it)
+      // that already consumed the key owns it: one press closes ONE surface.
+      if (event.defaultPrevented) return;
       event.preventDefault();
       event.stopPropagation();
       if (busy) return;

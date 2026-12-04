@@ -10,7 +10,12 @@ import {
 } from "../../lib/api/operations";
 import { UnauthorizedError } from "../../lib/api/http";
 import Button from "../primitives/Button";
+import PageHeader from "../primitives/PageHeader";
 import Select from "../primitives/Select";
+import {
+  describeQueueCount,
+  formatReviewCount,
+} from "../review/useReviewCounts";
 import OperationProgress from "./OperationProgress";
 import {
   doneLine,
@@ -142,6 +147,21 @@ export default function OperationsQueue(props: Props): React.ReactElement {
       data-operations-queue="true"
       aria-label="Operations"
     >
+      {/* The other four queues go through `ReviewQueueView`, which owns the
+          `PageHeader` and the route-change focus contract. This queue renders
+          directly, so it had no `h1` at all: give it the same header, with the
+          running count as its number (SCREENS §7: "0 running"). */}
+      <PageHeader
+        title="Operations"
+        count={
+          <span
+            className="review-queue-count"
+            title={describeQueueCount("operations", state.activeCount)}
+          >
+            {formatReviewCount(state.activeCount)}
+          </span>
+        }
+      />
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <Select
           label="Status"

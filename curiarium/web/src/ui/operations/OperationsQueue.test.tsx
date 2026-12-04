@@ -132,6 +132,25 @@ describe("OperationsQueue rows", () => {
     expect(screen.getByText("6 operations -- 3 in flight")).toBeTruthy();
   });
 
+  it("renders the one Operations heading, with the running count it labels", () => {
+    // The other four queues go through `ReviewQueueView`; this one renders
+    // directly and used to be the only Review tab with no `h1`. SCREENS §7:
+    // the count is running work and it says so.
+    const rows = [
+      makeOperation({ id: "op-run", status: "running" }),
+      makeOperation({ id: "op-done", status: "done" }),
+    ];
+    render(<OperationsQueue state={makeState({ rows, activeCount: 1 })} me="me" canContribute />);
+
+    const headings = screen.getAllByRole("heading", { level: 1 });
+    expect(headings).toHaveLength(1);
+    const heading = headings[0];
+    expect(heading.textContent).toContain("Operations");
+    const count = heading.querySelector(".review-queue-count");
+    expect(count?.getAttribute("title")).toBe("1 operation in flight");
+    expect(count?.textContent).toBe("1");
+  });
+
   it("sends the status and workflow filters as their own values", () => {
     // Catches a select wired to the wrong filter field.
     const state = makeState();

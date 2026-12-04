@@ -66,18 +66,16 @@ function densityTokens(block: string): Map<string, string> {
 const TOKEN_NAMES = [
   "--mv-density-row-pad-y",
   "--mv-density-row-thumb",
-  "--mv-density-rail-row-min-h",
-  "--mv-density-rail-gap",
-  "--mv-density-rail-pad-x",
 ];
 
 /** The height-bearing token whose compact value must keep the 32px hit-target
  *  floor (`h-8` controls). The card's preview left this list with 3b: it is now
  *  the square `aspect-ratio` of a `--mv-card-min` track, so it has no height
- *  token of its own to floor. */
+ *  token of its own to floor. The rail's row token left it with 3a: the
+ *  `.sidebar-tree-row` that read it was deleted, so a floor here protected
+ *  nothing. */
 const HEIGHT_TOKENS = [
   "--mv-density-row-thumb",
-  "--mv-density-rail-row-min-h",
 ];
 
 /**
@@ -233,13 +231,30 @@ describe("index.css density tokens", () => {
   const comfortable = densityTokens(BLOCKS.get("html") ?? "");
   const compact = densityTokens(BLOCKS.get('html[data-density="compact"]') ?? "");
 
-  it("declares all five density tokens on `html` and on the compact block", () => {
+  it("declares every density token on `html` and on the compact block", () => {
     for (const name of TOKEN_NAMES) {
       expect(comfortable.has(name), `html is missing ${name}`).toBe(true);
       expect(compact.has(name), `compact is missing ${name}`).toBe(true);
     }
     expect(comfortable.size).toBe(TOKEN_NAMES.length);
     expect(compact.size).toBe(TOKEN_NAMES.length);
+  });
+
+  it("gives every declared density token at least one var() consumer", () => {
+    // The assertion that would have caught the three `--mv-density-rail-*`
+    // survivors: after 3a deleted `.sidebar-shell`/`.sidebar-tree-row` nothing
+    // read them, while this file still pinned all five by name and
+    // `HEIGHT_TOKENS` floored a token no rule consumed.
+    for (const [selector, tokens] of [
+      ["html", comfortable],
+      ['html[data-density="compact"]', compact],
+    ] as const) {
+      for (const name of tokens.keys()) {
+        expect(css.includes(`var(${name})`), `${selector}: ${name} has no var() consumer`).toBe(
+          true,
+        );
+      }
+    }
   });
 
   it("declares lengths only, never a colour", () => {

@@ -278,18 +278,17 @@ html {
   --mv-gutter: 24px;
   --mv-section-gap: 24px;
 
-  /* Legacy density geometry. These five names are independent literals, not
+  /* Legacy density geometry. These two names are independent literals, not
      aliases of the `--mv-control-h`/`--mv-row-h`/... set above and not aliased
-     by it: density.test.ts pins the set (five names, each `^\d+px$`, compact
-     strictly tighter). 3b retired the three card tokens that used to sit here -
-     the card now reads `--mv-card-min` / `--mv-card-pad` directly, because those
-     are the same numbers the row estimate is derived from. The rest are retained
-     until phases 3e-3g move their consumers onto the new names. */
+     by it: density.test.ts pins the set (two names, each `^\d+px$`, compact
+     strictly tighter, and every declared `--mv-density-*` token must have at
+     least one `var()` consumer in this sheet). 3a deleted the rail's
+     `.sidebar-shell`/`.sidebar-tree-row`, which retired the three
+     `--mv-density-rail-*` names they alone read; 3b retired the three card
+     tokens. The rest are retained until phases 3e-3g move their consumers onto
+     the new names. */
   --mv-density-row-pad-y: 6px;
   --mv-density-row-thumb: 40px;
-  --mv-density-rail-row-min-h: 38px;
-  --mv-density-rail-gap: 12px;
-  --mv-density-rail-pad-x: 14px;
 }
 
 html[data-density="compact"] {
@@ -303,12 +302,9 @@ html[data-density="compact"] {
   --mv-gutter: 16px;
   --mv-section-gap: 16px;
 
-  /* The legacy set, compact: same five names, own literals. */
+  /* The legacy set, compact: same two names, own literals. */
   --mv-density-row-pad-y: 4px;
   --mv-density-row-thumb: 32px;
-  --mv-density-rail-row-min-h: 32px;
-  --mv-density-rail-gap: 8px;
-  --mv-density-rail-pad-x: 12px;
 }
 
 @media (prefers-reduced-motion: reduce) {
