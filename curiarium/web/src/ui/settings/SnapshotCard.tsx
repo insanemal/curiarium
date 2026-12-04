@@ -1,5 +1,7 @@
 import React, { type ReactElement } from "react";
 import ConfirmDialog from "../ConfirmDialog";
+import Button from "../primitives/Button";
+import Field from "../primitives/Field";
 import type { SnapshotEntry, SnapshotRetention } from "../../lib/api";
 import {
   DB_CAVEAT,
@@ -57,30 +59,23 @@ export default function SnapshotCard({
   const renderControls = (name: string): ReactElement => (
     <div className="flex items-center gap-2">
       {state.list?.supports_browse && (
-        <button
-          type="button"
-          className="text-xs px-2 py-1 rounded-md border border-panel-strong"
-          onClick={() => void state.browseInto(name, "")}
-        >
+        <Button type="button" size="sm" onClick={() => void state.browseInto(name, "")}>
           Browse
-        </button>
+        </Button>
       )}
       {state.list?.supports_restore && (
-        <button
-          type="button"
-          className="text-xs px-2 py-1 rounded-md border border-panel-strong"
-          onClick={() => void state.restore(name, "")}
-        >
+        <Button type="button" size="sm" onClick={() => void state.restore(name, "")}>
           Restore
-        </button>
+        </Button>
       )}
-      <button
+      <Button
         type="button"
-        className="text-xs px-2 py-1 rounded-md border border-panel-strong text-red-400"
+        size="sm"
+        variant="danger-ghost"
         onClick={() => setPendingDelete(name)}
       >
         Delete
-      </button>
+      </Button>
     </div>
   );
 
@@ -99,13 +94,13 @@ export default function SnapshotCard({
     return (
       <div className="flex items-center justify-between gap-2">
         <span className="text-sm">{entry.name}</span>
-        <button
+        <Button
           type="button"
-          className="text-xs px-2 py-1 rounded-md border border-panel-strong"
+          size="sm"
           onClick={() => browse && void state.restore(browse.snapshot, entry.path)}
         >
           {`Restore ${entry.name}`}
-        </button>
+        </Button>
       </div>
     );
   };
@@ -173,23 +168,20 @@ export default function SnapshotCard({
         <div className="rounded-md border border-dashed border-panel-strong p-3 flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-sm font-medium">{browse.snapshot}</span>
-            <button
-              type="button"
-              className="text-xs px-2 py-1 rounded-md border border-panel-strong"
-              onClick={() => state.closeBrowse()}
-            >
+            <Button type="button" size="sm" onClick={() => state.closeBrowse()}>
               Back to snapshot list
-            </button>
+            </Button>
           </div>
           <div className="font-mono text-[11px] break-all">{browse.path || "/"}</div>
           {parentPath(browse.path) !== null && (
-            <button
+            <Button
               type="button"
-              className="self-start text-xs px-2 py-1 rounded-md border border-panel-strong"
+              size="sm"
+              className="self-start"
               onClick={() => void state.browseInto(browse.snapshot, parentPath(browse.path) ?? "")}
             >
               Up one level
-            </button>
+            </Button>
           )}
           <ul className="flex flex-col gap-1">
             {browse.entries.map(entry => (
@@ -207,44 +199,33 @@ export default function SnapshotCard({
             <p className="text-sm opacity-70">Reading the retention policy…</p>
           )}
           {state.retentionError && <p className="text-sm text-red-400">{state.retentionError}</p>}
-          <label className="flex flex-col gap-1">
-            <span className="text-xs uppercase tracking-wide text-muted">Keep last N snapshots</span>
-            <input
-              type="number"
-              min={1}
-              className="px-3 py-2 rounded-md border border-panel-strong bg-panel-strong text-sm"
-              value={draft.keep_last_n}
-              onChange={event =>
-                setDraft(prev => ({ ...prev, keep_last_n: parseCount(event.target.value) }))
-              }
-            />
-          </label>
-          <label className="flex flex-col gap-1">
-            <span className="text-xs uppercase tracking-wide text-muted">Keep daily snapshots for</span>
-            <input
-              type="number"
-              min={0}
-              className="px-3 py-2 rounded-md border border-panel-strong bg-panel-strong text-sm"
-              value={draft.keep_daily}
-              onChange={event =>
-                setDraft(prev => ({ ...prev, keep_daily: parseCount(event.target.value) }))
-              }
-            />
-          </label>
-          <label className="flex flex-col gap-1">
-            <span className="text-xs uppercase tracking-wide text-muted">
-              Delete snapshots older than (days)
-            </span>
-            <input
-              type="number"
-              min={1}
-              className="px-3 py-2 rounded-md border border-panel-strong bg-panel-strong text-sm"
-              value={draft.max_age_days}
-              onChange={event =>
-                setDraft(prev => ({ ...prev, max_age_days: parseCount(event.target.value) }))
-              }
-            />
-          </label>
+          <Field
+            label="Keep last N snapshots"
+            type="number"
+            min={1}
+            value={draft.keep_last_n}
+            onChange={event =>
+              setDraft(prev => ({ ...prev, keep_last_n: parseCount(event.target.value) }))
+            }
+          />
+          <Field
+            label="Keep daily snapshots for"
+            type="number"
+            min={0}
+            value={draft.keep_daily}
+            onChange={event =>
+              setDraft(prev => ({ ...prev, keep_daily: parseCount(event.target.value) }))
+            }
+          />
+          <Field
+            label="Delete snapshots older than (days)"
+            type="number"
+            min={1}
+            value={draft.max_age_days}
+            onChange={event =>
+              setDraft(prev => ({ ...prev, max_age_days: parseCount(event.target.value) }))
+            }
+          />
           <p className="text-sm opacity-70">
             Hard cap: {draft.hard_cap} snapshots. The server never keeps more than this.
           </p>

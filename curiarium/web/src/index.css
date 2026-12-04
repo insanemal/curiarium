@@ -333,20 +333,24 @@ html, body, #root { height: 100%; }
   /* ONE focus treatment for the whole app: a 2px ring in the theme's accent,
      offset clear of the control. Every control inherits it; the private rings
      are deleted (noPrivateFocusRing.test.ts fails if one comes back). The two
-     search fields and the tag field paint the ring on the field, not on the
-     input inside it. */
+     search fields, the tag field and the phase-2a `.field` box paint the ring
+     on the field, not on the input inside it. */
   :focus-visible,
   .sidebar-search:has(:focus-visible),
-  .tag-input-field:has(:focus-visible) {
+  .tag-input-field:has(:focus-visible),
+  .field:has(:focus-visible) {
     outline: 2px solid var(--mv-focus-ring);
     outline-offset: 2px;
   }
 
-  /* The three inputs inside those fields (the two `.sidebar-search` inputs and
-     the tag field's input) must not double the ring the field already draws.
-     Their clear/remove buttons are covered by the same descendant selector. */
+  /* The three fields' inner controls (the two `.sidebar-search` inputs, the tag
+     field's input and the `.field` box's input/textarea) must not double the
+     ring the field already draws. Their clear/remove buttons are covered by the
+     same descendant selector. Nothing else may suppress an outline: the guard
+     asserts exactly one suppression rule and exactly one ring rule. */
   .sidebar-search :focus,
-  .tag-input-field :focus {
+  .tag-input-field :focus,
+  .field :focus {
     outline: none;
   }
 
@@ -1069,4 +1073,313 @@ html, body, #root { height: 100%; }
   }
 
   .folder-picker-cancel:hover { background: var(--mv-hover); }
+}
+
+/* ==========================================================================
+   Phase-2a control layer.
+
+   The component primitives in `src/ui/primitives/` render these classes and
+   only these classes; no screen writes its own control styling any more
+   (`lib/noAdHocControlClasses.test.ts`, added by this ticket's guard step, is
+   the ratchet). Every colour and every length is a `var(--mv-*)` token, ported
+   component for component from `.plans/ui-redesign/mockups/components.css`, so
+   density and theme changes reach the controls without touching a component.
+
+   Two rules carry the product decisions:
+
+   - Disabled is `surface-sunken` + `text-subtle` + `not-allowed`, never an
+     `opacity` trick (DESIGN-SYSTEM §6.1, §8), so a disabled control looks
+     composited rather than merely faded. `Button` also refuses to render a
+     disabled primary at the type level.
+   - The `.field` box is the only text-control box. The mockup's `.input` class
+     is deliberately NOT shipped: it is the same box as `.field` minus the icon
+     slot, and a second box class would need its own entry in the ring rule, its
+     own entry in the suppression rule, and its own focus care, which
+     `lib/noPrivateFocusRing.test.ts` forbids by construction (one ring rule, one
+     suppression rule, one ring token, used once). A bare text control therefore
+     renders `.field` with the control inside it.
+   ========================================================================== */
+@layer components {
+  /* ---------- Button ---------- */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: var(--mv-control-h);
+    padding: 0 12px;
+    border-radius: var(--mv-radius-md);
+    border: 1px solid transparent;
+    font-weight: 500;
+    font-size: var(--mv-text-sm);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color var(--mv-dur-fast) var(--mv-ease),
+      border-color var(--mv-dur-fast) var(--mv-ease),
+      color var(--mv-dur-fast) var(--mv-ease);
+  }
+
+  .btn svg { width: 15px; height: 15px; }
+
+  .btn-primary { background: var(--mv-accent); color: var(--mv-accent-contrast); }
+  .btn-primary:hover { background: var(--mv-accent-strong); }
+
+  .btn-secondary { background: var(--mv-surface-1); border-color: var(--mv-border-strong); color: var(--mv-text); }
+  .btn-secondary:hover { background: var(--mv-surface-2); border-color: var(--mv-border-control); }
+
+  .btn-ghost { background: none; color: var(--mv-text-muted); }
+  .btn-ghost:hover { background: var(--mv-hover); color: var(--mv-text); }
+
+  .btn-danger { background: var(--mv-danger-solid); color: var(--mv-danger-contrast); }
+
+  .btn-danger-ghost { background: none; color: var(--mv-danger); }
+  .btn-danger-ghost:hover { background: var(--mv-danger-soft); }
+
+  .btn-sm { height: var(--mv-control-h-sm); padding: 0 8px; font-size: var(--mv-text-xs); }
+
+  .btn-icon { width: var(--mv-control-h); padding: 0; }
+
+  .btn:disabled,
+  .btn[aria-disabled="true"] {
+    background: var(--mv-surface-sunken);
+    border-color: var(--mv-border);
+    color: var(--mv-text-subtle);
+    cursor: not-allowed;
+  }
+
+  /* ---------- Field (the one text-control box) ---------- */
+  /* Block-level, not inline: the sites this replaces are block-level inputs in a
+     `flex flex-col` label or a form column, so a block box fills its container
+     exactly as they did and no screen's layout moves. An inline box would shrink
+     to the control's intrinsic width and every field would get narrower. */
+  .field {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: var(--mv-control-h);
+    padding: 0 10px;
+    border-radius: var(--mv-radius-md);
+    border: 1px solid var(--mv-border-control);
+    background: var(--mv-surface-sunken);
+    color: var(--mv-text-subtle);
+  }
+
+  /* No `outline: 0` here: the box paints the ring for its child, and the one
+     suppression rule in `@layer base` (`.field :focus`) turns the child's own
+     ring off. */
+  .field > input,
+  .field > textarea {
+    border: 0;
+    background: none;
+    min-width: 0;
+    flex: 1;
+    color: var(--mv-text);
+  }
+
+  .field > input::placeholder,
+  .field > textarea::placeholder { color: var(--mv-text-subtle); }
+
+  /* A multi-line box grows with its content instead of being pinned to
+     `--mv-control-h`; the minimum height still comes from the control height
+     through the padding below. */
+  .field:has(> textarea) { height: auto; align-items: stretch; }
+
+  .field > textarea {
+    height: auto;
+    padding: 8px 0;
+    resize: vertical;
+    line-height: var(--mv-lh-md);
+  }
+
+  .field .kbd {
+    font-size: var(--mv-text-2xs);
+    padding: 0 5px;
+    border-radius: 4px;
+    border: 1px solid var(--mv-border-strong);
+    color: var(--mv-text-subtle);
+  }
+
+  .field-label { display: block; }
+
+  .label {
+    display: block;
+    font-size: var(--mv-text-xs);
+    font-weight: 500;
+    color: var(--mv-text-muted);
+    margin-bottom: 4px;
+  }
+
+  .hint {
+    font-size: var(--mv-text-xs);
+    color: var(--mv-text-subtle);
+    margin-top: 4px;
+  }
+
+  /* ---------- Select (the setting name sits inside the box) ---------- */
+  .select {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: var(--mv-control-h);
+    padding: 0 8px 0 10px;
+    border-radius: var(--mv-radius-md);
+    border: 1px solid var(--mv-border-strong);
+    background: var(--mv-surface-1);
+    color: var(--mv-text);
+    cursor: pointer;
+  }
+
+  .select .select-k { color: var(--mv-text-subtle); }
+
+  /* The native `<select>` is the control; the box around it carries the chrome,
+     so the select itself is bare. Its ring is the global one. */
+  .select > select {
+    border: 0;
+    background: none;
+    min-width: 0;
+    color: var(--mv-text);
+    cursor: pointer;
+  }
+
+  .select > svg { width: 14px; height: 14px; color: var(--mv-text-subtle); }
+
+  /* ---------- Checkbox ---------- */
+  .check {
+    width: 16px;
+    height: 16px;
+    border-radius: var(--mv-radius-sm);
+    border: 1.5px solid var(--mv-border-control);
+    background: var(--mv-surface-sunken);
+    appearance: none;
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+  }
+
+  .check:checked {
+    background: var(--mv-accent);
+    border-color: var(--mv-accent);
+    color: var(--mv-accent-contrast);
+  }
+
+  .check:checked::after {
+    content: "";
+    width: 8px;
+    height: 4px;
+    border: 2px solid currentColor;
+    border-top: 0;
+    border-right: 0;
+    transform: rotate(-45deg) translate(1px, -1px);
+  }
+
+  .check:indeterminate {
+    background: var(--mv-accent);
+    border-color: var(--mv-accent);
+  }
+
+  .check:indeterminate::after {
+    content: "";
+    width: 8px;
+    height: 2px;
+    background: var(--mv-accent-contrast);
+    border-radius: 1px;
+  }
+
+  /* ---------- Toggle ---------- */
+  .toggle {
+    width: 30px;
+    height: 18px;
+    border-radius: 9px;
+    background: var(--mv-surface-sunken);
+    border: 1px solid var(--mv-border-control);
+    appearance: none;
+    position: relative;
+    flex: none;
+    cursor: pointer;
+  }
+
+  .toggle::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--mv-text-muted);
+  }
+
+  .toggle:checked { background: var(--mv-accent); border-color: var(--mv-accent); }
+  .toggle:checked::after { left: 14px; background: var(--mv-accent-contrast); }
+  .toggle:disabled { cursor: not-allowed; }
+
+  /* ---------- Radio ---------- */
+  .radio {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    border: 1.5px solid var(--mv-border-control);
+    appearance: none;
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+  }
+
+  .radio:checked { border-color: var(--mv-accent); }
+
+  .radio:checked::after {
+    content: "";
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--mv-accent);
+  }
+
+  /* ---------- Segmented control ---------- */
+  .seg {
+    display: inline-flex;
+    padding: 2px;
+    gap: 2px;
+    border-radius: var(--mv-radius-md);
+    background: var(--mv-surface-sunken);
+    border: 1px solid var(--mv-border);
+  }
+
+  .seg > button {
+    height: calc(var(--mv-control-h) - 6px);
+    padding: 0 10px;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    color: var(--mv-text-muted);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 500;
+    font-size: var(--mv-text-xs);
+    cursor: pointer;
+  }
+
+  /* Selected, not focused: the box-shadow is the segment's selected edge, and
+     the ring on the focused option still comes from the one focus rule in
+     `@layer base` (which is why this selector must not mention focus). */
+  .seg > button[aria-checked="true"] {
+    background: var(--mv-surface-2);
+    color: var(--mv-text);
+    box-shadow: 0 0 0 1px var(--mv-border-strong);
+  }
+
+  /* ---------- Spinner (inside a loading button) ---------- */
+  .spinner {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: 2px solid var(--mv-border-strong);
+    border-top-color: var(--mv-accent);
+    animation: spin 0.8s linear infinite;
+  }
+
+  @keyframes spin {
+    to { transform: rotate(360deg); }
+  }
 }

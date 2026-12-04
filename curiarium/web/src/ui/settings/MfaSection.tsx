@@ -11,6 +11,10 @@ import {
 // Direct module, like `useMfa`: the `../../lib/api` barrel is replaced wholesale
 // by a fixed object in `Settings.test.tsx`.
 import { UnauthorizedError } from "../../lib/api/http";
+import Button from "../primitives/Button";
+import { disabledWithReason } from "../primitives/disabled";
+import Field from "../primitives/Field";
+import Toggle from "../primitives/Toggle";
 import MfaQrCode from "./MfaQrCode";
 import SectionHeader from "./SectionHeader";
 import { useMfa } from "./useMfa";
@@ -176,17 +180,19 @@ export default function MfaSection({ role = null, onBack, onUnauthorized }: Prop
       >
         {codes.join("\n")}
       </code>
-      <button
-        type="button"
-        onClick={acknowledgeCodes}
-        className="self-start text-sm px-3 py-2 rounded-md border border-panel-strong bg-panel-strong"
-      >
+      <Button type="button" variant="secondary" className="self-start" onClick={acknowledgeCodes}>
         I have saved these recovery codes
-      </button>
+      </Button>
     </div>
   );
 
   const canTogglePolicy = Boolean(status?.enrolled) && mfa.policyVerified && !mfa.saving && !busy;
+  // The switch is disabled exactly when `canTogglePolicy` is false, and the copy
+  // that says why is already on screen under it: which of the two sentences
+  // applies is decided by the one gate that closed.
+  const policyGateReason = status?.enrolled
+    ? "Verify this session with a code before changing the policy."
+    : "Enrol a second factor before turning this policy on.";
 
   return (
     <div className="flex flex-col gap-4">
@@ -239,15 +245,12 @@ export default function MfaSection({ role = null, onBack, onUnauthorized }: Prop
 
           {status.can_enrol && flow.kind === "enrol-password" && (
             <form className="flex flex-col gap-2" onSubmit={submitEnrolment}>
-              <label className="text-sm font-medium" htmlFor="mfa-enrol-password">
-                Confirm your password
-              </label>
-              <input
+              <Field
+                label="Confirm your password"
                 id="mfa-enrol-password"
                 type="password"
                 value={password}
                 onChange={e => setPassword(e.target.value)}
-                className="px-3 py-2 rounded-md border border-panel-strong bg-panel-strong"
                 autoComplete="current-password"
                 required
               />
@@ -263,14 +266,9 @@ export default function MfaSection({ role = null, onBack, onUnauthorized }: Prop
                 >
                   Continue
                 </button>
-                <button
-                  type="button"
-                  onClick={resetFlow}
-                  disabled={busy}
-                  className="text-sm px-3 py-2 rounded-md border border-panel-strong bg-panel-strong disabled:opacity-60"
-                >
+                <Button type="button" variant="secondary" loading={busy} onClick={resetFlow}>
                   Cancel
-                </button>
+                </Button>
               </div>
             </form>
           )}
@@ -297,14 +295,11 @@ export default function MfaSection({ role = null, onBack, onUnauthorized }: Prop
                 </div>
               </div>
               <form className="flex flex-col gap-2" onSubmit={submitConfirmation}>
-                <label className="text-sm font-medium" htmlFor="mfa-confirm-code">
-                  Enter the code the app shows
-                </label>
-                <input
+                <Field
+                  label="Enter the code the app shows"
                   id="mfa-confirm-code"
                   value={code}
                   onChange={e => setCode(e.target.value)}
-                  className="px-3 py-2 rounded-md border border-panel-strong bg-panel-strong"
                   autoComplete="one-time-code"
                   inputMode="numeric"
                   autoFocus
@@ -318,14 +313,9 @@ export default function MfaSection({ role = null, onBack, onUnauthorized }: Prop
                   >
                     {busy ? "Verifying…" : "Turn on two-factor"}
                   </button>
-                  <button
-                    type="button"
-                    onClick={resetFlow}
-                    disabled={busy}
-                    className="text-sm px-3 py-2 rounded-md border border-panel-strong bg-panel-strong disabled:opacity-60"
-                  >
+                  <Button type="button" variant="secondary" loading={busy} onClick={resetFlow}>
                     Cancel
-                  </button>
+                  </Button>
                 </div>
               </form>
             </div>
@@ -352,34 +342,31 @@ export default function MfaSection({ role = null, onBack, onUnauthorized }: Prop
 
           {flow.kind === "idle" && (
             <div className="flex flex-wrap gap-2">
-              <button
+              <Button
                 type="button"
+                variant="secondary"
                 onClick={() => setFlow({ kind: "regenerate-password" })}
-                className="text-sm px-3 py-2 rounded-md border border-panel-strong bg-panel-strong"
               >
                 Regenerate recovery codes
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
+                variant="secondary"
                 onClick={() => setFlow({ kind: "disable-password" })}
-                className="text-sm px-3 py-2 rounded-md border border-panel-strong bg-panel-strong"
               >
                 Disable two-factor
-              </button>
+              </Button>
             </div>
           )}
 
           {flow.kind === "regenerate-password" && (
             <form className="flex flex-col gap-2" onSubmit={submitRegeneration}>
-              <label className="text-sm font-medium" htmlFor="mfa-regenerate-password">
-                Confirm your password
-              </label>
-              <input
+              <Field
+                label="Confirm your password"
                 id="mfa-regenerate-password"
                 type="password"
                 value={password}
                 onChange={e => setPassword(e.target.value)}
-                className="px-3 py-2 rounded-md border border-panel-strong bg-panel-strong"
                 autoComplete="current-password"
                 required
               />
@@ -394,29 +381,21 @@ export default function MfaSection({ role = null, onBack, onUnauthorized }: Prop
                 >
                   {busy ? "Generating…" : "Generate new codes"}
                 </button>
-                <button
-                  type="button"
-                  onClick={resetFlow}
-                  disabled={busy}
-                  className="text-sm px-3 py-2 rounded-md border border-panel-strong bg-panel-strong disabled:opacity-60"
-                >
+                <Button type="button" variant="secondary" loading={busy} onClick={resetFlow}>
                   Cancel
-                </button>
+                </Button>
               </div>
             </form>
           )}
 
           {flow.kind === "disable-password" && (
             <form className="flex flex-col gap-2" onSubmit={submitDisable}>
-              <label className="text-sm font-medium" htmlFor="mfa-disable-password">
-                Confirm your password to turn two-factor off
-              </label>
-              <input
+              <Field
+                label="Confirm your password to turn two-factor off"
                 id="mfa-disable-password"
                 type="password"
                 value={password}
                 onChange={e => setPassword(e.target.value)}
-                className="px-3 py-2 rounded-md border border-panel-strong bg-panel-strong"
                 autoComplete="current-password"
                 required
               />
@@ -424,21 +403,12 @@ export default function MfaSection({ role = null, onBack, onUnauthorized }: Prop
                 Your recovery codes stop working immediately.
               </p>
               <div className="flex gap-2">
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="text-sm px-3 py-2 rounded-md border border-panel-strong bg-panel-strong disabled:opacity-60"
-                >
+                <Button type="submit" variant="secondary" loading={busy}>
                   {busy ? "Disabling…" : "Turn off two-factor"}
-                </button>
-                <button
-                  type="button"
-                  onClick={resetFlow}
-                  disabled={busy}
-                  className="text-sm px-3 py-2 rounded-md border border-panel-strong bg-panel-strong disabled:opacity-60"
-                >
+                </Button>
+                <Button type="button" variant="secondary" loading={busy} onClick={resetFlow}>
                   Cancel
-                </button>
+                </Button>
               </div>
             </form>
           )}
@@ -456,17 +426,12 @@ export default function MfaSection({ role = null, onBack, onUnauthorized }: Prop
                 Administrators must present a second factor on every new sign-in.
               </p>
             </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={status.require_admin}
-              aria-label="Require two-factor for administrators"
-              disabled={!canTogglePolicy}
-              onClick={() => submitPolicy(!status.require_admin)}
-              className="text-sm px-3 py-2 rounded-md border border-panel-strong bg-panel-strong disabled:opacity-60"
-            >
-              {status.require_admin ? "On" : "Off"}
-            </button>
+            <Toggle
+              ariaLabel="Require two-factor for administrators"
+              checked={status.require_admin}
+              onChange={() => submitPolicy(!status.require_admin)}
+              {...disabledWithReason(canTogglePolicy ? null : policyGateReason)}
+            />
           </div>
 
           {!status.enrolled && (
@@ -480,22 +445,18 @@ export default function MfaSection({ role = null, onBack, onUnauthorized }: Prop
               <p className="text-xs opacity-70">
                 Verify this session with a code before changing the policy.
               </p>
-              <div className="flex flex-wrap gap-2">
-                <input
-                  aria-label="Code to verify this session"
+              <div className="flex flex-wrap items-end gap-2">
+                <Field
+                  label="Code to verify this session"
+                  className="min-w-[12rem] flex-1"
                   value={code}
                   onChange={e => setCode(e.target.value)}
-                  className="px-3 py-2 rounded-md border border-panel-strong bg-panel-strong"
                   autoComplete="one-time-code"
                   required
                 />
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="text-sm px-3 py-2 rounded-md border border-panel-strong bg-panel-strong disabled:opacity-60"
-                >
+                <Button type="submit" variant="secondary" loading={busy}>
                   Verify this session
-                </button>
+                </Button>
               </div>
             </form>
           )}

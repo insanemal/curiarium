@@ -2190,9 +2190,9 @@ describe("BundleReviewView archive extraction", () => {
       name: "Extract selected archives (0)",
     }) as HTMLButtonElement;
     expect(extractNone.disabled).toBe(true);
-    expect(extractNone.className.split(" ").some(name => name.startsWith("disabled:"))).toBe(
-      true,
-    );
+    // A disabled door explains itself: the reason is the attribute, not an
+    // opacity class.
+    expect(extractNone.title).toBe("Select at least one row to extract");
 
     // The same selection proves the contrast: a blocked row can be dismissed, so
     // the bar is not disabling everything it draws.

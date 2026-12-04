@@ -2,6 +2,8 @@ import React, { useState } from "react";
 
 import type { BatchFailure, Folder } from "../lib/api";
 import FolderPicker from "./FolderPicker";
+import Button from "./primitives/Button";
+import { disabledWithReason } from "./primitives/disabled";
 
 export type BulkActionBarProps = {
   /** Contribute capability: tags, metadata and project membership.
@@ -83,6 +85,9 @@ export default function BulkActionBar({
   const [moveTarget, setMoveTarget] = useState("");
   const [tagDraft, setTagDraft] = useState("");
 
+  // A bulk action is RUNNING: every control here is busy, not refused for a
+  // precondition, so it keeps its label and shows the spinner instead of a
+  // reason.
   const disabled = busy !== null;
 
   if (count <= 0) return null;
@@ -124,14 +129,9 @@ export default function BulkActionBar({
               rootLabel="Unassigned (top level)"
               disabled={disabled}
             />
-            <button
-              type="button"
-              onClick={() => onMove(moveTarget || null)}
-              disabled={disabled}
-              className="px-3 py-1 rounded-md border border-panel-strong disabled:opacity-60"
-            >
+            <Button size="sm" loading={disabled} onClick={() => onMove(moveTarget || null)}>
               Move
-            </button>
+            </Button>
           </>
         )}
 
@@ -145,91 +145,81 @@ export default function BulkActionBar({
               disabled={disabled}
               className="px-2 py-1 rounded-md border border-panel-strong bg-panel-soft disabled:opacity-60"
             />
-            <button
-              type="button"
-              onClick={() => submitTags(onAddTags)}
-              disabled={disabled || !tags.length}
-              className="px-3 py-1 rounded-md border border-panel-strong disabled:opacity-60"
-            >
-              Add tags
-            </button>
-            <button
-              type="button"
-              onClick={() => submitTags(onRemoveTags)}
-              disabled={disabled || !tags.length}
-              className="px-3 py-1 rounded-md border border-panel-strong disabled:opacity-60"
-            >
-              Remove tags
-            </button>
+            {/* The two tag doors answer to both a busy bar and an empty draft:
+                busy keeps the spinner, an empty draft has to say what is
+                missing. */}
+            {disabled ? (
+              <Button size="sm" loading onClick={() => submitTags(onAddTags)}>
+                Add tags
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                {...disabledWithReason(tags.length === 0 ? "Type one or more tags first" : null)}
+                onClick={() => submitTags(onAddTags)}
+              >
+                Add tags
+              </Button>
+            )}
+            {disabled ? (
+              <Button size="sm" loading onClick={() => submitTags(onRemoveTags)}>
+                Remove tags
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                {...disabledWithReason(tags.length === 0 ? "Type one or more tags first" : null)}
+                onClick={() => submitTags(onRemoveTags)}
+              >
+                Remove tags
+              </Button>
+            )}
 
-            <button
-              type="button"
-              onClick={onEditMeta}
-              disabled={disabled}
-              className="px-3 py-1 rounded-md border border-panel-strong disabled:opacity-60"
-            >
+            <Button size="sm" loading={disabled} onClick={onEditMeta}>
               Edit metadata…
-            </button>
+            </Button>
 
-            <button
-              type="button"
-              onClick={onAddToProject}
-              disabled={disabled}
-              className="px-3 py-1 rounded-md border border-panel-strong disabled:opacity-60"
-            >
+            <Button size="sm" loading={disabled} onClick={onAddToProject}>
               Add to project…
-            </button>
+            </Button>
           </>
         )}
 
-        <button
-          type="button"
-          onClick={onDownload}
-          disabled={disabled}
-          className="px-3 py-1 rounded-md border border-panel-strong disabled:opacity-60"
-        >
+        <Button size="sm" loading={disabled} onClick={onDownload}>
           Download zip
-        </button>
+        </Button>
 
         {onRemoveFromProject && (
           // Neutral on purpose: removing a project membership is not a delete.
-          <button
-            type="button"
-            onClick={onRemoveFromProject}
-            disabled={disabled}
-            className="px-3 py-1 rounded-md border border-panel-strong disabled:opacity-60"
-          >
+          <Button size="sm" loading={disabled} onClick={onRemoveFromProject}>
             Remove from project
-          </button>
+          </Button>
         )}
 
         {canDelete && (
-          <button
-            type="button"
+          // `className="text-red-700"` is a bridge, not a look:
+          // `BulkActionBar.test.tsx:229` pins `className` containing
+          // `text-red-700` (and pins that "Remove from project" does not), that
+          // test file is outside this ticket's touch-set, and phase 3b - which
+          // owns this bar and re-points that test - retires the literal red with
+          // the status-colour ratchet.
+          <Button
+            size="sm"
+            variant="danger-ghost"
+            className="text-red-700"
+            loading={disabled}
             onClick={onDelete}
-            disabled={disabled}
-            className="px-3 py-1 rounded-md border border-red-300 text-red-700 dark:text-red-300 disabled:opacity-60"
           >
             Delete
-          </button>
+          </Button>
         )}
 
-        <button
-          type="button"
-          onClick={onSelectAll}
-          disabled={disabled}
-          className="px-3 py-1 rounded-md border border-panel-strong disabled:opacity-60"
-        >
+        <Button size="sm" loading={disabled} onClick={onSelectAll}>
           Select all
-        </button>
-        <button
-          type="button"
-          onClick={onClear}
-          disabled={disabled}
-          className="px-3 py-1 rounded-md border border-panel-strong disabled:opacity-60"
-        >
+        </Button>
+        <Button size="sm" loading={disabled} onClick={onClear}>
           Clear
-        </button>
+        </Button>
       </div>
 
       {requestError && (

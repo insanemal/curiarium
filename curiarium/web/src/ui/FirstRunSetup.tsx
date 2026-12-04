@@ -6,6 +6,7 @@ import {
   type FirstRunSetupResult,
   type FirstRunStatus,
 } from "../lib/api";
+import Field from "./primitives/Field";
 
 type Props = {
   status: FirstRunStatus;
@@ -175,47 +176,32 @@ export default function FirstRunSetup({ status, onSuccess, onWindowClosed }: Pro
           {errorMessage}
         </div>
       )}
-      <div className="flex flex-col gap-1">
-        <label className="text-sm font-medium" htmlFor="first-run-username">
-          Username
-        </label>
-        <input
-          id="first-run-username"
-          value={username}
-          onChange={event => setUsername(event.target.value)}
-          className="px-3 py-2 rounded-md border border-panel-strong bg-panel-strong"
-          autoComplete="username"
-          required
-        />
-      </div>
-      <div className="flex flex-col gap-1">
-        <label className="text-sm font-medium" htmlFor="first-run-password">
-          Password
-        </label>
-        <input
-          id="first-run-password"
-          type="password"
-          value={password}
-          onChange={event => setPassword(event.target.value)}
-          className="px-3 py-2 rounded-md border border-panel-strong bg-panel-strong"
-          autoComplete="new-password"
-          required
-        />
-      </div>
-      <div className="flex flex-col gap-1">
-        <label className="text-sm font-medium" htmlFor="first-run-confirm-password">
-          Confirm password
-        </label>
-        <input
-          id="first-run-confirm-password"
-          type="password"
-          value={confirm}
-          onChange={event => setConfirm(event.target.value)}
-          className="px-3 py-2 rounded-md border border-panel-strong bg-panel-strong"
-          autoComplete="new-password"
-          required
-        />
-      </div>
+      <Field
+        label="Username"
+        id="first-run-username"
+        value={username}
+        onChange={event => setUsername(event.target.value)}
+        autoComplete="username"
+        required
+      />
+      <Field
+        label="Password"
+        id="first-run-password"
+        type="password"
+        value={password}
+        onChange={event => setPassword(event.target.value)}
+        autoComplete="new-password"
+        required
+      />
+      <Field
+        label="Confirm password"
+        id="first-run-confirm-password"
+        type="password"
+        value={confirm}
+        onChange={event => setConfirm(event.target.value)}
+        autoComplete="new-password"
+        required
+      />
       <button
         type="submit"
         disabled={submitting}

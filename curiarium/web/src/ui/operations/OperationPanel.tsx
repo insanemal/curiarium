@@ -12,6 +12,8 @@ import {
 } from "../../lib/api/operations";
 import { UnauthorizedError } from "../../lib/api/http";
 import { tabbableIn } from "../../lib/focusTrap";
+import Button, { type ButtonSize } from "../primitives/Button";
+import type { DisabledProps } from "../primitives/disabled";
 import OperationProgress from "./OperationProgress";
 import OperationReview from "./OperationReview";
 import { isTerminal, useOperationRun, type OperationRun } from "./useOperationRun";
@@ -288,25 +290,90 @@ type Props = {
    *  announce what was folded back. `undone: false` is not a change and does not
    *  fire. */
   onUndo?: (answer: OperationUndo) => void;
-  /** Every control refused at every stage (a caller has another write in flight on
-   *  the same archive). The review is still shown; the action and trigger are
-   *  disabled. */
-  disabled?: boolean;
-  /** The door's own class names for the trigger button, so the archive door keeps
-   *  its compact row look beside its full detail look. */
+  /** A write outside this panel owns this target: a BUSY state, not a
+   *  precondition. The door keeps its label and shows the spinner, exactly as it
+   *  does while it submits its own request. */
+  loading?: boolean;
+  /** The door's own EXTRA layout classes (`self-start`), never a look: the look is
+   *  the primitive's, and a caller that re-skins the trigger would be a second
+   *  button style. */
   triggerClassName?: string;
+  /** The archive door's compact row trigger beside its full detail one. */
+  triggerSize?: ButtonSize;
   /** The row as it changes, so a host that keys its own mount on "is something on
    *  screen" can follow it. */
   onOperation?: (operation: Operation | null) => void;
+  /**
+   * A PRECONDITION the host owns: another write is in flight on the same archive,
+   * or the row cannot be created at all. A disabled control has to say why
+   * (DESIGN-SYSTEM §6.1), so this is `disabledWithReason`'s union rather than a
+   * boolean - the flag and its sentence travel together, and a door cannot be
+   * shut without naming what shut it (F13). Nested rather than spread flat into
+   * the props because this panel's own suites type their overrides as
+   * `Partial<ComponentProps<typeof OperationPanel>>`, and a union in the props
+   * type makes that spread unassignable (a `Partial` of `{disabled: true;
+   * reason: string}` has both keys optional, which no member of the union
+   * accepts).
+   */
+  gate?: DisabledProps;
 };
-
-const PRIMARY_BUTTON = "text-xs px-2.5 py-1.5 rounded-md bg-accent disabled:opacity-60";
 
 /** What this panel can Tab through. Deliberately not `DRAWER_TABBABLE_SELECTOR`:
  *  that one also carries `summary` and `a[href]`, which this panel never renders,
  *  so a Tab could wrap onto a member that does not exist. */
 const PANEL_TABBABLE_SELECTOR =
   'button:not([tabindex="-1"]), input:not([tabindex="-1"]), select:not([tabindex="-1"]), [role="listbox"]';
+
+type TriggerProps = {
+  label: string;
+  size: ButtonSize;
+  className?: string;
+  /** The panel's own busy state: a submit or a plan read is in flight. */
+  busy: boolean;
+  /** The `data-*` flag the door's own suites read. */
+  flags: Record<string, string>;
+  onClick: () => void;
+  /** Null when the door may act; the sentence when a precondition refuses it. */
+  gate: DisabledProps;
+};
+
+/**
+ * The door's ONE control, in the one place its look is decided.
+ *
+ * A disabled primary button is not allowed (§6.1): a door that cannot act is not
+ * the page's outcome, so a precondition renders secondary WITH its reason as the
+ * tooltip. Busy is not a precondition - a busy door keeps the primary look, its
+ * label and its width, and turns the spinner on.
+ */
+function TriggerButton({ label, size, className, busy, flags, onClick, gate }: TriggerProps): React.ReactElement {
+  if (gate.disabled === true) {
+    return (
+      <Button
+        variant="secondary"
+        size={size}
+        className={className}
+        disabled
+        reason={gate.reason}
+        onClick={onClick}
+        {...flags}
+      >
+        {label}
+      </Button>
+    );
+  }
+  return (
+    <Button
+      variant="primary"
+      size={size}
+      className={className}
+      loading={busy}
+      onClick={onClick}
+      {...flags}
+    >
+      {label}
+    </Button>
+  );
+}
 
 export default function OperationPanel(props: Props): React.ReactElement | null {
   const {
@@ -324,8 +391,10 @@ export default function OperationPanel(props: Props): React.ReactElement | null 
     render,
     dataPrefix,
     onUndo,
-    disabled = false,
+    gate = { disabled: false },
+    loading,
     triggerClassName,
+    triggerSize = "default",
     onOperation,
   } = props;
 
@@ -480,7 +549,7 @@ export default function OperationPanel(props: Props): React.ReactElement | null 
   const extra = render?.(run) ?? null;
   // Every control the panel offers is refused while a request is in flight, and
   // while the caller says another write is already running on this target.
-  const controlsOff = busy || disabled;
+  const controlsOff = busy || loading === true || gate.disabled === true;
   // A plan with nothing to approve gets no button: the review still states why.
   const label =
     plan === null
@@ -532,20 +601,20 @@ export default function OperationPanel(props: Props): React.ReactElement | null 
       )}
 
       {showTrigger && (
-        <button
-          type="button"
-          className={triggerClassName ?? PRIMARY_BUTTON}
-          {...flag("trigger")}
-          disabled={controlsOff}
+        <TriggerButton
+          label={triggerLabel ?? workflowLabel(workflow, mode)}
+          size={triggerSize}
+          className={triggerClassName}
+          busy={busy || loading === true}
+          flags={flag("trigger")}
+          gate={gate}
           onClick={() => {
             setRevealed(true);
             // A finished run's trigger puts the door back on its review; a fresh
             // one only opens it.
             if (ended) run.reset();
           }}
-        >
-          {triggerLabel ?? workflowLabel(workflow, mode)}
-        </button>
+        />
       )}
 
       {/* The plan is a READ the click does not wait for: between the press and the
@@ -556,9 +625,15 @@ export default function OperationPanel(props: Props): React.ReactElement | null 
         planFailure === null &&
         operation === null &&
         inFlight === null && (
-          <button type="button" className={triggerClassName ?? PRIMARY_BUTTON} disabled {...flag("planning")}>
+          <Button
+            variant="primary"
+            size={triggerSize}
+            className={triggerClassName}
+            loading
+            {...flag("planning")}
+          >
             Planning...
-          </button>
+          </Button>
         )}
 
       {/* A submit is a request the review's button already disabled: the status

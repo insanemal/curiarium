@@ -1,3 +1,4 @@
+import Field from "../primitives/Field";
 import RegenerateThumbsAction from "../review/RegenerateThumbsAction";
 import SnapshotCard from "./SnapshotCard";
 import StorageCapabilitiesCard from "./StorageCapabilitiesCard";
@@ -65,16 +66,14 @@ export default function StorageSection({ storage, onUnauthorized, onBack }: Prop
             The legacy <span className="font-mono">{"{collection}"}</span> token still works in saved templates but is no longer offered; use Projects to group files.
           </p>
         </div>
-        <label className="flex flex-col gap-1">
-          <span className="text-xs uppercase tracking-wide text-muted">Template</span>
-          <input
-            value={storageTemplate}
-            onChange={e => { setStorageTemplate(e.target.value); setStorageStatus(null); }}
-            className="px-3 py-2 rounded-md border border-panel-strong bg-panel-strong font-mono text-sm"
-            placeholder="{folder}/{model}/{filename}"
-            disabled={storageLoading || storageSaving}
-          />
-        </label>
+        <Field
+          label="Template"
+          mono
+          value={storageTemplate}
+          onChange={e => { setStorageTemplate(e.target.value); setStorageStatus(null); }}
+          placeholder="{folder}/{model}/{filename}"
+          disabled={storageLoading || storageSaving}
+        />
         <div className="flex flex-wrap gap-1.5">
           {storageTokens.map(token => (
             <button

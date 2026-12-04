@@ -356,6 +356,11 @@ describe("BundleDetailPanel create door", () => {
     });
 
     expect(createDoor().disabled).toBe(true);
+    // The shut door names the row's own blocked reason, which is the sentence the
+    // facts above already state - not an opacity class and not silence (F13).
+    expect(createDoor().title).toBe(
+      "zip only - extract the archive in place, then the scan registers it",
+    );
     fireEvent.click(createDoor());
 
     expect(createPlans()).toHaveLength(0);
@@ -367,8 +372,66 @@ describe("BundleDetailPanel create door", () => {
     renderPanel({ actionsLocked: true });
 
     expect(createDoor().disabled).toBe(true);
+    // A busy queue outranks every precondition: the door says what it is waiting
+    // for rather than blaming the row.
+    expect(createDoor().title).toBe("Another write is in progress");
     fireEvent.click(createDoor());
     expect(planOperationMock).not.toHaveBeenCalled();
+  });
+
+  it("gives each of the three blocking predicates its own sentence", () => {
+    // A shut door is three different situations, and one sentence for all three
+    // would leave the operator guessing which. Built from the fixtures above:
+    // a locked queue, a chosen shape the server cannot enact (`creatable: false`
+    // on the `manual` match), and a row the server cannot create at all.
+    const titleOf = (overrides: Partial<Props>): string => {
+      const view = renderPanel(overrides);
+      const title = createDoor().title;
+      view.unmount();
+      return title;
+    };
+
+    const locked = titleOf({ actionsLocked: true });
+    const arranging = titleOf({
+      shape: "manual",
+      row: makeRow({
+        matches: [
+          {
+            shape: "one-project",
+            rule: "engine:one-project",
+            confidence: "high",
+            model_count: 3,
+            image_count: 1,
+            text_count: 2,
+            other_count: 0,
+            note: "the folder holds one project already",
+            creatable: true,
+          },
+          {
+            shape: "manual",
+            rule: "manual",
+            confidence: "low",
+            model_count: 3,
+            image_count: 1,
+            text_count: 2,
+            other_count: 0,
+            note: "more than one project could be made from this folder",
+            creatable: false,
+          },
+        ],
+      }),
+    });
+    const blocked = titleOf({
+      row: makeRow({
+        status: "blocked",
+        blocked_reason: "archive_only",
+        archive: { rel_path: "import/Moai.zip", twin_verified: false },
+      }),
+    });
+
+    for (const title of [locked, arranging, blocked]) expect(title.length).toBeGreaterThan(0);
+    expect(new Set([locked, arranging, blocked]).size).toBe(3);
+    expect(arranging).toBe("This match needs its files extracted first");
   });
 
   it("gives a viewer the facts and no door", () => {

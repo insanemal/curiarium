@@ -11,10 +11,15 @@
 import React from "react";
 
 import type { BundleDetectItem } from "../../lib/api/bundles";
+import Button from "../primitives/Button";
+import Checkbox from "../primitives/Checkbox";
+import { disabledWithReason } from "../primitives/disabled";
 import { BUNDLE_FILTERS, bulkEnrichTitle, enrichSelectionLabel, type BundleFilter } from "./bundleRows";
 import { showingLine } from "./bundleQueueCopy";
 
-const PRIMARY_BUTTON = "text-xs px-2.5 py-1.5 rounded-md bg-accent disabled:opacity-60";
+// The enrich door's look, kept for the one control that stays raw markup (see
+// its own comment below): the primitive would have to fold its reason into a
+// `title`, which is exactly what that door must not do.
 const SECONDARY_BUTTON =
   "text-xs px-2.5 py-1.5 rounded-md border border-panel-strong disabled:opacity-60";
 
@@ -26,14 +31,11 @@ export function visibilityToggle(
   setChecked: (value: boolean) => void,
 ): React.ReactElement {
   return (
-    <label className="review-toggle">
-      <input
-        type="checkbox"
-        checked={checked}
-        onChange={event => setChecked(event.target.checked)}
-      />
-      <span>{label}</span>
-    </label>
+    <Checkbox
+      label={label}
+      checked={checked}
+      onChange={event => setChecked(event.target.checked)}
+    />
   );
 }
 
@@ -88,6 +90,18 @@ export default function BundleBulkBar({
   onDismiss,
   selectionCount,
 }: Props): React.ReactElement {
+  // Why the dismiss door cannot act, or null when it can. "Nothing selected"
+  // outranks the busy state because it is the one the operator can fix.
+  const dismissReason =
+    selected.length === 0
+      ? "Select at least one row to dismiss"
+      : actionsLocked
+        ? "Another write is in progress"
+        : null;
+  // Rendered by BOTH arms below, so the actable and the disabled door cannot
+  // drift apart.
+  const dismissLabel = `Dismiss selected (${selected.length})`;
+
   return (
     <>
       <div className="review-toolbar">
@@ -126,14 +140,28 @@ export default function BundleBulkBar({
           capability the operator does not have. */}
       {canContribute && (
         <div className="review-bulk" role="group" aria-label="Bundle actions">
-          <button
-            type="button"
-            className={SECONDARY_BUTTON}
-            disabled={actionsLocked || extractableCount === 0}
+          <Button
+            size="sm"
+            {...disabledWithReason(
+              actionsLocked
+                ? "Another write is in progress"
+                : extractableCount === 0
+                  ? "Select at least one row to extract"
+                  : null,
+            )}
             onClick={onExtract}
           >
             {`Extract selected archives (${extractableCount})`}
-          </button>
+          </Button>
+          {/* Deliberately still raw markup, and the one place a button class
+              survives here: `BundleReviewView.test.tsx` pins (three times) that
+              a disabled enrich door carries NO `title`, because its reason is
+              rendered as adjacent text (`data-bundle-enrich-none-reason`) and
+              the only honest per-row sentence may be absent. `Button`'s disabled
+              branch would force that sentence into a `title` and would make
+              "Select at least one row to enrich" a lie whenever rows ARE
+              selected but none of them can be enriched. Phase 3e owns this
+              door. */}
           <button
             type="button"
             className={SECONDARY_BUTTON}
@@ -144,14 +172,19 @@ export default function BundleBulkBar({
           >
             {enrichSelectionLabel(enrichableCount, selected.length)}
           </button>
-          <button
-            type="button"
-            className={PRIMARY_BUTTON}
-            disabled={actionsLocked || selected.length === 0}
-            onClick={onDismiss}
-          >
-            {`Dismiss selected (${selected.length})`}
-          </button>
+          {/* Primary while it can act, secondary-with-reason while it cannot: a
+              disabled primary is not allowed (§6.1), and this is the loudest
+              control on the bar, so it must never be the one that cannot be
+              pressed. */}
+          {dismissReason === null ? (
+            <Button size="sm" variant="primary" onClick={onDismiss}>
+              {dismissLabel}
+            </Button>
+          ) : (
+            <Button size="sm" disabled reason={dismissReason} onClick={onDismiss}>
+              {dismissLabel}
+            </Button>
+          )}
           <span className="review-selection" aria-live="polite">
             {selectionCount}
           </span>

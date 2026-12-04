@@ -18,8 +18,13 @@ import type { ArchiveExtractResult } from "../../lib/api/imports";
 import type { ResolvedTheme } from "../../lib/settings";
 import ArchiveExtractAction from "../archive/ArchiveExtractAction";
 import OperationPanel from "../operations/OperationPanel";
+import Button from "../primitives/Button";
+import { disabledWithReason } from "../primitives/disabled";
+import Radio from "../primitives/Radio";
 import { type BundleCreateParams, bundleCreateParams } from "./bundleCreate";
 import {
+  BLOCKED_REASON_ARCHIVE_ONLY,
+  BLOCKED_REASON_LABELS,
   SHAPE_COMPOUND,
   actableMode,
   actableReason,
@@ -49,9 +54,6 @@ import GuidedImportPanel from "./GuidedImportPanel";
 import ScanStorageAction from "./ScanStorageAction";
 import SplitAndCreatePanel from "./SplitAndCreatePanel";
 import type { LibraryScanState } from "./useLibraryScan";
-
-const SECONDARY_BUTTON =
-  "text-xs px-2.5 py-1.5 rounded-md border border-panel-strong disabled:opacity-60";
 
 type Props = {
   /** The row the list says is active, or null when the queue has none. */
@@ -145,6 +147,26 @@ export default function BundleDetailPanel({
   // still invents no copy.
   const unenactable = match !== undefined && !isEnactable(match);
 
+  // Why a door on this row is shut, in the sentence the operator can read, or
+  // null when it can act. `actionsLocked` is a busy state and outranks every
+  // precondition (the queue already says a write owns it), then the two ways a
+  // create is refused: a shape the server cannot enact yet, and a row it cannot
+  // create at all. The third sentence is the row's OWN blocked reason - already
+  // printed in the facts above - not `actableReason(row)`, which is a positive
+  // sentence for an ENABLED guided door and is null exactly for a blocked row:
+  // using it here would leave the create door open on a row that cannot be
+  // created.
+  const createReason =
+    actionsLocked
+      ? "Another write is in progress"
+      : unenactable
+        ? "This match needs its files extracted first"
+        : !isCreatable(row)
+          ? BLOCKED_REASON_LABELS[BLOCKED_REASON_ARCHIVE_ONLY]
+          : null;
+  // The two doors beside the create door answer to the busy state alone.
+  const lockedReason = actionsLocked ? "Another write is in progress" : null;
+
   const archive = archiveLine(row);
   const extractPath = extractPathFor(row);
   const createdLine = createdProjectLine(row);
@@ -154,6 +176,10 @@ export default function BundleDetailPanel({
   const enrichReason = enrichUnavailableLine(row);
   const mode = actableMode(row);
   const guidedKey = `${row.key}/${shapeName}`;
+  // One const per two-arm door below, so its actable and its disabled arm
+  // cannot drift apart. The enrich door's label is already `enrichLabel` above.
+  const guidedLabel = mode === "auto" ? "Review first" : "Review and import";
+  const dismissLabel = row.dismissed ? "Undo dismiss" : "Dismiss";
 
   // The create body is built by the ONE shaping module, from the row and the
   // operator's decisions alone. `auto` rides only on a row the server's own band
@@ -224,17 +250,14 @@ export default function BundleDetailPanel({
                   data-bundle-shape-blocked={blocked ? "true" : undefined}
                   title={blocked ? (entry.note ?? undefined) : undefined}
                 >
-                  <label className="review-toggle">
-                    <input
-                      type="radio"
-                      name={`bundle-shape-${row.key}`}
-                      value={value}
-                      checked={value === shapeName}
-                      disabled={actionsLocked}
-                      onChange={() => onChooseShape(value)}
-                    />
-                    <span>{shapeLabel(value)}</span>
-                  </label>
+                  <Radio
+                    label={shapeLabel(value)}
+                    name={`bundle-shape-${row.key}`}
+                    value={value}
+                    checked={value === shapeName}
+                    onChange={() => onChooseShape(value)}
+                    {...disabledWithReason(lockedReason)}
+                  />
                   {blocked && entry.note && (
                     <span className="review-detail-reason">{entry.note}</span>
                   )}
@@ -266,6 +289,11 @@ export default function BundleDetailPanel({
                   `not_separable_group` for one that was never a row of its own. A
                   checkbox the server would reject is a trap. */}
               {group.foreign && group.separable && canContribute && (
+                // Left as a raw control on purpose: its accessible name comes
+                // from the `aria-label` (`Include {name}`) while its visible text
+                // is a sibling, and `Checkbox`'s Labelling union refuses a label
+                // and an `aria-label` at once - converting it would either move
+                // the accessible name or nest a second label.
                 <label className="review-toggle">
                   <input
                     type="checkbox"
@@ -313,7 +341,9 @@ export default function BundleDetailPanel({
                   variant="trigger"
                   triggerLabel={CREATE_TRIGGER_LABEL}
                   dataPrefix="create"
-                  disabled={actionsLocked || !isCreatable(row) || unenactable}
+                  // The row's own sentence rather than a bare boolean: F13 was a
+                  // dead primary with no tooltip and no adjacent reason.
+                  gate={disabledWithReason(createReason)}
                   // ONE completion signal, read off the operation's own step
                   // result: a landing and a bump are alternatives, never both.
                   // `onChanged` is deliberately not wired here - it fires for any
@@ -327,40 +357,59 @@ export default function BundleDetailPanel({
                   onUndo={onArranged}
                   onUnauthorized={onUnauthorized}
                 />
-                {mode !== null && (
-                  <button
-                    type="button"
-                    className={SECONDARY_BUTTON}
-                    data-guided-open="true"
-                    disabled={actionsLocked}
-                    title={actableReason(row) ?? undefined}
-                    onClick={onOpenGuided}
-                  >
-                    {mode === "auto" ? "Review first" : "Review and import"}
-                  </button>
-                )}
+                {mode !== null &&
+                  (lockedReason === null ? (
+                    <Button
+                      size="sm"
+                      data-guided-open="true"
+                      title={actableReason(row) ?? undefined}
+                      onClick={onOpenGuided}
+                    >
+                      {guidedLabel}
+                    </Button>
+                  ) : (
+                    <Button
+                      size="sm"
+                      data-guided-open="true"
+                      disabled
+                      reason={lockedReason}
+                      onClick={onOpenGuided}
+                    >
+                      {guidedLabel}
+                    </Button>
+                  ))}
               </>
             )}
-            <button
-              type="button"
-              className={SECONDARY_BUTTON}
-              disabled={actionsLocked}
-              onClick={onDismiss}
-            >
-              {row.dismissed ? "Undo dismiss" : "Dismiss"}
-            </button>
-            {enrichLabel !== null && (
-              <button
-                type="button"
-                className={SECONDARY_BUTTON}
-                data-bundle-enrich="true"
-                disabled={actionsLocked}
-                title="Read the creator and licence from the bundle's source page (only empty fields are filled)"
-                onClick={onEnrich}
-              >
-                {enrichLabel}
-              </button>
+            {lockedReason === null ? (
+              <Button size="sm" onClick={onDismiss}>
+                {dismissLabel}
+              </Button>
+            ) : (
+              <Button size="sm" disabled reason={lockedReason} onClick={onDismiss}>
+                {dismissLabel}
+              </Button>
             )}
+            {enrichLabel !== null &&
+              (lockedReason === null ? (
+                <Button
+                  size="sm"
+                  data-bundle-enrich="true"
+                  title="Read the creator and licence from the bundle's source page (only empty fields are filled)"
+                  onClick={onEnrich}
+                >
+                  {enrichLabel}
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  data-bundle-enrich="true"
+                  disabled
+                  reason={lockedReason}
+                  onClick={onEnrich}
+                >
+                  {enrichLabel}
+                </Button>
+              ))}
             {enrichReason !== null && (
               // Deliberately NOT a live region and not `role=alert`: the queue
               // already speaks through exactly two polite regions (the selection

@@ -32,6 +32,12 @@ const RAW_SOURCES = import.meta.glob("../**/*.{ts,tsx}", {
 const SELF_DIR = "lib";
 /** This test's own path, relative to `src`. */
 const SELF = `${SELF_DIR}/noPrivateFocusRing.test.ts`;
+/**
+ * The ad-hoc-class ratchet beside this file has to spell the forbidden utility
+ * strings out in order to forbid them, so it is skipped for the same reason
+ * this file skips itself: a guard is not shipped source.
+ */
+const RATCHET = `${SELF_DIR}/noAdHocControlClasses.test.ts`;
 
 /** Resolve a glob key to a `src`-relative path without pulling in `node:path`. */
 function toSourcePath(globKey: string): string {
@@ -43,11 +49,11 @@ function toSourcePath(globKey: string): string {
   return resolved.join("/");
 }
 
-/** Every `.ts`/`.tsx` source under `src` except this test, keyed by `src`-relative path. */
+/** Every `.ts`/`.tsx` source under `src` except the two guards, keyed by `src`-relative path. */
 const SOURCES: Record<string, string> = {};
 for (const [globKey, text] of Object.entries(RAW_SOURCES)) {
   const file = toSourcePath(globKey);
-  if (file !== SELF) SOURCES[file] = text;
+  if (file !== SELF && file !== RATCHET) SOURCES[file] = text;
 }
 const FILES = Object.keys(SOURCES).sort();
 
@@ -116,7 +122,7 @@ describe("one focus ring token", () => {
     const suppressions = CSS_RULES.filter(rule => /(?:^|;)\s*outline:\s*none\b/.test(rule.body));
     expect(suppressions).toHaveLength(1);
     const selectors = suppressions[0].selector.split(",").map(part => part.trim()).sort();
-    expect(selectors).toEqual([".sidebar-search :focus", ".tag-input-field :focus"].sort());
+    expect(selectors).toEqual([".sidebar-search :focus", ".field :focus", ".tag-input-field :focus"].sort());
   });
 
   it("never paints a focus outline or halo from the accent tokens", () => {

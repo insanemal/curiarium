@@ -95,8 +95,10 @@ export default function ScanStorageAction({
           triggerLabel={triggerLabel(surface, Boolean(scan?.running))}
           dataPrefix="scan"
           // A walk already holds the slot, so the door refuses rather than
-          // queueing a second one the server would only refuse.
-          disabled={Boolean(scan?.running)}
+          // queueing a second one the server would only refuse. That is a BUSY
+          // state, not a precondition: the door keeps its label and turns the
+          // spinner on.
+          loading={Boolean(scan?.running)}
           onChanged={onChanged}
           onSubmitted={onChanged}
           onUnauthorized={onUnauthorized}

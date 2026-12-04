@@ -4,6 +4,7 @@ import { roleAtLeast, type Role } from "../../lib/auth";
 import { isPlainLeftClick } from "../../lib/navigation";
 import { settingsHref } from "../../lib/route";
 import Link from "../Link";
+import Button from "../primitives/Button";
 import type { Draft } from "./drafts";
 import { SECTION_ROWS, type Section, type SectionRow } from "./types";
 
@@ -77,22 +78,16 @@ export default function SettingsRootMenu({
             {drafts.map(draft => (
               <li key={draft.section} className="flex items-center gap-2">
                 <span>{draft.label}</span>
-                <button
-                  className="text-xs px-2 py-1 rounded-md border border-panel-strong"
-                  onClick={() => onResume(draft.section)}
-                >
+                <Button size="sm" onClick={() => onResume(draft.section)}>
                   Resume
-                </button>
+                </Button>
               </li>
             ))}
           </ul>
           <div>
-            <button
-              className="text-xs px-2 py-1 rounded-md border border-panel-strong"
-              onClick={onDiscard}
-            >
+            <Button size="sm" onClick={onDiscard}>
               Discard
-            </button>
+            </Button>
           </div>
         </div>
       )}
