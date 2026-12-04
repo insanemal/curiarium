@@ -71,6 +71,22 @@ describe("readStoredViewMode", () => {
     }
   });
 
+  it("starts from the screen's own default when nothing is stored", () => {
+    // One session preference, two FIRST views: the Library's grid, the project
+    // page's table. A stored choice outranks both.
+    expect(readStoredViewMode("list")).toBe("list");
+    expect(readStoredViewMode("grid")).toBe("grid");
+    setViewMode("grid");
+    expect(readStoredViewMode("list")).toBe("grid");
+  });
+
+  it("falls back to the screen's default for a value it cannot read", () => {
+    for (const value of ["LIST", " list", "list ", "table", ""]) {
+      storage.setItem(VIEW_MODE_STORAGE_KEY, value);
+      expect(readStoredViewMode("list"), `stored ${JSON.stringify(value)}`).toBe("list");
+    }
+  });
+
   it("falls back to the grid when the store throws", () => {
     const original = Object.getOwnPropertyDescriptor(window, "sessionStorage");
     Object.defineProperty(window, "sessionStorage", {

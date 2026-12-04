@@ -76,6 +76,7 @@ import {
 } from "../lib/api";
 import { getToasts, resetToasts } from "../lib/toast";
 import { ESTIMATED_ROW_HEIGHT, GRID_GAP_PX, colsForWidth } from "../lib/virtualGrid";
+import { VIEW_MODE_STORAGE_KEY } from "./asset-grid/useViewMode";
 
 const listAssetsMock = vi.mocked(listAssets);
 const listCreatorsMock = vi.mocked(listCreators);
@@ -127,7 +128,10 @@ type ProjectGridProps = {
   canDelete?: boolean;
   onProjectsChanged?: () => void;
   scrollElementRef?: React.RefObject<HTMLElement | null>;
-  /** The served group tree, when a case exercises the nested view. */
+  /**
+   * The served group tree. The grid no longer draws one (the project page's
+   * tree pane owns the structure), so a case passes it to prove it is ignored.
+   */
   groupTree?: ProjectGroupTree | null;
   /** The project row's asset_count, for the loaded-vs-total line. */
   projectAssetCount?: number;
@@ -308,6 +312,54 @@ function stagetopMembers(): Asset[] {
   ];
 }
 
+type MemberKind = "model" | "image" | "document" | "archive" | "other";
+
+/** The five member kinds the project page sections, with the suffix each one is read from. */
+const KIND_SUFFIXES: Record<MemberKind, readonly [ext: string, mime: string]> = {
+  model: ["stl", "model/stl"],
+  image: ["png", "image/png"],
+  document: ["pdf", "application/pdf"],
+  archive: ["zip", "application/zip"],
+  other: ["gcode", "application/octet-stream"],
+};
+
+/** One project member of a given kind, named and identified by that kind. */
+function memberOfKind(kind: MemberKind, index: number): Asset {
+  const id = `${kind}-${index}`;
+  const [ext, mime] = KIND_SUFFIXES[kind];
+  return {
+    id,
+    name: `${kind} ${index}`,
+    filename: `${id}.${ext}`,
+    mime,
+    size: 1000,
+    tags: [],
+    url: `/api/assets/${id}/file`,
+    thumb_url: `/api/assets/${id}/thumb`,
+    supporting_file_count: 0,
+  };
+}
+
+/**
+ * 60 parts, every kind present: 12 models, 8 images, 6 documents, 5 archives and
+ * 29 other files. The counts are sized so the section headings state each kind's
+ * count and the WHOLE Models grid is on screen, which is what lets a case compare
+ * the heading against the cards it holds.
+ */
+const KIND_COUNTS: Record<MemberKind, number> = {
+  model: 12,
+  image: 8,
+  document: 6,
+  archive: 5,
+  other: 29,
+};
+
+function mixedKindMembers(): Asset[] {
+  return (Object.keys(KIND_COUNTS) as MemberKind[]).flatMap(kind =>
+    Array.from({ length: KIND_COUNTS[kind] }, (_, index) => memberOfKind(kind, index + 1)),
+  );
+}
+
 /** Mounts the grid over the Stagetop shape: folders and 60 members loaded. */
 function renderStagetopProject(props: ProjectGridProps = {}) {
   listFoldersMock.mockResolvedValue(stagetopFolders);
@@ -331,6 +383,23 @@ function kindSection(kind: string): HTMLElement | null {
   return document.querySelector<HTMLElement>(`[data-project-kind="${kind}"]`);
 }
 
+/** One file-kind section; throws instead of returning null in a case that needs it. */
+function kindSectionOrThrow(kind: string): HTMLElement {
+  const section = kindSection(kind);
+  if (!section) throw new Error(`kind section ${kind} is not rendered`);
+  return section;
+}
+
+/** Every rendered file-kind section, in DOM order. */
+function kindSections(): HTMLElement[] {
+  return Array.from(document.querySelectorAll<HTMLElement>("[data-project-kind]"));
+}
+
+/** One section's `[data-kind-count]`: the loaded rows behind its heading. */
+function kindCount(section: HTMLElement): number {
+  return Number(section.querySelector("[data-kind-count]")?.textContent);
+}
+
 /** The asset ids of the cards rendered inside one element, in DOM order. */
 function cardIdsWithin(element: HTMLElement): string[] {
   return Array.from(element.querySelectorAll<HTMLElement>("[data-asset-id]")).map(
@@ -338,40 +407,26 @@ function cardIdsWithin(element: HTMLElement): string[] {
   );
 }
 
-/** Every rendered group header, in DOM (= served) order. */
-function groupHeaders(): HTMLElement[] {
-  return Array.from(document.querySelectorAll<HTMLElement>("[data-group-header]"));
+/** The asset ids of the project table's `<tr>`s, in DOM order. */
+function tableRowIds(): string[] {
+  return Array.from(
+    document.querySelectorAll<HTMLElement>("[data-asset-table] tbody tr[data-asset-id]"),
+  ).map(row => row.dataset.assetId as string);
 }
 
-/** One group header by its node name. */
-function groupHeader(name: string): HTMLElement {
-  const header = groupHeaders().find(
-    element => element.querySelector("span")?.textContent === name,
-  );
-  if (!header) throw new Error(`group ${name} is not rendered`);
-  return header;
-}
-
-/** The name/count pair every header shows. */
-function groupSummary(): { name: string | null; count: string | null }[] {
-  return groupHeaders().map(header => ({
-    name: header.querySelector("span")?.textContent ?? null,
-    count: header.querySelector("[data-group-count]")?.textContent ?? null,
-  }));
-}
-
-/** The Stagetop shape with the Core members loaded in a deliberately reversed order. */
-function stagetopMembersReversedCore(): Asset[] {
-  return [
-    ...Array.from({ length: 12 }, (_, index) => memberIn("f-core", 12 - index)),
-    ...Array.from({ length: 9 }, (_, index) => memberIn("f-acc", index + 1)),
-    ...Array.from({ length: 6 }, (_, index) => memberIn("f-legs", index + 1)),
-    ...Array.from({ length: 18 }, (_, index) => memberIn("f-play", index + 1)),
-    ...Array.from({ length: 15 }, (_, index) => memberIn("f-wave15", index + 1)),
-  ];
+/** Switches the toolbar's Grid/List control. */
+function chooseView(name: "Grid" | "List"): void {
+  const view = screen.getByRole("radiogroup", { name: "View" });
+  fireEvent.click(within(view).getByRole("radio", { name }));
 }
 
 beforeEach(() => {
+  // The view toggle persists in sessionStorage. These cases are about the GRID
+  // body and the grouped sorts, so they pin the Library's own first view
+  // explicitly: a project page's first view is the TABLE (the grid is the legacy
+  // one), and a case that asked for the list must not leave the next one
+  // rendering rows.
+  sessionStorage.setItem(VIEW_MODE_STORAGE_KEY, "grid");
   listAssetsMock.mockReset();
   listCreatorsMock.mockReset();
   listProjectAssetsMock.mockReset();
@@ -391,7 +446,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("AssetGrid in project mode", () => {
-  it("lists project assets through listProjectAssets and reads the folder tree for the group tree", async () => {
+  it("lists project assets through listProjectAssets and reads the folders for the folder axis", async () => {
     projectGrid();
 
     await screen.findByText("Calibration cube");
@@ -404,9 +459,9 @@ describe("AssetGrid in project mode", () => {
     });
     expect(listAssetsMock).not.toHaveBeenCalled();
     // Mf-aaqi reverses the old "never touches folders" invariant on purpose:
-    // project mode reads the tree for the grouped sorts, and the tree never
-    // scopes the listing (membership does). The nested view now comes from the
-    // served group tree, not from this folder list.
+    // project mode reads the folders for the grouped sorts, and the tree never
+    // scopes the listing (membership does). The project's own STRUCTURE is the
+    // page's tree pane now, not anything this grid draws.
     expect(listFoldersMock).toHaveBeenCalled();
     // Tag chips follow the open project now (Mf-o4vi), so they carry its id.
     expect(listTagsMock).toHaveBeenCalledWith({
@@ -422,39 +477,73 @@ describe("AssetGrid in project mode", () => {
     });
   });
 
-  it("groups a project's parts into the served group tree, one header per node", async () => {
-    renderStagetopProject({ groupTree: stagetopTree() });
+  it("lists a project's parts as five file-kind sections in the grid, and as the project table in the list", async () => {
+    const members = mixedKindMembers();
+    listProjectAssetsMock.mockResolvedValue({ items: members, hasMore: false });
 
-    await waitFor(() => expect(groupHeaders().length).toBeGreaterThan(0));
-    // All 60 parts arrive in ONE page: the headers count the loaded rows, so a
-    // screenful-sized first page would under-report every group.
+    renderProjectGrid({ groupTree: stagetopTree() });
+
+    await waitFor(() => expect(kindSections().length).toBeGreaterThan(0));
+    // All 60 parts arrive in ONE page: the sections count the loaded rows, so a
+    // screenful-sized first page would under-report every kind.
     expect(listProjectAssetsMock.mock.calls[0][0]).toMatchObject({ limit: 1000 });
 
-    // Collapsed top level: the served order, and each node's served subtree
-    // count - the first wave reports everything inside it even when collapsed.
-    expect(groupSummary()).toEqual([
-      { name: "StageTop Wave One - Personal Use", count: "45" },
-      { name: "Wave 1.5", count: "15" },
+    // The grid is the five fixed kind sections, in the backend's role order,
+    // each counting the loaded rows behind its heading.
+    expect(kindSections().map(section => section.dataset.projectKind)).toEqual([
+      "models",
+      "images",
+      "documents",
+      "archives",
+      "other",
     ]);
+    expect(kindSections().map(kindCount)).toEqual([12, 8, 6, 5, 29]);
+    // The counts partition the loaded page: 60 parts, each counted once.
+    const counts = kindSections().map(kindCount);
+    expect(counts.reduce((sum, count) => sum + count, 0)).toBe(members.length);
 
-    // Expanding reveals the children in served order, with their own counts.
-    fireEvent.click(groupHeader("StageTop Wave One - Personal Use"));
-    expect(groupSummary()).toEqual([
-      { name: "StageTop Wave One - Personal Use", count: "45" },
-      { name: "Accessories", count: "9" },
-      { name: "Core", count: "12" },
-      { name: "Legs", count: "6" },
-      { name: "PlayTiles", count: "18" },
-      { name: "Wave 1.5", count: "15" },
-    ]);
+    // The Models section's cards ARE the models behind its heading's count.
+    const models = kindSectionOrThrow("models");
+    expect(cardIdsWithin(models)).toHaveLength(kindCount(models));
 
-    // Opening a group is local state: it renders that node's cards and asks the
-    // server for nothing.
-    const listingCalls = listProjectAssetsMock.mock.calls.length;
-    fireEvent.click(groupHeader("Core"));
-    fireEvent.click(groupHeader("Wave 1.5"));
-    expect(document.querySelectorAll("[data-asset-id]")).toHaveLength(27);
-    expect(listProjectAssetsMock).toHaveBeenCalledTimes(listingCalls);
+    // No group tree comes out of the grid, even with one served to it: the
+    // project's STRUCTURE is the page's tree pane now, and two trees would be
+    // two answers to "what is in this project".
+    expect(document.querySelector("[data-group-tree]")).toBeNull();
+    expect(document.querySelector("[data-group-node]")).toBeNull();
+    expect(document.querySelector("[data-group-header]")).toBeNull();
+
+    // The list view IS the project table - the promise this screen makes: every
+    // member a row, in the loaded order, under the project's own columns.
+    chooseView("List");
+
+    const table = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>(
+        '[data-asset-table][data-asset-table-variant="project"]',
+      );
+      if (!found) throw new Error("project table not rendered");
+      return found;
+    });
+    expect(kindSections()).toEqual([]);
+
+    const headers = Array.from(table.querySelectorAll("thead th")).map(header =>
+      (header.textContent ?? "").replace(/\s*[\u2191\u2193]$/, "").trim(),
+    );
+    expect(headers).toEqual(["", "Name", "Group", "Ext", "Size", ""]);
+
+    // The table is the same virtualised one the Library uses, so it paints the
+    // window of rows for the loaded members in order; the bottom spacer carries
+    // the rest of them.
+    await waitFor(() => expect(tableRowIds().length).toBeGreaterThan(0));
+    expect(tableRowIds()).toEqual(
+      members.slice(0, tableRowIds().length).map(member => member.id),
+    );
+    expect(
+      Array.from(table.querySelectorAll<HTMLElement>("tbody tr[data-row-index]")).map(row =>
+        Number(row.dataset.rowIndex),
+      ),
+    ).toEqual(tableRowIds().map((_, index) => index));
+    expect(table.querySelector('[data-virtual-spacer="bottom"]')).not.toBeNull();
   });
 
   it("states the loaded total against the project total and pages by the 1000-part page size", async () => {
@@ -495,31 +584,21 @@ describe("AssetGrid in project mode", () => {
     expect(document.querySelector("[data-kind-loaded-of]")).toBeNull();
   });
 
-  it("keeps the loaded order inside a group across a sort refetch", async () => {
-    const loaded = stagetopMembersReversedCore();
+  it("keeps the loaded order in the project table across a sort refetch", async () => {
+    const loaded = stagetopMembers();
     listProjectAssetsMock.mockResolvedValue({ items: loaded, hasMore: false });
 
-    renderProjectGrid({ groupTree: stagetopTree() });
+    renderProjectGrid();
 
-    const corePath = "StageTop Wave One - Personal Use/Core";
-    await waitFor(() => expect(groupHeaders()).toHaveLength(2));
-    fireEvent.click(groupHeader("StageTop Wave One - Personal Use"));
-    fireEvent.click(groupHeader("Core"));
+    await waitFor(() => expect(kindSection("models")).toBeTruthy());
+    chooseView("List");
+    await waitFor(() => expect(tableRowIds().length).toBeGreaterThan(0));
 
-    const coreCards = () => {
-      const node = document.querySelector<HTMLElement>(`[data-group-node="${corePath}"]`);
-      if (!node) throw new Error("Core group vanished");
-      return node;
-    };
-
-    const loadedCoreIds = loaded
-      .filter(item => item.folder_id === "f-core")
-      .map(item => item.id);
-    // The DOM follows the loaded (server) order, not the alphabetical filename
-    // order.
-    expect(cardIdsWithin(coreCards())).toEqual(loadedCoreIds);
-    expect(cardIdsWithin(coreCards())).not.toEqual(
-      [...loadedCoreIds].sort((a, b) => a.localeCompare(b)),
+    const loadedIds = loaded.map(item => item.id);
+    // The rows follow the loaded (server) order, not the alphabetical name order.
+    expect(tableRowIds()).toEqual(loadedIds.slice(0, tableRowIds().length));
+    expect(tableRowIds()).not.toEqual(
+      [...loadedIds].sort((a, b) => a.localeCompare(b)).slice(0, tableRowIds().length),
     );
 
     const reversed = [...loaded].reverse();
@@ -531,9 +610,11 @@ describe("AssetGrid in project mode", () => {
         expect.objectContaining({ sort: "size" }),
       ),
     );
+    // The refetched order replaces the loaded one: the table is the server's
+    // listing, not a second opinion sorted in the browser.
     await waitFor(() =>
-      expect(cardIdsWithin(coreCards())).toEqual(
-        reversed.filter(item => item.folder_id === "f-core").map(item => item.id),
+      expect(tableRowIds()).toEqual(
+        reversed.map(item => item.id).slice(0, tableRowIds().length),
       ),
     );
   });
@@ -545,7 +626,7 @@ describe("AssetGrid in project mode", () => {
 
     fireEvent.change(sortSelect(), { target: { value: "type" } });
 
-    // The five kind sections (and the group tree inside Models) are gone: the
+    // The five kind sections (and the Models grid inside them) are gone: the
     // server-sort guard held, and the grouped File type branch renders instead
     // under its own STL heading.
     await waitFor(() => expect(document.querySelector("[data-project-kind]")).toBeNull());
@@ -586,7 +667,7 @@ describe("AssetGrid in project mode", () => {
     expect(screen.queryByRole("radiogroup", { name: "Filter by folder" })).toBeNull();
   });
 
-  it("falls back to the flat grid when the project's folder tree cannot be read and no group tree was served", async () => {
+  it("falls back to the plain grid when the project's folder tree cannot be read", async () => {
     // `handleApiError` reports the failure through console.error; keep the
     // output clean while still letting the toast assertion see the report.
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});

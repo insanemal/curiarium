@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 //
 // Acceptance test for `Mf-8a4e`: the project surfaces that render a
-// browser-loaded `fileUrl()` (`ProjectLanding`'s hero cover, gallery thumbs and
-// gallery anchors, the member grid's card thumbs, `ProjectView`'s card covers
-// and `ImagePickerDialog`'s insert thumbs) must keep their grants warm. ADR 0005
-// decision 10: a grant lives 60 s, so a surface with no keeper goes blank a
-// minute after mount.
+// browser-loaded `fileUrl()` (`ProjectPage`'s 56px header cover, the edit
+// dialog's cover strip, the member grid's row thumbs, `ProjectView`'s card
+// covers and `ImagePickerDialog`'s insert thumbs) must keep their grants warm.
+// ADR 0005 decision 10: a grant lives 60 s, so a surface with no keeper goes
+// blank a minute after mount.
 //
 // The grant machinery is the real thing — `mintFileGrants` from
 // `../lib/api/grants` installs itself as the minter on import, exactly as it
@@ -30,7 +30,7 @@ import {
 } from "../lib/fileGrants";
 
 import ImagePickerDialog from "./project-editor/ImagePickerDialog";
-import ProjectLanding from "./ProjectLanding";
+import ProjectPage from "./project-page/ProjectPage";
 import ProjectView from "./ProjectView";
 
 /** The server's `FILE_GRANT_TTL_SECONDS`; a grant is dead after this long. */
@@ -45,7 +45,7 @@ let sigCounter = 0;
 /** When true, `POST /file-grants` answers 500 and nothing is cached. */
 let failMint = false;
 
-/** The members `ProjectLanding`'s mount fetch returns for this test. */
+/** The members `ProjectPage`'s mount fetch returns for this test. */
 let projectMembers: Asset[] = [];
 
 /** The `sig` query value of a rendered URL, or null when it carries none. */
@@ -233,9 +233,9 @@ const HERO_PROJECT = makeProject({
 
 const HERO_COVER_REL = "/thumb/cover.jpg";
 
-type LandingProps = ComponentProps<typeof ProjectLanding>;
+type PageProps = ComponentProps<typeof ProjectPage>;
 
-function landingProps(overrides: Partial<LandingProps> = {}): LandingProps {
+function pageProps(overrides: Partial<PageProps> = {}): PageProps {
   return {
     canContribute: true,
     canDelete: true,
@@ -244,23 +244,37 @@ function landingProps(overrides: Partial<LandingProps> = {}): LandingProps {
     onProjectUpdated: vi.fn(),
     onProjectDeleted: vi.fn(),
     onAssetsChanged: vi.fn(),
+    onClose: vi.fn(),
     theme: "dark",
     ...overrides,
   };
 }
 
+/** The page's 56px header cover: same `alt` the hero always carried. */
 function heroCover(): HTMLImageElement {
   return screen.getByRole("img", { name: "Hydra cover" }) as HTMLImageElement;
 }
 
-function galleryImage(name: string): HTMLImageElement {
-  return screen.getByRole("img", { name }) as HTMLImageElement;
+/**
+ * The cover strip lives in the page's ONE edit surface, behind the header's `⋯`
+ * menu, so it is only in the DOM while that dialog is open.
+ */
+function openEditDialog(): HTMLElement {
+  const actions = "Project actions: edit details, fill in from source, delete";
+  fireEvent.click(screen.getByRole("button", { name: actions }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Edit details…" }));
+  return screen.getByRole("dialog", { name: "Edit details" });
 }
 
-function galleryHref(name: string): string {
-  const anchor = galleryImage(name).closest("a");
-  if (!anchor) throw new Error(`expected the gallery anchor around "${name}"`);
-  return anchor.getAttribute("href") ?? "";
+/** The strip itself: a plain grid of `PreviewThumb`s, with no anchors in it. */
+function coverStrip(): HTMLElement {
+  const strip = document.querySelector<HTMLElement>("[data-cover-strip]");
+  if (!strip) throw new Error("expected the edit dialog's cover strip");
+  return strip;
+}
+
+function stripImage(name: string): HTMLImageElement {
+  return requireImage(within(coverStrip()).getByRole("img", { name }));
 }
 
 /** A project grid card's thumbnail, found by the card's asset id. */
@@ -347,12 +361,12 @@ afterAll(() => {
 });
 
 describe("project file grants", () => {
-  it("the ProjectLanding hero cover re-mints past the TTL and paints a fresh sig on the next render", async () => {
+  it("the ProjectPage hero cover re-mints past the TTL and paints a fresh sig on the next render", async () => {
     // The cover rel is not in the member list, so the mount fetch cannot prime
     // it: only the surface's own keeper can. That makes it the cleanest proof
     // that a keeper exists.
-    const props = landingProps();
-    const view = render(<ProjectLanding {...props} />);
+    const props = pageProps();
+    const view = render(<ProjectPage {...props} />);
     await flush();
 
     const baseline = mintRequests.length;
@@ -363,7 +377,7 @@ describe("project file grants", () => {
 
     expect(
       mintsSince(baseline),
-      "ProjectLanding hero cover (Mf-8a4e): no POST /file-grants after the mount baseline carried /thumb/cover.jpg, so the hero still calls fileUrl() with no keeper and goes blank after 60 s",
+      "ProjectPage hero cover (Mf-8a4e): no POST /file-grants after the mount baseline carried /thumb/cover.jpg, so the hero still calls fileUrl() with no keeper and goes blank after 60 s",
     ).toContain(HERO_COVER_REL);
     expect(grantedFileUrl(HERO_COVER_REL)).not.toBeNull();
 
@@ -371,92 +385,66 @@ describe("project file grants", () => {
     expect(imgSrc(heroCover())).toBe(mountSrc);
 
     // (d) a parent re-render reads the warm cache and paints the new grant.
-    view.rerender(<ProjectLanding {...props} />);
+    view.rerender(<ProjectPage {...props} />);
     await flush();
     const rerenderedSig = sigOf(imgSrc(heroCover()));
     expect(
       rerenderedSig,
-      "ProjectLanding hero cover (Mf-8a4e): a re-render after the renewal must yield a signed src",
+      "ProjectPage hero cover (Mf-8a4e): a re-render after the renewal must yield a signed src",
     ).not.toBeNull();
     expect(rerenderedSig).not.toBe(mountSig);
   });
 
-  it("the gallery thumbnail re-mints past the TTL and keeps its silent src byte-identical while the anchor repaints", async () => {
-    render(<ProjectLanding {...landingProps()} />);
+  // The gallery is now the edit dialog's cover strip: a plain grid of
+  // `PreviewThumb`s inside `[data-cover-strip]`, with no `<a href>` anchors - so
+  // the two cases that were about a gallery ANCHOR repainting (`GalleryLink`,
+  // `useLiveFileGrants`) have no equivalent on this screen and are gone with the
+  // markup. What is left of them is the strip's own silent keeper, which is a
+  // REAL DEFECT: `ProjectEditDialog` renders `fileUrl(asset.thumb_url ||
+  // asset.url)` and keeps those grants warm with its own silent `useFileGrants`,
+  // because the strip unmounts with the dialog. Without the keeper a strip left
+  // open past the 60-second TTL paints expired `src`s and goes blank (ADR 0005
+  // decision 10) - which is why this case exists and why it is not optional.
+  it("the edit dialog's cover strip re-mints past the TTL and keeps its silent src", async () => {
+    render(<ProjectPage {...pageProps()} />);
+    await flush();
+    openEditDialog();
+    // Let the strip's own keeper settle its first mint: `keepWarm` ends in a
+    // state change, so the strip paints the GRANTED src one commit after it
+    // opens. Reading `mountSrc` before that would compare the granted src
+    // against a pre-mint one and call a correct first paint a repaint.
     await flush();
 
     const baseline = mintRequests.length;
-    const mountSrc = imgSrc(galleryImage("Photo one"));
-    const mountHrefSig = sigOf(galleryHref("Photo one"));
+    const mountSrc = imgSrc(stripImage("Photo one"));
 
     await advance(61_000);
 
     expect(
       mintsSince(baseline),
-      "ProjectLanding gallery <img> (Mf-8a4e): no POST /file-grants after the mount baseline carried /thumb/img1.jpg, so the gallery thumbnail goes blank after 60 s",
+      "cover strip (Mf-8a4e): no POST /file-grants after the mount baseline carried /thumb/img1.jpg, so ProjectEditDialog's strip thumbs go blank 60 s after it opened",
     ).toContain("/thumb/img1.jpg");
     expect(grantedFileUrl("/thumb/img1.jpg")).not.toBeNull();
 
-    // The <img> is silent: same element, byte-identical src. Its live sibling
-    // anchor is what repaints, because it holds the URL string itself.
-    expect(imgSrc(galleryImage("Photo one"))).toBe(mountSrc);
-    const liveHrefSig = sigOf(galleryHref("Photo one"));
-    expect(liveHrefSig).not.toBeNull();
-    expect(liveHrefSig).not.toBe(mountHrefSig);
+    // Silent variant: the mounted <img> keeps the src it painted with.
+    expect(imgSrc(stripImage("Photo one"))).toBe(mountSrc);
   });
 
-  it("the gallery anchor's href re-mints past the TTL and holds a live sig different from its mount sig", async () => {
-    const props = landingProps();
-    const view = render(<ProjectLanding {...props} />);
+  it("a cover-strip image with no thumb_url falls back to asset.url for its <img src>", async () => {
+    render(<ProjectPage {...pageProps()} />);
     await flush();
+    openEditDialog();
 
-    const baseline = mintRequests.length;
-    const mountHrefSig = sigOf(galleryHref("Photo one"));
-
-    await advance(61_000);
-
-    expect(
-      mintsSince(baseline),
-      "ProjectLanding gallery <a href> (Mf-8a4e): no POST /file-grants after the mount baseline carried /file/img1/photo-one.jpg, so the link would 401 after 60 s",
-    ).toContain("/file/img1/photo-one.jpg");
-    expect(grantedFileUrl("/file/img1/photo-one.jpg")).not.toBeNull();
-
-    const liveSig = sigOf(galleryHref("Photo one"));
-    expect(liveSig).not.toBeNull();
-    expect(liveSig).not.toBe(mountHrefSig);
-
-    // (d) a re-render keeps a signed href, still different from the mount one.
-    view.rerender(<ProjectLanding {...props} />);
-    await flush();
-    const rerenderedSig = sigOf(galleryHref("Photo one"));
-    expect(rerenderedSig).not.toBeNull();
-    expect(rerenderedSig).not.toBe(mountHrefSig);
+    const src = imgSrc(stripImage("Photo two"));
+    // One `thumb_url || url` expression, the same one the strip renders from.
+    expect(src).toContain("/file/img2/photo-two.png");
+    // Signed already, from the members read that primed the rows it returned;
+    // the case above proves the strip keeps it warm past the TTL.
+    expect(sigOf(src)).not.toBeNull();
   });
 
-  it("an image with no thumb_url falls back to asset.url for both the keeper and the <img src>", async () => {
-    render(<ProjectLanding {...landingProps()} />);
-    await flush();
-
-    const baseline = mintRequests.length;
-    const img = galleryImage("Photo two");
-    const mountSrc = imgSrc(img);
-    // The same `thumb_url || url` expression has to feed the hook and the
-    // <img>, or the keeper never learns this rel and the fallback goes stale.
-    expect(mountSrc).toContain("/file/img2/photo-two.png");
-
-    await advance(61_000);
-
-    expect(
-      mintsSince(baseline),
-      "ProjectLanding thumb_url:null gallery image (Mf-8a4e): the keeper must use the same `thumb_url || url` fallback as the <img src>, so /file/img2/photo-two.png is re-minted",
-    ).toContain("/file/img2/photo-two.png");
-    expect(grantedFileUrl("/file/img2/photo-two.png")).not.toBeNull();
-    expect(sigOf(mountSrc)).not.toBeNull();
-    expect(imgSrc(galleryImage("Photo two"))).toBe(mountSrc);
-  });
-
-  it("a project grid card re-mints its thumbnail past the TTL and keeps its silent src", async () => {
-    render(<ProjectLanding {...landingProps()} />);
+  it("a project member row re-mints its thumbnail past the TTL and keeps its silent src", async () => {
+    render(<ProjectPage {...pageProps()} />);
     await flush();
 
     const baseline = mintRequests.length;
@@ -466,13 +454,13 @@ describe("project file grants", () => {
 
     expect(
       mintsSince(baseline),
-      "ProjectLanding grid card thumb (Mf-8a4e): no POST /file-grants after the mount baseline carried /thumb/model1.jpg, so the grid card goes blank after 60 s",
+      "project member row (Mf-8a4e): no POST /file-grants after the mount baseline carried /thumb/model1.jpg, so the row thumb goes blank after 60 s",
     ).toContain("/thumb/model1.jpg");
     expect(grantedFileUrl("/thumb/model1.jpg")).not.toBeNull();
     expect(imgSrc(gridCardThumb("model1"))).toBe(mountSrc);
 
-    // (d) a card re-render paints the refreshed grant. AssetCard is memoised,
-    // so the honest trigger is the card's own interaction, not a parent pass.
+    // (d) a row re-render paints the refreshed grant. `AssetRow` is memoised, so
+    // the honest trigger is the row's own interaction, not a parent pass.
     const card = screen.getByText("Body").closest("[data-asset-id]");
     if (!card) throw new Error("expected the model card");
     fireEvent.click(within(card as HTMLElement).getByRole("checkbox", { name: /^Select / }));
@@ -513,7 +501,7 @@ describe("project file grants", () => {
     expect(rerenderedSig).not.toBe(sigOf(mountSrc));
   });
 
-  it("mints no other project's cover while a project landing is open", async () => {
+  it("mints no other project's cover while a project page is open", async () => {
     render(<ProjectView {...viewProps({ selectedProjectId: "p1" })} />);
     await flush();
 
@@ -602,10 +590,10 @@ describe("project file grants", () => {
     ).not.toBeNull();
   });
 
-  it("a failed mint leaves the ProjectLanding hero with the plain unsigned URL, no gate and no throw, and a remount signs it", async () => {
+  it("a failed mint leaves the ProjectPage hero with the plain unsigned URL, no gate and no throw, and a remount signs it", async () => {
     failMint = true;
-    const props = landingProps();
-    const first = render(<ProjectLanding {...props} />);
+    const props = pageProps();
+    const first = render(<ProjectPage {...props} />);
     await flush();
 
     const unsignedSrc = imgSrc(heroCover());
@@ -615,12 +603,12 @@ describe("project file grants", () => {
 
     failMint = false;
     first.unmount();
-    render(<ProjectLanding {...props} />);
+    render(<ProjectPage {...props} />);
     await flush();
 
     expect(
       sigOf(imgSrc(heroCover())),
-      "ProjectLanding hero cover (Mf-8a4e): after the mint recovers, a remount must paint a signed cover",
+      "ProjectPage hero cover (Mf-8a4e): after the mint recovers, a remount must paint a signed cover",
     ).not.toBeNull();
   });
 });

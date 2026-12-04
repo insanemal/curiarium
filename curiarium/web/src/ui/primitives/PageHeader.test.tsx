@@ -97,6 +97,58 @@ describe("PageHeader markup", () => {
     expect(container.querySelector(".page-head")).not.toBeNull();
     expect(heading()).toBeNull();
   });
+
+  it("renders the leading face between the trail and the titles", () => {
+    // The project page's 56px cover is a property of the row the page is about,
+    // so it sits on the title row - after the trail and BEFORE the titles, never
+    // in a second header block of its own (CRITIQUE F18).
+    render(
+      <PageHeader
+        crumbs={[{ label: "Projects", to: "/projects" }, { label: "Hydra" }]}
+        leading={<span data-cover />}
+        title="Hydra"
+      />,
+    );
+
+    const slots = Array.from((document.querySelector(".page-head") as HTMLElement).children);
+    expect(slots).toHaveLength(3);
+    expect(slots[0].className).toBe("page-trail");
+    expect(slots[1].hasAttribute("data-cover")).toBe(true);
+    expect(slots[2].className).toBe("titles");
+  });
+
+  it("wraps the trail in .page-trail inside .page-head, and renders no trail when there is none", () => {
+    // The trail sits on its own line inside the wrap-able header row: a trail
+    // loose in `.page-head` would share the title's line and squeeze the cover.
+    const { container, rerender } = render(
+      <PageHeader
+        crumbs={[{ label: "Projects", to: "/projects" }, { label: "Hydra" }]}
+        title="Hydra"
+      />,
+    );
+
+    const head = container.querySelector(".page-head") as HTMLElement;
+    const trail = Array.from(head.children).find(child => child.className === "page-trail");
+    expect(trail).toBeTruthy();
+    expect(trail?.querySelector('[aria-label="Breadcrumb"]')).not.toBeNull();
+
+    rerender(<PageHeader title="Hydra" />);
+    expect(container.querySelector(".page-trail")).toBeNull();
+  });
+
+  it("appends className to the .page-head row, and leaves it alone when omitted", () => {
+    // The object header centres; that is the caller's layout, not a second
+    // header component.
+    const { container, rerender } = render(<PageHeader title="Hydra" className="is-object" />);
+
+    const head = container.querySelector(".page-head") as HTMLElement;
+    expect(head.classList.contains("page-head")).toBe(true);
+    expect(head.classList.contains("is-object")).toBe(true);
+    expect(head.className).toBe("page-head is-object");
+
+    rerender(<PageHeader title="Hydra" />);
+    expect((container.querySelector(".page-head") as HTMLElement).className).toBe("page-head");
+  });
 });
 
 describe("PageHeader focus contract", () => {

@@ -38,16 +38,26 @@ function browserSession(): Storage | null {
 }
 
 /**
- * The stored preference, or {@link DEFAULT_VIEW_MODE}. Only an exact `"list"`
- * opts in: an absent key, an unknown value or a case mismatch all read as
- * `grid`, which is the design's default for a fresh session.
+ * The stored preference, or `fallback` when nothing usable is stored.
+ *
+ * Only an exact `"list"` or `"grid"` is a preference: an absent key, an unknown
+ * value or a case mismatch all read as the fallback, so a fresh session shows
+ * what its screen is for.
+ *
+ * The fallback exists because the two screens want different FIRST views and the
+ * same preference afterwards: the Library's files are pictures, so its fresh
+ * session is a grid, while a project is a listing whose questions are "which of
+ * these 249 files is the 446 MB ZIP", so its fresh session is the table. Once the
+ * operator picks a view, that choice wins on both - it is one session preference,
+ * not two, which is why this is a fallback and not a second key.
  */
-export function readStoredViewMode(): ViewMode {
+export function readStoredViewMode(fallback: ViewMode = DEFAULT_VIEW_MODE): ViewMode {
   try {
     const stored = browserSession()?.getItem(VIEW_MODE_STORAGE_KEY) ?? null;
-    return stored === "list" ? "list" : DEFAULT_VIEW_MODE;
+    if (stored === "list" || stored === "grid") return stored;
+    return fallback;
   } catch {
-    return DEFAULT_VIEW_MODE;
+    return fallback;
   }
 }
 
@@ -73,9 +83,16 @@ export function subscribeViewMode(listener: ViewModeListener): () => void {
   };
 }
 
-/** The current view mode and the one way to change it. */
-export function useViewMode(): [ViewMode, (mode: ViewMode) => void] {
-  const [mode, setMode] = useState<ViewMode>(() => readStoredViewMode());
+/**
+ * The current view mode and the one way to change it.
+ *
+ * `fallback` is what a session with no stored preference shows: the Library's
+ * grid or the project page's table (see `readStoredViewMode`).
+ */
+export function useViewMode(
+  fallback: ViewMode = DEFAULT_VIEW_MODE,
+): [ViewMode, (mode: ViewMode) => void] {
+  const [mode, setMode] = useState<ViewMode>(() => readStoredViewMode(fallback));
   useEffect(() => subscribeViewMode(setMode), []);
   return [mode, setViewMode];
 }

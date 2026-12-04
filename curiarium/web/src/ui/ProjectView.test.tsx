@@ -20,8 +20,8 @@ import {
 
 import type { Project } from "../lib/api";
 
-/** The props the landing page is contractually handed by `ProjectView`. */
-type LandingProps = {
+/** The props the project page is contractually handed by `ProjectView`. */
+type PageProps = {
   canContribute: boolean;
   canDelete: boolean;
   project: Project;
@@ -29,7 +29,9 @@ type LandingProps = {
   onProjectUpdated: (project: Project) => void;
   onProjectDeleted: (id: string) => void;
   onAssetsChanged: () => void;
-  onFoldersChanged: () => void;
+  /** The page's one way out; `ProjectView`'s close handler, in the panes's hands. */
+  onClose: () => void;
+  onFoldersChanged?: () => void;
   onUnauthorized?: () => void;
   scrollElementRef?: RefObject<HTMLElement | null>;
 };
@@ -40,39 +42,54 @@ vi.mock("../lib/api", () => ({
   UnauthorizedError: class UnauthorizedError extends Error {},
 }));
 
-// The landing page is its own component: stub it to a marker plus the props it
+// The project page is its own component: stub it to a marker plus the props it
 // received, so the tests can prove `ProjectView` forwarded every callback.
-// `withDialog` lets a test nest a modal, the way a delete ConfirmDialog does in
-// the real page.
-const landingState = vi.hoisted(() => ({
+//
+// The stub wears the page's own chrome, because that chrome is now the PAGE's and
+// no longer this pane's: the `PageHeader` primitive carries the trail, the Back
+// control and the marked `h1` exactly as the real page's header does. Rendering
+// the real primitive (rather than a hand-rolled trail) is what keeps the
+// breadcrumb order, the `aria-current` crumb and the route-change focus contract
+// observable from here. `withDialog` lets a test nest a modal, the way the edit
+// dialog does in the real page.
+const pageState = vi.hoisted(() => ({
   withDialog: false,
-  received: null as LandingProps | null,
+  received: null as PageProps | null,
 }));
 
-vi.mock("./ProjectLanding", () => ({
-  default: (props: LandingProps) => {
-    landingState.received = props;
+vi.mock("./project-page/ProjectPage", () => ({
+  default: (props: PageProps) => {
+    pageState.received = props;
     return (
-      <div data-testid="project-landing">
-        {/* The real landing marks its own `h1` for the route-change focus
-            contract (`PageHeader` focuses `[data-page-heading]` when it renders
-            no title of its own). The stand-in has to carry the marker or the
-            contract is unobservable here. */}
-        <h1 tabIndex={-1} data-page-heading>
-          {props.project.name}
-        </h1>
-        landing:{props.project.id}
-        {landingState.withDialog && (
+      <>
+        <PageHeader
+          crumbs={[{ label: "Projects", to: projectsHref() }, { label: props.project.name }]}
+          back={
+            <button
+              type="button"
+              onClick={props.onClose}
+              aria-label="Back to projects"
+              className="text-xs text-muted hover:text-foreground"
+            >
+              ← All projects
+            </button>
+          }
+          title={props.project.name}
+          titleSize="object"
+        />
+        <div data-testid="project-page">page:{props.project.id}</div>
+        {pageState.withDialog && (
           <div role="dialog" aria-label="Delete file?">
             <button type="button">Delete</button>
           </div>
         )}
-      </div>
+      </>
     );
   },
 }));
 
 import ProjectView from "./ProjectView";
+import PageHeader from "./primitives/PageHeader";
 import { createProject, UnauthorizedError } from "../lib/api";
 import { projectsHref } from "../lib/route";
 import { getToasts, resetToasts } from "../lib/toast";
@@ -155,7 +172,7 @@ function Harness({
   }, [onCloseProject]);
 
   // Delete closes in the same update that drops the row, exactly like
-  // `App.handleProjectDeleted`: the landing that held focus is gone either way.
+  // `App.handleProjectDeleted`: the page that held focus is gone either way.
   const remove = useCallback(
     (id: string) => {
       onProjectDeleted?.(id);
@@ -193,13 +210,13 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  landingState.withDialog = false;
-  landingState.received = null;
+  pageState.withDialog = false;
+  pageState.received = null;
   cleanup();
 });
 
 describe("ProjectView", () => {
-  it("forwards the scroll container ref to the landing grid", () => {
+  it("forwards the scroll container ref to the project page's file grid", () => {
     const scrollElementRef = createRef<HTMLElement>();
     render(
       <ProjectView
@@ -207,7 +224,7 @@ describe("ProjectView", () => {
       />,
     );
 
-    expect(landingState.received?.scrollElementRef).toBe(scrollElementRef);
+    expect(pageState.received?.scrollElementRef).toBe(scrollElementRef);
   });
 
   it("shows a loading line while the project list is null", () => {
@@ -298,18 +315,18 @@ describe("ProjectView", () => {
     expect(card.querySelector("a")).toBeNull();
   });
 
-  it("renders the landing page for the open project", () => {
+  it("renders the project page for the open project", () => {
     render(
       <ProjectView {...viewProps({ selectedProjectId: "p1", assetsVersion: 7 })} />,
     );
 
-    expect(screen.getByTestId("project-landing").textContent).toContain("landing:p1");
-    expect(landingState.received?.project.id).toBe("p1");
-    expect(landingState.received?.assetsVersion).toBe(7);
+    expect(screen.getByTestId("project-page").textContent).toContain("page:p1");
+    expect(pageState.received?.project.id).toBe("p1");
+    expect(pageState.received?.assetsVersion).toBe(7);
     expect(screen.queryByRole("heading", { name: "Projects" })).toBeNull();
   });
 
-  it("forwards the landing page's callbacks to its own props", () => {
+  it("forwards the project page's callbacks to its own props", () => {
     const onProjectUpdated = vi.fn();
     const onProjectDeleted = vi.fn();
     const onAssetsChanged = vi.fn();
@@ -328,39 +345,39 @@ describe("ProjectView", () => {
       />,
     );
 
-    const landing = landingState.received;
-    if (!landing) throw new Error("landing page did not render");
+    const page = pageState.received;
+    if (!page) throw new Error("project page did not render");
 
     const renamed = makeProject({ name: "Hydra v2" });
-    landing.onProjectUpdated(renamed);
+    page.onProjectUpdated(renamed);
     expect(onProjectUpdated).toHaveBeenCalledWith(renamed);
 
-    landing.onProjectDeleted("p1");
+    page.onProjectDeleted("p1");
     expect(onProjectDeleted).toHaveBeenCalledWith("p1");
 
-    landing.onAssetsChanged();
+    page.onAssetsChanged();
     expect(onAssetsChanged).toHaveBeenCalledTimes(1);
 
     // The arrange door's folder bump is forwarded as the same callback identity.
-    expect(landing.onFoldersChanged).toBe(onFoldersChanged);
+    expect(page.onFoldersChanged).toBe(onFoldersChanged);
 
-    expect(landing.onUnauthorized).toBe(onUnauthorized);
+    expect(page.onUnauthorized).toBe(onUnauthorized);
   });
 
-  it("forwards the contribute and delete capabilities to the landing page for each role", () => {
+  it("forwards the contribute and delete capabilities to the project page for each role", () => {
     const { rerender } = render(
       <ProjectView {...viewProps({ selectedProjectId: "p1" })} />,
     );
-    expect(landingState.received?.canContribute).toBe(true);
-    expect(landingState.received?.canDelete).toBe(true);
+    expect(pageState.received?.canContribute).toBe(true);
+    expect(pageState.received?.canDelete).toBe(true);
 
     rerender(
       <ProjectView
         {...viewProps({ canContribute: false, canDelete: false, selectedProjectId: "p1" })}
       />,
     );
-    expect(landingState.received?.canContribute).toBe(false);
-    expect(landingState.received?.canDelete).toBe(false);
+    expect(pageState.received?.canContribute).toBe(false);
+    expect(pageState.received?.canDelete).toBe(false);
   });
 
   it("closes via the Back button", () => {
@@ -395,7 +412,7 @@ describe("ProjectView", () => {
 
   it("ignores Escape while a dialog inside the project is open", () => {
     const onCloseProject = vi.fn();
-    landingState.withDialog = true;
+    pageState.withDialog = true;
     render(
       <ProjectView {...viewProps({ selectedProjectId: "p1", onCloseProject })} />,
     );
@@ -739,7 +756,7 @@ describe("ProjectView", () => {
       breadcrumb.compareDocumentPosition(back) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(
-      back.compareDocumentPosition(screen.getByTestId("project-landing")) &
+      back.compareDocumentPosition(screen.getByTestId("project-page")) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
   });
@@ -765,17 +782,17 @@ describe("ProjectView", () => {
     const onProjectDeleted = vi.fn();
     render(<Harness initial={projects} openId="p1" onProjectDeleted={onProjectDeleted} />);
 
-    const landing = landingState.received;
-    if (!landing) throw new Error("landing page did not render");
-    // Delete is the landing page's own path; this view only relays it, and the
+    const page = pageState.received;
+    if (!page) throw new Error("project page did not render");
+    // Delete is the project page's own path; this view only relays it, and the
     // owner drops the row and the open id in one update, like App does.
     act(() => {
-      landing.onProjectDeleted("p1");
+      page.onProjectDeleted("p1");
     });
 
     expect(onProjectDeleted).toHaveBeenCalledTimes(1);
     expect(onProjectDeleted).toHaveBeenCalledWith("p1");
-    expect(screen.queryByTestId("project-landing")).toBeNull();
+    expect(screen.queryByTestId("project-page")).toBeNull();
     expect(screen.getByRole("heading", { name: /^Projects/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Open project Solo" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Open project Hydra" })).toBeNull();
@@ -784,7 +801,7 @@ describe("ProjectView", () => {
     // Naming the project is the whole value of the notice: the row it would
     // otherwise point at is already gone from the list.
     expect(notice.textContent).toBe("Deleted project “Hydra”.");
-    // The button that was clicked unmounted with the landing, so without this
+    // The button that was clicked unmounted with the page, so without this
     // focus a keyboard user restarts at the top of the document.
     expect(document.activeElement).toBe(notice);
   });
@@ -797,7 +814,7 @@ describe("ProjectView", () => {
       />,
     );
     // The first list carried p1, so the project is one the operator has seen.
-    expect(screen.getByTestId("project-landing").textContent).toContain("landing:p1");
+    expect(screen.getByTestId("project-page").textContent).toContain("page:p1");
 
     // The refetch drops it - deleted in another tab, say - while the id is still
     // open. That is the vanished event, not a cold link.
@@ -808,7 +825,7 @@ describe("ProjectView", () => {
     );
 
     expect(onCloseProject).toHaveBeenCalledTimes(1);
-    expect(screen.queryByTestId("project-landing")).toBeNull();
+    expect(screen.queryByTestId("project-page")).toBeNull();
     expect(screen.queryByRole("heading", { name: "Not found" })).toBeNull();
     expect(screen.getByRole("heading", { name: /^Projects/ })).toBeTruthy();
 
@@ -835,7 +852,7 @@ describe("ProjectView", () => {
     expect(onCloseProject).not.toHaveBeenCalled();
     expect(screen.queryByRole("status")).toBeNull();
     expect(screen.queryByRole("heading", { name: "Projects" })).toBeNull();
-    expect(screen.queryByTestId("project-landing")).toBeNull();
+    expect(screen.queryByTestId("project-page")).toBeNull();
     // The wrapper is ProjectView's own container, so the pane keeps its layout.
     expect(container.firstElementChild?.className).toContain("flex flex-col gap-4");
   });

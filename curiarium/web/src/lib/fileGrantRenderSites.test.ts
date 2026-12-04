@@ -18,7 +18,7 @@
 
 import { describe, expect, it } from "vitest";
 
-// Keys are relative to this test file, e.g. `"../ui/ProjectLanding.tsx"`.
+// Keys are relative to this test file, e.g. `"../ui/project-page/ProjectPage.tsx"`.
 const RAW_SOURCES = import.meta.glob("../**/*.{ts,tsx}", {
   query: "?raw",
   import: "default",
@@ -159,7 +159,13 @@ describe("fileUrl render sites keep their grants warm", () => {
   });
 
   it("scans the real source tree (never passes on an empty file list)", () => {
-    expect(FILES).toContain("ui/ProjectLanding.tsx");
+    // The project page's header cover is a `fileUrl()` `<img src>` kept warm by
+    // `useFileGrants`, so a scan that silently found no sources would be the
+    // one thing this canary must catch.
+    const canary = "ui/project-page/ProjectPage.tsx";
+    expect(FILES).toContain(canary);
+    expect(FILE_URL_CALL.test(read(canary))).toBe(true);
+    expect(importsKeeper(read(canary))).toBe(true);
     expect(FILES).toContain("lib/api/mediaUrls.ts");
     expect(FILES.length).toBeGreaterThan(30);
   });

@@ -6,10 +6,13 @@ import { useState } from "react";
 import type { Project } from "../lib/api";
 
 /**
- * The real `ProjectView` + `ProjectLanding` pair, with `../lib/api` mocked the
- * way the landing page's own tests mock it. The member grid is stubbed (Mf-73vb):
+ * The real `ProjectView` + `ProjectPage` pair, with `../lib/api` mocked the way
+ * the project page's own tests mock it. The member grid is stubbed (Mf-73vb):
  * it has its own suite, and this file is about a licence edit reaching the card
  * grid through the same list splice `App.handleProjectUpdated` performs.
+ *
+ * The edit surface is one dialog reached through the header's `⋯` menu, and the
+ * licence it saves is stated once, as a chip in the page's meta line.
  */
 vi.mock("../lib/api", () => ({
   UnauthorizedError: class UnauthorizedError extends Error {},
@@ -125,21 +128,31 @@ describe("Project attribution propagation", () => {
     fireEvent.click(cardFor("Hydra"));
     await screen.findByRole("heading", { level: 1, name: "Hydra" });
 
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Licence" }), {
+    // One edit surface, behind the header's `⋯` menu.
+    fireEvent.click(
+      screen.getByRole("button", { name: "Project actions: edit details, fill in from source, delete" }),
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Edit details…" }));
+
+    const edit = screen.getByRole("dialog", { name: "Edit details" });
+    fireEvent.change(within(edit).getByRole("textbox", { name: "Licence" }), {
       target: { value: "CC-BY-SA" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    fireEvent.click(within(edit).getByRole("button", { name: "Save changes" }));
 
     await waitFor(() => expect(updateProjectMock).toHaveBeenCalledWith("p1", {
       licence: "CC-BY-SA",
     }));
 
-    // The open page reflects the saved row before we navigate back.
-    const details = screen.getByRole("region", { name: "Details" });
-    await waitFor(() =>
-      expect(within(details).getByText("CC-BY-SA")).toBeTruthy(),
-    );
+    // The open page reflects the saved row before we navigate back: the licence
+    // is stated ONCE, as a chip in the meta line (there is no Details region).
+    await waitFor(() => {
+      const chips = Array.from(document.querySelectorAll("[data-licence-chip]"));
+      expect(chips).toHaveLength(1);
+      expect(chips[0].textContent).toBe("CC-BY-SA");
+    });
+    // Saving closes the dialog it was made in.
+    expect(screen.queryByRole("dialog", { name: "Edit details" })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Back to projects" }));
 

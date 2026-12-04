@@ -75,6 +75,18 @@ type Props = {
   projectName?: string | null;
   groupTree?: ProjectGroupTree | null;
   projectAssetCount?: number;
+  /**
+   * Project mode only: the tree's selection, as the member ids it holds.
+   *
+   * `memberIds === null` means "every file in the project" - which is not the
+   * same as an empty set, and must not be: an empty set would be a table with no
+   * rows. The page builds this Set from the SAME `attributeMembers` attribution
+   * the tree's row counts come from, so the count beside a node and the rows the
+   * table shows cannot disagree.
+   */
+  projectScope?: ProjectScope | null;
+  /** Project mode only: the Group cell's label per member (see `groupLabelsOf`). */
+  projectGroupOf?: (item: Asset) => string;
   foldersVersion?: number;
   assetsVersion?: number;
   /**
@@ -114,6 +126,16 @@ function errorMessage(err: unknown, fallback: string): string {
   return fallback;
 }
 
+/** The tree's selection as the listing sees it. */
+export type ProjectScope = {
+  /** The selected node's path, or `""` for the whole project. */
+  key: string;
+  /** What the selection is called, for the listing's own labels. */
+  label: string;
+  /** The member ids the node holds, or null for "no filter". */
+  memberIds: ReadonlySet<string> | null;
+};
+
 export default function AssetGrid({
   canContribute,
   canDelete,
@@ -126,6 +148,8 @@ export default function AssetGrid({
   projectName,
   groupTree,
   projectAssetCount,
+  projectScope = null,
+  projectGroupOf,
   foldersVersion = 0,
   assetsVersion = 0,
   countsVersion: _countsVersion,
@@ -157,7 +181,11 @@ export default function AssetGrid({
   // the destroy capability at any role.
   const canDeleteAssets = canDelete && !isProject;
 
-  const [viewMode, setViewMode] = useViewMode();
+  // A project is a LISTING - the table is its body, and the card grid is the
+  // legacy view the toggle still offers. The Library is the opposite: pictures
+  // first. Both share the one session preference, so a view the operator picks
+  // survives the route change; only the FIRST view differs.
+  const [viewMode, setViewMode] = useViewMode(isProject ? "list" : "grid");
   const [showTagFilter, setShowTagFilter] = useState(false);
   const [showCreatorFilter, setShowCreatorFilter] = useState(false);
 
@@ -547,13 +575,20 @@ export default function AssetGrid({
   // In project mode the virtualized grid IS the Models section: every other kind
   // has its own section in `ProjectContents`, so feeding it the whole listing
   // would list an image or a PDF twice. Files mode is unchanged.
-  const gridItems = useMemo(
-    () =>
-      isProject
-        ? sortedItems.filter(item => classifyMemberRole(item) === "model")
-        : sortedItems,
-    [isProject, sortedItems],
-  );
+  //
+  // The project's LIST view is the table, and the table lists EVERY member - that
+  // is the whole reason the design asks for it ("which of these 249 files is the
+  // 446 MB ZIP"). So the model-only narrowing applies to the grid view alone.
+  const scopedItems = useMemo(() => {
+    const ids = projectScope?.memberIds ?? null;
+    if (ids === null) return sortedItems;
+    return sortedItems.filter(item => ids.has(item.id));
+  }, [sortedItems, projectScope]);
+  const gridItems = useMemo(() => {
+    if (!isProject) return scopedItems;
+    if (viewMode === "list") return scopedItems;
+    return scopedItems.filter(item => classifyMemberRole(item) === "model");
+  }, [isProject, viewMode, scopedItems]);
   const virtual = useVirtualRows({
     scrollElementRef,
     items: gridItems,
@@ -589,7 +624,7 @@ export default function AssetGrid({
   // the missing queue searches flagged files. 3b shipped "Search All files" on
   // both, which named a scope the query cannot reach.
   let toolbarScopeLabel = scope.label;
-  if (isProject) toolbarScopeLabel = projectName ?? "this project";
+  if (isProject) toolbarScopeLabel = projectScope?.label ?? projectName ?? "this project";
   else if (missingOnly) toolbarScopeLabel = "Missing files";
   // Missing mode hides the folder chrome: a breadcrumb would navigate away and
   // unmount the queue, and a missing file is not a place to drop a new one, so
@@ -789,6 +824,8 @@ export default function AssetGrid({
           isProject={isProject}
           groupTree={groupTree}
           projectAssetCount={projectAssetCount}
+          listVariant={isProject ? "project" : "library"}
+          groupOf={isProject ? projectGroupOf : undefined}
           subfolders={subfolders}
           loading={loading}
           error={error}

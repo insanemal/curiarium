@@ -23,6 +23,17 @@ export type PageHeaderProps = {
   meta?: ReactNode;
   /** The page's commands, right-aligned on the title row. */
   actions?: ReactNode;
+  /**
+   * An optional face for the object, rendered between the trail and the titles.
+   *
+   * The project page's 56px cover is the one caller: it is a property of the row
+   * the page is about, so it belongs on the title row and not in a second header
+   * block of its own - a second `.page-head` would re-introduce the 440x330
+   * box that pushed the files off a 1440x900 screen (CRITIQUE F18).
+   */
+  leading?: ReactNode;
+  /** Extra classes on the `.page-head` row itself (the object header centres). */
+  className?: string;
 };
 
 /**
@@ -68,6 +79,8 @@ export default function PageHeader({
   count,
   meta,
   actions,
+  leading,
+  className,
 }: PageHeaderProps): ReactElement {
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   const route = useRoute();
@@ -87,9 +100,14 @@ export default function PageHeader({
   const hasTrail = (crumbs?.length ?? 0) > 0 || back !== undefined;
 
   return (
-    <div className="page-head">
+    <div className={className === undefined ? "page-head" : `page-head ${className}`}>
+      {hasTrail && (
+        <div className="page-trail">
+          <Breadcrumbs items={crumbs ?? []} back={back} />
+        </div>
+      )}
+      {leading}
       <div className="titles">
-        {hasTrail && <Breadcrumbs items={crumbs ?? []} back={back} />}
         {title !== undefined && (
           <h1
             ref={headingRef}
