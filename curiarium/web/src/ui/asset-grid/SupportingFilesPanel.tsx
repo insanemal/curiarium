@@ -6,6 +6,7 @@ import {
   type KeyboardEvent,
   type ReactElement,
 } from "react";
+import { Plus } from "lucide-react";
 
 import {
   type Asset,
@@ -22,6 +23,10 @@ import { formatBytes } from "../../lib/format";
 import { notifyError } from "../../lib/toast";
 import type { ConfirmRequest } from "../ConfirmDialog";
 import FileDownloadLink from "../FileDownloadLink";
+import Button from "../primitives/Button";
+import Count from "../primitives/Count";
+import { disabledWithReason } from "../primitives/disabled";
+import { formatCount } from "../primitives/unknown";
 import AssetFilePreview from "./AssetFilePreview";
 
 type Props = {
@@ -215,13 +220,22 @@ export default function SupportingFilesPanel({
     }
   };
 
-  const fileCount = fileLimits?.count ?? asset.supporting_file_count ?? 0;
+  // `null` when nobody counted: a row written before the count existed has no
+  // number at all, and claiming `0` there would state a fact nobody measured.
+  // `<Count>` owns the en dash that says so, which is why the fallback is not
+  // `0` - the coercion happened BEFORE the primitive could apply its rule.
+  const fileCount: number | null =
+    fileLimits?.count ?? asset.supporting_file_count ?? null;
   const maxFileCount = fileLimits?.max_count ?? 0;
-  const atFileLimit = maxFileCount > 0 && fileCount >= maxFileCount;
-  const fileCountLabel = maxFileCount > 0 ? `${fileCount} / ${maxFileCount}` : String(fileCount);
+  // An unknown count cannot be at its limit: an unmeasured number is not a full
+  // one, so the control stays usable rather than disabling itself on a guess.
+  const atFileLimit = maxFileCount > 0 && fileCount !== null && fileCount >= maxFileCount;
+  const addReason = atFileLimit
+    ? `Supporting file limit reached (${maxFileCount})`
+    : "Add documentation or a prepared print";
   const fileLimitsTitle = fileLimits
     ? [
-        `Supporting files: ${fileCount} of ${maxFileCount > 0 ? maxFileCount : "unlimited"}`,
+        `Supporting files: ${formatCount(fileCount)} of ${maxFileCount > 0 ? maxFileCount : "unlimited"}`,
         `${formatBytes(fileLimits.total_bytes)} used${
           fileLimits.max_total_bytes > 0
             ? ` of ${formatBytes(fileLimits.max_total_bytes)}`
@@ -234,19 +248,30 @@ export default function SupportingFilesPanel({
     : undefined;
 
   return (
-    <div className="rounded-md border border-panel-strong bg-panel-strong/40 text-sm">
-      <div className="flex items-center justify-between gap-2 p-2">
-        <button
-          type="button"
-          className="flex min-w-0 items-center gap-2 text-left"
-          onClick={toggleExpanded}
-          title={fileLimitsTitle}
-        >
-          <span className="font-medium">Supporting files</span>
-          <span className="rounded-full bg-panel px-2 py-0.5 text-[11px] text-muted" title={fileLimitsTitle}>
-            {fileCountLabel}
-          </span>
-        </button>
+    <section className="inspector-sec text-sm">
+      <div className="sec-head">
+        {/* The whole heading is the disclosure: the title, the count and the
+            limit sentence are one control, so opening the files never means
+            hunting for a separate chevron. */}
+        <h2>
+          <button
+            type="button"
+            className="flex min-w-0 items-center gap-2 text-left"
+            aria-expanded={filesExpanded}
+            onClick={toggleExpanded}
+            title={fileLimitsTitle}
+          >
+            Supporting files
+            <span className="count num" title={fileLimitsTitle}>
+              <Count
+                value={fileCount}
+                noun="supporting files"
+                reason="The file list was never counted"
+              />{" "}
+              of {maxFileCount > 0 ? maxFileCount : "unlimited"}
+            </span>
+          </button>
+        </h2>
         {canContribute && (
           <>
             <input
@@ -257,19 +282,17 @@ export default function SupportingFilesPanel({
               accept=".pdf,.txt,.md,.markdown,.csv,.log,.json,.html,.htm,.xml,.yaml,.yml,.png,.jpg,.jpeg,.gif,.webp,.bmp,.doc,.docx,.rtf,.zip,.gcode,.gco,.bgcode,.3mf"
               onChange={addRelatedFiles}
             />
-            <button
-              type="button"
-              className="rounded-md border border-panel-strong px-2 py-1 text-xs disabled:opacity-60"
-              disabled={filesUploading || atFileLimit}
+            <Button
+              variant="ghost"
+              size="sm"
               onClick={() => relatedInputRef.current?.click()}
-              title={
-                atFileLimit
-                  ? `Supporting file limit reached (${maxFileCount})`
-                  : "Add documentation or a prepared print"
-              }
+              {...(filesUploading || atFileLimit
+                ? disabledWithReason(addReason)
+                : { title: addReason })}
             >
-              {filesUploading ? "Adding..." : "Add files"}
-            </button>
+              <Plus className="h-3 w-3" aria-hidden="true" />
+              {filesUploading ? "Adding..." : "Add"}
+            </Button>
           </>
         )}
       </div>
@@ -397,6 +420,6 @@ export default function SupportingFilesPanel({
           onClose={() => setPreviewFile(null)}
         />
       )}
-    </div>
+    </section>
   );
 }

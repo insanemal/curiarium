@@ -141,6 +141,11 @@ afterEach(() => {
   consoleErrorSpy.mockRestore();
 });
 
+/** The disclosure whose text is the section head: title, count and ceiling. */
+function sectionHead(): HTMLElement {
+  return screen.getByRole("button", { name: /Supporting files/ });
+}
+
 describe("SupportingFilesPanel upload refresh", () => {
   it("issues exactly one list and one limits request per successful upload batch (panel collapsed)", async () => {
     uploadAssetFileMock.mockResolvedValue(makeAsset({ supporting_file_count: 2 }));
@@ -255,5 +260,161 @@ describe("SupportingFilesPanel upload refresh", () => {
     expect(screen.getByText("a.pdf")).toBeTruthy();
     expect(screen.queryByText("b.pdf")).toBeNull();
     expect(consoleErrorSpy).toHaveBeenCalled();
+  });
+});
+
+/**
+ * The section head: the count against its ceiling, the one upload entry and its
+ * gate. These are the claims the asset page's rail makes about the console, so
+ * they are made beside the console rather than through a page render.
+ */
+describe("SupportingFilesPanel head and upload gate", () => {
+  it("reads the count against its ceiling from the limits the server sent", async () => {
+    listAssetFilesMock.mockResolvedValue([A_FILE]);
+    listAssetFileLimitsMock.mockResolvedValue(FILE_LIMITS);
+
+    render(
+      <SupportingFilesPanel
+        asset={makeAsset({ supporting_file_count: 1 })}
+        canContribute
+        canDelete={false}
+        onAssetChanged={vi.fn()}
+        onRequestConfirm={vi.fn()}
+        defaultExpanded
+      />,
+    );
+    await flushMicrotasks();
+
+    // One number and one ceiling, side by side: `1 / 20` left a reader to guess
+    // which side the limit was on, and a bare `1` (the old collapsed label) said
+    // nothing at all.
+    expect(sectionHead().textContent).toContain("1 of 20");
+  });
+
+  it("says an unknown count with the Count primitive's en dash, never a zero", async () => {
+    // Re-pointed from `AssetFacts.test.tsx`: the count lives here now, and the
+    // rule it must not break is the app's one unknown-value rule - an unknown
+    // count is an en dash, never a claimed zero, never a blank. The panel used
+    // to coerce the missing number to `0` before `<Count>` could answer, which
+    // made this row claim "no supporting files" for a row nobody had counted.
+    listAssetFilesMock.mockResolvedValue([]);
+    listAssetFileLimitsMock.mockResolvedValue(null as unknown as AssetFileLimits);
+
+    render(
+      <SupportingFilesPanel
+        asset={makeAsset({ supporting_file_count: undefined as unknown as number })}
+        canContribute
+        canDelete={false}
+        onAssetChanged={vi.fn()}
+        onRequestConfirm={vi.fn()}
+        defaultExpanded
+      />,
+    );
+    await flushMicrotasks();
+
+    const count = sectionHead().querySelector(".count");
+    expect(count).not.toBeNull();
+    // The primitive is what names the number (`aria-label`), so a reader hears
+    // what the digits count rather than a bare number.
+    expect(count?.querySelector("[aria-label]")?.getAttribute("aria-label")).toBe(
+      "\u2013 supporting files",
+    );
+    expect(count?.textContent).toContain("\u2013 of unlimited");
+    expect(count?.textContent).not.toMatch(/\b0\b/);
+    // An unmeasured count is not a full one: the upload control stays usable
+    // rather than disabling itself on a guess (`atFileLimit` needs a number).
+    expect((screen.getByRole("button", { name: "Add" }) as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+  });
+
+  it("says the ceiling is unlimited when the server sends max_count: 0", async () => {
+    // `0` is how the API spells "no cap", so the head must not read `0 of 0`:
+    // that would claim the console is full when it is not.
+    listAssetFilesMock.mockResolvedValue([A_FILE]);
+    listAssetFileLimitsMock.mockResolvedValue({ ...NO_FILE_LIMITS, count: 1 });
+
+    render(
+      <SupportingFilesPanel
+        asset={makeAsset({ supporting_file_count: 1 })}
+        canContribute
+        canDelete={false}
+        onAssetChanged={vi.fn()}
+        onRequestConfirm={vi.fn()}
+        defaultExpanded
+      />,
+    );
+    await flushMicrotasks();
+
+    expect(sectionHead().textContent).toContain("1 of unlimited");
+  });
+
+  it("offers one upload control, named Add, and none at all to a viewer", async () => {
+    listAssetFileLimitsMock.mockResolvedValue(FILE_LIMITS);
+    const { unmount } = render(
+      <SupportingFilesPanel
+        asset={makeAsset({ supporting_file_count: 1 })}
+        canContribute
+        canDelete={false}
+        onAssetChanged={vi.fn()}
+        onRequestConfirm={vi.fn()}
+        defaultExpanded
+      />,
+    );
+    await flushMicrotasks();
+
+    // The accessible name is exactly `Add`: the plus icon is decorative and the
+    // busy spelling is `Adding...`, so a test cannot pass on `Add files`.
+    const add = screen.getByRole("button", { name: "Add" }) as HTMLButtonElement;
+    expect(add.disabled).toBe(false);
+    expect(add.getAttribute("title")).toBe("Add documentation or a prepared print");
+    unmount();
+
+    // A viewer cannot upload, so the entry is absent rather than disabled: a
+    // picker that opens onto a route the server refuses is a lie.
+    render(
+      <SupportingFilesPanel
+        asset={makeAsset({ supporting_file_count: 1 })}
+        canContribute={false}
+        canDelete={false}
+        onAssetChanged={vi.fn()}
+        onRequestConfirm={vi.fn()}
+        defaultExpanded
+      />,
+    );
+    await flushMicrotasks();
+
+    expect(screen.queryByRole("button", { name: "Add" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Adding..." })).toBeNull();
+  });
+
+  it("disables Add once the count reaches the ceiling and says why", async () => {
+    listAssetFilesMock.mockResolvedValue([A_FILE]);
+    listAssetFileLimitsMock.mockResolvedValue({
+      count: 1,
+      total_bytes: 2,
+      max_count: 1,
+      max_file_bytes: 100,
+      max_total_bytes: 1000,
+    });
+
+    render(
+      <SupportingFilesPanel
+        asset={makeAsset({ supporting_file_count: 1 })}
+        canContribute
+        canDelete={false}
+        onAssetChanged={vi.fn()}
+        onRequestConfirm={vi.fn()}
+        defaultExpanded
+      />,
+    );
+    await flushMicrotasks();
+
+    const add = screen.getByRole("button", { name: "Add" }) as HTMLButtonElement;
+    // A control that cannot act says why it cannot act (`primitives/disabled`),
+    // and the reason is the `title`, not an unexplained greyed-out button.
+    expect(add.disabled).toBe(true);
+    expect(add.getAttribute("title")).toBe("Supporting file limit reached (1)");
+    expect(sectionHead().textContent).toContain("1 of 1");
   });
 });

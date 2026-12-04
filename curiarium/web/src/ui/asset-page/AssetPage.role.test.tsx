@@ -6,7 +6,7 @@
 // an edit is still open. The page is the only detail surface since the preview
 // modal was deleted (ADR 0013), so this file, not the grid's, owns that split.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 /** Domain-module mocks, as `AssetPage.test.tsx` documents. */
 const api = vi.hoisted(() => ({
@@ -117,6 +117,12 @@ function installGrantFetch(): void {
   );
 }
 
+/** The read-only Details section (`region` once the section has its name; the
+ *  open form is a `<form>` and is NOT it). */
+function details(): HTMLElement {
+  return screen.getByRole("region", { name: "Details" });
+}
+
 function renderPage(overrides: Partial<AssetPageProps> = {}) {
   const props: AssetPageProps = {
     assetId: "a1",
@@ -179,22 +185,24 @@ describe("AssetPage capabilities", () => {
     renderPage({ assetId: row.id, canContribute: false, canDelete: false });
     await screen.findByRole("heading", { level: 1, name: row.name });
 
-    // Every write surface the page can offer, one by one: editor saves, the
-    // supporting-file upload, the folder axis, the archive extract and delete.
-    expect(screen.queryByRole("button", { name: "Save name" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Save tags" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Save details" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Add files" })).toBeNull();
-    expect(screen.queryByRole("button", { name: /^Folder:/ })).toBeNull();
+    // Every write surface the page can offer, one by one: the Details form, the
+    // title row's command menu, the supporting-file upload, the archive extract
+    // and delete.
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Extract / })).toBeNull();
     expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Delete/ })).toBeNull();
+    // The Name field is the WRITE-gated half of the form; a viewer never sees it.
+    expect(screen.queryByLabelText("Name")).toBeNull();
 
     // Clicking everything that IS left must not smuggle a write through.
     for (const button of screen.getAllByRole("button")) {
       fireEvent.click(button);
     }
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Add files" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Edit" })).toBeNull());
     expect(api.setTags).not.toHaveBeenCalled();
     expect(api.updateAssetMeta).not.toHaveBeenCalled();
     expect(api.updateAssetFolder).not.toHaveBeenCalled();
@@ -226,12 +234,11 @@ describe("AssetPage capabilities", () => {
     const { container } = renderPage({ assetId: row.id });
     await screen.findByRole("heading", { level: 1, name: row.name });
 
-    expect(screen.getByRole("button", { name: "Save name" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Save tags" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Save details" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Add files" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /^Folder:/ })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Delete…" })).toBeTruthy();
+    // One Edit opens the one form; the title row's menu is the folder axis and
+    // the delete door; the file console has its one upload entry.
+    expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "More actions" })).toBeTruthy();
 
     // The uploader and the door are absent, not invented.
     expect(screen.getAllByText("Not set").length).toBeGreaterThan(0);
@@ -260,28 +267,42 @@ describe("AssetPage role capability", () => {
     expect(screen.queryByRole("button", { name: /^Move notes.pdf/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Add files" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add" })).toBeNull();
+    // No Details form verb and no title-row menu: both are writes.
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
     // The asset download and the per-file download are both anchors.
     expect(screen.getAllByRole("link", { name: "Download" })).toHaveLength(2);
 
-    // The read-only creator/notes display survives; its editor does not.
-    expect(screen.getAllByText("By Ada").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Strong print").length).toBeGreaterThan(0);
+    // The read-only designer/notes rows survive; their editor does not.
+    expect(within(details()).getByText("Ada")).toBeTruthy();
+    expect(within(details()).getByText("Strong print")).toBeTruthy();
   });
 
-  it("shows the read-only Not set / Add notes block on an undocumented asset", async () => {
-    const row = flatAsset({ creator: null, notes: null });
+  it("shows the read-only Not set rows on an undocumented asset", async () => {
+    // `storage_path` is set so the parsed Path row is a real value: without it
+    // the count below would include a fifth `Not set` that has nothing to do
+    // with the claim (the row's bytes are not this test's subject).
+    const row = flatAsset({
+      creator: null,
+      notes: null,
+      storage_path: "calibration-cube.png",
+    });
     installServerRow(row);
     renderPage({ assetId: row.id, canContribute: false, canDelete: false });
     await screen.findByRole("heading", { level: 1, name: row.name });
 
-    // `Not set` is the one unknown-value rule, and FIVE blocks say it here: the
-    // facts panel's Designer-or-source row, its Notes row, its Added by row, its
-    // Added via row, and the read-only editor block. Exactly five is the
-    // assertion - never `> 0` - because the count is what proves the editor block
-    // rendered; `Add notes` appears in no other block at all.
-    expect(screen.getAllByText("Not set")).toHaveLength(5);
-    expect(screen.getByText("Add notes")).toBeTruthy();
+    // `Not set` is the one unknown-value rule, and FOUR rows say it here: the
+    // Details list's Designer and Notes rows, and the facts panel's Added by and
+    // Added via rows. Exactly four is the assertion - never `> 0` - because the
+    // count is what proves both halves rendered these rows. The fifth block the
+    // old count included (the read-only editor block with its `Add notes`
+    // affordance) retired with the three-form editor: its rows moved into
+    // `AssetDetailsEditor`'s one list, which is where the first two live now.
+    expect(screen.getAllByText("Not set")).toHaveLength(4);
+    expect(screen.queryByText("Add notes")).toBeNull();
+    // The Details list itself has no write verb for a viewer.
+    expect(within(details()).queryByRole("button", { name: "Edit" })).toBeNull();
   });
 
   it("an editor gets every write control a viewer loses", async () => {
@@ -291,46 +312,78 @@ describe("AssetPage role capability", () => {
     renderPage({ assetId: row.id });
     await screen.findByRole("heading", { level: 1, name: row.name });
 
-    // The editors and the folder axis, interactive rather than merely visible.
-    expect(screen.getByRole("button", { name: "Save name" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Save tags" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Save details" })).toBeTruthy();
-    expect(screen.getByPlaceholderText("Designer or source")).toBeTruthy();
-    expect(screen.getByRole("button", { name: /^Folder:/ })).toBeTruthy();
+    // The one Details verb and the title row's menu: the folder axis lives
+    // behind Move… now, so the menu IS the axis.
+    expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    const menu = screen.getByRole("menu", { name: "More actions" });
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map(item => item.textContent),
+    ).toEqual(["Move…", "Rename…", "Delete…"]);
+    // Close it again: an open menu is a portal over the page the rest of this
+    // case reads.
+    fireEvent.keyDown(menu, { key: "Escape" });
+
+    // AC-2: the three per-field save labels exist NOWHERE - not on the read-only
+    // list and not inside the form that replaced them. One form has one Save, and
+    // this asserts it in both states so a reintroduced `Save name` cannot hide
+    // behind the form being open.
+    const noFieldSaves = (): void => {
+      expect(screen.queryByRole("button", { name: "Save name" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Save tags" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Save details" })).toBeNull();
+    };
+    noFieldSaves();
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    noFieldSaves();
+    expect(screen.getAllByRole("button", { name: "Save" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Cancel" })).toHaveLength(1);
 
     // The upload entry and every per-file mutation, `Remove` included: an
     // editor holds both capabilities.
-    expect(screen.getByRole("button", { name: "Add files" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add" })).toBeTruthy();
     expect(await screen.findByRole("button", { name: "Preview notes.pdf" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Move notes.pdf down" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Rename" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Remove" })).toBeTruthy();
   });
 
-  it("drops the open tag editor when the role is demoted mid-edit", async () => {
+  it("drops the open Details form's fields and draft when the role is demoted mid-edit", async () => {
     const row = flatAsset();
     installServerRow(row);
     const page = renderPage({ assetId: row.id });
     await screen.findByRole("heading", { level: 1, name: row.name });
 
-    // The tag editor is open and holds a draft: its Save button is the marker.
-    expect(screen.getByRole("button", { name: "Save tags" })).toBeTruthy();
+    // The one form is open and holds a tag draft.
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     const tagBox = screen.getByPlaceholderText(
       "Type and press comma/Enter",
     ) as HTMLInputElement;
     fireEvent.change(tagBox, { target: { value: "draft" } });
+    expect(screen.getAllByRole("button", { name: "Save" })).toHaveLength(1);
 
     page.rerender(
       <AssetPage assetId={row.id} canContribute={false} canDelete={false} theme="light" />,
     );
 
-    // The editor cannot outlive the capability that opened it, and the draft it
-    // never saved reached no endpoint.
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Save tags" })).toBeNull());
+    // Every field the form held is gone - Name (WRITE) and the CONTRIBUTE three -
+    // and the draft it never saved reached no endpoint.
+    await waitFor(() =>
+      expect(screen.queryByPlaceholderText("Type and press comma/Enter")).toBeNull(),
+    );
+    expect(screen.queryByLabelText("Name")).toBeNull();
+    expect(screen.queryByPlaceholderText("Designer or source")).toBeNull();
     expect(screen.queryByDisplayValue("draft")).toBeNull();
     expect(api.setTags).not.toHaveBeenCalled();
-    // A demotion removes the write surface, not the row it was editing.
+    // A demotion removes the write surface, not the row it was editing: the
+    // form closes rather than lingering as a shell with a Save that can write
+    // nothing (the component drops `editing` when both capabilities go away).
+    await waitFor(() => expect(screen.queryAllByRole("button", { name: "Save" })).toHaveLength(0));
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
     expect(screen.getByRole("heading", { level: 1, name: row.name })).toBeTruthy();
+    expect(api.updateAssetMeta).not.toHaveBeenCalled();
   });
 
   it("a contributor keeps the upload, tag, details and supporting-file controls", async () => {
@@ -343,17 +396,21 @@ describe("AssetPage role capability", () => {
     // Contribute covers uploading, tagging, details and the file console's own
     // mutations (`PUT /asset/{id}/files/order`, `PATCH /asset/{id}/files/{id}`:
     // they rewrite a list order and a label, never the bytes).
-    expect(screen.getByRole("button", { name: "Save tags" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Save details" })).toBeTruthy();
-    expect(screen.getByPlaceholderText("Designer or source")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Add files" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add" })).toBeTruthy();
+    // No WRITE means no Move…/Rename…/Delete… menu at all.
+    expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
     expect(await screen.findByRole("button", { name: "Preview notes.pdf" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Move notes.pdf down" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Rename" })).toBeTruthy();
-    // One Cancel per editor block (tags and details); the name editor is
-    // delete-gated, so this is also the count that proves it is absent.
-    expect(screen.getAllByRole("button", { name: "Cancel" })).toHaveLength(2);
-    expect(screen.queryByRole("button", { name: "Save name" })).toBeNull();
+
+    // ONE form means ONE Save and ONE Cancel...
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.getAllByRole("button", { name: "Save" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Cancel" })).toHaveLength(1);
+    // ...and the Name field is delete-gated, so this is also the assertion that
+    // proves it is absent.
+    expect(screen.queryByLabelText("Name")).toBeNull();
   });
 
   it("gives a contributor no folder axis, no Remove and no delete door", async () => {
@@ -369,7 +426,8 @@ describe("AssetPage role capability", () => {
     expect(await screen.findByRole("button", { name: "Preview notes.pdf" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Move notes.pdf up" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
-    expect(screen.queryByRole("button", { name: /^Folder:/ })).toBeNull();
+    // The folder axis is the title row's Move… item, and it goes with the menu.
+    expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Delete/ })).toBeNull();
   });
 
@@ -420,7 +478,9 @@ describe("AssetPage role capability", () => {
     // (tags, details, reorder, rename) are allowed to fire. The destroy and
     // asset-level routes are not, and `updateAssetFolder` is the pair to
     // `deleteAsset` the API matrix keeps in WRITE.
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Save tags" })).toBeTruthy());
+    // The Details form is open (the loop pressed Edit) and nothing it can save
+    // reached a destroy or asset-level route.
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Save" })).toHaveLength(1));
     expect(uploadApi.uploadAssetFile).not.toHaveBeenCalled();
     expect(api.deleteAsset).not.toHaveBeenCalled();
     expect(api.deleteAssetFile).not.toHaveBeenCalled();

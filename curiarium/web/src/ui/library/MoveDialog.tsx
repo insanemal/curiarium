@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { Folder } from "../../lib/api";
 import Dialog from "../primitives/Dialog";
@@ -8,6 +8,9 @@ type Props = {
   folders: readonly Folder[];
   count: number;
   busy: boolean;
+  /** The dialog's own heading. Defaults to the bulk wording ("Move 2 selected
+   *  files"); the asset page moves exactly one row and nothing is selected. */
+  headline?: string;
   onCancel: () => void;
   onConfirm: (folderId: string | null) => void;
 };
@@ -26,15 +29,31 @@ type Props = {
  * library is 805 folders deep, and a flat one was the reason the picker was
  * built (`FolderPicker.test.tsx` is the ratchet that keeps it that way).
  */
-export default function MoveDialog({ folders, count, busy, onCancel, onConfirm }: Props) {
+export default function MoveDialog({ folders, count, busy, headline, onCancel, onConfirm }: Props) {
   const [target, setTarget] = useState<string | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+
+  // A modal owns the first thing the operator can act on: `Dialog` traps Tab but
+  // deliberately does not choose an initial focus, and this dialog is opened
+  // from a title-row menu whose own close returns focus to its trigger. Measured
+  // on the asset page before this effect: focus stayed on the `⋯` button, so
+  // Escape never reached the scrim and Tab walked into the page behind. The
+  // picker's trigger is the subject here, so it takes the focus.
+  useEffect(() => {
+    rootRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+  }, []);
 
   return (
     <Dialog
       labelledBy="move-dialog-title"
+      rootRef={rootRef}
       busy={busy}
       onClose={onCancel}
-      head={<h2 id="move-dialog-title">Move {count} selected file{count === 1 ? "" : "s"}</h2>}
+      head={
+        <h2 id="move-dialog-title">
+          {headline ?? `Move ${count} selected file${count === 1 ? "" : "s"}`}
+        </h2>
+      }
       bodyClassName="flex flex-col gap-3 text-sm"
       foot={
         <>

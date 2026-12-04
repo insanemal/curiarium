@@ -226,9 +226,8 @@ export function renderPreviewContent(
       />
     );
   }
-  return (
-    <div className="flex items-center justify-center w-full h-full text-sm opacity-60">
-      Preview unavailable
-    </div>
-  );
+  // A kind that never renders explains itself through `previewTile()`, exactly
+  // as the card variant already does: TypeTile is the ONE placeholder, and this
+  // was its third spelling.
+  return <TypeTile {...previewTile(asset)} className="h-full w-full" />;
 }

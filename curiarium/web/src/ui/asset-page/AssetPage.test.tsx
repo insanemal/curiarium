@@ -88,6 +88,7 @@ import { assetFilePreviewUrl } from "../../lib/api/mediaUrls";
 import { resetToasts } from "../../lib/toast";
 import AssetPage, { type AssetPageProps } from "./AssetPage";
 import Toaster from "../Toaster";
+import { previewTile } from "../asset-grid/assetGridMeta";
 import { renderPreviewContent } from "../asset-grid/preview";
 
 /** One supporting-file record, with the contract's `position` field filled in. */
@@ -191,6 +192,12 @@ function renderInShell(overrides: Partial<AssetPageProps> = {}) {
  * every other textbox on the page carries an aria-label (Name) or a placeholder
  * (Creator, Notes) while this one is labelled by the tag list around it.
  */
+/** The read-only Details section: `section` with an accessible name has the
+ *  `region` role, and the form that replaces it is a `<form>`, not a region. */
+function details(): HTMLElement {
+  return screen.getByRole("region", { name: "Details" });
+}
+
 function tagTextbox(): HTMLInputElement {
   const input = screen
     .getAllByRole("textbox")
@@ -320,24 +327,29 @@ describe("AssetPage", () => {
     renderInShell();
 
     const nav = await screen.findByRole("navigation", { name: "Breadcrumb" });
-    expect(within(nav).getAllByRole("link").map(link => link.textContent)).toEqual([
-      "Library",
-      "Cubes",
-      "Tiny",
-    ]);
-    expect(screen.getByRole("button", { name: "Back" })).toBeTruthy();
+    // The trail's DIRECT anchors are the crumbs: the header's leading `All
+    // files` control is a link too, but it is the way off the page, not a place
+    // on it, and it lives inside the `.back` wrapper.
+    expect(
+      Array.from(nav.children)
+        .filter((child): child is HTMLAnchorElement => child instanceof HTMLAnchorElement)
+        .map(link => link.textContent),
+    ).toEqual(["Library", "Cubes", "Tiny"]);
+    // The way off the page is the header's leading control, a real link to the
+    // Library destination (a plain click is history-aware through `goBack`).
+    expect(screen.getByRole("link", { name: "All files" })).toBeTruthy();
     // One read of `/folders` for BOTH the picker and the trail: the ancestry is
     // the list the page already holds, never a second request.
     expect(foldersApi.listFolders).toHaveBeenCalledTimes(1);
   });
 
-  it("renders no trail and no Back while there is no row to trail", async () => {
+  it("renders no trail and no way off the page while there is no row to trail", async () => {
     // Still loading: nothing names the page yet, so nothing claims to.
     api.getAsset.mockReturnValue(new Promise<never>(() => {}));
     renderInShell();
 
     expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "All files" })).toBeNull();
 
     // The gone case: the API has no such row, so the same absence holds.
     cleanup();
@@ -346,7 +358,7 @@ describe("AssetPage", () => {
     await screen.findByRole("heading", { name: "Not found" });
 
     expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "All files" })).toBeNull();
   });
 
   it("renders the model viewer, the image and the LightBurn preview at page scale", async () => {
@@ -410,9 +422,12 @@ describe("AssetPage", () => {
     const img = await screen.findByRole("img", { name: png.filename });
     fireEvent.error(img);
 
-    // The placeholder fills the page's own preview frame: the box never moves.
+    // The placeholder fills the page's own preview frame - the same
+    // `TypeTile` the grid card falls back to, inside the fixed `.preview-frame`
+    // box - so a broken thumb never collapses the page's geometry.
     const placeholder = screen.getByText("Not rendered yet");
-    expect(placeholder.closest('div[class*="min-h-[400px]"]')).not.toBeNull();
+    expect(placeholder.closest(".typetile")).not.toBeNull();
+    expect(placeholder.closest(".preview-frame")).not.toBeNull();
     expect(screen.queryByRole("img", { name: png.filename })).toBeNull();
   });
 
@@ -427,11 +442,16 @@ describe("AssetPage", () => {
     installServerRow(sketch);
     renderInShell({ assetId: sketch.id });
 
-    const placeholder = await screen.findByText("Preview unavailable");
+    // The modal fallback is the ONE placeholder the card face draws, so the
+    // page's sentence comes from `previewTile` and not from a page-local string.
+    const placeholder = await screen.findByText(previewTile(sketch).line);
+    const tile = placeholder.closest(".typetile");
+    expect(tile).not.toBeNull();
+    expect(screen.queryByText("Preview unavailable")).toBeNull();
     // Rendering the shared renderer for the same asset in the same test is what
-    // makes this an equality claim: a page-local sentence cannot pass it.
+    // makes this an equality claim: a second placeholder cannot pass it.
     const { container } = render(<>{renderPreviewContent(sketch, "modal", "light")}</>);
-    expect(container.textContent).toBe(placeholder.textContent);
+    expect(container.textContent).toBe(tile!.textContent);
   });
 
   it("every action calls the same client function with the same arguments the grid calls", async () => {
@@ -444,25 +464,23 @@ describe("AssetPage", () => {
     renderInShell({ assetId: row.id });
     await screen.findByRole("heading", { level: 1, name: row.name });
 
-    // Rename: the editor's name field plus Save name.
+    // ONE Edit and ONE Save carry all four field edits: the three-form editor's
+    // per-field saves are gone, so four changes cost one submit (and, below,
+    // exactly the three writes those four changes imply).
+    await interact(() => fireEvent.click(screen.getByRole("button", { name: "Edit" })));
+
     await interact(() =>
       fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Renamed widget" } }),
     );
-    await interact(() => fireEvent.click(screen.getByRole("button", { name: "Save name" })));
-    await waitFor(() =>
-      expect(api.updateAssetMeta).toHaveBeenCalledWith(row.id, { name: "Renamed widget" }),
-    );
 
-    // Tags: type one and Save tags. The field is empty on `a5`, so it is the one
-    // carrying the placeholder.
+    // Tags: type one. The field is empty on `a5`, so it is the one carrying the
+    // placeholder.
     const tagBox = (): HTMLInputElement =>
       screen.getByPlaceholderText("Type and press comma/Enter") as HTMLInputElement;
     await interact(() => fireEvent.change(tagBox(), { target: { value: "pla" } }));
     await interact(() => fireEvent.keyDown(tagBox(), { key: "Enter" }));
-    await interact(() => fireEvent.click(screen.getByRole("button", { name: "Save tags" })));
-    await waitFor(() => expect(api.setTags).toHaveBeenCalledWith(row.id, ["pla"]));
 
-    // Details: creator and notes, then Save details.
+    // Details: designer and notes.
     await interact(() =>
       fireEvent.change(screen.getByPlaceholderText("Designer or source"), {
         target: { value: "Ada" },
@@ -473,7 +491,15 @@ describe("AssetPage", () => {
         target: { value: "Printed at 0.2 mm." },
       }),
     );
-    await interact(() => fireEvent.click(screen.getByRole("button", { name: "Save details" })));
+    await interact(() => fireEvent.click(screen.getByRole("button", { name: "Save" })));
+
+    // Rename landed as the grid's own call...
+    await waitFor(() =>
+      expect(api.updateAssetMeta).toHaveBeenCalledWith(row.id, { name: "Renamed widget" }),
+    );
+    // ...tags through the contribute writer...
+    await waitFor(() => expect(api.setTags).toHaveBeenCalledWith(row.id, ["pla"]));
+    // ...and the details half as one payload carrying both columns.
     await waitFor(() =>
       expect(api.updateAssetMeta).toHaveBeenCalledWith(row.id, {
         notes: "Printed at 0.2 mm.",
@@ -481,14 +507,20 @@ describe("AssetPage", () => {
       }),
     );
 
-    // The folder picker: open the trigger, choose a folder.
-    fireEvent.click(screen.getByRole("button", { name: /^Folder:/ }));
+    // Move: the title row's menu, the grid's Move… dialog, the picker's tree and
+    // its one confirm button. The asset page has no inline folder picker any
+    // more, and this is the grid's own move path (`updateAssetFolder`).
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Move…" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Target folder:/ }));
     fireEvent.click(await screen.findByRole("treeitem", { name: "Brackets" }));
+    fireEvent.click(screen.getByRole("button", { name: "Move here" }));
     await waitFor(() => expect(api.updateAssetFolder).toHaveBeenCalledWith(row.id, "f1"));
 
-    // Delete: the page's own Delete opens the shared dialog, whose typed gate
+    // Delete: the menu's Delete… opens the shared dialog, whose typed gate
     // confirms with the file name the server compares against.
-    fireEvent.click(screen.getByRole("button", { name: "Delete…" }));
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete…" }));
     fireEvent.change(await screen.findByLabelText("Type the file name to confirm"), {
       target: { value: row.filename },
     });
@@ -551,8 +583,14 @@ describe("AssetPage detail surface", () => {
     renderInShell({ assetId: bare.id, onAssetsChanged });
     await screen.findByRole("heading", { level: 1, name: bare.name });
 
-    fireEvent.click(screen.getByRole("button", { name: /^Folder:/ }));
+    // The move is driven from the title row's menu into the grid's Move… dialog:
+    // it is the same `updateAssetFolder` write the grid makes, and the same
+    // `onAssetsFiled` signal fires.
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Move…" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Target folder:/ }));
     fireEvent.click(await screen.findByRole("treeitem", { name: "Brackets" }));
+    fireEvent.click(screen.getByRole("button", { name: "Move here" }));
 
     await waitFor(() => expect(api.updateAssetFolder).toHaveBeenCalledWith(bare.id, "f1"));
     await waitFor(() => expect(onAssetsChanged).toHaveBeenCalledTimes(1));
@@ -567,8 +605,11 @@ describe("AssetPage detail surface", () => {
     renderInShell({ assetId: bare.id, onAssetsChanged });
     await screen.findByRole("heading", { level: 1, name: bare.name });
 
-    fireEvent.click(screen.getByRole("button", { name: /^Folder:/ }));
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Move…" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Target folder:/ }));
     fireEvent.click(await screen.findByRole("treeitem", { name: "Brackets" }));
+    fireEvent.click(screen.getByRole("button", { name: "Move here" }));
 
     await waitFor(() => expect(consoleError).toHaveBeenCalled());
     expect(api.updateAssetFolder).toHaveBeenCalledWith(bare.id, "f1");
@@ -577,30 +618,35 @@ describe("AssetPage detail surface", () => {
     consoleError.mockRestore();
   });
 
-  it("a failed rename raises exactly one toast and reverts the name field", async () => {
+  it("a failed rename raises exactly one toast and keeps the draft for a retry", async () => {
     // `onRename` is response-only: the server row is the only truth for a name,
-    // so a refusal toasts once and the field falls back to what the server says.
+    // so a refusal toasts once. The form stays OPEN with the draft (closing it
+    // would throw away the operator's text), and the page's heading keeps saying
+    // what the server holds.
     const row = makeAsset({ id: "a7", name: "Calibration cube" });
     installServerRow(row);
     api.updateAssetMeta.mockRejectedValue(new Error("server says no"));
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     renderInShell({ assetId: row.id });
-    await screen.findByLabelText("Name");
+    await screen.findByRole("heading", { level: 1, name: row.name });
 
+    await interact(() => fireEvent.click(screen.getByRole("button", { name: "Edit" })));
     await interact(() =>
       fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Renamed cube" } }),
     );
-    await interact(() => fireEvent.click(screen.getByRole("button", { name: "Save name" })));
+    await interact(() => fireEvent.click(screen.getByRole("button", { name: "Save" })));
 
     await waitFor(() => expect(toaster().getAllByRole("alert")).toHaveLength(1));
     expect(toaster().getAllByRole("alert")[0].textContent).toContain("server says no");
 
-    // The catch only resets the field: the rejected draft reached no surface.
-    // Re-queried rather than pinned, so the claim is about the page's field.
+    // The draft is still in the open field (a retry costs no retyping), and the
+    // rejected name reached no surface outside it: the heading still states the
+    // row the server holds, and the read-only list is not mounted to echo it.
     await waitFor(() =>
-      expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe(row.name),
+      expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Renamed cube"),
     );
-    expect(screen.queryByText("Renamed cube")).toBeNull();
+    expect(screen.getByRole("heading", { level: 1, name: row.name })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Details" })).toBeNull();
     consoleError.mockRestore();
   });
 
@@ -612,12 +658,15 @@ describe("AssetPage detail surface", () => {
     await screen.findByRole("heading", { level: 1, name: row.name });
     const readsBefore = api.getAsset.mock.calls.length;
 
+    await interact(() => fireEvent.click(screen.getByRole("button", { name: "Edit" })));
     await interact(() => fireEvent.change(tagTextbox(), { target: { value: "strong" } }));
     await interact(() => fireEvent.keyDown(tagTextbox(), { key: "Enter" }));
-    await interact(() => fireEvent.click(screen.getByRole("button", { name: "Save tags" })));
+    await interact(() => fireEvent.click(screen.getByRole("button", { name: "Save" })));
 
     await waitFor(() => expect(api.setTags).toHaveBeenCalledWith(row.id, ["pla", "strong"]));
-    await waitFor(() => expect(screen.getAllByText("strong").length).toBeGreaterThan(0));
+    // The save closes the form and the read-only list shows the reconciled tags.
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save" })).toBeNull());
+    expect(within(details()).getByText("strong")).toBeTruthy();
     // The write reconciles the row in place; nothing refetches the page.
     expect(api.getAsset.mock.calls.length).toBe(readsBefore);
   });
@@ -630,9 +679,10 @@ describe("AssetPage detail surface", () => {
     renderInShell({ assetId: row.id, onUnauthorized });
     await screen.findByRole("heading", { level: 1, name: row.name });
 
+    await interact(() => fireEvent.click(screen.getByRole("button", { name: "Edit" })));
     await interact(() => fireEvent.change(tagTextbox(), { target: { value: "strong" } }));
     await interact(() => fireEvent.keyDown(tagTextbox(), { key: "Enter" }));
-    await interact(() => fireEvent.click(screen.getByRole("button", { name: "Save tags" })));
+    await interact(() => fireEvent.click(screen.getByRole("button", { name: "Save" })));
 
     await waitFor(() => expect(api.setTags).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(onUnauthorized).toHaveBeenCalledTimes(1));
@@ -780,13 +830,16 @@ describe("AssetPage detail surface", () => {
     });
     renderInShell({ assetId: row.id });
 
-    expect(await screen.findByText("1 / 2")).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Add files" }) as HTMLButtonElement).disabled).toBe(
-      false,
+    // The head reads one number and one ceiling side by side.
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /Supporting files/ }).textContent).toContain(
+        "1 of 2",
+      ),
     );
+    expect((screen.getByRole("button", { name: "Add" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it("disables Add files once the support count limit is reached", async () => {
+  it("disables Add once the support count limit is reached", async () => {
     const row = makeAsset({ id: "b9", name: "Spool holder", supporting_file_count: 1 });
     installServerRow(row);
     api.listAssetFiles.mockResolvedValue([
@@ -801,10 +854,14 @@ describe("AssetPage detail surface", () => {
     });
     renderInShell({ assetId: row.id });
 
-    const add = (await screen.findByRole("button", { name: "Add files" })) as HTMLButtonElement;
+    const add = (await screen.findByRole("button", { name: "Add" })) as HTMLButtonElement;
     await waitFor(() => expect(add.disabled).toBe(true));
     expect(add.getAttribute("title")).toBe("Supporting file limit reached (1)");
-    expect(screen.getByText("1 / 1")).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /Supporting files/ }).textContent).toContain(
+        "1 of 1",
+      ),
+    );
   });
 
   it("surfaces a 413 supporting-file upload message in a toast", async () => {
@@ -847,10 +904,12 @@ describe("AssetPage detail surface", () => {
     await screen.findByRole("heading", { level: 1, name: row.name });
     const readsBefore = api.getAsset.mock.calls.length;
 
+    await interact(() => fireEvent.click(screen.getByRole("button", { name: "Edit" })));
+
     // The retired field is neither offered nor echoed back into the form.
     expect(screen.queryByPlaceholderText("Collection name")).toBeNull();
     expect(screen.queryByLabelText(/collection/i)).toBeNull();
-    expect(screen.getByLabelText("Creator")).toBeTruthy();
+    expect(screen.getByLabelText("Designer")).toBeTruthy();
     expect(screen.getByLabelText("Notes")).toBeTruthy();
 
     await interact(() =>
@@ -863,7 +922,7 @@ describe("AssetPage detail surface", () => {
         target: { value: "New notes" },
       }),
     );
-    await interact(() => fireEvent.click(screen.getByRole("button", { name: "Save details" })));
+    await interact(() => fireEvent.click(screen.getByRole("button", { name: "Save" })));
 
     await waitFor(() => expect(api.updateAssetMeta).toHaveBeenCalledTimes(1));
     const [id, payload] = api.updateAssetMeta.mock.calls[0];
@@ -873,13 +932,11 @@ describe("AssetPage detail surface", () => {
     expect(Object.keys(payload as object).sort()).toEqual(["creator", "notes"]);
     expect(payload).toEqual({ notes: "New notes", creator: "New creator" });
 
-    // The editor holds the reconciled server row, and nothing re-read the page.
-    await waitFor(() =>
-      expect(
-        (screen.getByPlaceholderText("Add some details about this asset") as HTMLTextAreaElement)
-          .value,
-      ).toBe("New notes"),
-    );
+    // The save closes the form, the read-only list holds the reconciled server
+    // row, and nothing re-read the page.
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save" })).toBeNull());
+    expect(within(details()).getByText("New notes")).toBeTruthy();
+    expect(within(details()).getByText("New creator")).toBeTruthy();
     expect(api.getAsset.mock.calls.length).toBe(readsBefore);
   });
 
@@ -890,6 +947,7 @@ describe("AssetPage detail surface", () => {
     await screen.findByRole("heading", { level: 1, name: row.name });
     const readsBefore = api.getAsset.mock.calls.length;
 
+    await interact(() => fireEvent.click(screen.getByRole("button", { name: "Edit" })));
     await interact(() =>
       fireEvent.change(screen.getByPlaceholderText("Designer or source"), {
         target: { value: "" },
@@ -900,7 +958,7 @@ describe("AssetPage detail surface", () => {
         target: { value: "" },
       }),
     );
-    await interact(() => fireEvent.click(screen.getByRole("button", { name: "Save details" })));
+    await interact(() => fireEvent.click(screen.getByRole("button", { name: "Save" })));
 
     await waitFor(() => expect(api.updateAssetMeta).toHaveBeenCalledTimes(1));
     const payload = api.updateAssetMeta.mock.calls[0][1];
@@ -908,17 +966,10 @@ describe("AssetPage detail surface", () => {
     // string clears, so the page must not send null for an emptied field.
     expect(payload).toEqual({ notes: "", creator: "" });
 
-    // The reconciled row is what the fields show: both are empty, and still no
-    // refetch.
-    await waitFor(() =>
-      expect(
-        (screen.getByPlaceholderText("Designer or source") as HTMLInputElement).value,
-      ).toBe(""),
-    );
-    expect(
-      (screen.getByPlaceholderText("Add some details about this asset") as HTMLTextAreaElement)
-        .value,
-    ).toBe("");
+    // The reconciled row is what the read-only list shows: both facts are
+    // unknown again, and still no refetch.
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save" })).toBeNull());
+    expect(within(details()).getAllByText("Not set")).toHaveLength(2);
     expect(api.getAsset.mock.calls.length).toBe(readsBefore);
   });
 
@@ -942,11 +993,11 @@ describe("AssetPage detail surface", () => {
     renderInShell({ assetId: row.id });
     await screen.findByRole("heading", { level: 1, name: row.name });
 
-    // The editors and the folder axis.
-    expect(screen.getByRole("button", { name: "Save tags" })).toBeTruthy();
-    expect(screen.getByPlaceholderText("Designer or source")).toBeTruthy();
-    expect(screen.getByPlaceholderText("Add some details about this asset")).toBeTruthy();
-    expect(screen.getByRole("button", { name: /^Folder:/ })).toBeTruthy();
+    // The rail's one write verb, and the title row's command menu (the folder
+    // axis lives behind Move… now, with the upload and the file mutations here).
+    expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "More actions" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add" })).toBeTruthy();
 
     // The file console, expanded on mount: no disclosure to find first.
     expect(await screen.findByRole("button", { name: "Preview notes.pdf" })).toBeTruthy();
@@ -955,41 +1006,123 @@ describe("AssetPage detail surface", () => {
     expect(screen.getByRole("button", { name: "Remove" })).toBeTruthy();
     // The asset download and the per-file download are both anchors.
     expect(screen.getAllByRole("link", { name: "Download" })).toHaveLength(2);
+
+    // One Edit reveals the one form with every editable field on it.
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.getByLabelText("Name")).toBeTruthy();
+    expect(screen.getByPlaceholderText("Designer or source")).toBeTruthy();
+    expect(screen.getByPlaceholderText("Add some details about this asset")).toBeTruthy();
   });
 
-  it("moves the asset through its folder picker and relabels the trigger", async () => {
+  it("puts the row's Download in the title row, ahead of the preview", async () => {
+    // AC-1: the one thing every visitor wants used to be the LAST thing on a
+    // ~1,800px column (F17). It now sits in the title row's command slot - the
+    // page's outcome, in primary dress - and before the preview frame it
+    // describes.
+    const row = makeAsset({ id: "dl1", name: "Model", filename: "model.stl" });
+    installServerRow(row);
+    renderInShell({ assetId: row.id });
+    await screen.findByRole("heading", { level: 1, name: row.name });
+
+    const download = screen.getByRole("link", { name: "Download" }) as HTMLAnchorElement;
+    expect(download.closest(".page-actions")).not.toBeNull();
+    expect(download.className).toContain("btn btn-primary");
+
+    const frame = document.querySelector(".preview-frame");
+    expect(frame).not.toBeNull();
+    // DOCUMENT_POSITION_FOLLOWING means the frame comes AFTER the anchor in
+    // document order: the button is above the thing it downloads.
+    expect(
+      download.compareDocumentPosition(frame!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("offers exactly one Download anchor when the row has no supporting files", async () => {
+    // The supporting-file list adds an anchor per document; with none, the title
+    // row's own is the page's only one - never a second copy of the same link.
+    const row = makeAsset({ id: "dl2", supporting_file_count: 0 });
+    installServerRow(row);
+    renderInShell({ assetId: row.id });
+    await screen.findByRole("heading", { level: 1, name: row.name });
+
+    expect(screen.getAllByRole("link", { name: "Download" })).toHaveLength(1);
+  });
+
+  it("moves the asset through the title row's Move dialog and relabels the folder link", async () => {
     const bare = makeAsset({ id: "a13", folder_id: null });
     installServerRow(bare);
     renderInShell({ assetId: bare.id });
     await screen.findByRole("heading", { level: 1, name: bare.name });
 
-    expect(screen.getByRole("button", { name: "Folder: Unassigned (top level)" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /^Folder:/ }));
+    // The meta line names the scope the row is in now: the library root.
+    expect(
+      within(document.querySelector(".page-meta") as HTMLElement).getByRole("link", {
+        name: "Unfiled",
+      }),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Move…" }));
+    const dialog = screen.getByRole("dialog", { name: /^Move “/ });
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Target folder:/ }));
     // `Brackets` is root-level here, so it is visible without expanding a branch.
     fireEvent.click(await screen.findByRole("treeitem", { name: "Brackets" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Move here" }));
 
     await waitFor(() => expect(api.updateAssetFolder).toHaveBeenCalledWith(bare.id, "f1"));
-    // The commit, not merely the request: the trigger relabels only once the
-    // resolved row is back in the page's own state, and the picker closes.
+    // The commit, not merely the request: the dialog closes and the meta line's
+    // folder link names the row's new folder, from the page's own reconciled row.
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /^Move “/ })).toBeNull());
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Folder: Brackets" })).toBeTruthy(),
+      expect(
+        within(document.querySelector(".page-meta") as HTMLElement).getByRole("link", {
+          name: "Brackets",
+        }),
+      ).toBeTruthy(),
     );
-    expect(screen.queryByRole("dialog", { name: "Folder" })).toBeNull();
   });
 
-  it("Escape in the name field reverts the draft and sends no rename", async () => {
+  it("takes focus into the Move dialog and one Escape closes it", async () => {
+    // MEASURED on the production bundle before this fix: a dialog opened from the
+    // title row's `⋯` menu left focus on the trigger (the menu's own close
+    // returns it there), so the keydown never reached the scrim that carries the
+    // Escape handler and Tab walked into the page behind the modal. A modal owns
+    // the first thing the operator can act on.
+    const bare = makeAsset({ id: "a21", folder_id: null });
+    installServerRow(bare);
+    renderInShell({ assetId: bare.id });
+    await screen.findByRole("heading", { level: 1, name: bare.name });
+
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Move…" }));
+    const dialog = screen.getByRole("dialog", { name: /^Move “/ });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
+
+    // One press, one surface: the dialog goes and the page underneath stays.
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /^Move “/ })).toBeNull());
+    expect(screen.getByRole("heading", { level: 1, name: bare.name })).toBeTruthy();
+    expect(api.updateAssetFolder).not.toHaveBeenCalled();
+  });
+
+  it("Escape cancels the Details form, sends nothing, and leaves the read-only list", async () => {
     const row = makeAsset({ id: "a14", name: "Calibration cube" });
     installServerRow(row);
     renderInShell({ assetId: row.id });
-    await screen.findByLabelText("Name");
+    await screen.findByRole("heading", { level: 1, name: row.name });
+    await interact(() => fireEvent.click(screen.getByRole("button", { name: "Edit" })));
     const nameField = (): HTMLInputElement => screen.getByLabelText("Name") as HTMLInputElement;
     await interact(() => fireEvent.change(nameField(), { target: { value: "Draft name" } }));
     expect(nameField().value).toBe("Draft name");
 
-    // The field reverts its own draft. It is not a dialog, so there is no panel
-    // for the same key to close and nothing on the page moves.
+    // Escape is the form's own cancel: the one form closes, the draft goes, and
+    // the read-only list is back with the row's own name. Nothing is sent, and
+    // nothing on the page moves.
     await interact(() => fireEvent.keyDown(nameField(), { key: "Escape" }));
-    expect(nameField().value).toBe(row.name);
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy();
+    expect(within(details()).getByText(row.name)).toBeTruthy();
     expect(screen.getByRole("heading", { level: 1, name: row.name })).toBeTruthy();
     expect(api.updateAssetMeta).not.toHaveBeenCalled();
   });
@@ -1010,6 +1143,6 @@ describe("AssetPage detail surface", () => {
     fireEvent.keyDown(preview, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "notes.pdf" })).toBeNull());
     expect(screen.getByRole("heading", { level: 1, name: row.name })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Save tags" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy();
   });
 });

@@ -15,11 +15,8 @@ import { listFolders, type Folder } from "../../lib/api/folders";
 import type { ArchiveExtractResult } from "../../lib/api/imports";
 import { assetFilePreviewUrl } from "../../lib/api/mediaUrls";
 import type { Project } from "../../lib/api/projects";
-import {
-  documentPreviewLabel,
-  documentPreviewState,
-  documentServesInline,
-} from "../../lib/documentPreview";
+import { fileKindLabel } from "../../lib/assetKinds";
+import { documentPreviewState, documentServesInline } from "../../lib/documentPreview";
 import { formatBytes } from "../../lib/format";
 import { navigate } from "../../lib/navigation";
 import { libraryHref } from "../../lib/route";
@@ -29,19 +26,16 @@ import { useFileGrants } from "../../lib/useFileGrants";
 import { useStableCallback } from "../../lib/useStableCallback";
 import AssetDeleteDialog, { type AssetDeleteFailure } from "../AssetDeleteDialog";
 import ConfirmDialog from "../ConfirmDialog";
-import FileDownloadLink from "../FileDownloadLink";
 import NotFound from "../NotFound";
 import ProjectPickerDialog from "../ProjectPickerDialog";
-import TagBadge from "../TagBadge";
-import ArchiveExtractAction from "../archive/ArchiveExtractAction";
-import AssetDetailsEditor from "../asset-grid/AssetDetailsEditor";
-import SupportingFilesPanel from "../asset-grid/SupportingFilesPanel";
-import { PreparedPrintSummary, renderPreviewContent } from "../asset-grid/preview";
-import { extOf, formatMissingSince } from "../asset-grid/assetGridMeta";
+import { PreparedPrintSummary } from "../asset-grid/preview";
+import { formatMissingSince } from "../asset-grid/assetGridMeta";
 import { useAssetActions } from "../asset-grid/useAssetActions";
-import AssetFacts from "./AssetFacts";
+import MoveDialog from "../library/MoveDialog";
+import AssetHeaderActions from "./AssetHeaderActions";
+import AssetInspector from "./AssetInspector";
 import AssetNav from "./AssetNav";
-import Button from "../primitives/Button";
+import AssetPreviewPane, { type PdfProbeStatus } from "./AssetPreviewPane";
 import { useAssetDetail } from "./useAssetDetail";
 
 export type AssetPageProps = {
@@ -74,13 +68,6 @@ async function noopBulkSetTags(): Promise<void> {}
 
 /** The grid's own sentence for a delete whose session died mid-request. */
 const SIGNED_OUT_DELETE = "You were signed out. The delete may still have been applied.";
-
-/**
- * The PDF frame's availability check. `documentServesInline` says whether the
- * server WOULD serve the bytes inline; only a request can say whether the bytes
- * are still there, which is the state this page paints.
- */
-type PdfProbeStatus = "idle" | "checking" | "available" | "unavailable";
 
 /**
  * One ranged `GET`, answering whether the API can serve this row's bytes at all.
@@ -130,6 +117,15 @@ function inlinePreviewRel(rel: string): string {
  * rail and `<main>`, so `NotFound`, the loading line and the error surface all
  * paint INSIDE a screen whose chrome stays put.
  *
+ * The section is two columns - the preview and the title's column on the left,
+ * the inspector rail on the right - and NOTHING below the fold. The page owns
+ * no presentation of its own beyond that layout: the preview's ten states live
+ * in `AssetPreviewPane`, the header's commands in `AssetHeaderActions`, the
+ * four inspector sections in `AssetInspector` / `AssetFacts` /
+ * `AssetDetailsEditor` / `SupportingFilesPanel`. What stays HERE is exactly the
+ * state the writes need - the row, the folders it could move to, the dialogs'
+ * targets, the grant mint and the two byte reads.
+ *
  * WRITES GO THROUGH THE GRID'S OWN HOOK. `useAssetActions` is handed the row as
  * a one-element `items` list and this page's owning setters, so rename, tags,
  * details, folder moves, prepared-print clears, supporting-file changes and the
@@ -151,9 +147,11 @@ export default function AssetPage({
     onUnauthorized,
   });
 
-  // The folder tree is fetched once, here, for the folder control in the editor.
-  // A failure leaves an empty list: the control then has nothing to offer, which
-  // is honest, and a broken `/folders` must not take the whole page down.
+  // The folder tree is fetched once, here, because the trail, the File fact row
+  // and the Move… dialog all name folders and none of them may cost a request of
+  // its own. A failure leaves an empty list: the trail then reads
+  // "Library / <name>" and the dialog has nothing to offer, which is honest, and
+  // a broken `/folders` must not take the whole page down.
   const [folders, setFolders] = useState<Folder[]>([]);
   useEffect(() => {
     let cancelled = false;
@@ -173,12 +171,18 @@ export default function AssetPage({
 
   // The page has no settings prop: App holds them in state and `saveSettings` is
   // the only writer, so the store read at mount is the same value App would have
-  // threaded (`GuidedImportPanel`'s precedent). Only the two capability flags are
-  // read, and the page offers no slicer/engraving door of its own.
+  // threaded (`GuidedImportPanel`'s precedent). The slicer flag gates the title
+  // row's "Open in slicer"; the engraving settings reach the hook below, which is
+  // what actually opens an editor.
   const [settings] = useState(() => loadSettings());
 
   const [deleteTargets, setDeleteTargets] = useState<Asset[] | null>(null);
   const [projectPickerIds, setProjectPickerIds] = useState<string[] | null>(null);
+  const [moveOpen, setMoveOpen] = useState(false);
+  // The title row's Rename… cannot reach into the inspector's form, so it bumps
+  // a counter and the form opens on the change. A number, not a boolean: two
+  // consecutive renames must both land.
+  const [renameSignal, setRenameSignal] = useState(0);
 
   const handleApiError = useStableCallback((err: unknown, message?: string) => {
     if (err instanceof UnauthorizedError) {
@@ -209,6 +213,16 @@ export default function AssetPage({
     onAssetsFiled: onAssetsChanged,
     onRequestDelete: targets => setDeleteTargets(targets),
     onAddToProject: ids => setProjectPickerIds(ids),
+  });
+
+  // The Move… dialog's one write, through the grid's own move path: it
+  // reconciles `items` in place, sets `movingId` for the dialog's busy state and
+  // fires `onAssetsFiled`, so App's counts stay right. The dialog closes FIRST so
+  // the row behind it is never a dialog over a list that changed underneath.
+  const confirmMove = useStableCallback((folderId: string | null) => {
+    if (!asset) return;
+    setMoveOpen(false);
+    void actions.onMoveFolder(asset.id, folderId);
   });
 
   // `refreshAfterExtract` refetches the grid's LISTING; a page has no listing, so
@@ -268,7 +282,7 @@ export default function AssetPage({
       ? inlinePreviewRel(asset.url)
       : null;
   // Prime what the body is about to ask the browser to load. An unsigned
-  // `<img>`/`<iframe>`/model request 401s, which is exactly why this body is
+  // `<img>`/`<iframe>`/model request 401s, which is exactly why the body is
   // gated on the first mint rather than painted unsigned.
   const grantsReady = useFileGrants([asset?.url, asset?.thumb_url, inlineRel]);
 
@@ -397,236 +411,91 @@ export default function AssetPage({
     return <NotFound pathname={`/asset/${encodeURIComponent(assetId)}`} />;
   }
 
-  /**
-   * The preview body, in one branching function rather than a nested ternary: the
-   * PDF path alone has four states (too large, probe pending, unavailable,
-   * framed) and the chain was already at the limit of what a reader can hold.
-   */
-  function renderPreviewBody(previewed: Asset): ReactElement {
-    if (!grantsReady) return <p className="text-sm opacity-70">Preparing preview...</p>;
-    if (!document) return renderPreviewContent(previewed, "modal", theme);
-    if (document.kind === "text") {
-      // `/file/` refuses markup inline (a same-origin frame would be stored
-      // XSS), and this page never hands bytes to a frame anyway: the readable
-      // case is READ HERE and painted as text, exactly like the supporting-file
-      // modal does - no Markdown parsing, because `/file/?inline=1` answers
-      // `text/plain; charset=utf-8` and a parser would only re-open the door the
-      // route closed. Markup keeps the download it has always had.
-      if (!documentServesInline(previewed, "file")) {
-        return (
-          <div className="flex flex-col items-center gap-2 p-4 text-center text-sm text-muted">
-            <p>This is a web page: the API never serves one inline. Download it instead.</p>
-            <FileDownloadLink
-              className="underline underline-offset-2"
-              rel={previewed.url}
-              filename={previewed.filename}
-            >
-              {documentPreviewLabel(previewed, "text")}
-            </FileDownloadLink>
-          </div>
-        );
-      }
-      // The cap is a client-side gate BEFORE the fetch, so an over-cap row never
-      // pulls a megabyte it would refuse to paint.
-      if (document.tooLarge) {
-        return (
-          <div className="flex flex-col items-center gap-2 p-4 text-center text-sm text-muted">
-            <p>This text file is too large to preview inline.</p>
-            <FileDownloadLink
-              className="underline underline-offset-2"
-              rel={previewed.url}
-              filename={previewed.filename}
-            >
-              {documentPreviewLabel(previewed, "text")}
-            </FileDownloadLink>
-          </div>
-        );
-      }
-      if (textError !== null) {
-        return (
-          <div className="flex flex-col items-center gap-2 p-4 text-center text-sm text-muted">
-            <p role="alert" className="text-sm text-danger">
-              {textError}
-            </p>
-            <FileDownloadLink
-              className="underline underline-offset-2"
-              rel={previewed.url}
-              filename={previewed.filename}
-            >
-              {documentPreviewLabel(previewed, "text")}
-            </FileDownloadLink>
-          </div>
-        );
-      }
-      if (textBody === null) {
-        return <p className="text-sm opacity-70">Loading preview...</p>;
-      }
-      // `<pre>` is load-bearing: preflight makes it monospace, and its content is
-      // text, never markup. `whitespace-pre-wrap` keeps a log's line breaks
-      // without the horizontal scroll a single long CSV line would force.
-      return (
-        <pre className="h-full w-full overflow-auto whitespace-pre-wrap break-words p-4 text-left text-xs">
-          {textBody}
-        </pre>
-      );
-    }
-    if (document.kind !== "pdf") return renderPreviewContent(previewed, "modal", theme);
-    if (document.tooLarge) {
-      return (
-        <div className="flex flex-col items-center gap-2 p-4 text-center text-sm text-muted">
-          <p>This PDF is too large to preview inline.</p>
-          <FileDownloadLink
-            rel={previewed.url}
-            filename={previewed.filename}
-            className="underline underline-offset-2"
-          >
-            {documentPreviewLabel(previewed, "pdf")}
-          </FileDownloadLink>
-        </div>
-      );
-    }
-    if (pdfProbe === "unavailable") {
-      // The row points at bytes the API cannot serve (a 404 from the probe, or a
-      // network failure). An iframe here would paint the browser's own error page
-      // inside our chrome, so the page is honest and offers the download.
-      return (
-        <div className="flex flex-col items-center gap-2 p-4 text-center text-sm text-muted">
-          <p>This record points at a file the API cannot serve right now.</p>
-          <FileDownloadLink
-            rel={previewed.url}
-            filename={previewed.filename}
-            className="underline underline-offset-2"
-          >
-            {documentPreviewLabel(previewed, "pdf")}
-          </FileDownloadLink>
-        </div>
-      );
-    }
-    if (pdfProbe !== "available") {
-      return <p className="text-sm opacity-70">Checking whether the file is available...</p>;
-    }
-    return (
-      // The browser's own viewer on a SAME-ORIGIN signed URL. `inline=1` is
-      // already grantable (`lib/fileGrants.ts` accepts `/file/{a}/{n}` and its
-      // `inline` query key), so this page needs NO new endpoint, no PDF.js and no
-      // third-party script: the bytes come from our own API under a 60-second,
-      // path-scoped, read-only grant, which the browser carries because it is the
-      // URL in the `src` - never the session JWT, which is the leak Mf-16tc closed.
-      <iframe
-        src={assetFilePreviewUrl(previewed.url)}
-        title={previewed.filename}
-        className="h-[70vh] w-full"
-      />
-    );
-  }
-
   return (
-    <section className="flex flex-col gap-4">
-      {/* The header is the whole block: the trail, the object title and the
-          card's two-line identity at page scale. */}
-      <AssetNav
-        name={asset.name}
-        filename={asset.filename}
-        size={formatBytes(asset.size)}
-        folderId={asset.folder_id ?? null}
-        folders={folders}
-      />
-
-      {/* Prepared print lives HERE and nowhere else on the page: the summary owns
-          that vocabulary (and the Clear action, which is a delete of the
-          attachment, not of the file). `AssetFacts` deliberately lists no
-          prepared-print row, so nothing is stated twice. */}
-      {asset.prepared_print && (
-        <PreparedPrintSummary
-          prepared={asset.prepared_print}
-          onClear={
-            asset.prepared_print.removable && canDelete
-              ? () => actions.clearPreparedPrint(asset)
-              : undefined
+    // Two columns, and nothing below the fold: the preview takes the remainder
+    // of the page's height, the inspector is the fixed rail beside it. Both are
+    // their own component, so this tree states the arrangement once and the
+    // stylesheet owns the geometry (`index.css`, `3c`).
+    <section className="asset-layout">
+      <div className="asset-main">
+        <AssetNav
+          name={asset.name}
+          kind={fileKindLabel(asset)}
+          size={formatBytes(asset.size)}
+          folderId={asset.folder_id ?? null}
+          folders={folders}
+          actions={
+            <AssetHeaderActions
+              asset={asset}
+              canContribute={canContribute}
+              canDelete={canDelete}
+              slicerEnabled={Boolean(settings.slicer?.enabled)}
+              onOpenInSlicer={actions.openInSlicer}
+              onMove={() => setMoveOpen(true)}
+              onRename={() => setRenameSignal(signal => signal + 1)}
+              onDelete={actions.removeAsset}
+              onExtracted={result => {
+                void refreshExtracted([result]);
+              }}
+            />
           }
-          clearing={actions.preparedClearingId === asset.id}
         />
-      )}
 
-      {asset.missing_since && (
-        <p role="status" className="text-xs text-danger">
-          File missing from storage since {formatMissingSince(asset.missing_since)}.
-        </p>
-      )}
-
-      <div className="h-[70vh] min-h-[400px] w-full">
-        <div className="flex h-full w-full items-center justify-center overflow-hidden rounded-lg bg-panel-soft">
-          {renderPreviewBody(asset)}
-        </div>
-      </div>
-
-      <AssetFacts asset={asset} />
-
-      <div className="flex flex-wrap gap-1">
-        {asset.tags.length ? (
-          asset.tags.map(tag => <TagBadge key={tag} tag={tag} />)
-        ) : (
-          <span className="text-xs opacity-60">No tags</span>
+        {/* Prepared print lives HERE and nowhere else on the page: the summary
+            owns that vocabulary (and the Clear action, which is a delete of the
+            attachment, not of the file). `AssetFacts` deliberately lists no
+            prepared-print row, so nothing is stated twice. */}
+        {asset.prepared_print && (
+          <PreparedPrintSummary
+            prepared={asset.prepared_print}
+            onClear={
+              asset.prepared_print.removable && canDelete
+                ? () => actions.clearPreparedPrint(asset)
+                : undefined
+            }
+            clearing={actions.preparedClearingId === asset.id}
+          />
         )}
+
+        {asset.missing_since && (
+          <p role="status" className="text-xs text-danger">
+            File missing from storage since {formatMissingSince(asset.missing_since)}.
+          </p>
+        )}
+
+        <AssetPreviewPane
+          asset={asset}
+          theme={theme}
+          grantsReady={grantsReady}
+          pdfProbe={pdfProbe}
+          textBody={textBody}
+          textError={textError}
+        />
       </div>
 
-      <AssetDetailsEditor
+      <AssetInspector
         asset={asset}
         canContribute={canContribute}
         canDelete={canDelete}
+        folders={folders}
         onSaveTags={actions.onSaveTags}
         onSaveDetails={actions.onSaveDetails}
         onRename={actions.onRename}
-        onMoveFolder={actions.onMoveFolder}
-        folders={folders}
-        // A page is never a project view, so the folder axis always applies.
-        showFolderControls
-        moving={actions.movingId === asset.id}
-      />
-
-      <SupportingFilesPanel
-        asset={asset}
-        canContribute={canContribute}
-        canDelete={canDelete}
         onAssetChanged={actions.replaceAsset}
         onRequestConfirm={actions.requestConfirm}
-        // Documents are a headline feature of this page, not a disclosure a
-        // visitor has to find.
-        defaultExpanded
+        renameSignal={renameSignal}
       />
 
-      <div className="flex flex-wrap gap-3">
-        <FileDownloadLink
-          className="rounded-md bg-accent px-3 py-2 text-sm"
-          rel={asset.url}
-          filename={asset.filename}
-        >
-          Download
-        </FileDownloadLink>
-        {/* The same predicate the card menu (`AssetCard`) uses: `storage_path`
-            is filled in by a scan or an upload but is absent on mount/reference
-            rows, whose file is not the library's own copy, so a reference-row
-            `.zip` gets no action rather than a wrong path. */}
-        {extOf(asset.filename) === "zip" && asset.storage_path && canContribute && (
-          <ArchiveExtractAction
-            canContribute={canContribute}
-            path={asset.storage_path}
-            label={asset.filename}
-            variant="detail"
-            onExtracted={result => {
-              void refreshExtracted([result]);
-            }}
-          />
-        )}
-        {/* The page is not a card, so it needs its own door to the delete
-            dialog. It routes through the same hook method the card menu calls,
-            which is what keeps the target set (and the capability) identical. */}
-        {canDelete && (
-          <Button variant="danger-ghost" onClick={() => actions.removeAsset(asset)}>
-            Delete…
-          </Button>
-        )}
-      </div>
+      {moveOpen && (
+        <MoveDialog
+          folders={folders}
+          count={1}
+          busy={actions.movingId === asset.id}
+          headline={`Move “${asset.name}”`}
+          onCancel={() => setMoveOpen(false)}
+          onConfirm={confirmMove}
+        />
+      )}
 
       {actions.pendingConfirm && (
         <ConfirmDialog
