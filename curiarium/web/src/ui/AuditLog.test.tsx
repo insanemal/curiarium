@@ -83,26 +83,25 @@ describe("AuditLog", () => {
     expect(screen.getByText("Showing 1–1 of 1")).toBeTruthy();
   });
 
-  it("puts one trail above the filters, naming only this page", async () => {
+  it("puts the page heading above the filter card, with no trail at depth 1", async () => {
     render(<AuditLog />);
 
     await screen.findByText("root");
 
-    // Audit is one destination, so one trail: a second would mean a page inside
-    // it that nobody wrote.
-    const trails = screen.getAllByRole("navigation", { name: "Breadcrumb" });
-    expect(trails).toHaveLength(1);
-    const trail = trails[0];
-    // The single crumb IS the page, so it is a span and never a link: a
-    // self-link would be a tab stop that goes nowhere.
-    expect(within(trail).getByText("Audit").getAttribute("aria-current")).toBe("page");
-    expect(within(trail).queryByRole("link")).toBeNull();
-    expect(trail.textContent).toBe("Audit");
+    // DESIGN-SYSTEM 6.6: a trail is rendered only at depth >= 2, so a one-crumb
+    // trail that repeats the page's own name is gone (and with it a self-link).
+    expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
 
-    // Above the filter card, where a page's location belongs: a trail under the
+    const headings = screen.getAllByRole("heading", { level: 1 });
+    expect(headings).toHaveLength(1);
+    expect(headings[0].textContent).toBe("Audit log");
+    expect(headings[0].getAttribute("tabindex")).toBe("-1");
+    expect(headings[0].hasAttribute("data-page-heading")).toBe(true);
+
+    // Above the filter card, where a page's title belongs: a heading under the
     // controls would be read after them.
     expect(
-      trail.compareDocumentPosition(screen.getByLabelText("Actor")) &
+      headings[0].compareDocumentPosition(screen.getByLabelText("Actor")) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
   });

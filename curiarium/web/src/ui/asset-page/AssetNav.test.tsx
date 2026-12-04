@@ -44,7 +44,7 @@ function separators(): number {
 
 describe("AssetNav", () => {
   it("trails Library → every ancestor → the name, with one separator between", () => {
-    render(<AssetNav name="Calibration cube" folderId="8" folders={FOLDERS} />);
+    render(<AssetNav name="Calibration cube" filename="calibration_cube.stl" size="2.1 MB" folderId="8" folders={FOLDERS} />);
 
     const links = crumbLinks();
     expect(links.map(link => link.textContent)).toEqual(["Library", "Cubes", "Tiny"]);
@@ -61,7 +61,7 @@ describe("AssetNav", () => {
   });
 
   it("names Unfiled for a row at the library root", () => {
-    render(<AssetNav name="Calibration cube" folderId={null} folders={FOLDERS} />);
+    render(<AssetNav name="Calibration cube" filename="calibration_cube.stl" size="2.1 MB" folderId={null} folders={FOLDERS} />);
 
     const links = crumbLinks();
     expect(links.map(link => link.textContent)).toEqual(["Library", "Unfiled"]);
@@ -74,7 +74,7 @@ describe("AssetNav", () => {
   });
 
   it("stops at Library for a folder the list does not carry", () => {
-    render(<AssetNav name="Calibration cube" folderId="404" folders={FOLDERS} />);
+    render(<AssetNav name="Calibration cube" filename="calibration_cube.stl" size="2.1 MB" folderId="404" folders={FOLDERS} />);
 
     expect(crumbLinks().map(link => link.textContent)).toEqual(["Library"]);
     expect(within(breadcrumb()).queryByRole("link", { name: "Cubes" })).toBeNull();
@@ -84,7 +84,7 @@ describe("AssetNav", () => {
   });
 
   it("stops at Library while the folder list has not loaded", () => {
-    render(<AssetNav name="Calibration cube" folderId="8" folders={[]} />);
+    render(<AssetNav name="Calibration cube" filename="calibration_cube.stl" size="2.1 MB" folderId="8" folders={[]} />);
 
     expect(crumbLinks().map(link => link.textContent)).toEqual(["Library"]);
     expect(separators()).toBe(1);
@@ -95,7 +95,7 @@ describe("AssetNav", () => {
   it("goes back through history when the page was reached from inside the app", async () => {
     window.history.replaceState(null, "", "/projects/abc");
     act(() => navigate("/asset/a1"));
-    render(<AssetNav name="Calibration cube" folderId={null} folders={FOLDERS} />);
+    render(<AssetNav name="Calibration cube" filename="calibration_cube.stl" size="2.1 MB" folderId={null} folders={FOLDERS} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
 
@@ -106,7 +106,7 @@ describe("AssetNav", () => {
   it("falls back to the folder on a cold deep link", () => {
     window.history.replaceState(null, "", "/asset/a1");
     const back = vi.spyOn(window.history, "back");
-    render(<AssetNav name="Calibration cube" folderId="7" folders={FOLDERS} />);
+    render(<AssetNav name="Calibration cube" filename="calibration_cube.stl" size="2.1 MB" folderId="7" folders={FOLDERS} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
 
@@ -117,7 +117,7 @@ describe("AssetNav", () => {
   it("falls back to the library for an unfiled row on a cold deep link", () => {
     window.history.replaceState(null, "", "/asset/a1");
     const back = vi.spyOn(window.history, "back");
-    render(<AssetNav name="Calibration cube" folderId={null} folders={FOLDERS} />);
+    render(<AssetNav name="Calibration cube" filename="calibration_cube.stl" size="2.1 MB" folderId={null} folders={FOLDERS} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
 
@@ -125,9 +125,16 @@ describe("AssetNav", () => {
     expect(back).not.toHaveBeenCalled();
   });
 
-  it("lands focus on Back when it mounts", () => {
-    render(<AssetNav name="Calibration cube" folderId={null} folders={FOLDERS} />);
+  it("lands focus on the page heading when it mounts, never on Back", () => {
+    render(<AssetNav name="Calibration cube" filename="calibration_cube.stl" size="2.1 MB" folderId={null} folders={FOLDERS} />);
 
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Back" }));
+    // The route-change focus contract is the heading's (`primitives/PageHeader`).
+    // Before phase 2c this component focused Back, which took a keyboard user
+    // straight off the title of the page they had just opened.
+    const heading = document.querySelector("[data-page-heading]");
+    expect(heading).not.toBeNull();
+    expect(heading!.textContent).toBe("Calibration cube");
+    expect(document.activeElement).toBe(heading);
+    expect(document.activeElement).not.toBe(screen.getByRole("button", { name: "Back" }));
   });
 });

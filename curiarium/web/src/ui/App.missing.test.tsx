@@ -353,7 +353,7 @@ function missingTab(): HTMLElement {
 async function openQueue(): Promise<void> {
   fireEvent.click(reviewLink());
   fireEvent.click(await screen.findByRole("tab", { name: /^Missing files/ }));
-  await screen.findByRole("heading", { name: "Missing files" });
+  await screen.findByRole("heading", { name: /^Missing files/ });
 }
 
 /** The queue's entry status read lands after the heading, so wait for it. */
@@ -613,7 +613,7 @@ describe("App missing queue entry policy and pin (Mf-1tx3)", () => {
     // Leaving for the Library destination unmounts the queue...
     fireEvent.click(screen.getByRole("link", { name: "Library" }));
     await waitFor(() =>
-      expect(screen.queryByRole("heading", { name: "Missing files" })).toBeNull(),
+      expect(screen.queryByRole("heading", { name: /^Missing files/ })).toBeNull(),
     );
     expect(pathname()).toBe("/library");
     await settle(30);
@@ -624,7 +624,7 @@ describe("App missing queue entry policy and pin (Mf-1tx3)", () => {
     // tab row with the missing queue selected.
     fireEvent.click(reviewLink());
     fireEvent.click(await screen.findByRole("tab", { name: /^Missing files/ }));
-    await screen.findByRole("heading", { name: "Missing files" });
+    await screen.findByRole("heading", { name: /^Missing files/ });
     await waitFor(() => expect(getQueueStatusMock).toHaveBeenCalledTimes(2));
     expect(screen.getAllByRole("tablist")).toHaveLength(1);
     expect(missingTab().getAttribute("aria-selected")).toBe("true");
@@ -727,7 +727,7 @@ describe("App missing queue coherence (Mf-1tx3)", () => {
       // mounting the tree is what makes its staleness observable at all.
       fireEvent.click(screen.getByRole("link", { name: "Library" }));
       await flush();
-      expect(screen.queryByRole("heading", { name: "Missing files" })).toBeNull();
+      expect(screen.queryByRole("heading", { name: /^Missing files/ })).toBeNull();
       expect(pathname()).toBe("/library");
       expect(sidebar().getAttribute("data-folders-version")).toBe("0");
 
@@ -1195,7 +1195,7 @@ describe("App missing queue roles (Mf-1tx3)", () => {
     fireEvent.click(reviewLink());
     await waitFor(() => expect(screen.getByRole("tabpanel").id).toBe("review-tabpanel-imports"));
     fireEvent.click(await screen.findByRole("tab", { name: /^Missing files/ }));
-    await screen.findByRole("heading", { name: "Missing files" });
+    await screen.findByRole("heading", { name: /^Missing files/ });
     await queueReady();
 
     // The tab and the queue are READ surfaces: a viewer keeps both.

@@ -579,18 +579,24 @@ describe("App folder drawer", () => {
     await renderFilesApp();
     const toggle = drawerToggle();
 
-    // A folder row.
+    // A folder row. The sheet closes, and focus lands on the page heading the
+    // destination just rendered - never on the row that is now hidden, and never
+    // on `<body>`. (It used to go back to the sheet's toggle; phase 2c makes the
+    // page's own `h1` the landing, which is strictly better than a control whose
+    // only virtue was being visible.)
     openDrawer();
     fireEvent.click(within(treeRow("folder-a")).getByRole("link", { name: "Alpha" }));
     expect(rail().hasAttribute("hidden")).toBe(true);
-    expect(document.activeElement).toBe(toggle);
+    expect(document.activeElement).toBe(document.querySelector("[data-page-heading]"));
+    expect(document.activeElement).not.toBe(toggle);
+    expect(document.activeElement).not.toBe(document.body);
     await waitFor(() => expect(lastListAssetsParams().folder_id).toBe("folder-a"));
 
     // All files.
     openDrawer();
     fireEvent.click(within(rail()).getByRole("link", { name: "All files" }));
     expect(rail().hasAttribute("hidden")).toBe(true);
-    expect(document.activeElement).toBe(toggle);
+    expect(document.activeElement).toBe(document.querySelector("[data-page-heading]"));
     await waitFor(() => expect(lastListAssetsParams().folder_id).toBeUndefined());
     expect(lastListAssetsParams().unfiled).toBe(false);
 
@@ -598,7 +604,7 @@ describe("App folder drawer", () => {
     openDrawer();
     fireEvent.click(within(rail()).getByRole("link", { name: "Unfiled" }));
     expect(rail().hasAttribute("hidden")).toBe(true);
-    expect(document.activeElement).toBe(toggle);
+    expect(document.activeElement).toBe(document.querySelector("[data-page-heading]"));
     await waitFor(() => expect(lastListAssetsParams().unfiled).toBe(true));
     expect(lastListAssetsParams().folder_id).toBeUndefined();
   });
@@ -627,13 +633,12 @@ describe("App folder drawer", () => {
     fireEvent.click(crumb);
 
     // Clicking the parent crumb makes it the page crumb, so its link is replaced
-    // by the inert span and the press lands on the shell's route fallback. The
+    // by the inert span and the destination focuses its own page heading. The
     // selection must still never hand focus to the drawer's own toggle (whose
     // sheet is closed) or drop it to <body>.
-    const activeDestination = rail().querySelector<HTMLElement>(
-      'nav[aria-label="Destinations"] a[aria-current="page"]',
+    await waitFor(() =>
+      expect(document.activeElement).toBe(document.querySelector("[data-page-heading]")),
     );
-    await waitFor(() => expect(document.activeElement).toBe(activeDestination));
     expect(document.activeElement).not.toBe(drawerToggle());
     expect(document.activeElement).not.toBe(document.body);
     await waitFor(() => expect(lastListAssetsParams().folder_id).toBe("folder-a"));
@@ -1093,14 +1098,17 @@ describe("App folder drawer", () => {
     expect(document.activeElement).toBe(current);
     expect(document.activeElement).not.toBe(document.body);
 
-    // And back: the same rule in the other direction.
+    // And back: the Library destination renders a `PageHeader`, so its heading
+    // takes focus (child effects flush before the parent's fallback, which then
+    // stands down). Projects above is a stand-in with no header, which is exactly
+    // the case the rail-link fallback still owns.
     const library = destinationLink("Library");
     (document.activeElement as HTMLElement).blur();
     fireEvent.click(library);
     expect(await screen.findByText("Asset 1")).toBeTruthy();
     expect(window.location.pathname).toBe("/library");
     expect(destinationLink("Library").getAttribute("aria-current")).toBe("page");
-    expect(document.activeElement).toBe(destinationLink("Library"));
+    expect(document.activeElement).toBe(document.querySelector("[data-page-heading]"));
     expect(document.activeElement).not.toBe(document.body);
   });
 

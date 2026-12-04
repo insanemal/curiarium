@@ -316,9 +316,9 @@ describe("TrashQueueView dialog", () => {
 
     expect(dialog.getAttribute("aria-modal")).toBe("true");
     expect(dialog.contains(document.activeElement)).toBe(true);
-    expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: "Empty trash permanently" }),
-    );
+    // 6.7 (phase 2c): a destructive confirmation opens on the SAFE button, so a
+    // stray Enter cannot empty the trash. Focus is still inside the dialog.
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
 
     fireEvent.keyDown(dialog, { key: "Escape" });
 

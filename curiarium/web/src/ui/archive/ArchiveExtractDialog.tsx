@@ -3,7 +3,8 @@ import React, { useEffect, useId, useRef, useState, type ReactElement } from "re
 // and AssetGrid tests replace that barrel with a fixed object, so a new named
 // import from it would throw "No export is defined on the mock".
 import type { ArchiveExtractResult } from "../../lib/api/imports";
-import { tabbableIn, wrapTab } from "../../lib/focusTrap";
+import { tabbableIn } from "../../lib/focusTrap";
+import Dialog from "../primitives/Dialog";
 import ArchiveExtractAction from "./ArchiveExtractAction";
 
 /**
@@ -53,7 +54,6 @@ export default function ArchiveExtractDialog({
   // archive, so the ids naming it must be per-instance.
   const id = useId();
   const headingId = `${id}-heading`;
-  const overlayRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const progressRef = useRef<HTMLParagraphElement | null>(null);
   const [index, setIndex] = useState(0);
@@ -76,7 +76,7 @@ export default function ArchiveExtractDialog({
   useEffect(() => {
     const panel = panelRef.current;
     if (!panel) return;
-    const first = tabbableIn(panel, DIALOG_TABBABLE_SELECTOR)[0] ?? overlayRef.current;
+    const first = tabbableIn(panel, DIALOG_TABBABLE_SELECTOR)[0] ?? panel;
     first?.focus();
   }, []);
 
@@ -89,8 +89,12 @@ export default function ArchiveExtractDialog({
     const panel = panelRef.current;
     if (!panel) return;
     const active = document.activeElement;
-    if (active instanceof HTMLElement && active !== document.body && panel.contains(active)) return;
-    (progressRef.current ?? tabbableIn(panel, DIALOG_TABBABLE_SELECTOR)[0] ?? overlayRef.current)?.focus();
+    // The dialog surface itself is this effect's "nothing focused" case: the
+    // busy stage parks focus there because every control is disabled.
+    if (active instanceof HTMLElement && active !== document.body && active !== panel && panel.contains(active)) {
+      return;
+    }
+    (progressRef.current ?? tabbableIn(panel, DIALOG_TABBABLE_SELECTOR)[0] ?? panel)?.focus();
   }, [index]);
 
   function handleOne(result: ArchiveExtractResult): void {
@@ -119,30 +123,6 @@ export default function ArchiveExtractDialog({
     // on disk and its grid is already stale.
     if (collected.length > 0) report(collected);
     onClose();
-  }
-
-  function handleKeyDown(event: React.KeyboardEvent<HTMLDivElement>): void {
-    if (event.key === "Escape") {
-      // `stopPropagation` keeps the page-level Escape handlers (the drawer, the
-      // landing view) out of it: closing this dialog must not also close the
-      // surface that opened it.
-      event.preventDefault();
-      event.stopPropagation();
-      handleClose();
-      return;
-    }
-    if (event.key === "Tab") {
-      const panel = panelRef.current;
-      if (!panel) {
-        event.preventDefault();
-        return;
-      }
-      // The action's busy stages (`planning`, `extracting`) pin focus on their
-      // own `tabindex="-1"` container: inside the panel, but not in the Tab
-      // ring, so the anchor rules alone would let Tab walk out of this
-      // `aria-modal` dialog. This dialog is the only caller opting in.
-      wrapTab(panel, DIALOG_TABBABLE_SELECTOR, event, { wrapFromUnlistedFocus: true });
-    }
   }
 
   // `countLabel` already says "2 archives", so the plural word must not be
@@ -204,26 +184,16 @@ export default function ArchiveExtractDialog({
   }
 
   return (
-    <div
-      ref={overlayRef}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={headingId}
-      onKeyDown={handleKeyDown}
-      // Focusable, so a click on the backdrop lands on the dialog surface - the
-      // nearest focusable ancestor of the click - instead of <body>. Without
-      // this the panel's key handler never sees the Escape that follows.
-      tabIndex={-1}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
-    >
-      <div
-        ref={panelRef}
-        className="bg-panel-strong rounded-lg shadow-2xl max-w-3xl w-full max-h-full overflow-hidden flex flex-col p-4 gap-3"
-      >
+    <Dialog
+      labelledBy={headingId}
+      size="l"
+      onClose={handleClose}
+      rootRef={panelRef}
+      tabbableSelector={DIALOG_TABBABLE_SELECTOR}
+      wrapFromUnlistedFocus
+      head={
         <div className="flex items-center justify-between gap-3">
-          <h2 id={headingId} className="text-lg font-semibold">
-            {heading}
-          </h2>
+          <h2 id={headingId}>{heading}</h2>
           <button
             type="button"
             className="px-3 py-1 rounded-md border border-panel-strong text-sm"
@@ -232,8 +202,10 @@ export default function ArchiveExtractDialog({
             Close
           </button>
         </div>
-        {body}
-      </div>
-    </div>
+      }
+      bodyClassName="flex min-h-0 flex-col gap-3 overflow-auto"
+    >
+      {body}
+    </Dialog>
   );
 }

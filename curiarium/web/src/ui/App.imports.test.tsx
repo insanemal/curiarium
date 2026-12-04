@@ -274,7 +274,7 @@ function startAt(path: string): void {
 async function openImportsQueue(): Promise<void> {
   fireEvent.click(openReviewLink());
   fireEvent.click(await screen.findByRole("tab", { name: /^Imports running/ }));
-  await screen.findByRole("heading", { name: "Imports running" });
+  await screen.findByRole("heading", { name: /^Imports running/ });
 }
 
 beforeEach(() => {
@@ -319,7 +319,7 @@ describe("App imports destination (AC-7)", () => {
     startAt("/review/imports");
     await renderApp();
 
-    expect(await screen.findByRole("heading", { name: "Imports running" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: /^Imports running/ })).toBeTruthy();
     // One entry point, not one per rail: the tab row is rendered inside the
     // destination, so there is exactly one tablist and exactly one tab.
     expect(screen.getAllByRole("tablist")).toHaveLength(1);
@@ -333,7 +333,7 @@ describe("App imports destination (AC-7)", () => {
     fireEvent.click(screen.getByRole("link", { name: "Projects" }));
     await waitFor(() => expect(pathname()).toBe("/projects"));
     expect(screen.queryAllByRole("tablist")).toHaveLength(0);
-    expect(screen.queryByRole("heading", { name: "Imports running" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: /^Imports running/ })).toBeNull();
 
     // ...and come back the way the operator's own history does. The queue was the
     // URL, so the same queue and the same selection are restored. (The rail's
@@ -342,7 +342,7 @@ describe("App imports destination (AC-7)", () => {
     // shell, not a regression.)
     window.history.back();
     await waitFor(() => expect(pathname()).toBe("/review/imports"));
-    expect(await screen.findByRole("heading", { name: "Imports running" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: /^Imports running/ })).toBeTruthy();
     expect(screen.getAllByRole("tablist")).toHaveLength(1);
     expect(screen.getAllByRole("tab", { name: /^Imports running/ })).toHaveLength(1);
     expect(importsTab().getAttribute("aria-selected")).toBe("true");
@@ -352,7 +352,7 @@ describe("App imports destination (AC-7)", () => {
   it("opens the queue with exactly one entry read per entry, and re-entering re-reads once", async () => {
     startAt("/review/imports");
     await renderApp();
-    await screen.findByRole("heading", { name: "Imports running" });
+    await screen.findByRole("heading", { name: /^Imports running/ });
 
     // One ledger read is the whole record: no detail call follows it, and the
     // queue does not poll while the walk is running.
@@ -363,10 +363,10 @@ describe("App imports destination (AC-7)", () => {
     // stale row from a component that outlived its destination) and not two.
     fireEvent.click(screen.getByRole("link", { name: "Library" }));
     await waitFor(() => expect(pathname()).toBe("/library"));
-    expect(screen.queryByRole("heading", { name: "Imports running" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: /^Imports running/ })).toBeNull();
 
     window.history.back();
-    expect(await screen.findByRole("heading", { name: "Imports running" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: /^Imports running/ })).toBeTruthy();
     expect(pathname()).toBe("/review/imports");
     await waitFor(() => expect(getMountImportStatusMock).toHaveBeenCalledTimes(2));
   });
@@ -399,7 +399,7 @@ describe("App imports badge (AC-8)", () => {
     expect(tab.getAttribute("aria-label")).toBe("Imports running: Count unavailable");
 
     fireEvent.click(tab);
-    await screen.findByRole("heading", { name: "Imports running" });
+    await screen.findByRole("heading", { name: /^Imports running/ });
     await waitFor(() => expect(badgeText()).toBe("1"));
 
     // The walk finishes; the operator's refresh is the next honest read.
@@ -473,7 +473,7 @@ describe("App imports folder scan (AC-4)", () => {
     // observable rather than a mode flag.
     startAt("/review/imports");
     await renderApp();
-    await screen.findByRole("heading", { name: "Imports running" });
+    await screen.findByRole("heading", { name: /^Imports running/ });
     // The rail's folder tree belongs to the Library destination, so it is not
     // mounted here at all.
     expect(screen.queryByRole("complementary", { name: "Main" })).toBeNull();
@@ -497,7 +497,7 @@ describe("App imports folder scan (AC-4)", () => {
     // folder's own URL, the folder tree beside the grid, and no queue.
     await waitFor(() => expect(pathname()).toBe("/library/folders/folder-workshop"));
     expect(screen.getByRole("complementary", { name: "Main" })).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "Imports running" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: /^Imports running/ })).toBeNull();
     expect(screen.queryByText("Project view")).toBeNull();
 
     // Both change signals: the assets generation and the folder generation.

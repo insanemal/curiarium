@@ -1,15 +1,20 @@
-import { useEffect, useState, type ReactElement } from "react";
+import type { ReactElement } from "react";
 
 import type { Folder } from "../../lib/api/folders";
 import { folderPath } from "../../lib/folderTree";
 import { goBack } from "../../lib/navigation";
 import { folderHref, libraryHref, unfiledHref } from "../../lib/route";
-import Breadcrumbs, { type Crumb } from "../Breadcrumbs";
+import { type Crumb } from "../Breadcrumbs";
+import PageHeader from "../primitives/PageHeader";
 import { filesScope } from "../filesScope";
 
 export type AssetNavProps = {
-  /** The row's own name: the page's last crumb, never a link. */
+  /** The row's own name: the page's title and its last crumb, never a link. */
   name: string;
+  /** The row's file name, which is what the API stores and what a user types. */
+  filename: string;
+  /** The already-formatted size, e.g. "2.1 MB". */
+  size: string;
   /** The folder the row sits in, or `null` for the library root. */
   folderId: string | null;
   /** The folder list the page already fetched for its folder control, so the
@@ -18,21 +23,26 @@ export type AssetNavProps = {
 };
 
 /**
- * Where this page sits, and the one way back off it.
+ * Where this page sits, and the one way back off it: the whole page header.
  *
- * The trail is `Breadcrumbs` and Back is a fragment rather than a wrapper so
- * the page's own `<section>` layout decides the spacing, and a hidden page
- * disturbs nothing.
+ * The trail is `Breadcrumbs` inside `PageHeader`, and Back is the header's
+ * leading `.back` control rather than a block of its own below the trail. It is
+ * a `<button>` and not a link because it is history-aware: `lib/navigation.goBack`
+ * prefers the recorded opener, so an asset opened from a project page returns to
+ * that project rather than to the folder the asset happens to live in.
+ *
+ * It deliberately does NOT focus anything. The page heading owns the route-change
+ * focus contract (`primitives/PageHeader.tsx`); before phase 2c this component
+ * focused its own Back button on mount, which took a keyboard user off the title
+ * of the page they had just opened.
  */
-export default function AssetNav({ name, folderId, folders }: AssetNavProps): ReactElement {
-  // State, not a ref: the page loads its row asynchronously, so Back can arrive
-  // in a later commit and the effect has to re-run when it does.
-  const [backButton, setBackButton] = useState<HTMLButtonElement | null>(null);
-
-  useEffect(() => {
-    backButton?.focus();
-  }, [backButton]);
-
+export default function AssetNav({
+  name,
+  filename,
+  size,
+  folderId,
+  folders,
+}: AssetNavProps): ReactElement {
   const crumbs: Crumb[] = [{ label: "Library", to: libraryHref() }];
 
   if (folderId === null) {
@@ -49,23 +59,35 @@ export default function AssetNav({ name, folderId, folders }: AssetNavProps): Re
     }
   }
 
-  // The row itself: the last crumb, so `Breadcrumbs` renders it as the page.
+  // The row itself closes the trail: the last crumb is the page on screen, so it
+  // is plain text with `aria-current`, exactly as `Breadcrumbs` has always drawn
+  // it. The h1 states the same name in the title row, which is the header's job.
   crumbs.push({ label: name });
 
   return (
-    <>
-      <Breadcrumbs items={crumbs} />
-      <div>
+    <PageHeader
+      crumbs={crumbs}
+      title={name}
+      titleSize="object"
+      back={
         <button
-          ref={setBackButton}
           type="button"
           onClick={() => goBack(folderId ? folderHref(folderId) : libraryHref())}
           aria-label="Back"
-          className="px-3 py-2 rounded-md border border-panel-strong text-sm"
+          className="text-xs text-muted hover:text-foreground"
         >
           ← Back
         </button>
-      </div>
-    </>
+      }
+      meta={
+        <>
+          {filename}
+          <span className="sep" aria-hidden="true">
+            ·
+          </span>
+          {size}
+        </>
+      }
+    />
   );
 }

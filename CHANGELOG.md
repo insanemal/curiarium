@@ -4,6 +4,79 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.2.0] — 2026-12-04
+
+Phase 2 of the interface redesign: the repeated class strings and hard-coded colours became
+components, in three tickets that each landed on their own (`2a` form primitives, `2b`
+surfaces and status, `2c` the three structural primitives below). Screens keep their layout;
+what changed is that they now share one vocabulary. No API module, no route, no schema (17),
+no migration and no new dependency.
+
+### One page header, and focus that follows the page
+
+Every destination rendered its own title: an `h1` here, a `text-lg` div there, nothing at all
+on the Library's three scopes. `PageHeader` is now the one header — crumb row, title, count,
+meta line, actions — and seven screen components render it (Library, Projects index, Review's
+five queues, Settings index and section, Audit, the asset page).
+
+It also owns the app's **route-change focus contract**, which is the reason it exists rather
+than being a class string. A route change is a new screen, so focus now lands on the page's
+`h1` (`tabindex="-1"`, marked `data-page-heading`), once. Before this, two screens focused
+their own **Back button** on mount, which took a keyboard user straight off the title of the
+page they had just opened; both `.focus()` calls are gone and the shell's rail-link fallback
+is demoted to the destinations that render no header (`NotFound`, `NotPermitted`).
+
+Nothing suppresses the focus ring: a programmatic focus does not match `:focus-visible`, so
+the header adds no second ring and `lib/noPrivateFocusRing.test.ts` is unchanged.
+
+Depth-1 trails are gone (a trail is for depth >= 2), and Project detail deliberately stops at
+the crumb row plus a marked `h1`: its title lives in the two-column cover header that phase 3d
+rebuilds.
+
+### One dialog, and Escape/Tab that cannot be forgotten
+
+Eleven modals hand-built the same full-screen overlay — `fixed inset-0`, a 70 % black wash, a
+blur, the z-index, the centring, the padding — eight of them with the identical class string
+and three with its tokens reordered. Each owned its own Escape, five trapped no Tab at all,
+and three had neither, so Tab walked out of an `aria-modal` surface into the page behind it.
+
+`Dialog` is now the only overlay: a scrim and a card built from `--mv-scrim`,
+`--mv-surface-2` and `--mv-shadow-pop` with **no blur**, one Escape implementation
+(`preventDefault` + `stopPropagation`, consumed but ignored while a request is in flight) and
+one Tab ring from `lib/focusTrap.ts`. Each caller keeps its own subject — heading,
+consequences, buttons, initial focus — and `role="dialog"`, never `alertdialog`. The
+`fixed inset-0` count in `src/ui` is 11 → 0, and `lib/noRawOverlay.test.ts` keeps it there.
+It does not ban `bg-black/` (a black chip is not a scrim) or `backdrop-blur` (a card may be
+a material).
+
+One behaviour change, and it is the safe direction: a **destructive** confirmation now opens
+with focus on Cancel instead of Confirm, so a stray Enter cannot confirm a deletion.
+
+### One menu surface, two kinds of disclosure
+
+The card kebab and the account panel now share the menu box and its item markup, the
+`MenuItem`/`MenuSection` model, one keyboard engine (arrows, Home/End, the typeahead
+repeat-letter rule, Escape) and one outside-click rule. They do **not** share one JSX
+element, because they are not the same thing: the kebab is an APG menu with a roving tab stop,
+while the account panel holds a native `<select>` and a button and therefore has two tab stops
+while open. What stays local to the kebab is its measured `position: fixed` placement, its
+portal, close-on-scroll/resize and its commit path.
+
+### Status, state and the rest of phase 2
+
+145 raw status utilities (`text-red-400`, `bg-emerald-400`, …) in 88 lines across 36 files
+became `--mv-danger|warning|success`: `Badge` for a state word, `Banner` for a notice,
+`Button variant="danger"`, and the token utilities for prose. A disabled control is
+`surface-sunken` / `text-subtle` / `not-allowed` and never an opacity trick, and a disabled
+primary button will not type-check without a `reason` that renders as a `title`. Three
+ratchets fail the build if any of it comes back: `noRawStatusColor`, `noAdHocControlClasses`,
+`noRawOverlay`.
+
+### Upgrading
+
+Nothing to do beyond pulling: no schema change (17), no migration, no new dependency, no new
+route.
+
 ## [6.1.0] — 2026-12-04
 
 Phase 1 of the interface redesign: the colour system, one type face and one type scale. Every screen

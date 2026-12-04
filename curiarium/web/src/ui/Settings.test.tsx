@@ -804,14 +804,14 @@ describe("Settings trail", () => {
 
     await screen.findByRole("link", { name: /Enrichment sources/ });
 
-    const trail = screen.getByRole("navigation", { name: "Breadcrumb" });
-    // One crumb IS the page, so the trail holds no link: a self-link would add a
-    // tab stop that goes nowhere.
-    expect(within(trail).getByText("Settings").getAttribute("aria-current")).toBe("page");
-    expect(within(trail).queryByRole("link")).toBeNull();
-    // Exactly one current-page marker in the document, so nothing else claims to
-    // be a page the operator is not on.
-    expect(document.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
+    // DESIGN-SYSTEM 6.6: a trail is rendered only at depth >= 2, so the index
+    // has none - there is no one-crumb trail a self-link could hide in.
+    expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
+    // The page still names itself, once, on the one marked heading.
+    const headings = document.querySelectorAll("h1[data-page-heading]");
+    expect(headings).toHaveLength(1);
+    expect(headings[0].textContent).toBe("Settings");
+    expect(headings[0].getAttribute("tabindex")).toBe("-1");
   });
 
   it("names a permitted section after Settings, with neither crumb a link", async () => {
@@ -832,10 +832,13 @@ describe("Settings trail", () => {
 
     expect(await screen.findByText("Administrator access required.")).toBeTruthy();
 
-    const trail = screen.getByRole("navigation", { name: "Breadcrumb" });
     // The row's label would tell a viewer what the admin menu contains, so the
-    // trail stops at the destination they actually reached.
-    expect(trail.textContent).not.toContain("Users");
-    expect(within(trail).getByText("Settings").getAttribute("aria-current")).toBe("page");
+    // header stops at the destination they actually reached: no trail at all,
+    // and the one heading is the destination's own name.
+    expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
+    const headings = document.querySelectorAll("h1[data-page-heading]");
+    expect(headings).toHaveLength(1);
+    expect(headings[0].textContent).toBe("Settings");
+    expect(document.body.textContent).not.toMatch(/Users/);
   });
 });

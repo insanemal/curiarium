@@ -64,10 +64,13 @@ describe("SettingsRootMenu", () => {
     expect(screen.getByTestId("app-version").textContent).toBe(`Curiarium ${__APP_VERSION__}`);
   });
 
-  it("names itself as the Settings page", () => {
+  it("names its own section list, and leaves the page heading to the screen", () => {
     renderMenu("viewer");
 
-    expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toBeTruthy();
+    // Phase 2c moved the page's `h1` and its description out of this component
+    // and into `Settings`' `PageHeader` - one header per screen, owned by the
+    // screen. `Settings.test.tsx` and `Settings.dirty.test.tsx` pin the heading.
+    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
     expect(screen.getByRole("navigation", { name: "Settings sections" })).toBeTruthy();
   });
 

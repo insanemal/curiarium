@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { useState, type ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import type { AssetFile } from "../../lib/api";
 import { PDF_INLINE_MAX_BYTES } from "../../lib/documentPreview";
@@ -164,8 +164,13 @@ describe("AssetFilePreview Escape ownership", () => {
     expect(screen.queryByRole("button", { name: "Review" })).toBeNull();
     expect(screen.getByRole("dialog")).toBeTruthy();
 
-    // Nothing in the tree claims the second one, so it reaches the document.
-    fireEvent.keyDown(document.body, { key: "Escape" });
+    // The second Escape is pressed where a keyboard user's focus actually is -
+    // inside the preview - and closes it. Since phase 2c a modal owns Escape on
+    // its own surface (`primitives/Dialog`) rather than on `document`, so a key
+    // pressed outside any dialog reaches none of them; the surface that is not
+    // on top is not an ancestor of the focused element and stays open.
+    const preview = screen.getByRole("dialog");
+    fireEvent.keyDown(within(preview).getByRole("button", { name: "Close" }), { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
@@ -186,8 +191,9 @@ describe("AssetFilePreview Escape ownership", () => {
     // The dialog claimed the key, so the preview underneath must stay.
     expect(screen.getByText(PREVIEW_UNAVAILABLE)).toBeTruthy();
 
-    // Nothing in the tree claims the second one, so it reaches the document.
-    fireEvent.keyDown(document.body, { key: "Escape" });
+    // One press, one surface: the preview's own Escape still closes the preview.
+    const preview = screen.getByText(PREVIEW_UNAVAILABLE).closest('[role="dialog"]') as HTMLElement;
+    fireEvent.keyDown(within(preview).getByRole("button", { name: "Close" }), { key: "Escape" });
     expect(screen.queryByText(PREVIEW_UNAVAILABLE)).toBeNull();
   });
 });

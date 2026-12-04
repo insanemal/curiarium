@@ -593,7 +593,7 @@ describe("App review destination", () => {
 
     fireEvent.click(openQueueLink());
 
-    expect(await screen.findByRole("heading", { name: "Bundles to confirm" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: /^Bundles to confirm/ })).toBeTruthy();
     expect(screen.getAllByRole("tablist")).toHaveLength(1);
     await screen.findByRole("listbox", { name: "Bundles to confirm" });
     expect(getBundleReportMock).toHaveBeenCalledTimes(1);
@@ -719,11 +719,11 @@ describe("App review destination", () => {
     fireEvent.click(screen.getByRole("link", { name: "Library" }));
     await waitFor(() => expect(pathname()).toBe("/library"));
     await waitFor(() =>
-      expect(screen.queryByRole("heading", { name: "Bundles to confirm" })).toBeNull(),
+      expect(screen.queryByRole("heading", { name: /^Bundles to confirm/ })).toBeNull(),
     );
 
     fireEvent.click(openQueueLink());
-    await screen.findByRole("heading", { name: "Bundles to confirm" });
+    await screen.findByRole("heading", { name: /^Bundles to confirm/ });
     await waitFor(() => expect(getBundleReportMock).toHaveBeenCalledTimes(2));
   });
 
@@ -736,7 +736,7 @@ describe("App review destination", () => {
     // names can come back, so a round trip through Trash says something.
     fireEvent.click(queueTab("trash"));
     await waitFor(() => expect(pathname()).toBe("/review/trash"));
-    expect(await screen.findByRole("heading", { name: "Trash" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: /^Trash/ })).toBeTruthy();
 
     // Leave the destination entirely...
     fireEvent.click(screen.getByRole("link", { name: "Projects" }));
@@ -747,7 +747,7 @@ describe("App review destination", () => {
     // the URL, so the same queue is restored rather than the destination's
     // default one (which is what the rail's Review link would offer here).
     window.history.back();
-    expect(await screen.findByRole("heading", { name: "Trash" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: /^Trash/ })).toBeTruthy();
     expect(pathname()).toBe("/review/trash");
     expect(queueTab("trash").getAttribute("aria-selected")).toBe("true");
     expect(queueTab("bundles").getAttribute("aria-selected")).toBe("false");
@@ -770,7 +770,7 @@ describe("App review destination", () => {
 
     await waitFor(() => expect(pathname()).toBe("/library"));
     await waitFor(() =>
-      expect(screen.queryByRole("heading", { name: "Bundles to confirm" })).toBeNull(),
+      expect(screen.queryByRole("heading", { name: /^Bundles to confirm/ })).toBeNull(),
     );
     expect(screen.getByText("Asset grid")).toBeTruthy();
     expect(screen.queryAllByRole("tablist")).toHaveLength(0);
@@ -926,7 +926,7 @@ describe("App project list hand-off", () => {
     await waitFor(() => expect(submitOperationMock).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(listProjectsSpy).toHaveBeenCalledTimes(1));
 
-    expect(screen.queryByRole("heading", { name: "Bundles to confirm" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: /^Bundles to confirm/ })).toBeNull();
     expect(screen.queryByRole("listbox", { name: "Bundles to confirm" })).toBeNull();
 
     // Then the facts that a queue-kept state would also satisfy, so this test says
@@ -1134,7 +1134,7 @@ describe("the Review queue is part of the address (AC-1)", () => {
     startAt("/review/trash");
     await renderAsAdmin();
 
-    expect(await screen.findByRole("heading", { name: "Trash" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: /^Trash/ })).toBeTruthy();
     expect(pathname()).toBe("/review/trash");
     expect(queueTab("trash").getAttribute("aria-selected")).toBe("true");
     expect(screen.getByRole("tabpanel").id).toBe("review-tabpanel-trash");

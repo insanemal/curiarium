@@ -1,7 +1,8 @@
 import React from "react";
 import { roleAtLeast, type Role } from "../../lib/auth";
 import type { AppSettings } from "../../lib/settings";
-import Breadcrumbs, { type Crumb } from "../Breadcrumbs";
+import { type Crumb } from "../Breadcrumbs";
+import PageHeader from "../primitives/PageHeader";
 import ConfirmDialog from "../ConfirmDialog";
 import NotPermitted from "../NotPermitted";
 import AppearanceSection from "./AppearanceSection";
@@ -287,7 +288,17 @@ export default function Settings({
 
   return (
     <div ref={rootRef} className="flex flex-col gap-4">
-      <Breadcrumbs items={trail} />
+      {/* A null label is the index, an unknown token (which renders the index
+          too) or a section this role may not open - in every one of those the
+          trail stops at the destination the operator actually reached. */}
+      {label === null ? (
+        <PageHeader
+          title="Settings"
+          meta="Configuration for this vault and this browser."
+        />
+      ) : (
+        <PageHeader crumbs={trail} title={label} />
+      )}
       {sectionBody()}
       {pendingExit && (
         <ConfirmDialog

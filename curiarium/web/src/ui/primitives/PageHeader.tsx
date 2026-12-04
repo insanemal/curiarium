@@ -1,0 +1,109 @@
+import { useEffect, useRef, type ReactElement, type ReactNode } from "react";
+
+import Breadcrumbs, { type Crumb } from "../Breadcrumbs";
+import { useRoute } from "../useRoute";
+
+export type PageHeaderProps = {
+  /** The trail above the title; omitted on a depth-1 destination. */
+  crumbs?: readonly Crumb[];
+  /** The one way back off the page, ahead of the trail. */
+  back?: ReactNode;
+  /**
+   * The page's heading. Omitted only by Project detail, whose title lives in
+   * the two-column cover header that redesign phase 3d rebuilds; that screen
+   * marks its own `<h1>` with `tabIndex={-1} data-page-heading` instead, and the
+   * focus contract below finds it by that marker.
+   */
+  title?: ReactNode;
+  /** `page` for a destination, `object` for one row's own page. */
+  titleSize?: "page" | "object";
+  /** A number stated beside the title, e.g. "3 projects". */
+  count?: ReactNode;
+  /** One quiet line under the title: facts about the page, never commands. */
+  meta?: ReactNode;
+  /** The page's commands, right-aligned on the title row. */
+  actions?: ReactNode;
+};
+
+/**
+ * The one page header: the trail, the page's `h1`, its count, its meta line and
+ * its commands, in that order, at every destination.
+ *
+ * ## The focus contract
+ *
+ * A route change is a new screen, so it starts at the top; a keyboard user who
+ * activated a link or a card whose element unmounted would otherwise restart at
+ * `<body>`. This component owns the ONE implementation of that: the heading
+ * takes focus, once per route, and no Back button competes for it (before 2c,
+ * the asset page and the project page both focus()ed their own Back control on
+ * mount).
+ *
+ * The trigger is `JSON.stringify(useRoute())`, not the destination key: a move
+ * INSIDE a destination (`/library` -> `/library/folders/12`, `/asset/a` ->
+ * `/asset/b`) is also a new screen, and the boundary key deliberately does not
+ * change for those. A `consumed` ref makes it once: the effect runs on mount
+ * and on every route change, and the same key twice does nothing.
+ *
+ * It runs on MOUNT, which is what makes a `React.Suspense` lazy chunk work
+ * (Settings, the asset page): the header does not exist until the chunk lands,
+ * and when it lands its effect is the mount effect. No pending flag, no retry
+ * loop, no `MutationObserver`.
+ *
+ * It is deliberately a passive effect and not `useLayoutEffect`: React flushes
+ * CHILD effects before PARENT effects, so this focus lands BEFORE `App`'s
+ * route-change effect runs, and that effect's connected-and-not-`<body>` guard
+ * then returns early. One focus move per navigation. A layout effect would add a
+ * forced reflow per route change and buy nothing.
+ *
+ * The `h1` always carries `tabIndex={-1}` and `data-page-heading`, and never an
+ * outline rule of its own: a programmatic focus does not match `:focus-visible`,
+ * so the page gets no second ring and `lib/noPrivateFocusRing.test.ts` keeps its
+ * one ring rule.
+ */
+export default function PageHeader({
+  crumbs,
+  back,
+  title,
+  titleSize = "page",
+  count,
+  meta,
+  actions,
+}: PageHeaderProps): ReactElement {
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
+  const route = useRoute();
+  const routeKey = JSON.stringify(route);
+  const consumed = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (consumed.current === routeKey) return;
+    consumed.current = routeKey;
+    // A header without a title (Project detail) leaves the marked heading to
+    // its screen, so the marker - not this ref - is the contract.
+    const heading =
+      headingRef.current ?? document.querySelector<HTMLElement>("[data-page-heading]");
+    heading?.focus();
+  }, [routeKey]);
+
+  const hasTrail = (crumbs?.length ?? 0) > 0 || back !== undefined;
+
+  return (
+    <div className="page-head">
+      <div className="titles">
+        {hasTrail && <Breadcrumbs items={crumbs ?? []} back={back} />}
+        {title !== undefined && (
+          <h1
+            ref={headingRef}
+            className={titleSize === "object" ? "object-title" : "page-title"}
+            tabIndex={-1}
+            data-page-heading
+          >
+            {title}
+            {count !== undefined && <span className="count">{count}</span>}
+          </h1>
+        )}
+        {meta !== undefined && <div className="page-meta">{meta}</div>}
+      </div>
+      {actions !== undefined && <div className="page-actions">{actions}</div>}
+    </div>
+  );
+}

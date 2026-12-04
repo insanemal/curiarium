@@ -440,19 +440,16 @@ html, body, #root { height: 100%; }
 
   .status-bar-account-trigger:hover { color: var(--mv-text); background: var(--mv-hover); }
 
-  /* The account panel: absolute, not fixed, so it hangs off the trigger and
-     takes no space in the bar. z-index 40 clears the sticky BulkActionBar's 30
-     while the rail sheet at 50 still wins; the scrim shares 40 but sits below
-     the header's own stacking context, so the sheet keeps the top. */
+  /* The account panel's PLACEMENT only: the surface (radius, padding, border,
+     background, shadow, min-width) is `.menu`, shared with the card kebab, so the
+     two disclosures cannot drift apart. The scrim shares 40 but sits below the
+     header's own stacking context, so the rail sheet at 50 still wins. */
   .status-bar-account-panel {
-    @apply absolute flex flex-col gap-2 rounded-lg border p-3 shadow-xl;
+    position: absolute;
     inset-block-start: calc(100% + 0.25rem);
     inset-inline-end: 0;
     z-index: 40;
-    min-width: 14rem;
     color: var(--mv-text);
-    border-color: var(--mv-border-strong);
-    background: var(--mv-panel-strong);
   }
 
   .sidebar-shell {
@@ -1536,4 +1533,178 @@ html, body, #root { height: 100%; }
     background: var(--mv-surface-1);
   }
   .typetile .why { font-size: var(--mv-text-2xs); }
+
+  /* ---------- Page header, dialog and menu (Mf-urly, redesign phase 2c) ----------
+     Ported token-for-token from the design mockup's `.crumbs` / `.page-head` /
+     `.menu` / `.scrim` / `.dialog` blocks. Every colour is a --mv-* token and
+     every length is a token or a 4px multiple.
+
+     NOTHING here paints or suppresses a focus ring. The page title is
+     `tabindex="-1"` so a route change can land focus on it, and `:focus-visible`
+     does not match a programmatic focus, so the header adds no second ring and
+     needs no `outline: none` - `lib/noPrivateFocusRing.test.ts` stays green
+     with its one ring rule, its one suppression rule and its 3 selectors. */
+  .crumbs {
+    display: flex;
+    align-items: center;
+    gap: var(--mv-space-1);
+    height: 20px;
+    margin-bottom: var(--mv-space-1);
+    font-size: var(--mv-text-xs);
+    line-height: var(--mv-lh-xs);
+    color: var(--mv-text-subtle);
+    min-width: 0;
+  }
+  .crumbs a { color: var(--mv-text-muted); }
+  .crumbs a:hover { color: var(--mv-text); text-decoration: underline; text-underline-offset: 2px; }
+  .crumbs svg { width: 12px; height: 12px; color: var(--mv-text-subtle); }
+  /* The one way back off a page, ahead of the trail rather than below it: the
+     header owns it, so it is never a second block that steals a route's focus. */
+  .crumbs .back {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--mv-space-1);
+    margin-right: var(--mv-space-2);
+    padding-right: 10px;
+    border-right: 1px solid var(--mv-border-strong);
+    color: var(--mv-text-muted);
+    flex: none;
+  }
+
+  .page-head {
+    display: flex;
+    align-items: flex-end;
+    gap: var(--mv-space-4);
+    margin-bottom: var(--mv-space-3);
+  }
+  .page-head .titles { min-width: 0; flex: 1; }
+
+  /* `page` needs no font rule of its own beyond the base layer's h1, but the
+     rule is stated so the two title sizes are one place to read. `object`
+     overrides only what makes an object bigger than a page. */
+  h1.page-title {
+    margin: 0;
+    font-size: var(--mv-text-xl);
+    line-height: var(--mv-lh-xl);
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    min-width: 0;
+  }
+  h1.page-title .count {
+    font-size: var(--mv-text-md);
+    font-weight: 400;
+    color: var(--mv-text-subtle);
+    letter-spacing: 0;
+  }
+  h1.object-title {
+    margin: 0;
+    font-size: var(--mv-text-2xl);
+    line-height: var(--mv-lh-2xl);
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+
+  .page-meta {
+    margin-top: var(--mv-space-0_5);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--mv-space-1) 14px;
+    font-size: var(--mv-text-xs);
+    line-height: var(--mv-lh-xs);
+    color: var(--mv-text-muted);
+  }
+  .page-meta .sep { color: var(--mv-border-control); }
+  .page-actions { display: flex; flex: none; align-items: center; gap: var(--mv-space-2); }
+
+  /* The menu surface: one box for the card kebab and the account panel. The
+     position is deliberately NOT here - each call site anchors its own way
+     (`position: fixed` with measured coordinates for the portalled kebab, an
+     absolutely positioned panel for the account disclosure). */
+  .menu {
+    padding: var(--mv-space-1);
+    min-width: 200px;
+    border-radius: var(--mv-radius-lg);
+    background: var(--mv-surface-2);
+    border: 1px solid var(--mv-border-strong);
+    box-shadow: var(--mv-shadow-pop);
+    z-index: 30;
+  }
+  .menu-item {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 10px;
+    height: 30px;
+    padding: 0 var(--mv-space-2);
+    border-radius: var(--mv-radius-md);
+    color: var(--mv-text);
+    background: none;
+    border: 0;
+    text-align: left;
+  }
+  .menu-item svg { color: var(--mv-text-muted); }
+  .menu-item .hintr { margin-left: auto; font-size: var(--mv-text-xs); color: var(--mv-text-subtle); }
+  /* `is-active` is the keyboard cursor (`activeIndex`), not `:hover`: the two
+     can disagree, and only one of them follows the arrow keys. */
+  .menu-item.is-active { background: var(--mv-hover); }
+  .menu-item.danger, .menu-item.danger svg { color: var(--mv-danger); }
+  .menu-item:disabled { color: var(--mv-text-subtle); cursor: not-allowed; }
+  .menu-sep { height: 1px; background: var(--mv-border); margin: var(--mv-space-1) calc(-1 * var(--mv-space-1)); }
+  .menu-label {
+    padding: 6px var(--mv-space-2) var(--mv-space-0_5);
+    font-size: var(--mv-text-2xs);
+    font-weight: 600;
+    color: var(--mv-text-subtle);
+  }
+
+  /* A dialog is a scrim and one card. The scrim carries no `backdrop-filter`: a
+     blur is not a token, it is a second visual language, and the mockup has
+     none. */
+  .scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    display: grid;
+    place-items: center;
+    padding: var(--mv-space-4);
+    background: var(--mv-scrim);
+  }
+  .dialog {
+    display: flex;
+    flex-direction: column;
+    width: 480px;
+    max-width: calc(100vw - 32px);
+    max-height: calc(100vh - 32px);
+    border-radius: var(--mv-radius-lg);
+    background: var(--mv-surface-2);
+    border: 1px solid var(--mv-border-strong);
+    box-shadow: var(--mv-shadow-pop);
+  }
+  .dialog-s { width: 400px; }
+  .dialog-m { width: 520px; }
+  .dialog-l { width: 800px; }
+  .dialog-head { padding: var(--mv-space-4) var(--mv-space-5) 0; }
+  .dialog-head h2 {
+    margin: 0;
+    font-size: var(--mv-text-lg);
+    line-height: var(--mv-lh-lg);
+    font-weight: 600;
+  }
+  .dialog-body {
+    padding: var(--mv-space-2) var(--mv-space-5) var(--mv-space-4);
+    font-size: var(--mv-text-md);
+    line-height: var(--mv-lh-md);
+    color: var(--mv-text-muted);
+  }
+  .dialog-foot {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--mv-space-2);
+    padding: var(--mv-space-3) var(--mv-space-5);
+    border-top: 1px solid var(--mv-border);
+  }
 }

@@ -21,7 +21,7 @@ import type {
 } from "../lib/settings";
 import { notifyError } from "../lib/toast";
 import { useFileGrants } from "../lib/useFileGrants";
-import Breadcrumbs from "./Breadcrumbs";
+import PageHeader from "./primitives/PageHeader";
 import LicenceChip from "./LicenceChip";
 import NotFound from "./NotFound";
 import ProjectLanding from "./ProjectLanding";
@@ -186,9 +186,6 @@ export default function ProjectView({
   scrollElementRef,
 }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  // State, not a ref: an import can set the open id before the first project
-  // list resolves, so the open-side focus has to re-run when Back appears.
-  const [backButton, setBackButton] = useState<HTMLButtonElement | null>(null);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const noticeRef = useRef<HTMLParagraphElement | null>(null);
@@ -216,18 +213,15 @@ export default function ProjectView({
     return Array.from(cards ?? []).find(element => element.dataset.projectCard === id) ?? null;
   }, []);
 
-  // Open → Back; close → the card that was open, or the search box when a live
-  // filter hides it. A created or deleted card is handled by the effects below,
-  // which own their own landing target. The open side is keyed on the button's
-  // presence, not on the id alone: an import can set the id before the first
-  // list resolves, and Back only mounts with that list.
+  // Open → the page's own heading (the `PageHeader` row focuses it, and the
+  // project's title sits in `ProjectLanding`'s cover header); close → the card
+  // that was open, or the search box when a live filter hides it. A created or
+  // deleted card is handled by the effects below, which own their own landing
+  // target.
   useEffect(() => {
     const previous = previousSelectedId.current;
     previousSelectedId.current = selectedProjectId;
-    if (selectedProjectId) {
-      backButton?.focus();
-      return;
-    }
+    if (selectedProjectId) return;
     if (!previous) return;
     const card = cardFor(previous);
     if (card) {
@@ -243,7 +237,7 @@ export default function ProjectView({
     // `selectedProjectId` is null, and App never returns `projects` to null after
     // the first load, so `Loading projects…` is unreachable from a close.
     searchInputRef.current?.focus();
-  }, [selectedProjectId, cardFor, backButton]);
+  }, [selectedProjectId, cardFor]);
 
   // A project that WAS listed and has vanished (deleted here or elsewhere)
   // cannot stay open: the detail view would be a dead end. The list owns the
@@ -357,20 +351,19 @@ export default function ProjectView({
   if (selectedProject) {
     return (
       <div ref={containerRef} className="flex flex-col gap-4" onKeyDown={handleKeyDown}>
-        <Breadcrumbs
-          items={[{ label: "Projects", to: projectsHref() }, { label: selectedProject.name }]}
+        <PageHeader
+          crumbs={[{ label: "Projects", to: projectsHref() }, { label: selectedProject.name }]}
+          back={
+            <button
+              type="button"
+              onClick={handleBack}
+              aria-label="Back to projects"
+              className="text-xs text-muted hover:text-foreground"
+            >
+              ← All projects
+            </button>
+          }
         />
-        <div>
-          <button
-            ref={setBackButton}
-            type="button"
-            onClick={handleBack}
-            aria-label="Back to projects"
-            className="px-3 py-2 rounded-md border border-panel-strong text-sm"
-          >
-            ← All projects
-          </button>
-        </div>
         <ProjectLanding
           canContribute={canContribute}
           canDelete={canDelete}
@@ -418,9 +411,7 @@ export default function ProjectView({
 
   return (
     <div ref={containerRef} className="flex flex-col gap-4" onKeyDown={handleKeyDown}>
-      {/* A one-crumb trail that repeats the <h1> below: every destination shows
-          a trail in the same place, so the index is not the odd one out. */}
-      <Breadcrumbs items={[{ label: "Projects" }]} />
+
       {notice && (
         <p
           ref={noticeRef}
@@ -431,10 +422,7 @@ export default function ProjectView({
           {notice}
         </p>
       )}
-      <div className="flex items-baseline justify-between gap-3">
-        <h1 className="text-xl font-semibold">Projects</h1>
-        <span className="text-sm opacity-70">{countLabel}</span>
-      </div>
+      <PageHeader title="Projects" count={countLabel} />
       <div className="flex flex-wrap items-center gap-2">
         <label className="sidebar-search min-w-0 flex-1">
           <Search className="h-4 w-4 shrink-0" aria-hidden="true" />

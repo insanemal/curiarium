@@ -112,6 +112,24 @@ describe("ConfirmDialog", () => {
     expect(document.activeElement).toBe(cancelButton);
   });
 
+  // 6.7: a destructive confirmation opens on the SAFE button. Before phase 2c it
+  // opened on Confirm, so a single stray Enter could destroy something the
+  // operator had not finished reading.
+  it("opens a danger confirmation on Cancel, the safe button", () => {
+    const { props } = renderDialog({ danger: true });
+
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    expect(document.activeElement).toBe(cancel);
+
+    fireEvent.keyDown(cancel, { key: "Enter" });
+    expect(props.onConfirm).not.toHaveBeenCalled();
+
+    // A non-destructive confirmation keeps the confirm button as its landing.
+    cleanup();
+    renderDialog();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Confirm" }));
+  });
+
   it("renders a busy label while working and ignores a confirm click", () => {
     const { props } = renderDialog({ busy: true, busyLabel: "Emptying\u2026" });
 

@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 
-import { wrapTab } from "../../lib/focusTrap";
 import { formatBytes } from "../../lib/format";
+import Dialog from "../primitives/Dialog";
 
 /** One member a source listed, as both import preflights answer it: the path,
  *  the bytes it holds and the server's `junk` verdict. */
@@ -192,30 +192,6 @@ export default function ImportEntriesDialog(props: Props): React.ReactElement {
     }
   }
 
-  function handleKeyDown(event: React.KeyboardEvent<HTMLDivElement>): void {
-    if (event.key === "Escape") {
-      // `stopPropagation` keeps an enclosing drawer's Escape handler out of it:
-      // this dialog is the only surface that may answer it while it is open.
-      event.preventDefault();
-      event.stopPropagation();
-      // An in-flight request must not be abandoned from under its own answer.
-      if (busy) return;
-      onClose();
-      return;
-    }
-    if (event.key === "Tab") {
-      const panel = panelRef.current;
-      if (panel === null) {
-        event.preventDefault();
-        return;
-      }
-      // `wrapFromUnlistedFocus` is what makes the roving row reachable in both
-      // directions: the focused row is deliberately NOT in the ring's selector,
-      // so without it a browser would Tab out of an `aria-modal` dialog.
-      wrapTab(panel, DIALOG_TABBABLE_SELECTOR, event, { wrapFromUnlistedFocus: true });
-    }
-  }
-
   const allSelected = selectable.length > 0 && selectable.every(path => ticked.has(path));
 
   function confirmSelection(): void {
@@ -223,122 +199,119 @@ export default function ImportEntriesDialog(props: Props): React.ReactElement {
   }
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
+    <Dialog
       // Named by the visible heading plus the label rather than by an
       // `aria-label`, which would drop the title the operator can see.
-      aria-labelledby={`${titleId} ${labelId}`}
-      onKeyDown={handleKeyDown}
-      // Focusable, so a click on the backdrop lands on the dialog surface - the
-      // nearest focusable ancestor of the click - instead of <body>, and the
-      // Escape that follows still reaches this handler.
-      tabIndex={-1}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
-    >
-      <div
-        ref={panelRef}
-        className="bg-panel-strong rounded-lg shadow-2xl max-w-3xl w-full max-h-full overflow-hidden flex flex-col"
-      >
-        <div className="border-b border-panel px-4 py-3">
-          <h2 id={titleId} className="text-lg font-semibold">
-            {title}
-          </h2>
+      labelledBy={`${titleId} ${labelId}`}
+      size="l"
+      busy={busy}
+      onClose={onClose}
+      rootRef={panelRef}
+      tabbableSelector={DIALOG_TABBABLE_SELECTOR}
+      // `wrapFromUnlistedFocus` is what makes the roving row reachable in both
+      // directions: the focused row is deliberately NOT in the ring's selector,
+      // so without it a browser would Tab out of an `aria-modal` dialog.
+      wrapFromUnlistedFocus
+      head={
+        <>
+          <h2 id={titleId}>{title}</h2>
           <p id={labelId} className="text-sm opacity-70">
             {label}
           </p>
-        </div>
-        <div className="p-4 space-y-3 overflow-auto">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-            {/* The count is announced, not just drawn: a Space pressed on a row
-                changes nothing else the operator can hear. */}
-            <span aria-live="polite" data-import-entries-count="true">
-              {`${ticked.size} of ${entries.length} selected`}
-            </span>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                className="px-2 py-1 rounded-md border border-panel-strong text-sm disabled:opacity-60"
-                onClick={() => setTicked(new Set(selectable))}
-                disabled={busy || allSelected || selectable.length === 0}
-              >
-                Select all
-              </button>
-              <button
-                type="button"
-                className="px-2 py-1 rounded-md border border-panel-strong text-sm disabled:opacity-60"
-                onClick={() => setTicked(new Set())}
-                disabled={busy || ticked.size === 0}
-              >
-                Select none
-              </button>
-            </div>
-          </div>
-
-          <div
-            ref={listRef}
-            role="listbox"
-            aria-multiselectable="true"
-            aria-label="Archive entries"
-            // Programmatic only (see DIALOG_TABBABLE_SELECTOR): the active row is
-            // the list's single tab stop, this container is its focus home.
-            tabIndex={-1}
-            onKeyDown={handleListKeyDown}
-            className="border border-panel-strong rounded-md max-h-[360px] overflow-auto p-1"
+        </>
+      }
+      bodyClassName="min-h-0 space-y-3 overflow-auto"
+      foot={
+        <>
+          <button
+            type="button"
+            className="px-4 py-2 rounded-md bg-accent disabled:opacity-60"
+            onClick={confirmSelection}
+            disabled={busy || ticked.size === 0}
           >
-            {entries.map((entry, index) => {
-              const reason = exclusionReason(entry, reasons);
-              const checked = ticked.has(entry.path);
-              return (
-                <div
-                  key={entry.path}
-                  ref={node => {
-                    rowRefs.current[index] = node;
-                  }}
-                  role="option"
-                  aria-checked={checked}
-                  aria-disabled={reason !== null ? "true" : undefined}
-                  tabIndex={index === currentIndex ? 0 : -1}
-                  onClick={() => toggle(entry.path)}
-                  onFocus={() => setActiveIndex(index)}
-                  className="flex items-center gap-3 px-3 py-2 border-b border-panel-strong last:border-b-0 text-sm"
-                >
-                  <span aria-hidden="true" className="w-4 text-center">
-                    {checked ? "\u2713" : ""}
-                  </span>
-                  <span className="flex-1 truncate">{entry.path}</span>
-                  {/* The server's reason, verbatim: the client decided none. */}
-                  {reason !== null && <span className="text-xs opacity-70">{reason}</span>}
-                  <span className="text-xs opacity-70">{formatBytes(entry.size)}</span>
-                </div>
-              );
-            })}
-            {entries.length === 0 && (
-              <div className="px-3 py-4 text-sm opacity-60">No files found.</div>
-            )}
-          </div>
-
-          <div className="flex flex-wrap gap-3">
+            Use these files
+          </button>
+          <button
+            type="button"
+            className="px-4 py-2 rounded-md border border-panel-strong disabled:opacity-60"
+            onClick={onClose}
+            disabled={busy}
+          >
+            Cancel
+          </button>
+        </>
+      }
+    >
+        <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+          {/* The count is announced, not just drawn: a Space pressed on a row
+              changes nothing else the operator can hear. */}
+          <span aria-live="polite" data-import-entries-count="true">
+            {`${ticked.size} of ${entries.length} selected`}
+          </span>
+          <div className="flex gap-2">
             <button
               type="button"
-              className="px-4 py-2 rounded-md bg-accent disabled:opacity-60"
-              onClick={confirmSelection}
+              className="px-2 py-1 rounded-md border border-panel-strong text-sm disabled:opacity-60"
+              onClick={() => setTicked(new Set(selectable))}
+              disabled={busy || allSelected || selectable.length === 0}
+            >
+              Select all
+            </button>
+            <button
+              type="button"
+              className="px-2 py-1 rounded-md border border-panel-strong text-sm disabled:opacity-60"
+              onClick={() => setTicked(new Set())}
               disabled={busy || ticked.size === 0}
             >
-              Use these files
-            </button>
-            <button
-              type="button"
-              className="px-4 py-2 rounded-md border border-panel-strong disabled:opacity-60"
-              onClick={onClose}
-              disabled={busy}
-            >
-              Cancel
+              Select none
             </button>
           </div>
         </div>
-      </div>
-    </div>
+
+        <div
+          ref={listRef}
+          role="listbox"
+          aria-multiselectable="true"
+          aria-label="Archive entries"
+          // Programmatic only (see DIALOG_TABBABLE_SELECTOR): the active row is
+          // the list's single tab stop, this container is its focus home.
+          tabIndex={-1}
+          onKeyDown={handleListKeyDown}
+          className="border border-panel-strong rounded-md max-h-[360px] overflow-auto p-1"
+        >
+          {entries.map((entry, index) => {
+            const reason = exclusionReason(entry, reasons);
+            const checked = ticked.has(entry.path);
+            return (
+              <div
+                key={entry.path}
+                ref={node => {
+                  rowRefs.current[index] = node;
+                }}
+                role="option"
+                aria-checked={checked}
+                aria-disabled={reason !== null ? "true" : undefined}
+                tabIndex={index === currentIndex ? 0 : -1}
+                onClick={() => toggle(entry.path)}
+                onFocus={() => setActiveIndex(index)}
+                className="flex items-center gap-3 px-3 py-2 border-b border-panel-strong last:border-b-0 text-sm"
+              >
+                <span aria-hidden="true" className="w-4 text-center">
+                  {checked ? "\u2713" : ""}
+                </span>
+                <span className="flex-1 truncate">{entry.path}</span>
+                {/* The server's reason, verbatim: the client decided none. */}
+                {reason !== null && <span className="text-xs opacity-70">{reason}</span>}
+                <span className="text-xs opacity-70">{formatBytes(entry.size)}</span>
+              </div>
+            );
+          })}
+          {entries.length === 0 && (
+            <div className="px-3 py-4 text-sm opacity-60">No files found.</div>
+          )}
+        </div>
+
+    </Dialog>
   );
 }
 

@@ -62,11 +62,6 @@ export default function SettingsRootMenu({
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-2xl font-semibold">Settings</h1>
-        <p className="text-sm opacity-70">Configuration for this vault and this browser.</p>
-      </div>
-
       {drafts.length > 0 && (
         <div
           role="status"

@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import type { BatchMetaChange } from "../lib/api";
 import { normaliseCreator, normaliseNotes } from "../lib/metadataValidation";
+import Dialog from "./primitives/Dialog";
 import SectionLabel from "./primitives/SectionLabel";
 
 type Props = {
@@ -57,93 +58,18 @@ export default function BulkMetaDialog({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="bulk-meta-title"
-    >
-      <div className="bg-panel-strong rounded-lg shadow-2xl w-full max-w-lg flex flex-col">
-        <div className="border-b border-panel px-4 py-3">
-          <h2 id="bulk-meta-title" className="text-lg font-semibold">
-            Edit metadata for {count} selected item{count === 1 ? "" : "s"}
-          </h2>
-        </div>
-
-        <div className="px-4 py-3 flex flex-col gap-3 text-sm">
-          <p className="opacity-80">
-            Leave a field blank to leave it unchanged. Tick &quot;Clear&quot; to remove the
-            stored value.
-          </p>
-
-          <label className="flex flex-col gap-1">
-            <SectionLabel>Creator</SectionLabel>
-            <input
-              aria-label="Creator"
-              value={creatorValue}
-              onChange={e => {
-                setCreatorValue(e.target.value);
-                setCreatorTouched(true);
-              }}
-              disabled={busy || clearCreator}
-              placeholder="Designer or source"
-              className="w-full rounded-md border border-panel-strong bg-panel-soft px-2 py-1.5 disabled:opacity-60"
-            />
-            {creatorError && (
-              <p role="alert" className="text-xs text-danger">
-                {creatorError}
-              </p>
-            )}
-          </label>
-          <label className="flex items-center gap-2 text-xs">
-            <input
-              type="checkbox"
-              checked={clearCreator}
-              onChange={e => setClearCreator(e.target.checked)}
-              disabled={busy}
-              className="w-4 h-4"
-            />
-            <span>Clear creator</span>
-          </label>
-
-          <label className="flex flex-col gap-1">
-            <SectionLabel>Notes</SectionLabel>
-            <textarea
-              aria-label="Notes"
-              value={notesValue}
-              onChange={e => {
-                setNotesValue(e.target.value);
-                setNotesTouched(true);
-              }}
-              disabled={busy || clearNotes}
-              placeholder="Add some details about these assets"
-              className="w-full min-h-[80px] rounded-md border border-panel-strong bg-panel-soft p-2 disabled:opacity-60"
-            />
-            {notesError && (
-              <p role="alert" className="text-xs text-danger">
-                {notesError}
-              </p>
-            )}
-          </label>
-          <label className="flex items-center gap-2 text-xs">
-            <input
-              type="checkbox"
-              checked={clearNotes}
-              onChange={e => setClearNotes(e.target.checked)}
-              disabled={busy}
-              className="w-4 h-4"
-            />
-            <span>Clear notes</span>
-          </label>
-
-          {requestError && (
-            <p role="alert" className="text-sm text-danger">
-              {requestError}
-            </p>
-          )}
-        </div>
-
-        <div className="flex items-center justify-end gap-2 border-t border-panel px-4 py-3">
+    <Dialog
+      labelledBy="bulk-meta-title"
+      busy={busy}
+      onClose={onCancel}
+      head={
+        <h2 id="bulk-meta-title">
+          Edit metadata for {count} selected item{count === 1 ? "" : "s"}
+        </h2>
+      }
+      bodyClassName="flex flex-col gap-3 text-sm"
+      foot={
+        <>
           <button
             type="button"
             className="px-3 py-2 rounded-md border border-panel-strong text-sm disabled:opacity-60"
@@ -160,8 +86,79 @@ export default function BulkMetaDialog({
           >
             {busy ? "Saving..." : "Save"}
           </button>
-        </div>
-      </div>
-    </div>
+        </>
+      }
+    >
+      <p className="opacity-80">
+        Leave a field blank to leave it unchanged. Tick &quot;Clear&quot; to remove the
+        stored value.
+      </p>
+
+      <label className="flex flex-col gap-1">
+        <SectionLabel>Creator</SectionLabel>
+        <input
+          aria-label="Creator"
+          value={creatorValue}
+          onChange={e => {
+            setCreatorValue(e.target.value);
+            setCreatorTouched(true);
+          }}
+          disabled={busy || clearCreator}
+          placeholder="Designer or source"
+          className="w-full rounded-md border border-panel-strong bg-panel-soft px-2 py-1.5 disabled:opacity-60"
+        />
+        {creatorError && (
+          <p role="alert" className="text-xs text-danger">
+            {creatorError}
+          </p>
+        )}
+      </label>
+      <label className="flex items-center gap-2 text-xs">
+        <input
+          type="checkbox"
+          checked={clearCreator}
+          onChange={e => setClearCreator(e.target.checked)}
+          disabled={busy}
+          className="w-4 h-4"
+        />
+        <span>Clear creator</span>
+      </label>
+
+      <label className="flex flex-col gap-1">
+        <SectionLabel>Notes</SectionLabel>
+        <textarea
+          aria-label="Notes"
+          value={notesValue}
+          onChange={e => {
+            setNotesValue(e.target.value);
+            setNotesTouched(true);
+          }}
+          disabled={busy || clearNotes}
+          placeholder="Add some details about these assets"
+          className="w-full min-h-[80px] rounded-md border border-panel-strong bg-panel-soft p-2 disabled:opacity-60"
+        />
+        {notesError && (
+          <p role="alert" className="text-xs text-danger">
+            {notesError}
+          </p>
+        )}
+      </label>
+      <label className="flex items-center gap-2 text-xs">
+        <input
+          type="checkbox"
+          checked={clearNotes}
+          onChange={e => setClearNotes(e.target.checked)}
+          disabled={busy}
+          className="w-4 h-4"
+        />
+        <span>Clear notes</span>
+      </label>
+
+      {requestError && (
+        <p role="alert" className="text-sm text-danger">
+          {requestError}
+        </p>
+      )}
+    </Dialog>
   );
 }

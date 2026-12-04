@@ -6,7 +6,7 @@ import {
   type AuditQuery,
 } from "../lib/api";
 import { useStableCallback } from "../lib/useStableCallback";
-import Breadcrumbs from "./Breadcrumbs";
+import PageHeader from "./primitives/PageHeader";
 import Panel from "./primitives/Panel";
 import SectionLabel from "./primitives/SectionLabel";
 
@@ -154,15 +154,12 @@ export default function AuditLog({ onUnauthorized }: Props) {
 
   return (
     <div className="flex flex-col gap-4">
-      <Breadcrumbs items={[{ label: "Audit" }]} />
+      <PageHeader title="Audit log" />
       <Panel>
-        <div>
-          <div className="text-lg font-semibold">Audit log</div>
-          <p className="text-sm text-muted">
-            Every recorded action, newest first. Administrator access is enforced by the API,
-            not by this page.
-          </p>
-        </div>
+        <p className="text-sm text-muted">
+          Every recorded action, newest first. Administrator access is enforced by the API,
+          not by this page.
+        </p>
 
         <div className="flex flex-wrap items-end gap-3">
           <label className="flex flex-col gap-1 text-xs text-muted">

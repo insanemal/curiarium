@@ -287,6 +287,14 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   redrawPage = () => {};
+  // Drop the grant queue BEFORE the transport is restored. A mint a render
+  // queued is a promise chain, not an event, so it can still be in flight when
+  // the test ends - and a queue left standing is sent by the flush that runs
+  // after `unstubAllGlobals()`, which means it reaches the network guard and the
+  // escape is charged to the NEXT test. Measured here at 1 run in 12; the
+  // identical fix (and the same measurement) is in
+  // `asset-grid/AssetFilePreview.test.tsx`.
+  resetFileGrants();
   vi.unstubAllGlobals();
 });
 

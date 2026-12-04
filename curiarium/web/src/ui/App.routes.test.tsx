@@ -473,6 +473,29 @@ describe("App destinations are URLs (AC-1)", () => {
     expect(pathname()).toBe("/nope");
   });
 
+  it("lands a route change on a destination that renders no header: the rail's link", async () => {
+    // The route-change focus contract belongs to `PageHeader`; the destinations
+    // in this file are stand-ins with no header at all, which is exactly the
+    // case the shell's own fallback still owns (`focusRailDestination`). A
+    // control that unmounted with the previous destination drops focus to
+    // <body>, and a keyboard user would restart at the top of the document.
+    startAt("/nope");
+    render(<App />);
+    await screen.findByRole("heading", { name: "Not found" });
+
+    (document.activeElement as HTMLElement | null)?.blur();
+    expect(document.activeElement).toBe(document.body);
+
+    fireEvent.click(screen.getByRole("link", { name: "Go to the library" }));
+
+    await screen.findByTestId("asset-grid");
+    expect(pathname()).toBe("/library");
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toBe(
+      screen.getByRole("navigation", { name: "Destinations" }).querySelector('a[aria-current="page"]'),
+    );
+  });
+
   it("exchanges an SSO handoff on / and only then lands on /library", async () => {
     // A signed-out browser with the handoff in the fragment, exactly as the API
     // sends it back: the redirect to `/library` must not spend the code first.

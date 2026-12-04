@@ -62,6 +62,7 @@ import { notifyError, notifyInfo } from "../lib/toast";
 import { DRIFT_KNOWN, driftNoticeLine } from "./projectBundleDrift";
 import { useFileGrants, useLiveFileGrants } from "../lib/useFileGrants";
 import ConfirmDialog, { type ConfirmRequest } from "./ConfirmDialog";
+import Dialog from "./primitives/Dialog";
 import Button from "./primitives/Button";
 import Panel from "./primitives/Panel";
 import SectionLabel from "./primitives/SectionLabel";
@@ -692,10 +693,6 @@ export default function ProjectLanding({
     }
   };
 
-  const handlePickerKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Escape" && !pickerBusy) setPickerOpen(false);
-  };
-
   // --- Render -------------------------------------------------------------------
 
   // A demotion mid-edit must not leave the editor on screen, so the edit mode
@@ -764,7 +761,15 @@ export default function ProjectLanding({
               </>
             ) : (
               <>
-                <h1 className="break-words text-2xl font-semibold tracking-tight">
+                {/* The page's heading, marked for the route-change focus
+                    contract. It stays inside this two-column cover header: moving
+                    it out would float the cover under the title, which is phase
+                    3d's header rebuild. */}
+                <h1
+                  className="break-words text-2xl font-semibold tracking-tight"
+                  tabIndex={-1}
+                  data-page-heading
+                >
                   {project.name}
                 </h1>
                 {project.creator && <p className="text-sm text-muted">By {project.creator}</p>}
@@ -1200,16 +1205,14 @@ export default function ProjectLanding({
       )}
 
       {pickerOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="add-files-title"
-          onKeyDown={handlePickerKeyDown}
-        >
-          <div className="flex max-h-full w-full max-w-2xl flex-col rounded-lg bg-panel-strong shadow-2xl">
-            <div className="flex items-center justify-between gap-2 border-b border-panel px-4 py-3">
-              <h2 id="add-files-title" className="truncate text-lg font-semibold">
+        <Dialog
+          labelledBy="add-files-title"
+          size="l"
+          busy={pickerBusy}
+          onClose={() => setPickerOpen(false)}
+          head={
+            <div className="flex items-center justify-between gap-2">
+              <h2 id="add-files-title" className="truncate">
                 Add files to {project.name}
               </h2>
               <button
@@ -1222,77 +1225,10 @@ export default function ProjectLanding({
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
-
-            <form
-              className="flex gap-2 border-b border-panel px-4 py-3"
-              onSubmit={event => void searchPicker(event)}
-            >
-              <input
-                type="search"
-                aria-label="Search the library"
-                placeholder="Search the library…"
-                className={INPUT_BASE}
-                value={pickerQuery}
-                autoFocus
-                onChange={event => setPickerQuery(event.target.value)}
-              />
-              <button type="submit" className={BUTTON_SECONDARY} disabled={pickerLoading}>
-                <Search className="h-4 w-4" aria-hidden="true" />
-                Search
-              </button>
-            </form>
-
-            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-2">
-              {pickerLoading ? (
-                <p className="py-4 text-sm text-muted">Loading…</p>
-              ) : pickerItems.length === 0 ? (
-                <p className="py-4 text-sm text-muted">No assets found.</p>
-              ) : (
-                <ul className="flex flex-col">
-                  {pickerItems.map(asset => {
-                    const inProject = memberIds.has(asset.id);
-                    const checked = inProject || pickerSelected.includes(asset.id);
-                    return (
-                      <li key={asset.id}>
-                        <label className="flex min-w-0 cursor-pointer items-center gap-3 rounded-md px-2 py-2 hover:bg-panel-soft">
-                          <input
-                            type="checkbox"
-                            className={`h-4 w-4 shrink-0`}
-                            checked={checked}
-                            disabled={inProject || pickerBusy}
-                            aria-label={
-                              inProject ? `${asset.name} (already in project)` : `Select ${asset.name}`
-                            }
-                            onChange={() => togglePickerId(asset.id)}
-                          />
-                          <span className="min-w-0 flex-1 truncate text-sm">{asset.name}</span>
-                          <span className="shrink-0 text-xs text-muted">{typeLabelFor(asset)}</span>
-                          {inProject && (
-                            <span className="shrink-0 rounded-full border border-panel-strong px-2 py-0.5 text-[10px] font-medium text-muted">
-                              In project
-                            </span>
-                          )}
-                        </label>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-              {!pickerLoading && pickerHasMore && (
-                <div className="py-2">
-                  <button
-                    type="button"
-                    className={BUTTON_SECONDARY}
-                    disabled={pickerLoadingMore}
-                    onClick={() => void loadMorePicker()}
-                  >
-                    {pickerLoadingMore ? "Loading…" : "Load more"}
-                  </button>
-                </div>
-              )}
-            </div>
-
-            <div className="flex items-center justify-end gap-2 border-t border-panel px-4 py-3">
+          }
+          bodyClassName="flex min-h-0 flex-1 flex-col"
+          foot={
+            <>
               <button
                 type="button"
                 className={BUTTON_SECONDARY}
@@ -1311,9 +1247,75 @@ export default function ProjectLanding({
                   ? "Adding…"
                   : `Add ${pickerSelected.length} ${pickerSelected.length === 1 ? "file" : "files"}`}
               </button>
-            </div>
+            </>
+          }
+        >
+          <form className="flex gap-2 pb-2" onSubmit={event => void searchPicker(event)}>
+            <input
+              type="search"
+              aria-label="Search the library"
+              placeholder="Search the library…"
+              className={INPUT_BASE}
+              value={pickerQuery}
+              autoFocus
+              onChange={event => setPickerQuery(event.target.value)}
+            />
+            <button type="submit" className={BUTTON_SECONDARY} disabled={pickerLoading}>
+              <Search className="h-4 w-4" aria-hidden="true" />
+              Search
+            </button>
+          </form>
+
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            {pickerLoading ? (
+              <p className="py-4 text-sm text-muted">Loading…</p>
+            ) : pickerItems.length === 0 ? (
+              <p className="py-4 text-sm text-muted">No assets found.</p>
+            ) : (
+              <ul className="flex flex-col">
+                {pickerItems.map(asset => {
+                  const inProject = memberIds.has(asset.id);
+                  const checked = inProject || pickerSelected.includes(asset.id);
+                  return (
+                    <li key={asset.id}>
+                      <label className="flex min-w-0 cursor-pointer items-center gap-3 rounded-md px-2 py-2 hover:bg-panel-soft">
+                        <input
+                          type="checkbox"
+                          className={`h-4 w-4 shrink-0`}
+                          checked={checked}
+                          disabled={inProject || pickerBusy}
+                          aria-label={
+                            inProject ? `${asset.name} (already in project)` : `Select ${asset.name}`
+                          }
+                          onChange={() => togglePickerId(asset.id)}
+                        />
+                        <span className="min-w-0 flex-1 truncate text-sm">{asset.name}</span>
+                        <span className="shrink-0 text-xs text-muted">{typeLabelFor(asset)}</span>
+                        {inProject && (
+                          <span className="shrink-0 rounded-full border border-panel-strong px-2 py-0.5 text-[10px] font-medium text-muted">
+                            In project
+                          </span>
+                        )}
+                      </label>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {!pickerLoading && pickerHasMore && (
+              <div className="py-2">
+                <button
+                  type="button"
+                  className={BUTTON_SECONDARY}
+                  disabled={pickerLoadingMore}
+                  onClick={() => void loadMorePicker()}
+                >
+                  {pickerLoadingMore ? "Loading…" : "Load more"}
+                </button>
+              </div>
+            )}
           </div>
-        </div>
+        </Dialog>
       )}
     </div>
   );

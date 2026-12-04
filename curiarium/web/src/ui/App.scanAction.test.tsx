@@ -535,7 +535,7 @@ describe("App storage scan from the cold Library toolbar (Mf-7mio)", () => {
     fireEvent.click(screen.getByRole("link", { name: "Review" }));
     await waitFor(() => expect(screen.getByRole("tabpanel").id).toBe("review-tabpanel-imports"));
     fireEvent.click(await screen.findByRole("tab", { name: /^Missing files/ }));
-    await screen.findByRole("heading", { name: "Missing files" });
+    await screen.findByRole("heading", { name: /^Missing files/ });
     await waitFor(() => expect(getScanStatusMock).toHaveBeenCalledTimes(1));
 
     // Back on the library the shell still knows what the last scan said, so the

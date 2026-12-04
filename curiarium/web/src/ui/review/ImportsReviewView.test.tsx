@@ -75,7 +75,9 @@ describe("ImportsReviewView running state (AC-1)", () => {
   it("says the counters arrive later, and counts one, while a walk holds the queue", () => {
     renderView(makeState({ status: running }));
 
-    expect(screen.getByRole("heading", { name: "Imports running" })).toBeTruthy();
+    expect(// The count sits inside the h1 (the design's `.count` slot), so the heading's
+    // accessible name carries it: match the title, not the whole string.
+    screen.getByRole("heading", { name: /^Imports running/ })).toBeTruthy();
     expect(screen.getByText("Import in progress")).toBeTruthy();
     // The ledger writes a walk's totals with its result, so there is nothing to
     // count while it runs and the panel says so instead of printing zeros.

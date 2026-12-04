@@ -1,5 +1,6 @@
 import type { ReactNode, RefObject } from "react";
 
+import PageHeader from "../primitives/PageHeader";
 import { formatReviewCount } from "./useReviewCounts";
 
 type Props = {
@@ -89,23 +90,31 @@ export default function ReviewQueueView({
       // programmatic focus, and `tabindex="-1"` keeps it out of the Tab cycle.
       tabIndex={-1}
     >
-      <header className="review-queue-header">
-        <h1 className="review-queue-title">{title}</h1>
-        <span className="review-queue-count" title={countTitle}>
-          {formatReviewCount(count)}
-        </span>
-        {onRefresh && (
-          <button
-            type="button"
-            className="review-refresh"
-            onClick={onRefresh}
-            disabled={refreshing}
-          >
-            {refreshing ? "Refreshing…" : "Refresh"}
-          </button>
-        )}
-        {refreshed !== null && <span className="review-refreshed">{refreshed}</span>}
-      </header>
+      {/* No crumbs: `App` renders the Review trail above the tabs, and the
+          screen's own title row belongs under them. The three class names are
+          the queue's own vocabulary and are selected by seven test files, so
+          they stay on the slots they always described. */}
+      <PageHeader
+        title={title}
+        count={
+          <span className="review-queue-count" title={countTitle}>
+            {formatReviewCount(count)}
+          </span>
+        }
+        actions={
+          onRefresh ? (
+            <button
+              type="button"
+              className="review-refresh"
+              onClick={onRefresh}
+              disabled={refreshing}
+            >
+              {refreshing ? "Refreshing…" : "Refresh"}
+            </button>
+          ) : undefined
+        }
+        meta={refreshed !== null ? <span className="review-refreshed">{refreshed}</span> : undefined}
+      />
       <p className="review-explanation">{explanation}</p>
       {summary !== undefined && <p className="review-queue-summary">{summary}</p>}
       {notices}

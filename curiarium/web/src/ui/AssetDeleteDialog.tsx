@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { getAssetDeletePreview, type Asset, type AssetDeletePreview } from "../lib/api";
 import { formatBytes } from "../lib/format";
 import Button from "./primitives/Button";
+import Dialog from "./primitives/Dialog";
 import { disabledWithReason } from "./primitives/disabled";
 
 /** Per-asset failure the dialog lists instead of claiming a clean delete. */
@@ -138,191 +139,181 @@ export default function AssetDeleteDialog({ assets, onDelete, onCancel, onClosed
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="asset-delete-title"
-    >
-      <div className="bg-panel-strong rounded-lg shadow-2xl w-full max-w-lg flex flex-col">
-        <div className="border-b border-panel px-4 py-3">
-          <h2 id="asset-delete-title" className="text-lg font-semibold">
-            {dialogTitle(assets)}
-          </h2>
-        </div>
-
-        <div className="px-4 py-3 flex flex-col gap-3 text-sm">
-          <p>
-            {single
-              ? "This removes the asset's library entry, its thumbnail and its sidecar files."
-              : `This removes ${assets.length} library entries, their thumbnails and their sidecar files.`}
-          </p>
-          <p className="opacity-80">
-            The files are first moved to the server&apos;s <code>.trash</code> folder, so
-            nothing is freed yet. Bytes are only deleted for good when someone runs
-            <strong> Empty trash</strong> in REVIEW → Trash.
-          </p>
-          <p className="opacity-80">
-            Restoring is file-level only: move the file back out of <code>.trash</code> by
-            hand and rescan the storage folder. The file comes back; its metadata (names,
-            tags, notes, prepared-print details) does not.
-          </p>
-
-          {singleIsReference && (
-            <p className="opacity-80">
-              This asset is a mounted reference: only its library record is removed. The
-              file on disk is never touched.
-            </p>
-          )}
-          {!single && referenceCount > 0 && (
-            <p className="opacity-80">
-              {referenceCount} of these are mounted references: those rows only lose their
-              library record, and the files on disk are never touched.
-            </p>
-          )}
-
-          {singleIsMissing && (
-            <p className="text-danger">
-              Its file is already missing from storage, so nothing moves to{" "}
-              <code>.trash</code>: only the library record, thumbnail and sidecars go.
-            </p>
-          )}
-          {!single && missingCount > 0 && (
-            <p className="text-danger">
-              {missingCount} of these have files missing from storage: nothing moves to{" "}
-              <code>.trash</code> for those, only their library records go.
-            </p>
-          )}
-
-          {single && (
-            <p className="opacity-80">
-              A snapshot is only taken for a bulk delete: this single asset is not
-              snapshotted, it only moves to <code>.trash</code>.
-            </p>
-          )}
-
-          {isBulk && previewLoading && (
-            <p className="opacity-80">Checking whether a snapshot will be taken…</p>
-          )}
-          {isBulk && !previewLoading && previewFailed && (
-            <p className="opacity-80">
-              Could not check whether a snapshot will be taken. The delete still moves
-              the files to <code>.trash</code>.
-            </p>
-          )}
-          {isBulk && !previewLoading && notice?.action === "snapshot" && (
-            <p className="opacity-80">
-              A filesystem snapshot of the library is taken before these {assets.length}{" "}
-              items are deleted, named like <code>{notice.pattern}</code>. The exact name is
-              recorded in the audit log.
-              {notice.policy === "strict"
-                ? " If the snapshot cannot be taken, the delete is refused and nothing is removed."
-                : " If the snapshot cannot be taken, the delete goes ahead without one and the miss is recorded in the audit log."}
-            </p>
-          )}
-          {isBulk && !previewLoading && notice?.action === "proceed_without" && (
-            <p className="opacity-80">
-              No snapshot can be taken on this storage volume{notice.detail ? `, because ${notice.detail}` : ""},
-              so there is no extra safety net. The delete still goes ahead and the missed
-              snapshot is recorded in the audit log.
-            </p>
-          )}
-          {isBulk && !previewLoading && notice?.action === "refuse" && (
-            <p className="text-danger">
-              This storage volume cannot take snapshots, and this deployment refuses to
-              delete without one. Nothing will be deleted.
-            </p>
-          )}
-
-          <div className="rounded-md border border-dashed border-panel-strong p-3 text-xs">
-            <div className="flex flex-wrap gap-x-4 gap-y-1">
-              <span>
-                {files} file{files === 1 ? "" : "s"}
-              </span>
-              <span>{formatBytes(bytes)}</span>
-              {!single && <span>{assets.length} tracked assets</span>}
-            </div>
-            <p className="mt-2 opacity-70">
-              Counts include supporting files. Nothing is freed until the trash is emptied.
-            </p>
-          </div>
-
-          {single ? (
-            <label className="flex flex-col gap-1">
-              <span>
-                Type <strong>{single.filename}</strong> to confirm
-              </span>
-              <input
-                aria-label="Type the file name to confirm"
-                className="px-3 py-2 rounded-md border border-panel-strong bg-panel-soft disabled:opacity-60"
-                value={typed}
-                onChange={e => setTyped(e.target.value)}
-                onKeyDown={e => {
-                  if (e.key === "Enter") void confirmDelete();
-                }}
-                disabled={busy || failed.length > 0}
-                autoFocus
-              />
-            </label>
-          ) : (
-            <p className="opacity-80">
-              Nothing has been deleted yet: confirming removes all {assets.length} selected
-              items.
-            </p>
-          )}
-
-          {error && <p className="text-danger">{error}</p>}
-
-          {failed.length > 0 && (
-            <div role="alert" className="flex flex-col gap-1 rounded-md border border-danger p-3">
-              <p className="text-danger">
-                {failed.length} of {assets.length} could not be deleted. Their library
-                entries are unchanged.
-              </p>
-              <ul data-testid="asset-delete-failures" className="flex flex-col gap-1 text-xs">
-                {failed.map(failure => {
-                  const asset = assets.find(item => item.id === failure.id);
-                  return (
-                    <li key={failure.id} data-failed-id={failure.id}>
-                      {asset ? assetLabel(asset) : failure.id} — {failure.message}
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          )}
-        </div>
-
-        <div className="flex items-center justify-end gap-2 border-t border-panel px-4 py-3">
-          {failed.length > 0 ? (
+    <Dialog
+      labelledBy="asset-delete-title"
+      busy={busy}
+      onClose={onCancel}
+      head={<h2 id="asset-delete-title">{dialogTitle(assets)}</h2>}
+      bodyClassName="flex flex-col gap-3 text-sm"
+      foot={
+        failed.length > 0 ? (
+          <button
+            type="button"
+            className="px-3 py-2 rounded-md border border-panel-strong text-sm"
+            onClick={onClosed}
+          >
+            Close
+          </button>
+        ) : (
+          <>
             <button
               type="button"
-              className="px-3 py-2 rounded-md border border-panel-strong text-sm"
-              onClick={onClosed}
+              className="px-3 py-2 rounded-md border border-panel-strong text-sm disabled:opacity-60"
+              onClick={onCancel}
+              disabled={busy}
             >
-              Close
+              Cancel
             </button>
-          ) : (
-            <>
-              <button
-                type="button"
-                className="px-3 py-2 rounded-md border border-panel-strong text-sm disabled:opacity-60"
-                onClick={onCancel}
-                disabled={busy}
-              >
-                Cancel
-              </button>
-              <Button
-                variant="danger"
-                {...disabledWithReason(canDelete ? null : "Nothing can be deleted yet")}
-                onClick={() => void confirmDelete()}
-              >
-                {busy ? busyLabel(assets) : confirmLabel(assets)}
-              </Button>
-            </>
-          )}
+            <Button
+              variant="danger"
+              {...disabledWithReason(canDelete ? null : "Nothing can be deleted yet")}
+              onClick={() => void confirmDelete()}
+            >
+              {busy ? busyLabel(assets) : confirmLabel(assets)}
+            </Button>
+          </>
+        )
+      }
+    >
+        <p>
+          {single
+            ? "This removes the asset's library entry, its thumbnail and its sidecar files."
+            : `This removes ${assets.length} library entries, their thumbnails and their sidecar files.`}
+        </p>
+        <p className="opacity-80">
+          The files are first moved to the server&apos;s <code>.trash</code> folder, so
+          nothing is freed yet. Bytes are only deleted for good when someone runs
+          <strong> Empty trash</strong> in REVIEW → Trash.
+        </p>
+        <p className="opacity-80">
+          Restoring is file-level only: move the file back out of <code>.trash</code> by
+          hand and rescan the storage folder. The file comes back; its metadata (names,
+          tags, notes, prepared-print details) does not.
+        </p>
+
+        {singleIsReference && (
+          <p className="opacity-80">
+            This asset is a mounted reference: only its library record is removed. The
+            file on disk is never touched.
+          </p>
+        )}
+        {!single && referenceCount > 0 && (
+          <p className="opacity-80">
+            {referenceCount} of these are mounted references: those rows only lose their
+            library record, and the files on disk are never touched.
+          </p>
+        )}
+
+        {singleIsMissing && (
+          <p className="text-danger">
+            Its file is already missing from storage, so nothing moves to{" "}
+            <code>.trash</code>: only the library record, thumbnail and sidecars go.
+          </p>
+        )}
+        {!single && missingCount > 0 && (
+          <p className="text-danger">
+            {missingCount} of these have files missing from storage: nothing moves to{" "}
+            <code>.trash</code> for those, only their library records go.
+          </p>
+        )}
+
+        {single && (
+          <p className="opacity-80">
+            A snapshot is only taken for a bulk delete: this single asset is not
+            snapshotted, it only moves to <code>.trash</code>.
+          </p>
+        )}
+
+        {isBulk && previewLoading && (
+          <p className="opacity-80">Checking whether a snapshot will be taken…</p>
+        )}
+        {isBulk && !previewLoading && previewFailed && (
+          <p className="opacity-80">
+            Could not check whether a snapshot will be taken. The delete still moves
+            the files to <code>.trash</code>.
+          </p>
+        )}
+        {isBulk && !previewLoading && notice?.action === "snapshot" && (
+          <p className="opacity-80">
+            A filesystem snapshot of the library is taken before these {assets.length}{" "}
+            items are deleted, named like <code>{notice.pattern}</code>. The exact name is
+            recorded in the audit log.
+            {notice.policy === "strict"
+              ? " If the snapshot cannot be taken, the delete is refused and nothing is removed."
+              : " If the snapshot cannot be taken, the delete goes ahead without one and the miss is recorded in the audit log."}
+          </p>
+        )}
+        {isBulk && !previewLoading && notice?.action === "proceed_without" && (
+          <p className="opacity-80">
+            No snapshot can be taken on this storage volume{notice.detail ? `, because ${notice.detail}` : ""},
+            so there is no extra safety net. The delete still goes ahead and the missed
+            snapshot is recorded in the audit log.
+          </p>
+        )}
+        {isBulk && !previewLoading && notice?.action === "refuse" && (
+          <p className="text-danger">
+            This storage volume cannot take snapshots, and this deployment refuses to
+            delete without one. Nothing will be deleted.
+          </p>
+        )}
+
+        <div className="rounded-md border border-dashed border-panel-strong p-3 text-xs">
+          <div className="flex flex-wrap gap-x-4 gap-y-1">
+            <span>
+              {files} file{files === 1 ? "" : "s"}
+            </span>
+            <span>{formatBytes(bytes)}</span>
+            {!single && <span>{assets.length} tracked assets</span>}
+          </div>
+          <p className="mt-2 opacity-70">
+            Counts include supporting files. Nothing is freed until the trash is emptied.
+          </p>
         </div>
-      </div>
-    </div>
+
+        {single ? (
+          <label className="flex flex-col gap-1">
+            <span>
+              Type <strong>{single.filename}</strong> to confirm
+            </span>
+            <input
+              aria-label="Type the file name to confirm"
+              className="px-3 py-2 rounded-md border border-panel-strong bg-panel-soft disabled:opacity-60"
+              value={typed}
+              onChange={e => setTyped(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === "Enter") void confirmDelete();
+              }}
+              disabled={busy || failed.length > 0}
+              autoFocus
+            />
+          </label>
+        ) : (
+          <p className="opacity-80">
+            Nothing has been deleted yet: confirming removes all {assets.length} selected
+            items.
+          </p>
+        )}
+
+        {error && <p className="text-danger">{error}</p>}
+
+        {failed.length > 0 && (
+          <div role="alert" className="flex flex-col gap-1 rounded-md border border-danger p-3">
+            <p className="text-danger">
+              {failed.length} of {assets.length} could not be deleted. Their library
+              entries are unchanged.
+            </p>
+            <ul data-testid="asset-delete-failures" className="flex flex-col gap-1 text-xs">
+              {failed.map(failure => {
+                const asset = assets.find(item => item.id === failure.id);
+                return (
+                  <li key={failure.id} data-failed-id={failure.id}>
+                    {asset ? assetLabel(asset) : failure.id} — {failure.message}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+    </Dialog>
   );
 }

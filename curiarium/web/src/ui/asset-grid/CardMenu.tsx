@@ -1,27 +1,27 @@
 import {
-  Fragment,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
-  type KeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactElement,
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 
-export type CardMenuItem = {
-  label: string;
-  onSelect: () => void;
-  disabled?: boolean;
-  danger?: boolean;
-};
+import {
+  MenuSurface,
+  firstEnabledIndex,
+  useDismissOnOutside,
+  useMenuKeyboard,
+  type MenuItem,
+  type MenuSection,
+} from "../primitives/Menu";
 
-export type CardMenuSection = {
-  label?: string;
-  items: CardMenuItem[];
-};
+/** The item and section shapes live with the menu surface so every menu shares
+ *  them; `CardMenu` keeps the historic names its call sites import. */
+export type CardMenuItem = MenuItem;
+export type CardMenuSection = MenuSection;
 
 export type CardMenuProps = {
   label: string;
@@ -31,7 +31,6 @@ export type CardMenuProps = {
 const MENU_WIDTH = 224;
 const MENU_GAP = 4;
 const VIEWPORT_MARGIN = 8;
-const TYPEAHEAD_RESET_MS = 500;
 
 /** The trigger edges the placement is computed against. */
 type MenuAnchor = { top: number; bottom: number; right: number };
@@ -39,45 +38,6 @@ type MenuAnchor = { top: number; bottom: number; right: number };
 type MenuPlacement = { top: number; left: number; maxHeight?: number };
 
 type Viewport = { width: number; height: number };
-
-/** First enabled item, or the first item when every item is disabled. */
-function firstEnabledIndex(items: CardMenuItem[]): number {
-  const index = items.findIndex(item => !item.disabled);
-  return index >= 0 ? index : 0;
-}
-
-function enabledIndices(items: CardMenuItem[]): number[] {
-  return items.reduce<number[]>((indices, item, index) => {
-    if (!item.disabled) indices.push(index);
-    return indices;
-  }, []);
-}
-
-/** Next enabled item, wrapping around; a no-op when nothing is enabled. */
-function stepIndex(items: CardMenuItem[], active: number, direction: 1 | -1): number {
-  const enabled = enabledIndices(items);
-  if (!enabled.length) return active;
-  if (direction > 0) {
-    return enabled.find(index => index > active) ?? enabled[0];
-  }
-  const previous = [...enabled].reverse().find(index => index < active);
-  return previous ?? enabled[enabled.length - 1];
-}
-
-/** First enabled label with `prefix`, or -1 when nothing matches. */
-function firstMatch(items: CardMenuItem[], prefix: string): number {
-  return items.findIndex(item => !item.disabled && item.label.toLowerCase().startsWith(prefix));
-}
-
-/** First enabled prefix match after `from`, wrapping; stops after one full lap. */
-function nextMatchAfter(items: CardMenuItem[], prefix: string, from: number): number {
-  for (let step = 1; step <= items.length; step += 1) {
-    const index = (from + step) % items.length;
-    const item = items[index];
-    if (item && !item.disabled && item.label.toLowerCase().startsWith(prefix)) return index;
-  }
-  return -1;
-}
 
 /** Clamp a vertical offset so the menu, or its cap, stays inside the margins. */
 function clampTop(top: number, menuHeight: number, maxHeight: number | undefined, viewport: Viewport): number {
@@ -98,8 +58,8 @@ function clampTop(top: number, menuHeight: number, maxHeight: number | undefined
  * The cap is deliberately never the whole viewport outside the degenerate guard
  * below: the menu has to sit wholly on one side of its trigger. A menu allowed
  * to cover the trigger would fall inside the outside-mousedown exemption (the
- * `handlePointerDown` effect lets a mousedown inside the menu or on the trigger
- * through), so clicking the trigger would no longer close the menu.
+ * dismiss rule lets a mousedown inside the menu or on the trigger through), so
+ * clicking the trigger would no longer close the menu.
  */
 function placeMenu(anchor: MenuAnchor, menuHeight: number, viewport: Viewport): MenuPlacement {
   const left = Math.min(
@@ -150,7 +110,10 @@ type CardMenuPanelProps = {
   sections: CardMenuSection[];
   anchor: MenuAnchor;
   triggerRef: RefObject<HTMLButtonElement | null>;
+  /** Close and return focus to the trigger. */
   onClose: () => void;
+  /** Close without moving focus (the outside-mousedown rule). */
+  onDismiss: () => void;
 };
 
 function CardMenuPanel({
@@ -159,6 +122,7 @@ function CardMenuPanel({
   anchor,
   triggerRef,
   onClose,
+  onDismiss,
 }: CardMenuPanelProps): ReactElement {
   const menuRef = useRef<HTMLDivElement | null>(null);
   // The placement for a menu that has not been measured yet (height 0). The
@@ -168,12 +132,22 @@ function CardMenuPanel({
   const [placement, setPlacement] = useState<MenuPlacement>(() => placeMenu(anchor, 0, viewportOf()));
   const flatItems = sections.flatMap(section => section.items);
   const [activeIndex, setActiveIndex] = useState(() => firstEnabledIndex(flatItems));
-  const typeaheadRef = useRef({ buffer: "", lastAt: 0, timer: null as ReturnType<typeof setTimeout> | null });
   const onCloseRef = useRef(onClose);
   // Latest-ref sync belongs in a layout effect (the house `useStableCallback`
   // does the same): writing it during render is unsound under StrictMode.
   useLayoutEffect(() => {
     onCloseRef.current = onClose;
+  });
+
+  // A mousedown outside the menu and off the trigger closes it, because the
+  // virtualiser would otherwise recycle the card under a live menu. Moving no
+  // focus is the shared rule; the trigger's own mousedown is exempt, so a click
+  // on the trigger closes rather than close-then-reopen.
+  useDismissOnOutside({
+    panelRef: menuRef,
+    triggerRef,
+    onDismiss,
+    enabled: true,
   });
 
   const focusItem = (index: number) => {
@@ -209,24 +183,6 @@ function CardMenuPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Both a click inside the menu and the trigger itself are handled locally.
-  useEffect(() => {
-    const handlePointerDown = (event: MouseEvent) => {
-      const target = event.target as Node | null;
-      if (target && (menuRef.current?.contains(target) || triggerRef.current?.contains(target))) return;
-      onCloseRef.current();
-    };
-    document.addEventListener("mousedown", handlePointerDown);
-    return () => document.removeEventListener("mousedown", handlePointerDown);
-  }, [triggerRef]);
-
-  // The typeahead buffer's timer outlives a row that scrolls away, so drop it
-  // with the menu rather than letting it fire into an unmounted component.
-  useEffect(() => () => {
-    const timer = typeaheadRef.current.timer;
-    if (timer) clearTimeout(timer);
-  }, []);
-
   // The position is measured once, on mount, and deliberately never
   // re-measured: a scroll or a resize moves the trigger out from under a
   // `position: fixed` menu, so the menu closes instead of floating away from its
@@ -238,8 +194,8 @@ function CardMenuPanel({
     const close = (event: Event) => {
       // A scroll INSIDE the capped menu is the menu's own: it moves nothing the
       // menu is anchored to, so it must not close the menu (the same exemption the
-      // mousedown handler above makes for clicks inside it). A scroll that moves
-      // the trigger, and any resize, still closes.
+      // mousedown rule above makes for clicks inside it). A scroll that moves the
+      // trigger, and any resize, still closes.
       const target = event.target;
       if (target instanceof Node && menuRef.current?.contains(target)) return;
       onCloseRef.current();
@@ -257,7 +213,16 @@ function CardMenuPanel({
     focusItem(index);
   };
 
-  const selectItem = (item: CardMenuItem) => {
+  // Arrow keys, Home/End, typeahead and Escape/Tab: one implementation, shared
+  // with every other menu in the app.
+  const handleKeyDown = useMenuKeyboard({
+    items: flatItems,
+    activeIndex,
+    onMove: moveActive,
+    onClose,
+  });
+
+  const selectItem = (item: MenuItem) => {
     if (item.disabled) return;
     // Close first so a menu item that opens the dialog does not fight the
     // dialog for focus; the post-close focus return is guarded.
@@ -265,129 +230,28 @@ function CardMenuPanel({
     item.onSelect();
   };
 
-  /**
-   * Typeahead over item labels, cycling rather than filtering.
-   *
-   * A DIFFERENT character appends to the buffer and restarts the search from the
-   * top; a REPEATED character restarts the buffer at that character and advances
-   * from `activeIndex + 1`, wrapping, so "dd" walks the d-matches instead of
-   * building the unmatchable "dd". A lone match therefore re-selects itself (an
-   * idempotent no-op, not a dead end), and no match leaves `activeIndex` alone.
-   * This mirrors `runTypeahead` in `ui/FolderPicker.tsx`, the shipping reference
-   * for the rule; keep the two in step.
-   */
-  const runTypeahead = (key: string) => {
-    const state = typeaheadRef.current;
-    const now = Date.now();
-    const lower = key.toLowerCase();
-    const withinWindow = now - state.lastAt <= TYPEAHEAD_RESET_MS;
-    const repeated = withinWindow && state.buffer.endsWith(lower);
-    state.buffer = `${withinWindow && !repeated ? state.buffer : ""}${lower}`;
-    state.lastAt = now;
-    if (state.timer) clearTimeout(state.timer);
-    state.timer = setTimeout(() => {
-      state.buffer = "";
-    }, TYPEAHEAD_RESET_MS);
-
-    const match = repeated
-      ? nextMatchAfter(flatItems, state.buffer, activeIndex)
-      : firstMatch(flatItems, state.buffer);
-    if (match >= 0) moveActive(match);
-  };
-
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    switch (event.key) {
-      case "ArrowDown":
-        event.preventDefault();
-        moveActive(stepIndex(flatItems, activeIndex, 1));
-        break;
-      case "ArrowUp":
-        event.preventDefault();
-        moveActive(stepIndex(flatItems, activeIndex, -1));
-        break;
-      case "Home": {
-        event.preventDefault();
-        const enabled = enabledIndices(flatItems);
-        if (enabled.length) moveActive(enabled[0]);
-        break;
-      }
-      case "End": {
-        event.preventDefault();
-        const enabled = enabledIndices(flatItems);
-        if (enabled.length) moveActive(enabled[enabled.length - 1]);
-        break;
-      }
-      case "Escape":
-      case "Tab":
-        event.preventDefault();
-        onCloseRef.current();
-        break;
-      default:
-        if (event.key.length === 1 && event.key !== " " && !event.ctrlKey && !event.metaKey && !event.altKey) {
-          event.preventDefault();
-          runTypeahead(event.key);
-        }
-    }
-  };
-
-  const renderItem = (item: CardMenuItem, index: number): ReactElement => (
-    <button
-      key={index}
-      type="button"
-      role="menuitem"
-      data-menu-item-index={index}
-      tabIndex={index === activeIndex ? 0 : -1}
-      disabled={item.disabled}
-      className={`w-full px-3 py-1.5 text-left disabled:opacity-50 ${
-        item.danger ? "text-danger" : ""
-      }`}
-      onClick={() => selectItem(item)}
-    >
-      {item.label}
-    </button>
-  );
-
-  // Sections without a label contribute their items directly to the flat list;
-  // a labelled section groups its items so assistive tech can announce it.
-  let cursor = 0;
-  const sectionStarts = sections.map(section => {
-    const start = cursor;
-    cursor += section.items.length;
-    return start;
-  });
-
   // The cap is applied only in the capped case, so the uncapped render stays
   // exactly what it was before the menu could be measured.
   const capped = placement.maxHeight !== undefined;
 
   return createPortal(
-    <div
-      ref={menuRef}
-      role="menu"
-      aria-label={label}
-      tabIndex={-1}
+    <MenuSurface
+      rootRef={menuRef}
+      label={label}
+      sections={sections}
+      activeIndex={activeIndex}
+      onSelect={selectItem}
+      onKeyDown={handleKeyDown}
+      // `fixed` and the z-index are the caller's: the surface is one box, but
+      // where it is pinned is this menu's anchor arithmetic.
+      className="fixed z-50 text-sm"
       style={{
         top: placement.top,
         left: placement.left,
         width: MENU_WIDTH,
         ...(capped ? { maxHeight: placement.maxHeight, overflowY: "auto" as const } : {}),
       }}
-      className="fixed rounded-md border border-panel-strong bg-panel shadow-lg py-1 text-sm z-50"
-      onKeyDown={handleKeyDown}
-    >
-      {sections.map((section, sectionIndex) => {
-        const start = sectionStarts[sectionIndex];
-        const buttons = section.items.map((item, itemIndex) => renderItem(item, start + itemIndex));
-        if (!section.label) {
-          return <Fragment key={sectionIndex}>{buttons}</Fragment>;
-        }
-        return (
-          <div key={sectionIndex} role="group" aria-label={section.label}>
-            {buttons}
-          </div>
-        );
-      })}
-    </div>,
+    />,
     document.body,
   );
 }
@@ -400,6 +264,14 @@ function CardMenuPanel({
  * menu would be clipped in both grid modes and would change the measured row
  * height the virtualiser depends on. Only the menu is portalled; the trigger
  * stays in the card's normal flow.
+ *
+ * What it shares with the account panel: the box and its item markup
+ * (`MenuSurface`), the item and section model, the keyboard engine
+ * (`useMenuKeyboard`) and the outside-mousedown rule (`useDismissOnOutside`).
+ * What stays here, because it is this menu's alone: the anchor arithmetic, the
+ * portal, close-on-scroll/resize, the sections it is handed, and its measured
+ * commit path (`AssetGrid.test.tsx` counts commits on the open path, so a menu
+ * that fits must not cost a second one).
  */
 export default function CardMenu({ label, sections }: CardMenuProps): ReactElement {
   const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -420,6 +292,10 @@ export default function CardMenu({ label, sections }: CardMenuProps): ReactEleme
     // `preventScroll` matters on the scroll-close path: without it, returning
     // focus would snap the viewport back to the card the user just scrolled past.
     triggerRef.current?.focus({ preventScroll: true });
+  };
+
+  const dismissMenu = () => {
+    setOpen(false);
   };
 
   const toggle = (event: ReactMouseEvent<HTMLButtonElement>) => {
@@ -448,6 +324,7 @@ export default function CardMenu({ label, sections }: CardMenuProps): ReactEleme
           anchor={anchor}
           triggerRef={triggerRef}
           onClose={closeMenu}
+          onDismiss={dismissMenu}
         />
       )}
     </>

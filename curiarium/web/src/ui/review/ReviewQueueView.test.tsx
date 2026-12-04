@@ -24,7 +24,8 @@ describe("ReviewQueueView header", () => {
       </ReviewQueueView>,
     );
 
-    expect(screen.getByRole("heading", { name: "Bundles to confirm" })).toBeTruthy();
+    expect(// The count is the h1's `.count` slot, so the accessible name carries it too.
+    screen.getByRole("heading", { name: /^Bundles to confirm/ })).toBeTruthy();
     expect(screen.getByText("Bundles the detector found.")).toBeTruthy();
 
     const count = screen.getByText("\u2013");

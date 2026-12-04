@@ -54,6 +54,13 @@ vi.mock("./ProjectLanding", () => ({
     landingState.received = props;
     return (
       <div data-testid="project-landing">
+        {/* The real landing marks its own `h1` for the route-change focus
+            contract (`PageHeader` focuses `[data-page-heading]` when it renders
+            no title of its own). The stand-in has to carry the marker or the
+            contract is unobservable here. */}
+        <h1 tabIndex={-1} data-page-heading>
+          {props.project.name}
+        </h1>
         landing:{props.project.id}
         {landingState.withDialog && (
           <div role="dialog" aria-label="Delete file?">
@@ -211,7 +218,7 @@ describe("ProjectView", () => {
   it("shows neutral empty copy when there are no projects", () => {
     render(<ProjectView {...viewProps({ projects: [] })} />);
 
-    expect(screen.getByRole("heading", { name: "Projects" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: /^Projects/ })).toBeTruthy();
     expect(screen.getByText("No projects yet.")).toBeTruthy();
     expect(
       screen.getByText("Projects are collections of files from any folder."),
@@ -296,7 +303,7 @@ describe("ProjectView", () => {
       <ProjectView {...viewProps({ selectedProjectId: "p1", assetsVersion: 7 })} />,
     );
 
-    expect(screen.getByTestId("project-landing").textContent).toBe("landing:p1");
+    expect(screen.getByTestId("project-landing").textContent).toContain("landing:p1");
     expect(landingState.received?.project.id).toBe("p1");
     expect(landingState.received?.assetsVersion).toBe(7);
     expect(screen.queryByRole("heading", { name: "Projects" })).toBeNull();
@@ -382,7 +389,7 @@ describe("ProjectView", () => {
     const onCloseProject = vi.fn();
     render(<ProjectView {...viewProps({ onCloseProject })} />);
 
-    fireEvent.keyDown(screen.getByRole("heading", { name: "Projects" }), { key: "Escape" });
+    fireEvent.keyDown(screen.getByRole("heading", { name: /^Projects/ }), { key: "Escape" });
     expect(onCloseProject).not.toHaveBeenCalled();
   });
 
@@ -414,14 +421,17 @@ describe("ProjectView", () => {
     expect(onCloseProject).not.toHaveBeenCalled();
   });
 
-  it("moves focus to Back on open and back to the originating card on close", () => {
+  it("lands focus on the page heading on open, never on Back, and back on the card on close", () => {
     const { rerender } = render(<ProjectView {...viewProps()} />);
     const card = screen.getByRole("button", { name: "Open project Hydra" });
     card.focus();
     expect(document.activeElement).toBe(card);
 
     rerender(<ProjectView {...viewProps({ selectedProjectId: "p1" })} />);
-    expect(document.activeElement).toBe(
+    // The page's own heading, not the Back control: phase 2c moved the
+    // route-change focus contract off Back and onto `[data-page-heading]`.
+    expect(document.activeElement).toBe(document.querySelector("[data-page-heading]"));
+    expect(document.activeElement).not.toBe(
       screen.getByRole("button", { name: "Back to projects" }),
     );
 
@@ -431,17 +441,18 @@ describe("ProjectView", () => {
     );
   });
 
-  it("moves focus to Back when the open project lands with a list still loading", () => {
+  it("lands on the page heading when the open project arrives with a list still loading", () => {
     const { rerender } = render(
       <ProjectView {...viewProps({ projects: null, selectedProjectId: "p1" })} />,
     );
-    // The import sets the open id before the first list resolves, so this render
-    // has no Back button for the effect to focus.
+    // An import can set the open id before the first list resolves, so this
+    // render has no header at all for anything to focus.
     expect(screen.getByText("Loading projects…")).toBeTruthy();
 
     rerender(<ProjectView {...viewProps({ selectedProjectId: "p1" })} />);
 
-    expect(document.activeElement).toBe(
+    expect(document.activeElement).toBe(document.querySelector("[data-page-heading]"));
+    expect(document.activeElement).not.toBe(
       screen.getByRole("button", { name: "Back to projects" }),
     );
   });
@@ -460,10 +471,12 @@ describe("ProjectView", () => {
     }
 
     render(<Harness />);
-    const back = screen.getByRole("button", { name: "Back to projects" });
-    expect(document.activeElement).toBe(back);
+    // Focus starts on the page heading; Escape is pressed there, which is where
+    // a keyboard user's focus actually is once a project is open.
+    const heading = document.querySelector("[data-page-heading]") as HTMLElement;
+    expect(document.activeElement).toBe(heading);
 
-    fireEvent.keyDown(back, { key: "Escape" });
+    fireEvent.keyDown(heading, { key: "Escape" });
 
     expect(
       screen.getByRole("button", { name: "Open project Hydra" }),
@@ -731,24 +744,21 @@ describe("ProjectView", () => {
     ).toBeTruthy();
   });
 
-  it("renders one trail on the project index, naming only the page on screen", () => {
+  it("renders the index's one marked heading and no trail at depth 1", () => {
     render(<ProjectView {...viewProps()} />);
 
-    expect(screen.getByRole("heading", { name: "Projects" })).toBeTruthy();
+    const heading = screen.getByRole("heading", { name: /^Projects/ });
+    expect(heading.getAttribute("tabindex")).toBe("-1");
+    expect(heading.hasAttribute("data-page-heading")).toBe(true);
+    expect(heading.textContent).toBe("Projects2 projects");
 
-    // The index shows a trail like every other destination, but its single crumb
-    // IS the page: a link there would be a self-link, a tab stop going nowhere.
-    const trail = screen.getByRole("navigation", { name: "Breadcrumb" });
-    expect(trail.textContent).toBe("Projects");
-    expect(within(trail).queryByRole("link")).toBeNull();
+    // DESIGN-SYSTEM 6.6: a trail is rendered only at depth >= 2. The index used
+    // to repeat the page's own name in a one-crumb trail; it is gone, so there is
+    // no self-link and no second tab stop going nowhere.
+    expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
 
-    // Exactly one current-page marker in the whole document, and it is the crumb
-    // that names the page on screen: `aria-current` scattered over a page nobody
-    // is on would announce a destination that does not exist.
-    const current = document.querySelectorAll('[aria-current="page"]');
-    expect(current).toHaveLength(1);
-    expect(current[0].textContent).toBe("Projects");
-    expect(trail.contains(current[0])).toBe(true);
+    // And nothing on the index claims to be the current page in a trail.
+    expect(document.querySelectorAll('[aria-current="page"]')).toHaveLength(0);
   });
 
   it("lands on the index with an announced notice after a delete", () => {
@@ -766,7 +776,7 @@ describe("ProjectView", () => {
     expect(onProjectDeleted).toHaveBeenCalledTimes(1);
     expect(onProjectDeleted).toHaveBeenCalledWith("p1");
     expect(screen.queryByTestId("project-landing")).toBeNull();
-    expect(screen.getByRole("heading", { name: "Projects" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: /^Projects/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Open project Solo" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Open project Hydra" })).toBeNull();
 
@@ -787,7 +797,7 @@ describe("ProjectView", () => {
       />,
     );
     // The first list carried p1, so the project is one the operator has seen.
-    expect(screen.getByTestId("project-landing").textContent).toBe("landing:p1");
+    expect(screen.getByTestId("project-landing").textContent).toContain("landing:p1");
 
     // The refetch drops it - deleted in another tab, say - while the id is still
     // open. That is the vanished event, not a cold link.
@@ -800,7 +810,7 @@ describe("ProjectView", () => {
     expect(onCloseProject).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId("project-landing")).toBeNull();
     expect(screen.queryByRole("heading", { name: "Not found" })).toBeNull();
-    expect(screen.getByRole("heading", { name: "Projects" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: /^Projects/ })).toBeTruthy();
 
     const notice = screen.getByRole("status");
     // A silent close would look like a crash: the project simply disappeared.

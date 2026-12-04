@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type MouseEvent, type ReactElement } from "react";
+import { useEffect, useId, useState, type ReactElement } from "react";
 
 import { assetFilePreviewUrl, type AssetFile } from "../../lib/api";
 import {
@@ -10,6 +10,7 @@ import { useFileGrants } from "../../lib/useFileGrants";
 import FileDownloadLink from "../FileDownloadLink";
 import { extOf } from "./assetGridMeta";
 import Markdown from "../Markdown";
+import Dialog from "../primitives/Dialog";
 
 type Props = {
   assetId: string;
@@ -43,18 +44,6 @@ export default function AssetFilePreview({ assetId, file, onClose }: Props): Rea
   const [textLoading, setTextLoading] = useState(kind === "text" && !tooLarge);
 
   useEffect(() => {
-    const handleKey = (event: KeyboardEvent) => {
-      // React 18 delegates at its root container, an ancestor inside `document`,
-      // so an `onKeyDown` surface in the tree runs first and its `preventDefault()`
-      // is already visible here: a nested surface that consumed Escape keeps it.
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      onClose();
-    };
-    document.addEventListener("keydown", handleKey);
-    return () => document.removeEventListener("keydown", handleKey);
-  }, [onClose]);
-
-  useEffect(() => {
     if (kind !== "text" || tooLarge || !ready) return;
     const controller = new AbortController();
     let cancelled = false;
@@ -80,8 +69,6 @@ export default function AssetFilePreview({ assetId, file, onClose }: Props): Rea
       controller.abort();
     };
   }, [assetId, file.url, kind, tooLarge, ready]);
-
-  const stop = (event: MouseEvent) => event.stopPropagation();
 
   const renderBody = () => {
     if (!servesInline) {
@@ -151,19 +138,16 @@ export default function AssetFilePreview({ assetId, file, onClose }: Props): Rea
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={titleId}
-      onClick={onClose}
-    >
-      <div
-        className="bg-panel-strong rounded-lg shadow-2xl w-full max-w-4xl max-h-full overflow-hidden flex flex-col"
-        onClick={stop}
-      >
-        <div className="flex items-start justify-between gap-3 border-b border-panel px-4 py-3">
-          <h2 id={titleId} className="min-w-0 break-words text-lg font-semibold">
+    <Dialog
+      labelledBy={titleId}
+      size="l"
+      // A lightbox: a click on the backdrop is a dismissal. Every other modal in
+      // the app says no, because a stray click must not answer a confirmation.
+      closeOnScrim
+      onClose={onClose}
+      head={
+        <div className="flex items-start justify-between gap-3">
+          <h2 id={titleId} className="min-w-0 break-words">
             {file.filename}
           </h2>
           <div className="flex shrink-0 items-center gap-2">
@@ -184,10 +168,10 @@ export default function AssetFilePreview({ assetId, file, onClose }: Props): Rea
             </button>
           </div>
         </div>
-        <div className="flex min-h-0 flex-1 justify-center overflow-auto p-4">
-          {ready ? renderBody() : <p className="text-sm opacity-70">Preparing preview...</p>}
-        </div>
-      </div>
-    </div>
+      }
+      bodyClassName="flex min-h-0 flex-1 justify-center overflow-auto"
+    >
+      {ready ? renderBody() : <p className="text-sm opacity-70">Preparing preview...</p>}
+    </Dialog>
   );
 }

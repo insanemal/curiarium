@@ -522,14 +522,15 @@ export default function AssetPage({
 
   return (
     <section className="flex flex-col gap-4">
-      <AssetNav name={asset.name} folderId={asset.folder_id ?? null} folders={folders} />
-      <div className="flex flex-col gap-1">
-        <h1 className="text-2xl font-semibold">{asset.name}</h1>
-        {/* The grid card's two-line identity, at page scale. */}
-        <p className="text-sm text-muted">
-          {asset.filename} · {formatBytes(asset.size)}
-        </p>
-      </div>
+      {/* The header is the whole block: the trail, the object title and the
+          card's two-line identity at page scale. */}
+      <AssetNav
+        name={asset.name}
+        filename={asset.filename}
+        size={formatBytes(asset.size)}
+        folderId={asset.folder_id ?? null}
+        folders={folders}
+      />
 
       {/* Prepared print lives HERE and nowhere else on the page: the summary owns
           that vocabulary (and the Clear action, which is a delete of the

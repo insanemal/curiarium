@@ -221,7 +221,7 @@ async function renderApp(): Promise<void> {
 async function openTrashQueue(): Promise<void> {
   fireEvent.click(reviewLink());
   fireEvent.click(await screen.findByRole("tab", { name: /^Trash/ }));
-  await screen.findByRole("heading", { name: "Trash" });
+  await screen.findByRole("heading", { name: /^Trash/ });
 }
 
 /** Resolves after real timers have had a chance to fire anything they hold. */
@@ -273,7 +273,7 @@ describe("App trash destination (ADR 0011 slice 4)", () => {
     expect(tab.getAttribute("aria-controls")).toBe(panel.id);
     expect(panel.id).toBe("review-tabpanel-trash");
     expect(panel.getAttribute("aria-labelledby")).toBe("review-tab-trash");
-    expect(screen.getByRole("heading", { name: "Trash" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: /^Trash/ })).toBeTruthy();
     expect(pathname()).toBe("/review/trash");
   });
 
@@ -386,7 +386,7 @@ describe("App trash destination (ADR 0011 slice 4)", () => {
     expect(review.getAttribute("href")).toBe("/review/trash");
     fireEvent.click(review);
 
-    expect(screen.getByRole("heading", { name: "Trash" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: /^Trash/ })).toBeTruthy();
     expect(trashTab().getAttribute("aria-selected")).toBe("true");
     expect(pathname()).toBe("/review/trash");
     expect(getTrashMock).toHaveBeenCalledTimes(1);
@@ -402,7 +402,7 @@ describe("App trash destination (ADR 0011 slice 4)", () => {
     // the rail's Library link is the one control that names that address.
     fireEvent.click(screen.getByRole("link", { name: "Library" }));
     await waitFor(() =>
-      expect(screen.queryByRole("heading", { name: "Trash" })).toBeNull(),
+      expect(screen.queryByRole("heading", { name: /^Trash/ })).toBeNull(),
     );
     expect(pathname()).toBe("/library");
 

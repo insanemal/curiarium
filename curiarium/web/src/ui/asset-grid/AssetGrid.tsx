@@ -21,6 +21,7 @@ import ScanStorageAction, { hasScanSurface } from "../review/ScanStorageAction";
 import type { LibraryScanState } from "../review/useLibraryScan";
 import ArchiveExtractDialog, { type ExtractTarget } from "../archive/ArchiveExtractDialog";
 import { filesScope, libraryScopeKey, uploadDestination } from "../filesScope";
+import PageHeader from "../primitives/PageHeader";
 import { useUpload } from "../useUpload";
 import { useVirtualRows } from "../useVirtualRows";
 import AssetGridBody from "./AssetGridBody";
@@ -680,6 +681,9 @@ export default function AssetGrid({
       {!isProject && !missingOnly && (
         <FolderBreadcrumbs folders={folders} folderId={folderId ?? null} unfiled={isUnfiled} />
       )}
+      {/* The page's heading, under the scope's own crumb row. The toolbar below
+          keeps its Scan/Add commands until phase 3b rebuilds it. */}
+      {!isProject && !missingOnly && <PageHeader title={scope.label} />}
       {showLibraryToolbar && (
         <div className="flex flex-wrap items-start gap-3" data-library-toolbar>
           <AddFilesControl

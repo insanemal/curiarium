@@ -159,10 +159,17 @@ function clearSsoFragment(): void {
 }
 
 /**
- * The narrow drawer's toggle is the bar's first control and is the only
- * destination-shaped control outside the rail, so it is where focus lands when
- * a route change leaves nothing focused. At wide the rail's own active
- * destination link is mounted and visible, so that link takes focus instead.
+ * The FALLBACK landing for a destination that renders no `PageHeader`.
+ *
+ * The route-change focus contract lives on the page header now: its `h1` is
+ * marked `data-page-heading` and takes focus once per route. This function
+ * exists for the two destinations that have no header to own it - `NotFound` and
+ * `NotPermitted` - where the rail's active link is still the honest place for a
+ * keyboard user to restart from.
+ *
+ * It is reached only when nothing connected holds focus, so a screen that already
+ * landed focus on its heading (which happens first: React flushes child effects
+ * before parent effects) keeps it.
  */
 function focusRailDestination(): void {
   if (typeof document === "undefined") return;
@@ -459,12 +466,29 @@ export default function App() {
   }, [route, reviewOpen, resolvedQueue]);
 
   /**
-   * A route change closes the narrow sheet WITHOUT touching focus, unless the
-   * control that was activated lives inside the sheet - then the sheet's own
-   * toggle takes focus back, because the row it landed on is now hidden.
+   * A route change closes the narrow sheet. Its own toggle takes focus back ONLY
+   * when the control that was activated lives inside the sheet - the row it
+   * landed on is now hidden, and the toggle is the visible way back to it.
+   *
+   * Anything else keeps the focus it was given: in particular a page heading,
+   * which the header focuses first (child effects flush before parent effects).
+   * The sheet used to claim focus unconditionally, which would now pull the
+   * keyboard user off the page they just opened.
    */
   React.useEffect(() => {
-    if (drawerOpenRef.current) drawerToggleRef.current?.focus();
+    if (drawerOpenRef.current) {
+      const active = document.activeElement as HTMLElement | null;
+      // Anything still holding focus outside the sheet - in practice the page
+      // heading the destination just focused - keeps it. Focus inside the sheet
+      // (the row that is now hidden), on `<body>`, or gone with the unmounted row
+      // goes back to the sheet's own toggle.
+      const keepFocus =
+        active !== null &&
+        active !== document.body &&
+        active.isConnected &&
+        active.closest(".library-rail") === null;
+      if (!keepFocus) drawerToggleRef.current?.focus();
+    }
     setDrawerOpen(false);
   }, [route]);
 
@@ -472,9 +496,13 @@ export default function App() {
    * A route change is a new screen, so it starts at the top - and if the control
    * that was clicked unmounted with the previous destination (a card opening a
    * project, a queue opening its work), the browser dropped focus to `<body>`
-   * and a keyboard user would restart at the top of the document. Land on the
-   * rail's active destination link, which stays mounted. A control that is still
-   * connected kept focus on purpose and is left alone.
+   * and a keyboard user would restart at the top of the document.
+   *
+   * The page header already answered this for every screen that renders one; see
+   * `primitives/PageHeader.tsx`. This is the FALLBACK, for a destination with no
+   * header (`NotFound`, `NotPermitted`): land on the rail's active destination
+   * link, which stays mounted. A control that is still connected kept focus on
+   * purpose and is left alone.
    */
   React.useEffect(() => {
     if (mainScrollRef.current) mainScrollRef.current.scrollTop = 0;
