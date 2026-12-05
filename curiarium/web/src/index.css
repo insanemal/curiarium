@@ -223,6 +223,55 @@ html.theme-blue {
   --mv-panel-overlay: var(--mv-surface-2);
 }
 
+/* Theme preview scopes (3h). A theme tile shows a miniature of a theme that is
+   NOT the page's theme, and the palette above is scoped to `html`, so the
+   cascade cannot hand a subtree a palette it is not already inside. These blocks
+   mirror the four tokens that miniature is built from onto a subtree selector.
+
+   The mirror is the only second copy in the stylesheet, and it cannot rot:
+   `src/ui/settings/ThemeTiles.test.tsx` parses this file, pairs each
+   `[data-preview-theme]` block with the theme block it mirrors (`:root` for
+   light) and fails on any token that disagrees - so a swatch can never drift
+   into a second, prettier palette that lies about the real one, which is exactly
+   what the hand-picked gradient swatches did.
+
+   `--mv-focus-ring` is deliberately absent: it is not part of a miniature, and
+   `noPrivateFocusRing.test.ts` pins that token to the five theme blocks. */
+[data-preview-theme="light"] {
+  --mv-surface-0: #f5f4f8;
+  --mv-border-strong: #d7d3df;
+  --mv-accent: #8b3cc7;
+  --mv-text-subtle: #676176;
+}
+
+[data-preview-theme="dark"] {
+  --mv-surface-0: #0b0c0f;
+  --mv-border-strong: #2e323b;
+  --mv-accent: #c77dff;
+  --mv-text-subtle: #8a909c;
+}
+
+[data-preview-theme="neon"] {
+  --mv-surface-0: #060a06;
+  --mv-border-strong: #263723;
+  --mv-accent: #b6ff2b;
+  --mv-text-subtle: #86a27a;
+}
+
+[data-preview-theme="purple"] {
+  --mv-surface-0: #09070f;
+  --mv-border-strong: #2f2645;
+  --mv-accent: #c77dff;
+  --mv-text-subtle: #918aa6;
+}
+
+[data-preview-theme="blue"] {
+  --mv-surface-0: #060a11;
+  --mv-border-strong: #243250;
+  --mv-accent: #74d4ff;
+  --mv-text-subtle: #8496ad;
+}
+
 /* Theme-independent scale: type, spacing, radii, shell geometry, motion and
    density. Every value here is a length (or a font stack), never a colour, so
    there is no contrast obligation to satisfy - and they are declared on `html`,
@@ -2400,5 +2449,293 @@ html, body, #root { height: 100%; }
     gap: var(--mv-space-2);
     padding: var(--mv-space-3) var(--mv-space-5);
     border-top: 1px solid var(--mv-border);
+  }
+}
+
+/* ---------- Settings: index, section list, theme tiles (3h) ---------- */
+
+/* SCREENS §8: the index is a grouped list at 720px, rows 52px, icon · title ·
+   description · current value · chevron. The width cap lives on the wrapper so
+   the drafts banner and the footer line sit in the same column as the rows. */
+@layer components {
+  .settings-index {
+    width: 100%;
+    max-width: 720px;
+  }
+
+  .settings-group { @apply flex flex-col gap-2; }
+  .settings-group h2 { margin: 0; }
+
+  .settings-rows {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    border: 1px solid var(--mv-border);
+    border-radius: var(--mv-radius-md);
+    background: var(--mv-surface-1);
+    overflow: hidden;
+  }
+
+  /* One row per section. `grid` and not a flex row: the current value may be a
+     long URL, so the text column takes the remainder and ellipsises rather than
+     pushing the chevron off the edge. */
+  .settings-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: var(--mv-space-3);
+    min-height: 52px;
+    padding: var(--mv-space-1) var(--mv-space-3);
+    color: var(--mv-text);
+    text-decoration: none;
+    border-bottom: 1px solid var(--mv-border);
+  }
+  .settings-rows li:last-child .settings-row { border-bottom: 0; }
+  .settings-row:hover { background: var(--mv-hover); }
+
+  .settings-row-icon {
+    width: 16px;
+    height: 16px;
+    color: var(--mv-text-muted);
+  }
+
+  .settings-row-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .settings-row-title {
+    font-size: var(--mv-text-sm);
+    font-weight: 600;
+    line-height: var(--mv-lh-sm);
+    color: var(--mv-text);
+  }
+
+  .settings-row-desc {
+    font-size: var(--mv-text-xs);
+    line-height: var(--mv-lh-xs);
+    color: var(--mv-text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* The current value is state, not a control: same weight as the description,
+     one step stronger in tone so the eye can run down the column. */
+  .settings-row-value {
+    font-size: var(--mv-text-xs);
+    line-height: var(--mv-lh-xs);
+    color: var(--mv-text);
+    max-width: 15rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .settings-row-chevron {
+    width: 16px;
+    height: 16px;
+    color: var(--mv-text-subtle);
+  }
+
+  .settings-footer {
+    font-size: var(--mv-text-xs);
+    line-height: var(--mv-lh-xs);
+    color: var(--mv-text-subtle);
+  }
+
+  /* A section page: the 200px section list beside the form. `sticky` on the list
+     and `items-start` on the grid, the same shape `.review-layout` uses, so a
+     long form scrolls under a list that stays put. */
+  .settings-layout {
+    @apply grid items-start gap-4;
+    grid-template-columns: 200px minmax(0, 1fr);
+  }
+
+  .settings-nav {
+    position: sticky;
+    top: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--mv-space-3);
+    min-width: 0;
+  }
+
+  .settings-nav h2 { margin: 0; padding-left: var(--mv-space-2); }
+
+  .settings-nav ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .settings-nav a,
+  .settings-nav [aria-current="page"] {
+    display: block;
+    padding: 5px var(--mv-space-2);
+    border-radius: var(--mv-radius-sm);
+    font-size: var(--mv-text-sm);
+    line-height: var(--mv-lh-sm);
+    color: var(--mv-text-muted);
+    text-decoration: none;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .settings-nav a:hover { background: var(--mv-hover); color: var(--mv-text); }
+
+  /* Marked, not accent-filled: the selected row of the list beside a form is a
+     location, not a primary action. */
+  .settings-nav [aria-current="page"] {
+    background: var(--mv-selected);
+    color: var(--mv-text);
+    font-weight: 600;
+  }
+
+  /* Appearance's three rows: a title, one sentence, then the control. `is-inline`
+     puts the segmented control on the title's row, which is how the mockup reads
+     and how the two settings with a two-word answer fit on one line. */
+  .field-row-block {
+    display: flex;
+    flex-direction: column;
+    gap: var(--mv-space-2);
+    padding-top: var(--mv-space-4);
+    border-top: 1px solid var(--mv-border);
+  }
+  .field-row-block:first-child { padding-top: 0; border-top: 0; }
+  .field-row-block.is-inline {
+    flex-direction: row;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--mv-space-4);
+  }
+  .field-row-block.is-inline .field-row-head { flex: 1; min-width: 0; }
+
+  .field-row-head h2 {
+    font-size: var(--mv-text-md);
+    line-height: var(--mv-lh-md);
+    font-weight: 600;
+    color: var(--mv-text);
+  }
+  .field-row-head p {
+    margin-top: 2px;
+    font-size: var(--mv-text-xs);
+    line-height: var(--mv-lh-xs);
+    color: var(--mv-text-muted);
+  }
+
+  .theme-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--mv-space-3);
+    max-width: 720px;
+  }
+
+  .theme-tile {
+    display: flex;
+    flex-direction: column;
+    gap: var(--mv-space-2);
+    padding: var(--mv-space-2);
+    border: 1px solid var(--mv-border-strong);
+    border-radius: var(--mv-radius-md);
+    background: var(--mv-surface-1);
+    cursor: pointer;
+  }
+  .theme-tile:hover { border-color: var(--mv-border-control); }
+  /* Selected, not focused: a second ring would compete with the one focus ring. */
+  .theme-tile.is-selected {
+    border-color: var(--mv-accent);
+    box-shadow: 0 0 0 1px var(--mv-accent);
+  }
+
+  .theme-tile-foot {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--mv-space-2);
+    padding: 0 var(--mv-space-1) var(--mv-space-1);
+  }
+  .theme-tile-caption { display: flex; flex-direction: column; min-width: 0; }
+  .theme-tile-name {
+    display: flex;
+    align-items: center;
+    gap: var(--mv-space-2);
+    font-size: var(--mv-text-sm);
+    font-weight: 600;
+    color: var(--mv-text);
+  }
+  .theme-tile-default {
+    padding: 1px 5px;
+    border-radius: 999px;
+    background: var(--mv-accent-soft);
+    color: var(--mv-text);
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1.4;
+  }
+  .theme-tile-desc {
+    font-size: var(--mv-text-xs);
+    line-height: var(--mv-lh-xs);
+    color: var(--mv-text-muted);
+  }
+
+  /* The miniature. Every colour here is a token of the theme the pane names, so
+     the tile is a real (if tiny) render of that palette: canvas, outline, one
+     accent bar and the muted text lines. */
+  .theme-preview,
+  .theme-preview-wrap,
+  .theme-preview-split {
+    display: flex;
+    border-radius: var(--mv-radius-sm);
+  }
+
+  .theme-preview {
+    flex: 1;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+    height: 56px;
+    padding: 8px;
+    background: var(--mv-surface-0);
+    border: 1px solid var(--mv-border-strong);
+  }
+
+  .theme-preview-split { gap: 0; overflow: hidden; }
+  .theme-preview-split > .theme-preview { border-radius: 0; }
+  .theme-preview-split > .theme-preview:first-child { border-right: 0; }
+
+  .theme-preview-bar {
+    height: 8px;
+    width: 46%;
+    border-radius: 2px;
+    background: var(--mv-accent);
+  }
+
+  .theme-preview-line {
+    height: 4px;
+    width: 100%;
+    border-radius: 2px;
+    background: var(--mv-text-subtle);
+    opacity: 0.55;
+  }
+  .theme-preview-line.is-short { width: 62%; }
+
+  /* Below the breakpoint the section list becomes a row of links above the form
+     (a 200px column would squeeze the form), and the tile grid drops to two
+     columns so the captions keep their line. */
+  @media (max-width: 1180px) {
+    .settings-layout { grid-template-columns: minmax(0, 1fr); }
+    .settings-nav {
+      position: static;
+      flex-direction: row;
+      flex-wrap: wrap;
+      gap: var(--mv-space-2) var(--mv-space-4);
+    }
+    .settings-nav ul { flex-direction: row; flex-wrap: wrap; gap: var(--mv-space-1); }
+    .theme-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
 }

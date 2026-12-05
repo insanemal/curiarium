@@ -922,6 +922,11 @@ export default function App() {
                   onUnauthorized={handleUnauthorized}
                   role={role}
                   username={identity.username}
+                  // Sign-in off is `/health`'s judgement, not this screen's: the
+                  // account sections state it instead of calling an API that
+                  // answers 503, and the index footer reports it.
+                  authRequired={authRequired}
+                  apiUp={apiUp}
                   // The section is the URL. `Settings` asks for the root with a
                   // `replace` when the token is not a section it knows, so a
                   // stale bookmark lands on `/settings` instead of a blank pane.

@@ -14,9 +14,10 @@ import MfaSection from "./MfaSection";
 import NetworkSection from "./NetworkSection";
 import SessionsSection from "./SessionsSection";
 import SettingsRootMenu from "./SettingsRootMenu";
+import SettingsSectionNav from "./SettingsSectionNav";
 import StorageSection from "./StorageSection";
 import UsersSection from "./UsersSection";
-import { isSection, sectionLabel, type Section } from "./types";
+import { isSection, sectionRow, type Section } from "./types";
 import { useMountImportSettings } from "./useMountImportSettings";
 import { useStorageSettings } from "./useStorageSettings";
 
@@ -29,6 +30,11 @@ type Props = {
   /** `null` until `/me` answers; admin-only sections stay hidden until then. */
   role?: Role | null;
   username?: string | null;
+  /** `/health`'s `auth_required`, straight from the shell. When it is false the
+   *  account sections state that fact instead of asking an API that answers 503. */
+  authRequired?: boolean;
+  /** `/health`'s `ok`; the index footer reports it. */
+  apiUp?: boolean | null;
   /** The section the URL names. `null` is the Settings index. */
   section: string | null;
   /** Ask the host to navigate: `null` = the Settings root. The host turns it
@@ -70,6 +76,8 @@ export default function Settings({
   onUnauthorized,
   role = null,
   username = null,
+  authRequired = true,
+  apiUp = null,
   section: sectionToken,
   onSectionChange,
 }: Props) {
@@ -197,17 +205,9 @@ export default function Settings({
   function sectionBody(): React.ReactElement {
     switch (section) {
       case "appearance":
-        return (
-          <AppearanceSection settings={settings} onChange={onChange} onBack={() => requestExit(null)} />
-        );
+        return <AppearanceSection settings={settings} onChange={onChange} />;
       case "apps":
-        return (
-          <ConnectedAppsSection
-            settings={settings}
-            onChange={onChange}
-            onBack={() => requestExit(null)}
-          />
-        );
+        return <ConnectedAppsSection settings={settings} onChange={onChange} />;
       case "network":
         return (
           <NetworkSection
@@ -215,7 +215,6 @@ export default function Settings({
             networkDraft={networkDraft}
             setNetworkDraft={setNetworkDraft}
             updateNetwork={updateNetwork}
-            onBack={() => requestExit(null)}
           />
         );
       case "enrichment":
@@ -225,39 +224,30 @@ export default function Settings({
             onChange={onChange}
             makerworld={makerworld}
             thingiverse={thingiverse}
-            onBack={() => requestExit(null)}
           />
         );
       case "imports":
         if (!isAdmin) return <NotPermitted heading={false} />;
-        return <ImportsSection mount={mount} onBack={() => requestExit(null)} />;
+        return <ImportsSection mount={mount} />;
       case "storage":
         if (!isAdmin) return <NotPermitted heading={false} />;
-        return (
-          <StorageSection
-            storage={storage}
-            onUnauthorized={onUnauthorized}
-            onBack={() => requestExit(null)}
-          />
-        );
+        return <StorageSection storage={storage} onUnauthorized={onUnauthorized} />;
       case "users":
         if (!isAdmin) return <NotPermitted heading={false} />;
         return (
           <UsersSection
             username={username}
-            onBack={() => requestExit(null)}
+            authRequired={authRequired}
             onUnauthorized={onUnauthorized}
           />
         );
       case "sessions":
-        return (
-          <SessionsSection onBack={() => requestExit(null)} onUnauthorized={onUnauthorized} />
-        );
+        return <SessionsSection authRequired={authRequired} onUnauthorized={onUnauthorized} />;
       case "mfa":
         return (
           <MfaSection
             role={role}
-            onBack={() => requestExit(null)}
+            authRequired={authRequired}
             onUnauthorized={onUnauthorized}
           />
         );
@@ -265,6 +255,9 @@ export default function Settings({
         return (
           <SettingsRootMenu
             role={role}
+            settings={settings}
+            authRequired={authRequired}
+            apiUp={apiUp}
             onRowClick={(event, next) => {
               // The row already stopped the plain click; the `void` keeps the
               // handler signature honest without re-preventing the default.
@@ -279,10 +272,12 @@ export default function Settings({
     }
   }
 
-  // The trail deliberately adds no link: each section body owns a Back control
-  // that honours unsaved drafts (`requestExit`), and a raw link here would
-  // silently discard them.
-  const label = sectionLabel(section, role);
+  // Neither the trail nor the section list is a way out of a draft: the trail is
+  // text only, and the list routes every move through `requestExit`, which is
+  // what raises the discard dialog. A raw link in either place would abandon the
+  // draft silently, which is the one thing this screen must not do.
+  const row = sectionRow(section, role);
+  const label = row?.label ?? null;
   const trail: Crumb[] =
     label === null ? [{ label: "Settings" }] : [{ label: "Settings" }, { label }];
 
@@ -297,9 +292,25 @@ export default function Settings({
           meta="Configuration for this vault and this browser."
         />
       ) : (
-        <PageHeader crumbs={trail} title={label} />
+        <PageHeader crumbs={trail} title={label} meta={row?.subtitle} />
       )}
-      {sectionBody()}
+      {section === "root" ? (
+        sectionBody()
+      ) : (
+        <div className="settings-layout">
+          {/* Every section, including a refused admin one, keeps the list: it is
+              the only in-page way to reach the sections this role may open. */}
+          <SettingsSectionNav
+            role={role}
+            current={section}
+            onNavigate={(event, next) => {
+              void event;
+              requestExit(next);
+            }}
+          />
+          {sectionBody()}
+        </div>
+      )}
       {pendingExit && (
         <ConfirmDialog
           title="Discard unsaved changes?"

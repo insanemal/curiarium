@@ -72,19 +72,22 @@ vi.mock("../lib/api", () => ({
 }));
 
 // The section is stubbed: its own flows are covered in MfaSection.test.tsx, so
-// this file only proves Settings routes the card to it and passes the role. The
-// heading is part of the stub so the "every section renders a heading" table
-// below is honest about `mfa` instead of matching the stub's bare `<div>`.
+// this file only proves Settings routes the card to it and passes it the role
+// and `/health`'s `auth_required`. The stub no longer renders its own heading:
+// SectionHeader's `h2` went, and the section's title is the PageHeader `h1`
+// now, so the "every section renders a heading" table below is honest about
+// `mfa` without the stub having to pretend.
 vi.mock("./settings/MfaSection", async () => {
   const react = await import("react");
   return {
-    default: ({ role }: { role?: string | null }) =>
-      react.createElement(
-        react.Fragment,
-        null,
-        react.createElement("h2", null, "Two-factor authentication"),
-        react.createElement("div", { "data-testid": "mfa-section" }, `role:${role ?? "none"}`),
-      ),
+    default: ({ role, authRequired = true }: { role?: string | null; authRequired?: boolean }) =>
+      authRequired
+        ? react.createElement("div", { "data-testid": "mfa-section" }, `role:${role ?? "none"}`)
+        : react.createElement(
+            "p",
+            null,
+            "Sign-in is off on this server, so there is no second factor to manage.",
+          ),
   };
 });
 
@@ -144,6 +147,10 @@ type HarnessProps = {
   /** The section token the URL would name; `null` is the Settings root. */
   initialSection?: string | null;
   onSectionChange?: (section: Section | null) => void;
+  /** `/health`'s `auth_required`; `true` is the screen's own default. */
+  authRequired?: boolean;
+  /** `/health`'s `ok`; `null` is "not answered yet", which is the screen's default. */
+  apiUp?: boolean | null;
 };
 
 /** The section is a route now, so `Settings` is controlled. This wrapper is the
@@ -155,6 +162,8 @@ function Harness({
   onChange,
   initialSection = null,
   onSectionChange,
+  authRequired,
+  apiUp,
 }: HarnessProps) {
   const [section, setSection] = useState<string | null>(initialSection);
 
@@ -169,6 +178,8 @@ function Harness({
       onChange={onChange ?? (() => {})}
       role={role}
       username={username}
+      authRequired={authRequired}
+      apiUp={apiUp}
       section={section}
       onSectionChange={handleSectionChange}
     />
@@ -188,7 +199,7 @@ const storedStorage = {
 async function renderStorageSection() {
   render(<Harness onChange={() => {}} role="admin" />);
 
-  fireEvent.click(await screen.findByRole("link", { name: /Storage Structure/ }));
+  fireEvent.click(await screen.findByRole("link", { name: /Storage structure/ }));
 
   const input = await screen.findByDisplayValue("{folder}/{model}/{filename}");
   return input as HTMLInputElement;
@@ -275,7 +286,7 @@ describe("Settings storage scan removal", () => {
     render(<Harness onChange={() => {}} role={role} />);
 
     if (role === "admin") {
-      fireEvent.click(await screen.findByRole("link", { name: /Storage Structure/ }));
+      fireEvent.click(await screen.findByRole("link", { name: /Storage structure/ }));
       // Positive control: the section really mounted, so "no rescan surface"
       // below is a statement about rendered content, not about an empty page.
       await screen.findByDisplayValue("{folder}/{model}/{filename}");
@@ -284,7 +295,7 @@ describe("Settings storage scan removal", () => {
       // all. The honest proof for them is that the index offers no way to it
       // and the section they CAN open shows no rescan either.
       await screen.findByRole("link", { name: /Enrichment sources/ });
-      expect(screen.queryByRole("link", { name: /Storage Structure/ })).toBeNull();
+      expect(screen.queryByRole("link", { name: /Storage structure/ })).toBeNull();
       expectNoScanSurface();
 
       fireEvent.click(screen.getByRole("link", { name: /Enrichment sources/ }));
@@ -334,7 +345,7 @@ describe("Settings trash removal", () => {
     render(<Harness onChange={() => {}} role={role} />);
 
     if (role === "admin") {
-      fireEvent.click(await screen.findByRole("link", { name: /Storage Structure/ }));
+      fireEvent.click(await screen.findByRole("link", { name: /Storage structure/ }));
       // Positive control: the section really mounted, so "no trash surface"
       // below is a statement about rendered content, not about an empty page.
       await screen.findByDisplayValue("{folder}/{model}/{filename}");
@@ -415,7 +426,8 @@ describe("Settings imports (AC-5)", () => {
   it("keeps the section labelled Import sources", async () => {
     await renderImports("admin");
 
-    expect(screen.getByRole("heading", { level: 2, name: "Import sources" })).toBeTruthy();
+    // SectionHeader's `h2` went; the page title is the PageHeader `h1` now.
+    expect(screen.getByRole("heading", { level: 1, name: "Import sources" })).toBeTruthy();
     expect(screen.queryByText("Imports & Folder Scan")).toBeNull();
   });
 
@@ -520,14 +532,14 @@ describe("Settings role gating", () => {
     render(<Harness onChange={() => {}} role="viewer" />);
 
     await screen.findByRole("link", { name: /Enrichment sources/ });
-    expect(screen.queryByRole("link", { name: /Storage Structure/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: /Storage structure/ })).toBeNull();
   });
 
   it("replaces the storage section with a notice when a non-admin opens it", async () => {
     const { rerender } = render(
       <Harness onChange={() => {}} role="admin" />,
     );
-    fireEvent.click(await screen.findByRole("link", { name: /Storage Structure/ }));
+    fireEvent.click(await screen.findByRole("link", { name: /Storage structure/ }));
     await screen.findByDisplayValue("{folder}/{model}/{filename}");
 
     rerender(<Harness onChange={() => {}} role="viewer" />);
@@ -567,7 +579,9 @@ describe("Settings sessions", () => {
 
     fireEvent.click(await screen.findByRole("link", { name: /Sessions/ }));
 
-    expect(await screen.findByText("Devices signed in to this account.")).toBeTruthy();
+    // SectionHeader's subtitle is the PageHeader meta now; the table's wording
+    // is the single source, and it is "hold a session", not "signed in".
+    expect(await screen.findByText("Devices that hold a session for this account.")).toBeTruthy();
     expect(listSessionsMock).toHaveBeenCalledTimes(1);
   });
 });
@@ -633,10 +647,12 @@ describe("Settings section split (AC-6)", () => {
     expect(await screen.findByText("Mount import (server)")).toBeTruthy();
     expect(getMountImportSettingsMock).toHaveBeenCalledTimes(1);
 
-    // Back to the index, then into the cookie section: the mount card and its
-    // read belong to Import sources alone.
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
-    fireEvent.click(await screen.findByRole("link", { name: /Enrichment sources/ }));
+    // Into the cookie section: the mount card and its read belong to Import
+    // sources alone. Sections have no Back button any more (SectionHeader's),
+    // so the move goes through the section list beside the page.
+    const nav = screen.getByRole("navigation", { name: "Settings sections" });
+    fireEvent.click(within(nav).getByRole("link", { name: "Enrichment sources" }));
+    await screen.findByLabelText(/Remember import cookies on this device/);
 
     expect(screen.queryByText("Mount import (server)")).toBeNull();
     expect(getMountImportSettingsMock).toHaveBeenCalledTimes(1);
@@ -677,7 +693,7 @@ describe("Settings reverse proxy (AC-7)", () => {
 
     // Reachable from the INDEX, not only by typing the address: the row is the
     // door a viewer actually has, so the row and the section are one claim.
-    fireEvent.click(await screen.findByRole("link", { name: /Reverse Proxy/ }));
+    fireEvent.click(await screen.findByRole("link", { name: /Reverse proxy/ }));
 
     const input = (await screen.findByPlaceholderText(
       "https://curiarium.local",
@@ -709,8 +725,12 @@ describe("Settings as a route", () => {
     render(<Harness initialSection="users" role="admin" />);
 
     expect(await screen.findByText("Accounts that can sign in to this vault.")).toBeTruthy();
-    // Proof the section really mounted instead of the index.
-    expect(screen.queryByRole("link", { name: /Storage Structure/ })).toBeNull();
+    // Proof the section really mounted instead of the index: only a section page
+    // carries the section list, and the open one is marked in it. The old
+    // "no Storage Structure link" no longer proves it - the list is on a
+    // section page too.
+    const nav = screen.getByRole("navigation", { name: "Settings sections" });
+    expect(within(nav).getByText("Users").getAttribute("aria-current")).toBe("page");
   });
 
   it("an unknown section replaces the URL with /settings", async () => {
@@ -731,12 +751,12 @@ describe("Settings as a route", () => {
   it.each([
     ["appearance", "Appearance", "viewer"],
     ["apps", "Connected apps", "viewer"],
-    ["network", "Reverse Proxy", "viewer"],
+    ["network", "Reverse proxy", "viewer"],
     ["enrichment", "Enrichment sources", "viewer"],
     ["imports", "Import sources", "admin"],
     ["sessions", "Sessions", "viewer"],
     ["mfa", "Two-factor authentication", "viewer"],
-    ["storage", "Storage Structure", "admin"],
+    ["storage", "Storage structure", "admin"],
     ["users", "Users", "admin"],
   ] as const)("routes /settings/%s to its own section", async (token, heading, role) => {
     getStorageSettingsMock.mockReset();
@@ -748,7 +768,8 @@ describe("Settings as a route", () => {
 
     render(<Harness initialSection={token} role={role} />);
 
-    expect(await screen.findByRole("heading", { level: 2, name: heading })).toBeTruthy();
+    // SectionHeader's `h2` went; each section's own name is the PageHeader `h1`.
+    expect(await screen.findByRole("heading", { level: 1, name: heading })).toBeTruthy();
     // The body is never blank, and the index really went away.
     expect((document.body.textContent || "").trim().length).toBeGreaterThan(0);
     expect(screen.queryByRole("heading", { level: 1, name: "Settings" })).toBeNull();
@@ -817,13 +838,16 @@ describe("Settings trail", () => {
   it("names a permitted section after Settings, with neither crumb a link", async () => {
     render(<Harness initialSection="network" role="viewer" />);
 
-    await screen.findByRole("heading", { level: 2, name: "Reverse Proxy" });
+    // SectionHeader's `h2` went; the section's own name is the PageHeader `h1`,
+    // and the table's sentence-case label is what it reads.
+    await screen.findByRole("heading", { level: 1, name: "Reverse proxy" });
 
     const trail = screen.getByRole("navigation", { name: "Breadcrumb" });
     expect(within(trail).getByText("Settings").getAttribute("aria-current")).toBeNull();
-    expect(within(trail).getByText("Reverse Proxy").getAttribute("aria-current")).toBe("page");
-    // No link anywhere in the trail: the section body owns the Back control that
-    // honours unsaved drafts, and a raw link would discard them silently.
+    expect(within(trail).getByText("Reverse proxy").getAttribute("aria-current")).toBe("page");
+    // No link anywhere in the trail: it is text only, and the section list
+    // beside the page is the one way between sections - it routes every move
+    // through `requestExit`, so a raw link here would discard a draft silently.
     expect(within(trail).queryByRole("link")).toBeNull();
   });
 
@@ -840,5 +864,88 @@ describe("Settings trail", () => {
     expect(headings).toHaveLength(1);
     expect(headings[0].textContent).toBe("Settings");
     expect(document.body.textContent).not.toMatch(/Users/);
+  });
+});
+
+// `/health` answering `auth_required: false` is a fact about the deployment, not
+// a fault in the screen: each account section states it once, neutrally, and
+// asks nothing - those routes answer 503 while sign-in is off.
+describe("Settings with sign-in off", () => {
+  beforeEach(() => {
+    listSessionsMock.mockReset();
+    listSessionsMock.mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it.each([
+    ["sessions", "Sign-in is off on this server, so there are no sessions to manage."],
+    ["mfa", "Sign-in is off on this server, so there is no second factor to manage."],
+    ["users", "Sign-in is off: everyone who can reach this server is an administrator."],
+  ] as const)("says sign-in is off, not unavailable, on /settings/%s", async (token, sentence) => {
+    render(<Harness initialSection={token} role="admin" authRequired={false} />);
+
+    expect(await screen.findByText(sentence)).toBeTruthy();
+    // Neither the word nor an assertion: an empty state is not an error state.
+    expect(document.body.textContent || "").not.toMatch(/unavailable/i);
+    expect(screen.queryByRole("alert")).toBeNull();
+    // The removal proof is the call, not the DOM.
+    expect(listSessionsMock).not.toHaveBeenCalled();
+  });
+});
+
+// The section list is the page's own way between sections: it is rendered beside
+// every section (never on the index as a list beside something - the index's own
+// grouped rows are the same label), and the section on screen is marked in it.
+describe("Settings section list", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("puts the section list beside a section and marks the current one", async () => {
+    render(<Harness initialSection="network" role="viewer" />);
+
+    const nav = await screen.findByRole("navigation", { name: "Settings sections" });
+
+    // The open section is marked, and a link to where you already are would be a
+    // tab stop that does nothing: it is a span, and not inside an anchor.
+    const current = within(nav).getByText("Reverse proxy");
+    expect(current.tagName).toBe("SPAN");
+    expect(current.getAttribute("aria-current")).toBe("page");
+    expect(current.closest("a")).toBeNull();
+
+    // Every other entry is a real link, so it is inspectable and openable.
+    expect(within(nav).getByRole("link", { name: "Appearance" }).getAttribute("href")).toBe(
+      "/settings/appearance",
+    );
+  });
+});
+
+// The deployment facts belong to no single row, so the index footer states them
+// - each with its own honest wording rather than a cheerful default.
+describe("Settings footer", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  /** The footer's whole sentence: the version, then the two deployment facts. */
+  function footerText(): string {
+    return screen.getByTestId("app-version").closest("p")?.textContent ?? "";
+  }
+
+  it("reports the deployment facts in the footer", async () => {
+    const { rerender } = render(<Harness role="viewer" apiUp={false} />);
+
+    expect(await screen.findByTestId("app-version")).toBeTruthy();
+    expect(footerText()).toContain(`Curiarium ${__APP_VERSION__}`);
+    expect(footerText()).toContain("API unreachable");
+    expect(footerText()).toContain("sign-in required on this deployment");
+
+    rerender(<Harness role="viewer" apiUp authRequired={false} />);
+
+    expect(footerText()).toContain("API reachable");
+    expect(footerText()).toContain("sign-in disabled on this deployment");
   });
 });

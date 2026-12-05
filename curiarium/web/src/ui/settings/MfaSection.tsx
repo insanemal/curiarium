@@ -11,18 +11,22 @@ import {
 // Direct module, like `useMfa`: the `../../lib/api` barrel is replaced wholesale
 // by a fixed object in `Settings.test.tsx`.
 import { UnauthorizedError } from "../../lib/api/http";
+import { ShieldCheck } from "lucide-react";
 import Button from "../primitives/Button";
 import { disabledWithReason } from "../primitives/disabled";
 import Field from "../primitives/Field";
 import Panel from "../primitives/Panel";
 import Toggle from "../primitives/Toggle";
+import Empty from "../primitives/Empty";
 import MfaQrCode from "./MfaQrCode";
-import SectionHeader from "./SectionHeader";
+import { SIGN_IN_OFF_TURN_ON } from "./settingsValues";
 import { useMfa } from "./useMfa";
 
 type Props = {
   role?: Role | null;
-  onBack: () => void;
+  /** `/health`'s `auth_required`. With sign-in off there is no second factor to
+   *  manage, and the status read is not made at all. */
+  authRequired?: boolean;
   onUnauthorized?: () => void;
 };
 
@@ -59,7 +63,26 @@ function Badge({ children }: { children: string }) {
   );
 }
 
-export default function MfaSection({ role = null, onBack, onUnauthorized }: Props) {
+/**
+ * Sign-in off means nobody has a password to add a second factor to, so the
+ * screen states that once, neutrally, and makes no request: the discovery body
+ * is the only part that reads `/mfa`, and it is not mounted.
+ */
+export default function MfaSection({ authRequired = true, role = null, onUnauthorized }: Props) {
+  if (!authRequired) {
+    return (
+      <Empty
+        icon={ShieldCheck}
+        title="Sign-in is off on this server, so there is no second factor to manage."
+      >
+        <p>{SIGN_IN_OFF_TURN_ON}</p>
+      </Empty>
+    );
+  }
+  return <MfaSectionBody role={role} onUnauthorized={onUnauthorized} />;
+}
+
+function MfaSectionBody({ role = null, onUnauthorized }: Omit<Props, "authRequired">) {
   const isAdmin = roleAtLeast(role, "admin");
   const mfa = useMfa({ section: "mfa", enabled: isAdmin, onUnauthorized });
   const [flow, setFlow] = React.useState<Flow>({ kind: "idle" });
@@ -197,12 +220,6 @@ export default function MfaSection({ role = null, onBack, onUnauthorized }: Prop
 
   return (
     <div className="flex flex-col gap-4">
-      <SectionHeader
-        title="Two-factor authentication"
-        subtitle="A second factor on top of your password."
-        onBack={onBack}
-      />
-
       {mfa.loading && <p className="text-sm opacity-70">Loading two-factor status…</p>}
       {mfa.error && <p className="text-xs text-danger">{mfa.error}</p>}
       {error && <p className="text-xs text-danger">{error}</p>}

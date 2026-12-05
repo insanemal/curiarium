@@ -3,14 +3,12 @@ import Button from "../primitives/Button";
 import { disabledWithReason } from "../primitives/disabled";
 import Panel from "../primitives/Panel";
 import SectionLabel from "../primitives/SectionLabel";
-import SectionHeader from "./SectionHeader";
 
 type Props = {
   settings: AppSettings;
   networkDraft: string;
   setNetworkDraft: (value: string) => void;
   updateNetwork: (patch: Partial<AppSettings["network"]>) => void;
-  onBack: () => void;
 };
 
 export default function NetworkSection({
@@ -18,7 +16,6 @@ export default function NetworkSection({
   networkDraft,
   setNetworkDraft,
   updateNetwork,
-  onBack,
 }: Props) {
   const trimmedUrl = (networkDraft || "").trim().replace(/\/+$/, "");
   const apiPreview = trimmedUrl
@@ -28,12 +25,6 @@ export default function NetworkSection({
 
   return (
     <div className="flex flex-col gap-4">
-      <SectionHeader
-        title="Reverse Proxy"
-        subtitle="Point the app at your public domain."
-        onBack={onBack}
-      />
-
       <Panel>
         <div>
           <div className="text-lg font-semibold">Public URL</div>

@@ -131,8 +131,41 @@ afterEach(() => {
 });
 
 describe("UsersSection", () => {
+  // `onBack` is gone: the section list beside the form is the way back
+  // (SCREENS §8), and the page title lives in `PageHeader`.
+  it("offers no Back control", () => {
+    render(<UsersSection />);
+
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+  });
+
+  // Sign-in off is a fact about the deployment, not a fault: one neutral Empty,
+  // no directory read at all (the API answers /users with a 503), and none of
+  // the error grammar.
+  it("states that sign-in is off instead of reading or warning about accounts", () => {
+    const onUnauthorized = vi.fn();
+
+    render(<UsersSection authRequired={false} onUnauthorized={onUnauthorized} />);
+
+    expect(
+      screen.getByText(
+        "Sign-in is off: everyone who can reach this server is an administrator.",
+      ),
+    ).toBeTruthy();
+    // The AUTH_MODE sentence is the one way to change it, so it is on screen.
+    expect(screen.getByText(/AUTH_MODE/)).toBeTruthy();
+
+    expect(listUsersMock).not.toHaveBeenCalled();
+    expect(onUnauthorized).not.toHaveBeenCalled();
+
+    // Neutral wording only: no "unavailable", no alert role, no danger colour.
+    expect(document.body.textContent).not.toMatch(/unavailable/i);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(document.querySelector(".text-danger")).toBeNull();
+  });
+
   it("renders every account with its role, email, badges and created date", async () => {
-    render(<UsersSection onBack={() => {}} username="ada" />);
+    render(<UsersSection username="ada" />);
 
     expect(await screen.findByText("ada")).toBeTruthy();
     expect(screen.getByText("bill")).toBeTruthy();
@@ -150,7 +183,7 @@ describe("UsersSection", () => {
   });
 
   it("offers admin in the create form's role select (A11)", async () => {
-    render(<UsersSection onBack={() => {}} />);
+    render(<UsersSection />);
 
     const select = (await screen.findByRole("combobox", {
       name: "Role",
@@ -162,7 +195,7 @@ describe("UsersSection", () => {
   });
 
   it("changes a role and shows the server's answer", async () => {
-    render(<UsersSection onBack={() => {}} />);
+    render(<UsersSection />);
 
     const select = (await screen.findByRole("combobox", {
       name: "Role for bill",
@@ -181,7 +214,7 @@ describe("UsersSection", () => {
   });
 
   it("disables an account and then marks it disabled", async () => {
-    render(<UsersSection onBack={() => {}} />);
+    render(<UsersSection />);
 
     fireEvent.click((await screen.findAllByRole("button", { name: "Disable" }))[0]);
 
@@ -190,7 +223,7 @@ describe("UsersSection", () => {
   });
 
   it("refuses an empty username without calling the API", async () => {
-    render(<UsersSection onBack={() => {}} />);
+    render(<UsersSection />);
 
     fireEvent.click(await screen.findByRole("button", { name: "Create account" }));
 
@@ -199,7 +232,7 @@ describe("UsersSection", () => {
   });
 
   it("refuses a short password without calling the API", async () => {
-    render(<UsersSection onBack={() => {}} />);
+    render(<UsersSection />);
 
     fireEvent.change(await screen.findByLabelText("Username"), {
       target: { value: "newbie" },
@@ -214,7 +247,7 @@ describe("UsersSection", () => {
   });
 
   it("creates an account with the values from the form", async () => {
-    render(<UsersSection onBack={() => {}} />);
+    render(<UsersSection />);
 
     fireEvent.change(await screen.findByLabelText("Username"), {
       target: { value: "newbie" },
@@ -240,7 +273,7 @@ describe("UsersSection", () => {
     resetUserPasswordMock.mockRejectedValueOnce(
       new Error("this account signs in with SSO; give it a local password only if the identity provider is unavailable"),
     );
-    render(<UsersSection onBack={() => {}} />);
+    render(<UsersSection />);
 
     // bill is the SSO account and sits second in the list.
     fireEvent.click((await screen.findAllByRole("button", { name: "Reset password" }))[1]);
@@ -272,7 +305,7 @@ describe("UsersSection", () => {
     updateUserMock.mockRejectedValueOnce(
       new Error("at least one enabled administrator is required"),
     );
-    render(<UsersSection onBack={() => {}} />);
+    render(<UsersSection />);
 
     fireEvent.change(await screen.findByRole("combobox", { name: "Role for ada" }), {
       target: { value: "viewer" },
@@ -286,7 +319,7 @@ describe("UsersSection", () => {
   it("states the bootstrap rule on an empty directory", async () => {
     listUsersMock.mockResolvedValue([]);
 
-    render(<UsersSection onBack={() => {}} />);
+    render(<UsersSection />);
 
     expect(await screen.findByText("No accounts yet.")).toBeTruthy();
     const text = document.body.textContent || "";
@@ -296,7 +329,7 @@ describe("UsersSection", () => {
   });
 
   it("expands the sessions panel, reusing the shared client calls", async () => {
-    render(<UsersSection onBack={() => {}} />);
+    render(<UsersSection />);
 
     fireEvent.click((await screen.findAllByRole("button", { name: "Sessions" }))[0]);
 
@@ -310,7 +343,7 @@ describe("UsersSection", () => {
   });
 
   it("asks before retiring an account and calls nothing until confirmed", async () => {
-    render(<UsersSection onBack={() => {}} />);
+    render(<UsersSection />);
 
     // bill is the second account in the directory.
     fireEvent.click((await screen.findAllByRole("button", { name: "Retire" }))[1]);
@@ -321,7 +354,7 @@ describe("UsersSection", () => {
   });
 
   it("retires the confirmed account and drops it from the directory", async () => {
-    render(<UsersSection onBack={() => {}} />);
+    render(<UsersSection />);
 
     fireEvent.click((await screen.findAllByRole("button", { name: "Retire" }))[1]);
     fireEvent.click(await screen.findByRole("button", { name: "Retire account" }));
@@ -333,7 +366,7 @@ describe("UsersSection", () => {
   });
 
   it("retires nothing when the confirmation is cancelled", async () => {
-    render(<UsersSection onBack={() => {}} />);
+    render(<UsersSection />);
 
     fireEvent.click((await screen.findAllByRole("button", { name: "Retire" }))[1]);
     fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
@@ -346,7 +379,7 @@ describe("UsersSection", () => {
     deleteUserMock.mockRejectedValueOnce(
       new Error("at least one enabled administrator is required"),
     );
-    render(<UsersSection onBack={() => {}} />);
+    render(<UsersSection />);
 
     fireEvent.click((await screen.findAllByRole("button", { name: "Retire" }))[1]);
     fireEvent.click(await screen.findByRole("button", { name: "Retire account" }));
@@ -362,7 +395,7 @@ describe("UsersSection", () => {
     const onUnauthorized = vi.fn();
     listUsersMock.mockRejectedValue(new UnauthorizedError());
 
-    render(<UsersSection onBack={() => {}} onUnauthorized={onUnauthorized} />);
+    render(<UsersSection onUnauthorized={onUnauthorized} />);
 
     await waitFor(() => expect(onUnauthorized).toHaveBeenCalledTimes(1));
     expect(screen.queryByText("Accounts are unavailable right now.")).toBeNull();

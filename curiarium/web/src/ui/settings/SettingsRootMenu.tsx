@@ -1,17 +1,27 @@
+import { ChevronRight } from "lucide-react";
 import type { MouseEvent, ReactElement } from "react";
 
-import { roleAtLeast, type Role } from "../../lib/auth";
+import type { Role } from "../../lib/auth";
+import { useDensityMode } from "../../lib/density";
 import { isPlainLeftClick } from "../../lib/navigation";
 import { settingsHref } from "../../lib/route";
+import type { AppSettings } from "../../lib/settings";
 import Link from "../Link";
 import Button from "../primitives/Button";
 import SectionLabel from "../primitives/SectionLabel";
 import type { Draft } from "./drafts";
-import { SECTION_ROWS, type Section, type SectionRow } from "./types";
+import SettingsFooter from "./SettingsFooter";
+import { settingsValues } from "./settingsValues";
+import { visibleGroups, type Section } from "./types";
 
 type Props = {
   /** `null` until `/me` answers; an unknown role fails closed on admin-only rows. */
   role?: Role | null;
+  settings: AppSettings;
+  /** `/health`'s `auth_required`; drives the account rows and the footer. */
+  authRequired?: boolean;
+  /** `/health`'s `ok`; drives the footer. */
+  apiUp?: boolean | null;
   onRowClick: (event: MouseEvent<HTMLAnchorElement>, section: Section) => void;
   /** The drafts a move abandoned; reported here so they are not lost silently. */
   drafts?: readonly Draft[];
@@ -19,23 +29,7 @@ type Props = {
   onDiscard: () => void;
 };
 
-type Group = { title: string; rows: SectionRow[] };
-
-/** The visible rows, grouped in the order the table first names each heading so
- *  there is no second list to keep in step. A group with no visible row is
- *  never created, which is why a below-admin role sees no Administration. */
-function visibleGroups(role: Role | null): Group[] {
-  const groups: Group[] = [];
-  for (const row of SECTION_ROWS) {
-    if (row.adminOnly && !roleAtLeast(role, "admin")) continue;
-    const group = groups.find(existing => existing.title === row.group);
-    if (group) group.rows.push(row);
-    else groups.push({ title: row.group, rows: [row] });
-  }
-  return groups;
-}
-
-/** A heading id that survives the space in "This browser". */
+/** A heading id that survives the space in "Library & imports". */
 function groupSlug(title: string): string {
   return title
     .toLowerCase()
@@ -43,17 +37,34 @@ function groupSlug(title: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
+/**
+ * The Settings index: the four groups of SCREENS §8 as one list 720px wide.
+ *
+ * Every row is 52px and says icon · title · description · current value ·
+ * chevron. The current value is the whole point of the redesign - it answers
+ * "what is set now?" without opening anything - so it is derived in
+ * `settingsValues.ts` from state the client already holds, and a value that has
+ * not been read prints an en dash with the reason in its `title` instead of a
+ * guess.
+ *
+ * One real `<a href>` per row, so the destination is inspectable, copyable and
+ * openable in a new tab. Ctrl/cmd/middle-click keep the browser's own behaviour;
+ * only the plain click that means "navigate in this tab" is taken, and taking it
+ * is what `defaultPrevented` tells `Link` to stand down for.
+ */
 export default function SettingsRootMenu({
   role = null,
+  settings,
+  authRequired = true,
+  apiUp = null,
   onRowClick,
   drafts = [],
   onResume,
   onDiscard,
 }: Props): ReactElement {
-  // One real `<a href>` per row, so the destination is inspectable, copyable and
-  // openable in a new tab. Ctrl/cmd/middle-click keep the browser's own
-  // behaviour; only the plain click that means "navigate in this tab" is taken,
-  // and taking it is what `defaultPrevented` tells `Link` to stand down for.
+  const density = useDensityMode();
+  const values = settingsValues({ settings, density, authRequired });
+
   function handleRowClick(event: MouseEvent<HTMLAnchorElement>, section: Section): void {
     if (!isPlainLeftClick(event)) return;
     event.preventDefault();
@@ -65,7 +76,7 @@ export default function SettingsRootMenu({
       {drafts.length > 0 && (
         <div
           role="status"
-          className="rounded-lg border border-panel bg-panel-soft px-4 py-3 text-sm flex flex-col gap-2"
+          className="rounded-lg border border-panel bg-panel-soft px-4 py-3 text-sm flex flex-col gap-2 settings-index"
         >
           <span>
             <strong>Unsaved changes are kept.</strong> Leaving this screen did not discard them.
@@ -88,36 +99,47 @@ export default function SettingsRootMenu({
         </div>
       )}
 
-      <nav aria-label="Settings sections" className="flex flex-col gap-4">
+      <nav aria-label="Settings sections" className="settings-index">
         {visibleGroups(role).map(group => {
           const id = `settings-group-${groupSlug(group.title)}`;
           return (
-            <section key={group.title} aria-labelledby={id} className="flex flex-col gap-2">
+            <section key={group.title} aria-labelledby={id} className="settings-group">
               <h2 id={id}>
                 <SectionLabel>{group.title}</SectionLabel>
               </h2>
-              <ul className="flex flex-col gap-2">
-                {group.rows.map(row => (
-                  <li key={row.token}>
-                    <Link
-                      to={settingsHref(row.token)}
-                      onClick={event => handleRowClick(event, row.token)}
-                      className="flex flex-col gap-1 rounded-lg border border-panel bg-panel-soft p-4 hover:shadow"
-                    >
-                      <span className="text-lg font-semibold">{row.label}</span>
-                      <span className="text-sm opacity-70">{row.summary}</span>
-                    </Link>
-                  </li>
-                ))}
+              <ul className="settings-rows">
+                {group.rows.map(row => {
+                  const Icon = row.icon;
+                  const value = values[row.token];
+                  return (
+                    <li key={row.token}>
+                      <Link
+                        to={settingsHref(row.token)}
+                        onClick={event => handleRowClick(event, row.token)}
+                        className="settings-row"
+                      >
+                        <Icon className="settings-row-icon" aria-hidden="true" />
+                        <span className="settings-row-text">
+                          <span className="settings-row-title">{row.label}</span>
+                          <span className="settings-row-desc">{row.summary}</span>
+                        </span>
+                        {/* The value is a fact about state, so it is not a link
+                            of its own; a title explains an unread one. */}
+                        <span className="settings-row-value" title={value.title}>
+                          {value.text}
+                        </span>
+                        <ChevronRight className="settings-row-chevron" aria-hidden="true" />
+                      </Link>
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           );
         })}
       </nav>
 
-      <p data-testid="app-version" className="text-xs text-muted">
-        Curiarium {__APP_VERSION__}
-      </p>
+      <SettingsFooter apiUp={apiUp} authRequired={authRequired} className="settings-index" />
     </div>
   );
 }

@@ -8,18 +8,22 @@ import {
   type UserSession,
 } from "../../lib/api";
 import type { Role } from "../../lib/auth";
+import { Users } from "lucide-react";
 import ConfirmDialog from "../ConfirmDialog";
 import Button from "../primitives/Button";
 import { disabledWithReason } from "../primitives/disabled";
+import Empty from "../primitives/Empty";
 import Field from "../primitives/Field";
 import Panel from "../primitives/Panel";
 import Select from "../primitives/Select";
-import SectionHeader from "./SectionHeader";
 import { formatLastUsed, sessionDeviceLabel } from "./SessionsSection";
+import { SIGN_IN_OFF_TURN_ON } from "./settingsValues";
 import { useUsers } from "./useUsers";
 
 type Props = {
-  onBack: () => void;
+  /** `/health`'s `auth_required`. With sign-in off every account is an admin and
+   *  the API answers `/users` with a 503, so the directory is not read at all. */
+  authRequired?: boolean;
   onUnauthorized?: () => void;
   username?: string | null;
 };
@@ -145,7 +149,30 @@ function UserSessionsPanel({
   );
 }
 
-export default function UsersSection({ onBack, onUnauthorized, username = null }: Props) {
+/**
+ * Sign-in off makes "who is an administrator?" a non-question: everyone who can
+ * reach the server is one. The screen says so once, neutrally, and makes no
+ * request - the directory body is not mounted, so `/users` is never called.
+ */
+export default function UsersSection({
+  authRequired = true,
+  onUnauthorized,
+  username = null,
+}: Props) {
+  if (!authRequired) {
+    return (
+      <Empty
+        icon={Users}
+        title="Sign-in is off: everyone who can reach this server is an administrator."
+      >
+        <p>{SIGN_IN_OFF_TURN_ON}</p>
+      </Empty>
+    );
+  }
+  return <UsersDirectory onUnauthorized={onUnauthorized} username={username} />;
+}
+
+function UsersDirectory({ onUnauthorized, username = null }: Omit<Props, "authRequired">) {
   const users = useUsers({ onUnauthorized });
 
   const [draft, setDraft] = React.useState({
@@ -214,12 +241,6 @@ export default function UsersSection({ onBack, onUnauthorized, username = null }
 
   return (
     <div className="flex flex-col gap-4">
-      <SectionHeader
-        title="Users"
-        subtitle="Accounts that can sign in to this vault."
-        onBack={onBack}
-      />
-
       <Panel>
         <div>
           <div className="text-lg font-semibold">Create account</div>

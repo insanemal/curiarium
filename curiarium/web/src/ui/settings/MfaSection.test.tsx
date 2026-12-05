@@ -60,9 +60,13 @@ const enrolment = {
 
 const freshCodes = Array.from({ length: 10 }, (_, index) => `AAAA${index}-BBBBB`);
 
-function renderSection(role: "admin" | "editor" | "viewer" = "editor") {
+function renderSection(
+  role: "admin" | "editor" | "viewer" = "editor",
+  overrides: Partial<Parameters<typeof MfaSection>[0]> = {},
+) {
   const onUnauthorized = vi.fn();
-  render(<MfaSection role={role} onBack={vi.fn()} onUnauthorized={onUnauthorized} />);
+  // `onBack` is gone: the section list beside the form is the way back (SCREENS §8).
+  render(<MfaSection role={role} onUnauthorized={onUnauthorized} {...overrides} />);
   return { onUnauthorized };
 }
 
@@ -94,6 +98,32 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+});
+
+describe("MfaSection sign-in off", () => {
+  // Sign-in off is a fact about the deployment, not a fault: the Empty replaces
+  // the whole card and no status read is made (the API answers 503 with it off).
+  it("states that sign-in is off instead of reading or warning about two-factor", () => {
+    const { onUnauthorized } = renderSection("admin", { authRequired: false });
+
+    expect(
+      screen.getByText("Sign-in is off on this server, so there is no second factor to manage."),
+    ).toBeTruthy();
+    // The AUTH_MODE sentence is the one way to change it, so it is on screen.
+    expect(screen.getByText(/AUTH_MODE/)).toBeTruthy();
+
+    // The Empty replaces the card entirely: no "Authenticator app" panel is left
+    // behind to contradict it.
+    expect(screen.queryByText("Authenticator app")).toBeNull();
+
+    expect(getMfaStatusMock).not.toHaveBeenCalled();
+    expect(onUnauthorized).not.toHaveBeenCalled();
+
+    // Neutral wording only: no "unavailable", no alert role, no danger colour.
+    expect(document.body.textContent).not.toMatch(/unavailable/i);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(document.querySelector(".text-danger")).toBeNull();
+  });
 });
 
 describe("MfaSection enrolment", () => {

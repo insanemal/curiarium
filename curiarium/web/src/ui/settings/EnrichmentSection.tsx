@@ -4,14 +4,12 @@ import type { AppSettings } from "../../lib/settings";
 import Panel from "../primitives/Panel";
 import ImportCookiesCard from "./ImportCookiesCard";
 import type { CookieDraft } from "./ImportsSection";
-import SectionHeader from "./SectionHeader";
 
 type Props = {
   settings: AppSettings;
   onChange: (next: AppSettings) => void;
   makerworld: CookieDraft;
   thingiverse: CookieDraft;
-  onBack: () => void;
 };
 
 /** The import-cookie workarounds are per-browser configuration, not a server
@@ -22,7 +20,6 @@ export default function EnrichmentSection({
   onChange,
   makerworld,
   thingiverse,
-  onBack,
 }: Props): ReactElement {
   function updateImports(patch: Partial<AppSettings["imports"]>): void {
     onChange({
@@ -56,12 +53,6 @@ export default function EnrichmentSection({
 
   return (
     <div className="flex flex-col gap-4">
-      <SectionHeader
-        title="Enrichment sources"
-        subtitle="The optional import-cookie workarounds used when importing and enriching free models."
-        onBack={onBack}
-      />
-
       <Panel gap={2}>
         <label className="text-xs flex items-center gap-2">
           <input
