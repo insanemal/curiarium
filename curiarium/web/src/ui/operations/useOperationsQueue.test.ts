@@ -153,7 +153,8 @@ describe("useOperationsQueue activation", () => {
     });
     await settle();
 
-    expect(listOperationsMock).toHaveBeenLastCalledWith(
+    const calls = pageCalls();
+    expect(calls[calls.length - 1]?.[0]).toEqual(
       expect.objectContaining({
         state: "failed",
         workflow: "extract",
@@ -337,6 +338,77 @@ describe("useOperationsQueue active count", () => {
     await settle();
 
     expect(result.current.activeCount).toBeNull();
+    expect(countCalls()).toHaveLength(1);
+  });
+
+  it("reads the badge once inside load(), after the page settles, with no filters and no offset", async () => {
+    // The badge's own effect keyed on `rows.length` froze the number while work
+    // started and finished. It is read by `load()` now, so a settled page is
+    // followed by exactly one unfiltered read of page 0.
+    pageReplies = [[makeOperation({ id: "op-done", status: "done" })]];
+    countReply = [makeOperation({ id: "op-live", status: "running" })];
+
+    const { result } = renderHook(() => useOperationsQueue({ enabled: true }));
+    await settle();
+
+    expect(pageCalls()).toHaveLength(1);
+    expect(countCalls()).toHaveLength(1);
+    expect(countCalls()[0]?.[0]).toEqual({ limit: PAGE_SIZE });
+    expect(result.current.activeCount).toBe(1);
+  });
+
+  it("follows work that starts and finishes, because each settled page re-reads it", async () => {
+    // A running page polls; the badge must count the board again each time, not
+    // stay at the number the first read happened to find.
+    pageReplies = [
+      [makeOperation({ id: "op-live", status: "running" })],
+      [makeOperation({ id: "op-live", status: "done" })],
+    ];
+    countReply = [makeOperation({ id: "op-live", status: "running" })];
+
+    const { result } = renderHook(() => useOperationsQueue({ enabled: true }));
+    await settle();
+    expect(result.current.activeCount).toBe(1);
+
+    countReply = [makeOperation({ id: "op-live", status: "done" })];
+    await tick(POLL_MS);
+
+    expect(result.current.activeCount).toBe(0);
+    expect(countCalls()).toHaveLength(2);
+  });
+
+  it("answers null for a failed badge read without writing the queue's error", async () => {
+    // The page read owns the error sentence and the 401; a second report from
+    // the badge would be the same failure twice, and a stale count is worse than
+    // the dash.
+    listOperationsMock.mockImplementation(async input => {
+      if (isCountRead(input)) throw new Error("the ledger is unavailable right now");
+      return [];
+    });
+
+    const { result } = renderHook(() => useOperationsQueue({ enabled: true }));
+    await settle();
+
+    expect(result.current.activeCount).toBeNull();
+    expect(result.current.error).toBeNull();
+    expect(pageCalls()).toHaveLength(1);
+    expect(countCalls()).toHaveLength(1);
+  });
+
+  it("issues no badge read while the queue is disabled", async () => {
+    // `armed` gates the requests, so a closed queue pays for neither the page nor
+    // the badge.
+    const { rerender } = renderHook(
+      (props: { enabled: boolean }) => useOperationsQueue(props),
+      { initialProps: { enabled: false } },
+    );
+    await settle();
+    expect(listOperationsMock).not.toHaveBeenCalled();
+
+    rerender({ enabled: true });
+    await settle();
+
+    expect(pageCalls()).toHaveLength(1);
     expect(countCalls()).toHaveLength(1);
   });
 });

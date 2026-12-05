@@ -27,6 +27,14 @@ import { isActiveStatus, queueRows, type QueueRow } from "./operationView";
  * - `pollTick` keeps the chain alive. The timer effect depends on the active
  *   flag and that counter, so a failed poll - which changes no row - re-arms
  *   instead of dying with the queue frozen mid-flight.
+ * - The badge is read by `load()` itself, after the page read settled and while
+ *   it is still the newest. Its own effect keyed on `rows.length` would freeze
+ *   the number while work starts and finishes, because a full page of terminal
+ *   rows never changes length. One unfiltered page of the whole ledger is the
+ *   read; a FULL page answers `null` (the dash) because it may hold more active
+ *   rows than it showed, and a failed badge read is `null` too - the page read
+ *   owns the queue's error sentence and the 401, so a second report would double
+ *   the same news.
  *
  * 401 is the host's business: it calls `onUnauthorized` and writes no error
  * sentence. Any other failure becomes `Error.message` (the API layer already
@@ -36,7 +44,7 @@ import { isActiveStatus, queueRows, type QueueRow } from "./operationView";
 export type OperationsFilters = {
   /** "" means every status. Otherwise one of the server's six. */
   state: string;
-  /** "" means every workflow. Otherwise one of the nine names. */
+  /** "" means every workflow. Otherwise one of the eleven names. */
   workflow: string;
   /** "" means everyone. A username narrows to that submitter. */
   submitted_by: string;
@@ -61,9 +69,10 @@ export type OperationsQueueState = {
   /** The last page came back full - the route drops its `total`, so this is the
    *  only honest end-of-list signal there is. */
   hasMore: boolean;
-  /** Null until an unfiltered read succeeded, null again when that page came
-   *  back FULL (there may be more active rows than it showed), and otherwise the
-   *  active rows the whole ledger holds. */
+  /** Null until an unfiltered read succeeded, and null again when one failed or
+   *  its page came back FULL (there may be more active rows than it showed).
+   *  Otherwise the active rows the whole ledger holds, re-read after every
+   *  settled page so it follows work that starts and finishes. */
   activeCount: number | null;
 };
 
@@ -99,6 +108,8 @@ export function useOperationsQueue({ enabled, onUnauthorized }: Props): Operatio
   const [error, setError] = React.useState<string | null>(null);
   const [filters, setFiltersState] = React.useState<OperationsFilters>(EMPTY_FILTERS);
   const [hasMore, setHasMore] = React.useState(false);
+  // Null until an unfiltered read succeeded; see the hook's doc comment.
+  const [activeCount, setActiveCount] = React.useState<number | null>(null);
   // Advanced after every settled non-auth read; see the hook's doc comment.
   const [pollTick, setPollTick] = React.useState(0);
   // Newest request wins: a slow read must never paint over a newer one.
@@ -121,6 +132,21 @@ export function useOperationsQueue({ enabled, onUnauthorized }: Props): Operatio
   const hasMoreRef = React.useRef(hasMore);
   hasMoreRef.current = hasMore;
 
+  /** The badge's read: one unfiltered page of the whole ledger. A full page is
+   *  the only end-of-list signal the route leaves us, so it could hold more
+   *  active rows than it showed - `null` is the dash, never a plausible-looking
+   *  undercount. A failure is `null` too; the page read owns both the error
+   *  sentence and the 401. */
+  const readActiveCount = React.useCallback(async (): Promise<number | null> => {
+    try {
+      const page = await listOperations({ limit: PAGE_SIZE });
+      if (page.length === PAGE_SIZE) return null;
+      return page.filter(row => isActiveStatus(row.status)).length;
+    } catch {
+      return null;
+    }
+  }, []);
+
   const load = React.useCallback(
     async (mode: LoadMode): Promise<void> => {
       // Early-returning on `!enabled` here would also kill a poll the operator
@@ -141,6 +167,14 @@ export function useOperationsQueue({ enabled, onUnauthorized }: Props): Operatio
         setLoaded(true);
         setError(null);
         setPollTick(tick => tick + 1);
+        // The badge counts the WHOLE ledger, never the filtered window on
+        // screen: an operator who narrowed the queue to `done` and walked away
+        // still needs the chip to say work is running. Read after the page
+        // settled, and painted only while this read is still the newest, so a
+        // slow badge cannot land on top of a newer page's answer.
+        const count = await readActiveCount();
+        if (id !== seq.current) return;
+        setActiveCount(count);
       } catch (err) {
         if (id !== seq.current) return;
         if (err instanceof UnauthorizedError) {
@@ -157,7 +191,7 @@ export function useOperationsQueue({ enabled, onUnauthorized }: Props): Operatio
         if (id === seq.current && mode === "first") setLoading(false);
       }
     },
-    [onUnauthorized],
+    [onUnauthorized, readActiveCount],
   );
 
   /** The operator's Refresh: page 0 of the current filters, with its loading state. */
@@ -203,36 +237,6 @@ export function useOperationsQueue({ enabled, onUnauthorized }: Props): Operatio
   }, [activePresent, pollTick, load]);
 
   const view = React.useMemo(() => queueRows(rows), [rows]);
-
-  // The badge counts the WHOLE ledger, never the filtered window on screen: an
-  // operator who filtered the queue to `done` and walked away still needs the
-  // chip to say work is running. One unfiltered read of page 0, re-issued when
-  // the hook arms and whenever the shown window changes.
-  const [activeCount, setActiveCount] = React.useState<number | null>(null);
-  const activeSeq = React.useRef(0);
-  React.useEffect(() => {
-    if (!enabled) return;
-    const id = ++activeSeq.current;
-    listOperations({ limit: PAGE_SIZE })
-      .then(page => {
-        if (id !== activeSeq.current) return;
-        // A full page is the only end-of-list signal the route leaves us, so a
-        // full page could hold more active rows than it showed: `null` is the
-        // dash, never a plausible-looking undercount.
-        if (page.length === PAGE_SIZE) {
-          setActiveCount(null);
-          return;
-        }
-        setActiveCount(page.filter(row => isActiveStatus(row.status)).length);
-      })
-      .catch(() => {
-        // A failed badge read is not the queue's news: the page reads below own
-        // both the error sentence and the 401, so a second sign-out from here
-        // would be the same revocation reported twice. The dash is the answer.
-        if (id !== activeSeq.current) return;
-        setActiveCount(null);
-      });
-  }, [enabled, rows.length]);
 
   return {
     rows,

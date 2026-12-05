@@ -16,6 +16,7 @@ import {
   formatReviewCount,
   importsBadgeCount,
   missingBadgeCount,
+  tabCountText,
   trashBadgeCount,
   useReviewCounts,
 } from "./useReviewCounts";
@@ -538,5 +539,33 @@ describe("useReviewCounts", () => {
     );
 
     expect(result.current.operations).toBeNull();
+  });
+});
+
+describe("tabCountText", () => {
+  it("prints the bare number for every decision count", () => {
+    // A unit on these pills would read as a fifth quantity: bundles, imports,
+    // missing files and trash all count decisions or entries, and the number is
+    // the same one the queue header prints.
+    expect(tabCountText("bundles", 33)).toBe("33");
+    expect(tabCountText("imports", 0)).toBe("0");
+    expect(tabCountText("missing", 417)).toBe("417");
+    expect(tabCountText("trash", 2)).toBe("2");
+  });
+
+  it("prints the unit on the one count that is not a decision count", () => {
+    // Operations counts work in flight, so "1" alone would read as one
+    // decision - the defect this label exists against.
+    expect(tabCountText("operations", 1)).toBe("1 in flight");
+    expect(tabCountText("operations", 0)).toBe("0 in flight");
+    expect(tabCountText("operations", 12)).toBe("12 in flight");
+  });
+
+  it("keeps the en dash unknown, without a unit", () => {
+    // "– in flight" would claim a count the queue has not read yet; the dash is
+    // the whole answer.
+    for (const key of ["bundles", "imports", "missing", "trash", "operations"] as const) {
+      expect(tabCountText(key, null)).toBe("\u2013");
+    }
   });
 });

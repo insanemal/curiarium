@@ -68,7 +68,62 @@ second count endpoint. Still never on app load, never polled, and exactly one wa
 the Bundles tab's count is a spinner and then a number (`ReviewQueueTabs` grew a pending set) whichever
 queue the URL opened.
 
-<!-- 3f (Operations) appends its own subsection here, under this same heading. -->
+Phase 3 (fourth slice) of the interface redesign: the Review operations queue (`3f`). The
+information architecture, the routes and the Operations-inside-Review nesting are untouched, and
+nothing below the interface moved: no API module, no route, no schema (17), no migration, no new
+dependency and no API contract change.
+
+### The ledger is a table with nine columns
+
+`operations/OperationsTable.tsx` is new and renders a plain semantic `<table class="table">` — chevron ·
+Status (badge) · Operation · Target (mono) · By · Started · Took · Result · Undo — sharing the Library's
+table grammar (`.fit`, `.num`, the sticky header, the density token's row air). It deliberately does NOT
+mount `VirtualTable`: that shell's height cache keys one row per item, so the sibling `<tr>` an expanded
+row appends would be unmeasured and every offset below it would drift. The queue still pages 50 at a
+time by hand. `operationView.ts` grew `targetLabel` (the server's `""` reads "The whole library") and
+`tookLine` (seconds under a minute, `m:ss` above, `–` when there is no parsable start), and the
+`library-scan` done line now prints the scan step's own census — `0 new · 2684 known · 417 missing · 78
+ignored`, plain numerals — instead of the generic "the scan finished". A failed row shows the server's
+error as a danger sentence; the mockup's **Retry** is not built, because the ledger exposes no
+`args_json` and a client cannot re-plan a failed row without an API change.
+
+### The filters name themselves
+
+Status and Type are labelled `Select`s whose first option is **Any**, Type listing all eleven workflows
+the ledger carries (the old hand-written list omitted `mount-import`, the boot-submitted walk). "Only
+mine" is a pressed `Chip` sending `submitted_by`, and it is omitted entirely when the session has no
+username to narrow by. The summary sits at the toolbar's right edge and says what the table HOLDS —
+`3 shown · 2 in flight · 1 failed`, or `N shown (so far)` when a full page says there is more. There is
+no exact total: `GET /operations` returns rows and no count, so the summary never says "3 of 3".
+
+### An expanded row is a disclosure, not a dialog
+
+The chevron is a real disclosure button carrying `aria-expanded` and `aria-controls`, and expanding
+appends a SIBLING `<tr>` whose one wide cell holds the Submitted/Started/Finished/Operation ID facts and
+the server's steps in `index` order, each with a Badge and the step narration `ActiveWorkPanel` already
+speaks. No `role="dialog"` is created anywhere in the queue: the narration is the row's own detail, not
+a modal, and its cell opts out of the table's one-line ellipsis so two lists can render inside it.
+
+### One action per row, and the rows stay tabbable
+
+The row's single write lives in the LAST cell, exactly as the mockup draws it: **Undo** while the server
+still says `available`, **Cancel** while the operation is in flight, the words **Superseded** / **Undone**
+for a folded row, and nothing for a viewer. `busyId` makes only the acted row's button busy. Each data
+row therefore exposes exactly one tab stop (the chevron) when it offers no write and exactly two
+(chevron + its one action) when it does; the detail row contributes none. That is why this table is a
+plain table and not a `role="grid"`: a grid's one-tab-stop model would need cell navigation for the
+Cancel/Undo button the row must expose, and those are planned controls, not accidental ones.
+
+### One in-flight number in three places
+
+The tab pill now reads its unit — `1 in flight` — via `useReviewCounts.tabCountText`, so Operations'
+count cannot be mistaken for a fifth decision count; an unknown count stays the bare en dash. The h1
+pill (`countSuffix`), the tab and the summary all count `isActiveStatus` (queued + running + cancelling),
+never "running", because narrowing to running would hide queued work. The badge's read moved out of its
+own `rows.length` effect and into `load()`, after a settled page: it no longer freezes while work starts
+and finishes. Above one page (or on a full first page) it still answers `null` and the three places read
+the dash — an exact in-flight count needs a field the route drops, so it is a follow-up ticket, not an
+invented query.
 
 ### Upgrading
 

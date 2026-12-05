@@ -5,6 +5,7 @@
 // same step or the same count differently.
 
 import type { ArchiveExtractResult } from "../../lib/api/imports";
+import type { BadgeTone } from "../primitives/Badge";
 import type {
   Operation,
   OperationCover,
@@ -520,6 +521,23 @@ export function planSteps(plan: OperationPlan): string[] {
     .map(step => step.summary);
 }
 
+/** The eleven workflows the ledger carries, so the filter names them all in one
+ *  place. `OperationsQueue`'s old private copy omitted `mount-import`, so a
+ *  walk the server submitted at boot could not be filtered for. */
+export const OPERATION_WORKFLOWS: readonly string[] = [
+  "create-project",
+  "split-and-create",
+  "adopt",
+  "extract-and-create",
+  "extract",
+  "library-scan",
+  "import-link",
+  "import-zip",
+  "enrich",
+  "regenerate-thumbs",
+  "mount-import",
+];
+
 /** Whether a status is one the runner is still working through: a queued,
  *  running or cancelling row is in flight, and a terminal row is not. */
 export function isActiveStatus(status: string): boolean {
@@ -545,6 +563,155 @@ export function statusLabel(status: string): string {
     default:
       return status;
   }
+}
+
+/** The tone the status badge wears. Queued and cancelled are neutral because
+ *  neither is a claim about work happening; an unknown token is neutral too,
+ *  so the word is what carries the state and the colour only repeats it. */
+export function statusTone(status: string): BadgeTone {
+  switch (status) {
+    case "running":
+      return "accent";
+    case "cancelling":
+      return "warning";
+    case "done":
+      return "success";
+    case "failed":
+      return "danger";
+    default:
+      return "neutral";
+  }
+}
+
+/** The tone a step badge wears. A pending step is neutral: it has not started,
+ *  and a warning colour would claim a problem where there is only waiting. */
+export function stepTone(status: string): BadgeTone {
+  switch (status) {
+    case "done":
+      return "success";
+    case "running":
+      return "accent";
+    case "failed":
+      return "danger";
+    default:
+      return "neutral";
+  }
+}
+
+/** The step's status as a word. `Badge` needs a word, so a step badge is never
+ *  colour-only; an unknown token reads verbatim rather than as a neighbour. */
+export function stepStatusLabel(status: string): string {
+  switch (status) {
+    case "pending":
+      return "Pending";
+    case "running":
+      return "Running";
+    case "done":
+      return "Done";
+    case "failed":
+      return "Failed";
+    case "cancelled":
+      return "Cancelled";
+    default:
+      return status;
+  }
+}
+
+/** The target as a phrase. The server writes `""` for the whole library, and a
+ *  blank cell would leave the operator guessing what scope the run had. */
+export function targetLabel(target: string): string {
+  return target === "" ? "The whole library" : target;
+}
+
+/** The server's timestamps are ISO strings; a row reads them in the operator's
+ *  own locale rather than as a machine token. A null reads as the dash, and an
+ *  unparsable value is shown verbatim, never as "Invalid Date". */
+export function formatTimestamp(value: string | null): string {
+  if (value === null) return "\u2013";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+}
+
+/** How long a row took. An unfinished row measures against `now`, so its took
+ *  advances on each poll render rather than freezing at the moment it started;
+ *  a row with no parsable start, or a negative span, is the dash. */
+export function tookLine(
+  started: string | null,
+  finished: string | null,
+  now: number = Date.now(),
+): string {
+  if (started === null) return "\u2013";
+  const start = new Date(started).getTime();
+  if (Number.isNaN(start)) return "\u2013";
+  const end = finished === null ? now : new Date(finished).getTime();
+  const ms = end - start;
+  if (!Number.isFinite(ms) || ms < 0) return "\u2013";
+  if (ms < 60_000) return `${(ms / 1000).toFixed(2)} s`;
+  const minutes = Math.floor(ms / 60_000);
+  const seconds = Math.floor((ms % 60_000) / 1000);
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
+}
+
+/** The progress line under an active row's track: where the runner is, in the
+ *  module's own step narration. The current step is the first one (in `index`
+ *  order) that is neither done nor cancelled; when every step is terminal the
+ *  last one is the outcome. Null when the operation has no steps at all. */
+export function progressLine(operation: Operation): string | null {
+  if (operation.steps.length === 0) return null;
+  const ordered = [...operation.steps].sort((left, right) => left.index - right.index);
+  const current =
+    ordered.find(step => step.status !== "done" && step.status !== "cancelled") ??
+    ordered[ordered.length - 1];
+  return `Step ${ordered.indexOf(current) + 1} of ${ordered.length} \u00b7 ${stepLine(current)}`;
+}
+
+/** The one-line outcome for a terminal row. Active rows never read this: the
+ *  table paints their progress track instead. A failed row keeps the server's
+ *  own error verbatim, and a status this client cannot narrate is the dash. */
+export function resultLine(row: QueueRow): string {
+  switch (row.status) {
+    case "done":
+      return doneLine(row.workflow, row.operation, null);
+    case "failed":
+      return typeof row.operation.error === "string" && row.operation.error !== ""
+        ? row.operation.error
+        : "The operation failed.";
+    case "cancelled":
+      return "This operation was cancelled.";
+    default:
+      return "\u2013";
+  }
+}
+
+/** The one action a row offers. A write is contribute, so a viewer sees the
+ *  word (superseded/undone) or nothing - never a button that can only be
+ *  refused. An active row offers Cancel; a finished one offers Undo only while
+ *  the server still says it is available. */
+export type RowAction = "undo" | "cancel" | "superseded" | "undone" | null;
+
+export function rowAction(row: QueueRow, canContribute: boolean): RowAction {
+  if (row.active) return canContribute ? "cancel" : null;
+  if (row.undoState === "available") return canContribute ? "undo" : null;
+  if (row.undoState === "superseded") return "superseded";
+  if (row.undoState === "undone") return "undone";
+  return null;
+}
+
+/** What the table holds, in the screens' one unit word. The route returns no
+ *  total, so this never says "of 3"; it also never says "running", because
+ *  that count would disagree with the in-flight pills for queued work. `rows`
+ *  is the table's own window, and `hasMore` marks it as a partial read. */
+export function queueSummary(rows: QueueRow[], hasMore: boolean): string {
+  if (rows.length === 0) return "";
+  const inFlight = rows.filter(row => isActiveStatus(row.status)).length;
+  const failed = rows.filter(row => row.status === "failed").length;
+  return `${rows.length} shown${hasMore ? " (so far)" : ""} \u00b7 ${inFlight} in flight \u00b7 ${failed} failed`;
+}
+
+/** The empty page's sentence: a filtered queue that matched nothing is a
+ *  different fact from a ledger with no rows at all. */
+export function emptyQueueLine(filtered: boolean): string {
+  return filtered ? "No operations match these filters." : "No operations yet.";
 }
 
 /** The workflow as a sentence. An unknown workflow reads verbatim: the client
@@ -738,8 +905,24 @@ export function doneLine(
       }
       return "Done: the project was created";
     }
-    case "library-scan":
-      return "Done: the scan finished.";
+    case "library-scan": {
+      // The scan's own report is the census the mockup prints: how many files
+      // were new, already known, gone, and ignored. The runner's step op is
+      // `scan` (the workflow's name is `library-scan`); the workflow-named
+      // spelling is tolerated so a hand-built row still narrates. A step from a
+      // build that reported no counters keeps the historic sentence rather than
+      // printing four zeroes it did not measure.
+      const report =
+        stepResult(operation, "scan") ?? stepResult(operation, "library-scan");
+      if (report === null) return "Done: the scan finished.";
+      return `${stepCount(report, "registered")} new \u00b7 ${stepCount(
+        report,
+        "known",
+      )} known \u00b7 ${stepCount(report, "missing")} missing \u00b7 ${stepCount(
+        report,
+        "ignored",
+      )} ignored`;
+    }
     case "regenerate-thumbs": {
       const report = stepResult(operation, "regenerate-thumbs");
       // The server's own report outranks the door's guess: a resumed row narrates

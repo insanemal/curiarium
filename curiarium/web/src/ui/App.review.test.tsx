@@ -1065,23 +1065,18 @@ describe("the Review queue is part of the address (AC-1)", () => {
 
   /** The count a queue's OWN header announces.
    *
-   *  Four queues reuse `ReviewQueueView`, whose `.review-queue-count` prints the
-   *  same `formatReviewCount` the tab does - plus a word of its own where the
-   *  queue names its unit (the bundle pill reads "1 awaiting"), so the compared
-   *  part is the NUMBER, which is the one thing the two places must agree on.
-   *  The Operations pane is the odd leg: it announces a sentence ("3 operations
-   *  -- 2 in flight"), so its number is read out of that line rather than a bare
-   *  count span. */
+   *  All five queues reuse `ReviewQueueView`, whose `.review-queue-count` prints
+   *  the same number the tab does - plus a word of its own where the queue names
+   *  its unit (the bundle pill reads "1 awaiting", the operations pill "1 in
+   *  flight"), so the compared part is the NUMBER, which is the one thing the
+   *  two places must agree on. */
   function queueHeaderCount(key: (typeof KEYS)[number]): string {
-    if (key === "operations") {
-      const line = document.querySelector('[data-operations-count="true"]')?.textContent ?? "";
-      return line.match(/^\d+/)?.[0] ?? "\u2013";
-    }
     const title = {
       bundles: "Bundles to confirm",
       imports: "Imports running",
       missing: "Missing files",
       trash: "Trash",
+      operations: "Operations",
     }[key];
     const region = screen.getByRole("region", { name: title });
     const pill = region.querySelector(".review-queue-count")?.textContent ?? "";
@@ -1130,7 +1125,10 @@ describe("the Review queue is part of the address (AC-1)", () => {
       // answer shared by tab and header, never a zero invented by one of them.
       // No leg reaches that state inside this test - each is opened before it is
       // read - and that is the point of the loop.
-      expect(queueBadgeText(key)).toBe(queueHeaderCount(key));
+      // The pill's own unit ("1 in flight") sits after the number, so both
+      // sides are compared on their leading digits: the one number the tab and
+      // the header must agree on.
+      expect(queueBadgeText(key).match(/^(\d+|\u2013)/)?.[0]).toBe(queueHeaderCount(key));
     }
   });
 
@@ -1185,7 +1183,7 @@ describe("the Review queue is part of the address (AC-1)", () => {
 /**
  * One ledger row, shaped the way `GET /operations` answers it. The default is the
  * state the resume witness needs: one operation still RUNNING, submitted by the
- * signed-in viewer, with the step the queue's dialog narrates.
+ * signed-in viewer, with the step the row's detail narrates.
  */
 function makeOperation(overrides: Partial<Operation> = {}): Operation {
   return {
@@ -1309,13 +1307,19 @@ describe("App operations queue (B3)", () => {
     // The server's own fields: the workflow as a sentence, who queued it, and the
     // status - none of which this client may derive.
     expect(within(firstRow).getByText("Extract an archive")).toBeTruthy();
-    expect(within(firstRow).getByText("by viewer")).toBeTruthy();
+    expect(firstRow.querySelector("[data-operations-submitter]")?.textContent).toBe("viewer");
     expect(within(firstRow).getByText("Running")).toBeTruthy();
 
-    fireEvent.click(within(firstRow).getByRole("button", { name: "Resume" }));
-    expect(within(firstRow).getByRole("dialog")).toBeTruthy();
-    expect(within(firstRow).getByText("The extraction is running.")).toBeTruthy();
-    expect(within(firstRow).getByText("extracting the archive\u2026")).toBeTruthy();
+    // The row's disclosure opens a SIBLING detail row, not a dialog: the
+    // narration is the server's own step vocabulary inside the table.
+    fireEvent.click(
+      within(firstRow).getByRole("button", { name: "Show details for Extract an archive" }),
+    );
+    const detailRow = document.querySelector('[data-operations-detail-row="op-resume"]');
+    expect(detailRow).not.toBeNull();
+    expect(within(detailRow as HTMLElement).getByText("op-resume")).toBeTruthy();
+    expect(detailRow?.querySelector("[data-operations-step-op='extract']")).toBeTruthy();
+    expect(within(firstRow).getByText("Step 1 of 1 \u00b7 extracting the archive\u2026")).toBeTruthy();
 
     first.unmount();
 
@@ -1335,12 +1339,15 @@ describe("App operations queue (B3)", () => {
     );
     const secondRow = document.querySelector('[data-operations-row="op-resume"]') as HTMLElement;
     expect(within(secondRow).getByText("Extract an archive")).toBeTruthy();
-    expect(within(secondRow).getByText("by viewer")).toBeTruthy();
+    expect(secondRow.querySelector("[data-operations-submitter]")?.textContent).toBe("viewer");
 
-    fireEvent.click(within(secondRow).getByRole("button", { name: "Resume" }));
-    expect(within(secondRow).getByRole("dialog")).toBeTruthy();
-    expect(within(secondRow).getByText("The extraction is running.")).toBeTruthy();
-    expect(within(secondRow).getByText("extracting the archive\u2026")).toBeTruthy();
+    fireEvent.click(
+      within(secondRow).getByRole("button", { name: "Show details for Extract an archive" }),
+    );
+    const secondDetail = document.querySelector('[data-operations-detail-row="op-resume"]');
+    expect(secondDetail).not.toBeNull();
+    expect(within(secondDetail as HTMLElement).getByText("op-resume")).toBeTruthy();
+    expect(within(secondRow).getByText("Step 1 of 1 \u00b7 extracting the archive\u2026")).toBeTruthy();
   });
 
   it("dashes the Operations badge until the queue is opened, then counts what is in flight", async () => {
@@ -1354,7 +1361,7 @@ describe("App operations queue (B3)", () => {
 
     fireEvent.click(operationsTab());
 
-    await waitFor(() => expect(queueBadgeText("operations")).toBe("1"));
+    await waitFor(() => expect(queueBadgeText("operations")).toBe("1 in flight"));
     expect(screen.getByTestId("review-count-operations").getAttribute("title")).toBe(
       "1 operation in flight",
     );

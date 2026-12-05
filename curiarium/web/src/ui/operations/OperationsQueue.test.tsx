@@ -30,8 +30,7 @@ const cancelOperationMock = vi.mocked(cancelOperation);
 
 /** The server's superseded refusal, whole: a dict `detail` the API layer already
  *  reduces to `reason`, so the queue must show the sentence byte-for-byte. */
-const SUPERSEDED =
-  "a later operation (op-7) changed the same paths after this one";
+const SUPERSEDED = "a later operation (op-7) changed the same paths after this one";
 
 function makeStep(overrides: Partial<OperationStep> = {}): OperationStep {
   return {
@@ -84,15 +83,30 @@ function makeState(overrides: Partial<OperationsQueueState> = {}): OperationsQue
 }
 
 /** A wrapper that keeps the filters, so "Only mine" can be ticked and unticked:
- *  a controlled checkbox whose state never changes would fire `checked` twice. */
-function Harness({ rows = [] as Operation[] }: { rows?: Operation[] }): React.ReactElement {
+ *  a controlled chip whose state never changes would report one value twice. */
+function Harness({
+  rows = [] as Operation[],
+  me = "me",
+}: {
+  rows?: Operation[];
+  me?: string;
+}): React.ReactElement {
   const [filters, setFilters] = React.useState(makeState().filters);
   const state = makeState({
     rows,
     filters,
     setFilters: next => setFilters(previous => ({ ...previous, ...next })),
   });
-  return <OperationsQueue state={state} me="me" canContribute />;
+  return <OperationsQueue state={state} me={me} canContribute />;
+}
+
+/** A promise whose settlement the test drives, for a write still in flight. */
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(res => {
+    resolve = res;
+  });
+  return { promise, resolve };
 }
 
 beforeEach(() => {
@@ -114,9 +128,10 @@ afterEach(() => {
 });
 
 describe("OperationsQueue rows", () => {
-  it("renders every status with its submitter's username", () => {
-    // Catches a row that shows a status token it never labelled, and one that
-    // hides who queued the work on a SHARED queue.
+  it("renders every status with its submitter's username and the table's summary", () => {
+    // Catches a row that shows a status token it never labelled, one that hides
+    // who queued the work on a SHARED queue, and a summary that claims a total
+    // the route never answers.
     const statuses = ["queued", "running", "cancelling", "cancelled", "done", "failed"];
     const rows = statuses.map(status =>
       makeOperation({ id: `op-${status}`, status, submitted_by: `user-${status}` }),
@@ -127,20 +142,24 @@ describe("OperationsQueue rows", () => {
       expect(
         screen.getByText(statusLabel(status), { selector: "[data-operations-status]" }),
       ).toBeTruthy();
-      expect(screen.getByText(`by user-${status}`)).toBeTruthy();
+      expect(screen.getByText(`user-${status}`)).toBeTruthy();
     }
-    expect(screen.getByText("6 operations -- 3 in flight")).toBeTruthy();
+    expect(document.querySelector("[data-operations-summary]")?.textContent).toBe(
+      "6 shown \u00b7 3 in flight \u00b7 1 failed",
+    );
   });
 
-  it("renders the one Operations heading, with the running count it labels", () => {
-    // The other four queues go through `ReviewQueueView`; this one renders
-    // directly and used to be the only Review tab with no `h1`. SCREENS §7:
-    // the count is running work and it says so.
+  it("renders the one Operations heading, whose pill counts work in flight", () => {
+    // The other four queues go through `ReviewQueueView`; this one did not, and
+    // was the only Review tab with no `h1`. The pill and the tab share the one
+    // in-flight number, and an unknown count omits the unit entirely.
     const rows = [
       makeOperation({ id: "op-run", status: "running" }),
       makeOperation({ id: "op-done", status: "done" }),
     ];
-    render(<OperationsQueue state={makeState({ rows, activeCount: 1 })} me="me" canContribute />);
+    const { rerender } = render(
+      <OperationsQueue state={makeState({ rows, activeCount: 1 })} me="me" canContribute />,
+    );
 
     const headings = screen.getAllByRole("heading", { level: 1 });
     expect(headings).toHaveLength(1);
@@ -148,11 +167,22 @@ describe("OperationsQueue rows", () => {
     expect(heading.textContent).toContain("Operations");
     const count = heading.querySelector(".review-queue-count");
     expect(count?.getAttribute("title")).toBe("1 operation in flight");
-    expect(count?.textContent).toBe("1");
+    expect(count?.textContent).toBe("1 in flight");
+
+    rerender(
+      <OperationsQueue
+        state={makeState({ rows, activeCount: null })}
+        me="me"
+        canContribute
+      />,
+    );
+    expect(heading.querySelector(".review-queue-count")?.textContent).toBe("\u2013");
   });
 
-  it("sends the status and workflow filters as their own values", () => {
-    // Catches a select wired to the wrong filter field.
+  it("sends the status and type filters as their own values", () => {
+    // Catches a select wired to the wrong filter field, and a filter whose
+    // options do not name every workflow the server runs (mount-import was the
+    // one the old hand-written list missed).
     const state = makeState();
     render(<OperationsQueue state={state} me="me" canContribute />);
 
@@ -161,56 +191,58 @@ describe("OperationsQueue rows", () => {
     });
     expect(state.setFilters).toHaveBeenCalledWith({ state: "failed" });
 
-    fireEvent.change(screen.getByLabelText("Filter by workflow"), {
+    fireEvent.change(screen.getByLabelText("Filter by type"), {
       target: { value: "extract" },
     });
     expect(state.setFilters).toHaveBeenCalledWith({ workflow: "extract" });
+
+    expect(screen.getByRole("option", { name: "Mounted import" })).toBeTruthy();
+    expect(screen.getAllByRole("option", { name: "Any" })).toHaveLength(2);
   });
 
-  it("sends the signed-in username for Only mine and clears it on uncheck", () => {
-    // Catches a mine toggle that sends a boolean, or one that cannot be undone.
+  it("toggles Only mine through the chip's aria-pressed", () => {
+    // Catches a mine filter that sends a boolean or cannot be undone. The chip
+    // is a real pressed button, so the state is announced, not only painted.
     render(<Harness />);
-    const mine = screen.getByLabelText("Only mine") as HTMLInputElement;
+    const mine = screen.getByRole("button", { name: "Only mine" });
+
+    expect(mine.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(mine);
+    expect(mine.getAttribute("aria-pressed")).toBe("true");
 
     fireEvent.click(mine);
-    expect(mine.checked).toBe(true);
+    expect(mine.getAttribute("aria-pressed")).toBe("false");
+  });
 
-    fireEvent.click(mine);
-    expect(mine.checked).toBe(false);
+  it("omits the Only-mine chip when the session has no username", () => {
+    // An auth-disabled session answers no `/me`, so the chip would name nobody:
+    // the shared ledger still reads.
+    render(<Harness me="" />);
+
+    expect(screen.queryByRole("button", { name: "Only mine" })).toBeNull();
   });
 });
 
 describe("OperationsQueue detail", () => {
-  it("expands one row's narration in step-index order", () => {
-    // Catches a detail panel that trusts the payload's step order and one whose
-    // button does not name the panel it opens.
-    const row = makeOperation({
-      id: "op-9",
-      status: "running",
-      steps: [
-        makeStep({ index: 2, op: "verify-members", status: "pending" }),
-        makeStep({ index: 0, op: "move", status: "done" }),
-        makeStep({ index: 1, op: "create-project", status: "running" }),
-      ],
-    });
+  it("keeps exactly one row expanded", () => {
+    // Catches two step narrations open at once, which reads as two running rows.
+    const rows = [
+      makeOperation({ id: "op-1", workflow: "extract", status: "running" }),
+      makeOperation({ id: "op-2", workflow: "adopt", status: "running" }),
+    ];
     const { container } = render(
-      <OperationsQueue state={makeState({ rows: [row] })} me="me" canContribute />,
+      <OperationsQueue state={makeState({ rows })} me="me" canContribute />,
     );
 
-    const button = screen.getByRole("button", { name: "Resume" });
-    expect(button.getAttribute("aria-expanded")).toBe("false");
-    expect(button.getAttribute("aria-controls")).toBe("operations-row-op-9");
+    const first = screen.getByRole("button", { name: "Show details for Extract an archive" });
+    const second = screen.getByRole("button", { name: "Show details for Adopt grown files" });
+    fireEvent.click(first);
+    fireEvent.click(second);
 
-    fireEvent.click(button);
-
-    expect(button.getAttribute("aria-expanded")).toBe("true");
-    const panel = container.querySelector("#operations-row-op-9");
-    expect(panel?.getAttribute("data-operations-detail")).toBe("true");
-    expect(screen.getByRole("dialog")).toBeTruthy();
-    const ops = Array.from(panel?.querySelectorAll("[data-operations-step]") ?? []).map(node =>
-      node.getAttribute("data-operations-op"),
-    );
-    expect(ops).toEqual(["move", "create-project", "verify-members"]);
+    expect(first.getAttribute("aria-expanded")).toBe("false");
+    expect(second.getAttribute("aria-expanded")).toBe("true");
+    expect(container.querySelectorAll("[data-operations-detail-row]")).toHaveLength(1);
+    expect(container.querySelector('[data-operations-detail-row="op-2"]')).toBeTruthy();
   });
 
   it("narrates a FAILED row with its own steps and its error", () => {
@@ -220,53 +252,35 @@ describe("OperationsQueue detail", () => {
       id: "op-bad",
       status: "failed",
       error: "the move was refused",
-      steps: [makeStep({ index: 0, op: "move", status: "failed", error: "the move was refused" })],
+      steps: [
+        makeStep({ index: 0, op: "move", status: "failed", error: "the move was refused" }),
+      ],
     });
     render(<OperationsQueue state={makeState({ rows: [row] })} me="me" canContribute />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show details for Split into projects" }));
 
-    expect(screen.getByRole("dialog")).toBeTruthy();
-    expect(screen.getByText("the move was refused", { selector: "[data-operations-error]" })).toBeTruthy();
-    expect(screen.getByText("the move was refused", { selector: "[data-operations-step]" })).toBeTruthy();
-  });
-
-  it("keeps exactly one row expanded", () => {
-    // Catches two step narrations open at once, which reads as two running rows.
-    const rows = [
-      makeOperation({ id: "op-1", status: "running" }),
-      makeOperation({ id: "op-2", status: "running" }),
-    ];
-    const { container } = render(
-      <OperationsQueue state={makeState({ rows })} me="me" canContribute />,
+    expect(document.querySelector(".op-detail")).toBeTruthy();
+    expect(document.querySelector("[data-operations-result]")?.textContent).toBe(
+      "the move was refused",
     );
-
-    const [first, second] = screen.getAllByRole("button", { name: "Resume" });
-    fireEvent.click(first);
-    fireEvent.click(second);
-
-    expect(first.getAttribute("aria-expanded")).toBe("false");
-    expect(second.getAttribute("aria-expanded")).toBe("true");
-    expect(container.querySelectorAll("[data-operations-detail]")).toHaveLength(1);
-    expect(container.querySelector("#operations-row-op-2")).toBeTruthy();
+    expect(
+      document.querySelector('[data-operations-step-op="move"][data-operations-step-status="failed"]'),
+    ).toBeTruthy();
   });
 });
 
 describe("OperationsQueue writes", () => {
-  it("offers Undo only while the server says it is available, and shows a superseded refusal verbatim", () => {
+  it("offers Undo only while the server says it is available, and shows a superseded refusal verbatim", async () => {
     // Catches an undo offered over a row the server already folded, a refusal
     // paraphrased (the reason names the operation that won the race), and a
     // button that unmounts under its own sentence.
-    const stillGroup = makeOperation({
-      id: "op-undone",
-      status: "done",
-      undo_state: "undone",
-    });
+    const undone = makeOperation({ id: "op-undone", status: "done", undo_state: "undone" });
     const folded = render(
-      <OperationsQueue state={makeState({ rows: [stillGroup] })} me="me" canContribute />,
+      <OperationsQueue state={makeState({ rows: [undone] })} me="me" canContribute />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Details" }));
-    expect(screen.queryByRole("button", { name: "Undo this operation" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    expect(document.querySelector("[data-operations-action]")?.textContent).toBe("Undone");
     folded.unmount();
 
     undoOperationMock.mockRejectedValueOnce(new Error(SUPERSEDED));
@@ -277,44 +291,58 @@ describe("OperationsQueue writes", () => {
       finished_at: "2026-01-01T00:01:00Z",
     });
     render(<OperationsQueue state={makeState({ rows: [row] })} me="me" canContribute />);
-    fireEvent.click(screen.getByRole("button", { name: "Details" }));
 
-    const undoButton = screen.getByRole("button", { name: "Undo this operation" });
-    fireEvent.click(undoButton);
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
 
-    return waitFor(() => {
-      expect(screen.getByText(SUPERSEDED)).toBeTruthy();
-      expect(undoOperationMock).toHaveBeenCalledWith("op-7");
-    }).then(() => {
-      expect(screen.getByRole("alert").getAttribute("data-operations-failure")).toBe("true");
-      // The button stays mounted: a dead button would swallow the answer.
-      expect(screen.getByRole("button", { name: "Undo this operation" })).toBeTruthy();
-    });
+    await waitFor(() => expect(undoOperationMock).toHaveBeenCalledWith("op-7"));
+    const alert = await screen.findByRole("alert");
+    expect(alert.getAttribute("data-operations-failure")).toBe("true");
+    expect(alert.textContent).toBe(SUPERSEDED);
+    // The button stays mounted: a dead button would swallow the answer.
+    expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
   });
 
   it("offers Cancel only while the operation can still be stopped", () => {
-    // Catches a Cancel button over a finished row (a request the server can only
+    // Catches a Cancel over a finished row (a request the server can only
     // refuse) and one offered to a viewer.
-    const rows = [
-      makeOperation({ id: "op-live", status: "queued" }),
-      makeOperation({ id: "op-done", status: "done" }),
-    ];
+    const live = makeOperation({ id: "op-live", status: "queued" });
+    const done = makeOperation({ id: "op-done", status: "done" });
     const { unmount } = render(
-      <OperationsQueue state={makeState({ rows })} me="me" canContribute />,
+      <OperationsQueue state={makeState({ rows: [live] })} me="me" canContribute />,
     );
-
-    fireEvent.click(screen.getAllByRole("button", { name: "Resume" })[0]);
     expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
     unmount();
 
-    render(<OperationsQueue state={makeState({ rows })} me="me" canContribute />);
-    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    render(<OperationsQueue state={makeState({ rows: [done] })} me="me" canContribute />);
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
     cleanup();
 
-    render(<OperationsQueue state={makeState({ rows })} me="me" canContribute={false} />);
-    fireEvent.click(screen.getAllByRole("button", { name: "Resume" })[0]);
+    render(<OperationsQueue state={makeState({ rows: [live] })} me="me" canContribute={false} />);
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+  });
+
+  it("marks only the acted row's button busy", async () => {
+    // A page-wide busy flag dims every row's action for a request about one; the
+    // operator cannot tell which row the spinner belongs to.
+    const write = deferred<Operation>();
+    cancelOperationMock.mockReturnValueOnce(write.promise);
+    const rows = [
+      makeOperation({ id: "op-a", status: "queued" }),
+      makeOperation({ id: "op-b", status: "queued" }),
+    ];
+    render(<OperationsQueue state={makeState({ rows })} me="me" canContribute />);
+
+    const before = screen.getAllByRole("button", { name: "Cancel" });
+    fireEvent.click(before[0]);
+
+    const during = screen.getAllByRole("button", { name: "Cancel" });
+    expect(during[0].getAttribute("aria-busy")).toBe("true");
+    expect(during[1].getAttribute("aria-busy")).toBeNull();
+
+    write.resolve(makeOperation({ id: "op-a", status: "cancelled" }));
+    await waitFor(() =>
+      expect(screen.getAllByRole("button", { name: "Cancel" })[0].getAttribute("aria-busy")).toBeNull(),
+    );
   });
 
   it("cancels through the server and refreshes the queue", async () => {
@@ -323,7 +351,6 @@ describe("OperationsQueue writes", () => {
     const state = makeState({ rows: [makeOperation({ id: "op-live", status: "queued" })] });
     render(<OperationsQueue state={state} me="me" canContribute onChanged={onChanged} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Resume" }));
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
     await waitFor(() => expect(cancelOperationMock).toHaveBeenCalledWith("op-live"));
@@ -333,15 +360,25 @@ describe("OperationsQueue writes", () => {
 });
 
 describe("OperationsQueue states", () => {
-  it("says No operations yet for an empty page, shows an error, and pages only when there is more", () => {
-    // Catches a blank pane, an error swallowed, and a Load more offered past the
-    // end of the list.
+  it("says why an empty page is empty, shows an error, and pages only when there is more", () => {
+    // Catches a blank pane, an error swallowed, a filtered empty page claiming
+    // the ledger is empty, and a Load more offered past the end of the list.
     const { rerender } = render(
       <OperationsQueue state={makeState({ rows: [] })} me="me" canContribute />,
     );
-    expect(screen.getByText("No operations")).toBeTruthy();
-    expect(screen.getByText("No operations yet")).toBeTruthy();
+    expect(screen.getByText("No operations yet.")).toBeTruthy();
+    // Nothing shown, so the summary speaks no zeroes.
+    expect(document.querySelector("[data-operations-summary]")?.textContent).toBe("");
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+
+    rerender(
+      <OperationsQueue
+        state={makeState({ rows: [], filters: { state: "failed", workflow: "", submitted_by: "" } })}
+        me="me"
+        canContribute
+      />,
+    );
+    expect(screen.getByText("No operations match these filters.")).toBeTruthy();
 
     rerender(
       <OperationsQueue
@@ -351,7 +388,7 @@ describe("OperationsQueue states", () => {
       />,
     );
     expect(screen.getByRole("alert").textContent).toBe("The operations queue is unavailable.");
-    expect(screen.queryByText("No operations yet")).toBeNull();
+    expect(screen.queryByText("No operations yet.")).toBeNull();
 
     const loadMore = vi.fn(async () => {});
     rerender(
@@ -361,16 +398,21 @@ describe("OperationsQueue states", () => {
         canContribute
       />,
     );
+    expect(document.querySelector("[data-operations-summary]")?.textContent).toBe(
+      "1 shown (so far) \u00b7 1 in flight \u00b7 0 failed",
+    );
     fireEvent.click(screen.getByRole("button", { name: "Load more" }));
     expect(loadMore).toHaveBeenCalledTimes(1);
   });
 
   it("shows the loading sentence while the first page is in flight", () => {
     // Catches a queue that renders an empty state before it has read anything.
-    render(<OperationsQueue state={makeState({ loading: true, loaded: false })} me="me" canContribute />);
+    render(
+      <OperationsQueue state={makeState({ loading: true, loaded: false })} me="me" canContribute />,
+    );
 
     expect(screen.getByText("Loading operations...")).toBeTruthy();
-    expect(screen.queryByText("No operations yet")).toBeNull();
+    expect(screen.queryByText("No operations yet.")).toBeNull();
   });
 });
 
@@ -393,7 +435,7 @@ const wireRow: Operation = {
       index: 0,
       op: "scan",
       status: "done",
-      result: { assets: 3 },
+      result: { registered: 0, known: 2684, missing: 417, ignored: 78 },
       error: null,
       started_at: "2026-01-01T00:00:01Z",
       finished_at: "2026-01-01T00:05:00Z",
@@ -403,7 +445,8 @@ const wireRow: Operation = {
 
 /** The ledger the way the SERVER answers it: one row for a query that means what
  *  it says, and the empty page for a query carrying an empty filter - which is
- *  the measured `GET /operations?submitted_by=` (200 with `[]`). */
+ *  the measured `GET /operations?submitted_by=` (200 with `[]`). The badge's
+ *  read carries no parameters at all, so it gets the row. */
 function serveLedger(): ReturnType<typeof vi.fn> {
   return vi.fn(async (url: string) => {
     const query = new URLSearchParams(url.split("?")[1] ?? "");
@@ -443,10 +486,14 @@ describe("OperationsQueue wire seam", () => {
       expect(document.querySelector("[data-operations-row='op-scan']")).toBeTruthy(),
     );
     expect(document.querySelector("[data-operations-empty]")).toBeNull();
-    expect(
-      document.querySelector("[data-operations-workflow='library-scan']"),
-    ).toBeTruthy();
-    expect(screen.getByText("by alice")).toBeTruthy();
+    expect(document.querySelector("[data-operations-workflow='library-scan']")?.textContent).toBe(
+      "Library scan",
+    );
+    expect(document.querySelector("[data-operations-submitter]")?.textContent).toBe("alice");
+    // The scan's own report, not a generic "Done: the scan finished."
+    expect(document.querySelector("[data-operations-result]")?.textContent).toBe(
+      "0 new \u00b7 2684 known \u00b7 417 missing \u00b7 78 ignored",
+    );
 
     const url = String(fetchMock.mock.calls[0]?.[0] ?? "");
     const query = new URLSearchParams(url.split("?")[1] ?? "");

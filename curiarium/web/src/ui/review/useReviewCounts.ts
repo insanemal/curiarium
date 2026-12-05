@@ -78,6 +78,15 @@ export function formatReviewCount(count: number | null): string {
   return formatCount(count);
 }
 
+/** The number a tab's pill prints. Every queue but one counts decisions;
+ *  Operations counts work in flight, so its pill carries the unit and cannot
+ *  be read as a fifth decision count. `null` stays the bare en dash. */
+export function tabCountText(key: ReviewQueueKey, count: number | null): string {
+  if (key !== "operations") return formatReviewCount(count);
+  if (count === null) return formatReviewCount(null);
+  return `${formatReviewCount(count)} in flight`;
+}
+
 /**
  * The one wording a count uses in a nav label, a tooltip and a queue header, so
  * the badge and the queue cannot describe the same number two ways. Capitalised
