@@ -2758,4 +2758,105 @@ html, body, #root { height: 100%; }
     .settings-nav ul { flex-direction: row; flex-wrap: wrap; gap: var(--mv-space-1); }
     .theme-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
+
+  /* ---------- Audit log ---------- */
+  /* The filter row: labelled fields beside a labelled select, aligned on their
+     CONTROL boxes rather than their label lines (a Field carries its name above
+     the box, a Select carries it inside). `.toolbar` centres, which would lift
+     the fields' boxes above the select's. */
+  .audit-filters {
+    align-items: flex-end;
+  }
+
+  /* One field width for every control in the row, so the dates and the two
+     text filters read as one set rather than five widths. */
+  .audit-filters .field {
+    width: 11rem;
+  }
+
+  /* The actor's name is the row's emphasis; its role and kind travel beside it
+     in the table's subtle voice (§11). */
+  .audit-actor {
+    color: var(--mv-text);
+    font-weight: 500;
+  }
+
+  /* The Detail cell's disclosure. The facts ARE the control's visible text, so
+     the cell reads as one sentence and the row keeps a single tab stop. `.table
+     td` clips with an ellipsis, so the button inherits that rule instead of
+     fighting it: it shrinks to the cell and truncates its own text. */
+  .audit-detail-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    color: var(--mv-text-muted);
+    cursor: pointer;
+  }
+  .audit-detail-toggle > svg {
+    width: 14px;
+    height: 14px;
+    flex: none;
+    color: var(--mv-text-subtle);
+  }
+  .audit-detail-toggle > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .audit-detail-toggle:hover {
+    color: var(--mv-text);
+  }
+
+  /* The Detail column is the one cell with a sentence in it, so it gets a
+     bounded width where every other cell may shrink to nothing. */
+  .table td.audit-detail-cell {
+    max-width: 20rem;
+  }
+
+  /* The expanded row is a prose block: it has to undo the table cell's fixed row
+     height, its zero max-width and its nowrap, or the JSON would be one clipped
+     line. */
+  .table tr.audit-detail-row td {
+    height: auto;
+    max-width: none;
+    white-space: normal;
+    padding: 8px 10px 12px;
+    background: var(--mv-surface-0);
+  }
+  .audit-detail-json {
+    margin: 0;
+    font-family: var(--mv-font-mono);
+    font-size: var(--mv-text-2xs);
+    line-height: var(--mv-lh-xs);
+    color: var(--mv-text-muted);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  /* The range line and the pager buttons share one row at every width. */
+  .audit-pager {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--mv-space-3);
+    flex-wrap: wrap;
+  }
+
+  /* ---------- Not found ---------- */
+  /* The Empty primitive inside the shell, at the design's 720px form width so
+     the one sentence keeps a readable measure instead of spanning the page. */
+  .not-found {
+    max-width: 720px;
+  }
+  /* The path is a literal, not prose: mono, and a step under the bold line so
+     "Nothing at" still leads the sentence. */
+  .not-found code {
+    font-family: var(--mv-font-mono);
+    font-size: 0.92em;
+  }
 }
