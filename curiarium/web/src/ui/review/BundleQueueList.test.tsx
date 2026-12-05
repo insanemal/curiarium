@@ -185,6 +185,16 @@ describe("BundleQueueList table", () => {
     expect(option(ZIP_ONLY.key).getAttribute("aria-keyshortcuts")).toBe("Enter");
     expect(option(READY.key).getAttribute("aria-keyshortcuts")).toBeNull();
   });
+
+  it("returns one element, not a fragment, so its host grid sees one item", () => {
+    const { container } = renderList();
+
+    // A fragment is auto-placed as two grid items and buries the detail panel.
+    expect(container.children.length).toBe(1);
+    const item = container.children[0];
+    expect(item.querySelector("[data-virtual-list]")).not.toBeNull();
+    expect(item.querySelector(".review-toolbar")).not.toBeNull();
+  });
 });
 
 describe("BundleQueueList cells", () => {

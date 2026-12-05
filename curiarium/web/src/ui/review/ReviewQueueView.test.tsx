@@ -185,6 +185,29 @@ describe("ReviewQueueView refresh control", () => {
   });
 });
 
+describe("ReviewQueueView count pending", () => {
+  it("says it is counting instead of an unknown-number dash", () => {
+    render(
+      <ReviewQueueView
+        title="Bundles to confirm"
+        explanation="Bundles."
+        count={null}
+        countSuffix="awaiting"
+        countTitle={describeQueueCount("bundles", null)}
+        countPending
+      >
+        <p>rows</p>
+      </ReviewQueueView>,
+    );
+
+    // A walk still running is not-yet-known, which the dash must not say.
+    const count = screen.getByText("counting…");
+    expect(count.className).toBe("review-queue-count");
+    expect(count.getAttribute("title")).toBe("Counting…");
+    expect(screen.queryByText("\u2013")).toBeNull();
+  });
+});
+
 describe("ReviewQueueView body", () => {
   it("renders queue-wide notices and the queue's own rows", () => {
     const { container } = render(

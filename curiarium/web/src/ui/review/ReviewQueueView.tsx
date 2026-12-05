@@ -16,6 +16,12 @@ type Props = {
   countSuffix?: string;
   /** What the count means in words, e.g. "3 bundles awaiting a decision". */
   countTitle: string;
+  /**
+   * The count is being computed right now, so there is no number yet. The pill
+   * says "counting…" instead of printing a zero it does not have; the en dash
+   * stays reserved for a count that cannot be known.
+   */
+  countPending?: boolean;
   /** `null` until the first successful fetch. */
   lastRefreshedAt?: number | null;
   /**
@@ -79,6 +85,7 @@ export default function ReviewQueueView({
   count,
   countSuffix,
   countTitle,
+  countPending = false,
   lastRefreshedAt = null,
   lastRefreshedLabel,
   onRefresh,
@@ -91,6 +98,19 @@ export default function ReviewQueueView({
   children,
 }: Props) {
   const refreshed = refreshedText(lastRefreshedAt, lastRefreshedLabel);
+  // A running walk has no number yet, so the pill says "counting…" - the same
+  // word the tab uses - rather than printing a zero. The en dash stays for a
+  // count that cannot be known.
+  let countWords: string;
+  let countWordsTitle: string;
+  if (countPending) {
+    countWords = "counting…";
+    countWordsTitle = "Counting…";
+  } else {
+    countWords = formatReviewCount(count);
+    if (countSuffix !== undefined) countWords += ` ${countSuffix}`;
+    countWordsTitle = countTitle;
+  }
   const refreshWords =
     refreshLabel === undefined
       ? refreshing
@@ -123,9 +143,8 @@ export default function ReviewQueueView({
       <PageHeader
         title={title}
         count={
-          <span className="review-queue-count" title={countTitle}>
-            {formatReviewCount(count)}
-            {countSuffix === undefined ? null : ` ${countSuffix}`}
+          <span className="review-queue-count" title={countWordsTitle}>
+            {countWords}
           </span>
         }
         actions={

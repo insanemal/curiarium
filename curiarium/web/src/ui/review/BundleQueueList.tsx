@@ -335,8 +335,14 @@ export default function BundleQueueList({
     );
   };
 
+  // The wrapper is the grid item. Returning a fragment here hands
+  // `.review-layout` a third child, which auto-places the detail `<aside>` into
+  // row 2 column 1 - under a 1541px table instead of at the top right. It must
+  // never become a scroll container (no `overflow`): `useVirtualRows` measures
+  // the page's scroll element against `[data-virtual-list]` and
+  // `scrollElement.contains(gridWrap)`.
   return (
-    <>
+    <div className="review-list">
       <VirtualTable
         virtual={virtual}
         rows={painted}
@@ -352,6 +358,6 @@ export default function BundleQueueList({
       <div className="review-toolbar">
         <span className="review-summary num">{rowsLine(paintedCount, rows.length)}</span>
       </div>
-    </>
+    </div>
   );
 }

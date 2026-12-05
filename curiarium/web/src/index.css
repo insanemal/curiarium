@@ -1190,6 +1190,13 @@ html, body, #root { height: 100%; }
     grid-template-columns: minmax(0, 1fr) 22rem;
   }
 
+  /* The list column is ONE grid item: the table and its row-count footer, so the
+     aside is the second item and sits at the top right. A fragment here is auto-
+     placed as two items and pushes the panel below a 1541px table (Mf-92bs). Not
+     a scroll container: `useVirtualRows` measures the page scroller against
+     `[data-virtual-list]`, so no `overflow` may appear on this box. */
+  .review-list { @apply flex min-w-0 flex-col gap-2; }
+
   /* Narrow panes stack the detail under the list; a sticky panel in a single
      column would cover the rows it describes. */
   /* ---------- Asset page: preview + inspector (3c) ---------- */

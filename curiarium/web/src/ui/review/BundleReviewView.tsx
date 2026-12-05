@@ -671,7 +671,12 @@ export default function BundleReviewView({
     );
   }
 
-  const awaitingCount = report?.truncated ? null : counts.awaiting;
+  // A count is known only once a report answered and the walk did not truncate:
+  // `counts` derives from `report?.bundles ?? []`, so an absent report would
+  // otherwise hand the header a zero it cannot have.
+  const awaitingCount = report === null || report.truncated ? null : counts.awaiting;
+  // The same flag the tab uses, so the two cannot disagree about a running walk.
+  const countPending = report === null && loading;
 
   return (
     <ReviewQueueView
@@ -680,6 +685,7 @@ export default function BundleReviewView({
       count={awaitingCount}
       countSuffix="awaiting"
       countTitle={describeQueueCount("bundles", awaitingCount)}
+      countPending={countPending}
       refreshLabel="Detect again"
       meta={meta}
       // The empty-queue step of the focus ladder focuses this landmark: a row

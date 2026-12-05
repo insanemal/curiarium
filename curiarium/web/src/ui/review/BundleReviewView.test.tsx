@@ -881,6 +881,54 @@ describe("BundleReviewView states", () => {
   });
 });
 
+describe("BundleReviewView layout", () => {
+  it("puts the table and its footer in ONE grid item, with the panel as the second", () => {
+    renderView(makeState({ report: makeReport([moai, cableClip]) }));
+
+    const layout = document.querySelector(".review-layout");
+    expect(layout).not.toBeNull();
+    if (!(layout instanceof HTMLElement)) throw new Error("no review layout");
+    const items = Array.from(layout.children);
+    // A component returning a fragment into a grid is auto-placed as two items,
+    // which pushes the aside below the table.
+    expect(items).toHaveLength(2);
+
+    const list = items[0];
+    expect(list.querySelector("[data-bundle-table]")).not.toBeNull();
+    expect(list.querySelector(".review-toolbar")).not.toBeNull();
+    // The footer is the list column's child, never a sibling of it.
+    expect(items.some(item => item.classList.contains("review-toolbar"))).toBe(false);
+
+    expect(items[1]).toBe(detail());
+    expect(detail().parentElement).toBe(layout);
+
+    // The virtualiser contract is untouched: jsdom has no layout, so the honest
+    // assertion is that the wrapper adds no inline height/overflow of its own.
+    expect(items[0].querySelector("[data-virtual-list]")).not.toBeNull();
+    expect(items[0].getAttribute("style")).toBeNull();
+  });
+});
+
+describe("BundleReviewView count", () => {
+  it("says it is still counting instead of a zero it does not have", () => {
+    const { unmount } = renderView(makeState({ report: null, loading: true }));
+
+    // A running walk has no number yet: no digit may reach the h1, whose pill
+    // says the same word the tab does.
+    expect(headerCount()).toBe("counting…");
+    expect(headerCount()).not.toMatch(/\d/);
+    expect(document.querySelector(".review-queue-count")?.getAttribute("title")).toBe(
+      "Counting…",
+    );
+    unmount();
+
+    // A settled report keeps its number, untouched by the pending branch.
+    renderView(makeState({ report: makeReport([moai, cableClip, legacyVase, moaiZip]) }));
+    expect(headerCount()).toMatch(/^\d+ awaiting$/);
+    expect(headerCount()).not.toBe("counting…");
+  });
+});
+
 describe("BundleReviewView segments", () => {
   it("shows exactly the rows each segment names", () => {
     renderView(makeState());
