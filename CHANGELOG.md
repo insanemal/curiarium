@@ -4,6 +4,90 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.6.0] — 2026-12-05
+
+Phase 3 (fifth slice) of the interface redesign: the work queues' tables (`3g`: Missing, Trash and
+Imports) and Settings (`3h`). The information architecture is untouched — the same destinations, the
+same URLs, the same Operations-inside-Review — and nothing below the interface moved: no API module,
+no route, no schema (17), no migration, no new dependency and no API contract change.
+
+### The missing queue is the shared virtualised table
+
+`review/MissingTable.tsx` mounts `asset-grid/VirtualTable.tsx` — the shell the Library and the project
+page already use, with its own `data-missing-table` marker — and `missingRows.ts` gives the columns in
+the design's order: Name · Kind · Size · Last known path · Folder, then the row's actions. Only Name and
+Size are server sorts; the path is a cell of its own in mono, an en dash where the row knows none.
+
+Each row offers two doors and no more: a `Re-scan` scoped to that row's own folder (its accessible name
+is `Re-scan <folder>`, and it starts the existing scan with `scopeOf(storage_path)`), and a danger-ghost
+`Forget…` that opens the shared `AssetDeleteDialog` and deletes through the same `deleteAsset` call the
+asset page uses. The header states its scan once — when, the counters and what was walked in one
+sentence, with `ScanStorageAction`'s `showStatus={false}` so the new/known/missing/failed numbers are not
+printed a second time — and its own `Rescan storage folder` remains the library-wide door that names no
+scope.
+
+### Trash: the empty state loses the purge button
+
+The empty trash renders one `Empty` — "Trash is empty" and "Folders you delete wait here until the
+trash is emptied." — and nothing else: no toolbar, no table and no disabled button (SCREENS §6a, F11).
+The purge exists only when there are entries, only for an admin, and only as a danger ghost beside the
+snapshot paragraph that says what emptying it will do; the list itself is a plain table of Name ·
+Deleted · Size, because the trash is bounded by the purge.
+
+### Imports: one line, and the folder upload joins Add files
+
+The never-ran state is one line of text — "No mounted import has run. Imports from mounted folders
+appear here while they walk." — with no card around it: a state that owes no facts owes no container,
+and the panel's box is kept for a walk that ran and for the running, loading and failed states. The
+running walk still says the counters are reported when it finishes, because the ledger records a run's
+totals with its result.
+
+`FolderScanPanel.tsx`, `useFolderScan.ts` and `folderScan.ts` are deleted (−474 lines). The local-folder
+upload is the second door of `Add files` now (`Folder…`, offered for a library destination), and it
+still only STAGES: the hint keeps the rule — "The folder name becomes a top-level folder; subfolders
+stay nested." — and the `Skip the top-level folder name` option is still there for a folder the operator
+wants flattened.
+
+### Settings: an index that answers "what is set now?"
+
+The index is one list 720px wide in four groups — This browser · Library & imports · Account ·
+Administration — and every row says icon · title · description · current value · chevron, so a value is
+read without opening anything. `settingsValues.ts` holds the rule: a row prints only what the client
+already holds, so the two values that live on the server (the mount path and the storage template) read
+as an en dash with a `title` saying where to read them, never as a plausible-looking guess. Below the
+index, a footer states the deployment facts no single row owns: `Curiarium 6.6.0`, whether the API
+answered (reachable, unreachable, unknown), and whether this deployment asks anyone to sign in.
+
+### A section list beside every section
+
+`SectionHeader.tsx` and its Back button are gone. Every section now has the same 200px sticky list
+beside it, grouped exactly as the index is (`visibleGroups`, so it can offer neither a section the index
+does not nor one in a different order), with the current section marked `aria-current="page"` rather
+than linked to itself. Movement between sections still goes through `Settings`' `requestExit`, so a
+draft raises the `Discard unsaved changes?` dialog exactly as the Back button did.
+
+### Theme: six tiles painted from each theme's own tokens
+
+The theme is a 3×2 grid of swatch tiles, each a miniature of the app painted with that theme's OWN
+tokens — the palette is mirrored from the `html.dark` / `html.theme-*` blocks onto
+`[data-preview-theme]` subtree scopes, and a test parses both spellings out of `index.css` and fails on
+any disagreement, so the previews cannot rot into a second, prettier palette. The grid is a named
+`radiogroup`: `role="radiogroup"` with `aria-labelledby` at the visible Theme heading, so a screen
+reader announces the question as well as the answer. The radios themselves are still the browser's —
+one tab stop, arrow keys select, no `tabindex` and no keydown handler of ours.
+
+### Sign-in off is a neutral Empty, not an error
+
+On a deployment whose `/health` reports `auth_required: false`, Sessions, Two-factor and Users each
+render one neutral `Empty` saying sign-in is off and how to turn it on, instead of an error blaming the
+operator for a 503. The section body is not mounted in that state, so no request is issued at all.
+
+### Upgrading
+
+Nothing to do beyond pulling: no schema change (17), no migration, no new route, no new dependency. The
+version moves to 6.6.0 in `curiarium/api/version.py` and its three mirrors, and the OpenAPI fixture's
+`info.version` moves with it — the only change in the contract fixture.
+
 ## [6.5.0] — 2026-12-05
 
 Phase 3 (third slice) of the interface redesign: the Review bundles screen (`3e`). The information
