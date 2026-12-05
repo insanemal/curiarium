@@ -159,7 +159,9 @@ export default function OperationsTable({
           <th scope="col" className="num fit">
             Took
           </th>
-          <th scope="col">Result</th>
+          <th scope="col" className="op-result">
+            Result
+          </th>
           <th scope="col" className="fit">
             Undo
           </th>
@@ -170,6 +172,13 @@ export default function OperationsTable({
           const expanded = expandedId === row.id;
           const detailId = `operations-row-${row.id}`;
           const action = rowAction(row, canContribute);
+          // The Result cell's one line, hoisted: the cell's `title` carries this
+          // exact string, because the column is the one place a server's numbers
+          // can be wider than the viewport (an active row narrates its step
+          // instead).
+          const result = row.active
+            ? progressLine(row.operation) ?? row.statusLabel
+            : resultLine(row);
           // The server's order is the payload's, not necessarily the index
           // order the runner narrates in.
           const steps = [...row.operation.steps].sort((left, right) => left.index - right.index);
@@ -197,14 +206,18 @@ export default function OperationsTable({
                 </td>
                 {/* The shared `.namecell`/`.n` pair is what carries the row's
                     one emphasis: `.n` is styled only inside a namecell. */}
-                <td>
+                <td title={row.workflowLabel}>
                   <div className="namecell">
                     <span className="n" data-operations-workflow={row.workflow}>
                       {row.workflowLabel}
                     </span>
                   </div>
                 </td>
-                <td className="font-mono text-subtle" data-operations-target={row.target}>
+                <td
+                  className="font-mono text-subtle"
+                  data-operations-target={row.target}
+                  title={targetLabel(row.target)}
+                >
                   {targetLabel(row.target)}
                 </td>
                 <td className="fit" data-operations-submitter={row.submitter}>
@@ -216,12 +229,12 @@ export default function OperationsTable({
                 <td className="num fit" data-operations-took="true">
                   {tookLine(row.started, row.finished)}
                 </td>
-                <td data-operations-result="true">
+                <td className="op-result" data-operations-result="true" title={result}>
                   {row.active ? (
                     <ProgressTrack row={row} />
                   ) : (
                     <span className={row.status === "failed" ? "text-danger" : undefined}>
-                      {resultLine(row)}
+                      {result}
                     </span>
                   )}
                 </td>

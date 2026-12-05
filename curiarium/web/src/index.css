@@ -1401,6 +1401,16 @@ html, body, #root { height: 100%; }
     padding-block: var(--mv-density-row-pad-y);
   }
 
+  /* The Result column is the one column that carries the server's numbers, so
+     it is the one column the auto layout may not squeeze while Operation and
+     Target still have slack: a third of the table is ~366px at the 1440 layout
+     and clears the four-counter line's ~294px, where the 204px it used to share
+     out elided it. The shared `.table td` clamp stays, so a narrow viewport - or
+     a server error longer than the column - still reads as one ellipsised line,
+     and the cell's `title` carries the whole string either way. */
+  [data-operations-table] th.op-result,
+  [data-operations-table] td.op-result { width: 32%; }
+
   /* The expanded narration's cell: `.table td` truncates every cell to one
      ellipsised line, which a facts list and a step list must not inherit. */
   [data-operations-table] td.op-detail {

@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 import type { Operation, OperationStep } from "../../lib/api/operations";
 import OperationsTable from "./OperationsTable";
-import { queueRows, statusLabel, type QueueRow } from "./operationView";
+import { progressLine, queueRows, resultLine, statusLabel, type QueueRow } from "./operationView";
 
 function makeStep(overrides: Partial<OperationStep> = {}): OperationStep {
   return {
@@ -225,6 +225,89 @@ describe("OperationsTable result", () => {
       "Undone",
     );
     expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  });
+});
+
+describe("OperationsTable result column", () => {
+  it("carries the whole scan census in the cell's title and prints every word of it", () => {
+    // Catches the result line being clipped and its full text unreachable: the
+    // census is wider than the column, so a cell with no title, or one printing
+    // a shortened string, leaves the operator's one answer unreadable.
+    const row = makeRow({
+      id: "op-scan",
+      workflow: "library-scan",
+      status: "done",
+      steps: [
+        makeStep({
+          index: 0,
+          op: "scan",
+          status: "done",
+          result: { registered: 0, known: 2684, missing: 417, ignored: 78 },
+        }),
+      ],
+    });
+    render(<Harness rows={[row]} />);
+
+    // The expectation is the view model's own line, never a literal: whatever
+    // the row computes is what the cell must both print and title.
+    const line = resultLine(row);
+    expect(line).toBe("0 new \u00b7 2684 known \u00b7 417 missing \u00b7 78 ignored");
+
+    const cell = dataRow("op-scan").querySelector<HTMLElement>("[data-operations-result]");
+    expect(cell?.getAttribute("title")).toBe(line);
+    expect(cell?.textContent).toBe(line);
+    // The width the fix needs lives in the `[data-operations-table]` rule, and
+    // `.op-result` is the cell's half of that contract: a cell that lost the
+    // class would elide again while every other assertion here still passed.
+    expect(cell?.classList.contains("op-result")).toBe(true);
+    // An inline width would be a second, driftable answer to the same question.
+    expect(cell?.getAttribute("style")).toBeNull();
+    expect(cell?.style.width).toBe("");
+    expect(cell?.style.maxWidth).toBe("");
+  });
+
+  it("titles the two columns that give Result its width", () => {
+    // Operation and Target surrender the slack to Result, so each must carry
+    // its own whole value: a label that newly elides is not a new unreachable
+    // string.
+    render(<Harness rows={[makeRow()]} />);
+    const row = dataRow("op-1");
+
+    expect(row.querySelector("[data-operations-workflow]")?.closest("td")?.getAttribute("title")).toBe(
+      "Split into projects",
+    );
+    expect(row.querySelector("[data-operations-target]")?.getAttribute("title")).toBe(
+      "Container",
+    );
+  });
+
+  it("gives an active row's title the same step sentence its cell prints", () => {
+    // Catches a title that narrates a different step than the visible line, and
+    // a running row whose progress track leaves its sentence untitled.
+    const row = makeRow({
+      id: "op-running",
+      status: "running",
+      finished_at: null,
+      steps: [
+        makeStep({ index: 0, op: "move", status: "done" }),
+        makeStep({ index: 1, op: "move", status: "running" }),
+        makeStep({ index: 2, op: "create-project", status: "pending" }),
+      ],
+    });
+    render(<Harness rows={[row]} />);
+
+    const line = progressLine(row.operation);
+    expect(line).toBe("Step 2 of 3 \u00b7 moving the folders\u2026");
+
+    const cell = dataRow("op-running").querySelector<HTMLElement>("[data-operations-result]");
+    expect(cell?.getAttribute("title")).toBe(line);
+    // Exact, not `.toContain`: the cell's only text is the sentence, because
+    // the track beside it is an empty span. A title that named one step while
+    // the cell printed another would pass a containment check.
+    expect(cell?.textContent).toBe(line);
+    expect(cell?.getAttribute("style")).toBeNull();
+    expect(cell?.style.width).toBe("");
+    expect(cell?.style.maxWidth).toBe("");
   });
 });
 
