@@ -21,7 +21,7 @@ const baseEvent: AuditEvent = {
   actor_kind: "password",
   action: "asset.delete",
   target: "asset-1",
-  detail: { filename: "cube.stl" },
+  detail: { count: 1 },
   request_id: "3f2a1b2c3d4e5f60",
   method: "DELETE",
   path: "/asset/asset-1",
@@ -58,6 +58,14 @@ function commitFilter(label: string, value: string) {
   fireEvent.blur(input);
 }
 
+/** The row that holds `text`, so a cell assertion never depends on row order. */
+function rowOf(text: string): HTMLElement {
+  const cell = within(screen.getByRole("table")).getByText(text);
+  const row = cell.closest("tr");
+  if (row === null) throw new Error(`no row holds ${text}`);
+  return row;
+}
+
 describe("AuditLog", () => {
   beforeEach(() => {
     listMock.mockReset();
@@ -68,22 +76,34 @@ describe("AuditLog", () => {
     cleanup();
   });
 
-  it("renders a row from the API response", async () => {
+  it("renders a row from the API response in the screen's own words", async () => {
     render(<AuditLog />);
 
     await screen.findByText("root");
-    // The action name is also an option in the filter select, so scope to the table.
     const table = within(screen.getByRole("table"));
+    // The action is the human label; the code lives in the cell's title (§11).
+    const actionCell = table.getByText("Deleted an asset");
+    expect(actionCell.getAttribute("title")).toBe("asset.delete");
+    // The actor's name leads; its role and kind ride beside it in subtle text.
     expect(table.getByText("admin · password")).toBeTruthy();
-    expect(table.getByText("asset.delete")).toBeTruthy();
     expect(table.getByText("asset-1")).toBeTruthy();
     expect(table.getByText("3f2a1b2c")).toBeTruthy();
-    expect(table.getByText('{"filename":"cube.stl"}')).toBeTruthy();
+    expect(table.getByText("count 1")).toBeTruthy();
     expect(screen.getByText(new Date(baseEvent.created_at).toLocaleString())).toBeTruthy();
     expect(screen.getByText("Showing 1–1 of 1")).toBeTruthy();
   });
 
-  it("puts the page heading above the filter card, with no trail at depth 1", async () => {
+  it("prints the code itself when the table has never heard of it", async () => {
+    // An unknown code is honest, not a guess and never a blank cell.
+    listMock.mockResolvedValue(page([{ ...baseEvent, action: "widget.frobnicate" }], 1));
+
+    render(<AuditLog />);
+
+    const cell = await screen.findByText("widget.frobnicate");
+    expect(cell.getAttribute("title")).toBe("widget.frobnicate");
+  });
+
+  it("puts the page heading above the filters, with no trail at depth 1", async () => {
     render(<AuditLog />);
 
     await screen.findByText("root");
@@ -98,12 +118,12 @@ describe("AuditLog", () => {
     expect(headings[0].getAttribute("tabindex")).toBe("-1");
     expect(headings[0].hasAttribute("data-page-heading")).toBe(true);
 
-    // Above the filter card, where a page's title belongs: a heading under the
-    // controls would be read after them.
-    expect(
-      headings[0].compareDocumentPosition(screen.getByLabelText("Actor")) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+    // No card around the title (§11): the meta line is the header's own.
+    expect(screen.getByText("Every recorded action, newest first.")).toBeTruthy();
+
+    // F22: the sentence about where access is enforced is gone. The 403 notice
+    // is the page's one statement about permissions, and it is a notice.
+    expect(screen.queryByText(/enforced by the API/)).toBeNull();
   });
 
   it("refetches with the query string of each filter and keeps offset at 0", async () => {
@@ -166,18 +186,21 @@ describe("AuditLog", () => {
     await waitFor(() => expect(lastParams()).toEqual({ limit: 50, offset: 0 }));
   });
 
-  it("offers asset.create in the action filter", async () => {
+  it("offers the whole action vocabulary, labelled, and filters by the code", async () => {
     render(<AuditLog />);
     await screen.findByText("root");
 
     const action = screen.getByLabelText("Action") as HTMLSelectElement;
-    // The action name is also cell text in the table, so scope to the select.
-    const option = within(action).getByRole("option", { name: "asset.create" }) as HTMLOptionElement;
-    expect(option.value).toBe("asset.create");
+    // The option list is the label table's keys: the most common action on the
+    // reference library is nameable at last, and the label is what a person reads.
+    const option = within(action).getByRole("option", {
+      name: "Created a project from a bundle",
+    }) as HTMLOptionElement;
+    expect(option.value).toBe("bundle.create");
 
-    fireEvent.change(action, { target: { value: "asset.create" } });
+    fireEvent.change(action, { target: { value: "bundle.create" } });
     await waitFor(() =>
-      expect(lastParams()).toEqual({ action: "asset.create", limit: 50, offset: 0 })
+      expect(lastParams()).toEqual({ action: "bundle.create", limit: 50, offset: 0 })
     );
   });
 
@@ -208,30 +231,136 @@ describe("AuditLog", () => {
     expect(lastParams()).toEqual({ limit: 50, offset: 50 });
   });
 
-  it("renders the empty state when nothing matches", async () => {
+  it("says No entries for a loaded, empty log instead of a 0–0 range", async () => {
     listMock.mockResolvedValue(page([], 0));
 
     render(<AuditLog />);
 
-    await screen.findByText("No audit entries match these filters.");
-    expect(screen.getByText("Showing 0–0 of 0")).toBeTruthy();
+    await screen.findByText("The audit log is empty");
+    expect(screen.getByText("No entries")).toBeTruthy();
+    // Nothing is filtered, so the empty state must not claim anything matches.
+    expect(screen.queryByText(/match these filters/)).toBeNull();
+    expect(screen.queryByText(/Filtered by/)).toBeNull();
   });
 
-  it("renders the admin notice for a 403 instead of the raw error", async () => {
+  it("names the filters when they are what emptied the table", async () => {
+    listMock.mockImplementation(async params =>
+      params?.actor ? page([], 0) : page([baseEvent], 1)
+    );
+    render(<AuditLog />);
+
+    await screen.findByText("root");
+    commitFilter("Actor", "nobody");
+
+    await screen.findByText("No entries match these filters");
+    expect(screen.getByText('Filtered by actor "nobody".')).toBeTruthy();
+    expect(screen.getByText("No entries")).toBeTruthy();
+
+    // The empty state's own way out clears the same filters the toolbar does.
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => expect(lastParams()).toEqual({ limit: 50, offset: 0 }));
+  });
+
+  it("renders an unknown range while the first page is still loading", async () => {
+    listMock.mockImplementation(() => new Promise<never>(() => {}));
+
+    render(<AuditLog />);
+
+    // "Showing 0–0 of 0" claimed a range the table did not hold; the en dash
+    // says the range is not known yet.
+    expect(screen.getByText("–")).toBeTruthy();
+    expect(screen.queryByText(/Showing/)).toBeNull();
+    expect((screen.getByRole("button", { name: "Previous" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Next" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("renders an admin notice for a 403 instead of the raw error", async () => {
     listMock.mockRejectedValue(new Error("Your role does not allow this action."));
 
     render(<AuditLog />);
 
     await screen.findByText("Administrator access required.");
     expect(screen.queryByText(/Your role does not allow this action/)).toBeNull();
+    // A permission answer is not a failure: there is nothing to retry.
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    // ...and the range is still unknown, never 0–0 of 0.
+    expect(screen.getByText("–")).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
   });
 
-  it("renders the message of any other failure", async () => {
+  it("renders the message of any other failure, and offers Retry", async () => {
     listMock.mockRejectedValue(new Error("Audit store unavailable"));
 
     render(<AuditLog />);
 
     await screen.findByText("Audit store unavailable");
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(screen.getByText("–")).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+
+  it("keeps the last good page under the failure, and Retry re-runs the query", async () => {
+    listMock.mockResolvedValueOnce(page([baseEvent], 1));
+    listMock.mockRejectedValueOnce(new Error("Audit store unavailable"));
+    render(<AuditLog />);
+
+    await screen.findByText("root");
+
+    fireEvent.change(screen.getByLabelText("Action"), { target: { value: "asset.create" } });
+    await screen.findByText(/Audit store unavailable/);
+
+    // The row is still on screen: a failed refresh is not an empty log.
+    expect(screen.getByText("root")).toBeTruthy();
+    expect(screen.getByRole("table")).toBeTruthy();
+    expect(screen.getByText("Showing 1–1 of 1")).toBeTruthy();
+
+    listMock.mockResolvedValueOnce(page([baseEvent], 1));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    await waitFor(() => expect(screen.queryByText(/Audit store unavailable/)).toBeNull());
+    expect(lastParams()).toEqual({ action: "asset.create", limit: 50, offset: 0 });
+    expect(screen.getByText("root")).toBeTruthy();
+  });
+
+  it("renders an en dash for an empty Request cell, never a blank or a hyphen", async () => {
+    // 56 of 455 rows on the reference library are written by a background task
+    // and carry no request id at all (F23).
+    listMock.mockResolvedValue(
+      page([{ ...baseEvent, request_id: "", detail: null, action: "session.prune" }], 1)
+    );
+
+    render(<AuditLog />);
+
+    const row = await waitFor(() => rowOf("Pruned expired sessions"));
+    // Two unknown cells in this row: the Request and the Detail (no detail at all).
+    expect(within(row).getAllByText("–")).toHaveLength(2);
+    expect(within(row).queryByText("-")).toBeNull();
+  });
+
+  it("expands one row's detail to its pretty JSON, from one control", async () => {
+    listMock.mockResolvedValue(page([{ ...baseEvent, detail: { count: 10 } }], 1));
+
+    render(<AuditLog />);
+
+    const show = await screen.findByRole("button", { name: "Show details: count 10" });
+    expect(show.getAttribute("aria-expanded")).toBe("false");
+
+    // The facts ARE the control, so the row carries exactly one tab stop.
+    const row = show.closest("tr");
+    if (row === null) throw new Error("the disclosure is not in a row");
+    expect(within(row).getAllByRole("button")).toHaveLength(1);
+
+    fireEvent.click(show);
+
+    const hide = screen.getByRole("button", { name: "Hide details: count 10" });
+    expect(hide.getAttribute("aria-expanded")).toBe("true");
+    const detailId = hide.getAttribute("aria-controls");
+    if (detailId === null) throw new Error("the disclosure controls nothing");
+    expect(document.getElementById(detailId)?.textContent).toBe('{\n  "count": 10\n}');
+
+    fireEvent.click(hide);
+    expect(screen.getByRole("button", { name: "Show details: count 10" })).toBeTruthy();
+    expect(screen.queryByText(/"count": 10/)).toBeNull();
   });
 
   it("reports an expired session through onUnauthorized", async () => {
