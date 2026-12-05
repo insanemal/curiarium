@@ -4,6 +4,86 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.7.0] — 2026-12-05
+
+Phase 3 (sixth slice, and the last) of the interface redesign: the Projects index (`3i`) and Audit
+with Not found (`3j`). Phase 3 is complete — all ten screens, `3a` through `3j` — and
+`.plans/ui-redesign/evidence/phase3-all-screens.jpg` is the ten-screen contact sheet. The information
+architecture is untouched — the same destinations, the same URLs, the same Operations-inside-Review —
+and nothing below the interface moved: no API module, no route, no schema (17), no migration, no new
+dependency and no API contract change.
+
+### The Projects index is a list, with the card grid as the alternate view
+
+152 projects on the reference library are a table now — Name · Files · Size · Creator · Licence ·
+Source · Updated — mounted on `asset-grid/VirtualTable.tsx`, the one virtualised shell the Library, the
+project page, Missing and the bundle queue already ride. The card grid survives as the other view
+behind the same Grid/List `Segmented` control the Library uses, and a fresh session opens the list; the
+preference is the session's, kept in the same `sessionStorage` slot as the Library's, so the two screens
+answer the same question the same way.
+
+Sorting is Name · Updated · Files · Size, and it is client-side because `GET /projects` takes no `sort`
+parameter to honour: `routers/projects.py::list_projects` declares only the read dependency and
+`project_service.list_projects` hardcodes `order_by(lower(name), id)`. The `sort`/`order` parameters
+live on the asset route. Creator, Licence and Source are not sortable, and their headers do not pretend
+to be.
+
+### One licence rule, and it is display only
+
+`web/src/lib/licence.ts` is the single verdict the UI renders — one rule, one place, called by the
+Projects index and by the project page's header through `LicenceChip` alike. Every spelling of
+"nothing" collapses to one unknown answer instead of a handful of different blanks: `null`, blank,
+`unknown`, `licence unknown`, `n/a`, `none` and the rest of the folded set all read as unknown. The
+recognised Creative Commons spellings canonicalise — `cc` reads as `CC (version not given)`; `cc-sa`
+and the long Thingiverse sentences as `CC BY-SA` / `CC BY-NC` / `CC BY-NC-SA` / `CC BY-ND` /
+`CC BY-NC-ND`; `pd0` and `cc0` as `CC0`. Anything else that is not blank is printed as stored, its
+whitespace tidied but never blanked, and the stored value is never rewritten: the library's data is
+not this screen's to correct. Measured on the reference library: 152 rows, 62 with no licence, and 11
+distinct stored non-null values resolving to 8 labels.
+
+Cards and rows also stop repeating the boilerplate "This thing was created by Thingiverse user…"
+description: no description line is rendered on a card or in a row at all, rather than a sentence being
+matched and hidden.
+
+### Audit: the app's table grammar, and a table that stops lying about itself
+
+The audit table keeps every filter it had — Actor, Action, Target, Since, Until, Clear — and wears the
+app's own table grammar with explicit column widths. What changed is that its cells tell the truth:
+
+- **Action** is the human label with the machine code kept in `title`, and `ui/audit/auditActions.ts`
+  is the single table behind both the label and the filter's options — so the filter can name every
+  action the API emits: 60 codes, including the three retired ones real logs still hold. `bundle.create`
+  alone is 126 of the 455 rows on the reference log and had no option before.
+- **Detail** is the key facts as one line — "count 2", "steps 1 · target import · workflow library-scan"
+  — with the raw JSON in an expandable row beneath it.
+- **An empty Request id is an en dash**, never a blank: 56 of 455 rows are background work with no
+  request id.
+- **The paging line never claims a range it does not hold**: `Showing 1–50 of 455` for a loaded page,
+  `No entries` for a loaded empty one, and an en dash while nothing has loaded — it used to print
+  "Showing 0–0 of 0" straight after a failed request. A failed request now keeps the last good page
+  under a danger banner with Retry instead of wiping it.
+- **The actor's role sits under the name** in subtle text and is said once; the kind appears only when
+  it differs from the role, so `system system · system` is no longer a thing.
+
+The sentence "Administrator access is enforced by the API, not by this page" is gone — it explained the
+page rather than the log. The 403 notice stays, because that one tells the reader what to do:
+"Administrator access required."
+
+### Not found is the shell's Empty, and the page head keeps its width
+
+The Not found page is the shell's `Empty` inside the standard `PageHeader`: "Nothing at `/wibble`", the
+pathname verbatim as text, one sentence after it saying the address is not a page in Curiarium, and one
+way back to the library. The asset-page hint appears only for an address that actually meant an asset
+page — `/asset`, `/assets`, `/assets/…` — so a typo is not told about assets it never asked for. The
+page head keeps the full content width and the reading measure sits on the prose, which is the only
+part of the page that is read.
+
+### Upgrading
+
+Nothing to do beyond pulling: no schema change (17), no migration, no new route, no new dependency. The
+version moves to 6.7.0 in `curiarium/api/version.py` and its three mirrors, and the OpenAPI fixture's
+`info.version` moves with it — the only change in the contract fixture.
+
 ## [6.6.0] — 2026-12-05
 
 Phase 3 (fifth slice) of the interface redesign: the work queues' tables (`3g`: Missing, Trash and
