@@ -11,6 +11,7 @@ import type {
 import {
   actionLabel,
   doneLine,
+  emptyQueueLine,
   excludedLine,
   extractActionLabel,
   extractArchiveHomeLine,
@@ -21,17 +22,29 @@ import {
   extractResult,
   extractSummaryLine,
   extractUndoLine,
+  formatTimestamp,
   inFlightFor,
+  OPERATION_WORKFLOWS,
   operationActionLabel,
   operationMoveLine,
   operationStatusLine,
   paramsMode,
   planSteps,
+  progressLine,
   projectLine,
+  queueRows,
+  queueSummary,
+  resultLine,
   reviewFacts,
+  rowAction,
   stateLine,
   statusLabel,
+  statusTone,
   stepLine,
+  stepStatusLabel,
+  stepTone,
+  targetLabel,
+  tookLine,
   undoLine,
   workChipText,
   workChipTone,
@@ -1365,5 +1378,243 @@ describe("the work chip's words", () => {
     expect(workChipTone(running, 0)).toBe("running");
     expect(workChipTone(running, 2)).toBe("failed");
     expect(workChipTone(null, 1)).toBe("failed");
+  });
+});
+
+describe("OPERATION_WORKFLOWS", () => {
+  it("names every workflow the ledger carries, mount-import included", () => {
+    // The old private copy in OperationsQueue omitted the boot-submitted walk,
+    // so the one workflow the server starts by itself could not be filtered for.
+    expect(OPERATION_WORKFLOWS).toContain("mount-import");
+    expect(OPERATION_WORKFLOWS).toHaveLength(11);
+    expect(new Set(OPERATION_WORKFLOWS).size).toBe(OPERATION_WORKFLOWS.length);
+    for (const workflow of OPERATION_WORKFLOWS) {
+      expect(workflowLabel(workflow)).not.toBe(workflow);
+    }
+  });
+});
+
+describe("the queue's badges", () => {
+  it("maps each operation status to its tone, neutral when unknown", () => {
+    // A word and its tone move together; an unknown token must not borrow a
+    // neighbour's colour.
+    expect(statusTone("queued")).toBe("neutral");
+    expect(statusTone("running")).toBe("accent");
+    expect(statusTone("cancelling")).toBe("warning");
+    expect(statusTone("cancelled")).toBe("neutral");
+    expect(statusTone("done")).toBe("success");
+    expect(statusTone("failed")).toBe("danger");
+    expect(statusTone("exploded")).toBe("neutral");
+  });
+
+  it("maps each step status to its tone, pending included", () => {
+    // A pending step is waiting, not a problem: a warning tone would claim one.
+    expect(stepTone("done")).toBe("success");
+    expect(stepTone("running")).toBe("accent");
+    expect(stepTone("failed")).toBe("danger");
+    expect(stepTone("cancelled")).toBe("neutral");
+    expect(stepTone("pending")).toBe("neutral");
+    expect(stepTone("waiting")).toBe("neutral");
+  });
+
+  it("gives every step badge a word, unknown tokens verbatim", () => {
+    expect(stepStatusLabel("pending")).toBe("Pending");
+    expect(stepStatusLabel("running")).toBe("Running");
+    expect(stepStatusLabel("done")).toBe("Done");
+    expect(stepStatusLabel("failed")).toBe("Failed");
+    expect(stepStatusLabel("cancelled")).toBe("Cancelled");
+    expect(stepStatusLabel("deferred")).toBe("deferred");
+  });
+});
+
+describe("the queue's cells", () => {
+  it("names a blank target as the whole library", () => {
+    expect(targetLabel("")).toBe("The whole library");
+    expect(targetLabel("Tools/Models")).toBe("Tools/Models");
+  });
+
+  it("reads a null timestamp as the dash and an unparsable one verbatim", () => {
+    expect(formatTimestamp(null)).toBe("\u2013");
+    expect(formatTimestamp("not a date")).toBe("not a date");
+    // A real ISO string prints in the operator's locale; the raw value stays
+    // on the row's data hook, so no test asserts the locale's rendering.
+    expect(formatTimestamp("2026-01-01T00:00:01Z")).not.toBe("\u2013");
+  });
+
+  it("measures took in seconds below a minute and m:ss above it", () => {
+    const start = "2026-01-01T00:00:00.000Z";
+    expect(tookLine(start, "2026-01-01T00:00:00.040Z")).toBe("0.04 s");
+    expect(tookLine(start, "2026-01-01T00:00:12.300Z")).toBe("12.30 s");
+    expect(tookLine(start, "2026-01-01T00:01:12.000Z")).toBe("1:12");
+    expect(tookLine(start, "2026-01-01T00:10:00.000Z")).toBe("10:00");
+  });
+
+  it("is the dash without a parsable start, or with a negative span", () => {
+    expect(tookLine(null, null)).toBe("\u2013");
+    expect(tookLine("not a date", null)).toBe("\u2013");
+    expect(tookLine("2026-01-01T00:00:10Z", "2026-01-01T00:00:00Z")).toBe("\u2013");
+  });
+
+  it("measures an unfinished row against now, so its took advances", () => {
+    // A running row's line must not freeze at the moment it started: the poll's
+    // next render passes a later `now`, and the number grows.
+    const start = "2026-01-01T00:00:00.000Z";
+    expect(tookLine(start, null, Date.parse("2026-01-01T00:00:05.000Z"))).toBe("5.00 s");
+  });
+
+  it("narrates an active row's current step, and the last step once every step is terminal", () => {
+    const operation = makeOperation({
+      status: "running",
+      steps: [
+        { ...step("move", "pending"), index: 3 },
+        { ...step("move", "done"), index: 0 },
+        { ...step("move", "running"), index: 1 },
+        { ...step("create-project", "pending"), index: 2 },
+      ],
+    });
+    expect(progressLine(operation)).toBe("Step 2 of 4 \u00b7 moving the folders\u2026");
+
+    const finished = makeOperation({
+      status: "running",
+      steps: [
+        { ...step("move", "done"), index: 0 },
+        { ...step("create-project", "cancelled"), index: 1 },
+      ],
+    });
+    expect(progressLine(finished)).toBe("Step 2 of 2 \u00b7 waiting to create a project");
+
+    expect(progressLine(makeOperation({ steps: [] }))).toBeNull();
+  });
+
+  it("reads a terminal row's one-line result", () => {
+    const done = queueRows([
+      makeOperation({
+        status: "done",
+        workflow: "library-scan",
+        steps: [
+          {
+            index: 0,
+            op: "scan",
+            status: "done",
+            result: { registered: 0, known: 2684, missing: 417, ignored: 78 },
+            error: null,
+            started_at: null,
+            finished_at: null,
+          },
+        ],
+      }),
+    ])[0];
+    expect(resultLine(done)).toBe("0 new \u00b7 2684 known \u00b7 417 missing \u00b7 78 ignored");
+
+    const failed = queueRows([makeOperation({ status: "failed", error: "the move was refused" })])[0];
+    expect(resultLine(failed)).toBe("the move was refused");
+
+    const silent = queueRows([makeOperation({ status: "failed", error: null })])[0];
+    expect(resultLine(silent)).toBe("The operation failed.");
+
+    const cancelled = queueRows([makeOperation({ status: "cancelled" })])[0];
+    expect(resultLine(cancelled)).toBe("This operation was cancelled.");
+
+    // Active rows never read this: the table paints their progress track.
+    expect(resultLine(queueRows([makeOperation({ status: "running" })])[0])).toBe("\u2013");
+  });
+});
+
+describe("rowAction", () => {
+  it("offers the one write a row has, and the words when it has none", () => {
+    const active = queueRows([makeOperation({ status: "queued" })])[0];
+    expect(rowAction(active, true)).toBe("cancel");
+    expect(rowAction(active, false)).toBeNull();
+
+    const available = queueRows([
+      makeOperation({ status: "done", undo_state: "available" }),
+    ])[0];
+    expect(rowAction(available, true)).toBe("undo");
+    expect(rowAction(available, false)).toBeNull();
+
+    const superseded = queueRows([
+      makeOperation({ status: "done", undo_state: "superseded" }),
+    ])[0];
+    expect(rowAction(superseded, true)).toBe("superseded");
+    expect(rowAction(superseded, false)).toBe("superseded");
+
+    const undone = queueRows([makeOperation({ status: "done", undo_state: "undone" })])[0];
+    expect(rowAction(undone, true)).toBe("undone");
+
+    const none = queueRows([makeOperation({ status: "done", undo_state: "none" })])[0];
+    expect(rowAction(none, true)).toBeNull();
+  });
+});
+
+describe("queueSummary / emptyQueueLine", () => {
+  it("says nothing for an empty window, and what it holds otherwise", () => {
+    // Never a total: the route answers rows, not a count of the ledger. Never
+    // the word "running": that number would disagree with the in-flight pill
+    // for queued work.
+    expect(queueSummary([], false)).toBe("");
+
+    const rows = queueRows([
+      makeOperation({ id: "op-q", status: "queued" }),
+      makeOperation({ id: "op-r", status: "running" }),
+      makeOperation({ id: "op-f", status: "failed" }),
+    ]);
+    expect(queueSummary(rows, false)).toBe("3 shown \u00b7 2 in flight \u00b7 1 failed");
+    expect(queueSummary(rows, true)).toBe("3 shown (so far) \u00b7 2 in flight \u00b7 1 failed");
+    expect(queueSummary(rows, false)).not.toContain("running");
+    expect(queueSummary(rows, false)).not.toContain("of 3");
+  });
+
+  it("tells a filtered empty page from an empty ledger", () => {
+    expect(emptyQueueLine(true)).toBe("No operations match these filters.");
+    expect(emptyQueueLine(false)).toBe("No operations yet.");
+  });
+});
+
+describe("the library scan's done line", () => {
+  it("reads the scan step's own counters, plain numerals and zeros for absent keys", () => {
+    // The mockup's Result cell: the census the run measured, not a generic
+    // sentence. Digits are never grouped - the app groups nowhere, and a
+    // locale-dependent format would make this test host-dependent.
+    const measured = makeOperation({
+      workflow: "library-scan",
+      steps: [
+        {
+          index: 0,
+          op: "scan",
+          status: "done",
+          result: { registered: 0, known: 2684, missing: 417, ignored: 78 },
+          error: null,
+          started_at: null,
+          finished_at: null,
+        },
+      ],
+    });
+    expect(doneLine("library-scan", measured, null)).toBe(
+      "0 new \u00b7 2684 known \u00b7 417 missing \u00b7 78 ignored",
+    );
+
+    const partial = makeOperation({
+      workflow: "library-scan",
+      steps: [
+        {
+          index: 0,
+          op: "scan",
+          status: "done",
+          result: { known: "2684", missing: 417 },
+          error: null,
+          started_at: null,
+          finished_at: null,
+        },
+      ],
+    });
+    // A non-numeric key reads 0 rather than being invented.
+    expect(doneLine("library-scan", partial, null)).toBe(
+      "0 new \u00b7 0 known \u00b7 417 missing \u00b7 0 ignored",
+    );
+
+    // No step (or a step from a build that reported none) keeps the sentence.
+    expect(doneLine("library-scan", makeOperation({ workflow: "library-scan" }), null)).toBe(
+      "Done: the scan finished.",
+    );
   });
 });

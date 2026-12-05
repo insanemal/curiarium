@@ -3,7 +3,7 @@ import { useRef, type KeyboardEvent } from "react";
 import type { Role } from "../../lib/auth";
 import type { ReviewQueueKey } from "../../lib/route";
 import { visibleQueues } from "./queues";
-import { describeQueueCount, formatReviewCount, type ReviewCounts } from "./useReviewCounts";
+import { describeQueueCount, tabCountText, type ReviewCounts } from "./useReviewCounts";
 
 type Props = {
   /** Which queue is open. The row only exists while Review is open, so there is no `activeView`. */
@@ -128,7 +128,7 @@ export default function ReviewQueueTabs({
             {isPending ? (
               <span className="review-tab-spinner" aria-hidden="true" />
             ) : (
-              <span className="sidebar-count">{formatReviewCount(count)}</span>
+              <span className="sidebar-count">{tabCountText(queue.key, count)}</span>
             )}
           </button>
         );

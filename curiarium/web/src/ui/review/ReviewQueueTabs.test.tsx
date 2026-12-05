@@ -489,25 +489,45 @@ describe("ReviewQueueTabs operations queue", () => {
     expect(onSelect).toHaveBeenCalledWith("operations");
   });
 
-  it("announces the operations count in its title, dash and in-flight included", () => {
+  it("prints the unit in the operations pill, so it cannot read as a decision count", () => {
+    // The tab, the h1 pill and the summary all count work in flight; a bare
+    // "1" here would look like a fifth decision count.
     const { unmount } = render(
       <ReviewQueueTabs
         role="viewer"
-        counts={{ bundles: null, imports: null, missing: null, trash: null, operations: 2 }}
+        counts={{ bundles: null, imports: null, missing: null, trash: null, operations: 1 }}
       />,
     );
-
+    expect(badgeOf(screen.getByTestId("review-count-operations")).textContent).toBe(
+      "1 in flight",
+    );
     expect(screen.getByTestId("review-count-operations").getAttribute("title")).toBe(
-      "2 operations in flight",
+      "1 operation in flight",
     );
     unmount();
 
-    // Never opened: a dash, not a fabricated zero.
+    render(
+      <ReviewQueueTabs
+        role="viewer"
+        counts={{ bundles: null, imports: null, missing: null, trash: null, operations: 0 }}
+      />,
+    );
+    expect(badgeOf(screen.getByTestId("review-count-operations")).textContent).toBe(
+      "0 in flight",
+    );
+  });
+
+  it("keeps the operations pill's unknown count a bare en dash", () => {
+    // A dash plus a unit would claim a measurement the queue has not made.
     render(
       <ReviewQueueTabs
         role="viewer"
         counts={{ bundles: null, imports: null, missing: null, trash: null, operations: null }}
       />,
+    );
+
+    expect(badgeOf(screen.getByTestId("review-count-operations")).textContent).toBe(
+      "\u2013",
     );
     expect(screen.getByTestId("review-count-operations").getAttribute("title")).toBe(
       "Count unavailable",

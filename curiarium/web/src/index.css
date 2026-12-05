@@ -1384,6 +1384,81 @@ html, body, #root { height: 100%; }
     padding-block: var(--mv-density-row-pad-y);
   }
 
+  /* The operations ledger reuses the Library's table grammar under its own
+     name, so a concurrent lane's rules cannot collide semantically. The header
+     is sticky for the same reason the bundle table's is: it is the scroll
+     window's one fixed line. */
+  [data-operations-table] thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--mv-surface-0);
+  }
+
+  /* The row's vertical air is the density token's, as in the bundle table; the
+     shared shell fixes the line, this is the padding above and below it. */
+  [data-operations-table] tbody td {
+    padding-block: var(--mv-density-row-pad-y);
+  }
+
+  /* The expanded narration's cell: `.table td` truncates every cell to one
+     ellipsised line, which a facts list and a step list must not inherit. */
+  [data-operations-table] td.op-detail {
+    white-space: normal;
+    max-width: none;
+    overflow: visible;
+    padding: var(--mv-space-2) var(--mv-space-2) var(--mv-space-3);
+  }
+
+  /* The submitted/started/finished/ID facts: one wrapping row of label-value
+     pairs, the label dimmed and the value's digits aligned. */
+  .op-facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--mv-space-1) var(--mv-space-6);
+    margin: 0;
+    font-size: var(--mv-text-xs);
+  }
+  .op-fact dt { color: var(--mv-text-subtle); }
+  .op-fact dd {
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* The server's own step narration, one badge-and-sentence row per step. */
+  .op-steps {
+    display: flex;
+    flex-direction: column;
+    gap: var(--mv-space-1);
+    margin: var(--mv-space-2) 0 0;
+    padding-left: var(--mv-space-4);
+    font-size: var(--mv-text-xs);
+    color: var(--mv-text-muted);
+  }
+  .op-steps li {
+    display: flex;
+    align-items: baseline;
+    gap: var(--mv-space-2);
+  }
+
+  /* The active row's progress track. No animation: the fill is repainted by a
+     1.5 s poll, and an animated bar would restart on every re-render rather
+     than advance. */
+  .op-progress {
+    display: inline-block;
+    width: 120px;
+    height: 4px;
+    border-radius: var(--mv-radius-pill);
+    background: var(--mv-surface-sunken);
+    overflow: hidden;
+    vertical-align: middle;
+  }
+  .op-progress-fill {
+    display: block;
+    height: 100%;
+    background: var(--mv-accent);
+  }
+
   .review-check {
     @apply grid h-4 w-4 shrink-0 place-items-center rounded border;
     border-color: var(--mv-border-strong);
