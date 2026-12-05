@@ -382,6 +382,37 @@ describe("BundleDetailPanel create door", () => {
     expect(screen.getByRole("button", { name: /^Extract and create / })).toBeTruthy();
   });
 
+  it("puts the archive row's one action above the plan it approves", async () => {
+    // Catches the mutation this order exists for: the action is rendered after the
+    // whole narration again, so the row's ONE outcome falls under the fold (the
+    // archive primary measured y=1419 in a 900px viewport).
+    renderPanel({
+      row: makeRow({
+        status: "blocked",
+        blocked_reason: "archive_only",
+        archive: { rel_path: "import/Moai.zip", twin_verified: false },
+      }),
+    });
+
+    // The archive door plans on mount, so the review arrives asynchronously.
+    const heading = await screen.findByRole("heading", { name: "What will happen" });
+    // Scoped to the primary slot: this pane ALSO renders its own
+    // `.review-detail-actions` for its secondary controls, so an unscoped count
+    // would be the wrong assertion.
+    const primary = document.querySelector("[data-bundle-primary]") as HTMLElement;
+    expect(primary.contains(heading)).toBe(true);
+
+    const actions = Array.from(primary.querySelectorAll(".review-detail-actions"));
+    expect(actions).toHaveLength(1);
+    const primaries = within(actions[0] as HTMLElement).getAllByRole("button");
+    expect(primaries).toHaveLength(1);
+    expect(primaries[0].textContent).toMatch(/^Extract and create /);
+
+    expect(
+      primaries[0].compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
   it("shuts the door while a write owns the queue, and plans nothing", () => {
     renderPanel({ actionsLocked: true });
 

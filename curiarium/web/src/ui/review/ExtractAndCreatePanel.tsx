@@ -22,6 +22,9 @@ type Props = {
   onChanged?: () => void;
   /** Session expiry is the host's news, not this panel's. */
   onUnauthorized?: () => void;
+  /** Only the bundle detail door asks for the action-above-narration order; the
+   *  default keeps this panel's other host unchanged. */
+  actionFirst?: boolean;
 };
 
 /** The news an undo answers with, in the host's toast. The extracted files
@@ -53,7 +56,7 @@ function announceUndo(answer: OperationUndo): void {
  * A viewer renders nothing at all: no wrapper, no layout track, no request.
  */
 export default function ExtractAndCreatePanel(props: Props): React.ReactElement | null {
-  const { archivePath, canContribute, name, onChanged, onUnauthorized } = props;
+  const { archivePath, canContribute, name, onChanged, onUnauthorized, actionFirst } = props;
   const trimmedName = (name ?? "").trim();
   // An empty list means "the whole archive": the plan is then asked with no
   // `entries` key, so the default extract is byte-identical to the pre-picker
@@ -72,6 +75,7 @@ export default function ExtractAndCreatePanel(props: Props): React.ReactElement 
       onChanged={onChanged}
       onUnauthorized={onUnauthorized}
       dataPrefix="extract"
+      reviewActionFirst={actionFirst === true}
       onUndo={announceUndo}
       render={run =>
         run.plan ? (

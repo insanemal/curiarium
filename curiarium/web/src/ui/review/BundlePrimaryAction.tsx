@@ -106,6 +106,11 @@ export default function BundlePrimaryAction({
           }}
           onUndo={onArranged}
           onUnauthorized={onUnauthorized}
+          // The row's ONE outcome must be visible WITHOUT scrolling past the
+          // plan it approves (the archive row measured y=1419, ~650px of
+          // narration under a 900px fold). The split, guided and project-page
+          // doors deliberately keep the narration-first order.
+          reviewActionFirst
         />
       );
       break;
@@ -118,6 +123,9 @@ export default function BundlePrimaryAction({
             name={name}
             onChanged={onArchiveCreated}
             onUnauthorized={onUnauthorized}
+            // Same reason as the ready door above: this row's ONE action is the
+            // outcome, so it sits above the narration it approves.
+            actionFirst
           />
         ) : null;
       break;

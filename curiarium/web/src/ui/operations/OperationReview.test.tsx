@@ -322,4 +322,74 @@ describe("OperationReview", () => {
       true,
     );
   });
+
+  it("renders the action above the narration when the door asks for it", () => {
+    // Catches the mutation this prop exists for: the action is rendered after the
+    // whole narration again, so the bundle row's ONE outcome falls under the fold.
+    const plan = makePlan({
+      workflow: "extract-and-create",
+      steps: [{ index: 0, op: "extract", summary: "extract the archive" }],
+      review: makeReview({
+        workflow: "extract-and-create",
+        members: 14,
+        creates: 1,
+        excluded: [{ path: "import/Moai.zip", reason: "holds no model" }],
+      }),
+    });
+    const { container } = render(
+      <OperationReview
+        plan={plan}
+        actionLabel="Extract and create 'Moai' from 14 files"
+        busy={false}
+        onConfirm={vi.fn()}
+        dataPrefix="review"
+        actionFirst
+      >
+        <span data-review-picker="true">the picker</span>
+      </OperationReview>,
+    );
+
+    const action = container.querySelector("[data-review-action-button]") as HTMLElement;
+    const heading = screen.getByRole("heading", { name: "What will happen" });
+    expect(action).toBeTruthy();
+    expect(action.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The picker the door owns stays where it was: this seam moves the action only.
+    expect(container.querySelector("[data-review-picker]")).toBeTruthy();
+  });
+
+  it("keeps the action after the narration by default, so no other door moves", () => {
+    // Catches the mutation of the default: every door's action moved, so the
+    // project page / split / guided doors changed too.
+    const plan = makePlan({
+      workflow: "extract-and-create",
+      steps: [{ index: 0, op: "extract", summary: "extract the archive" }],
+      review: makeReview({
+        workflow: "extract-and-create",
+        members: 14,
+        creates: 1,
+        excluded: [{ path: "import/Moai.zip", reason: "holds no model" }],
+      }),
+    });
+    const { container } = render(
+      <OperationReview
+        plan={plan}
+        actionLabel="Extract and create 'Moai' from 14 files"
+        busy={false}
+        onConfirm={vi.fn()}
+        dataPrefix="review"
+      />,
+    );
+
+    const action = container.querySelector("[data-review-action-button]");
+    const excludedHeading = screen.getByRole("heading", { name: "What is excluded" });
+    expect(action).toBeTruthy();
+    expect(
+      excludedHeading.compareDocumentPosition(action as Node) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    // And it is the group's LAST child, which is where every door but the bundle's
+    // finds it.
+    expect(container.querySelector(".review-detail-actions")?.parentElement?.lastElementChild).toBe(
+      container.querySelector(".review-detail-actions"),
+    );
+  });
 });

@@ -296,6 +296,9 @@ type Props = {
   render?: (run: OperationRun) => React.ReactNode;
   /** The door's attribute namespace: "split" yields data-split-* etc. */
   dataPrefix?: string;
+  /** The door's order: its one action above the plan narration. The bundle door's
+   *  archive/ready rows ask for it; every other door leaves it false. */
+  reviewActionFirst?: boolean;
   /** Fired after a CONFIRMED undo, with the server's answer, so the door can
    *  announce what was folded back. `undone: false` is not a change and does not
    *  fire. */
@@ -426,6 +429,7 @@ export default function OperationPanel(props: Props): React.ReactElement | null 
     triggerSize = "default",
     onOperation,
     injectedRun,
+    reviewActionFirst,
   } = props;
 
   // An injected run is the host's, so this panel plans nothing of its own. The
@@ -558,10 +562,12 @@ export default function OperationPanel(props: Props): React.ReactElement | null 
       active === container ||
       (active instanceof HTMLElement && active.matches(":disabled"));
     if (!orphaned) return;
-    // The stage's ONE action is its home when it has one: a door's own controls
-    // (the entry picker) sit BEFORE the action in document order, and landing on
-    // one of those would make the operator walk past the button the stage exists
-    // for.
+    // The stage's ONE action is its home when it has one. A door's own controls
+    // (the entry picker) usually sit BEFORE the action in document order, and
+    // landing on one of those would make the operator walk past the button the
+    // stage exists for; with `reviewActionFirst` the action is FIRST in document
+    // order and the picker follows it. Either way the selector lands on the
+    // action, so the order is the door's choice and this home does not change.
     const action = container.querySelector<HTMLElement>(
       `[data-${prefix}-action-button]:not([disabled])`,
     );
@@ -716,6 +722,7 @@ export default function OperationPanel(props: Props): React.ReactElement | null 
           busy={controlsOff}
           onConfirm={() => void run.submit()}
           dataPrefix={prefix}
+          actionFirst={reviewActionFirst === true}
         >
           {extra}
         </OperationReview>

@@ -28,6 +28,10 @@ import {
  *
  * `children` is the door's own controls (the archive entry picker), rendered
  * after the facts and before the action, inside the same group.
+ *
+ * `actionFirst` is the ORDER of the door's one action: the default renders it
+ * after the whole narration, and only the bundle detail door asks for its action
+ * above the plan it approves - the words stay `operationView`'s either way.
  */
 
 type Props = {
@@ -42,6 +46,12 @@ type Props = {
   /** Extra controls the door owns (the archive entry picker). Rendered after the
    *  facts and before the action, inside the group. */
   children?: React.ReactNode;
+  /** The bundle door's order only: the row's one action sits ABOVE the plan
+   *  narration it approves. Measured, the archive row's primary landed at y=1419
+   *  with ~650px of narration below the facts - under the fold of a 900px
+   *  viewport, so the one thing the operator came to press was out of sight.
+   *  Default `false`, so no other door moves. */
+  actionFirst?: boolean;
 };
 
 /** The census is printed in the order the scan walks the roles, so two workflows
@@ -75,7 +85,7 @@ function roleLine(role: string, count: number): string {
 }
 
 export default function OperationReview(props: Props): React.ReactElement {
-  const { plan, actionLabel, busy, onConfirm, dataPrefix, children } = props;
+  const { plan, actionLabel, busy, onConfirm, dataPrefix, children, actionFirst } = props;
   const review = plan.review;
 
   // The door's attribute namespace, built once: every tag below is mechanical.
@@ -94,6 +104,23 @@ export default function OperationReview(props: Props): React.ReactElement {
   const coverLine = extractCoverLine(review.cover);
   const existingName = (review.existing_project_name ?? "").trim();
 
+  // Hoisted so the ONE action renders in exactly one place, whichever order the
+  // door asks for: a second copy would be a second confirm over one plan.
+  const action =
+    actionLabel !== null ? (
+      <div className="review-detail-actions">
+        <button
+          type="button"
+          className="text-xs px-2.5 py-1.5 rounded-md bg-accent disabled:opacity-60"
+          {...flag("action-button")}
+          disabled={busy}
+          onClick={onConfirm}
+        >
+          {actionLabel}
+        </button>
+      </div>
+    ) : null;
+
   return (
     <div
       className="review-detail-facts"
@@ -101,6 +128,8 @@ export default function OperationReview(props: Props): React.ReactElement {
       aria-label={`${workflowLabel(plan.workflow)} review`}
       {...flag("plan")}
     >
+      {actionFirst === true && action}
+
       <h3 className="text-sm font-semibold">What will happen</h3>
       <ul className="flex flex-col gap-1">
         {planSteps(plan).map((summary, index) => (
@@ -205,19 +234,7 @@ export default function OperationReview(props: Props): React.ReactElement {
         ))
       )}
 
-      {actionLabel !== null && (
-        <div className="review-detail-actions">
-          <button
-            type="button"
-            className="text-xs px-2.5 py-1.5 rounded-md bg-accent disabled:opacity-60"
-            {...flag("action-button")}
-            disabled={busy}
-            onClick={onConfirm}
-          >
-            {actionLabel}
-          </button>
-        </div>
-      )}
+      {actionFirst !== true && action}
     </div>
   );
 }
