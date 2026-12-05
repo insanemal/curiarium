@@ -979,16 +979,7 @@ export default function App() {
                         scrollElementRef={mainScrollRef}
                       />
                     )}
-                    {resolvedQueue === "imports" && (
-                      <ImportsReviewView
-                        state={importsReview}
-                        canWrite={canDelete}
-                        onAssetsChanged={handleAssetsChanged}
-                        onFoldersChanged={handleFoldersChanged}
-                        onUnauthorized={handleUnauthorized}
-                        onSelectFolder={handleSelectFolder}
-                      />
-                    )}
+                    {resolvedQueue === "imports" && <ImportsReviewView state={importsReview} />}
                     {resolvedQueue === "missing" && (
                       <MissingFilesReviewView
                         state={libraryScan}
@@ -996,15 +987,12 @@ export default function App() {
                         canDelete={canDelete}
                         missingCount={counts ? counts.missing : null}
                         assetsVersion={assetsVersion}
+                        foldersVersion={folderVersion}
                         onScanChanged={handleScanChanged}
                         onFoldersChanged={handleFoldersChanged}
                         onRefresh={handleAssetsChanged}
                         onAssetsFiled={handleAssetsFiled}
                         onUnauthorized={handleUnauthorized}
-                        slicerSettings={settings.slicer}
-                        engravingSettings={settings.engraving}
-                        previewSettings={settings.previews}
-                        theme={resolvedTheme}
                         scrollElementRef={mainScrollRef}
                       />
                     )}

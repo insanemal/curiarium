@@ -8,6 +8,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 // useAssetList, useBulkActions, SupportingFilesPanel, preview...). It is the
 // same factory AssetGrid.test.tsx uses, kept in step with it.
 vi.mock("../../lib/api", () => ({
+  AssetNotFoundError: class AssetNotFoundError extends Error {},
   UnauthorizedError: class UnauthorizedError extends Error {},
   addProjectAssets: vi.fn(),
   batchDeleteAssets: vi.fn(),
@@ -57,23 +58,6 @@ vi.mock("../LightBurnPreview", () => ({
   default: () => null,
 }));
 
-// The real grid is WRAPPED, not replaced: every existing assertion keeps running
-// against the real component, and its props are recorded so the forwarding
-// contract (`onFoldersChanged`) stays testable here (Mf-9hhd).
-const gridState = vi.hoisted(() => ({ received: null as Record<string, unknown> | null }));
-
-vi.mock("../asset-grid/AssetGrid", async importOriginal => {
-  const actual = await importOriginal<typeof import("../asset-grid/AssetGrid")>();
-  const react = await import("react");
-  const Grid = actual.default;
-  return {
-    default: (props: Record<string, unknown>) => {
-      gridState.received = props;
-      return react.createElement(Grid, props as never);
-    },
-  };
-});
-
 const operationsApi = vi.hoisted(() => ({
   planOperation: vi.fn(),
   submitOperation: vi.fn(),
@@ -86,7 +70,24 @@ vi.mock("../../lib/api/operations", async importOriginal => ({
   listOperations: operationsApi.listOperations,
 }));
 
-import { listAssets, listCreators, listTags } from "../../lib/api";
+// `useAssetActions` starts a per-row Re-scan through the domain module.
+const settingsApi = vi.hoisted(() => ({
+  startLibraryScan: vi.fn(),
+  getLibraryScanStatus: vi.fn(),
+}));
+vi.mock("../../lib/api/settings", async importOriginal => ({
+  ...(await importOriginal<typeof import("../../lib/api/settings")>()),
+  startLibraryScan: settingsApi.startLibraryScan,
+  getLibraryScanStatus: settingsApi.getLibraryScanStatus,
+}));
+
+import {
+  getLibraryScanStatus,
+  listAssets,
+  listCreators,
+  listTags,
+  type Asset,
+} from "../../lib/api";
 import { planOperation, submitOperation } from "../../lib/api/operations";
 import type { LibraryScanStatus } from "../../lib/api/settings";
 import MissingFilesReviewView from "./MissingFilesReviewView";
@@ -99,6 +100,24 @@ const planOperationMock = vi.mocked(planOperation);
 const submitOperationMock = vi.mocked(submitOperation);
 const listTagsMock = vi.mocked(listTags);
 const listCreatorsMock = vi.mocked(listCreators);
+const getLibraryScanStatusMock = vi.mocked(getLibraryScanStatus);
+const startLibraryScanMock = settingsApi.startLibraryScan;
+
+/** One flagged row: the file is gone but the library entry still points at it. */
+const missingAsset: Asset = {
+  id: "a1",
+  name: "Lost bracket",
+  filename: "lost-bracket.stl",
+  mime: "model/stl",
+  size: 2048,
+  tags: [],
+  url: "/api/x",
+  thumb_url: null,
+  supporting_file_count: 0,
+  missing_since: "2026-10-27T11:31:34+00:00",
+  storage_path: "import/part.stl",
+  folder_id: null,
+};
 
 function makeStatus(overrides: Partial<LibraryScanStatus> = {}): LibraryScanStatus {
   return {
@@ -137,12 +156,12 @@ function viewProps(overrides: Partial<ViewProps> = {}): ViewProps {
     canDelete: true,
     missingCount: 0,
     assetsVersion: 0,
+    foldersVersion: 0,
     onRefresh: vi.fn(),
     onAssetsFiled: vi.fn(),
     onScanChanged: vi.fn(),
     onFoldersChanged: vi.fn(),
     onUnauthorized: vi.fn(),
-    theme: "dark",
     ...overrides,
   };
 }
@@ -169,17 +188,24 @@ function emptyStateMarker(container: HTMLElement): string | null {
  *  last scan may claim. Queried on its own so a claim that only survived on a
  *  sibling surface cannot satisfy a header assertion. */
 function headerLabel(): Promise<HTMLElement> {
-  return screen.findByText(/Flagged set from the last|No completed scan is known/);
+  return waitFor(() => {
+    const label = document.querySelector<HTMLElement>(".review-refreshed");
+    if (!label) throw new Error("the header label is not rendered");
+    return label;
+  });
 }
 
 beforeEach(() => {
-  gridState.received = null;
   listAssetsMock.mockReset();
   listAssetsMock.mockResolvedValue({ items: [], hasMore: false });
   listTagsMock.mockReset();
   listTagsMock.mockResolvedValue([]);
   listCreatorsMock.mockReset();
   listCreatorsMock.mockResolvedValue([]);
+  getLibraryScanStatusMock.mockReset();
+  getLibraryScanStatusMock.mockResolvedValue(makeStatus());
+  startLibraryScanMock.mockReset();
+  startLibraryScanMock.mockResolvedValue(makeStatus());
   planOperationMock.mockReset();
   planOperationMock.mockResolvedValue({
     plan_id: "plan-scan",
@@ -258,7 +284,7 @@ describe("MissingFilesReviewView queue", () => {
   it("renders the scan panel and its status", async () => {
     renderView();
 
-    expect(screen.getByText("Files added from outside Curiarium")).toBeTruthy();
+    expect(screen.getByText(/Files you copied into the storage folder/)).toBeTruthy();
     expect(
       await screen.findByText("Last scan: 3 new, 1 known, 0 missing, 0 failed"),
     ).toBeTruthy();
@@ -269,7 +295,7 @@ describe("MissingFilesReviewView scan ownership", () => {
   it("hands the panel's Rescan to the shared operation door", async () => {
     renderView();
 
-    const panel = document.querySelector<HTMLElement>("[data-library-scan]");
+    const panel = document.querySelector<HTMLElement>('[data-scan-surface="panel"]');
     if (!panel) throw new Error("the scan panel is not rendered");
     fireEvent.click(within(panel).getByRole("button", { name: "Rescan storage folder" }));
 
@@ -290,12 +316,15 @@ describe("MissingFilesReviewView scan ownership", () => {
     expect(submitOperation).not.toHaveBeenCalled();
   });
 
-  it("hands the grid the same onFoldersChanged", async () => {
+  it("hands the table the same onFoldersChanged", async () => {
+    listAssetsMock.mockResolvedValue({ items: [missingAsset], hasMore: false });
     const onFoldersChanged = vi.fn();
     renderView({ onFoldersChanged });
 
-    await waitFor(() => expect(gridState.received).not.toBeNull());
-    expect(gridState.received?.onFoldersChanged).toBe(onFoldersChanged);
+    fireEvent.click(await screen.findByRole("button", { name: /^Re-scan/ }));
+
+    await waitFor(() => expect(startLibraryScanMock).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(onFoldersChanged).toHaveBeenCalledTimes(1));
   });
 });
 
@@ -378,18 +407,18 @@ describe("MissingFilesReviewView empty state", () => {
     expect(screen.queryByText(/is on disk/)).toBeNull();
   });
 
-  it("calls an empty filtered result an empty result", async () => {
-    const { container } = renderView();
-    await screen.findByText("Every file an asset points at is on disk.");
+  it("has no filter toolbar: the queue is the table", async () => {
+    listAssetsMock.mockResolvedValue({ items: [missingAsset], hasMore: false });
+    renderView();
 
-    const searchInput = screen.getByRole("searchbox", { name: "Search" }) as HTMLInputElement;
-    fireEvent.change(searchInput, { target: { value: "cube" } });
-    fireEvent.keyDown(searchInput, { key: "Enter" });
-
-    await waitFor(() => expect(listAssetsMock).toHaveBeenCalledTimes(2));
-    expect(listCall(1).q).toBe("cube");
-    expect(container.querySelector("[data-missing-empty-filter]")).toBeTruthy();
-    expect(screen.queryByText("Every file an asset points at is on disk.")).toBeNull();
+    // The columns are the queue's whole grammar; there is no search box that
+    // could narrow the missing set a second way.
+    expect(await screen.findByRole("button", { name: "Sort by Name" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Sort by Size" })).toBeTruthy();
+    expect(screen.getByText("Kind")).toBeTruthy();
+    expect(screen.getByText("Last known path")).toBeTruthy();
+    expect(screen.getByText("Folder")).toBeTruthy();
+    expect(screen.queryByRole("searchbox")).toBeNull();
   });
 });
 
@@ -402,14 +431,41 @@ describe("MissingFilesReviewView contribute permission", () => {
     );
 
     expect(screen.queryByRole("button", { name: "Rescan storage folder" })).toBeNull();
-    expect(screen.getByText("Files added from outside Curiarium")).toBeTruthy();
+    expect(screen.getByText(/Files you copied into the storage folder/)).toBeTruthy();
 
     rerender(<MissingFilesReviewView {...viewProps({ canContribute: true })} />);
 
     // The empty state also carries an action now, so scope this to the panel:
     // the assertion is that the panel owns its own contribute-gated control.
-    const panel = container.querySelector<HTMLElement>("[data-library-scan]");
+    const panel = container.querySelector<HTMLElement>('[data-scan-surface="panel"]');
     if (!panel) throw new Error("the scan panel is not rendered");
     expect(within(panel).getByRole("button", { name: "Rescan storage folder" })).toBeTruthy();
+  });
+
+  it("shows a viewer the scan's failures and nothing to press but Copy", () => {
+    const state = makeState({
+      scan: makeStatus({
+        failed: 2,
+        errors: [
+          "a.stl: IntegrityError: duplicate name",
+          "b.stl: IntegrityError: duplicate name",
+        ],
+      }),
+    });
+    const { container } = render(
+      <MissingFilesReviewView {...viewProps({ state, canContribute: false })} />,
+    );
+
+    // The failure report is a read on the newest `library-scan` row, so a viewer
+    // keeps it; only the write disappears. Scoped to the panel because the queue
+    // carries its own sort and row controls.
+    expect(screen.getByText("2 files failed")).toBeTruthy();
+    expect(screen.getByText("a.stl: IntegrityError: duplicate name")).toBeTruthy();
+    expect(screen.getByText("b.stl: IntegrityError: duplicate name")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy" })).toBeTruthy();
+
+    const panel = container.querySelector<HTMLElement>('[data-scan-surface="panel"]');
+    if (!panel) throw new Error("the scan panel is not rendered");
+    expect(within(panel).queryAllByRole("button")).toHaveLength(0);
   });
 });

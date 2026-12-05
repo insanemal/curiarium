@@ -69,8 +69,9 @@ vi.mock("../lib/api/operations", async importOriginal => ({
   listOperations: vi.fn(async () => []),
 }));
 
-// `useFolderScan` imports `createFolder` from the domain module (the root folder
-// it creates before uploading); the barrel's copy above creates nested ones.
+// `AddFilesDialog` imports `createFolder` from the domain module; the barrel's
+// copy above creates the nested folders `uploadTree` walks. Neither is called
+// from Review now that the local-folder upload lives in Add files.
 vi.mock("../lib/api/folders", () => ({
   createFolder: vi.fn(),
 }));
@@ -142,14 +143,12 @@ vi.mock("./Login", () => ({ default: () => null }));
 
 import App from "./App";
 import { createFolder, getMe, uploadAsset } from "../lib/api";
-import { createFolder as createRootFolder } from "../lib/api/folders";
 import { getMountImportStatus, type MountImportStatus } from "../lib/api/settings";
 import { storeToken } from "../lib/auth";
 import { describeQueueCount } from "./review/useReviewCounts";
 
 const getMountImportStatusMock = vi.mocked(getMountImportStatus);
 const createFolderMock = vi.mocked(createFolder);
-const createRootFolderMock = vi.mocked(createRootFolder);
 const uploadAssetMock = vi.mocked(uploadAsset);
 const getMeMock = vi.mocked(getMe);
 
@@ -296,8 +295,6 @@ beforeEach(() => {
   getMountImportStatusMock.mockResolvedValue(running);
   createFolderMock.mockReset();
   createFolderMock.mockResolvedValue({ id: "folder-nested", name: "nested", tags: [] });
-  createRootFolderMock.mockReset();
-  createRootFolderMock.mockResolvedValue({ id: "folder-workshop", name: "Workshop", tags: [] });
   uploadAssetMock.mockReset();
   uploadAssetMock.mockResolvedValue({ id: "asset-1" });
 });
@@ -466,11 +463,8 @@ describe("App imports coordinator (AC-9)", () => {
 });
 
 describe("App imports folder scan (AC-4)", () => {
-  it("creates the top-level folder, uploads, fires both change signals and lands on it", async () => {
-    // Start INSIDE the queue: the arrival at the new folder must be the upload's
-    // doing, not the initial state. The upload hands the folder id back to App,
-    // which navigates to the folder's own address, so the destination is the
-    // observable rather than a mode flag.
+  it("shows the walk and never a local-folder upload, which lives in Add files now", async () => {
+    // Start INSIDE the queue: the walk is the whole record Review owes.
     startAt("/review/imports");
     await renderApp();
     await screen.findByRole("heading", { name: /^Imports running/ });
@@ -478,36 +472,14 @@ describe("App imports folder scan (AC-4)", () => {
     // mounted here at all.
     expect(screen.queryByRole("complementary", { name: "Main" })).toBeNull();
 
-    const input = document.querySelector('input[type="file"]') as HTMLInputElement | null;
-    if (!input) throw new Error("No folder-scan file input");
-    const file = new File(["stl-bytes"], "part.stl", { type: "model/stl" });
-    Object.defineProperty(file, "webkitRelativePath", { value: "Workshop/part.stl" });
+    expect(screen.getByText("Import in progress")).toBeTruthy();
+    // The local-folder upload left Review for the Library's one Add files dialog.
+    expect(screen.queryByText("Local folder scan")).toBeNull();
 
-    fireEvent.change(input, { target: { files: [file] } });
+    await settle(30);
 
-    // The folder name becomes a top-level folder before the files land in it.
-    await waitFor(() =>
-      expect(createRootFolderMock).toHaveBeenCalledWith("Workshop", [], undefined),
-    );
-    await waitFor(() => expect(uploadAssetMock).toHaveBeenCalledTimes(1));
-    expect(uploadAssetMock.mock.calls[0][0]).toBe(file);
-    expect(uploadAssetMock.mock.calls[0][1]).toEqual({ folder_id: "folder-workshop" });
-
-    // ...and the upload hands the new folder back to App, which lands on it: the
-    // folder's own URL, the folder tree beside the grid, and no queue.
-    await waitFor(() => expect(pathname()).toBe("/library/folders/folder-workshop"));
-    expect(screen.getByRole("complementary", { name: "Main" })).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: /^Imports running/ })).toBeNull();
-    expect(screen.queryByText("Project view")).toBeNull();
-
-    // Both change signals: the assets generation and the folder generation.
-    await waitFor(() =>
-      expect(screen.getByTestId("files-sidebar").dataset.foldersVersion).toBe("1"),
-    );
-    const grid = await screen.findByTestId("asset-grid");
-    expect(grid.dataset.assetsVersion).toBe("1");
-    // The grid is the new folder's, because the URL says so.
-    expect(grid.dataset.folderId).toBe("folder-workshop");
+    expect(createFolderMock).not.toHaveBeenCalled();
+    expect(uploadAssetMock).not.toHaveBeenCalled();
   });
 });
 
@@ -531,7 +503,7 @@ describe("App imports for a viewer", () => {
 
     await settle(30);
 
-    expect(createRootFolderMock).not.toHaveBeenCalled();
+    expect(createFolderMock).not.toHaveBeenCalled();
     expect(uploadAssetMock).not.toHaveBeenCalled();
   });
 });

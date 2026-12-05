@@ -320,7 +320,7 @@ describe("App trash destination (ADR 0011 slice 4)", () => {
     await openTrashQueue();
     await waitFor(() => expect(badgeText()).toBe("2"));
 
-    fireEvent.click(screen.getByRole("button", { name: "Empty trash" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Empty trash/ }));
     // Opening the confirmation is not the purge.
     expect(purgeTrashMock).not.toHaveBeenCalled();
 
@@ -363,7 +363,7 @@ describe("App trash destination (ADR 0011 slice 4)", () => {
       expect(screen.getByRole("button", { name: "Refresh" })).toBeTruthy();
 
       // Hidden, not disabled: a non-admin has no path to the purge at all.
-      expect(screen.queryByRole("button", { name: "Empty trash" })).toBeNull();
+      expect(screen.queryByRole("button", { name: /Empty trash/ })).toBeNull();
       const text = document.body.textContent || "";
       expect(text).not.toContain("Empty trash");
       expect(text).not.toContain("Empty the trash?");

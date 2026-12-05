@@ -33,6 +33,9 @@ type Props = {
   lastRefreshedLabel?: string | null;
   /** Omitted by a queue that polls instead of offering a refresh. */
   onRefresh?: () => void;
+  /** Queue-specific controls rendered in the PageHeader actions slot, beside
+   *  the refresh button. Omitted by every queue that needs none. */
+  actions?: ReactNode;
   refreshing?: boolean;
   /** The refresh button's idle label ("Detect again"). Its busy label is
    *  `Detecting…` when a custom label is given, and the historic
@@ -89,6 +92,7 @@ export default function ReviewQueueView({
   lastRefreshedAt = null,
   lastRefreshedLabel,
   onRefresh,
+  actions,
   refreshing = false,
   refreshLabel,
   meta,
@@ -148,16 +152,21 @@ export default function ReviewQueueView({
           </span>
         }
         actions={
-          onRefresh ? (
-            <button
-              type="button"
-              className="review-refresh"
-              onClick={onRefresh}
-              disabled={refreshing}
-            >
-              {refreshWords}
-            </button>
-          ) : undefined
+          onRefresh === undefined && actions === undefined ? undefined : (
+            <>
+              {onRefresh !== undefined && (
+                <button
+                  type="button"
+                  className="review-refresh"
+                  onClick={onRefresh}
+                  disabled={refreshing}
+                >
+                  {refreshWords}
+                </button>
+              )}
+              {actions}
+            </>
+          )
         }
         meta={inMeta}
       />

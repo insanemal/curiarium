@@ -61,8 +61,9 @@ function renderQueue(state: TrashState, canPurge = true) {
   return render(<TrashQueueView state={state} canPurge={canPurge} />);
 }
 
+/** The trigger reads "Empty trash…" (§6a); the dialog's confirm is the other button. */
 function emptyTrashButton(): HTMLButtonElement {
-  return screen.getByRole("button", { name: "Empty trash" }) as HTMLButtonElement;
+  return screen.getByRole("button", { name: /^Empty trash…?$/ }) as HTMLButtonElement;
 }
 
 function openDialog(state: TrashState, canPurge = true) {
@@ -74,23 +75,65 @@ function openDialog(state: TrashState, canPurge = true) {
 afterEach(cleanup);
 
 describe("TrashQueueView entries", () => {
-  it("AC-1 lists both entry names with their sizes and the entry/size total", () => {
-    renderQueue(makeState());
+  it("AC-1 lists both entries in a real table with name, deleted and size", () => {
+    const { container } = renderQueue(makeState());
 
     expect(screen.getByText("old-folder")).toBeTruthy();
     expect(screen.getByText("bits")).toBeTruthy();
     expect(screen.getByText("2.0 KB")).toBeTruthy();
     expect(screen.getByText("1.0 KB")).toBeTruthy();
     expect(screen.getByText(/2 entries · 3\.0 KB/)).toBeTruthy();
+
+    // §6a: an unpaged, bounded list is a table - not a stack of cards.
+    const table = screen.getByRole("table");
+    expect(container.querySelector("[data-trash-table]")).toBe(table);
+    expect(within(table).getByRole("columnheader", { name: "Name" })).toBeTruthy();
+    expect(within(table).getByRole("columnheader", { name: "Deleted" })).toBeTruthy();
+    expect(within(table).getByRole("columnheader", { name: "Size" })).toBeTruthy();
+    expect(table.querySelectorAll("tbody tr")).toHaveLength(2);
+    // The Deleted column is the entry's own mtime, in the operator's clock.
+    expect(within(table).getByText(new Date(OLD_FOLDER.mtime).toLocaleString())).toBeTruthy();
   });
 
-  it("AC-2 states the empty trash and disables the purge instead of removing it", () => {
+  it("AC-2 states the empty trash and renders no purge control at all", () => {
     const { container } = renderQueue(makeState({ trash: makeList([], { total_size: 0 }) }));
 
-    expect(screen.getByText(/The trash is empty/i)).toBeTruthy();
-    expect(emptyTrashButton().disabled).toBe(true);
+    expect(screen.getByText("Trash is empty")).toBeTruthy();
+    expect(
+      screen.getByText(/Folders you delete wait here until the trash is emptied/),
+    ).toBeTruthy();
+
+    // F11: the control is ABSENT, not disabled. There is nothing to purge, so
+    // there is no toolbar, no button and no header row over an empty tbody.
+    expect(screen.queryByRole("button", { name: /Empty trash/ })).toBeNull();
+    expect(container.querySelector(".review-toolbar")).toBeNull();
+    expect(container.querySelector("[data-trash-table]")).toBeNull();
     // No result box: nothing has been purged in this state.
     expect(container.querySelector(".review-panel")).toBeNull();
+  });
+
+  it("AC-2b the purge is a danger ghost, not the filled destructive primary", () => {
+    renderQueue(makeState());
+
+    const button = emptyTrashButton();
+
+    // The tone says destructive; the confirm dialog is where the press happens.
+    expect(button.classList.contains("btn-danger-ghost")).toBe(true);
+    expect(button.classList.contains("btn-danger")).toBe(false);
+  });
+
+  it("AC-18 the empty trash renders no destructive control even for an admin", () => {
+    const { container } = renderQueue(
+      makeState({ trash: makeList([], { total_size: 0 }) }),
+      true,
+    );
+
+    // Distinct from the role gate: the role ALLOWS the purge here, and the
+    // state is what removes the control.
+    expect(screen.queryByRole("button", { name: /Empty trash/ })).toBeNull();
+    expect(container.querySelector(".btn-danger-ghost")).toBeNull();
+    expect(container.querySelector(".btn-danger")).toBeNull();
+    expect(container.textContent ?? "").not.toContain("Empty trash");
   });
 });
 
@@ -100,11 +143,11 @@ describe("TrashQueueView read states", () => {
     const text = container.textContent ?? "";
 
     expect(screen.getByText("Loading trash…")).toBeTruthy();
-    expect(text).not.toContain("The trash is empty");
+    expect(text).not.toContain("Trash is empty");
     // No count claim: not a total, not a zero, not an entry/size line.
     expect(text).not.toMatch(/\d+ entr/);
     expect(text).not.toContain("·");
-    expect(screen.queryByRole("button", { name: "Empty trash" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Empty trash/ })).toBeNull();
   });
 
   it("AC-4 renders a failed first read with Try again and no empty sentence", async () => {
@@ -117,7 +160,7 @@ describe("TrashQueueView read states", () => {
 
     expect(screen.getByText("Failed to load trash")).toBeTruthy();
     expect(container.querySelector(".review-error")?.getAttribute("role")).toBe("alert");
-    expect(container.textContent ?? "").not.toContain("The trash is empty");
+    expect(container.textContent ?? "").not.toContain("Trash is empty");
 
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
 
@@ -166,7 +209,7 @@ describe("TrashQueueView purge", () => {
     expect(screen.getByText("Some entries could not be removed:")).toBeTruthy();
     expect(screen.getByText("/srv/library/.trash/x: permission denied")).toBeTruthy();
     expect(screen.getByText("bits")).toBeTruthy();
-    expect(container.textContent ?? "").not.toContain("The trash is empty");
+    expect(container.textContent ?? "").not.toContain("Trash is empty");
   });
 
   it("AC-7 says Nothing was removed when the purge removed nothing", () => {
@@ -183,7 +226,7 @@ describe("TrashQueueView purge", () => {
     expect(container.textContent ?? "").not.toContain("0 entries removed");
     // "Some entries" would claim a partial purge that removed nothing.
     expect(container.textContent ?? "").not.toContain("Some entries could not be removed");
-    expect(container.textContent ?? "").not.toContain("The trash is empty");
+    expect(container.textContent ?? "").not.toContain("Trash is empty");
   });
 
   it("AC-8 shows a purge failure inside the open dialog, then as one notice", () => {
@@ -202,7 +245,7 @@ describe("TrashQueueView purge", () => {
 
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText(failing)).toBeTruthy();
-    expect(document.body.textContent ?? "").not.toContain("The trash is empty");
+    expect(document.body.textContent ?? "").not.toContain("Trash is empty");
 
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
@@ -210,7 +253,7 @@ describe("TrashQueueView purge", () => {
     const notice = screen.getByText(failing);
     expect(notice.className).toContain("review-notice");
     // A failed purge is not an empty trash.
-    expect(document.body.textContent ?? "").not.toContain("The trash is empty");
+    expect(document.body.textContent ?? "").not.toContain("Trash is empty");
   });
 
   it("AC-8 leaves the dialog open when the purge resolves false", async () => {
@@ -230,6 +273,26 @@ describe("TrashQueueView purge", () => {
 });
 
 describe("TrashQueueView snapshot notices", () => {
+  it("AC-2c states the snapshot policy as one bullet that names the pattern", () => {
+    const { dialog } = openDialog(
+      makeState({
+        trash: makeList([OLD_FOLDER], {
+          snapshot: {
+            reason: "prepurge",
+            policy: "strict",
+            capability: "available",
+            action: "snapshot",
+            pattern: SNAPSHOT_PATTERN,
+          },
+        }),
+      }),
+    );
+
+    const bullets = dialog.querySelectorAll("ul > li");
+    expect(bullets).toHaveLength(1);
+    expect(bullets[0].textContent).toContain(SNAPSHOT_PATTERN);
+  });
+
   it("AC-9 names the snapshot pattern and the strict refusal clause", async () => {
     const state = makeState({
       trash: makeList([OLD_FOLDER], {
@@ -249,6 +312,8 @@ describe("TrashQueueView snapshot notices", () => {
     ).toBeTruthy();
     expect(screen.getByText(SNAPSHOT_PATTERN).tagName).toBe("CODE");
     expect(screen.getByText(/the purge is refused and nothing is deleted/)).toBeTruthy();
+    // One bullet, not three paragraphs of branch prose.
+    expect(screen.getByRole("dialog").querySelectorAll("ul > li")).toHaveLength(1);
 
     const confirmButton = screen.getByRole("button", {
       name: "Empty trash permanently",
@@ -278,6 +343,7 @@ describe("TrashQueueView snapshot notices", () => {
     expect(screen.getByText(/because the volume is a network mount/)).toBeTruthy();
     expect(screen.getByText(/still goes ahead/)).toBeTruthy();
     expect(screen.getByText(/recorded in the audit log/)).toBeTruthy();
+    expect(screen.getByRole("dialog").querySelectorAll("ul > li")).toHaveLength(1);
   });
 
   it("AC-11 refuses the purge entirely when no snapshot can be taken", () => {
@@ -298,6 +364,7 @@ describe("TrashQueueView snapshot notices", () => {
       /this deployment refuses to empty the trash without one\. Nothing will be deleted/,
     );
     expect(refusal.className).toContain("text-danger");
+    expect(screen.getByRole("dialog").querySelectorAll("ul > li")).toHaveLength(1);
 
     const confirmButton = screen.getByRole("button", {
       name: "Empty trash permanently",
@@ -350,7 +417,7 @@ describe("TrashQueueView role gate", () => {
     const state = makeState();
     const { container } = renderQueue(state, false);
 
-    expect(screen.queryByRole("button", { name: "Empty trash" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Empty trash/ })).toBeNull();
     expect(container.textContent ?? "").not.toContain("Empty trash");
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(state.purge).not.toHaveBeenCalled();
