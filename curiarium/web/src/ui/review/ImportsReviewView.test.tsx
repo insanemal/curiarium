@@ -104,9 +104,13 @@ describe("ImportsReviewView idle state (AC-3)", () => {
     expect(headerCount().textContent).toBe("0");
   });
 
-  it("says a never-ran queue in one line, with no heading above it", () => {
-    renderView(makeState({ status: null, loading: false, error: null }));
+  it("says a never-ran queue in one line, with no panel and no heading", () => {
+    const { container } = renderView(makeState({ status: null, loading: false, error: null }));
 
+    // One line, and no card around it: a panel of prose for a state with no
+    // data is the box the design forbids (F12).
+    expect(container.querySelector(".review-panel")).toBeNull();
+    expect(screen.queryByRole("heading", { name: /mount import/i })).toBeNull();
     expect(
       screen.getByText(
         "No mounted import has run. Imports from mounted folders appear here while they walk.",

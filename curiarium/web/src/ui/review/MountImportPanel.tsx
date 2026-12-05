@@ -1,3 +1,5 @@
+import type { ReactElement } from "react";
+
 import type { MountImportStatus } from "../../lib/api/settings";
 import {
   countsLine,
@@ -98,33 +100,50 @@ function FinishedWalk({ status }: { status: MountImportStatus }) {
 /**
  * The newest mounted import inside the Imports running queue. The queue's header
  * already carries the title, count and Refresh, so this panel only states the
- * walk itself - and, before any walk has ever run, one idle line saying so.
+ * walk itself. It has five states:
+ *
+ * - never ran (no row read yet): one line of text, no panel around it;
+ * - never ran as the API's empty ledger row: the same one line;
+ * - loading the first read: a line inside the panel;
+ * - the first read failed: the error and its `Try again`, inside the panel;
+ * - the walk itself: in flight, or finished with the facts off its ledger row.
  *
  * "Never run" is the empty ledger row too: with no `mount-import` operation the
  * API answers a status whose own `status` is null, and its zeroed counters are
- * not a walk that found nothing, so that row reads as the idle line alone.
+ * not a walk that found nothing, so that row says the same single sentence.
  *
  * The walk is an operation in the shared ledger now, so the copy says so: there
  * is no run history to page and no live overlay to fill in, only one row whose
  * step reports its totals when it finishes.
  */
-export default function MountImportPanel({ state }: { state: MountImportState }) {
+export default function MountImportPanel({
+  state,
+}: {
+  state: MountImportState;
+}): ReactElement {
   const { status, loading, error } = state;
   const walking = status !== null && status.running;
   const emptyLedger = status !== null && neverRan(status);
 
+  // Never ran, in either shape, is a state with no data: one line of text and
+  // no card. A bordered panel of prose for a state that owes no facts is the
+  // box the design forbids (F12) - the container belongs to a walk that ran.
+  const idle = emptyLedger || (status === null && !loading && !error);
+  if (idle) {
+    return <p className="text-sm opacity-80">{NEVER_RAN}</p>;
+  }
+
   return (
     <div className="review-panel">
       {walking && <RunningWalk status={status} />}
-      {status && !walking && !emptyLedger && (
+      {status && !walking && (
         <div className="flex flex-col gap-1">
           <p className="text-sm font-medium">No walk currently running</p>
           <FinishedWalk status={status} />
         </div>
       )}
-      {emptyLedger && <p className="text-sm opacity-70">{NEVER_RAN}</p>}
-      {!status && loading && <p className="text-sm">Loading the mount import...</p>}
-      {!status && !loading && error && (
+      {status === null && loading && <p className="text-sm">Loading the mount import...</p>}
+      {status === null && !loading && error && (
         <div className="flex flex-col gap-1">
           <p className="text-sm text-danger">{error}</p>
           <div>
@@ -139,7 +158,6 @@ export default function MountImportPanel({ state }: { state: MountImportState })
           </div>
         </div>
       )}
-      {!status && !loading && !error && <p className="text-sm opacity-70">{NEVER_RAN}</p>}
     </div>
   );
 }

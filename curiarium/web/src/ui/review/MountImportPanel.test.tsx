@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, type RenderResult } from "@testing-library/react";
 
 import type { MountImportStatus } from "../../lib/api/settings";
 import MountImportPanel from "./MountImportPanel";
@@ -43,8 +43,19 @@ function makeState(overrides: Partial<MountImportState> = {}): MountImportState 
   };
 }
 
-function renderPanel(state: MountImportState): void {
-  render(<MountImportPanel state={state} />);
+function renderPanel(state: MountImportState): RenderResult {
+  return render(<MountImportPanel state={state} />);
+}
+
+/** The idle sentence is a line of text and nothing else: no card around it, no
+ *  heading above it. A bordered panel of prose for a state with no data is the
+ *  defect the design names (F12); the container belongs to a walk that ran. */
+function expectIdleLineAlone(container: HTMLElement): void {
+  expect(container.querySelector(".review-panel")).toBeNull();
+  expect(screen.queryByRole("heading")).toBeNull();
+  const line = screen.getByText(NEVER_RAN);
+  expect(line.tagName).toBe("P");
+  expect(line.className).toBe("text-sm opacity-80");
 }
 
 /** The sentence the ticket pins, verbatim. */
@@ -78,21 +89,19 @@ describe("MountImportPanel", () => {
     expect(document.body.textContent || "").not.toMatch(/update live/i);
   });
 
-  it("shows one line before any walk has been recorded", () => {
-    renderPanel(makeState());
+  it("shows one plain line, with no panel and no heading, before any walk has been recorded", () => {
+    const { container } = renderPanel(makeState());
 
-    expect(
-      screen.getByText(
-        "No mounted import has run. Imports from mounted folders appear here while they walk.",
-      ),
-    ).toBeTruthy();
+    expectIdleLineAlone(container);
     expect(screen.queryByText("No walk currently running")).toBeNull();
     expect(screen.queryByText(/One is recorded/)).toBeNull();
   });
 
-  it("shows a loading line instead of the empty state while the first fetch runs", () => {
-    renderPanel(makeState({ loading: true, loaded: false }));
+  it("shows a loading line inside the panel instead of the empty state while the first fetch runs", () => {
+    const { container } = renderPanel(makeState({ loading: true, loaded: false }));
 
+    // The panel is not deleted everywhere: a first read still has a surface.
+    expect(container.querySelector(".review-panel")).not.toBeNull();
     expect(screen.getByText("Loading the mount import...")).toBeTruthy();
     expect(
       screen.queryByText(
@@ -102,14 +111,15 @@ describe("MountImportPanel", () => {
     expect(screen.queryByText("No walk currently running")).toBeNull();
   });
 
-  it("surfaces the fetch error instead of the empty state", () => {
-    renderPanel(
+  it("surfaces the fetch error inside the panel, with its retry, instead of the empty state", () => {
+    const { container } = renderPanel(
       makeState({
         loaded: false,
         error: "The mount import status is unavailable.",
       }),
     );
 
+    expect(container.querySelector(".review-panel")).not.toBeNull();
     expect(screen.getByText("The mount import status is unavailable.")).toBeTruthy();
     expect(
       screen.queryByText(
@@ -148,12 +158,14 @@ describe("MountImportPanel", () => {
 
 describe("MountImportPanel running state", () => {
   it("says the counters are reported when the walk finishes, and prints none of them", () => {
-    renderPanel(
+    const { container } = renderPanel(
       makeState({
         status: makeStatus({ status: "running", running: true, outcome: null, finished_at: null }),
       }),
     );
 
+    // A walk in flight is a running panel, not the idle line.
+    expect(container.querySelector(".review-panel")).not.toBeNull();
     expect(screen.getByText("Import in progress")).toBeTruthy();
     expect(screen.getByText("Copied into storage")).toBeTruthy();
     expect(screen.getByText(COUNTERS_LATER)).toBeTruthy();
@@ -182,9 +194,11 @@ describe("MountImportPanel running state", () => {
 });
 
 describe("MountImportPanel finished states", () => {
-  it("summarises a succeeded walk with its counters line", () => {
-    renderPanel(makeState({ status: makeStatus() }));
+  it("summarises a succeeded walk with its counters line, inside the panel", () => {
+    const { container } = renderPanel(makeState({ status: makeStatus() }));
 
+    // A walk that ran is facts, and facts keep the container.
+    expect(container.querySelector(".review-panel")).not.toBeNull();
     expect(screen.getByText("Succeeded")).toBeTruthy();
     expect(screen.getByText("Copied into storage")).toBeTruthy();
     expect(screen.getByText("7 discovered, 4 registered, 3 skipped, 0 failed")).toBeTruthy();
@@ -302,8 +316,8 @@ describe("MountImportPanel idle state (AC-3)", () => {
   it("renders the idle line alone for the empty ledger row the real API answers", () => {
     // The wire answers the empty status, not a 404: every field is null and
     // every counter is zero. Those zeroes are a row that never ran, so the
-    // panel owes the same one line as before the first read - nothing more.
-    renderPanel(
+    // panel owes the same one plain line as before the first read - nothing more.
+    const { container } = renderPanel(
       makeState({
         status: makeStatus({
           status: null,
@@ -327,7 +341,7 @@ describe("MountImportPanel idle state (AC-3)", () => {
       }),
     );
 
-    expect(screen.getByText(NEVER_RAN)).toBeTruthy();
+    expectIdleLineAlone(container);
     expect(screen.queryByText("No walk currently running")).toBeNull();
     expect(screen.queryByText("No walk recorded")).toBeNull();
     expect(screen.queryByText("Mode not recorded")).toBeNull();
