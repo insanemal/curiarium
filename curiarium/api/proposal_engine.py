@@ -181,10 +181,11 @@ MACOSX_ROOT = "__macosx"
 # The licence table is ported by VALUE from the detector this engine replaced. A
 # known token maps to (display, URL); an unknown token keeps its own text and
 # gets NO URL. A guessed licence link is a legal statement this engine is not
-# entitled to make.
+# entitled to make. That covers a token naming the licence FAMILY but no version;
+# see the `cc` entry below.
 _CREATIVE_COMMONS = "https://creativecommons.org/licenses/"
 _CC0_URL = "https://creativecommons.org/publicdomain/zero/1.0/"
-LICENCE_TABLE: Dict[str, Tuple[str, str]] = {
+LICENCE_TABLE: Dict[str, Tuple[str, Optional[str]]] = {
     "cc_by": ("CC BY", f"{_CREATIVE_COMMONS}by/4.0/"),
     "cc_by_sa": ("CC BY-SA", f"{_CREATIVE_COMMONS}by-sa/4.0/"),
     "cc_by_nc": ("CC BY-NC", f"{_CREATIVE_COMMONS}by-nc/4.0/"),
@@ -197,6 +198,19 @@ LICENCE_TABLE: Dict[str, Tuple[str, str]] = {
     "cc0": ("CC0", _CC0_URL),
     "cc_zero": ("CC0", _CC0_URL),
     "public_domain": ("CC0", _CC0_URL),
+    # A token that names the licence FAMILY but not a version gets a display and
+    # deliberately NO url: `cc` is 41 rows of the reference library saying "some
+    # Creative Commons licence", and linking .../by/4.0/ would assert a version
+    # and a deed the uploader never stated.
+    "cc": ("CC (version not given)", None),
+    "cc_sa": ("CC BY-SA", f"{_CREATIVE_COMMONS}by-sa/4.0/"),
+    "pd0": ("CC0", _CC0_URL),
+    # Thingiverse's prose display names for the same deeds as the short tokens.
+    "creative_commons_attribution": ("CC BY", f"{_CREATIVE_COMMONS}by/4.0/"),
+    "creative_commons_attribution_share_alike": ("CC BY-SA", f"{_CREATIVE_COMMONS}by-sa/4.0/"),
+    "creative_commons_attribution_non_commercial": ("CC BY-NC", f"{_CREATIVE_COMMONS}by-nc/4.0/"),
+    "creative_commons_attribution_non_commercial_share_alike": ("CC BY-NC-SA", f"{_CREATIVE_COMMONS}by-nc-sa/4.0/"),
+    "creative_commons_attribution_no_derivatives": ("CC BY-ND", f"{_CREATIVE_COMMONS}by-nd/4.0/"),
 }
 _TOKEN_SEPARATORS = re.compile(r"[\s\-]+")
 
