@@ -215,6 +215,54 @@ def test_a_record_with_nothing_is_never_applied() -> None:
     assert fields == ()
 
 
+# --- the door's licence verdict, per row -----------------------------------
+#
+# `licence_from_page` is where normalisation happens, so it is what writes the
+# record; `fills` then reports which fields the row actually took. A caller can
+# therefore say per row whether the door normalised a token or linked one, and
+# the three cases below are the three things it can honestly do.
+
+
+def door_record(token: str) -> dict:
+    """The cache record the door itself would write for a page stating `token`."""
+    licence, licence_url = bundle_enrich.licence_from_page(token)
+    facts = bundle_enrich.PageFacts(creator=None, licence=licence, licence_url=licence_url)
+    return bundle_enrich.record_from_page(facts, "https://www.thingiverse.com/thing:5390184", "2026-11-05T00:00:00+00:00")
+
+
+def test_the_door_normalises_a_versionless_token_and_offers_no_link() -> None:
+    values, fields = bundle_enrich.fills(None, None, None, door_record("cc"))
+
+    # The door says per row that it normalised the label and did NOT invent a link:
+    # `cc` names a licence family with no version, so a deed URL would be a guess.
+    assert values == {"creator": None, "licence": "CC (version not given)", "licence_url": None}
+    assert fields == ("licence",)
+
+
+def test_the_door_writes_a_linked_token_as_one_pair() -> None:
+    assert bundle_enrich.licence_from_page("cc-sa") == (
+        "CC BY-SA", "https://creativecommons.org/licenses/by-sa/4.0/"
+    )
+
+    values, fields = bundle_enrich.fills(None, None, None, door_record("cc-sa"))
+
+    # A recognised token carries a version, so the label and the link are one pair.
+    assert values["licence_url"] == "https://creativecommons.org/licenses/by-sa/4.0/"
+    assert fields == ("licence", "licence_url")
+
+
+def test_the_door_writes_an_unrecognised_token_verbatim_with_no_link() -> None:
+    assert bundle_enrich.licence_from_page("WTFPL") == ("WTFPL", None)
+
+    values, fields = bundle_enrich.fills(None, None, None, door_record("WTFPL"))
+
+    # An unrecognised licence is a real licence we do not know: inventing a label or
+    # a link would be inventing data, so the token is stored as the page spelled it.
+    assert values["licence"] == "WTFPL"
+    assert values["licence_url"] is None
+    assert fields == ("licence",)
+
+
 def test_the_cache_record_carries_no_cookie_and_no_body() -> None:
     facts = bundle_enrich.PageFacts(creator="P1lotz", licence="CC BY-NC-SA", licence_url="https://example.test/deed")
 

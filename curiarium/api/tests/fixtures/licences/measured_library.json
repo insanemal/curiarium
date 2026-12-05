@@ -1,0 +1,16 @@
+{
+  "_source": "Measured on the 152-project reference library: the 11 distinct non-null licence values it actually stores, with their row counts summing to 90; the remaining 62 projects record no licence at all (NULL).",
+  "entries": {
+    "cc": {"display": "CC (version not given)", "url": null, "rows": 41},
+    "CC BY-NC-SA": {"display": "CC BY-NC-SA", "url": "https://creativecommons.org/licenses/by-nc-sa/4.0/", "rows": 13},
+    "CC BY-NC": {"display": "CC BY-NC", "url": "https://creativecommons.org/licenses/by-nc/4.0/", "rows": 12},
+    "cc-sa": {"display": "CC BY-SA", "url": "https://creativecommons.org/licenses/by-sa/4.0/", "rows": 8},
+    "Creative Commons - Attribution": {"display": "CC BY", "url": "https://creativecommons.org/licenses/by/4.0/", "rows": 6},
+    "Creative Commons - Attribution - Share Alike": {"display": "CC BY-SA", "url": "https://creativecommons.org/licenses/by-sa/4.0/", "rows": 2},
+    "Creative Commons - Attribution - Non-Commercial - Share Alike": {"display": "CC BY-NC-SA", "url": "https://creativecommons.org/licenses/by-nc-sa/4.0/", "rows": 2},
+    "Creative Commons - Attribution - Non-Commercial": {"display": "CC BY-NC", "url": "https://creativecommons.org/licenses/by-nc/4.0/", "rows": 2},
+    "CC BY-NC-ND": {"display": "CC BY-NC-ND", "url": "https://creativecommons.org/licenses/by-nc-nd/4.0/", "rows": 2},
+    "pd0": {"display": "CC0", "url": "https://creativecommons.org/publicdomain/zero/1.0/", "rows": 1},
+    "Creative Commons - Attribution - No Derivatives": {"display": "CC BY-ND", "url": "https://creativecommons.org/licenses/by-nd/4.0/", "rows": 1}
+  }
+}

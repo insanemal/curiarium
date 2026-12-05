@@ -798,7 +798,7 @@ def test_the_rule_set_stamp_is_pinned_so_a_table_edit_cannot_go_unnoticed() -> N
     assert proposal_engine.RULE_SET_VERSION == "2"
     assert proposal_engine.RULE_SET_STAMP == proposal_engine.rule_set_stamp()
     assert proposal_engine.RULE_SET_STAMP == (
-        "061c9b969c3f5debe357fe8ff96f5e29857a8731fed4d7fb5daf078c37cebc36"
+        "426f0e786d1ed62b972457a5b1bda28446c14bc50e78e74040504058f705629b"
     ), "a rule table changed: update this pin in the same commit, on purpose"
     assert proposal_engine.rule_set() == {
         "version": "2", "stamp": proposal_engine.RULE_SET_STAMP,
@@ -903,6 +903,42 @@ def test_licence_from_token_maps_every_known_token(token: str, display: str, url
 def test_licence_from_token_never_invents_a_url() -> None:
     assert proposal_engine.licence_from_token("WTFPL") == ("WTFPL", None)
     assert proposal_engine.licence_from_token(None) == (None, None)
+
+
+def test_licence_table_covers_the_measured_library() -> None:
+    """Every licence the reference library actually stores resolves through the table.
+
+    These eleven values are MEASURED off the live 152-project library, not invented:
+    they are what the `licence` column really holds. The table used to know three of
+    them, so the other eight fell through to the echo path and got no display at all -
+    a Thingiverse prose name printed as itself and `cc` printed as `cc`. The `rows`
+    sum is pinned so a fixture that silently loses or gains a row cannot pass.
+    """
+    fixture = json.loads(
+        (Path(__file__).parent / "fixtures" / "licences" / "measured_library.json").read_text()
+    )
+    entries = fixture["entries"]
+
+    assert len(entries) == 11, f"the measured library has 11 distinct non-null values, not {len(entries)}"
+    assert sum(entry["rows"] for entry in entries.values()) == 90, "the measured row counts no longer sum to 90"
+    for stored, entry in entries.items():
+        assert proposal_engine.licence_from_token(stored) == (entry["display"], entry["url"]), stored
+
+
+def test_licence_table_never_links_a_versionless_token() -> None:
+    """A token naming the licence family but not the version gets NO link.
+
+    `cc` is 41 rows of the reference library saying "some Creative Commons licence".
+    Linking `.../by/4.0/` would assert both a version and a deed the uploader never
+    stated, and a guessed legal link is a claim this engine is not entitled to make.
+    A recognised VARIANT token (`cc-sa`) still gets its 4.0 url: the point is the
+    distinction between "a family, version unstated" and "a deed we can name".
+    """
+    assert proposal_engine.licence_from_token("cc") == ("CC (version not given)", None)
+    assert proposal_engine.licence_from_token("CC") == ("CC (version not given)", None)
+    assert proposal_engine.licence_from_token("cc-sa") == (
+        "CC BY-SA", "https://creativecommons.org/licenses/by-sa/4.0/"
+    )
 
 
 def test_twin_key_casefolds_and_drops_one_trailing_zip() -> None:
