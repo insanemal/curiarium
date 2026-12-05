@@ -85,6 +85,15 @@ function EventRow({
   const facts = detailFacts(event.detail);
   const detailId = `audit-detail-${event.id}`;
   const label = auditActionLabel(event.action);
+  // The kind adds nothing when it repeats the role, and a blank one would leave
+  // a dangling separator: the subtle line is the role alone in both cases.
+  const actorMeta =
+    event.actor_kind && event.actor_kind !== event.actor_role
+      ? `${event.actor_role} · ${event.actor_kind}`
+      : event.actor_role;
+  // The title keeps the full triple, kind included, so the two-line cell loses
+  // no fact to its clip (§11).
+  const actorTitle = `${event.actor} · ${event.actor_role} · ${event.actor_kind}`;
 
   return (
     <Fragment>
@@ -92,11 +101,9 @@ function EventRow({
         <td className="fit num" title={event.created_at}>
           {formatTimestamp(event.created_at)}
         </td>
-        <td title={event.actor}>
-          <span className="audit-actor">{event.actor}</span>{" "}
-          <span className="text-subtle">
-            {event.actor_role} · {event.actor_kind}
-          </span>
+        <td title={actorTitle}>
+          <span className="audit-actor">{event.actor}</span>
+          <span className="audit-actor-meta text-subtle">{actorMeta}</span>
         </td>
         {/* The code is the fact; the label is what a person reads. */}
         <td title={event.action}>{label}</td>

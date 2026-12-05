@@ -2774,11 +2774,26 @@ html, body, #root { height: 100%; }
     width: 11rem;
   }
 
-  /* The actor's name is the row's emphasis; its role and kind travel beside it
-     in the table's subtle voice (§11). */
+  /* The actor's name is the row's emphasis; its role rides UNDER it in the
+     table's subtle voice, and the kind appears only when it differs from the
+     role (§11). Both are blocks so a long name cannot push the role sideways. */
   .audit-actor {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
     color: var(--mv-text);
     font-weight: 500;
+  }
+
+  /* The actor's role line. A block child does not inherit the td's clip, so it
+     carries its own ellipsis. 18px + 14px = 32px, under the 36px row height,
+     so the two-line stack never grows the row. */
+  .audit-actor-meta {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: var(--mv-text-2xs);
+    line-height: var(--mv-lh-2xs);
   }
 
   /* The Detail cell's disclosure. The facts ARE the control's visible text, so

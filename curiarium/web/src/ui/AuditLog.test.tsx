@@ -67,6 +67,13 @@ function rowOf(text: string): HTMLElement {
   return row;
 }
 
+/** A row's Actor cell, found from the name line rather than a column index. */
+function actorCellOf(row: HTMLElement): HTMLElement {
+  const cell = row.querySelector(".audit-actor")?.closest("td") ?? null;
+  if (cell === null) throw new Error("the row has no Actor cell");
+  return cell;
+}
+
 describe("AuditLog", () => {
   beforeEach(() => {
     listMock.mockReset();
@@ -85,13 +92,65 @@ describe("AuditLog", () => {
     // The action is the human label; the code lives in the cell's title (§11).
     const actionCell = table.getByText("Deleted an asset");
     expect(actionCell.getAttribute("title")).toBe("asset.delete");
-    // The actor's name leads; its role and kind ride beside it in subtle text.
-    expect(table.getByText("admin · password")).toBeTruthy();
+    // The actor's name leads; its role and kind ride UNDER it in subtle text,
+    // and the cell's title keeps the full triple the two lines clip (§11).
+    const actorCell = actorCellOf(rowOf("root"));
+    expect(actorCell.querySelector(".audit-actor")?.textContent).toBe("root");
+    expect(actorCell.querySelector(".audit-actor-meta")?.textContent).toBe("admin · password");
+    expect(actorCell.getAttribute("title")).toBe("root · admin · password");
     expect(table.getByText("asset-1")).toBeTruthy();
     expect(table.getByText("3f2a1b2c")).toBeTruthy();
     expect(table.getByText("count 1")).toBeTruthy();
     expect(screen.getByText(new Date(baseEvent.created_at).toLocaleString())).toBeTruthy();
     expect(screen.getByText("Showing 1–1 of 1")).toBeTruthy();
+  });
+
+  it("says the role once when the kind repeats it, and keeps the full triple in the title", async () => {
+    // "system system · system" said one fact three times and still clipped.
+    listMock.mockResolvedValue(
+      page([{ ...baseEvent, actor: "system", actor_role: "system", actor_kind: "system" }], 1)
+    );
+
+    render(<AuditLog />);
+
+    await screen.findByText("Deleted an asset");
+    const cell = actorCellOf(rowOf("Deleted an asset"));
+    expect(cell.querySelector(".audit-actor")?.textContent).toBe("system");
+    expect(cell.querySelector(".audit-actor-meta")?.textContent).toBe("system");
+    expect(cell.textContent, "the kind adds nothing, so it is not said twice").not.toContain(
+      " · "
+    );
+    expect(cell.getAttribute("title"), "the title keeps what the lines drop").toBe(
+      "system · system · system"
+    );
+  });
+
+  it("keeps the kind in the subtle line when it differs from the role", async () => {
+    listMock.mockResolvedValue(
+      page(
+        [{ ...baseEvent, actor: "local", actor_role: "auth-disabled", actor_kind: "local" }],
+        1
+      )
+    );
+
+    render(<AuditLog />);
+
+    await screen.findByText("Deleted an asset");
+    const cell = actorCellOf(rowOf("Deleted an asset"));
+    expect(cell.querySelector(".audit-actor-meta")?.textContent).toBe("auth-disabled · local");
+    expect(cell.getAttribute("title")).toBe("local · auth-disabled · local");
+  });
+
+  it("prints the role alone when the kind is blank, never a dangling separator", async () => {
+    listMock.mockResolvedValue(
+      page([{ ...baseEvent, actor: "root", actor_role: "admin", actor_kind: "" }], 1)
+    );
+
+    render(<AuditLog />);
+
+    await screen.findByText("Deleted an asset");
+    const cell = actorCellOf(rowOf("Deleted an asset"));
+    expect(cell.querySelector(".audit-actor-meta")?.textContent).toBe("admin");
   });
 
   it("gives each column an explicit width and leaves Detail the remainder", async () => {
