@@ -50,12 +50,14 @@ function Harness({
   rows,
   canContribute = true,
   busyId = null,
+  justDone,
   onUndo = vi.fn(),
   onCancel = vi.fn(),
 }: {
   rows: QueueRow[];
   canContribute?: boolean;
   busyId?: string | null;
+  justDone?: ReadonlyMap<string, number>;
   onUndo?: Props["onUndo"];
   onCancel?: Props["onCancel"];
 }): React.ReactElement {
@@ -67,6 +69,7 @@ function Harness({
       canContribute={canContribute}
       busyId={busy}
       expandedId={expandedId}
+      justDone={justDone}
       onToggle={setExpandedId}
       onUndo={row => {
         setBusy(row.id);
@@ -392,6 +395,45 @@ describe("OperationsTable progress", () => {
     expect(document.querySelector("[data-operations-result]")?.textContent).toContain(
       "Step 2 of 4 \u00b7 moving the folders\u2026",
     );
+  });
+});
+
+describe("OperationsTable just-finished rows (§7 row 6)", () => {
+  it("marks exactly the rows the queue says have just finished, and the cue is on the row", () => {
+    // The table never guesses: the ids come from `useOperationsQueue`'s diff, so a
+    // row that was terminal on both sides of a poll is NOT marked, and a row absent
+    // from the map keeps no class at all (rather than an empty string the stylesheet
+    // would have to tolerate).
+    const rows = [
+      makeRow({ id: "op-done", status: "done" }),
+      makeRow({ id: "op-other", status: "done" }),
+    ];
+    render(<Harness rows={rows} justDone={new Map([["op-done", 1500]])} />);
+
+    expect(dataRow("op-done").className).toBe("row-just-done");
+    expect(dataRow("op-other").className).toBe("");
+    // One row wears it, and it is a `<tr>`: the stylesheet animates the row's
+    // CELLS (`.row-just-done td`), which is what a table row can actually paint.
+    expect(document.querySelectorAll(".row-just-done")).toHaveLength(1);
+    expect(dataRow("op-done").tagName).toBe("TR");
+  });
+
+  it("marks nothing when the queue reports nothing, which is every steady read", () => {
+    render(<Harness rows={[makeRow({ id: "op-1", status: "running" })]} justDone={new Map()} />);
+
+    expect(document.querySelectorAll(".row-just-done")).toHaveLength(0);
+  });
+
+  it("keeps the cue off the detail row it expands into", () => {
+    // The fade is the LEDGER row's; a detail row that inherited it would fade the
+    // wrong box every time an operator opened a finished operation.
+    render(<Harness rows={[makeRow({ id: "op-1", status: "done", undo_state: "none" })]} justDone={new Map([["op-1", 1500]])} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Show details for Split into projects" }));
+    const detailRow = document.querySelector<HTMLElement>('[data-operations-detail-row="op-1"]');
+    if (detailRow === null) throw new Error("detail row missing");
+    expect(detailRow.querySelectorAll(".row-just-done")).toHaveLength(0);
+    expect(detailRow.className).toBe("");
   });
 });
 

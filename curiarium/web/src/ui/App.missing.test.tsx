@@ -1048,7 +1048,7 @@ describe("App missing queue coherence (Mf-1tx3)", () => {
     // The header names the folder the run walked, so it does not present the
     // scoped counters as a whole-library all-clear.
     await waitFor(() =>
-      expect(document.body.textContent).toMatch(/walked import\/2-color_standing_cat_62536/),
+      expect(document.body.textContent).toMatch(/checked import\/2-color_standing_cat_62536/),
     );
     // The failed verdict is cleared...
     expect(document.body.textContent).not.toMatch(/could not check every file/);

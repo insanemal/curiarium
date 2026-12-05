@@ -177,10 +177,10 @@ export default function BundleDetailPanel({
         <span className="review-detail-path font-mono">{row.rel_path}</span>
         <div className="review-detail-badges">
           <Badge tone={stateTone(state)}>{STATE_LABELS[state]}</Badge>
-          <Badge
-            tone="neutral"
-            title={`Detected by ${row.detector} (${row.metadata_shape})`}
-          >
+          {/* The badge says how sure the match is; the rule that produced it is
+              the tooltip's job, because the detector's raw token is the
+              detector's own name for itself, not the operator's. */}
+          <Badge tone="neutral" title={`Matched by the ${row.metadata_shape} rule`}>
             {confidenceLabel(row.confidence)}
           </Badge>
         </div>

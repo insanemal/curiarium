@@ -92,7 +92,10 @@ export type DialogProps = {
  *    token-for-token from the design mockup: `--mv-scrim`, radius 10,
  *    `--mv-surface-2`, `--mv-border-strong`, `--mv-shadow-pop` and NO blur.
  *    Every modal used to paste the same overlay utility string; that string no
- *    longer exists anywhere (`lib/noRawOverlay.test.ts`).
+ *    longer exists anywhere (`lib/noRawOverlay.test.ts`). The open itself is
+ *    §7 row 4 and lives entirely in the stylesheet - the scrim fades and the
+ *    card settles from 98% over 220ms - so every modal opens the same way
+ *    without a single caller asking for it.
  * 2. **Escape.** `preventDefault` + `stopPropagation`, because the drawer, the
  *    project landing and the app shell all listen for the key further out and a
  *    modal must not close two surfaces on one press. Consumed-but-ignored while

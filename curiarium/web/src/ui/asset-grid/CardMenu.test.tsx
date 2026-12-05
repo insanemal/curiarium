@@ -459,6 +459,9 @@ describe("CardMenu placement", () => {
     // The uncapped render has to stay what it was before the menu was measured.
     expect(panel.style.maxHeight).toBe("");
     expect(panel.style.overflowY).toBe("");
+    // The placement is the only thing that knows which way the box goes, so it is
+    // also what the entry animation slides from (§7 row 2).
+    expect(panel.getAttribute("data-side")).toBe("below");
     expectMenuClearOfTrigger({ top: 100, bottom: 116 }, 200);
   });
 
@@ -474,6 +477,9 @@ describe("CardMenu placement", () => {
     expect(panel.style.top).toBe(`${flippedTop}px`);
     expect(panel.style.top).not.toBe(`${naiveTop}px`);
     expect(panel.style.maxHeight).toBe("");
+    // A flipped menu opens UPWARD, and says so: the entry animation has to slide
+    // down from above rather than down from a trigger it no longer sits under.
+    expect(panel.getAttribute("data-side")).toBe("above");
     expectMenuWithinViewport(200, VIEWPORT.height);
     expectMenuClearOfTrigger({ top: LAST_ROW.top, bottom: LAST_ROW.top + LAST_ROW.height }, 200);
     // Measuring on mount must not cost the menu its opening focus.

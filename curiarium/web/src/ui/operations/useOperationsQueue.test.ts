@@ -11,9 +11,11 @@ vi.mock("../../lib/api/operations", async importOriginal => ({
   listOperations: operationsApi.listOperations,
 }));
 
+import React from "react";
+
 import { listOperations, type Operation } from "../../lib/api/operations";
 import { UnauthorizedError } from "../../lib/api/http";
-import { PAGE_SIZE, useOperationsQueue } from "./useOperationsQueue";
+import { justFinished, PAGE_SIZE, useOperationsQueue } from "./useOperationsQueue";
 
 const listOperationsMock = vi.mocked(listOperations);
 
@@ -302,6 +304,25 @@ describe("useOperationsQueue failures", () => {
     await tick(POLL_MS * 4);
     expect(pageCalls()).toHaveLength(1);
   });
+
+  it("stamps the last successful read and keeps that stamp through a failure", async () => {
+    // The banner says when the rows below are from, so a failed poll must not
+    // move the stamp backwards or clear it: the rows it still shows are the ones
+    // the last GOOD read returned.
+    pageReplies = [
+      [makeOperation({ id: "op-1", status: "running" })],
+      new Error("the ledger is unavailable right now"),
+    ];
+    const { result } = renderHook(() => useOperationsQueue({ enabled: true }));
+    await settle();
+
+    const firstRead = result.current.lastLoadedAt;
+    expect(typeof firstRead).toBe("number");
+
+    await tick(POLL_MS);
+    expect(result.current.error).toBe("the ledger is unavailable right now");
+    expect(result.current.lastLoadedAt).toBe(firstRead);
+  });
 });
 
 describe("useOperationsQueue active count", () => {
@@ -410,5 +431,163 @@ describe("useOperationsQueue active count", () => {
 
     expect(pageCalls()).toHaveLength(1);
     expect(countCalls()).toHaveLength(1);
+  });
+});
+
+/** The hook's just-finished cue outlives the row's 1.2s fade and then goes; the
+ *  test asserts on the number, not on a symbol from the module. */
+const JUST_DONE_MS = 1600;
+
+/** A `StrictMode` wrapper, so the double-invoked effect is the real thing rather
+ *  than a description of one. Built with `createElement` because this file is a
+ *  `.ts` suite: the hook under test renders no JSX, so the harness should not need
+ *  a `.tsx` name to say so. */
+function Strict({ children }: { children: React.ReactNode }): React.ReactElement {
+  return React.createElement(React.StrictMode, null, children);
+}
+
+describe("justFinished", () => {
+  it("is the ids that were ACTIVE and are terminal now", () => {
+    const previous = [
+      makeOperation({ id: "op-1", status: "running" }),
+      makeOperation({ id: "op-2", status: "queued" }),
+      makeOperation({ id: "op-3", status: "done" }),
+    ];
+    const next = [
+      makeOperation({ id: "op-1", status: "done" }),
+      makeOperation({ id: "op-2", status: "cancelled" }),
+      makeOperation({ id: "op-3", status: "done" }),
+    ];
+
+    expect(justFinished(previous, next)).toEqual(["op-1", "op-2"]);
+  });
+
+  it("ignores ids that were not on screen before, and a first page", () => {
+    // A Load more page appends rows that have no previous state to have moved
+    // from, so none of them can be "just finished" - and the first page has no
+    // previous page at all.
+    const appended = [makeOperation({ id: "new-1", status: "done" })];
+    expect(justFinished([], appended)).toEqual([]);
+    expect(justFinished([makeOperation({ id: "op-1", status: "running" })], appended)).toEqual([]);
+  });
+
+  it("does not fire for a row that is still moving, or still active", () => {
+    const previous = [makeOperation({ id: "op-1", status: "running" })];
+    expect(justFinished(previous, [makeOperation({ id: "op-1", status: "cancelling" })])).toEqual([]);
+    expect(justFinished(previous, previous)).toEqual([]);
+  });
+});
+
+describe("useOperationsQueue just-finished cue", () => {
+  it("marks a row once when a poll sees it finish", async () => {
+    // Catches a queue that never reports a completion (the row lands terminal and
+    // nothing fades) and one that reports it twice.
+    pageReplies = [
+      [makeOperation({ id: "op-1", status: "running" }), makeOperation({ id: "op-2", status: "running" })],
+      [makeOperation({ id: "op-1", status: "done" }), makeOperation({ id: "op-2", status: "running" })],
+    ];
+    const { result } = renderHook(() => useOperationsQueue({ enabled: true }));
+    await settle();
+    expect(result.current.justDone.size).toBe(0);
+
+    await tick(POLL_MS);
+
+    expect(result.current.rows[0]?.status).toBe("done");
+    expect([...result.current.justDone.keys()]).toEqual(["op-1"]);
+    expect(typeof result.current.justDone.get("op-1")).toBe("number");
+  });
+
+  it("ignores a read where the row was already terminal", async () => {
+    // done -> done is every steady poll. Firing there would flash the fade on a
+    // finished row every 1.5s.
+    pageReplies = [
+      [makeOperation({ id: "op-1", status: "done" }), makeOperation({ id: "op-2", status: "running" })],
+      [makeOperation({ id: "op-1", status: "done" }), makeOperation({ id: "op-2", status: "running" })],
+    ];
+    const { result } = renderHook(() => useOperationsQueue({ enabled: true }));
+    await settle();
+    expect(result.current.justDone.size).toBe(0);
+
+    await tick(POLL_MS);
+    expect(result.current.justDone.size).toBe(0);
+  });
+
+  it("is neither re-fired nor extended by a poll that lands mid-fade", async () => {
+    // The fade is 1.2s and the entry lives 1.6s, so the second poll (1.5s later)
+    // lands INSIDE it. Re-stamping the id would restart the animation; re-arming
+    // its timer would push the end out. Both are visible in the value and in when
+    // it disappears.
+    pageReplies = [
+      [makeOperation({ id: "op-1", status: "running" }), makeOperation({ id: "op-2", status: "running" })],
+      [makeOperation({ id: "op-1", status: "done" }), makeOperation({ id: "op-2", status: "running" })],
+      [makeOperation({ id: "op-1", status: "done" }), makeOperation({ id: "op-2", status: "running" })],
+    ];
+    const { result } = renderHook(() => useOperationsQueue({ enabled: true }));
+    await settle();
+
+    await tick(POLL_MS);
+    const finishedAt = result.current.justDone.get("op-1");
+    expect(typeof finishedAt).toBe("number");
+
+    await tick(POLL_MS);
+    expect(pageCalls()).toHaveLength(3);
+    expect(result.current.justDone.get("op-1")).toBe(finishedAt);
+
+    // …and it still ends 1.6s after the FIRST completion, not the second poll.
+    await tick(JUST_DONE_MS - POLL_MS);
+    expect(result.current.justDone.has("op-1")).toBe(false);
+  });
+
+  it("drops the entry after the fade, so a later read cannot pick it up again", async () => {
+    pageReplies = [
+      [makeOperation({ id: "op-1", status: "running" }), makeOperation({ id: "op-2", status: "running" })],
+      [makeOperation({ id: "op-1", status: "done" }), makeOperation({ id: "op-2", status: "running" })],
+    ];
+    const { result } = renderHook(() => useOperationsQueue({ enabled: true }));
+    await settle();
+
+    await tick(POLL_MS);
+    expect(result.current.justDone.size).toBe(1);
+
+    await tick(JUST_DONE_MS - 1);
+    expect(result.current.justDone.size).toBe(1);
+    await tick(1);
+    expect(result.current.justDone.size).toBe(0);
+  });
+
+  it("never fires for rows a Load more page appends", async () => {
+    pageReplies = [
+      makePage(PAGE_SIZE, "first"),
+      [makeOperation({ id: "second-0", status: "done" })],
+    ];
+    const { result } = renderHook(() => useOperationsQueue({ enabled: true }));
+    await settle();
+
+    await act(async () => {
+      await result.current.loadMore();
+    });
+
+    expect(result.current.rows).toHaveLength(PAGE_SIZE + 1);
+    expect(result.current.justDone.size).toBe(0);
+  });
+
+  it("reads the ledger once and stamps one cue under StrictMode's double effect", async () => {
+    // StrictMode invokes the activation effect twice; the second read would be a
+    // second diff source, and a cue stamped from a discarded run is a fade nobody
+    // sees. The guard is the hook's (`walked`), and the entry proves it held.
+    pageReplies = [
+      [makeOperation({ id: "op-1", status: "running" }), makeOperation({ id: "op-2", status: "running" })],
+      [makeOperation({ id: "op-1", status: "done" }), makeOperation({ id: "op-2", status: "running" })],
+    ];
+    const { result } = renderHook(() => useOperationsQueue({ enabled: true }), { wrapper: Strict });
+    await settle();
+    expect(pageCalls()).toHaveLength(1);
+    expect(result.current.justDone.size).toBe(0);
+
+    await tick(POLL_MS);
+    expect([...result.current.justDone.keys()]).toEqual(["op-1"]);
+
+    await tick(JUST_DONE_MS);
+    expect(result.current.justDone.size).toBe(0);
   });
 });

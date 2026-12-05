@@ -784,7 +784,7 @@ describe("statusLine", () => {
     expect(recommendedMatch(row)?.shape).toBe("archive-project");
     expect(recommendationEnactable(row)).toBe(true);
     expect(statusLine(row)).toBe(
-      "zip only - extract the archive in place, then the scan registers it",
+      "zip only - extract the archive in place first",
     );
     expect(statusLine(row)).not.toContain("Blocked");
     expect(statusLine(row)).toContain("zip only");
@@ -818,7 +818,7 @@ describe("statusLine", () => {
     expect(recommendedMatch(row)?.shape).toBe("archive-leave");
     expect(recommendationEnactable(row)).toBe(false);
     expect(statusLine(row)).toBe(
-      "Blocked - zip only - extract the archive in place, then the scan registers it",
+      "Blocked - zip only - extract the archive in place first",
     );
   });
 
@@ -875,7 +875,7 @@ describe("statusLine", () => {
 describe("blockedReasonLabel", () => {
   // Written out rather than imported, so a rename of the label in `bundleRows.ts`
   // fails here instead of moving both sides of the comparison together.
-  const ZIP_SENTENCE = "zip only - extract the archive in place, then the scan registers it";
+  const ZIP_SENTENCE = "zip only - extract the archive in place first";
   const zipRow = (rel_path: string) =>
     makeBundle({
       key: rel_path,

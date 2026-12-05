@@ -401,7 +401,7 @@ describe("Settings imports (AC-5)", () => {
   /** The run history and the folder scan are work surfaces, not configuration. */
   function expectNoWorkSurface(): void {
     expect(screen.queryByText("Latest walk")).toBeNull();
-    expect(screen.queryByText("No walk currently running")).toBeNull();
+    expect(screen.queryByText("No import is running")).toBeNull();
     expect(screen.queryByText("Mount import runs")).toBeNull();
     expect(screen.queryByText("Local folder scan")).toBeNull();
     // The missing-export trap: a walk read that only reached the fixed barrel

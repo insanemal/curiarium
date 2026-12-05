@@ -98,7 +98,7 @@ export function CoverThumb({
 
 /** Why the group list can be short even though it is never capped by `limit`. */
 const TRUNCATED_DUPLICATES =
-  "The walk stopped at the report limit, so this list is a lower bound: some duplicate groups may be missing.";
+  "The scan stopped at the report limit, so this list is a lower bound: some duplicate groups may be missing.";
 
 /** The meta line's link: the groups and their reclaimable size, in the report's
  *  own two numbers. `–` stands where the report cannot prove one. */
@@ -176,7 +176,7 @@ export function DuplicateArchivesPanel({
       {/* The notice's whole point: it is a reading aid. Nothing here touches
           the files, so it says so, and names the only next step there is. */}
       <p className="text-[11px] opacity-70">
-        Nothing is deleted or moved here: copy the report and act outside the app.
+        Report only — nothing here deletes files. Copy the report and act outside the app.
       </p>
     </div>
   );

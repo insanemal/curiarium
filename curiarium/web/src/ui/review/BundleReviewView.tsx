@@ -681,7 +681,7 @@ export default function BundleReviewView({
   return (
     <ReviewQueueView
       title="Bundles to confirm"
-      explanation="Folders that look like one download each: a Thingiverse README and licence, sibling docs, or a model/image/text mix. Detection writes nothing - creating a project is a separate, explicit step."
+      explanation="Folders and archives that look like one download each. Nothing changes until you create or dismiss."
       count={awaitingCount}
       countSuffix="awaiting"
       countTitle={describeQueueCount("bundles", awaitingCount)}

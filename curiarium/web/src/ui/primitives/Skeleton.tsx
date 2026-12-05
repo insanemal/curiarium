@@ -23,9 +23,11 @@ type Props = {
  * so there is no layout shift when the data lands. With no geometry it has
  * nothing to say and renders nothing rather than a zero-height shimmer.
  *
- * The shimmer switches off under `prefers-reduced-motion` in the stylesheet
- * (`index.css`'s `@media` block), and it is `aria-hidden` because a shimmer is
- * not content - the loading state is announced by the region that owns it.
+ * The shimmer's duration is `--mv-dur-skel` (1.4s, §7 row 7) and it switches
+ * off under `prefers-reduced-motion` in the stylesheet (`index.css`'s `@media`
+ * block, which zeroes the token AND drops the animation - a zero-duration loop
+ * is still a loop). The placeholder is `aria-hidden` because a shimmer is not
+ * content - the loading state is announced by the region that owns it.
  */
 export default function Skeleton({ className }: Props): ReactElement | null {
   if (!className || className.trim() === "") return null;

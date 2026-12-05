@@ -86,6 +86,10 @@ export default function AccountControl({
       className="status-bar-account"
       triggerClassName="account-btn"
       panelClassName="status-bar-account-panel flex flex-col gap-2"
+      // `.status-bar-account-panel` hangs from `inset-block-start: calc(100% +
+      // 0.25rem)`, so the box opens DOWNWARD and its entry animation slides down
+      // from the trigger (§7 row 2).
+      side="below"
       triggerContent={
         <>
           <span className="avatar" aria-hidden="true">

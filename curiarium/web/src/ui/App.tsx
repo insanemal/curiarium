@@ -196,6 +196,19 @@ export default function App() {
   // cold `/projects` deep link therefore shows `ProjectView`'s own loading state
   // for one round trip.
   const [projects, setProjects] = React.useState<Project[] | null>(null);
+  // The Projects index's last read failure. Kept beside the rows so the index
+  // can say "the list below is the last one we could read" instead of replacing
+  // good rows with a failure, and so a cold `/projects` link that failed has an
+  // answer other than a loading line that never ends.
+  const [projectsError, setProjectsError] = React.useState<string | null>(null);
+  // When the rows above were read, in ms epoch. `null` until one successful read.
+  const [projectsLoadedAt, setProjectsLoadedAt] = React.useState<number | null>(null);
+  // A read is in flight. It is the Retry button's own busy state, so a retry
+  // says it is retrying rather than looking like a dead control.
+  const [projectsLoading, setProjectsLoading] = React.useState(false);
+  // Retry's lever. A dedicated counter keeps a projects retry from refetching
+  // the grid and the counts, which is what `handleAssetsChanged` would also do.
+  const [projectsVersion, setProjectsVersion] = React.useState(0);
   const [health, setHealth] = React.useState<HealthInfo | null>(null);
   const [tokenTtl, setTokenTtl] = React.useState<number | null>(null);
   const [sessionExpired, setSessionExpired] = React.useState(false);
@@ -617,10 +630,15 @@ export default function App() {
   React.useEffect(() => {
     if (route.name !== "projects") return;
     let cancelled = false;
+    setProjectsLoading(true);
     (async () => {
       try {
         const list = await listProjects();
-        if (!cancelled) setProjects(list);
+        if (cancelled) return;
+        setProjects(list);
+        // A landed read retires the failure and stamps when the rows are from.
+        setProjectsError(null);
+        setProjectsLoadedAt(Date.now());
       } catch (err) {
         if (cancelled) return;
         if (err instanceof UnauthorizedError) {
@@ -629,12 +647,24 @@ export default function App() {
         }
         console.error(err);
         notifyError("Failed to load projects.");
+        setProjectsError(
+          err instanceof Error && err.message.trim()
+            ? err.message
+            : "Could not load the projects.",
+        );
+      } finally {
+        if (!cancelled) setProjectsLoading(false);
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [route.name, assetsVersion, handleUnauthorized]);
+  }, [route.name, assetsVersion, projectsVersion, handleUnauthorized]);
+
+  /** Retry the Projects index's read without bumping the grid's data versions. */
+  const retryProjects = React.useCallback(() => {
+    setProjectsVersion(version => version + 1);
+  }, []);
 
   const handleLogout = () => {
     const refresh = readRefreshToken();
@@ -892,7 +922,36 @@ export default function App() {
                 />
               </React.Suspense>
             )}
-            {route.name === "projects" && (
+            {route.name === "projects" && projectId === null && projectsError !== null && (
+              <Banner
+                tone="danger"
+                role="alert"
+                data-projects-error="true"
+                actions={
+                  <Button variant="secondary" loading={projectsLoading} onClick={retryProjects}>
+                    Retry
+                  </Button>
+                }
+              >
+                {projectsError}
+                {projects !== null && projectsLoadedAt !== null ? (
+                  <span className="text-subtle">
+                    {" "}The list below is the last one we could read, at{" "}
+                    {new Date(projectsLoadedAt).toLocaleTimeString([], {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}
+                    .
+                  </span>
+                ) : null}
+              </Banner>
+            )}
+            {/* A failed first read gets the banner INSTEAD of the index body:
+                `ProjectView` would otherwise paint its loading line forever,
+                because App owns this read and leaves `projects` null. A later
+                failure keeps the rows and puts the banner above them. */}
+            {route.name === "projects" &&
+              !(projectId === null && projectsError !== null && projects === null) && (
               <ProjectView
                 canContribute={canContribute}
                 canDelete={canDelete}

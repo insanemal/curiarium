@@ -288,7 +288,7 @@ describe("MissingFilesReviewView queue", () => {
     // The counters live in the header's one sentence now, not in a second line
     // beside it.
     expect((await headerLabel()).textContent).toMatch(
-      /^Last scan .+ · 3 new · 1 known · 0 missing · 0 failed · walked the whole library; every check passed$/,
+      /^Last scan .+ · 3 new · 1 known · 0 missing · 0 failed · checked the whole library; every check passed$/,
     );
   });
 });
@@ -300,12 +300,16 @@ describe("MissingFilesReviewView scan sheet", () => {
     listAssetsMock.mockResolvedValue({ items: [missingAsset], hasMore: false });
     const { unmount } = renderView();
 
-    expect((await headerLabel()).textContent).toMatch(
-      /^Last scan .+ · 3 new · 1 known · 0 missing · 0 failed · walked the whole library; every check passed$/,
+    const header = await headerLabel();
+    expect(header.textContent).toMatch(
+      /^Last scan .+ · 3 new · 1 known · 0 missing · 0 failed · checked the whole library; every check passed$/,
     );
     // The defect this guards: one scan stated three times became ONE sentence.
     expect(document.body.textContent?.match(/Last scan/g)).toHaveLength(1);
-    expect(document.body.textContent).not.toContain("Walked:");
+    // The scan action beside it prints its own `Checked: <scope>` coverage line,
+    // so the header is read on its own: the sentence above owns the coverage and
+    // must not borrow the action's line as a second statement.
+    expect(header.textContent).not.toContain("Checked:");
     unmount();
 
     listAssetsMock.mockResolvedValue({ items: [missingAsset], hasMore: false });
@@ -320,7 +324,9 @@ describe("MissingFilesReviewView scan sheet", () => {
     expect(scoped.textContent).toMatch(/files outside it were not checked/);
     expect(scoped.textContent).toMatch(/3 new · 1 known · 0 missing · 0 failed/);
     expect(document.body.textContent?.match(/Last scan/g)).toHaveLength(1);
-    expect(document.body.textContent).not.toContain("Walked:");
+    // As above: the action's own `Checked:` line is not part of the header's one
+    // sentence, which is what keeps the scan from being stated twice.
+    expect(scoped.textContent).not.toContain("Checked:");
   });
 
   it("weighs the panel's Rescan as secondary and the empty state's scan as primary", async () => {
@@ -433,7 +439,7 @@ describe("MissingFilesReviewView empty state", () => {
     });
 
     // The claim is read off the header's own line, not the document: the scan
-    // action beside it prints `Walked: <scope>` too, and a header that dropped
+    // action beside it prints `Checked: <scope>` too, and a header that dropped
     // the folder must fail this case on its own.
     const label = await headerLabel();
     expect(label.textContent).toContain("import/2-color_standing_cat_62536");

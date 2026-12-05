@@ -1530,7 +1530,7 @@ describe("BundleReviewView source-page enrichment", () => {
     // The order is the point: the detector is named by the confidence badge in
     // the FIRST section, and the page's provenance is a later fact row, so the
     // two claims cannot be read as one.
-    const badge = within(detail()).getByTitle("Detected by thingiverse-readme (root-docs)");
+    const badge = within(detail()).getByTitle("Matched by the root-docs rule");
     const enrichment = detail().querySelector("[data-bundle-enrichment]");
     expect(badge).toBeTruthy();
     expect(enrichment).toBeTruthy();
@@ -2624,8 +2624,8 @@ describe("BundleReviewView detail panel", () => {
     expect(
       within(panel).getByText("https://www.thingiverse.com/thing:2493386"),
     ).toBeTruthy();
-    // The detector and shape are the confidence badge's title now.
-    expect(within(panel).getByTitle("Detected by thingiverse-readme (root-docs)").textContent).toBe(
+    // The shape is the confidence badge's title now, in the operator's words.
+    expect(within(panel).getByTitle("Matched by the root-docs rule").textContent).toBe(
       "High confidence",
     );
     expect(within(panel).getByText("A Moai statue.")).toBeTruthy();
@@ -3168,7 +3168,7 @@ describe("BundleReviewView duplicate archives", () => {
     const panel = duplicatePanel();
     expect(within(panel).getByText("2 duplicate groups - 3.0 KB reclaimable")).toBeTruthy();
     // The notice is a reading aid, and says so where the operator reads it.
-    expect(panel.textContent).toContain("Nothing is deleted or moved here");
+    expect(panel.textContent).toContain("Report only — nothing here deletes files");
   });
 
   it("copies the server's duplicate text verbatim, not one it rebuilt", async () => {
@@ -3242,7 +3242,7 @@ describe("BundleReviewView duplicate archives", () => {
     const panel = duplicatePanel();
     expect(
       within(panel).getByText(
-        "The walk stopped at the report limit, so this list is a lower bound: some duplicate groups may be missing.",
+        "The scan stopped at the report limit, so this list is a lower bound: some duplicate groups may be missing.",
       ),
     ).toBeTruthy();
     expect(panel.textContent ?? "").toContain("\u2013");

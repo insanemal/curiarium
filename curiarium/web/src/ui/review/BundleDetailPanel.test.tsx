@@ -242,7 +242,7 @@ describe("BundleDetailPanel facts", () => {
     // state badge and the confidence badge come first, then the labelled facts.
     expect(screen.getByText("1 of 4 \u00b7 j/k to move")).toBeTruthy();
     expect(screen.getByText("Ready")).toBeTruthy();
-    expect(screen.getByTitle("Detected by engine:one-project (one-project)").textContent).toBe(
+    expect(screen.getByTitle("Matched by the one-project rule").textContent).toBe(
       "High confidence",
     );
 

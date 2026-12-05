@@ -310,11 +310,20 @@ html {
   --mv-prose-max: 68ch;
   --mv-form-max: 720px;
 
-  /* motion */
+  /* motion: exactly the seven transitions of DESIGN-SYSTEM §7, and nothing
+     else in this sheet animates. `lib/motion.test.ts` parses this file and
+     fails on a motion declaration that is not one of the seven. */
   --mv-ease: cubic-bezier(0.2, 0, 0, 1);
   --mv-dur-fast: 120ms;   /* hover, press, colour */
-  --mv-dur-med: 160ms;    /* menus, popovers, disclosure chevrons */
+  --mv-dur-med: 160ms;    /* menus, popovers, disclosure chevrons, the toolbar swap */
   --mv-dur-slow: 220ms;   /* dialogs, sheets */
+  /* Neither of these is a UI transition's duration: a row that has just
+     finished washes itself out over 1.2s (a READ, slower than an interaction),
+     and a skeleton shimmers on a 1.4s loop. Both are zeroed with the rest under
+     `prefers-reduced-motion`, and a zero-duration loop is still a loop - which
+     is why `.skel` ALSO switches its animation off there. */
+  --mv-dur-fade: 1.2s;
+  --mv-dur-skel: 1.4s;
 
   /* density: comfortable (the default) */
   --mv-control-h: 32px;
@@ -357,8 +366,22 @@ html[data-density="compact"] {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html { --mv-dur-fast: 0ms; --mv-dur-med: 0ms; --mv-dur-slow: 0ms; }
+  html { --mv-dur-fast: 0ms; --mv-dur-med: 0ms; --mv-dur-slow: 0ms; --mv-dur-fade: 0ms; --mv-dur-skel: 0ms; }
 }
+
+/* §7 row 2's one variable: how far a popover starts from its final place,
+   SIGNED by the side it opened on (`data-side`, emitted by `MenuSurface`, `Menu`
+   and the work panel from markup - the sheet cannot know which way a
+   `position: fixed` box was placed). A box that opens UPWARD starts 4px low and
+   rises into place, so its value is positive; one that opens downward starts 4px
+   high. These two rules live outside `@layer components` on purpose: Tailwind
+   re-emits a components-layer rule that holds only custom properties as a
+   utilities-layer duplicate, and a second copy of this value is one more thing to
+   keep in step. */
+.menu[data-side="above"],
+.active-work-panel[data-side="above"] { --mv-menu-enter-y: 4px; }
+.menu[data-side="below"],
+.active-work-panel[data-side="below"] { --mv-menu-enter-y: -4px; }
 
 body {
   background: var(--mv-surface-0);
@@ -411,6 +434,56 @@ html, body, #root { height: 100%; }
      focuses. Font size only - the ring still comes from the one rule above. */
   @media (pointer: coarse) {
     input, select, textarea { font-size: 16px; }
+  }
+}
+
+/* ---------- Motion: the one hover/press colour transition (§7 row 1) ----------
+   DESIGN-SYSTEM §7 allows exactly seven transitions in the product, and this is
+   the only one that is not tied to a single surface: every control that answers
+   a pointer changes COLOUR, so they share one declaration instead of eighteen
+   copies of the same five lines.
+
+   The rules that make this honest:
+
+   - Only colour properties. `transform`, `width`, `height` and `filter` are
+     absent on purpose: a row that moves under the pointer is the one thing §7
+     forbids here.
+   - 120ms (`--mv-dur-fast`), which is zeroed - not shortened - under
+     `prefers-reduced-motion`, so a reader who asked for no motion gets the new
+     colour instantly rather than a slower fade.
+   - The list is the seven's own: buttons (`.btn`), rows (`.nav-row`,
+     `.rail-tree-row`, `.grow-row`, `.folder-picker-row`, a table row's cells,
+     a settings nav link), the card's border, its hover overlay, the rail's
+     hover-revealed actions, the search box and the four review/shell buttons
+     that used to carry Tailwind's `transition-colors` (150ms, a duration this
+     design system does not have).
+
+   `lib/motion.test.ts` pins every declaration below AND pins this list, so a
+   tenth surface cannot join the group silently. */
+@layer components {
+  .btn,
+  .chip,
+  .badge,
+  .nav-row,
+  .rail-tree-row,
+  .grow-row,
+  .folder-picker-row,
+  .settings-nav a,
+  .settings-nav [aria-current="page"],
+  .table tr td,
+  .card,
+  .card .over,
+  .rail-folder-actions,
+  .sidebar-search,
+  .workspace-drawer-toggle,
+  .review-tab,
+  .review-refresh,
+  .review-filter {
+    transition: background-color var(--mv-dur-fast) var(--mv-ease),
+      border-color var(--mv-dur-fast) var(--mv-ease),
+      color var(--mv-dur-fast) var(--mv-ease),
+      box-shadow var(--mv-dur-fast) var(--mv-ease),
+      opacity var(--mv-dur-fast) var(--mv-ease);
   }
 }
 
@@ -477,7 +550,7 @@ html, body, #root { height: 100%; }
     background: var(--mv-surface-1);
     border: 1px solid var(--mv-border);
     overflow: hidden;
-    transition: border-color var(--mv-dur-fast) var(--mv-ease);
+    /* The hover/press colour transition is the shared ledger rule above. */
   }
   .card:hover { border-color: var(--mv-border-control); }
   .card.is-selected { border-color: var(--mv-accent); box-shadow: 0 0 0 1px var(--mv-accent); }
@@ -508,7 +581,7 @@ html, body, #root { height: 100%; }
     display: flex;
     justify-content: space-between;
     opacity: 0;
-    transition: opacity var(--mv-dur-fast) var(--mv-ease);
+    /* Its opacity comes from the shared ledger rule above, at the same 120ms. */
   }
   .card:hover .over,
   .card:focus-within .over,
@@ -580,8 +653,30 @@ html, body, #root { height: 100%; }
     color: var(--mv-border-control);
   }
 
-  /* The one sticky row: the filter toolbar, or the selection bar in its place.
-     Never both - they compete for the same slot and the same scroller. */
+  /* The one sticky row: the filter toolbar AND the selection bar, stacked in one
+     slot so the swap between them is a cross-fade rather than a hard cut. Both
+     surfaces are always mounted (the selection one is empty while nothing is
+     selected), which is what lets the fade run in BOTH directions without
+     stranding a half-styled bar; only the active one is a tab stop, and the other
+     is `inert` + `aria-hidden` from the markup.
+
+     The toolbar row IS its surface (`.toolbar.toolbar-surface`): a wrapper around
+     it would be a third box in the cell for no gain, and every element the
+     listing chrome adds is a node the density budget has to pay for.
+
+     The grid puts both surfaces in ONE cell, so neither can push the other (or
+     the grid below) around while it fades. `min-height` is the SAME 40px the
+     toolbar and the bar declare, and the bar's own vertical margins are reset
+     here: a margin inside a grid cell grows the cell, which would make the "same
+     height" swap a lie. `LibraryToolbar.test.tsx` reads all three declarations
+     out of this file and asserts they agree. */
+  .toolbar-stack { display: grid; min-height: 40px; }
+  .toolbar-stack > * { grid-area: 1 / 1; min-width: 0; }
+  .toolbar-stack .selbar,
+  .toolbar-stack .selbar-host { margin: 0; }
+  .toolbar-surface { transition: opacity var(--mv-dur-med) var(--mv-ease); }
+  .toolbar-surface[data-active="false"] { opacity: 0; pointer-events: none; }
+
   .sticky-bar {
     position: sticky;
     top: 0;
@@ -768,6 +863,20 @@ html, body, #root { height: 100%; }
   .table td.fit, .table th.fit { width: 1%; max-width: none; }
   .table tr:hover td { background: var(--mv-hover); }
   .table tr.is-selected td { background: var(--mv-selected); }
+  /* A row the ledger has JUST finished washes its selection colour out over 1.2s
+     (`--mv-dur-fade`), so work landing is visible without the operator watching
+     the row. It animates the CELLS, not the `<tr>`: `.table tr:hover td` and
+     `.table tr.is-selected td` paint the cells, and a `<tr>` background would be
+     covered by them - the row would never be seen to fade. The class is only a
+     cue: `useOperationsQueue` keeps it for 1.6s, longer than the animation, so
+     the fade always finishes. The `td` rule above (`§7` row 1) still owns the
+     colour TRANSITION; an animation outranks a transition on the same property,
+     so the two compose rather than fight. */
+  .row-just-done td { animation: row-fade var(--mv-dur-fade) var(--mv-ease) 1; }
+  @keyframes row-fade {
+    from { background-color: var(--mv-selected); }
+    to { background-color: transparent; }
+  }
   .table .namecell { display: flex; align-items: center; gap: 10px; min-width: 0; }
   .table .namecell .n {
     font-weight: 500;
@@ -972,7 +1081,7 @@ html, body, #root { height: 100%; }
      the `@layer base` ring rule still names `.sidebar-search`, so the box keeps
      its look until that call site moves to `SearchField`. */
   .sidebar-search {
-    @apply flex h-10 items-center gap-2 rounded-lg border px-3 transition-colors;
+    @apply flex h-10 items-center gap-2 rounded-lg border px-3;
     color: var(--mv-text-muted);
     border-color: var(--mv-border-strong);
     background: var(--mv-surface-sunken);
@@ -1007,10 +1116,20 @@ html, body, #root { height: 100%; }
     box-shadow: inset 0 0 0 1px var(--mv-accent), 0 0 0 3px var(--mv-accent-soft);
   }
 
+  /* The disclosure's rotation, and the SAME 160ms the subfolder group's chevron
+     uses (`.subfolder-row-chevron`): two chevrons that swing at different speeds
+     read as two components. It sits on the SVG, not on the button, because
+     `rotate-90` is applied to the icon - the icon is the element whose transform
+     changes. `lib/motion.test.ts` pins both declarations to the same duration. */
   .rail-tree-chevron,
   .rail-tree-spacer {
     width: 16px; height: 16px; flex: none; @apply grid place-items-center;
     color: var(--mv-text-subtle);
+  }
+
+  .rail-tree-chevron svg {
+    width: 12px; height: 12px;
+    transition: transform var(--mv-dur-med) var(--mv-ease);
   }
 
   .rail-tree-chevron svg { width: 12px; height: 12px; }
@@ -1024,7 +1143,7 @@ html, body, #root { height: 100%; }
     border-left: 1px solid color-mix(in srgb, var(--mv-border-strong) 68%, transparent);
   }
 
-  .rail-folder-actions { @apply shrink-0 opacity-0 transition-opacity; }
+  .rail-folder-actions { @apply shrink-0 opacity-0; }
   .rail-tree-row:hover .rail-folder-actions,
   .rail-folder-actions:focus-within,
   .rail-folder-actions:has(details[open]) { @apply opacity-100; }
@@ -1104,7 +1223,7 @@ html, body, #root { height: 100%; }
   /* The narrow-only drawer toggle. It opens the rail as a sheet, and it is the
      only control in the bar that is not rendered at wide widths. */
   .workspace-drawer-toggle {
-    @apply inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[12px] font-medium transition-colors;
+    @apply inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[12px] font-medium;
     color: var(--mv-text-muted);
     border-color: var(--mv-border-strong);
     background: var(--mv-surface-sunken);
@@ -1152,7 +1271,7 @@ html, body, #root { height: 100%; }
   }
 
   .review-tab {
-    @apply inline-flex h-8 items-center gap-2 rounded-lg border px-2.5 text-[11px] font-semibold transition-colors;
+    @apply inline-flex h-8 items-center gap-2 rounded-lg border px-2.5 text-[11px] font-semibold;
     color: var(--mv-text-muted);
     border-color: var(--mv-border-strong);
     background: transparent;
@@ -1195,7 +1314,7 @@ html, body, #root { height: 100%; }
   }
 
   .review-refresh {
-    @apply inline-flex h-8 items-center rounded-lg border px-2.5 text-[11px] font-semibold transition-colors;
+    @apply inline-flex h-8 items-center rounded-lg border px-2.5 text-[11px] font-semibold;
     color: var(--mv-text);
     border-color: var(--mv-border-strong);
     background: var(--mv-surface-sunken);
@@ -1227,7 +1346,7 @@ html, body, #root { height: 100%; }
   .review-toolbar { @apply flex flex-wrap items-center gap-2; }
 
   .review-filter {
-    @apply inline-flex h-8 items-center rounded-lg border px-2.5 text-[11px] font-semibold transition-colors;
+    @apply inline-flex h-8 items-center rounded-lg border px-2.5 text-[11px] font-semibold;
     color: var(--mv-text-muted);
     border-color: var(--mv-border-strong);
     background: transparent;
@@ -1786,9 +1905,7 @@ html, body, #root { height: 100%; }
     font-size: var(--mv-text-sm);
     white-space: nowrap;
     cursor: pointer;
-    transition: background-color var(--mv-dur-fast) var(--mv-ease),
-      border-color var(--mv-dur-fast) var(--mv-ease),
-      color var(--mv-dur-fast) var(--mv-ease);
+    /* The colour transition is the shared ledger rule (§7 row 1). */
   }
 
   .btn svg { width: 15px; height: 15px; }
@@ -2054,6 +2171,14 @@ html, body, #root { height: 100%; }
   @keyframes spin {
     to { transform: rotate(360deg); }
   }
+  /* A rotation with no end state is the one motion §7 does not list - it is a
+     busy indicator inside a button, not a transition - but "no motion" is still
+     an instruction, so it stops under `prefers-reduced-motion` like the two
+     progress indicators the design system does name. A stopped 3/4 ring still
+     says "working" beside the button's own label. */
+  @media (prefers-reduced-motion: reduce) {
+    .spinner { animation: none; }
+  }
 
   /* ---------- Surfaces and status (Mf-7u85, redesign phase 2b) ----------
      Panel, SectionLabel, Badge, Tag, Chip, Count, Banner, Empty, Skeleton and
@@ -2174,11 +2299,14 @@ html, body, #root { height: 100%; }
   .empty svg { width: 24px; height: 24px; color: var(--mv-text-subtle); }
   .empty .t { color: var(--mv-text); font-weight: 600; font-size: var(--mv-text-md); }
 
+  /* §7 row 7: one 1.4s linear loop, the same duration the token carries. Under
+     `prefers-reduced-motion` the token zeroes AND the animation is switched off
+     below: a zero-duration `infinite` loop is still a repaint loop. */
   .skel {
     background: linear-gradient(90deg, var(--mv-surface-2) 0%, var(--mv-hover) 50%, var(--mv-surface-2) 100%);
     background-size: 200% 100%;
     border-radius: var(--mv-radius-sm);
-    animation: skel 1.4s linear infinite;
+    animation: skel var(--mv-dur-skel) linear infinite;
   }
   @keyframes skel {
     from { background-position: 200% 0; }
@@ -2386,7 +2514,25 @@ html, body, #root { height: 100%; }
   /* The menu surface: one box for the card kebab and the account panel. The
      position is deliberately NOT here - each call site anchors its own way
      (`position: fixed` with measured coordinates for the portalled kebab, an
-     absolutely positioned panel for the account disclosure). */
+     absolutely positioned panel for the account disclosure).
+
+     §7 row 2: the box enters over 160ms - a fade plus a 4px slide FROM THE SIDE
+     IT OPENS ON, so a menu that hangs below its trigger arrives downward and one
+     that flips above arrives upward. The side is the markup's (`data-side`), and
+     `--mv-menu-enter-y` - the start offset, signed by that side - is declared
+     with the motion tokens at the top of this file.
+
+     `.active-work-panel` is the same shape of surface - a non-modal panel that
+     appears from its chip - so it joins the rule rather than animating at a
+     second speed. It is anchored to the bottom of the viewport, so its honest
+     side is "above". */
+  .menu,
+  .active-work-panel { animation: menu-in var(--mv-dur-med) var(--mv-ease); }
+  @keyframes menu-in {
+    from { opacity: 0; transform: translateY(var(--mv-menu-enter-y)); }
+    to { opacity: 1; transform: none; }
+  }
+
   .menu {
     padding: var(--mv-space-1);
     min-width: 200px;
@@ -2426,7 +2572,12 @@ html, body, #root { height: 100%; }
 
   /* A dialog is a scrim and one card. The scrim carries no `backdrop-filter`: a
      blur is not a token, it is a second visual language, and the mockup has
-     none. */
+     none.
+
+     §7 row 4: the surface opens over 220ms (`--mv-dur-slow`) - the scrim fades
+     and the card settles from 98% to full size. No `transform-origin` games and
+     no blur: a dialog that grows out of a corner draws the eye to the corner, and
+     the pointer may be anywhere. */
   .scrim {
     position: fixed;
     inset: 0;
@@ -2435,6 +2586,11 @@ html, body, #root { height: 100%; }
     place-items: center;
     padding: var(--mv-space-4);
     background: var(--mv-scrim);
+    animation: scrim-in var(--mv-dur-slow) var(--mv-ease);
+  }
+  @keyframes scrim-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
   }
   .dialog {
     display: flex;
@@ -2446,6 +2602,11 @@ html, body, #root { height: 100%; }
     background: var(--mv-surface-2);
     border: 1px solid var(--mv-border-strong);
     box-shadow: var(--mv-shadow-pop);
+    animation: dialog-in var(--mv-dur-slow) var(--mv-ease);
+  }
+  @keyframes dialog-in {
+    from { opacity: 0; transform: scale(0.98); }
+    to { opacity: 1; transform: none; }
   }
   .dialog-s { width: 400px; }
   .dialog-m { width: 520px; }

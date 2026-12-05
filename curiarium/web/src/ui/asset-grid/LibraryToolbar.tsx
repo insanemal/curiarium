@@ -52,12 +52,12 @@ type Props = {
   onQueryChange: (query: string) => void;
   onSearch: (query: string) => void;
   /**
-   * The query the listing is actually filtered by. The search box is
-   * uncontrolled (typing must not re-render the grid), and the box UNMOUNTS when
-   * the selection bar takes the sticky slot - so without this the field would
-   * come back empty while the result underneath it was still filtered. It is a
-   * `defaultValue`, so it is read at each mount and never fights the operator's
-   * typing.
+   * The query the listing is actually filtered by. The search box stays MOUNTED
+   * while the selection bar is up (both rows live in one grid cell so the swap can
+   * cross-fade), so the draft the operator typed survives the bar by itself - the
+   * prop is what seeds the field when the toolbar first renders, and callers still
+   * pass it. It is a `defaultValue`, so it is read at each mount and never fights
+   * the operator's typing.
    */
   initialQuery?: string;
   /** How many loaded rows this page covers, and the library total. */
@@ -67,9 +67,10 @@ type Props = {
   viewMode: ViewMode;
   onViewMode: (mode: ViewMode) => void;
   /**
-   * The selection bar, or `null`. When it is present it REPLACES the filter row
-   * rather than stacking above it: both want the one sticky slot, and a page
-   * that has to scroll past a toolbar AND a bar has two headers.
+   * The selection bar, or `null`/`undefined`. When it is present it takes the
+   * sticky slot from the filter row: both surfaces are mounted in ONE grid cell
+   * and cross-fade over 160ms, at the same 40px height, with only the live one
+   * reachable (`inert` + `aria-hidden`).
    */
   selectionBar: ReactNode;
   /** Tag/creator panels only exist once the operator asks for them. */
@@ -81,6 +82,22 @@ type Props = {
 
 /** The `/` shortcut's target. One search field per page, so a fixed id is honest. */
 export const LIBRARY_SEARCH_ID = "library-search";
+
+/**
+ * The two states of a toolbar surface that is mounted but not showing.
+ *
+ * `inert` is the spec attribute that takes a subtree out of the tab order, out of
+ * hit-testing and out of the accessibility tree's interactive surface; React 18's
+ * DOM types do not know it yet, so it is written as the EMPTY STRING - a
+ * spec-valid empty attribute - and never as `true`, which React 18 would warn
+ * about as a non-boolean attribute on a DOM element. `aria-hidden` says the same
+ * thing to assistive tech, and `queryByRole` honours it, which is how the tests
+ * can say the filters are unreachable while the bar is up.
+ */
+type ToolbarSurfaceA11y = { inert?: ""; "aria-hidden"?: true };
+
+const HIDDEN_SURFACE: ToolbarSurfaceA11y = { inert: "", "aria-hidden": true };
+const SHOWN_SURFACE: ToolbarSurfaceA11y = {};
 
 /**
  * `Segmented`'s icon slot is typed narrowly (`aria-hidden?: boolean | "true"`)
@@ -113,7 +130,8 @@ function rangeSummary(rangeStart: number, rangeEnd: number, total: number | null
 }
 
 /**
- * The Library's one sticky row: the filters, or the selection bar in their place.
+ * The Library's one sticky row: the filters, and the selection bar that takes
+ * their place.
  *
  * Three things the row it replaces got wrong, all of which the design fixes
  * here. It stacked the search, a sort label, a sort select, an asc/desc button,
@@ -121,6 +139,9 @@ function rangeSummary(rangeStart: number, rangeEnd: number, total: number | null
  * third when tags were active. It carried the Add files and Scan buttons, which
  * belong to the scope rather than to the filter set and now live in the page
  * head. And it never said how many rows were on screen.
+ *
+ * The two rows swap by CROSS-FADE (§7 row 5): both are always mounted in one
+ * grid cell, so the swap cannot move the grid, and the inactive one is `inert`.
  *
  * The search field keeps its own draft text in a module-level child so typing
  * does not re-render the grid, and the `/` shortcut is a real listener rather
@@ -182,11 +203,25 @@ export default function LibraryToolbar({
   }, []);
 
   const hasFilter = activeTags.length > 0 || activeCreator !== null;
+  // A selection bar is PRESENT, not "the toolbar is gone": both rows stay mounted
+  // and cross-fade, so this is the only thing that decides which one is live.
+  const selecting = selectionBar !== null && selectionBar !== undefined;
 
   return (
     <div className="sticky-bar" data-library-toolbar>
-      {selectionBar ?? (
-        <div className="toolbar">
+      {/* Both surfaces share one grid cell (`.toolbar-stack` in `index.css`), so
+          the swap is a 160ms opacity cross-fade of the SAME 40px row instead of
+          the row being torn down and rebuilt. The surface that is not showing
+          stays mounted - that is what lets the fade run in either direction - so
+          it has to stop being a tab stop and stop being read out: `inert` plus
+          `aria-hidden`. */}
+      <div className="toolbar-stack">
+        <div
+          className="toolbar toolbar-surface"
+          data-surface="toolbar"
+          data-active={selecting ? "false" : "true"}
+          {...(selecting ? HIDDEN_SURFACE : SHOWN_SURFACE)}
+        >
           {/* The `/` hint sits BESIDE the label, never inside it: `SearchField`
               renders a `kbdHint` within its `<label>`, which would make the
               field's accessible name "Search /" and read the shortcut out as
@@ -264,7 +299,20 @@ export default function LibraryToolbar({
             ]}
           />
         </div>
-      )}
+
+        {/* Always mounted, even with nothing selected: an empty surface fades
+            against the toolbar on the way out. It carries no props of its own, so
+            a bar that is unmounted and re-created cannot leave a stale one in
+            place, and the revealed filter panels below stay outside the stack. */}
+        <div
+          className="toolbar-surface"
+          data-surface="selection"
+          data-active={selecting ? "true" : "false"}
+          {...(selecting ? SHOWN_SURFACE : HIDDEN_SURFACE)}
+        >
+          {selectionBar}
+        </div>
+      </div>
 
       {/* The revealed filter panels sit UNDER the row, never inside it, so
           turning one on cannot reflow the controls the operator is aiming at. */}

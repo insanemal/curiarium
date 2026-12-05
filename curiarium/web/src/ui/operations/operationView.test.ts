@@ -399,16 +399,16 @@ describe("operationStatusLine / stepLine", () => {
     );
 
     expect(operationStatusLine(step("mount-import", "done"))).toBe(
-      "walked the mounted folder and registered what it holds",
+      "imported the mounted folder",
     );
     expect(operationStatusLine(step("mount-import", "running"))).toBe(
-      "walking the mounted folder\u2026",
+      "importing the mounted folder\u2026",
     );
     expect(operationStatusLine(step("mount-import", "failed"))).toBe(
-      "the mounted folder could not be walked",
+      "the mounted folder could not be imported",
     );
     expect(operationStatusLine(step("mount-import", "pending"))).toBe(
-      "waiting to walk the mounted folder",
+      "waiting to import the mounted folder",
     );
 
     expect(operationStatusLine(step("regenerate-thumbs", "done"))).toBe(
@@ -535,7 +535,7 @@ describe("actionLabel", () => {
 
   it("labels the mount import by the folder it walks, not by a count", () => {
     expect(actionLabel("mount-import", review({ workflow: "mount-import", target: "/mnt/models" }))).toBe(
-      "Walk the mounted folder",
+      "Import the mounted folder",
     );
   });
 
@@ -916,7 +916,7 @@ describe("doneLine per workflow", () => {
       steps: [mountImportStep({ outcome: "registered", registered: 0, failed: 0 })],
     });
     expect(doneLine("mount-import", empty, null)).toBe(
-      "Done: the walk found nothing to register in the mounted folder.",
+      "Done: the import found nothing to register in the mounted folder.",
     );
 
     const skipped = makeOperation({
@@ -925,7 +925,7 @@ describe("doneLine per workflow", () => {
     });
     // The server's reason is rendered verbatim, so nothing is appended to it.
     expect(doneLine("mount-import", skipped, null)).toBe(
-      "Done: the walk skipped the mounted folder - Mount path is not configured",
+      "Done: the import skipped the mounted folder - Mount path is not configured",
     );
 
     const skippedSilently = makeOperation({
@@ -933,14 +933,14 @@ describe("doneLine per workflow", () => {
       steps: [mountImportStep({ outcome: "skipped", reason: "" })],
     });
     expect(doneLine("mount-import", skippedSilently, null)).toBe(
-      "Done: the walk skipped the mounted folder.",
+      "Done: the import skipped the mounted folder.",
     );
   });
 
   it("says the walk finished without a report rather than inventing zeros", () => {
     const unreported = makeOperation({ workflow: "mount-import" });
     expect(doneLine("mount-import", unreported, null)).toBe(
-      "Done: the walk finished without a report.",
+      "Done: the import finished without a report.",
     );
   });
 
@@ -1235,7 +1235,7 @@ describe("stateLine", () => {
     expect(stateLine("library-scan", "queued")).toBe("The scan is queued.");
     expect(stateLine("import-zip", "queued")).toBe("The import is queued.");
     expect(stateLine("enrich", "queued")).toBe("The enrichment is queued.");
-    expect(stateLine("mount-import", "queued")).toBe("The walk is queued.");
+    expect(stateLine("mount-import", "queued")).toBe("The import is queued.");
     expect(stateLine("regenerate-thumbs", "queued")).toBe("The thumbnail fill is queued.");
   });
 

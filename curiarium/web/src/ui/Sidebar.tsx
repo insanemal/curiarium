@@ -393,7 +393,11 @@ export default function Sidebar({
               aria-expanded={isOpen}
               tabIndex={-1}
             >
-              <ChevronRight className={`h-3.5 w-3.5 transition-transform ${isOpen ? "rotate-90" : ""}`} />
+              {/* The rotation's 160ms is `.rail-tree-chevron svg`'s in
+                  `index.css` (§7 row 3): it belongs with the geometry, next to
+                  the subfolder chevron's identical rule, and not in a utility
+                  class with another duration. */}
+              <ChevronRight className={`h-3.5 w-3.5 ${isOpen ? "rotate-90" : ""}`} />
             </button>
           ) : (
             <span className="rail-tree-spacer" aria-hidden="true" />

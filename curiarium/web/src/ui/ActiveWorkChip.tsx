@@ -84,6 +84,11 @@ export default function ActiveWorkChip(props: {
  * Its first child is the one door to the queue: the chip is the Operations entry,
  * so the door lives in the panel it opens. It carries no role, no `aria-modal`
  * and no focus management.
+ *
+ * `data-side="above"` is the honest side for the entry animation (§7 row 2): the
+ * box is pinned to the bottom of the viewport, above the bar's chip, so it always
+ * arrives from below - the stylesheet's `.active-work-panel[data-side="above"]`
+ * is what starts it 4px low.
  */
 export function ActiveWorkPanel(props: {
   state: ActiveWorkState;
@@ -94,7 +99,7 @@ export function ActiveWorkPanel(props: {
   if (state.error !== null) return null;
 
   return (
-    <div id={ACTIVE_WORK_PANEL_ID} className="active-work-panel">
+    <div id={ACTIVE_WORK_PANEL_ID} className="active-work-panel" data-side="above">
       <Link to={reviewHref("operations")} className="work-panel-link">
         Open Operations queue
       </Link>

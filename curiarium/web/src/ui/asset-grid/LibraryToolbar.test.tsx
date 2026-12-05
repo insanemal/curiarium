@@ -2,8 +2,33 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
+import css from "../../index.css?raw";
 import LibraryToolbar from "./LibraryToolbar";
 import { LIBRARY_SEARCH_ID } from "./LibraryToolbar";
+
+/** The one focusable-control selector every accessibility assertion here uses. */
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * What a browser would let a keyboard reach inside `root`: everything focusable
+ * whose nearest `[inert]` ancestor is not in the way. jsdom does not implement
+ * `inert`, so the rule is modelled here - an `[inert]` node and its whole subtree
+ * are out - which is exactly the property the markup is being held to.
+ */
+function reachableWithin(root: Element): Element[] {
+  return Array.from(root.querySelectorAll(FOCUSABLE)).filter(element => !element.closest("[inert]"));
+}
+
+/** The `min-height` a selector's own rule declares in `index.css`. */
+function minHeightOf(selector: string): string {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const block = new RegExp(`(?:^|\\n)\\s*${escaped}\\s*\\{([^}]*)\\}`).exec(css);
+  expect(block, `${selector} has no rule of its own in index.css`).not.toBeNull();
+  const declared = /min-height:\s*([^;]+);/.exec(block?.[1] ?? "");
+  expect(declared, `${selector} declares no min-height`).not.toBeNull();
+  return (declared?.[1] ?? "").trim();
+}
 
 function renderToolbar(overrides: Partial<React.ComponentProps<typeof LibraryToolbar>> = {}) {
   const props: React.ComponentProps<typeof LibraryToolbar> = {
@@ -171,8 +196,11 @@ describe("LibraryToolbar selection bar in place", () => {
     const { container } = renderToolbar({ selectionBar: <div data-selection-bar>3 selected</div> });
 
     expect(container.querySelector("[data-selection-bar]")).not.toBeNull();
-    // THIS pair is the contract: the search input and the sort control are gone
-    // while the bar is present, because they compete for the same sticky slot.
+    // THIS pair is the contract: the search field, the sort control and the view
+    // switch are unreachable while the bar is present, because they compete for
+    // the same sticky slot. They stay MOUNTED (the swap is a cross-fade of two
+    // surfaces, `§7` row 5), so "unreachable" means `aria-hidden` + `inert`, not
+    // unmounted - `queryByRole` ignores exactly that.
     expect(screen.queryByRole("searchbox")).toBeNull();
     expect(screen.queryByRole("combobox")).toBeNull();
     expect(screen.queryByRole("radiogroup", { name: "View" })).toBeNull();
@@ -181,10 +209,10 @@ describe("LibraryToolbar selection bar in place", () => {
     expect(container.querySelector("[data-creator-filter]")).toBeNull();
   });
 
-  it("comes back holding the query the listing is still filtered by", () => {
-    // The selection bar takes the sticky slot, so the uncontrolled search field
-    // unmounts. Without the initial value it would return EMPTY while the rows
-    // underneath were still filtered by the query the operator cannot see.
+  it("starts holding the query the listing is still filtered by", () => {
+    // The field used to unmount while the bar was up, so this prop existed to
+    // refill it on the way back. It now stays mounted and the draft survives by
+    // itself; the prop still seeds the first render, and callers still pass it.
     const bar = renderToolbar({ initialQuery: "cube" });
     expect((screen.getByRole("searchbox", { name: "Search" }) as HTMLInputElement).value).toBe(
       "cube",
@@ -206,5 +234,102 @@ describe("LibraryToolbar selection bar in place", () => {
     cleanup();
     const plain = renderToolbar();
     expect(plain.container.querySelectorAll(".sticky-bar")).toHaveLength(1);
+  });
+});
+
+/**
+ * `§7` row 5: the selection bar replaces the toolbar as a 160ms cross-fade, which
+ * only works if BOTH surfaces are mounted in one cell - so the accessibility half
+ * is "only one of the two may be a tab stop", not "the other is gone".
+ *
+ * The focusables are counted with the `[inert]` rule modelled by hand
+ * (`reachableWithin`): jsdom implements no `inert`, and a test that trusted it
+ * would prove nothing about the browser.
+ */
+describe("LibraryToolbar surface cross-fade", () => {
+  /** A minimal bar with one real control, so "the live surface is reachable" is
+   *  something a test can see rather than assert by absence. */
+  const BAR = (
+    <div data-selection-bar>
+      <span>3 selected</span>
+      <button type="button">Clear</button>
+    </div>
+  );
+
+  function surfaces(container: HTMLElement): { toolbar: HTMLElement; selection: HTMLElement } {
+    const toolbar = container.querySelector('[data-surface="toolbar"]');
+    const selection = container.querySelector('[data-surface="selection"]');
+    expect(toolbar).not.toBeNull();
+    expect(selection).not.toBeNull();
+    return { toolbar: toolbar as HTMLElement, selection: selection as HTMLElement };
+  }
+
+  it("hands the tab stops to the bar, and takes them off the muted toolbar", () => {
+    const { container } = renderToolbar({ selectionBar: BAR });
+    const { toolbar, selection } = surfaces(container);
+
+    expect(toolbar.getAttribute("data-active")).toBe("false");
+    expect(toolbar.getAttribute("aria-hidden")).toBe("true");
+    expect(toolbar.hasAttribute("inert")).toBe(true);
+    // The distinction that matters: mounted, focusable controls that no keyboard
+    // can reach, because the whole subtree is inert.
+    const focusables = Array.from(toolbar.querySelectorAll(FOCUSABLE));
+    expect(focusables.length).toBeGreaterThan(0);
+    for (const element of focusables) expect(element.closest("[inert]")).toBe(toolbar);
+    expect(reachableWithin(toolbar)).toHaveLength(0);
+
+    expect(selection.getAttribute("data-active")).toBe("true");
+    expect(selection.getAttribute("aria-hidden")).toBeNull();
+    expect(selection.hasAttribute("inert")).toBe(false);
+    expect(reachableWithin(selection).length).toBeGreaterThan(0);
+  });
+
+  it("and hands them back to the toolbar when the bar is gone", () => {
+    const { container } = renderToolbar();
+    const { toolbar, selection } = surfaces(container);
+
+    expect(toolbar.getAttribute("data-active")).toBe("true");
+    expect(toolbar.getAttribute("aria-hidden")).toBeNull();
+    expect(toolbar.hasAttribute("inert")).toBe(false);
+    expect(reachableWithin(toolbar).length).toBeGreaterThan(0);
+
+    // The selection surface is still mounted and still cannot be reached: it is
+    // empty here, but it must not become a stop the moment it holds anything.
+    expect(selection.getAttribute("data-active")).toBe("false");
+    expect(selection.getAttribute("aria-hidden")).toBe("true");
+    expect(selection.hasAttribute("inert")).toBe(true);
+    expect(reachableWithin(selection)).toHaveLength(0);
+  });
+
+  it("leaves the search box, the sort select and the view switch unreachable behind the bar", () => {
+    renderToolbar({ selectionBar: BAR });
+
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Sort" })).toBeNull();
+    expect(screen.queryByRole("radiogroup", { name: "View" })).toBeNull();
+    // Not because they were unmounted: the same nodes are in the document, and the
+    // search field keeps its id (the `/` shortcut's target).
+    expect(document.getElementById(LIBRARY_SEARCH_ID)).not.toBeNull();
+    expect(screen.queryAllByRole("radio")).toHaveLength(0);
+  });
+
+  it("gives both rows the SAME height, so the cross-fade cannot move the grid", () => {
+    // Read out of the sheet: a swap between two different heights is a jump, no
+    // matter how smooth the fade is. `.toolbar` and `.selbar` are the two rows;
+    // `.toolbar-stack` is the cell that holds them.
+    const toolbar = minHeightOf(".toolbar");
+    expect(minHeightOf(".selbar")).toBe(toolbar);
+    expect(minHeightOf(".toolbar-stack")).toBe(toolbar);
+  });
+
+  it("stacks the two surfaces in one grid cell and resets the bar's own margins", () => {
+    // The other half of "same height": a margin inside a grid cell grows the cell,
+    // so the bar's 4px margins are removed where it is stacked. Without this the
+    // bar's row would be 8px taller than the toolbar's and the fade would jump.
+    expect(css).toContain(".toolbar-stack { display: grid; min-height: 40px; }");
+    expect(css).toContain(".toolbar-stack > * { grid-area: 1 / 1; min-width: 0; }");
+    expect(css).toContain(".toolbar-stack .selbar,");
+    expect(css).toContain(".toolbar-stack .selbar-host { margin: 0; }");
+    expect(css).toContain(".toolbar-surface { transition: opacity var(--mv-dur-med) var(--mv-ease); }");
   });
 });

@@ -6,10 +6,11 @@ import React from "react";
 // rule).
 import { cancelOperation, undoOperation } from "../../lib/api/operations";
 import { UnauthorizedError } from "../../lib/api/http";
+import Banner from "../primitives/Banner";
 import Button from "../primitives/Button";
 import Chip from "../primitives/Chip";
 import Select from "../primitives/Select";
-import ReviewQueueView from "../review/ReviewQueueView";
+import ReviewQueueView, { formatClock } from "../review/ReviewQueueView";
 import { describeQueueCount } from "../review/useReviewCounts";
 import OperationsTable from "./OperationsTable";
 import {
@@ -169,10 +170,34 @@ export default function OperationsQueue(props: Props): React.ReactElement {
       </div>
 
       {state.loading && <p data-operations-loading="true">Loading operations...</p>}
+      {/* A failure keeps the rows below and says when those rows were read
+          (§6.8): Retry is the hook's own page-0 read, and the timestamp is the
+          last SUCCESSFUL read, so a failed poll cannot claim the rows are
+          current. `role="alert"` stays on the whole banner - the paragraph it
+          replaces put the live region on a red sentence. */}
       {state.error !== null && (
-        <p role="alert" data-operations-error="true" className="review-detail-reason text-danger">
+        <Banner
+          tone="danger"
+          role="alert"
+          data-operations-error="true"
+          actions={
+            <Button
+              variant="secondary"
+              loading={state.loading}
+              onClick={() => void state.refresh()}
+            >
+              Retry
+            </Button>
+          }
+        >
           {state.error}
-        </p>
+          {state.lastLoadedAt !== null ? (
+            <span className="text-subtle">
+              {" "}The rows below are the last ones we could read, at{" "}
+              {formatClock(state.lastLoadedAt)}.
+            </span>
+          ) : null}
+        </Banner>
       )}
       {!state.loading && state.error === null && state.rows.length === 0 && (
         // Never a blank pane: an empty queue says so, and a filtered one says
@@ -187,6 +212,7 @@ export default function OperationsQueue(props: Props): React.ReactElement {
         canContribute={canContribute}
         busyId={busyId}
         expandedId={expandedId}
+        justDone={state.justDone}
         onToggle={id => setExpandedId(previous => (previous === id ? null : id))}
         onUndo={row => void undo(row)}
         onCancel={row => void cancel(row)}

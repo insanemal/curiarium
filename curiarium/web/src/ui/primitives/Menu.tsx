@@ -32,6 +32,14 @@ export type MenuSection = {
 /** How long a typeahead buffer survives before the next letter starts afresh. */
 const TYPEAHEAD_RESET_MS = 500;
 
+/**
+ * The side of its trigger the box opened on. It is MARKUP, not measurement:
+ * `index.css` has no way to know which way a `position: fixed` box was placed, so
+ * the box that owns the placement says it (`data-side`) and the stylesheet turns
+ * that into the 4px the open animation slides from (§7 row 2).
+ */
+export type MenuSide = "above" | "below";
+
 /** First enabled item, or the first item when every item is disabled. */
 export function firstEnabledIndex(items: readonly MenuItem[]): number {
   const index = items.findIndex(item => !item.disabled);
@@ -245,6 +253,13 @@ export type MenuProps = {
   panelClassName?: string;
   /** Classes on the wrapper that holds the trigger and the panel. */
   className?: string;
+  /**
+   * Which side of the trigger the panel opens on, for the entry animation: the
+   * box arrives from the side it came from. Defaults to `below`, which is what an
+   * in-flow panel does, so a caller that has not thought about it still says the
+   * honest thing.
+   */
+  side?: MenuSide;
   children: ReactNode;
 };
 
@@ -269,6 +284,7 @@ export function Menu({
   triggerClassName,
   panelClassName,
   className,
+  side = "below",
   children,
 }: MenuProps): ReactElement {
   const [open, setOpen] = useState(false);
@@ -309,7 +325,13 @@ export function Menu({
         {triggerContent}
       </button>
       {open && (
-        <div id={panelId} role="group" aria-label={label} className={cn("menu", panelClassName)}>
+        <div
+          id={panelId}
+          role="group"
+          aria-label={label}
+          data-side={side}
+          className={cn("menu", panelClassName)}
+        >
           {children}
         </div>
       )}
@@ -334,6 +356,8 @@ export type MenuSurfaceProps = {
    */
   style?: CSSProperties;
   className?: string;
+  /** Which side of its trigger the box opens on; see `MenuSide`. */
+  side?: MenuSide;
   onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
 };
 
@@ -354,6 +378,7 @@ export function MenuSurface({
   rootRef,
   style,
   className,
+  side = "below",
   onKeyDown,
 }: MenuSurfaceProps): ReactElement {
   // Sections without a label contribute their items directly to the flat list;
@@ -387,6 +412,7 @@ export function MenuSurface({
       aria-label={label}
       tabIndex={-1}
       style={style}
+      data-side={side}
       className={cn("menu", className)}
       onKeyDown={onKeyDown}
     >

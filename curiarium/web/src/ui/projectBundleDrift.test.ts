@@ -8,7 +8,7 @@ import {
 } from "./projectBundleDrift";
 
 const DASH = "\u2013";
-const TAIL = "parts in this folder are not in the project";
+const TAIL = "files in this project's folder aren't in the project yet";
 
 describe("driftNoticeLine", () => {
   it("says nothing for a project with no marker, at any count", () => {
@@ -27,11 +27,13 @@ describe("driftNoticeLine", () => {
     expect(driftNoticeLine(DRIFT_KNOWN, null)).toBeNull();
   });
 
-  it("uses the singular for one new part", () => {
-    expect(driftNoticeLine(DRIFT_KNOWN, 1)).toBe("1 part in this folder is not in the project");
+  it("uses the singular for one new file", () => {
+    expect(driftNoticeLine(DRIFT_KNOWN, 1)).toBe(
+      "1 file in this project's folder isn't in the project yet",
+    );
   });
 
-  it("uses the plural for several new parts", () => {
+  it("uses the plural for several new files", () => {
     expect(driftNoticeLine(DRIFT_KNOWN, 3)).toBe(`3 ${TAIL}`);
   });
 
@@ -40,7 +42,7 @@ describe("driftNoticeLine", () => {
     expect(line).toBe(`${DASH} ${TAIL}`);
     // The character itself: U+2013, not "-" and not "0".
     expect(line).toContain("\u2013");
-    expect(line).not.toContain("- parts");
+    expect(line).not.toContain("- files");
     expect(line).not.toContain("0");
   });
 

@@ -127,6 +127,9 @@ describe("AccountControl", () => {
     expect(panel).toBeTruthy();
     expect(panel?.getAttribute("role")).toBe("group");
     expect(panel?.getAttribute("aria-label")).toBe("Account: ada");
+    // The panel hangs below its trigger, so the entry animation slides down (§7
+    // row 2). Saying "below" is the honest side, not a default nobody checked.
+    expect(panel?.getAttribute("data-side")).toBe("below");
     expect(panel?.hasAttribute("aria-modal")).toBe(false);
     expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(0);
   });

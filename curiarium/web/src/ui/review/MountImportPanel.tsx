@@ -18,16 +18,16 @@ import Badge, { type BadgeTone } from "../primitives/Badge";
 const MAX_VISIBLE_ERRORS = 5;
 
 /** The one sentence the running state owes the operator: the ledger writes a
- *  walk's counters with its result, so there is genuinely nothing to count yet
+ *  run's counters with its result, so there is genuinely nothing to count yet
  *  and a line of zeros would be a claim the server has not made. */
 const COUNTERS_LATER =
-  "The walk's counters are reported when it finishes: the operations ledger records a run's totals with its result, not while it runs.";
+  "The totals are recorded when the import finishes, not while it runs.";
 
 /** The one sentence the panel owes before any walk has run, shared by the two
  *  shapes of that state: no row read yet (`status === null`) and the empty row
  *  the API answers in its place (`status.status === null`). */
 const NEVER_RAN =
-  "No mounted import has run. Imports from mounted folders appear here while they walk.";
+  "No mounted import has run yet. When one does, its progress and totals appear here.";
 
 function timingLine(status: MountImportStatus): string {
   const started = formatTime(status.started_at);
@@ -138,7 +138,7 @@ export default function MountImportPanel({
       {walking && <RunningWalk status={status} />}
       {status && !walking && (
         <div className="flex flex-col gap-1">
-          <p className="text-sm font-medium">No walk currently running</p>
+          <p className="text-sm font-medium">No import is running</p>
           <FinishedWalk status={status} />
         </div>
       )}

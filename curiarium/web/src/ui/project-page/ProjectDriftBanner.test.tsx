@@ -265,7 +265,7 @@ describe("ProjectDriftBanner parts fallback", () => {
     renderBanner({ drift: drift({ state: "known", count: 3 }) });
 
     expect(
-      screen.getByText("3 parts in this folder are not in the project"),
+      screen.getByText("3 files in this project's folder aren't in the project yet"),
     ).toBeTruthy();
     // With no plan there is no count to promise, so there is no action.
     expect(document.querySelector(ADOPT_ACTION)).toBeNull();
@@ -275,14 +275,14 @@ describe("ProjectDriftBanner parts fallback", () => {
   it("renders the singular for one part", () => {
     renderBanner({ drift: drift({ state: "known", count: 1 }) });
     expect(
-      screen.getByText("1 part in this folder is not in the project"),
+      screen.getByText("1 file in this project's folder isn't in the project yet"),
     ).toBeTruthy();
   });
 
   it("renders an en dash when the server cannot tell, never a zero", () => {
     renderBanner({ drift: drift({ state: "unknown", count: null }) });
 
-    const line = screen.getByText("\u2013 parts in this folder are not in the project");
+    const line = screen.getByText("\u2013 files in this project's folder aren't in the project yet");
     expect(line.textContent).toContain("\u2013");
     expect(line.textContent).not.toContain("0");
     expect(document.querySelector(ADOPT_ACTION)).toBeNull();
@@ -295,7 +295,7 @@ describe("ProjectDriftBanner parts fallback", () => {
     });
 
     expect(
-      screen.getByText("3 parts in this folder are not in the project"),
+      screen.getByText("3 files in this project's folder aren't in the project yet"),
     ).toBeTruthy();
     expect(document.querySelector(ADOPT_ACTION)).toBeNull();
     expect(screen.queryByRole("button", { name: "What will happen" })).toBeNull();

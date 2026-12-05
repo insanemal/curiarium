@@ -81,7 +81,7 @@ describe("ImportsReviewView running state (AC-1)", () => {
     expect(screen.getByText("Import in progress")).toBeTruthy();
     // The ledger writes a walk's totals with its result, so there is nothing to
     // count while it runs and the panel says so instead of printing zeros.
-    expect(screen.getByText(/counters are reported when it finishes/i)).toBeTruthy();
+    expect(screen.getByText(/The totals are recorded when the import finishes/i)).toBeTruthy();
     expect(screen.queryByText(/discovered/)).toBeNull();
 
     expect(headerCount().textContent).toBe("1");
@@ -97,7 +97,7 @@ describe("ImportsReviewView idle state (AC-3)", () => {
       }),
     );
 
-    expect(screen.getByText("No walk currently running")).toBeTruthy();
+    expect(screen.getByText("No import is running")).toBeTruthy();
     expect(screen.getByText("Failed")).toBeTruthy();
     expect(screen.getByText(/Started .* · finished .* · 42s/)).toBeTruthy();
     expect(screen.getByText("Permission denied")).toBeTruthy();
@@ -113,7 +113,7 @@ describe("ImportsReviewView idle state (AC-3)", () => {
     expect(screen.queryByRole("heading", { name: /mount import/i })).toBeNull();
     expect(
       screen.getByText(
-        "No mounted import has run. Imports from mounted folders appear here while they walk.",
+        "No mounted import has run yet. When one does, its progress and totals appear here.",
       ),
     ).toBeTruthy();
     expect(screen.queryByText("Latest walk")).toBeNull();

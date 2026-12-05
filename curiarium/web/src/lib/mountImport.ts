@@ -20,7 +20,7 @@ function carriesReason(status: MountImportStatus): boolean {
 export function statusLabel(status: MountImportStatus): string {
   switch (status.status) {
     case null:
-      return "No walk recorded";
+      return "No import recorded";
     case "queued":
       return "Queued";
     case "running":
@@ -58,7 +58,9 @@ export function neverRan(status: MountImportStatus): boolean {
 export function modeLabel(status: MountImportStatus): string {
   if (status.mode === "copy") return "Copied into storage";
   if (status.mode === "reference") return "Referenced in place";
-  return "Mode not recorded";
+  // A row with no mode is a row that never recorded one: the sentence names the
+  // two answers there are instead of naming a field the operator never sees.
+  return "Copy or reference: not recorded";
 }
 
 function formatSeconds(totalSeconds: number): string {

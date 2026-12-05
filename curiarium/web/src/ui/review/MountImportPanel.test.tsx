@@ -59,13 +59,11 @@ function expectIdleLineAlone(container: HTMLElement): void {
 }
 
 /** The sentence the ticket pins, verbatim. */
-const COUNTERS_LATER =
-  "The walk's counters are reported when it finishes: the operations ledger records a run's " +
-  "totals with its result, not while it runs.";
+const COUNTERS_LATER = "The totals are recorded when the import finishes, not while it runs.";
 
 /** The idle sentence, shared by the no-row-yet and empty-row states. */
 const NEVER_RAN =
-  "No mounted import has run. Imports from mounted folders appear here while they walk.";
+  "No mounted import has run yet. When one does, its progress and totals appear here.";
 
 afterEach(() => {
   cleanup();
@@ -93,7 +91,7 @@ describe("MountImportPanel", () => {
     const { container } = renderPanel(makeState());
 
     expectIdleLineAlone(container);
-    expect(screen.queryByText("No walk currently running")).toBeNull();
+    expect(screen.queryByText("No import is running")).toBeNull();
     expect(screen.queryByText(/One is recorded/)).toBeNull();
   });
 
@@ -105,10 +103,10 @@ describe("MountImportPanel", () => {
     expect(screen.getByText("Loading the mount import...")).toBeTruthy();
     expect(
       screen.queryByText(
-        "No mounted import has run. Imports from mounted folders appear here while they walk.",
+        "No mounted import has run yet. When one does, its progress and totals appear here.",
       ),
     ).toBeNull();
-    expect(screen.queryByText("No walk currently running")).toBeNull();
+    expect(screen.queryByText("No import is running")).toBeNull();
   });
 
   it("surfaces the fetch error inside the panel, with its retry, instead of the empty state", () => {
@@ -123,7 +121,7 @@ describe("MountImportPanel", () => {
     expect(screen.getByText("The mount import status is unavailable.")).toBeTruthy();
     expect(
       screen.queryByText(
-        "No mounted import has run. Imports from mounted folders appear here while they walk.",
+        "No mounted import has run yet. When one does, its progress and totals appear here.",
       ),
     ).toBeNull();
   });
@@ -179,7 +177,7 @@ describe("MountImportPanel running state", () => {
     expect(document.body.textContent || "").not.toMatch(/registered/);
 
     // A running walk is not idle: the idle line belongs to a finished one.
-    expect(screen.queryByText("No walk currently running")).toBeNull();
+    expect(screen.queryByText("No import is running")).toBeNull();
   });
 
   it("shows no finish time while the walk is in flight", () => {
@@ -292,7 +290,7 @@ describe("MountImportPanel idle state (AC-3)", () => {
     // Both facts in one render: the queue is idle *and* the last walk is still
     // readable. Dropping the finished detail would hide the record the operator
     // came for; dropping the idle line would read as "this walk is still going".
-    expect(screen.getByText("No walk currently running")).toBeTruthy();
+    expect(screen.getByText("No import is running")).toBeTruthy();
     expect(screen.getByText("Failed")).toBeTruthy();
     expect(screen.getByText(/Started .* · finished .* · 42s/)).toBeTruthy();
     expect(screen.getByText("7 discovered, 4 registered, 3 skipped, 0 failed")).toBeTruthy();
@@ -306,7 +304,7 @@ describe("MountImportPanel idle state (AC-3)", () => {
 
     // The one-line idle state is not a walk, so it carries no idle heading and
     // borrows no status label from the finished-walk UI.
-    expect(screen.queryByText("No walk currently running")).toBeNull();
+    expect(screen.queryByText("No import is running")).toBeNull();
     for (const label of ["Succeeded", "Failed", "Cancelled", "Skipped"]) {
       expect(screen.queryByText(label)).toBeNull();
     }
@@ -342,9 +340,9 @@ describe("MountImportPanel idle state (AC-3)", () => {
     );
 
     expectIdleLineAlone(container);
-    expect(screen.queryByText("No walk currently running")).toBeNull();
-    expect(screen.queryByText("No walk recorded")).toBeNull();
-    expect(screen.queryByText("Mode not recorded")).toBeNull();
+    expect(screen.queryByText("No import is running")).toBeNull();
+    expect(screen.queryByText("No import recorded")).toBeNull();
+    expect(screen.queryByText("Copy or reference: not recorded")).toBeNull();
     expect(document.body.textContent || "").not.toMatch(/discovered/);
     for (const label of ["Succeeded", "Failed", "Cancelled", "Skipped"]) {
       expect(screen.queryByText(label)).toBeNull();

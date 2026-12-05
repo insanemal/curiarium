@@ -720,6 +720,35 @@ export default function AssetGrid({
   const headTotal =
     scope.kind === "all" ? counts?.total ?? null : scope.kind === "unfiled" ? counts?.unfiled ?? null : null;
 
+  // How many rows the active narrowing hides, but ONLY from a denominator this
+  // scope can prove: the library/filed totals, and only once the whole matching
+  // set is on screen (`!hasMore`). A folder has no library-wide total, and a
+  // page that may hold more rows cannot subtract its way to an exact figure -
+  // both pass `null` and the body says the number is unknowable instead of
+  // printing a plausible lie. `0` is never a filtered-empty's answer.
+  const hiddenDenominator =
+    scope.kind === "all" ? counts?.total ?? null : scope.kind === "unfiled" ? counts?.unfiled ?? null : null;
+  const hiddenCount =
+    narrowed && hiddenDenominator !== null && !hasMore
+      ? Math.max(hiddenDenominator - items.length, 0)
+      : null;
+
+  /** Removes every narrowing the grid applies, including the search text that
+   *  `resetFilters` alone leaves in `queryRef` (that was the "Reset" bug: the
+   *  chips cleared while the query stayed applied).
+   *
+   *  Each state reset is gated on the filter actually being on, because both
+   *  `resetFilters` and `toggleNotInProject` issue their own read: a click on a
+   *  query-only filtered-empty - the common case - therefore costs exactly one
+   *  request, the explicit fully-cleared one last. `useAssetList` exposes no raw
+   *  setter, so the alternative would be three reads on every click. */
+  const clearSearchAndFilters = React.useCallback(() => {
+    queryRef.current = "";
+    if (activeTags.length > 0 || activeCreator !== null) resetFilters();
+    if (notInProject) toggleNotInProject(false);
+    void refresh({ search: "", tags: [], creator: null, notInProject: false });
+  }, [activeCreator, activeTags, notInProject, queryRef, refresh, resetFilters, toggleNotInProject]);
+
   return (
     <div
       className="relative"
@@ -838,6 +867,8 @@ export default function AssetGrid({
           hasMore={hasMore}
           loadingMore={loadingMore}
           loadMore={loadMore}
+          hiddenCount={hiddenCount}
+          onClearFilters={clearSearchAndFilters}
         />
       </div>
       <AssetGridDialogs

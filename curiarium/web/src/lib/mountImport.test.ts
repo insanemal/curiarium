@@ -55,7 +55,7 @@ describe("statusLabel", () => {
   });
 
   it("says so when the ledger holds no walk at all", () => {
-    expect(statusLabel(makeStatus({ status: null, outcome: null }))).toBe("No walk recorded");
+    expect(statusLabel(makeStatus({ status: null, outcome: null }))).toBe("No import recorded");
   });
 
   it("renders a neutral label for a status the UI does not know", () => {
@@ -138,8 +138,8 @@ describe("modeLabel", () => {
   });
 
   it("falls back when the mode is missing or unknown", () => {
-    expect(modeLabel(makeStatus({ mode: null }))).toBe("Mode not recorded");
-    expect(modeLabel(makeStatus({ mode: "teleport" }))).toBe("Mode not recorded");
+    expect(modeLabel(makeStatus({ mode: null }))).toBe("Copy or reference: not recorded");
+    expect(modeLabel(makeStatus({ mode: "teleport" }))).toBe("Copy or reference: not recorded");
   });
 });
 

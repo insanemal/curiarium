@@ -60,12 +60,15 @@ function scanLine(scan: LibraryScanStatus): string {
   return `Last scan: ${scan.registered} new, ${scan.known} known, ${scan.missing} missing, ${scan.failed} failed`;
 }
 
-/** What the last scan walked. `null` while a walk holds the slot or before a
- *  run has recorded its finish: an unfinished run has not checked anything yet,
- *  so it may not claim coverage. `""` is the whole library. */
+/** What the last scan covered. `null` while a run holds the slot or before one
+ *  has recorded its finish: an unfinished run has not checked anything yet, so
+ *  it may not claim coverage. `""` is the whole library.
+ *
+ * "Checked", not "walked": the operator asked for a scan and can see the files
+ * it checked; the traversal is how the server does it. */
 function scanScopeLine(scan: LibraryScanStatus): string | null {
   if (scan.running || scan.finished_at == null) return null;
-  return scan.scope ? `Walked: ${scan.scope}` : "Walked: the whole library";
+  return scan.scope ? `Checked: ${scan.scope}` : "Checked: the whole library";
 }
 
 /** Whether this surface has anything to say: either the role may scan or there

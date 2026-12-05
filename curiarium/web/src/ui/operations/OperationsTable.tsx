@@ -41,6 +41,13 @@ type Props = {
   /** The id of the row whose action is in flight: only that button is busy. */
   busyId: string | null;
   expandedId: string | null;
+  /**
+   * The ids `useOperationsQueue` saw finish on the last page, mapped to when. A
+   * row in here has JUST become terminal, so it wears `.row-just-done` and the
+   * stylesheet fades its selection wash out once (`--mv-dur-fade`). Absent means
+   * no cue, never a guess: the hook owns the diff and the expiry.
+   */
+  justDone?: ReadonlyMap<string, number>;
   onToggle: (id: string) => void;
   onUndo: (row: QueueRow) => void;
   onCancel: (row: QueueRow) => void;
@@ -136,6 +143,7 @@ export default function OperationsTable({
   canContribute,
   busyId,
   expandedId,
+  justDone,
   onToggle,
   onUndo,
   onCancel,
@@ -184,7 +192,10 @@ export default function OperationsTable({
           const steps = [...row.operation.steps].sort((left, right) => left.index - right.index);
           return (
             <React.Fragment key={row.id}>
-              <tr data-operations-row={row.id}>
+              <tr
+                data-operations-row={row.id}
+                className={justDone?.has(row.id) ? "row-just-done" : undefined}
+              >
                 <td className="fit">
                   <IconButton
                     size="sm"

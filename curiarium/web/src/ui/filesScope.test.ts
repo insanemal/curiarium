@@ -7,7 +7,7 @@ describe("filesScope", () => {
     expect(filesScope({ folderId: null, unfiled: false, folders: [] })).toEqual({
       kind: "all",
       label: "All files",
-      note: "Every file in the library, in every folder.",
+      note: "Every folder in the library",
       dropPolicy: "refuse",
       folderId: null,
     });
@@ -33,7 +33,7 @@ describe("filesScope", () => {
     ).toEqual({
       kind: "folder",
       label: "Parts",
-      note: "Direct contents of Parts. Subfolders are tiles, not included here.",
+      note: "Files placed directly in this folder",
       dropPolicy: "upload",
       folderId: "p",
     });
@@ -49,7 +49,7 @@ describe("filesScope", () => {
     ).toEqual({
       kind: "folder",
       label: "this folder",
-      note: "Direct contents of this folder. Subfolders are tiles, not included here.",
+      note: "Files placed directly in this folder",
       dropPolicy: "upload",
       folderId: "ghost",
     });

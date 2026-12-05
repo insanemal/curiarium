@@ -307,6 +307,38 @@ describe("MissingTable empty and failed reads", () => {
     await waitFor(() => expect(listAssetsMock).toHaveBeenCalledTimes(2));
     expect(listAssetsMock.mock.calls[1][0]?.missing).toBe(true);
   });
+
+  it("keeps the rows under a danger banner when a refresh fails", async () => {
+    // §6.8: a failed refresh must not reduce a populated queue to a toast. The
+    // last good row stays, and the banner says it is the last one we could read.
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const view = renderTable();
+    await waitFor(() => expect(listAssetsMock).toHaveBeenCalledTimes(1));
+    expect(view.container.querySelector("[data-missing-table]")).toBeTruthy();
+
+    listAssetsMock.mockRejectedValueOnce(new Error("boom"));
+    view.rerender(
+      <MissingTable
+        canContribute
+        canDelete
+        assetsVersion={1}
+        foldersVersion={0}
+        missingScan="clean"
+        onAssetsFiled={vi.fn()}
+        onFoldersChanged={vi.fn()}
+      />,
+    );
+
+    const banner = await waitFor(() => {
+      const found = view.container.querySelector<HTMLElement>("[data-grid-error]");
+      if (!found) throw new Error("the failure banner is not rendered");
+      return found;
+    });
+    expect(within(banner).getByText("The rows below are the last ones we could read.")).toBeTruthy();
+    // The row that already landed is still there, under the banner.
+    expect(row()).toBeTruthy();
+    expect(listAssetsMock.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
 });
 
 describe("MissingTable keyboard grammar", () => {

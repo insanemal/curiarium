@@ -36,9 +36,11 @@ export const THEME_OPTIONS: ThemeOption[] = [
   { id: "system", label: "System", description: "Match your device preference." },
   { id: "light", label: "Light", description: "Bright backgrounds, dark text." },
   { id: "dark", label: "Dark", description: "Dimmed panels for low light." },
-  { id: "neon", label: "Neon Green", description: "Black UI with neon green accents." },
-  { id: "purple", label: "Neon Purple", description: "Black UI with purple glow highlights." },
-  { id: "blue", label: "Neon Blue", description: "Black UI with blue glow highlights." },
+  // One short clause per tile: the accent colour is the only thing that
+  // separates the three dark themes, so the caption names it and nothing else.
+  { id: "neon", label: "Neon Green", description: "Black with neon green accent" },
+  { id: "purple", label: "Neon Purple", description: "Black with purple accent" },
+  { id: "blue", label: "Neon Blue", description: "Black with blue accent" },
 ];
 
 export type SlicerSettings = {

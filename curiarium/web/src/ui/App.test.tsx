@@ -67,7 +67,31 @@ vi.mock("../lib/api/operations", async importOriginal => ({
 }));
 
 vi.mock("./Sidebar", () => ({ default: () => null }));
-vi.mock("./ProjectView", () => ({ default: () => null }));
+// The Projects stand-in reports the list it was handed and offers the shell's
+// own "data changed" signal, so App's read and its error state are observable
+// without mounting the real index.
+vi.mock("./ProjectView", async () => {
+  const react = await import("react");
+  return {
+    default: ({
+      projects,
+      onAssetsChanged,
+    }: {
+      projects?: unknown[] | null;
+      onAssetsChanged?: () => void;
+    }) =>
+      react.createElement(
+        "div",
+        { "data-testid": "project-view" },
+        `projects:${projects == null ? "none" : String(projects.length)}`,
+        react.createElement(
+          "button",
+          { type: "button", onClick: onAssetsChanged },
+          "Refresh projects data",
+        ),
+      ),
+  };
+});
 vi.mock("./asset-grid/AssetGrid", () => ({ default: () => null }));
 vi.mock("./settings/Settings", () => ({ default: () => null }));
 vi.mock("./AuditLog", () => ({ default: () => null }));
@@ -85,11 +109,12 @@ vi.mock("./Login", async () => {
 });
 
 import App from "./App";
-import { refreshToken } from "../lib/api";
+import { listProjects, refreshToken, type Project } from "../lib/api";
 import { OidcExchangeError, exchangeOidcCode } from "../lib/api/auth";
 import { readRefreshToken, readToken, storeRefreshToken, storeToken } from "../lib/auth";
 
 const refreshTokenMock = vi.mocked(refreshToken);
+const listProjectsMock = vi.mocked(listProjects);
 const exchangeOidcCodeMock = vi.mocked(exchangeOidcCode);
 
 const TOKEN_KEY = "curiarium_auth_token";
@@ -228,5 +253,85 @@ describe("App SSO handoff", () => {
     // The exchange failed, so there is no token and the gate falls through to
     // the login form, which owns the frozen copy for the code App passes it.
     expect(readToken()).toBeNull();
+  });
+});
+
+/**
+ * The Projects index's read is App-owned, so its failure state is App's too: a
+ * rejected `listProjects()` used to leave `projects === null` and hand the index
+ * a loading line that never ended. These cases pin the danger banner, its Retry,
+ * and the rule that a LATER failure keeps the rows it already painted.
+ */
+describe("App projects index read failures", () => {
+  const project: Project = {
+    id: "p1",
+    name: "Widgets",
+    description: null,
+    creator: null,
+    source_url: null,
+    licence: null,
+    licence_url: null,
+    origin: "local",
+    cover_asset_id: null,
+    cover_thumb_url: null,
+    asset_count: 0,
+    metadata_json: {},
+    total_size: 0,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  };
+
+  beforeEach(() => {
+    storeToken("access-1");
+    window.history.replaceState(null, "", "/projects");
+  });
+
+  it("replaces a failed first read with a danger banner and a Retry", async () => {
+    listProjectsMock.mockRejectedValueOnce(new Error("The projects API is down."));
+
+    render(<App />);
+
+    const banner = await screen.findByRole("alert");
+    expect(banner.getAttribute("data-projects-error")).toBe("true");
+    expect(banner.textContent).toContain("The projects API is down.");
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+    // The eternal loading line is what this fix removes.
+    expect(screen.queryByText("Loading projects…")).toBeNull();
+    // Nothing was ever read, so there is no \"last read\" to claim.
+    expect(banner.textContent).not.toContain("last one we could read");
+  });
+
+  it("re-reads the projects on Retry and paints them when the second read lands", async () => {
+    listProjectsMock
+      .mockRejectedValueOnce(new Error("The projects API is down."))
+      .mockResolvedValueOnce([project]);
+
+    render(<App />);
+    await screen.findByRole("alert");
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    await waitFor(() => expect(listProjectsMock).toHaveBeenCalledTimes(2));
+    const view = await screen.findByTestId("project-view");
+    expect(view.textContent).toContain("projects:1");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps the rows and stamps them when a later read fails", async () => {
+    listProjectsMock.mockResolvedValueOnce([project]);
+
+    render(<App />);
+    const view = await screen.findByTestId("project-view");
+    expect(view.textContent).toContain("projects:1");
+
+    // The shell's own data-changed signal re-runs the projects read.
+    listProjectsMock.mockRejectedValueOnce(new Error("The projects API is down."));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh projects data" }));
+
+    const banner = await screen.findByRole("alert");
+    expect(banner.textContent).toContain("The projects API is down.");
+    // The good rows survive, and the banner says when they are from.
+    expect(view.textContent).toContain("projects:1");
+    expect(banner.textContent).toContain("last one we could read");
   });
 });

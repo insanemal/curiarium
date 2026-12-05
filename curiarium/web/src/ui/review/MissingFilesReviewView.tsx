@@ -72,12 +72,14 @@ function scanLabel(scan: LibraryScanStatus | null, outcome: MissingScanOutcome):
   const counters = scanCounters(scan);
   const counted = counters === null ? "" : `${counters} · `;
   switch (outcome) {
+    // "Checked" is the operator's word for what a scan did; the walk is the
+    // implementation's word for how, and the header states the result only.
     case "clean":
-      return `Last scan ${when} · ${counted}walked the whole library; every check passed`;
+      return `Last scan ${when} · ${counted}checked the whole library; every check passed`;
     case "failed":
-      return `Last scan ${when} · ${counted}walked ${scan?.scope || "the whole library"} and could not check every file`;
+      return `Last scan ${when} · ${counted}checked ${scan?.scope || "the whole library"} but could not check every file`;
     case "partial":
-      return `Last scan ${when} · ${counted}walked ${scan?.scope || "one folder"}; files outside it were not checked`;
+      return `Last scan ${when} · ${counted}checked ${scan?.scope || "one folder"}; files outside it were not checked`;
     case "unknown":
       return "No completed scan is known for this session";
   }

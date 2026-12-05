@@ -37,7 +37,9 @@ export function filesScope({ folderId, unfiled, folders }: FilesScopeInput): Fil
     return {
       kind: "folder",
       label,
-      note: `Direct contents of ${label}. Subfolders are tiles, not included here.`,
+      // The page head prints the subfolder count as its own fact beside this
+      // one, so the note says what the list is and leaves the number to it.
+      note: "Files placed directly in this folder",
       dropPolicy: "upload",
       folderId,
     };
@@ -59,7 +61,9 @@ export function filesScope({ folderId, unfiled, folders }: FilesScopeInput): Fil
   return {
     kind: "all",
     label: "All files",
-    note: "Every file in the library, in every folder.",
+    // The missing count and the last scan time are printed beside this note by
+    // the page head; this scope never sees either, so it claims neither.
+    note: "Every folder in the library",
     dropPolicy: "refuse",
     folderId: null,
   };

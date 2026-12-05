@@ -385,6 +385,7 @@ type HarnessProps = {
   assetsVersion?: number;
   onNavigateFolder?: (id: string | null) => void;
   onAssetsFiled?: () => void;
+  counts?: { total: number; unfiled: number; missing: number } | null;
 };
 
 /** Whether `later` comes after `earlier` in document order. */
@@ -584,9 +585,10 @@ describe("AssetGrid asset refresh", () => {
     expect(selection.isConnected).toBe(true);
     expect(selection.checked).toBe(true);
 
-    // 3b: the selection bar REPLACES the toolbar in place, so clearing the
-    // selection is what brings the sort control back. Its value is the grid's
-    // `sortKey` state, which the refetch could not have reset.
+    // 3b: the selection bar takes the toolbar's place in the sticky slot (they
+    // cross-fade, §7 row 5, so the toolbar is mounted-but-inert while it is up),
+    // so clearing the selection is what brings the sort control back into reach.
+    // Its value is the grid's `sortKey` state, which the refetch could not reset.
     fireEvent.click(
       within(screen.getByTestId("bulk-action-bar")).getByRole("button", { name: "Clear" }),
     );
@@ -742,7 +744,8 @@ describe("AssetGrid asset refresh", () => {
       expect(cardBodyCounts()[flatAssets[1].id]).toBe(baseline[flatAssets[1].id] + 1);
       expect(cardBodyCounts()[flatAssets[0].id]).toBe(baseline[flatAssets[0].id]);
       expect(cardBodyCounts()[flatAssets[2].id]).toBe(baseline[flatAssets[2].id]);
-      // The bar replaced the toolbar in place, so the search box is gone.
+      // The bar has taken the toolbar's place, so the search box is out of the
+      // accessibility tree (it stays mounted, inert, so the swap can cross-fade).
       expect(screen.queryByRole("searchbox", { name: "Search" })).toBeNull();
 
       // Opening a kebab menu: the open state lives inside `CardMenu`, so the
@@ -754,9 +757,10 @@ describe("AssetGrid asset refresh", () => {
       expect(cardBodyCounts()).toEqual(beforeMenu);
       closeCardMenu(menu);
 
-      // The selection bar replaced the toolbar in place, so clearing is what
-      // mounts the search box again. Typing in it owns its draft in the DOM (the
-      // field is uncontrolled), so no card body runs (0) and no refetch is issued.
+      // Clearing the selection is what makes the search box reachable again (it
+      // was mounted and inert, never gone). Typing in it owns its draft in the DOM
+      // (the field is uncontrolled), so no card body runs (0) and no refetch is
+      // issued.
       fireEvent.click(
         within(screen.getByTestId("bulk-action-bar")).getByRole("button", { name: "Clear" }),
       );
@@ -1148,6 +1152,78 @@ describe("Files-scope labels and empty states (Mf-qmhx)", () => {
     );
     expect(container.querySelector("[data-all-files-empty]")).toBeNull();
     expect(screen.queryByText("The library is empty")).toBeNull();
+  });
+
+  it("names the query, the hidden rows and the way out of a filtered All-files result", async () => {
+    // §6.8: a filtered-empty names the query and the count it hides, and offers
+    // the one control that removes the narrowing. The count comes from the same
+    // library total the h1 uses, because the whole matching set is loaded.
+    const { container } = renderHarness({ counts: { total: 5, unfiled: 2, missing: 0 } });
+    await waitFor(() => expect(container.querySelector("[data-all-files-empty]")).toBeTruthy());
+
+    await searchFor("nothing-matches-this");
+
+    const empty = await waitFor(() => {
+      const found = container.querySelector<HTMLElement>("[data-all-files-empty-filter]");
+      if (!found) throw new Error("filtered-empty block not rendered");
+      return found;
+    });
+    expect(empty.textContent).toContain("Nothing matched “nothing-matches-this”.");
+    expect(empty.textContent).toContain("5 rows are hidden by the search and filters.");
+    expect(
+      within(empty).getByRole("button", { name: "Clear search and filters" }),
+    ).toBeTruthy();
+  });
+
+  it("clears the search and every filter when the filtered-empty action is used", async () => {
+    // The old toolbar "Reset" cleared the chips and left `queryRef` applied, so
+    // the search kept narrowing the grid after the operator cleared it. The
+    // filtered-empty's action removes both and issues one fully-cleared read.
+    listTagsMock.mockResolvedValue(["pla"]);
+    const { container } = renderHarness({ counts: { total: 5, unfiled: 5, missing: 0 } });
+    await waitFor(() => expect(container.querySelector("[data-all-files-empty]")).toBeTruthy());
+
+    fireEvent.click(await screen.findByRole("button", { name: "Tag" }));
+    fireEvent.click(await screen.findByRole("button", { name: "pla" }));
+    const empty = await waitFor(() => {
+      const found = container.querySelector<HTMLElement>("[data-all-files-empty-filter]");
+      if (!found) throw new Error("filtered-empty block not rendered");
+      return found;
+    });
+
+    fireEvent.click(within(empty).getByRole("button", { name: "Clear search and filters" }));
+
+    await waitFor(() => {
+      const last = callQuery(listAssetsMock.mock.calls.length - 1);
+      expect(last.q ?? "").toBe("");
+      expect(last.tags ?? []).toEqual([]);
+      expect(last.not_in_project).toBeFalsy();
+    });
+    // The unfiltered state is what came back: no longer a filtered result.
+    expect(container.querySelector("[data-all-files-empty]")).toBeTruthy();
+    expect(container.querySelector("[data-all-files-empty-filter]")).toBeNull();
+  });
+
+  it("says a folder's hidden rows are not counted instead of inventing a number", async () => {
+    // A folder has no library-wide denominator, so an exact hidden count would
+    // be a different question's answer. The block says the number is unknowable.
+    const { container } = renderHarness({
+      folderId: "c1",
+      counts: { total: 5, unfiled: 2, missing: 0 },
+    });
+    await waitFor(() => expect(container.querySelector("[data-folder-empty]")).toBeTruthy());
+
+    await searchFor("nothing-matches-this");
+
+    const empty = await waitFor(() => {
+      const found = container.querySelector<HTMLElement>("[data-folder-empty-filter]");
+      if (!found) throw new Error("filtered-empty block not rendered");
+      return found;
+    });
+    expect(empty.textContent).toContain("This scope's size is not known");
+    expect(empty.textContent).toContain("Nothing matched “nothing-matches-this”.");
+    // Never a fabricated exact figure, and never 0.
+    expect(empty.textContent).not.toMatch(/\d+ rows? (?:is|are) hidden/);
   });
 
   it("says an empty folder lists only its own files, not its subfolders'", async () => {
@@ -3176,6 +3252,24 @@ describe("missing files queue (Mf-1tx3)", () => {
 
     await waitFor(() => expect(document.querySelector("[data-grid-error]")).toBeNull());
     await screen.findByText(missingAsset.name);
+  });
+
+  it("keeps the rows under the error banner when a refresh fails", async () => {
+    // A failed refresh used to be a toast only: the grid looked healthy. The
+    // banner now stands ABOVE the rows and says they are the last good read,
+    // rather than replacing them or hiding the failure.
+    const view = renderWithToaster(<AssetGrid {...pinnedProps} />);
+    await screen.findByText(missingAsset.name);
+
+    listAssetsMock.mockRejectedValueOnce(new Error("boom"));
+    view.rerender(<AssetGrid {...pinnedProps} assetsVersion={1} />);
+
+    const panel = await errorPanel();
+    expect(
+      within(panel).getByText("The rows below are the last ones we could read."),
+    ).toBeTruthy();
+    // The row that already landed is still there, below the banner.
+    expect(screen.getByText(missingAsset.name)).toBeTruthy();
   });
 
   it("shows a loading line on first load in the pinned mode", async () => {

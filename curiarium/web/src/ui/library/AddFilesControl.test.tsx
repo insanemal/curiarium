@@ -284,6 +284,11 @@ describe("AddFilesControl sources", () => {
     for (const name of MENU_SOURCES) {
       expect(screen.getByRole("menuitem", { name })).toBeTruthy();
     }
+    // The panel is in flow under the split button, so it opens downward and its
+    // entry animation slides down from the trigger (§7 row 2).
+    expect(screen.getByRole("group", { name: "More ways to add" }).getAttribute("data-side")).toBe(
+      "below",
+    );
     // Still four: a library destination cannot add a project's membership.
     expect(screen.queryByRole("menuitem", { name: "From the library…" })).toBeNull();
   });

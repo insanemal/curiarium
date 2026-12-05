@@ -1705,7 +1705,7 @@ describe("ProjectPage bundle drift", () => {
     await waitFor(() => expect(planOperationMock).toHaveBeenCalled());
     expect(driftNotice()).toBeNull();
     expect(screen.queryByRole("button", { name: /^Add \d/ })).toBeNull();
-    expect(screen.queryByText(/parts in this folder/)).toBeNull();
+    expect(screen.queryByText(/files in this project's folder/)).toBeNull();
   });
 
   it("renders an en dash when the server cannot tell, never a zero", async () => {
@@ -1715,7 +1715,7 @@ describe("ProjectPage bundle drift", () => {
     planOperationMock.mockRejectedValue(new Error("the walk failed"));
     renderPage({ project: makeProject({ metadata_json: { _bundle: BUNDLE_MARKER } }) });
 
-    const line = await screen.findByText("\u2013 parts in this folder are not in the project");
+    const line = await screen.findByText("\u2013 files in this project's folder aren't in the project yet");
     expect(line.textContent).not.toContain("0");
     expect(line.textContent).toContain("\u2013");
     expect(screen.queryByRole("button", { name: /^Add \d/ })).toBeNull();
@@ -1798,7 +1798,7 @@ describe("ProjectPage bundle drift", () => {
       canContribute: false,
     });
 
-    expect(await screen.findByText("3 parts in this folder are not in the project")).toBeTruthy();
+    expect(await screen.findByText("3 files in this project's folder aren't in the project yet")).toBeTruthy();
     // The fact stays readable; the write does not exist for this role.
     expect(screen.queryByRole("button", { name: /^Add \d/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "What will happen" })).toBeNull();
@@ -1819,7 +1819,7 @@ describe("ProjectPage bundle drift", () => {
     await waitFor(() => expect(getProjectBundleDriftMock).toHaveBeenCalledWith("p1"));
     await act(async () => {});
 
-    const line = await screen.findByText("\u2013 parts in this folder are not in the project");
+    const line = await screen.findByText("\u2013 files in this project's folder aren't in the project yet");
     expect(line.isConnected).toBe(true);
     expect(screen.queryByText(/^0 parts/)).toBeNull();
     expect(line.textContent).not.toContain("0");
@@ -1867,14 +1867,14 @@ describe("ProjectPage bundle drift", () => {
       />,
     );
 
-    expect(await screen.findByText("3 parts in this folder are not in the project")).toBeTruthy();
+    expect(await screen.findByText("3 files in this project's folder aren't in the project yet")).toBeTruthy();
 
     await act(async () => {
       resolveFirst(driftAnswer({ state: "known", count: 5, asset_ids: ["v", "w", "x", "y", "z"] }));
     });
 
     // The stale answer painted nothing: the notice still carries p2's count.
-    expect(screen.getByText("3 parts in this folder are not in the project")).toBeTruthy();
+    expect(screen.getByText("3 files in this project's folder aren't in the project yet")).toBeTruthy();
     expect(screen.queryByText(/^5 parts/)).toBeNull();
     expect(getToasts()).toEqual([]);
   });
@@ -2278,7 +2278,7 @@ describe("ProjectPage Mf-9ooc: the notice, the tree and the identity", () => {
       project: makeProject({ metadata_json: { _bundle: BUNDLE_MARKER } }),
     });
 
-    expect(await screen.findByText("3 parts in this folder are not in the project")).toBeTruthy();
+    expect(await screen.findByText("3 files in this project's folder aren't in the project yet")).toBeTruthy();
 
     expect(screen.queryByRole("button", { name: /as cover/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Add files" })).toBeNull();
@@ -2307,7 +2307,7 @@ describe("ProjectPage Mf-9ooc: the notice, the tree and the identity", () => {
       project: makeProject({ metadata_json: { _bundle: BUNDLE_MARKER } }),
     });
 
-    const line = await screen.findByText("\u2013 parts in this folder are not in the project");
+    const line = await screen.findByText("\u2013 files in this project's folder aren't in the project yet");
     expect(line.textContent).toContain("\u2013");
     expect(gridState.received?.groupTree).toBeNull();
     expect(gridState.received?.projectAssetCount).toBe(3);

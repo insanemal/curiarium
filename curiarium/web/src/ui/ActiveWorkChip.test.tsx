@@ -203,7 +203,11 @@ describe("ActiveWorkPanel", () => {
 
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(container.querySelector("[aria-modal]")).toBeNull();
-    expect(container.querySelector(`#${ACTIVE_WORK_PANEL_ID}`)).toBeTruthy();
+    const panel = container.querySelector(`#${ACTIVE_WORK_PANEL_ID}`);
+    expect(panel).toBeTruthy();
+    // The panel is pinned to the bottom of the viewport, ABOVE the bar's chip, so
+    // it opens upward and its entry animation rises into place (§7 row 2).
+    expect(panel?.getAttribute("data-side")).toBe("above");
     expect(screen.queryByRole("button")).toBeNull();
   });
 

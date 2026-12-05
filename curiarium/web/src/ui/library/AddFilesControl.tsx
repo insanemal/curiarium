@@ -76,6 +76,9 @@ export default function AddFilesControl({
         label="More ways to add"
         triggerClassName="btn btn-primary"
         panelClassName="pl-0"
+        // The panel is in flow inside `.split`, under the buttons, so it opens
+        // downward and its entry animation slides down from the trigger.
+        side="below"
         triggerContent={<ChevronDown aria-hidden="true" />}
       >
         {SOURCES.map(entry => (

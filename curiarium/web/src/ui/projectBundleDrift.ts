@@ -18,7 +18,11 @@ import { formatReviewCount } from "./review/useReviewCounts";
 // about which state carries a measurement.
 export { DRIFT_KNOWN, DRIFT_NOT_APPLICABLE, DRIFT_UNKNOWN };
 
-const DRIFT_TAIL = "parts in this folder are not in the project";
+// One number, then the plain fact: the count is the server's (`count`, or the
+// one en dash formatter when it is unknown), and the sentence never says
+// "part" - a folder holds files, and `AdoptGrownParts`' own label says
+// "Add N files" for the same reason.
+const DRIFT_TAIL = "files in this project's folder aren't in the project yet";
 
 /**
  * The notice sentence, or null when there is nothing to say.
@@ -36,7 +40,7 @@ export function driftNoticeLine(state: string, count: number | null): string | n
   if (state === DRIFT_NOT_APPLICABLE) return null;
   if (state === DRIFT_KNOWN) {
     if (count === null || count <= 0) return null;
-    if (count === 1) return "1 part in this folder is not in the project";
+    if (count === 1) return "1 file in this project's folder isn't in the project yet";
     return `${count} ${DRIFT_TAIL}`;
   }
   // `unknown` and every state this client does not know. The dash comes from

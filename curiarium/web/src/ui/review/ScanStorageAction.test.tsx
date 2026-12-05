@@ -320,32 +320,32 @@ describe("ScanStorageAction", () => {
     expect(screen.getByText("Last scan: 3 new, 1 known, 1 missing, 0 failed")).toBeTruthy();
   });
 
-  it("names what the last scan walked, and claims no coverage while it runs", () => {
+  it("names the scope the last scan checked, and claims no coverage while it runs", () => {
     const { container, unmount } = renderAction(
       makeState({ scan: makeStatus({ finished_at: 1_700_000_010, scope: "" }) }),
     );
     expect(container.querySelector("[data-scan-scope]")?.textContent).toBe(
-      "Walked: the whole library",
+      "Checked: the whole library",
     );
     unmount();
 
     renderAction(makeState({ scan: makeStatus({ scope: "import/Moai" }) }));
-    expect(screen.getByText("Walked: import/Moai")).toBeTruthy();
+    expect(screen.getByText("Checked: import/Moai")).toBeTruthy();
     cleanup();
 
-    // A walk holding the slot has not checked anything yet, so it claims no
+    // A run holding the slot has not checked anything yet, so it claims no
     // coverage.
     renderAction(
       makeState({ scan: makeStatus({ running: true, finished_at: null, scope: "import/Moai" }) }),
     );
-    expect(screen.queryByText(/Walked:/)).toBeNull();
+    expect(screen.queryByText(/Checked:/)).toBeNull();
     cleanup();
 
-    // A run that stopped without recording a finish is not a walked scope either.
+    // A run that stopped without recording a finish is not a checked scope either.
     renderAction(
       makeState({ scan: makeStatus({ running: false, finished_at: null, scope: "import/Moai" }) }),
     );
-    expect(screen.queryByText(/Walked:/)).toBeNull();
+    expect(screen.queryByText(/Checked:/)).toBeNull();
     cleanup();
 
     // It is a READ: a viewer sees the coverage line too.
@@ -353,7 +353,7 @@ describe("ScanStorageAction", () => {
       surface: "panel",
       canContribute: false,
     });
-    expect(screen.getByText("Walked: import/Moai")).toBeTruthy();
+    expect(screen.getByText("Checked: import/Moai")).toBeTruthy();
   });
 
   it("shows the error line the host reports", () => {
@@ -431,14 +431,14 @@ describe("ScanStorageAction", () => {
     const toolbar = container.querySelector<HTMLElement>("[data-scan-surface]");
     if (!toolbar) throw new Error("the scan surface is not rendered");
     expect(toolbar.textContent).toBe(
-      "Scan libraryLast scan: 3 new, 1 known, 1 missing, 0 failedWalked: the whole library",
+      "Scan libraryLast scan: 3 new, 1 known, 1 missing, 0 failedChecked: the whole library",
     );
     const counters = toolbar.querySelectorAll("span")[0];
     expect(counters.className).toBe("text-xs opacity-80");
     expect(counters.textContent).toBe("Last scan: 3 new, 1 known, 1 missing, 0 failed");
     const scope = toolbar.querySelector("[data-scan-scope]");
     expect(scope?.className).toBe("text-xs opacity-80");
-    expect(scope?.textContent).toBe("Walked: the whole library");
+    expect(scope?.textContent).toBe("Checked: the whole library");
     unmount();
 
     const empty = renderAction(makeState(), { surface: "empty" });
@@ -447,7 +447,7 @@ describe("ScanStorageAction", () => {
     expect(emptySurface.textContent).toBe(
       "Rescan storage folder" +
         "Last scan: 3 new, 1 known, 1 missing, 0 failed" +
-        "Walked: the whole library",
+        "Checked: the whole library",
     );
   });
 

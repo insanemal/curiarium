@@ -35,6 +35,11 @@ import { isActiveStatus, queueRows, type QueueRow } from "./operationView";
  *   rows than it showed, and a failed badge read is `null` too - the page read
  *   owns the queue's error sentence and the 401, so a second report would double
  *   the same news.
+ * - The just-finished cue is a DIFF of the page against the rows on screen
+ *   (`justFinished`), taken before the new rows are stored and kept for 1.6s.
+ *   Terminal-to-terminal reads change nothing, so a poll landing mid-fade can
+ *   neither restart the animation nor extend the entry, and a Load more page
+ *   appends ids that were never active on screen, so it fires for none of them.
  *
  * 401 is the host's business: it calls `onUnauthorized` and writes no error
  * sentence. Any other failure becomes `Error.message` (the API layer already
@@ -60,6 +65,14 @@ export type OperationsQueueState = {
   /** At least one successful read, so the badge can tell `–` from `0`. */
   loaded: boolean;
   error: string | null;
+  /**
+   * When the page on screen was last read, in ms epoch: set on every SUCCESSFUL
+   * read (first page, Load more, poll) and never cleared by a failure. That
+   * asymmetry is the point - a failed refresh keeps the last good rows, so the
+   * error banner can say when those rows are from instead of implying they are
+   * current. `null` until the first read lands.
+   */
+  lastLoadedAt: number | null;
   filters: OperationsFilters;
   setFilters: (next: Partial<OperationsFilters>) => void;
   /** Page 0 of the current filters, with its own in-flight state. */
@@ -74,6 +87,29 @@ export type OperationsQueueState = {
    *  Otherwise the active rows the whole ledger holds, re-read after every
    *  settled page so it follows work that starts and finishes. */
   activeCount: number | null;
+  /**
+   * The ids that FINISHED on the last page: an id that was an active status
+   * before the read and is terminal after it, mapped to the millisecond it was
+   * noticed. It is the row's one-shot cue (`.row-just-done` fades the selection
+   * wash out over `--mv-dur-fade`), so an entry is kept for `JUST_DONE_MS` and
+   * then dropped - long enough for the animation to finish, short enough that a
+   * later poll cannot re-fire it. A read that finds the row already terminal
+   * changes nothing, which is what stops a poll landing mid-fade from restarting
+   * it, and a Load more page can never add an entry (its ids were not on screen
+   * before, so nothing was active to have finished).
+   *
+   * Optional HERE, where a state object is only data a surface renders: an
+   * absent map means "nothing just finished", which is exactly the right cue for
+   * a fixture. `useOperationsQueue` always answers with one - that half is
+   * `OperationsQueueHandle` below.
+   */
+  justDone?: ReadonlyMap<string, number>;
+};
+
+/** What the hook itself answers: the state contract plus the one field it never
+ *  leaves out, so a caller that wants the cue cannot forget it exists. */
+export type OperationsQueueHandle = OperationsQueueState & {
+  justDone: ReadonlyMap<string, number>;
 };
 
 type Props = {
@@ -88,6 +124,11 @@ export const PAGE_SIZE = 50;
 const POLL_MS = 1500;
 const EMPTY_FILTERS: OperationsFilters = { state: "", workflow: "", submitted_by: "" };
 const ERROR_FALLBACK = "The operations queue is unavailable right now.";
+/** How long a just-finished row keeps its cue. It outlives the 1.2s fade
+ *  (`--mv-dur-fade`) so the animation always completes, and it is shorter than
+ *  nothing in particular - the point is that it ENDS, so the class is not still
+ *  on the row when the next poll lands. */
+const JUST_DONE_MS = 1600;
 
 /** Which read this is: the page 0 of an activation or a filter change, the next
  *  appended page, or a background re-read of the window already shown. */
@@ -101,17 +142,53 @@ function failureDetail(err: unknown): string {
   return err instanceof Error && err.message ? err.message : ERROR_FALLBACK;
 }
 
-export function useOperationsQueue({ enabled, onUnauthorized }: Props): OperationsQueueState {
+/**
+ * The ids that moved from an ACTIVE status to a terminal one between two pages:
+ * the work this read has just seen finish.
+ *
+ * An id qualifies only if the row it names was on the PREVIOUS page and was
+ * active there, so the two cases that must not fire cannot: a terminal row that
+ * was already terminal (a poll re-reading a finished window) is not active
+ * before, and a row a Load more page appends was not there before at all.
+ *
+ * Exported because it is the whole rule, and `OperationsTable`'s cue is only
+ * worth anything if this is exactly what it says.
+ */
+export function justFinished(
+  previous: readonly Operation[],
+  next: readonly Operation[],
+): string[] {
+  if (previous.length === 0) return [];
+  const wasActive = new Set<string>();
+  for (const row of previous) {
+    if (isActiveStatus(row.status)) wasActive.add(row.id);
+  }
+  if (wasActive.size === 0) return [];
+  return next
+    .filter(row => wasActive.has(row.id) && !isActiveStatus(row.status))
+    .map(row => row.id);
+}
+
+export function useOperationsQueue({ enabled, onUnauthorized }: Props): OperationsQueueHandle {
   const [rows, setRows] = React.useState<Operation[]>([]);
   const [loading, setLoading] = React.useState(false);
   const [loaded, setLoaded] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  // See `lastLoadedAt` on `OperationsQueueState`: success stamps it, failure
+  // deliberately leaves it alone.
+  const [lastLoadedAt, setLastLoadedAt] = React.useState<number | null>(null);
   const [filters, setFiltersState] = React.useState<OperationsFilters>(EMPTY_FILTERS);
   const [hasMore, setHasMore] = React.useState(false);
   // Null until an unfiltered read succeeded; see the hook's doc comment.
   const [activeCount, setActiveCount] = React.useState<number | null>(null);
   // Advanced after every settled non-auth read; see the hook's doc comment.
   const [pollTick, setPollTick] = React.useState(0);
+  // The ids the last page saw finish, with the ms they finished at; see
+  // `justDone` on `OperationsQueueState`.
+  const [justDone, setJustDone] = React.useState<ReadonlyMap<string, number>>(() => new Map());
+  // One expiry per id, so a second read cannot shorten a fade that is already
+  // running and an expired id cannot come back.
+  const fadeTimers = React.useRef(new Map<string, number>());
   // Newest request wins: a slow read must never paint over a newer one.
   const seq = React.useRef(0);
   // One entry read per activation. See the hook's doc comment.
@@ -162,10 +239,42 @@ export function useOperationsQueue({ enabled, onUnauthorized }: Props): Operatio
       try {
         const page = await listOperations({ ...filtersRef.current, limit, offset });
         if (id !== seq.current) return;
+        // Diffed BEFORE the new rows are stored, against the rows that are still
+        // on screen: that is the only pair that can say which row moved.
+        const finished = justFinished(shown, page);
+        // Both updates are issued in the same continuation, so React 18 batches
+        // them into ONE commit: a row can never paint terminal without its cue,
+        // nor carry a cue before it is terminal.
+        //
+        // An id that is already fading is skipped rather than re-armed: a poll
+        // landing mid-transition must not restart the 1.2s fade from the top, and
+        // it must not push its expiry out either.
+        const fresh = finished.filter(finishedId => !fadeTimers.current.has(finishedId));
+        if (fresh.length > 0) {
+          const finishedAt = Date.now();
+          setJustDone(current => {
+            const next = new Map(current);
+            for (const freshId of fresh) next.set(freshId, finishedAt);
+            return next;
+          });
+          for (const freshId of fresh) {
+            const timer = window.setTimeout(() => {
+              fadeTimers.current.delete(freshId);
+              setJustDone(current => {
+                if (!current.has(freshId)) return current;
+                const next = new Map(current);
+                next.delete(freshId);
+                return next;
+              });
+            }, JUST_DONE_MS);
+            fadeTimers.current.set(freshId, timer);
+          }
+        }
         setRows(previous => (mode === "more" ? [...previous, ...page] : page));
         setHasMore(page.length === limit);
         setLoaded(true);
         setError(null);
+        setLastLoadedAt(Date.now());
         setPollTick(tick => tick + 1);
         // The badge counts the WHOLE ledger, never the filtered window on
         // screen: an operator who narrowed the queue to `done` and walked away
@@ -207,6 +316,15 @@ export function useOperationsQueue({ enabled, onUnauthorized }: Props): Operatio
     setFiltersState(previous => ({ ...previous, ...next }));
   }, []);
 
+  // The expiry timers outlive a row that scrolls away, so they go with the hook.
+  React.useEffect(
+    () => () => {
+      for (const timer of fadeTimers.current.values()) window.clearTimeout(timer);
+      fadeTimers.current.clear();
+    },
+    [],
+  );
+
   const filtersKey = filterKey(filters);
 
   React.useEffect(() => {
@@ -244,6 +362,7 @@ export function useOperationsQueue({ enabled, onUnauthorized }: Props): Operatio
     loading,
     loaded,
     error,
+    lastLoadedAt,
     filters,
     setFilters,
     refresh,
@@ -251,5 +370,6 @@ export function useOperationsQueue({ enabled, onUnauthorized }: Props): Operatio
     hasMore,
     // `null` until the unfiltered read succeeded: the badge's `–` is not `0`.
     activeCount,
+    justDone,
   };
 }

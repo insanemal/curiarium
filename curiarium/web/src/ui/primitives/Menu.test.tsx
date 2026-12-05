@@ -25,15 +25,18 @@ const noop = () => {};
 function Surface({
   activeIndex = 0,
   onSelect = noop,
+  side,
 }: {
   activeIndex?: number;
   onSelect?: (item: { label: string }, index: number) => void;
+  side?: "above" | "below";
 }) {
   return (
     <MenuSurface
       label="Row actions"
       activeIndex={activeIndex}
       onSelect={onSelect}
+      side={side}
       sections={[
         { items: [{ label: "Open", onSelect: noop }, { label: "Download", onSelect: noop }] },
         { label: "Danger", items: [{ label: "Delete", onSelect: noop, danger: true }] },
@@ -49,6 +52,9 @@ describe("MenuSurface", () => {
     const menu = screen.getByRole("menu", { name: "Row actions" });
     expect(menu.className).toBe("menu");
     expect(menu.getAttribute("tabindex")).toBe("-1");
+    // The entry animation slides in from the side the box opened on, so the box
+    // has to say which one that is; an in-flow panel hangs below by default.
+    expect(menu.getAttribute("data-side")).toBe("below");
 
     const items = screen.getAllByRole("menuitem");
     expect(items.map(item => item.textContent)).toEqual(["Open", "Download", "Delete"]);
@@ -56,6 +62,17 @@ describe("MenuSurface", () => {
     expect(items.map(item => item.getAttribute("tabindex"))).toEqual(["-1", "0", "-1"]);
     expect(items[1].className).toBe("menu-item is-active");
     expect(items[2].className).toBe("menu-item danger");
+  });
+
+  it("says which side it opened on, so the entry animation can slide from there", () => {
+    const { unmount } = render(<Surface side="above" />);
+    expect(screen.getByRole("menu", { name: "Row actions" }).getAttribute("data-side")).toBe("above");
+    unmount();
+
+    // `data-side` is markup, never a measurement: the stylesheet cannot know
+    // which way a `position: fixed` box was placed, so the caller tells it.
+    render(<Surface side="below" />);
+    expect(screen.getByRole("menu", { name: "Row actions" }).getAttribute("data-side")).toBe("below");
   });
 
   it("groups a labelled section, and announces its name once", () => {
@@ -114,13 +131,20 @@ describe("menu item arithmetic", () => {
 });
 
 describe("Menu disclosure", () => {
-  function Harness({ onLogout = noop }: { onLogout?: () => void }) {
+  function Harness({
+    onLogout = noop,
+    side,
+  }: {
+    onLogout?: () => void;
+    side?: "above" | "below";
+  }) {
     return (
       <Menu
         label="Account: ada"
         className="wrapper"
         triggerClassName="trigger"
         panelClassName="panel"
+        side={side}
         triggerContent={<span aria-hidden="true">ada</span>}
       >
         <button type="button">Theme</button>
@@ -152,12 +176,24 @@ describe("Menu disclosure", () => {
     const panel = screen.getByRole("group", { name: "Account: ada" });
     expect(panel.id).toBe(trigger.getAttribute("aria-controls"));
     expect(panel.className).toBe("menu panel");
+    expect(panel.getAttribute("data-side")).toBe("below");
     expect(panel.hasAttribute("aria-modal")).toBe(false);
     expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(0);
     // Opening is a disclosure, not a modal: the caret does not move.
     expect(document.activeElement).toBe(document.body);
     // Not a roving menu: both controls are ordinary tab stops.
     expect(within(panel).getAllByRole("button")).toHaveLength(2);
+  });
+
+  it("passes the side it opened on straight through to the box", () => {
+    // A disclosure that hung its panel upward and claimed "below" would slide its
+    // entry animation the wrong way, so the prop is not decoration: it lands on
+    // the box's `data-side`, which is what the stylesheet signs the 4px with.
+    render(<Harness side="above" />);
+    fireEvent.click(screen.getByRole("button", { name: "Account: ada" }));
+    expect(screen.getByRole("group", { name: "Account: ada" }).getAttribute("data-side")).toBe(
+      "above",
+    );
   });
 
   it("closes on Escape and returns focus to the trigger, and lets it through when closed", () => {

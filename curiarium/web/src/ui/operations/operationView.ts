@@ -217,13 +217,14 @@ export function operationStatusLine(step: OperationStep, mode?: string): string 
         pending: "waiting to register the files",
       });
     case "mount-import":
-      // One step, and it is the walk itself: the mounted folder is walked and
-      // what it holds is registered, so both halves belong in the phrase.
+      // One step, and it is the import itself: the mounted folder is read and
+      // what it holds is registered, so the phrase says "imported" - the
+      // operator asked for an import, and the folder walk is how it happens.
       return stepPhrase(step.status, {
-        done: "walked the mounted folder and registered what it holds",
-        running: "walking the mounted folder\u2026",
-        failed: "the mounted folder could not be walked",
-        pending: "waiting to walk the mounted folder",
+        done: "imported the mounted folder",
+        running: "importing the mounted folder\u2026",
+        failed: "the mounted folder could not be imported",
+        pending: "waiting to import the mounted folder",
       });
     case "regenerate-thumbs": {
       // One step, whichever mode the door asked for: the door's guess narrates a
@@ -478,10 +479,10 @@ export function actionLabel(
       return "Read the source page";
     }
     case "mount-import":
-      // The walk's scope is the configured mount, not a library path, so the
-      // label names the folder the operator configured rather than a count the
-      // plan cannot know - the mount is walked, nothing is enumerated first.
-      return "Walk the mounted folder";
+      // The scope is the configured mount, not a library path, so the label
+      // names the folder the operator configured rather than a count the plan
+      // cannot know - the mount is read, nothing is enumerated first.
+      return "Import the mounted folder";
     default:
       return `Run ${workflow}`;
   }
@@ -824,7 +825,7 @@ function operationNoun(workflow: string, mode?: string): string {
     case "enrich":
       return "enrichment";
     case "mount-import":
-      return "walk";
+      return "import";
     default:
       return workflow;
   }
@@ -963,18 +964,19 @@ export function doneLine(
     }
     case "mount-import": {
       const report = stepResult(operation, "mount-import");
-      if (report === null) return "Done: the walk finished without a report.";
-      // A skipped walk never looked at the mount, so its reason IS the outcome
-      // and printing counters beside it would claim a walk that did not happen.
+      if (report === null) return "Done: the import finished without a report.";
+      // A skipped import never looked at the mount, so its reason IS the outcome
+      // and printing counters beside it would claim an import that did not
+      // happen.
       if (report.outcome === "skipped") {
         const why = stepText(report, "reason");
-        if (why) return `Done: the walk skipped the mounted folder - ${why}`;
-        return "Done: the walk skipped the mounted folder.";
+        if (why) return `Done: the import skipped the mounted folder - ${why}`;
+        return "Done: the import skipped the mounted folder.";
       }
       const registered = stepCount(report, "registered");
       const failed = stepCount(report, "failed");
       if (registered === 0 && failed === 0) {
-        return "Done: the walk found nothing to register in the mounted folder.";
+        return "Done: the import found nothing to register in the mounted folder.";
       }
       if (failed > 0) {
         return `Done: registered ${fileCount(registered)}, ${counted(

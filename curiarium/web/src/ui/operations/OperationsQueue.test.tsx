@@ -72,6 +72,7 @@ function makeState(overrides: Partial<OperationsQueueState> = {}): OperationsQue
     loading: false,
     loaded: true,
     error: null,
+    lastLoadedAt: null,
     filters: { state: "", workflow: "", submitted_by: "" },
     setFilters: vi.fn(),
     refresh: vi.fn(async () => {}),
@@ -387,7 +388,7 @@ describe("OperationsQueue states", () => {
         canContribute
       />,
     );
-    expect(screen.getByRole("alert").textContent).toBe("The operations queue is unavailable.");
+    expect(screen.getByRole("alert").textContent).toContain("The operations queue is unavailable.");
     expect(screen.queryByText("No operations yet.")).toBeNull();
 
     const loadMore = vi.fn(async () => {});
@@ -413,6 +414,54 @@ describe("OperationsQueue states", () => {
 
     expect(screen.getByText("Loading operations...")).toBeTruthy();
     expect(screen.queryByText("No operations yet.")).toBeNull();
+  });
+
+  it("keeps the rows under a danger banner that offers Retry and says when they were read", () => {
+    // §6.8: an error is a banner that keeps the last good data, offers Retry and
+    // stamps that data - not a bare red paragraph under a healthy-looking table.
+    const refresh = vi.fn(async () => {});
+    const readAt = new Date(2026, 0, 1, 14, 5).getTime();
+    render(
+      <OperationsQueue
+        state={makeState({
+          rows: [makeOperation({ status: "done" })],
+          error: "The operations queue is unavailable.",
+          lastLoadedAt: readAt,
+          refresh,
+        })}
+        me="me"
+        canContribute
+      />,
+    );
+
+    const alert = screen.getByRole("alert");
+    expect(alert.getAttribute("data-operations-error")).toBe("true");
+    expect(alert.textContent).toContain("The operations queue is unavailable.");
+    expect(alert.textContent).toContain("last ones we could read");
+    // The row under the failure is untouched: an error never replaces good data.
+    expect(document.querySelector("[data-operations-table]")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("passes the just-finished cue through to the table", () => {
+    // The hook computes `justDone`; the shell used to drop it, so the row's fade
+    // was dead in production even though the table honoured it.
+    render(
+      <OperationsQueue
+        state={makeState({
+          rows: [makeOperation({ status: "done" })],
+          justDone: new Map([["op-1", 1500]]),
+        })}
+        me="me"
+        canContribute
+      />,
+    );
+
+    expect(
+      document.querySelector('[data-operations-row="op-1"]')?.className,
+    ).toBe("row-just-done");
   });
 });
 

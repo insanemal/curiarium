@@ -14,6 +14,7 @@ import { useAssetActions } from "../asset-grid/useAssetActions";
 import { useAssetList } from "../asset-grid/useAssetList";
 import VirtualTable from "../asset-grid/VirtualTable";
 import type { MissingScanOutcome } from "../asset-grid/assetGridMeta";
+import Banner from "../primitives/Banner";
 import Button from "../primitives/Button";
 import Empty from "../primitives/Empty";
 import { disabledWithReason } from "../primitives/disabled";
@@ -55,7 +56,7 @@ function emptyCopy(outcome: MissingScanOutcome): string {
     case "clean":
       return "Every file an asset points at is on disk.";
     case "partial":
-      return "The last scan walked one folder, so files outside it were not checked. Run a whole-library scan before trusting an empty queue.";
+      return "The last scan checked one folder, so files outside it were not checked. Run a whole-library scan before trusting an empty queue.";
     case "failed":
       return "The last scan did not finish, so some missing files may not be listed yet. Run a scan again before trusting an empty queue.";
     case "unknown":
@@ -171,26 +172,32 @@ export default function MissingTable({
     }
   }
 
+  const errorBanner = list.error ? (
+    <Banner
+      tone="danger"
+      data-grid-error="true"
+      actions={
+        <Button variant="secondary" onClick={() => void list.refresh()}>
+          Try again
+        </Button>
+      }
+    >
+      <p className="font-medium">Could not load the files</p>
+      <p className="opacity-70">{list.error}</p>
+      {list.items.length > 0 ? <p>The rows below are the last ones we could read.</p> : null}
+    </Banner>
+  ) : null;
+
   if (list.loading && !list.items.length) {
     return <p className="text-sm opacity-70" data-missing-loading>Loading missing files…</p>;
   }
 
   // A failed read is not an empty result: the empty state may only speak for a
-  // listing that actually landed.
+  // listing that actually landed. With rows already on screen the same banner
+  // sits ABOVE them, so a failed refresh keeps the last good queue visible
+  // instead of reducing it to a toast.
   if (list.error && !list.items.length) {
-    return (
-      <div className="text-sm" data-grid-error>
-        <p className="font-medium">Could not load the files</p>
-        <p className="opacity-70">{list.error}</p>
-        <button
-          type="button"
-          className="mt-2 px-3 py-2 rounded-md border border-panel-strong text-sm"
-          onClick={() => void list.refresh()}
-        >
-          Try again
-        </button>
-      </div>
-    );
+    return errorBanner;
   }
 
   if (!list.items.length) {
@@ -210,6 +217,7 @@ export default function MissingTable({
 
   return (
     <>
+      {errorBanner}
       <VirtualTable
         virtual={virtual}
         rows={painted}

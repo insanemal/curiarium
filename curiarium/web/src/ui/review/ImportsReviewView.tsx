@@ -22,7 +22,7 @@ export default function ImportsReviewView({ state }: Props) {
   return (
     <ReviewQueueView
       title="Imports running"
-      explanation="The newest mounted-import operation in the operations ledger. The queue refreshes itself until the walk finishes, and the totals land when the walk does."
+      explanation="The newest mounted import. The queue refreshes itself while the import runs, and the totals land when it finishes."
       count={count}
       countTitle={describeQueueCount("imports", count)}
       lastRefreshedAt={state.lastRefreshedAt}

@@ -3,6 +3,8 @@ import { type ReactNode, type RefObject } from "react";
 import { type Asset, type Folder } from "../../lib/api";
 import type { ProjectGroupTree } from "../../lib/projectGroups";
 import { type FilesScopeKind } from "../filesScope";
+import Banner from "../primitives/Banner";
+import Button from "../primitives/Button";
 import type { VirtualRowsResult } from "../useVirtualRows";
 import {
   GROUP_CARD_CAP,
@@ -77,7 +79,69 @@ type AssetGridBodyProps = {
   hasMore: boolean;
   loadingMore: boolean;
   loadMore: () => void;
+  /**
+   * How many rows the active search and filters hide from this scope, or `null`
+   * when the scope has no denominator we can trust (a folder, or a page that
+   * may hold more rows than it loaded). The root computes it from the same
+   * library totals the h1 uses, so a filtered-empty can never invent a number:
+   * an exact count is printed only when the whole matching set is loaded, and
+   * `null` falls back to saying the hidden rows are ones this page has not
+   * loaded. It is never rendered as 0 - a filtered view that hides nothing is
+   * not empty, it is a bug.
+   */
+  hiddenCount: number | null;
+  /** Removes every narrowing in the scope: the search text, the tag and creator
+   *  chips, and "not in any project". The filtered-empty's one action calls it. */
+  onClearFilters: () => void;
 };
+
+/**
+ * One filtered-empty block: the query in the operator's own words, how many rows
+ * it hides (or that the number is unknowable), and the one control that removes
+ * the narrowing. The three Files scopes use it so they cannot describe the same
+ * filter three ways.
+ */
+function FilteredEmpty({
+  dataAttribute,
+  title,
+  query,
+  hiddenCount,
+  hasMore,
+  onClearFilters,
+}: {
+  dataAttribute: string;
+  title: string;
+  query: string;
+  hiddenCount: number | null;
+  hasMore: boolean;
+  onClearFilters: () => void;
+}): React.ReactElement {
+  const parts: string[] = [];
+  if (query !== "") parts.push(`Nothing matched “${query}”.`);
+  if (hiddenCount !== null && hiddenCount > 0) {
+    parts.push(
+      `${hiddenCount} ${hiddenCount === 1 ? "row is" : "rows are"} hidden by the search and filters.`,
+    );
+  } else if (hasMore) {
+    // A page that came back full may hold more matches, so the loaded window
+    // cannot prove how many rows the filter hides. Say what is knowable.
+    parts.push("The filter hides rows this page has not loaded.");
+  } else {
+    // A folder has no library-wide total to subtract from, so even the count of
+    // hidden rows is not ours to know.
+    parts.push("This scope's size is not known, so the hidden rows are not counted.");
+  }
+
+  return (
+    <div className="text-sm opacity-70" {...{ [dataAttribute]: true }}>
+      <p className="font-medium">{title}</p>
+      <p>{parts.join(" ")}</p>
+      <Button variant="secondary" onClick={onClearFilters}>
+        Clear search and filters
+      </Button>
+    </div>
+  );
+}
 
 /**
  * The result area: the project's five file-kind sections (its Models section
@@ -124,6 +188,8 @@ export default function AssetGridBody({
   hasMore,
   loadingMore,
   loadMore,
+  hiddenCount,
+  onClearFilters,
 }: AssetGridBodyProps) {
   // Any active filter means an empty list is an empty RESULT, never an empty
   // set: a search, tag chips, a creator or "not in any project" can all empty
@@ -216,21 +282,27 @@ export default function AssetGridBody({
         <p className="text-sm opacity-70" data-missing-loading>Loading missing files…</p>
       )}
 
-      {/* A failed fetch is not an empty result. Without this the grid looked
-          identical to a genuinely empty one, so the missing empty-states below
-          would claim "No missing files flagged" on top of a failed request. */}
-      {error && !loading && !items.length && (
-        <div className="text-sm" data-grid-error>
+      {/* A failed fetch is not an empty result. It is also not a replacement
+          for rows that already landed: the banner sits ABOVE the content so a
+          failed refresh keeps the last good rows visible and says they are
+          old, rather than turning the grid into a toast-only failure. With no
+          rows it stands exactly where the empty state would be. */}
+      {error && !loading && (
+        <Banner
+          tone="danger"
+          data-grid-error="true"
+          actions={
+            <Button variant="secondary" onClick={onRetry}>
+              Try again
+            </Button>
+          }
+        >
           <p className="font-medium">Could not load the files</p>
           <p className="opacity-70">{error}</p>
-          <button
-            type="button"
-            className="mt-2 px-3 py-2 rounded-md border border-panel-strong text-sm"
-            onClick={onRetry}
-          >
-            Try again
-          </button>
-        </div>
+          {items.length > 0 ? (
+            <p>The rows below are the last ones we could read.</p>
+          ) : null}
+        </Banner>
       )}
 
       {/* Flag-truth when the scan status is unknown: an unknown scan is not
@@ -251,7 +323,7 @@ export default function AssetGridBody({
           {missingScan === "clean" ? (
             <p>Every file an asset points at is on disk.</p>
           ) : missingScan === "partial" ? (
-            <p>The last scan walked one folder, so files outside it were not checked. Run a whole-library scan before trusting an empty queue.</p>
+            <p>The last scan checked one folder, so files outside it were not checked. Run a whole-library scan before trusting an empty queue.</p>
           ) : missingScan === "failed" ? (
             <p>The last scan did not finish, so some missing files may not be listed yet. Run a scan again before trusting an empty queue.</p>
           ) : (
@@ -272,10 +344,14 @@ export default function AssetGridBody({
         </div>
       )}
       {unfiledScope && settled && narrowed && (
-        <div className="text-sm opacity-70" data-unfiled-empty-filter>
-          <p className="font-medium">No unfiled files match this filter</p>
-          <p>Clear the search and the filters to see everything at the library root.</p>
-        </div>
+        <FilteredEmpty
+          dataAttribute="data-unfiled-empty-filter"
+          title="No unfiled files match this filter"
+          query={queryRef.current ?? ""}
+          hiddenCount={hiddenCount}
+          hasMore={hasMore}
+          onClearFilters={onClearFilters}
+        />
       )}
 
       {/* "All files" spans every folder, so an empty list there says something
@@ -287,10 +363,14 @@ export default function AssetGridBody({
         </div>
       )}
       {allFilesScope && settled && narrowed && (
-        <div className="text-sm opacity-70" data-all-files-empty-filter>
-          <p className="font-medium">No files match this filter</p>
-          <p>Clear the search and the filters to see the whole library.</p>
-        </div>
+        <FilteredEmpty
+          dataAttribute="data-all-files-empty-filter"
+          title="No files match this filter"
+          query={queryRef.current ?? ""}
+          hiddenCount={hiddenCount}
+          hasMore={hasMore}
+          onClearFilters={onClearFilters}
+        />
       )}
 
       {/* A folder holding only subfolders must never look broken (#15). Applies
@@ -309,10 +389,14 @@ export default function AssetGridBody({
         </p>
       )}
       {folderScope && settled && narrowed && (
-        <div className="text-sm opacity-70" data-folder-empty-filter>
-          <p className="font-medium">No files in this folder match this filter</p>
-          <p>Clear the search and the filters to see the folder's direct files.</p>
-        </div>
+        <FilteredEmpty
+          dataAttribute="data-folder-empty-filter"
+          title="No files in this folder match this filter"
+          query={queryRef.current ?? ""}
+          hiddenCount={hiddenCount}
+          hasMore={hasMore}
+          onClearFilters={onClearFilters}
+        />
       )}
 
       {/* The project is the last scope to route through the shared `narrowed`

@@ -22,7 +22,10 @@ import { formatReviewCount } from "./useReviewCounts";
 export const BLOCKED_REASON_LABELS: Record<string, string> = {
   unresolved_directory: "no matching folder on disk",
   not_scanned: "no model file registered by a scan",
-  archive_only: "zip only - extract the archive in place, then the scan registers it",
+  // The remedy is the row's next step, said plainly: the badge beside this
+  // sentence already reads "Extract first", so the sentence repeats no
+  // mechanism and claims nothing about what happens after the extract.
+  archive_only: "zip only - extract the archive in place first",
 };
 
 export function isBlocked(row: BundleDetectItem): boolean {

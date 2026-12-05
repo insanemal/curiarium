@@ -16,6 +16,7 @@ import {
   useMenuKeyboard,
   type MenuItem,
   type MenuSection,
+  type MenuSide,
 } from "../primitives/Menu";
 
 /** The item and section shapes live with the menu surface so every menu shares
@@ -35,7 +36,10 @@ const VIEWPORT_MARGIN = 8;
 /** The trigger edges the placement is computed against. */
 type MenuAnchor = { top: number; bottom: number; right: number };
 
-type MenuPlacement = { top: number; left: number; maxHeight?: number };
+/** Where the menu goes, and the side it therefore OPENS ON - the entry
+ *  animation slides in from that side, so the placement's own answer is the only
+ *  honest one (nothing else measures the box). */
+type MenuPlacement = { top: number; left: number; side: MenuSide; maxHeight?: number };
 
 type Viewport = { width: number; height: number };
 
@@ -72,10 +76,10 @@ function placeMenu(anchor: MenuAnchor, menuHeight: number, viewport: Viewport): 
   const bottomLimit = viewport.height - VIEWPORT_MARGIN;
 
   if (belowTop + menuHeight <= bottomLimit) {
-    return { top: clampTop(belowTop, menuHeight, undefined, viewport), left };
+    return { top: clampTop(belowTop, menuHeight, undefined, viewport), left, side: "below" };
   }
   if (aboveTop >= VIEWPORT_MARGIN) {
-    return { top: clampTop(aboveTop, menuHeight, undefined, viewport), left };
+    return { top: clampTop(aboveTop, menuHeight, undefined, viewport), left, side: "above" };
   }
 
   const gapBelow = bottomLimit - belowTop;
@@ -85,14 +89,24 @@ function placeMenu(anchor: MenuAnchor, menuHeight: number, viewport: Viewport): 
   // offers a gap to cap to. Use the whole viewport and let the clamp place it.
   if (Math.max(gapBelow, gapAbove) <= 0) {
     const maxHeight = viewport.height - 2 * VIEWPORT_MARGIN;
-    return { top: clampTop(VIEWPORT_MARGIN, menuHeight, maxHeight, viewport), left, maxHeight };
+    return {
+      top: clampTop(VIEWPORT_MARGIN, menuHeight, maxHeight, viewport),
+      left,
+      side: "below",
+      maxHeight,
+    };
   }
 
   // Below wins ties: the menu opens the way the trigger points.
   const placeBelow = gapBelow >= gapAbove;
   const maxHeight = placeBelow ? gapBelow : gapAbove;
   const top = placeBelow ? belowTop : anchor.top - MENU_GAP - maxHeight;
-  return { top: clampTop(top, menuHeight, maxHeight, viewport), left, maxHeight };
+  return {
+    top: clampTop(top, menuHeight, maxHeight, viewport),
+    left,
+    side: placeBelow ? "below" : "above",
+    maxHeight,
+  };
 }
 
 /** The viewport the placement is computed against. */
@@ -100,9 +114,11 @@ function viewportOf(): Viewport {
   return { width: window.innerWidth, height: window.innerHeight };
 }
 
-/** Whether two placements put the menu in the same place. */
+/** Whether two placements put the menu in the same place. The side counts: it
+ *  is what the entry animation slides from, so a re-placement that only flipped
+ *  the side is still a placement the panel has to be told about. */
 function samePlacement(a: MenuPlacement, b: MenuPlacement): boolean {
-  return a.top === b.top && a.left === b.left && a.maxHeight === b.maxHeight;
+  return a.top === b.top && a.left === b.left && a.side === b.side && a.maxHeight === b.maxHeight;
 }
 
 type CardMenuPanelProps = {
@@ -242,6 +258,10 @@ function CardMenuPanel({
       activeIndex={activeIndex}
       onSelect={selectItem}
       onKeyDown={handleKeyDown}
+      // The placement above already decided which side of the trigger the box
+      // fits on, so the entry animation slides in from there rather than
+      // guessing.
+      side={placement.side}
       // `fixed` and the z-index are the caller's: the surface is one box, but
       // where it is pinned is this menu's anchor arithmetic.
       className="fixed z-50 text-sm"
