@@ -91,8 +91,7 @@ function FinishedWalk({ status }: { status: MountImportStatus }) {
 /**
  * The newest mounted import inside the Imports running queue. The queue's header
  * already carries the title, count and Refresh, so this panel only states the
- * walk itself - and, while nothing is walking, the literal idle line above the
- * last walk that did.
+ * walk itself - and, before any walk has ever run, one idle line saying so.
  *
  * The walk is an operation in the shared ledger now, so the copy says so: there
  * is no run history to page and no live overlay to fill in, only one row whose
@@ -104,13 +103,6 @@ export default function MountImportPanel({ state }: { state: MountImportState })
 
   return (
     <div className="review-panel">
-      <div>
-        <div className="text-lg font-semibold">Latest walk</div>
-        <p className="text-sm opacity-70">
-          The newest mount import recorded in the operations ledger. Its counters are written
-          with the walk&rsquo;s result, so they arrive when it finishes.
-        </p>
-      </div>
       {walking && <RunningWalk status={status} />}
       {status && !walking && (
         <div className="flex flex-col gap-1">
@@ -135,13 +127,9 @@ export default function MountImportPanel({ state }: { state: MountImportState })
         </div>
       )}
       {!status && !loading && !error && (
-        <div className="flex flex-col gap-1">
-          <p className="text-sm font-medium">No walk currently running</p>
-          <p className="text-xs opacity-70">No mount import has run yet.</p>
-          <p className="text-xs opacity-70">
-            One is recorded at every boot, whenever a mount is configured and enabled.
-          </p>
-        </div>
+        <p className="text-sm opacity-70">
+          No mounted import has run. Imports from mounted folders appear here while they walk.
+        </p>
       )}
     </div>
   );

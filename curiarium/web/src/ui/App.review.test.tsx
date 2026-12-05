@@ -30,6 +30,13 @@ vi.mock("../lib/api", () => ({
     kind: "local",
   })),
   listProjects: listProjectsSpy,
+  // The Missing queue's table reads its rows from the barrel through
+  // `useAssetList`, exactly as the Library grid does. Empty answers keep this
+  // file about queue addressability and out of the network.
+  listAssets: vi.fn(async () => ({ items: [], hasMore: false })),
+  listTags: vi.fn(async () => []),
+  listCreators: vi.fn(async () => []),
+  listFolders: vi.fn(async () => []),
   logout: vi.fn(async () => {}),
   refreshToken: vi.fn(),
 }));

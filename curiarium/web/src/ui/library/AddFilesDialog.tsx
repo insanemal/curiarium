@@ -3,6 +3,9 @@ import { FolderUp, Layers3, Link2, File as FileIcon, FileArchive } from "lucide-
 
 import { entriesFromFileList, type UploadEntry } from "../../lib/uploadTree";
 import { isZipFile } from "../../lib/zipUtils";
+// The domain module, not the `../../lib/api` barrel: App's tests replace the
+// barrel with a fixed object, so a new named import from it would throw.
+import { createFolder } from "../../lib/api/folders";
 import UrlImportPanel from "../operations/UrlImportPanel";
 import Button from "../primitives/Button";
 import Dialog from "../primitives/Dialog";
@@ -10,7 +13,14 @@ import type { Uploader } from "../useUpload";
 import { disabledWithReason } from "../primitives/disabled";
 import type { AddDestination } from "./addDestination";
 import LibraryPickerPanel from "./LibraryPickerPanel";
-import { UPLOAD_ACCEPT, ZIP_ACCEPT, applyDirectoryAttributes } from "./uploadInputs";
+import {
+  SCAN_EXTS,
+  UPLOAD_ACCEPT,
+  ZIP_ACCEPT,
+  applyDirectoryAttributes,
+  findRootSegment,
+  prepareScanEntries,
+} from "./uploadInputs";
 
 /**
  * The doors the one dialog offers.
@@ -23,7 +33,9 @@ import { UPLOAD_ACCEPT, ZIP_ACCEPT, applyDirectoryAttributes } from "./uploadInp
  */
 export type AddSource = "files" | "folder" | "zip" | "link" | "library";
 
-type Staged = { entries: UploadEntry[]; mode: "files" | "zip" };
+type Staged =
+  | { mode: "files" | "zip"; entries: UploadEntry[] }
+  | { mode: "folder"; raw: UploadEntry[]; root: string; stripRoot: boolean };
 
 /** A project destination's library source: what the panel needs and where the
  *  tick set goes when it is submitted. */
@@ -50,13 +62,23 @@ type Props = {
 };
 
 /** The staged row's label: what will be uploaded, said before it happens. */
-function stagedLabel(staged: Staged, destinationLabel: string): string {
-  if (staged.mode === "zip") return `Add 1 ZIP to ${destinationLabel} — choose files`;
+function stagedLabel(staged: Staged, destination: AddDestination): string {
+  if (staged.mode === "zip") {
+    return `Add 1 ZIP to ${destination.label} — choose files`;
+  }
+  if (staged.mode === "folder") {
+    // A folder's files land inside the folder it becomes, unless the operator
+    // asked to skip that top-level name.
+    const { entries } = prepareScanEntries(staged.raw, staged.root, true);
+    const count = entries.length;
+    const target = staged.stripRoot || !staged.root ? destination.label : staged.root;
+    return `Add ${count} ${count === 1 ? "file" : "files"} to ${target}`;
+  }
   // The count is upload tasks, which is what the queue will show - a zip's
   // members are chosen later, so they are named, not counted.
   const count = staged.entries.length;
   const zipCount = staged.entries.filter(entry => isZipFile(entry.file.name)).length;
-  const base = `Add ${count} ${count === 1 ? "file" : "files"} to ${destinationLabel}`;
+  const base = `Add ${count} ${count === 1 ? "file" : "files"} to ${destination.label}`;
   if (zipCount === 0) return base;
   return `${base} — ${zipCount} ${zipCount === 1 ? "ZIP" : "ZIPs"} to choose`;
 }
@@ -95,6 +117,8 @@ export default function AddFilesDialog({
   onUnauthorized,
 }: Props): ReactElement | null {
   const [staged, setStaged] = useState<Staged | null>(null);
+  const [folderBusy, setFolderBusy] = useState(false);
+  const [folderError, setFolderError] = useState<string | null>(null);
   const [linkOpen, setLinkOpen] = useState(source === "link");
   const [libraryOpen, setLibraryOpen] = useState(source === "library" && library !== null);
   const [librarySelected, setLibrarySelected] = useState<string[]>([]);
@@ -107,7 +131,10 @@ export default function AddFilesDialog({
 
   // The library door exists only where there is a project to join.
   const sources = library === null ? SOURCES.filter(entry => entry.id !== "library") : SOURCES;
-  const busy = uploader.busy || libraryBusy;
+  // The top-level-folder rule is a LIBRARY rule: a project destination keeps
+  // today's plain directory staging.
+  const folderScan = destination.project == null;
+  const busy = uploader.busy || libraryBusy || folderBusy;
 
   // The folder input only exists while this dialog is mounted, so the directory
   // attributes are applied each time it does.
@@ -133,7 +160,7 @@ export default function AddFilesDialog({
 
   if (!canContribute) return null;
 
-  function pick(mode: Staged["mode"]) {
+  function pick(mode: "files" | "zip") {
     return (event: ChangeEvent<HTMLInputElement>): void => {
       const input = event.currentTarget;
       const entries = entriesFromFileList(input.files || []);
@@ -144,8 +171,53 @@ export default function AddFilesDialog({
     };
   }
 
+  /**
+   * The Folder… door for a LIBRARY destination. The pick only STAGES: the
+   * directory's name is remembered as the top-level folder it will become, and
+   * nothing is created or transferred until the row naming the batch is pressed.
+   */
+  function pickFolder(event: ChangeEvent<HTMLInputElement>): void {
+    const input = event.currentTarget;
+    const all = entriesFromFileList(input.files || []);
+    input.value = "";
+    if (!all.length) return;
+    const root = findRootSegment(all);
+    const { entries: supported } = prepareScanEntries(all, root, false);
+    if (!supported.length) {
+      setStaged(null);
+      setFolderError("No supported files in that folder.");
+      return;
+    }
+    setFolderError(null);
+    setStaged({ mode: "folder", raw: all, root, stripRoot: false });
+  }
+
   async function submit(): Promise<void> {
     if (!staged) return;
+    if (staged.mode === "folder") {
+      const { entries } = prepareScanEntries(staged.raw, staged.root, true);
+      setFolderBusy(true);
+      setFolderError(null);
+      try {
+        let folderId = destination.folderId;
+        // Its name becomes a TOP-LEVEL library folder: create it at the root and
+        // put the tree (root segment stripped, subfolders kept) inside it.
+        if (!staged.stripRoot && staged.root) {
+          const created = await createFolder(staged.root, [], undefined);
+          folderId = (created as { id: string }).id;
+        }
+        await uploader.upload(entries, { folderId });
+        setStaged(null);
+        onClose();
+      } catch (err) {
+        setFolderError(
+          err instanceof Error && err.message.trim() ? err.message : "Could not start the upload.",
+        );
+      } finally {
+        setFolderBusy(false);
+      }
+      return;
+    }
     await uploader.upload(staged.entries);
     setStaged(null);
     onClose();
@@ -173,7 +245,7 @@ export default function AddFilesDialog({
   return (
     <Dialog
       labelledBy="add-files-title"
-      busy={uploader.busy}
+      busy={busy}
       onClose={onClose}
       rootRef={rootRef}
       head={<h2 id="add-files-title">Add files</h2>}
@@ -207,14 +279,18 @@ export default function AddFilesDialog({
               </Button>
             )
           ) : staged ? (
-            <Button variant="primary" onClick={() => void submit()} loading={uploader.busy}>
-              {stagedLabel(staged, destination.label)}
+            <Button variant="primary" onClick={() => void submit()} loading={busy}>
+              {stagedLabel(staged, destination)}
             </Button>
           ) : (
             <Button
               variant="secondary"
               onClick={() => void submit()}
-              {...disabledWithReason("Choose at least one file first")}
+              {...disabledWithReason(
+                folderScan
+                  ? "Choose a folder or at least one file first"
+                  : "Choose at least one file first",
+              )}
             >
               Choose files
             </Button>
@@ -244,7 +320,7 @@ export default function AddFilesDialog({
           ref={folderRef}
           type="file"
           multiple
-          onChange={pick("files")}
+          onChange={folderScan ? pickFolder : pick("files")}
           className="hidden"
           tabIndex={-1}
         />
@@ -316,9 +392,40 @@ export default function AddFilesDialog({
         />
       )}
 
+      {folderScan && (source === "folder" || staged?.mode === "folder") && (
+        <p className="text-xs opacity-70" data-folder-scan-hint>
+          The folder name becomes a top-level folder; subfolders stay nested. Supported:{" "}
+          {SCAN_EXTS.join(", ")}.
+        </p>
+      )}
+
+      {folderScan && staged?.mode === "folder" && staged.root && (
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={staged.stripRoot}
+            className="w-4 h-4"
+            onChange={event =>
+              setStaged(current =>
+                current?.mode === "folder"
+                  ? { ...current, stripRoot: event.target.checked }
+                  : current,
+              )
+            }
+          />
+          <span>Skip the top-level folder name</span>
+        </label>
+      )}
+
+      {folderError !== null && (
+        <p role="alert" className="text-danger" data-folder-error>
+          {folderError}
+        </p>
+      )}
+
       {staged && (
         <p data-add-files-staged className="text-xs opacity-80">
-          {stagedLabel(staged, destination.label)}
+          {stagedLabel(staged, destination)}
         </p>
       )}
     </Dialog>

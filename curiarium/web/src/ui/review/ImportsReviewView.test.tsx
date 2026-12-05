@@ -57,8 +57,8 @@ function makeState(overrides: Partial<MountImportState> = {}): MountImportState 
   };
 }
 
-function renderView(state: MountImportState, canWrite = false) {
-  return render(<ImportsReviewView state={state} canWrite={canWrite} />);
+function renderView(state: MountImportState) {
+  return render(<ImportsReviewView state={state} />);
 }
 
 function headerCount(): HTMLElement {
@@ -103,21 +103,27 @@ describe("ImportsReviewView idle state (AC-3)", () => {
     expect(screen.getByText("Permission denied")).toBeTruthy();
     expect(headerCount().textContent).toBe("0");
   });
+
+  it("says a never-ran queue in one line, with no heading above it", () => {
+    renderView(makeState({ status: null, loading: false, error: null }));
+
+    expect(
+      screen.getByText(
+        "No mounted import has run. Imports from mounted folders appear here while they walk.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText("Latest walk")).toBeNull();
+  });
 });
 
-describe("ImportsReviewView folder-panel gating", () => {
-  it("hides the folder scan below editor", () => {
-    renderView(makeState({ status: running }), false);
+describe("ImportsReviewView folder panel", () => {
+  it("never mounts a local-folder upload control", () => {
+    renderView(makeState({ status: running }));
 
+    // The local-folder upload moved into the Library's one Add files dialog.
     expect(screen.queryByText("Local folder scan")).toBeNull();
-    // The walk itself is a read surface: a viewer still gets it.
+    // The walk itself is a read surface: every role still gets it.
     expect(screen.getByText("Import in progress")).toBeTruthy();
-  });
-
-  it("shows the folder scan for an editor", () => {
-    renderView(makeState({ status: running }), true);
-
-    expect(screen.getByText("Local folder scan")).toBeTruthy();
   });
 });
 

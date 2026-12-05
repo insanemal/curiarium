@@ -1,10 +1,9 @@
 import type { RefObject } from "react";
 
 import type { LibraryScanStatus } from "../../lib/api/settings";
-import type { EngravingSettings, PreviewSettings, ResolvedTheme, SlicerSettings } from "../../lib/settings";
-import AssetGrid from "../asset-grid/AssetGrid";
 import type { MissingScanOutcome } from "../asset-grid/assetGridMeta";
-import LibraryScanPanel from "./LibraryScanPanel";
+import LibraryScanFailures from "./LibraryScanFailures";
+import MissingTable from "./MissingTable";
 import ReviewQueueView from "./ReviewQueueView";
 import ScanStorageAction from "./ScanStorageAction";
 import { describeQueueCount } from "./useReviewCounts";
@@ -19,67 +18,69 @@ type Props = {
   /** App's `counts?.missing`: `null` until the whole-library counts land. */
   missingCount: number | null;
   assetsVersion: number;
+  foldersVersion?: number;
   onRefresh: () => void;
   onAssetsFiled: () => void;
   /**
-   * The shell's one change signal. Both doors in the queue (the panel and the
-   * empty state) hand it to the shared scan action, so a submitted scan is
-   * adopted by the active-work chip from any view.
+   * The shell's one change signal. Both doors in the queue (the header action
+   * and the empty state) hand it to the shared scan action, so a submitted scan
+   * is adopted by the active-work chip from any view.
    */
   onScanChanged?: () => void;
-  /** App's `handleFoldersChanged`: a card's settled Re-scan creates folders, so
+  /** App's `handleFoldersChanged`: a row's settled Re-scan creates folders, so
    *  the sidebar tree must refetch. */
   onFoldersChanged: () => void;
   onUnauthorized?: () => void;
-  slicerSettings?: SlicerSettings;
-  engravingSettings?: EngravingSettings;
-  previewSettings?: PreviewSettings;
-  theme: ResolvedTheme;
   scrollElementRef?: RefObject<HTMLElement | null>;
 };
 
+/** The finish time of a completed scan, in the header's local wall-clock form. */
+function scanWhen(scan: LibraryScanStatus | null): string | null {
+  if (!scan || scan.finished_at == null) return null;
+  return new Date(scan.finished_at * 1000).toLocaleString(undefined, {
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 /**
- * What the header's "last refreshed" line may claim, per scan outcome. Only a
- * whole-library run that finished with no failures may claim completeness, so a
- * folder-scoped run names the folder it walked and says what that leaves out.
+ * What the header may claim, per scan outcome. Only a whole-library run that
+ * finished with no failures may claim completeness, so a folder-scoped run
+ * names the folder it walked and says what that leaves out. A run without a
+ * finish time is `unknown`, so no coverage claim is made for it.
  */
 function scanLabel(scan: LibraryScanStatus | null, outcome: MissingScanOutcome): string {
+  // A completed outcome always has a finish time (`scanOutcome` guarantees it);
+  // the fallback only keeps the type honest without ever being reached.
+  const when = scanWhen(scan) ?? "at an unknown time";
   switch (outcome) {
     case "clean":
-      return "Flagged set from the last completed scan; every check passed";
+      return `Last scan ${when} walked the whole library; every check passed`;
     case "failed":
-      return "Flagged set from the last scan, which could not check every file";
+      return `Last scan ${when} walked ${scan?.scope || "the whole library"} and could not check every file`;
     case "partial":
-      return `Flagged set from the last scan, which walked ${scan?.scope || "one folder"}; files outside it were not checked`;
+      return `Last scan ${when} walked ${scan?.scope || "one folder"}; files outside it were not checked`;
     case "unknown":
       return "No completed scan is known for this session";
   }
 }
 
 /**
- * The Missing files queue: the rescan surface plus the real `AssetGrid` pinned to
- * `missingOnly`.
+ * The Missing files queue: the scan surface plus the flagged rows as a real
+ * table.
  *
- * The queue mounts its own grid instead of cloning the library's, and passes no
- * `onNavigateFolder`: `AssetGrid` already hides the breadcrumbs, the folder
- * tiles, the uploader and drag/drop in `missingOnly` mode, so there is no escape
- * path back into the library from here.
+ * The queue is a READ surface with two repairs per row. Re-scan and Forget come
+ * from the shared action hook, so this view and the Library cannot drift; the
+ * scan itself is the one `library-scan` operation, offered twice (the header
+ * action and the empty-state action) through `ScanStorageAction`.
  *
- * The pin itself lives in `useAssetList`'s closure and is absent from
- * `RefreshOpts`, so the toolbar's search, sort, tag, creator and
- * "not in any project" controls can only NARROW the queue - never drop the
- * missing filter. `Reset` clears tags and creator only, for the same reason.
- *
- * `AssetGrid` cannot report when its own list settled, so the header says what
- * the scan knows rather than when a fetch finished. A card-initiated Re-scan
- * reports the statuses it polls back through `state.adopt`, so the header and
- * the empty state follow the scan that produced the rows rather than the last
- * scan this hook read itself.
- *
- * The queue no longer starts a scan itself: both of its doors (the panel and
- * the empty-state action) are the shared operation surface, and the shell's
- * active-work chip follows the queued `library-scan` row after the operator
- * leaves Review for the library.
+ * The header says what the scan knows rather than when a fetch finished: the
+ * table cannot report its own settle, and only a finished, failure-free,
+ * whole-library run may read as an all-clear. A row's Re-scan reports its
+ * statuses through `state.adopt`, so the header and the empty state follow the
+ * scan that produced the rows.
  */
 export default function MissingFilesReviewView({
   state,
@@ -87,15 +88,12 @@ export default function MissingFilesReviewView({
   canDelete,
   missingCount,
   assetsVersion,
+  foldersVersion,
   onRefresh,
   onAssetsFiled,
   onScanChanged,
   onFoldersChanged,
   onUnauthorized,
-  slicerSettings,
-  engravingSettings,
-  previewSettings,
-  theme,
   scrollElementRef,
 }: Props) {
   const missingScan = scanOutcome(state.scan);
@@ -108,20 +106,28 @@ export default function MissingFilesReviewView({
       countTitle={describeQueueCount("missing", missingCount)}
       lastRefreshedLabel={scanLabel(state.scan, missingScan)}
       onRefresh={onRefresh}
+      actions={
+        <ScanStorageAction
+          state={state}
+          canContribute={canContribute}
+          surface="panel"
+          onChanged={onScanChanged}
+          onUnauthorized={onUnauthorized}
+        />
+      }
     >
-      <LibraryScanPanel
-        state={state}
-        canContribute={canContribute}
-        onScanChanged={onScanChanged}
-        onUnauthorized={onUnauthorized}
-      />
-      <AssetGrid
-        missingOnly
-        missingScan={missingScan}
+      <p className="text-xs opacity-70" data-missing-scan-hint>
+        Files you copied into the storage folder with another tool are registered by a scan;
+        it never moves or deletes anything.
+      </p>
+      {state.scan && <LibraryScanFailures failed={state.scan.failed} errors={state.scan.errors} />}
+      <MissingTable
         canContribute={canContribute}
         canDelete={canDelete}
         assetsVersion={assetsVersion}
-        missingEmptyAction={
+        foldersVersion={foldersVersion}
+        missingScan={missingScan}
+        emptyAction={
           canContribute ? (
             <ScanStorageAction
               state={state}
@@ -136,10 +142,6 @@ export default function MissingFilesReviewView({
         onFoldersChanged={onFoldersChanged}
         onScanStatus={state.adopt}
         onUnauthorized={onUnauthorized}
-        slicerSettings={slicerSettings}
-        engravingSettings={engravingSettings}
-        previewSettings={previewSettings}
-        theme={theme}
         scrollElementRef={scrollElementRef}
       />
     </ReviewQueueView>

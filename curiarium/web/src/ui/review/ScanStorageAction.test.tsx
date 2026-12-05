@@ -182,6 +182,15 @@ describe("ScanStorageAction", () => {
     expect(screen.getByRole("button", { name: "Rescan storage folder" })).toBeTruthy();
   });
 
+  it("prints no status line before any scan is known", () => {
+    // The control is real, so the surface mounts - but no status read has
+    // succeeded, and a "Last scan: 0 new, 0 known..." would be invented.
+    renderAction(makeState({ scan: null, loaded: false }));
+
+    expect(screen.getByRole("button", { name: "Rescan storage folder" })).toBeTruthy();
+    expect(screen.queryByText(/Last scan:/)).toBeNull();
+  });
+
   it("names the library on the Library toolbar surface and carries its surface", () => {
     const { container } = renderAction(makeState(), { surface: "library-toolbar" });
 
@@ -238,6 +247,11 @@ describe("ScanStorageAction", () => {
       }),
     );
     expect(planOperationMock).toHaveBeenCalledTimes(1);
+
+    // A plan is a READ that creates no row, so the shell's one change signal
+    // must stay quiet: firing here would let the active-work chip adopt a row
+    // that does not exist. Only the submit announces a change.
+    expect(onChanged).not.toHaveBeenCalled();
 
     // The review the operator reads: the step summary, and every rule the walk
     // leaves files out by. A scan measures no files at plan time, so there is NO

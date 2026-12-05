@@ -57,12 +57,14 @@ afterEach(() => {
 });
 
 describe("MountImportPanel", () => {
-  it("explains where the data comes from", () => {
+  it("states no source prose above the walk", () => {
     renderPanel(makeState({ status: makeStatus() }));
 
-    expect(screen.getByText("Latest walk")).toBeTruthy();
-    expect(screen.getByText(/newest mount import recorded in the operations ledger/i)).toBeTruthy();
-    expect(screen.getByText(/counters are written with the walk/i)).toBeTruthy();
+    // The one-line never-ran state carries the only explanation the panel owes;
+    // a finished walk is the ledger facts themselves.
+    expect(screen.queryByText("Latest walk")).toBeNull();
+    expect(screen.queryByText(/newest mount import recorded in the operations ledger/i)).toBeNull();
+    expect(screen.queryByText(/counters are written with the walk/i)).toBeNull();
   });
 
   it("never claims live counters, which the ledger cannot answer", () => {
@@ -72,19 +74,27 @@ describe("MountImportPanel", () => {
     expect(document.body.textContent || "").not.toMatch(/update live/i);
   });
 
-  it("shows the empty state before any walk has been recorded", () => {
+  it("shows one line before any walk has been recorded", () => {
     renderPanel(makeState());
 
-    expect(screen.getByText("No walk currently running")).toBeTruthy();
-    expect(screen.getByText("No mount import has run yet.")).toBeTruthy();
-    expect(screen.getByText(/recorded at every boot/i)).toBeTruthy();
+    expect(
+      screen.getByText(
+        "No mounted import has run. Imports from mounted folders appear here while they walk.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText("No walk currently running")).toBeNull();
+    expect(screen.queryByText(/One is recorded/)).toBeNull();
   });
 
   it("shows a loading line instead of the empty state while the first fetch runs", () => {
     renderPanel(makeState({ loading: true, loaded: false }));
 
     expect(screen.getByText("Loading the mount import...")).toBeTruthy();
-    expect(screen.queryByText("No mount import has run yet.")).toBeNull();
+    expect(
+      screen.queryByText(
+        "No mounted import has run. Imports from mounted folders appear here while they walk.",
+      ),
+    ).toBeNull();
     expect(screen.queryByText("No walk currently running")).toBeNull();
   });
 
@@ -97,7 +107,11 @@ describe("MountImportPanel", () => {
     );
 
     expect(screen.getByText("The mount import status is unavailable.")).toBeTruthy();
-    expect(screen.queryByText("No mount import has run yet.")).toBeNull();
+    expect(
+      screen.queryByText(
+        "No mounted import has run. Imports from mounted folders appear here while they walk.",
+      ),
+    ).toBeNull();
   });
 
   it("offers a retry that calls the state's refresh exactly once", () => {
@@ -272,9 +286,10 @@ describe("MountImportPanel idle state (AC-3)", () => {
   it("claims no status at all when no walk has ever been recorded", () => {
     renderPanel(makeState());
 
-    expect(screen.getByText("No walk currently running")).toBeTruthy();
-    // An absent record must not borrow a status label from the finished-walk UI.
-    for (const label of ["Succeeded", "Failed", "Cancelled", "Skipped", "No walk recorded"]) {
+    // The one-line idle state is not a walk, so it carries no idle heading and
+    // borrows no status label from the finished-walk UI.
+    expect(screen.queryByText("No walk currently running")).toBeNull();
+    for (const label of ["Succeeded", "Failed", "Cancelled", "Skipped"]) {
       expect(screen.queryByText(label)).toBeNull();
     }
     expect(screen.queryByText(/discovered/)).toBeNull();

@@ -1,3 +1,5 @@
+import type { UploadEntry } from "../../lib/uploadTree";
+
 /** Everything the library accepts, in one place: the pickers' `accept` list
  *  used to be duplicated between the header bar and the project attacher. */
 export const UPLOAD_ACCEPT =
@@ -14,4 +16,60 @@ export function applyDirectoryAttributes(input: HTMLInputElement | null): void {
   if (!input) return;
   input.setAttribute("webkitdirectory", "");
   input.setAttribute("directory", "");
+}
+
+/** The extensions the local-folder door accepts; other files are skipped. */
+export const SCAN_EXTS = ["stl", "3mf", "step", "stp", "obj", "lbrn", "lbrn2"];
+export const SCAN_EXT_SET = new Set(SCAN_EXTS);
+
+function normalizeRelativePath(path: string): string {
+  return (path || "").replace(/\\/g, "/").replace(/^\/+/, "");
+}
+
+/** The directory name a whole picked tree shares, or "" when there is none. */
+export function findRootSegment(entries: UploadEntry[]): string {
+  if (!entries.length) return "";
+  const first = normalizeRelativePath(entries[0].relativePath || entries[0].file.name);
+  const parts = first.split("/").filter(Boolean);
+  if (parts.length < 2) return "";
+  const root = parts[0];
+  if (!root) return "";
+  for (const entry of entries) {
+    const normalized = normalizeRelativePath(entry.relativePath || entry.file.name);
+    if (!normalized.startsWith(`${root}/`)) {
+      return "";
+    }
+  }
+  return root;
+}
+
+/** Filter to supported files and optionally strip the shared root segment. */
+export function prepareScanEntries(
+  entries: UploadEntry[],
+  rootSegment: string,
+  stripRoot: boolean,
+): { entries: UploadEntry[]; skipped: number } {
+  const filtered: UploadEntry[] = [];
+  let skipped = 0;
+  for (const entry of entries) {
+    const match = /\.([^.]+)$/.exec(entry.file.name || "");
+    const ext = (match?.[1] || "").toLowerCase();
+    if (!SCAN_EXT_SET.has(ext)) {
+      skipped += 1;
+      continue;
+    }
+    let relativePath = normalizeRelativePath(entry.relativePath || entry.file.name);
+    if (stripRoot && rootSegment) {
+      const parts = relativePath.split("/").filter(Boolean);
+      if (parts[0] === rootSegment) {
+        parts.shift();
+        relativePath = parts.join("/");
+      }
+    }
+    if (!relativePath) {
+      relativePath = entry.file.name;
+    }
+    filtered.push({ ...entry, relativePath });
+  }
+  return { entries: filtered, skipped };
 }

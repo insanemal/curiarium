@@ -185,6 +185,62 @@ describe("ReviewQueueView refresh control", () => {
   });
 });
 
+describe("ReviewQueueView actions slot", () => {
+  it("renders queue-specific actions inside .page-actions, after the refresh button", () => {
+    const { container } = render(
+      <ReviewQueueView
+        title="Missing files"
+        explanation="Files."
+        count={1}
+        countTitle={describeQueueCount("missing", 1)}
+        onRefresh={vi.fn()}
+        actions={<button type="button">Scan now</button>}
+      >
+        <p>rows</p>
+      </ReviewQueueView>,
+    );
+
+    const slot = container.querySelector(".page-actions");
+    if (!slot) throw new Error("the actions slot is not rendered");
+    const buttons = Array.from(slot.querySelectorAll("button"));
+    expect(buttons.map(button => button.textContent)).toEqual(["Refresh", "Scan now"]);
+  });
+
+  it("renders a .page-actions div for a custom action with no refresh button", () => {
+    const { container } = render(
+      <ReviewQueueView
+        title="Missing files"
+        explanation="Files."
+        count={1}
+        countTitle={describeQueueCount("missing", 1)}
+        actions={<span>only this</span>}
+      >
+        <p>rows</p>
+      </ReviewQueueView>,
+    );
+
+    const slot = container.querySelector(".page-actions");
+    if (!slot) throw new Error("the actions slot is not rendered");
+    expect(slot.textContent).toBe("only this");
+    expect(slot.querySelector("button")).toBeNull();
+  });
+
+  it("renders no .page-actions div when it has neither a refresh nor actions", () => {
+    const { container } = render(
+      <ReviewQueueView
+        title="Operations"
+        explanation="Nothing to refresh."
+        count={0}
+        countTitle={describeQueueCount("operations", 0)}
+      >
+        <p>rows</p>
+      </ReviewQueueView>,
+    );
+
+    expect(container.querySelector(".page-actions")).toBeNull();
+  });
+});
+
 describe("ReviewQueueView count pending", () => {
   it("says it is counting instead of an unknown-number dash", () => {
     render(

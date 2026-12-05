@@ -9,6 +9,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 // `/me`, projects and the session calls. A fixed object is what keeps the
 // assertions below reading a mock instead of the network.
 vi.mock("../lib/api", () => ({
+  AssetNotFoundError: class AssetNotFoundError extends Error {},
   UnauthorizedError: class UnauthorizedError extends Error {},
   FORBIDDEN_MESSAGE: "Your role does not allow this action.",
   addProjectAssets: vi.fn(),
@@ -184,7 +185,7 @@ import {
   type OperationPlan,
 } from "../lib/api/operations";
 import { storeToken, type Role } from "../lib/auth";
-import { ESTIMATED_ROW_HEIGHT, GRID_GAP_PX, colsForWidth } from "../lib/virtualGrid";
+import { rowHeight } from "../lib/virtualGrid";
 import { describeQueueCount } from "./review/useReviewCounts";
 
 const getAssetCountsMock = vi.mocked(getAssetCounts);
@@ -398,14 +399,9 @@ async function findCard(assetId: string): Promise<HTMLElement> {
   return waitFor(() => cardFor(assetId));
 }
 
-/**
- * Opens a card's kebab and returns the menu. The menu is portalled to
- * `document.body`, so it is never inside the card and must be queried at
- * screen scope.
- */
-function openCardMenu(card: HTMLElement): HTMLElement {
-  fireEvent.click(within(card).getByRole("button", { name: "More actions" }));
-  return screen.getByRole("menu");
+/** A control inside one queue row, found by its accessible name. */
+function rowButton(assetId: string, name: string | RegExp): HTMLElement {
+  return within(cardFor(assetId)).getByRole("button", { name });
 }
 
 /** Resolves after real timers have had a chance to fire anything they hold. */
@@ -781,8 +777,8 @@ describe("App missing queue coherence (Mf-1tx3)", () => {
     await queueReady();
     await waitFor(() => expect(badgeText()).toBe("1"));
 
-    const card = await findCard(missingAsset.id);
-    fireEvent.click(within(openCardMenu(card)).getByRole("menuitem", { name: "Re-scan" }));
+    await findCard(missingAsset.id);
+    fireEvent.click(rowButton(missingAsset.id, /^Re-scan/));
 
     // The settle refetches the grid and bumps the tree in the same turn, so the
     // second pinned listing is the in-destination signal that the settle landed.
@@ -822,17 +818,11 @@ describe("App missing queue coherence (Mf-1tx3)", () => {
     await queueReady();
     await waitFor(() => expect(badgeText()).toBe("1"));
 
-    const card = await findCard(missingAsset.id);
-    // `missing_since` is a danger Badge: the word "Missing" with the full
-    // "Missing since …" line as its accessible name.
-    expect(within(card).getByText("Missing")).toBeTruthy();
-    expect(within(card).getByLabelText(/^Missing since /)).toBeTruthy();
+    await findCard(missingAsset.id);
 
-    // Forget entry is the missing card's delete: the same typed confirmation
-    // the server demands (`confirm_name`).
-    fireEvent.click(
-      within(openCardMenu(card)).getByRole("menuitem", { name: "Forget entry" }),
-    );
+    // Forget is the missing row's delete: the same typed confirmation the
+    // server demands (`confirm_name`).
+    fireEvent.click(rowButton(missingAsset.id, "Forget…"));
     const dialog = within(screen.getByRole("dialog", { name: /^Forget/ }));
     const confirm = dialog.getByRole("button", { name: "Forget entry" }) as HTMLButtonElement;
     expect(confirm.disabled).toBe(true);
@@ -873,8 +863,8 @@ describe("App missing queue coherence (Mf-1tx3)", () => {
     await queueReady();
     await waitFor(() => expect(badgeText()).toBe("1"));
 
-    const card = await findCard(missingAsset.id);
-    fireEvent.click(within(openCardMenu(card)).getByRole("menuitem", { name: "Re-scan" }));
+    await findCard(missingAsset.id);
+    fireEvent.click(rowButton(missingAsset.id, /^Re-scan/));
 
     await waitFor(() => expect(startCardScanMock).toHaveBeenCalledTimes(1));
     await waitFor(() =>
@@ -952,8 +942,8 @@ describe("App missing queue coherence (Mf-1tx3)", () => {
     await queueReady();
     await waitFor(() => expect(badgeText()).toBe("1"));
 
-    const card = await findCard(missingAsset.id);
-    fireEvent.click(within(openCardMenu(card)).getByRole("menuitem", { name: "Re-scan" }));
+    await findCard(missingAsset.id);
+    fireEvent.click(rowButton(missingAsset.id, /^Re-scan/));
 
     await waitFor(() =>
       expect(document.querySelector(`[data-asset-id="${missingAsset.id}"]`)).toBeNull(),
@@ -994,11 +984,11 @@ describe("App missing queue coherence (Mf-1tx3)", () => {
     await queueReady();
     await waitFor(() => expect(badgeText()).toBe("1"));
 
-    const card = await findCard(missingAsset.id);
+    await findCard(missingAsset.id);
 
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
-      fireEvent.click(within(openCardMenu(card)).getByRole("menuitem", { name: "Re-scan" }));
+      fireEvent.click(rowButton(missingAsset.id, /^Re-scan/));
       await flush();
 
       // A scan that has not finished is `unknown`: the clean entry read is stale.
@@ -1052,13 +1042,13 @@ describe("App missing queue coherence (Mf-1tx3)", () => {
     await waitFor(() => expect(badgeText()).toBe("1"));
     expect(await screen.findByText(/could not check every file/)).toBeTruthy();
 
-    const card = await findCard(missingAsset.id);
-    fireEvent.click(within(openCardMenu(card)).getByRole("menuitem", { name: "Re-scan" }));
+    await findCard(missingAsset.id);
+    fireEvent.click(rowButton(missingAsset.id, /^Re-scan/));
 
     // The header names the folder the run walked, so it does not present the
     // scoped counters as a whole-library all-clear.
     await waitFor(() =>
-      expect(document.body.textContent).toMatch(/which walked import\/2-color_standing_cat_62536/),
+      expect(document.body.textContent).toMatch(/walked import\/2-color_standing_cat_62536/),
     );
     // The failed verdict is cleared...
     expect(document.body.textContent).not.toMatch(/could not check every file/);
@@ -1162,12 +1152,10 @@ describe("App missing queue roles (Mf-1tx3)", () => {
     await openQueue();
     await queueReady();
 
-    const card = await findCard(missingAsset.id);
+    await findCard(missingAsset.id);
     expect(screen.getByRole("button", { name: "Rescan storage folder" })).toBeTruthy();
-
-    const menu = openCardMenu(card);
-    expect(within(menu).getByRole("menuitem", { name: "Re-scan" })).toBeTruthy();
-    expect(within(menu).getByRole("menuitem", { name: "Forget entry" })).toBeTruthy();
+    expect(rowButton(missingAsset.id, /^Re-scan/)).toBeTruthy();
+    expect(rowButton(missingAsset.id, "Forget…")).toBeTruthy();
   });
 
   // The contributor is the role this ticket moved the scan down to: the two scan
@@ -1179,13 +1167,11 @@ describe("App missing queue roles (Mf-1tx3)", () => {
     await openQueue();
     await queueReady();
 
-    const card = await findCard(missingAsset.id);
+    await findCard(missingAsset.id);
     expect(screen.getByRole("button", { name: "Rescan storage folder" })).toBeTruthy();
-
-    const menu = openCardMenu(card);
-    expect(within(menu).getByRole("menuitem", { name: "Re-scan" })).toBeTruthy();
-    // Forget entry is the missing card's delete, and that stays WRITE.
-    expect(within(menu).queryByRole("menuitem", { name: "Forget entry" })).toBeNull();
+    expect(rowButton(missingAsset.id, /^Re-scan/)).toBeTruthy();
+    // Forget is the missing row's delete, and that stays WRITE.
+    expect(within(cardFor(missingAsset.id)).queryByRole("button", { name: "Forget…" })).toBeNull();
   });
 
   it("gives a viewer the queue, the banner and no write control at all", async () => {
@@ -1203,19 +1189,13 @@ describe("App missing queue roles (Mf-1tx3)", () => {
 
     // The tab and the queue are READ surfaces: a viewer keeps both.
     expect(missingTab().getAttribute("aria-selected")).toBe("true");
-    const card = await findCard(missingAsset.id);
-    // `missing_since` is a danger Badge: the word "Missing" with the full
-    // "Missing since …" line as its accessible name.
-    expect(within(card).getByText("Missing")).toBeTruthy();
-    expect(within(card).getByLabelText(/^Missing since /)).toBeTruthy();
+    await findCard(missingAsset.id);
 
     // Absent from the DOM, not disabled: the rescan is the `library-scan`
     // operation row, and the workflow is CONTRIBUTE.
     expect(screen.queryByRole("button", { name: "Rescan storage folder" })).toBeNull();
-
-    const menu = openCardMenu(card);
-    expect(within(menu).queryByRole("menuitem", { name: "Re-scan" })).toBeNull();
-    expect(within(menu).queryByRole("menuitem", { name: "Forget entry" })).toBeNull();
+    expect(within(cardFor(missingAsset.id)).queryByRole("button", { name: /^Re-scan/ })).toBeNull();
+    expect(within(cardFor(missingAsset.id)).queryByRole("button", { name: "Forget…" })).toBeNull();
 
     // The scan's operation row is READ, so a viewer still reads the status, once.
     expect(getQueueStatusMock).toHaveBeenCalledTimes(1);
@@ -1300,10 +1280,9 @@ describe("App missing queue virtualisation (Mf-d8vc)", () => {
 
     const main = mainElement();
     armVirtualiser(main);
-    const rowCount = Math.ceil(missingAssets.length / colsForWidth(window.innerWidth));
-    // The scroll height the shipped geometry implies: one row height per row
-    // plus one gap between neighbours.
-    main.scrollTop = rowCount * ESTIMATED_ROW_HEIGHT + (rowCount - 1) * GRID_GAP_PX;
+    // List mode: one asset per row, no gap between rows.
+    const rowCount = missingAssets.length;
+    main.scrollTop = rowCount * rowHeight("comfortable");
     fireEvent.scroll(main);
     await flushFrame();
 

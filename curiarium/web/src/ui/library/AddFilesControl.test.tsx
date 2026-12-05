@@ -15,6 +15,14 @@ vi.mock("../../lib/api", () => ({
   uploadAsset: vi.fn(),
 }));
 
+// `AddFilesDialog` creates the top-level library folder through the DOMAIN
+// module, not the barrel; `uploadTree` (nested folders) still goes through the
+// barrel's `createFolder` mocked above.
+vi.mock("../../lib/api/folders", async importOriginal => ({
+  ...(await importOriginal<typeof import("../../lib/api/folders")>()),
+  createFolder: vi.fn(),
+}));
+
 // The real URL-import door with a recorder in front of it: the props the control
 // hands it are the claim ("the plan's own label, not a client count"), while the
 // rendering stays the shipped one.
@@ -31,6 +39,7 @@ vi.mock("../operations/UrlImportPanel", async importOriginal => {
 });
 
 import { createFolder, uploadAsset } from "../../lib/api";
+import { createFolder as createRootFolder } from "../../lib/api/folders";
 import css from "../../index.css?raw";
 import { DRAWER_TABBABLE_SELECTOR, tabbableIn } from "../../lib/focusTrap";
 import { clearFinishedUploads, getUploadTasks } from "../../lib/uploadQueue";
@@ -42,6 +51,7 @@ import AddFilesControl from "./AddFilesControl";
 
 const uploadAssetMock = vi.mocked(uploadAsset);
 const createFolderMock = vi.mocked(createFolder);
+const createRootFolderMock = vi.mocked(createRootFolder);
 
 const ENGINEERING: AddDestination = { folderId: "folder-12", label: "Engineering" };
 
@@ -122,12 +132,39 @@ function importLinkInput(): HTMLElement | null {
   return screen.queryByRole("textbox", { name: "Import link" });
 }
 
+/**
+ * Opens the dialog and takes its Folder… door, returning the hidden directory
+ * input the door clicks (its `webkitdirectory` attribute is applied by effect).
+ */
+function folderPicker(container: HTMLElement): HTMLInputElement {
+  openDialog();
+  fireEvent.click(within(dialog()).getByRole("button", { name: "Folder…" }));
+  const input = container.querySelector<HTMLInputElement>(
+    'input[type="file"][webkitdirectory]',
+  );
+  if (!input) throw new Error("folder picker not rendered");
+  return input;
+}
+
+/** A file as a directory pick reports it: its tree path is relative to the pick. */
+function folderFile(path: string): File {
+  const file = new File(["x"], path.split("/").pop() ?? path);
+  Object.defineProperty(file, "webkitRelativePath", { value: path });
+  return file;
+}
+
+function pickFolder(container: HTMLElement, paths: string[]): void {
+  const input = folderPicker(container);
+  fireEvent.change(input, { target: { files: paths.map(folderFile) } });
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   urlPanelProps.length = 0;
   clearFinishedUploads();
   uploadAssetMock.mockResolvedValue({ id: "uploaded" });
   createFolderMock.mockResolvedValue({ id: "created", name: "created", tags: [] });
+  createRootFolderMock.mockResolvedValue({ id: "folder-workshop", name: "Workshop", tags: [] });
 });
 
 afterEach(() => {
@@ -434,6 +471,77 @@ describe("AddFilesControl staging", () => {
     // Closing the source unmounts it, so a stale plan can never be submitted.
     fireEvent.click(within(dialog()).getByRole("button", { name: "From a link…" }));
     expect(importLinkInput()).toBeNull();
+  });
+});
+
+describe("AddFilesControl Folder… door (moved from Review)", () => {
+  it("stages the directory and names the folder it will create, without uploading", () => {
+    const { container } = render(<RealUploaderHarness folderId="folder-12" label="Engineering" />);
+
+    pickFolder(container, ["Workshop/part.stl"]);
+
+    // Picking stages: the row names the top-level folder the tree will become,
+    // and no byte has moved yet.
+    expect(container.querySelector("[data-add-files-staged]")?.textContent).toBe(
+      "Add 1 file to Workshop",
+    );
+    expect(screen.getByRole("button", { name: "Add 1 file to Workshop" })).toBeTruthy();
+    expect(uploadAssetMock).not.toHaveBeenCalled();
+  });
+
+  it("creates the top-level folder and uploads the stripped tree on the row press", async () => {
+    const { container } = render(<RealUploaderHarness folderId="folder-12" label="Engineering" />);
+
+    pickFolder(container, ["Workshop/part.stl"]);
+    fireEvent.click(screen.getByRole("button", { name: "Add 1 file to Workshop" }));
+
+    // The directory's own name becomes a TOP-LEVEL folder, created at the root.
+    await waitFor(() =>
+      expect(createRootFolderMock).toHaveBeenCalledWith("Workshop", [], undefined),
+    );
+    await waitFor(() => expect(uploadAssetMock).toHaveBeenCalledTimes(1));
+    expect(uploadAssetMock.mock.calls[0][1]).toEqual({ folder_id: "folder-workshop" });
+    // The root segment is stripped: the file lands inside the folder, not in a
+    // second `Workshop` folder beneath it.
+    expect((uploadAssetMock.mock.calls[0][0] as File).name).toBe("part.stl");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("filters to supported files and names the supported extensions", async () => {
+    const { container } = render(<RealUploaderHarness folderId="folder-12" label="Engineering" />);
+
+    pickFolder(container, ["Workshop/part.stl", "Workshop/readme.txt"]);
+
+    // Only the supported file is counted and named; the unsupported one is skipped.
+    expect(container.querySelector("[data-add-files-staged]")?.textContent).toBe(
+      "Add 1 file to Workshop",
+    );
+    expect(container.querySelector("[data-folder-scan-hint]")?.textContent).toContain(
+      "stl, 3mf, step, stp, obj, lbrn, lbrn2",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Add 1 file to Workshop" }));
+
+    await waitFor(() => expect(uploadAssetMock).toHaveBeenCalledTimes(1));
+    expect((uploadAssetMock.mock.calls[0][0] as File).name).toBe("part.stl");
+  });
+
+  it("sends the tree into the current destination when the top-level name is skipped", async () => {
+    const { container } = render(<RealUploaderHarness folderId="folder-12" label="Engineering" />);
+
+    pickFolder(container, ["Workshop/part.stl"]);
+    fireEvent.click(screen.getByLabelText("Skip the top-level folder name"));
+
+    // The row now names the current library folder, not the directory's name.
+    expect(container.querySelector("[data-add-files-staged]")?.textContent).toBe(
+      "Add 1 file to Engineering",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Add 1 file to Engineering" }));
+
+    // No folder is created: the stripped tree lands where the operator already is.
+    await waitFor(() => expect(uploadAssetMock).toHaveBeenCalledTimes(1));
+    expect(createRootFolderMock).not.toHaveBeenCalled();
+    expect(uploadAssetMock.mock.calls[0][1]).toEqual({ folder_id: "folder-12" });
   });
 });
 

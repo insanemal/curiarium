@@ -1,10 +1,12 @@
 import { type ReactElement, useState } from "react";
+import { Trash2 } from "lucide-react";
 
 import type { TrashPurgeResult } from "../../lib/api/trash";
 import { formatBytes } from "../../lib/format";
 import ConfirmDialog from "../ConfirmDialog";
 import Button from "../primitives/Button";
 import { disabledWithReason } from "../primitives/disabled";
+import Empty from "../primitives/Empty";
 import ReviewQueueView from "./ReviewQueueView";
 import { describeQueueCount, trashBadgeCount } from "./useReviewCounts";
 import type { TrashState } from "./useTrash";
@@ -30,6 +32,10 @@ const SECONDARY_BUTTON =
  * matching /restore/i. Restoring is manual by design: the entry's bytes are
  * still on disk, so the operator moves it back into the storage folder and
  * rescans. The explanation sentence is the whole affordance.
+ *
+ * An empty trash renders the `Empty` state and NOTHING else: no toolbar, no
+ * purge button, not even a disabled one (§6a, F11). There is no action to take
+ * on an empty trash, so there is no control to explain away.
  *
  * The dialog is `ConfirmDialog` rather than the card's hand-rolled overlay,
  * which had no Escape handler and no initial focus; that move is what makes
@@ -90,25 +96,29 @@ export default function TrashQueueView({ state, canPurge }: Props): ReactElement
       )}
 
       {entries.length > 0 && (
-        <ul className="flex flex-col divide-y divide-panel rounded-md border border-panel-strong">
-          {entries.map(entry => (
-            <li
-              key={entry.path}
-              className="flex items-center justify-between gap-3 px-3 py-2 text-sm"
-            >
-              <div className="min-w-0">
-                <div className="truncate font-medium" title={entry.path}>{entry.name}</div>
-                <div className="text-xs opacity-60">
-                  {new Date(entry.mtime).toLocaleString()}
-                </div>
-              </div>
-              <span className="shrink-0 text-xs opacity-80">{formatBytes(entry.size)}</span>
-            </li>
-          ))}
-        </ul>
+        // Bounded and unpaged (GET /trash returns the whole list), so this is a
+        // plain table: no virtualiser, because there is no window to manage.
+        <table className="table" data-trash-table>
+          <thead>
+            <tr>
+              <th scope="col">Name</th>
+              <th scope="col" className="fit">Deleted</th>
+              <th scope="col" className="num fit">Size</th>
+            </tr>
+          </thead>
+          <tbody>
+            {entries.map(entry => (
+              <tr key={entry.path}>
+                <td><span className="n" title={entry.path}>{entry.name}</span></td>
+                <td className="fit">{new Date(entry.mtime).toLocaleString()}</td>
+                <td className="num fit">{formatBytes(entry.size)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       )}
 
-      {!state.loading && state.trash !== null && (
+      {!state.loading && state.trash !== null && entries.length > 0 && (
         <div className="review-toolbar">
           <span className="text-sm opacity-80">
             {entryCount} {entryNoun} · {formatBytes(totalSize)}
@@ -117,11 +127,11 @@ export default function TrashQueueView({ state, canPurge }: Props): ReactElement
               editor must have no path to a purge (ADR 0011 decisions 7/15). */}
           {canPurge && (
             <Button
-              variant="danger"
+              variant="danger-ghost"
               {...disabledWithReason(entries.length === 0 ? "The trash is empty" : null)}
               onClick={() => setConfirming(true)}
             >
-              Empty trash
+              Empty trash…
             </Button>
           )}
         </div>
@@ -140,9 +150,9 @@ export default function TrashQueueView({ state, canPurge }: Props): ReactElement
         entries.length === 0 &&
         state.error === null &&
         !purgeFailed && (
-          <p className="review-empty">
-            The trash is empty. Folders you delete will appear here until the trash is emptied.
-          </p>
+          <Empty icon={Trash2} title="Trash is empty">
+            Folders you delete wait here until the trash is emptied.
+          </Empty>
         )}
 
       {confirming && canPurge && (
@@ -154,30 +164,32 @@ export default function TrashQueueView({ state, canPurge }: Props): ReactElement
                 This permanently deletes {entryCount} {entryNoun} ({formatBytes(totalSize)}) from
                 the server. It cannot be undone and nothing can be restored afterwards.
               </p>
-              <p className="opacity-70">
-                Only the contents of the trash folder are removed; your library is not touched.
-              </p>
-              {purgeNotice?.action === "snapshot" && (
-                <p className="opacity-70">
-                  A filesystem snapshot of the library is taken before the trash is emptied,
-                  named like <code>{purgeNotice.pattern}</code>. The exact name is recorded in
-                  the audit log.
-                  {purgeNotice.policy === "strict"
-                    ? " If the snapshot cannot be taken, the purge is refused and nothing is deleted."
-                    : " If the snapshot cannot be taken, the purge goes ahead without one and the miss is recorded in the audit log."}
-                </p>
-              )}
-              {purgeNotice?.action === "proceed_without" && (
-                <p className="opacity-70">
-                  No snapshot can be taken on this storage volume{purgeNotice.detail ? `, because ${purgeNotice.detail}` : ""}.
-                  {" Emptying the trash still goes ahead and the missed snapshot is recorded in the audit log."}
-                </p>
-              )}
-              {purgeNotice?.action === "refuse" && (
-                <p className="text-danger">
-                  This storage volume cannot take snapshots, and this deployment refuses to
-                  empty the trash without one. Nothing will be deleted.
-                </p>
+              {purgeNotice !== null && (
+                <ul className="list-disc pl-5 opacity-70">
+                  {purgeNotice.action === "snapshot" && (
+                    <li>
+                      A filesystem snapshot of the library is taken before the trash is emptied,
+                      named like <code>{purgeNotice.pattern}</code>. The exact name is recorded in
+                      the audit log.{" "}
+                      {purgeNotice.policy === "strict"
+                        ? "If the snapshot cannot be taken, the purge is refused and nothing is deleted."
+                        : "If the snapshot cannot be taken, the purge goes ahead without one and the miss is recorded in the audit log."}
+                    </li>
+                  )}
+                  {purgeNotice.action === "proceed_without" && (
+                    <li>
+                      No snapshot can be taken on this storage volume
+                      {purgeNotice.detail ? `, because ${purgeNotice.detail}` : ""}. Emptying the
+                      trash still goes ahead and the missed snapshot is recorded in the audit log.
+                    </li>
+                  )}
+                  {purgeNotice.action === "refuse" && (
+                    <li className="text-danger">
+                      This storage volume cannot take snapshots, and this deployment refuses to
+                      empty the trash without one. Nothing will be deleted.
+                    </li>
+                  )}
+                </ul>
               )}
               {state.purgeError !== null && <p className="text-danger">{state.purgeError}</p>}
             </>
