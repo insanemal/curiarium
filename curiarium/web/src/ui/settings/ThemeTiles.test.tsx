@@ -1,18 +1,34 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 import css from "../../index.css?raw";
 import { THEME_OPTIONS, type ThemeId } from "../../lib/settings";
-import ThemeTiles from "./ThemeTiles";
+import ThemeTiles, { THEME_GROUP_HEADING_ID } from "./ThemeTiles";
 
 afterEach(() => {
   cleanup();
 });
 
-function renderTiles(value: ThemeId = "purple") {
-  const onChange = vi.fn();
+function renderTiles(value: ThemeId = "purple"): Mock<(selected: ThemeId) => void> {
+  const onChange = vi.fn<(selected: ThemeId) => void>();
   render(<ThemeTiles value={value} onChange={onChange} />);
+  return onChange;
+}
+
+/**
+ * The tiles under the heading they are named by, composed the way
+ * `AppearanceSection` composes them: the group's name is that heading's text,
+ * reached through the shared id rather than copied onto the group.
+ */
+function renderTilesUnderHeading(value: ThemeId = "purple"): Mock<(selected: ThemeId) => void> {
+  const onChange = vi.fn<(selected: ThemeId) => void>();
+  render(
+    <>
+      <h2 id={THEME_GROUP_HEADING_ID}>Theme</h2>
+      <ThemeTiles value={value} onChange={onChange} />
+    </>
+  );
   return onChange;
 }
 
@@ -33,20 +49,34 @@ describe("the theme tiles", () => {
     }
   });
 
+  // A screen-reader user tabbing in has to hear what the group IS, and the
+  // group's only source for that is the section's visible heading: no copied
+  // string, no `aria-label` that could say something the heading does not.
+  it("is one radiogroup, named by the visible heading it points at", () => {
+    renderTilesUnderHeading();
+
+    expect(screen.getByRole("radiogroup")).toBeTruthy();
+    expect(screen.getAllByRole("radiogroup")).toHaveLength(1);
+    expect(screen.getByRole("radiogroup", { name: "Theme" })).toBeTruthy();
+  });
+
   // The group's keyboard contract is the browser's: same name, native radios,
   // and no tabindex of ours to break the roving. jsdom does not implement arrow
   // selection for radios, so this asserts the CAUSE of one tab stop rather than
-  // claiming to have fired the arrow.
-  it("is one native radio group with one tab stop and one checked tile", () => {
+  // claiming to have fired the arrow. One tab stop must not be bought by
+  // shrinking the group either - six themes are six real radios, only the
+  // checked one reachable.
+  it("is six native radios, not one: one tab stop, one checked, no tabindex", () => {
     renderTiles("purple");
 
     const inputs = Array.from(
       document.querySelectorAll<HTMLInputElement>('input[type="radio"][name="theme"]')
     );
     expect(inputs).toHaveLength(6);
+    expect(inputs.map(input => input.value)).toEqual(THEME_OPTIONS.map(option => option.id));
     expect(inputs.every(input => input.name === "theme")).toBe(true);
     expect(inputs.filter(input => input.checked)).toHaveLength(1);
-    expect(document.querySelectorAll("[data-theme-tile] [tabindex]")).toHaveLength(0);
+    expect(screen.getByRole("radiogroup").querySelectorAll("[tabindex]")).toHaveLength(0);
   });
 
   it("announces the selected theme as checked, and only that one", () => {

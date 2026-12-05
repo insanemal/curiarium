@@ -9,6 +9,14 @@ type Props = {
 };
 
 /**
+ * The id shared by the group and the heading that names it: `AppearanceSection`
+ * puts it on the visible `<h2>Theme</h2>`, this file points `aria-labelledby` at
+ * it. One string in one place is what keeps the group's name from drifting away
+ * from the heading the operator can actually see.
+ */
+export const THEME_GROUP_HEADING_ID = "appearance-theme-heading";
+
+/**
  * The theme ids whose palette the preview can show directly. `system` is not one
  * of them: it has no palette of its own - it resolves to light or dark at paint
  * time - so its tile shows both halves and claims nothing about the device.
@@ -62,6 +70,10 @@ function Preview({ theme }: { theme: ThemeId }): ReactElement {
 /**
  * The six themes as a 3x2 grid of swatch tiles, three columns wide.
  *
+ * The grid is a `radiogroup` named by the section's own visible heading through
+ * `THEME_GROUP_HEADING_ID` - without that, a screen reader announces "Light,
+ * radio button, 2 of 6" and never says the question is *Theme*.
+ *
  * Radio semantics are the browser's own: one `<input type="radio" name="theme">`
  * per tile, so the group has exactly one tab stop (the checked one) and the arrow
  * keys move the selection without a keydown handler of ours. The tile is a single
@@ -75,7 +87,11 @@ function Preview({ theme }: { theme: ThemeId }): ReactElement {
  */
 export default function ThemeTiles({ value, onChange }: Props): ReactElement {
   return (
-    <div className="theme-grid">
+    <div
+      className="theme-grid"
+      role="radiogroup"
+      aria-labelledby={THEME_GROUP_HEADING_ID}
+    >
       {THEME_OPTIONS.map(option => {
         const selected = option.id === value;
         return (

@@ -3,7 +3,7 @@ import type { ReactElement } from "react";
 import { setDensity, useDensityMode, type Density } from "../../lib/density";
 import type { AppSettings, PreviewMode, ThemeId } from "../../lib/settings";
 import Segmented from "../primitives/Segmented";
-import ThemeTiles from "./ThemeTiles";
+import ThemeTiles, { THEME_GROUP_HEADING_ID } from "./ThemeTiles";
 
 const DENSITY_OPTIONS: Array<{ id: Density; label: string }> = [
   { id: "comfortable", label: "Comfortable" },
@@ -60,7 +60,7 @@ export default function AppearanceSection({ settings, onChange }: Props): ReactE
     <div className="flex flex-col gap-6">
       <section className="field-row-block">
         <div className="field-row-head">
-          <h2>Theme</h2>
+          <h2 id={THEME_GROUP_HEADING_ID}>Theme</h2>
           <p>Every theme meets WCAG AA contrast.</p>
         </div>
         <ThemeTiles value={settings.theme.selected} onChange={updateTheme} />

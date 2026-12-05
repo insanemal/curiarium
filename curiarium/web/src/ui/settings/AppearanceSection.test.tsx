@@ -125,6 +125,24 @@ describe("AppearanceSection theme", () => {
     expect(theme.querySelector<HTMLElement>(".theme-tile.is-selected")?.dataset.themeTile).toBe("purple");
   });
 
+  // The group's name comes from a heading in ANOTHER file, through an id the two
+  // of them share: the guard is that in the real composition the id really lands
+  // on this section's Theme heading, so the group cannot be named by a heading
+  // that says something else - or by none at all.
+  it("takes the radiogroup's name from the Theme heading of this section", () => {
+    renderSection(loadSettings());
+    const theme = block("Theme");
+
+    const group = screen.getByRole("radiogroup", { name: "Theme" });
+    expect(within(theme).getByRole("radiogroup", { name: "Theme" })).toBe(group);
+
+    const labelledBy = group.getAttribute("aria-labelledby");
+    if (!labelledBy) throw new Error("the theme radiogroup is named by nothing");
+    const nameElement = document.getElementById(labelledBy);
+    expect(nameElement?.textContent).toBe("Theme");
+    expect(nameElement).toBe(theme.querySelector("h2"));
+  });
+
   it("marks the default option as Default exactly once", () => {
     const settings = loadSettings();
 
