@@ -2010,6 +2010,10 @@ html, body, #root { height: 100%; }
     align-items: center;
     gap: 6px;
     height: var(--mv-control-h);
+    /* The box takes its width from its longest `<option>`, so the audit Action
+       select was 419px wide at 390 and pushed `<main>` past the phone. A control
+       may never be wider than the row that holds it. */
+    max-width: 100%;
     padding: 0 8px 0 10px;
     border-radius: var(--mv-radius-md);
     border: 1px solid var(--mv-border-strong);
@@ -2127,6 +2131,11 @@ html, body, #root { height: 100%; }
   /* ---------- Segmented control ---------- */
   .seg {
     display: inline-flex;
+    /* Seven filter segments cannot share one row on a phone: unwrapped, the row
+       is 653px wide and pushes the whole page sideways. Wrapping is the fix
+       rather than a breakpoint, because it only engages when the row is
+       narrower than its segments. */
+    flex-wrap: wrap;
     padding: 2px;
     gap: 2px;
     border-radius: var(--mv-radius-md);
@@ -2269,6 +2278,11 @@ html, body, #root { height: 100%; }
   .banner {
     display: flex;
     align-items: center;
+    /* The sentence and its one or two actions wrap onto separate lines when the
+       row cannot hold both, which is what happens on a phone: with no wrap the
+       sentence was squeezed to one word per line while the buttons kept their
+       width. No breakpoint is needed - this only engages when it has to. */
+    flex-wrap: wrap;
     gap: 10px;
     padding: 8px 10px 8px 12px;
     border-radius: var(--mv-radius-md);
@@ -2276,7 +2290,10 @@ html, body, #root { height: 100%; }
     background: var(--mv-surface-1);
   }
   .banner > svg { width: 16px; height: 16px; flex: none; }
-  .banner-txt { flex: 1; min-width: 0; }
+  /* A 12rem basis, not 0: `min-width: 0` lets the sentence shrink to nothing
+     rather than force the wrap, so the basis is what gives it a line of its own
+     once the buttons no longer fit beside it. */
+  .banner-txt { flex: 1 1 12rem; min-width: 0; }
   .banner-warning {
     border-color: color-mix(in srgb, var(--mv-warning) 35%, transparent);
     background: var(--mv-warning-soft);
@@ -3039,5 +3056,34 @@ html, body, #root { height: 100%; }
   .not-found code {
     font-family: var(--mv-font-mono);
     font-size: 0.92em;
+  }
+
+  /* ---------- Narrow: a table gives columns up before the page scrolls ---------- */
+  /* The projects index has seven columns, and `th` is nowrap, so the header
+     labels - not the data - set the table's floor: 567px of a 390px phone. A
+     column that is a fact to scan rather than a question to ask is dropped
+     outright instead of squeezed, because a 40px column of ellipses still costs
+     the Name column the room it needs. */
+  @media (max-width: 1024px) {
+    .col-creator,
+    .col-source { display: none; }
+  }
+
+  @media (max-width: 768px) {
+    .col-licence { display: none; }
+    /* `.fit` is `width: 1%` "shrink to content" with `max-width: none`, which is
+       right while there is room: the column takes its content's width. On a
+       phone that same rule is what lets one unbreakable folder token - 488px of
+       it - set the whole table's floor, so below this width a fit CELL is capped
+       at six rem. That is measured, not chosen: at 390 the project page needs the
+       cap at or under 96px to fit (128px puts 14px of table back into <main>),
+       and a size or a date is the widest thing the remaining fit cells hold -
+       "599.7 MB", "2 Nov 2026" - so everything but the folder token still reads
+       whole. A control cell is 36px and never reaches the cap, so the checkbox
+       and the row's menu button keep their width instead of being clipped.
+       The fit HEADERS stay uncapped: a label is one word, so capping it buys no
+       room, and on the last column its sort button then painted 21px past the
+       table - the sideways scroll this block exists to stop. */
+    .table td.fit { max-width: 6rem; }
   }
 }

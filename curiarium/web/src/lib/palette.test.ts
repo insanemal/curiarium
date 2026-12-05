@@ -260,9 +260,11 @@ type ContrastCheck = {
   measure: (palette: Palette) => number;
 };
 
-// The 25 pairs of `.plans/ui-redesign/tools/contrast.py`, minus the four that
-// measure the same two colours as a check above (panel is surface-1, card is
-// surface-2), so nothing is measured twice and nothing it guards is left out.
+// Every one of the 25 pairs in `.plans/ui-redesign/tools/contrast.py` has a
+// counterpart below, plus the four it does not check: accent-strong on
+// accent-contrast, accent on the background, accent on the accent-soft wash over
+// the composited panel, and the focus ring on the background. So nothing the
+// script guards is left out, and nothing here is measured twice.
 const CONTRAST_CHECKS: ContrastCheck[] = [
   {
     label: "accent on accent-contrast",

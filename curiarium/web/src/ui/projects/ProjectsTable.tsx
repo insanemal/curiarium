@@ -30,14 +30,18 @@ type Props = {
  * `Licence` and `Source` are not sortable: they are facts to scan, not questions
  * ("which licence is newest?" is not a question anyone asks), and every extra
  * sortable column is another header button competing with Name.
+ *
+ * `col-creator`, `col-source` and `col-licence` are the narrow-width hooks: the
+ * stylesheet drops those columns before the page has to scroll, so the class has
+ * to sit on the header AND the cell or the two disagree about which column went.
  */
 const COLUMNS: readonly VirtualTableColumn[] = [
   { key: "name", label: "Name", sortKey: "name" },
   { key: "files", label: "Files", className: "num fit", sortKey: "files" },
   { key: "size", label: "Size", className: "num fit", sortKey: "size" },
-  { key: "creator", label: "Creator" },
-  { key: "licence", label: "Licence", className: "fit" },
-  { key: "source", label: "Source" },
+  { key: "creator", label: "Creator", className: "col-creator" },
+  { key: "licence", label: "Licence", className: "fit col-licence" },
+  { key: "source", label: "Source", className: "col-source" },
   { key: "updated", label: "Updated", className: "fit", sortKey: "updated" },
 ];
 
@@ -92,11 +96,25 @@ export default function ProjectsTable({
         const licence = projectLicenceLabel(project);
         const source = projectSourceLabel(project);
         const updated = formatDate(project.updated_at);
+        const size = formatBytes(project.total_size);
+        // Narrow widths drop Creator, Licence and Source, so each row carries its
+        // own values: the tooltip repeats what the cells print, fallbacks
+        // included, so it can never contradict a cell still on screen.
+        const title = [
+          project.name,
+          `${project.asset_count} files`,
+          size,
+          project.creator ?? "–",
+          licence,
+          source ?? "–",
+          updated || "–",
+        ].join(" · ");
         return (
           <tr
             ref={rowRef}
             data-row-index={rowIndex}
             data-project-row={project.id}
+            title={title}
             onClick={event => openFromRow(event, project.id)}
           >
             <td>
@@ -119,16 +137,16 @@ export default function ProjectsTable({
               </button>
             </td>
             <td className="num fit">{project.asset_count}</td>
-            <td className="num fit">{formatBytes(project.total_size)}</td>
-            <td>{project.creator ?? <span className="text-subtle">–</span>}</td>
-            <td className="fit">
+            <td className="num fit">{size}</td>
+            <td className="col-creator">{project.creator ?? <span className="text-subtle">–</span>}</td>
+            <td className="fit col-licence">
               {licence === UNKNOWN_PROJECT_LICENCE ? (
                 <span className="text-subtle">{UNKNOWN_PROJECT_LICENCE}</span>
               ) : (
                 <span className="tag">{licence}</span>
               )}
             </td>
-            <td>{source ?? <span className="text-subtle">–</span>}</td>
+            <td className="col-source">{source ?? <span className="text-subtle">–</span>}</td>
             <td className="fit num">{updated || "–"}</td>
           </tr>
         );
