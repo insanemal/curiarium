@@ -796,6 +796,26 @@ html, body, #root { height: 100%; }
   }
   .rowthumb img { width: 100%; height: 100%; object-fit: cover; }
 
+  /* A project row's name cell is the row's one open control, but it must read as
+     the cell's text and thumb rather than as a button: the table already owns the
+     row's border and hover and the one global focus ring, so the control resets
+     its own box and keeps the `.namecell` layout the row grammar gives it. */
+  .table button.namecell {
+    width: 100%;
+    max-width: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    color: var(--mv-text);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  /* The whole project row opens the project; the name button is its keyboard and
+     assistive-tech control. */
+  .table tbody tr[data-project-row] { cursor: pointer; }
+
   /* The top bar: the wordmark on the left, work and the account on the right.
      44 px, one row, never a second line. The bar is state, not commands. */
   .topbar {

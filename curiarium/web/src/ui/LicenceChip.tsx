@@ -1,6 +1,8 @@
 import type { ReactElement } from "react";
 import { ExternalLink } from "lucide-react";
 
+import { UNKNOWN_LICENCE_LABEL, licenceVerdict } from "../lib/licence";
+
 /**
  * The shared licence pill. It lives here so the project cards and the landing
  * page cannot drift apart; consumers may compose it with their own spacing.
@@ -12,8 +14,6 @@ const LICENCE_CHIP_CLASS =
 const UNKNOWN_CHIP_CLASS = `${LICENCE_CHIP_CLASS} border-dashed text-subtle`;
 const LINKABLE_CHIP_CLASS = `${LICENCE_CHIP_CLASS} hover:bg-panel`;
 
-const UNKNOWN_LICENCE_TITLE = "No licence is recorded for this project";
-
 type Props = {
   licence: string | null | undefined;
   licenceUrl?: string | null;
@@ -22,29 +22,34 @@ type Props = {
 };
 
 /**
- * Licence term for a project, or an explicit "Licence unknown" when none was
- * recorded. Only the landing page links it (`linkable`): a card is one big
- * `<button>`, so a chip link inside it would be invalid and would trap focus.
+ * Licence term for a project, rendered from the one shared verdict in
+ * `lib/licence.ts` so every surface says the same thing: a recognised Creative
+ * Commons spelling shows its canonical short label, an unrecognised term is
+ * printed as stored, and every spelling of "nothing" - a blank field, `"n/a"`,
+ * `"unknown"`, `"-"` - collapses to the same "Licence unknown" pill.
+ *
+ * Only the landing page links it (`linkable`): a card is one big `<button>`, so
+ * a chip link inside it would be invalid and would trap focus.
  */
 export default function LicenceChip({
   licence,
   licenceUrl,
   linkable = false,
 }: Props): ReactElement {
-  // Blank after trimming means "not recorded", the same rule the editor uses.
-  const label = (licence ?? "").trim();
-  if (!label) {
+  const verdict = licenceVerdict(licence);
+  if (verdict.kind === "unknown") {
     return (
       <span
         data-licence-unknown="true"
-        title={UNKNOWN_LICENCE_TITLE}
+        title={verdict.reason}
         className={UNKNOWN_CHIP_CLASS}
       >
-        Licence unknown
+        {UNKNOWN_LICENCE_LABEL}
       </span>
     );
   }
 
+  const label = verdict.label;
   const href = (licenceUrl ?? "").trim();
   if (linkable && href) {
     return (

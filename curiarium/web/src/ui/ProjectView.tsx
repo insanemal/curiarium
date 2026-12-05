@@ -3,15 +3,11 @@ import {
   useEffect,
   useRef,
   useState,
-  type FormEvent,
   type KeyboardEvent,
-  type ReactElement,
   type RefObject,
 } from "react";
-import { Layers3, Search, X } from "lucide-react";
 
-import { createProject, fileUrl, UnauthorizedError, type Project } from "../lib/api";
-import { sourceChipLabel } from "../lib/provenance";
+import { createProject, UnauthorizedError, type Project } from "../lib/api";
 import type {
   EngravingSettings,
   PreviewSettings,
@@ -19,12 +15,10 @@ import type {
   SlicerSettings,
 } from "../lib/settings";
 import { notifyError } from "../lib/toast";
-import { useFileGrants } from "../lib/useFileGrants";
-import PageHeader from "./primitives/PageHeader";
-import LicenceChip from "./LicenceChip";
 import NotFound from "./NotFound";
 import ProjectPage from "./project-page/ProjectPage";
-import { PreviewThumb } from "./PreviewThumb";
+import ProjectsIndex, { useProjectsIndexState } from "./projects/ProjectsIndex";
+import { PROJECTS_SEARCH_ID } from "./projects/projectsIndex";
 
 type Props = {
   /**
@@ -58,92 +52,6 @@ type Props = {
   /** Scroll container the project's member grid lives in (the app's `<main>`). */
   scrollElementRef?: RefObject<HTMLElement | null>;
 };
-
-function noCover(className: string): ReactElement {
-  return (
-    <span className={`${className} flex items-center justify-center bg-panel-strong opacity-60`}>
-      <Layers3 className="h-7 w-7" aria-hidden="true" />
-    </span>
-  );
-}
-
-function coverFor(project: Project, className: string): ReactElement {
-  if (project.cover_thumb_url) {
-    return (
-      <PreviewThumb
-        src={fileUrl(project.cover_thumb_url)}
-        alt=""
-        className={className}
-        fallback={noCover(className)}
-      />
-    );
-  }
-  return noCover(className);
-}
-
-/** The card's own pill: the source host as plain text (no link inside a button). */
-const SOURCE_CHIP =
-  "inline-flex min-w-0 items-center rounded-full border border-panel-strong bg-panel-soft px-2.5 py-0.5 text-xs font-medium text-muted";
-
-/** One shared control shape, so the search, create and card actions agree. */
-const CONTROL = "rounded-md border border-panel-strong px-3 py-2 text-sm";
-
-type ProjectCardGridProps = {
-  projects: Project[];
-  onOpenProject: (id: string) => void;
-};
-
-/**
- * The project card grid, split out so its grant keeper is mounted exactly while
- * the grid is on screen: one silent `useFileGrants` over every cover thumb,
- * because each card paints an `<img src>` that must not repaint on a re-mint
- * (ADR 0005 decision 10). Opening a project unmounts the grid, so a landing
- * never mints another project's cover.
- */
-function ProjectCardGrid({ projects, onOpenProject }: ProjectCardGridProps): ReactElement {
-  useFileGrants(projects.map(project => project.cover_thumb_url));
-  return (
-    <div
-      className="grid gap-4"
-      style={{ gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))" }}
-    >
-      {projects.map(project => (
-        <button
-          key={project.id}
-          type="button"
-          data-project-card={project.id}
-          aria-label={`Open project ${project.name}`}
-          onClick={() => onOpenProject(project.id)}
-          className="flex flex-col overflow-hidden rounded-lg border border-panel bg-panel-soft text-left transition-colors hover:bg-panel-strong"
-        >
-          {coverFor(project, "h-32 w-full object-cover")}
-          <span className="flex min-w-0 flex-col gap-1 p-3">
-            <span className="truncate font-medium">{project.name}</span>
-            {project.description && (
-              <span className="line-clamp-1 text-sm text-muted">{project.description}</span>
-            )}
-            <span className="text-xs opacity-70">
-              {project.asset_count} file{project.asset_count === 1 ? "" : "s"}
-            </span>
-            {project.creator && (
-              <span className="text-xs text-muted">By {project.creator}</span>
-            )}
-            {/* Provenance row: text only, because the whole card is one
-                button and an anchor inside it would be invalid HTML. */}
-            <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
-              <LicenceChip licence={project.licence} licenceUrl={project.licence_url} />
-              {project.source_url && (
-                <span data-source-chip="true" title={project.source_url} className={SOURCE_CHIP}>
-                  <span className="truncate">{sourceChipLabel(project.source_url)}</span>
-                </span>
-              )}
-            </span>
-          </span>
-        </button>
-      ))}
-    </div>
-  );
-}
 
 /**
  * Projects pane: the project index (search plus a contribute-gated inline
@@ -185,15 +93,9 @@ export default function ProjectView({
   scrollElementRef,
 }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const nameInputRef = useRef<HTMLInputElement | null>(null);
-  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const noticeRef = useRef<HTMLParagraphElement | null>(null);
   const previousSelectedId = useRef<string | null>(null);
   const pendingFocusId = useRef<string | null>(null);
-  const [search, setSearch] = useState("");
-  const [creating, setCreating] = useState(false);
-  const [newName, setNewName] = useState("");
-  const [submitting, setSubmitting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
   // Every id a non-null list has carried. Accumulated during render because the
@@ -235,7 +137,7 @@ export default function ProjectView({
     // away. The input is mounted here because this is the branch rendered once
     // `selectedProjectId` is null, and App never returns `projects` to null after
     // the first load, so `Loading projects…` is unreachable from a close.
-    searchInputRef.current?.focus();
+    document.getElementById(PROJECTS_SEARCH_ID)?.focus();
   }, [selectedProjectId, cardFor]);
 
   // A project that WAS listed and has vanished (deleted here or elsewhere)
@@ -271,11 +173,6 @@ export default function ProjectView({
     noticeRef.current?.focus();
   }, [notice]);
 
-  // The inline create form opens in place; focus follows it in.
-  useEffect(() => {
-    if (creating) nameInputRef.current?.focus();
-  }, [creating]);
-
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!selectedProjectId || event.key !== "Escape") return;
     // A child that already handled Escape (e.g. a closing modal) keeps it.
@@ -289,35 +186,36 @@ export default function ProjectView({
     onCloseProject();
   };
 
-  const cancelCreate = () => {
-    setCreating(false);
-    setNewName("");
-  };
-
-  const handleCreate = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const name = newName.trim();
-    if (!name || submitting) return;
-    setSubmitting(true);
-    try {
-      const project = await createProject({ name });
-      onProjectCreated(project);
-      pendingFocusId.current = project.id; // focus the new card one render later
-      setNewName("");
-      setCreating(false);
-      setSearch(""); // a filter must not hide the card we focus
-      setNotice(null);
-    } catch (err) {
-      if (err instanceof UnauthorizedError) {
-        onUnauthorized?.();
-        return;
+  /**
+   * Runs the index's create. It resolves true only when the row landed in the
+   * App's list, which is what lets the form close and the index reset its
+   * filters; a failure keeps the typed name so a retry is one click.
+   */
+  const handleCreateProject = useCallback(
+    async (name: string): Promise<boolean> => {
+      try {
+        const project = await createProject({ name });
+        onProjectCreated(project);
+        pendingFocusId.current = project.id; // focus the new row one render later
+        setNotice(null);
+        return true;
+      } catch (err) {
+        if (err instanceof UnauthorizedError) {
+          // An expired session is not the operator's mistake: no toast.
+          onUnauthorized?.();
+          return false;
+        }
+        notifyError(err instanceof Error ? err.message : "Could not create the project.");
+        return false;
       }
-      notifyError(err instanceof Error ? err.message : "Could not create the project.");
-      // Keep the typed name and the form open: nothing is lost, retry is one click.
-    } finally {
-      setSubmitting(false);
-    }
-  };
+    },
+    [onProjectCreated, onUnauthorized],
+  );
+
+  // The index's state lives HERE, not in the index: opening a project unmounts
+  // the index, and a search the operator typed must survive the drill-down. The
+  // hook is called with every other hook, above the branches that return.
+  const index = useProjectsIndexState({ onCreateProject: handleCreateProject });
 
   // App closes the project in the same commit that drops the row, so the
   // landing - and whatever held focus inside it - is gone: the notice is the
@@ -389,21 +287,8 @@ export default function ProjectView({
     );
   }
 
-  const query = search.trim().toLowerCase();
-  const filtered = query
-    ? projects.filter(project =>
-        [project.name, project.description, project.creator].some(value =>
-          value?.toLowerCase().includes(query),
-        ),
-      )
-    : projects;
-  const countLabel = query
-    ? `${filtered.length} of ${projects.length} projects`
-    : `${projects.length} project${projects.length === 1 ? "" : "s"}`;
-
   return (
     <div ref={containerRef} className="flex flex-col gap-4" onKeyDown={handleKeyDown}>
-
       {notice && (
         <p
           ref={noticeRef}
@@ -414,77 +299,13 @@ export default function ProjectView({
           {notice}
         </p>
       )}
-      <PageHeader title="Projects" count={countLabel} />
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="sidebar-search min-w-0 flex-1">
-          <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <input
-            ref={searchInputRef}
-            type="search"
-            value={search}
-            onChange={event => setSearch(event.target.value)}
-            placeholder="Search projects"
-            aria-label="Search projects"
-          />
-          {search && (
-            <button
-              type="button"
-              onClick={() => setSearch("")}
-              aria-label="Clear project search"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </label>
-        {canContribute &&
-          (creating ? (
-            <form
-              aria-label="New project"
-              onSubmit={handleCreate}
-              onKeyDown={event => {
-                if (event.key !== "Escape") return;
-                // Cancel in place, without a request: the form owns Escape.
-                event.preventDefault();
-                cancelCreate();
-              }}
-              className="flex flex-wrap items-center gap-2"
-            >
-              <input
-                ref={nameInputRef}
-                aria-label="Project name"
-                value={newName}
-                onChange={event => setNewName(event.target.value)}
-                className={`${CONTROL} min-w-0`}
-              />
-              <button
-                type="submit"
-                disabled={submitting || !newName.trim()}
-                className={`${CONTROL} disabled:opacity-50`}
-              >
-                Create project
-              </button>
-              <button type="button" onClick={cancelCreate} className={CONTROL}>
-                Cancel
-              </button>
-            </form>
-          ) : (
-            <button type="button" onClick={() => setCreating(true)} className={CONTROL}>
-              New project
-            </button>
-          ))}
-      </div>
-      {projects.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-panel-strong bg-panel-soft px-4 py-8 text-center text-sm text-muted">
-          <p className="font-medium">No projects yet.</p>
-          <p>Projects are collections of files from any folder.</p>
-        </div>
-      ) : filtered.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-panel-strong bg-panel-soft px-4 py-8 text-center text-sm text-muted">
-          <p className="font-medium">No projects match “{search.trim()}”.</p>
-        </div>
-      ) : (
-        <ProjectCardGrid projects={filtered} onOpenProject={handleOpenCard} />
-      )}
+      <ProjectsIndex
+        index={index}
+        projects={projects}
+        canContribute={canContribute}
+        scrollElementRef={scrollElementRef}
+        onOpenProject={handleOpenCard}
+      />
     </div>
   );
 }

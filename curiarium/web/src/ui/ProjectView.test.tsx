@@ -90,6 +90,7 @@ vi.mock("./project-page/ProjectPage", () => ({
 
 import ProjectView from "./ProjectView";
 import PageHeader from "./primitives/PageHeader";
+import { VIEW_MODE_STORAGE_KEY } from "./asset-grid/useViewMode";
 import { createProject, UnauthorizedError } from "../lib/api";
 import { projectsHref } from "../lib/route";
 import { getToasts, resetToasts } from "../lib/toast";
@@ -204,9 +205,17 @@ function Harness({
   );
 }
 
+/** The index opens on the list; these cases are about the card grid. */
+function selectGridView(): void {
+  fireEvent.click(screen.getByRole("radio", { name: "Grid" }));
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   resetToasts();
+  // The view preference is a session store shared with the Library: a test that
+  // switched to the grid must not hand the next one a grid it did not ask for.
+  sessionStorage.removeItem(VIEW_MODE_STORAGE_KEY);
 });
 
 afterEach(() => {
@@ -245,9 +254,11 @@ describe("ProjectView", () => {
   it("renders project cards and opens one on click", () => {
     const onOpenProject = vi.fn();
     render(<ProjectView {...viewProps({ onOpenProject })} />);
+    selectGridView();
 
     expect(screen.getByText("Hydra")).toBeTruthy();
-    expect(screen.getByText("A multi-part print")).toBeTruthy();
+    // A bundle import's boilerplate description is not a card fact (AC-5).
+    expect(screen.queryByText("A multi-part print")).toBeNull();
     expect(screen.getByText("3 files")).toBeTruthy();
     expect(screen.getByText("By Ada")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Open project Solo" })).toBeTruthy();
@@ -259,6 +270,7 @@ describe("ProjectView", () => {
   it("replaces a broken card cover with the Layers3 placeholder, keeping the card", () => {
     const covered = makeProject({ id: "p1", name: "Hydra", cover_thumb_url: "/thumb/p1.jpg" });
     render(<ProjectView {...viewProps({ projects: [covered] })} />);
+    selectGridView();
 
     const cover = document.querySelector('[data-project-card="p1"] img');
     expect(cover).not.toBeNull();
@@ -281,14 +293,15 @@ describe("ProjectView", () => {
         })}
       />,
     );
+    selectGridView();
 
     const licensed = screen.getByRole("button", { name: "Open project Hydra" });
-    expect(within(licensed).getByText("CC-BY-SA")).toBeTruthy();
+    expect(within(licensed).getByText("CC BY-SA")).toBeTruthy();
     expect(within(licensed).queryByText("Licence unknown")).toBeNull();
 
     const unlicensed = screen.getByRole("button", { name: "Open project Solo" });
     expect(within(unlicensed).getByText("Licence unknown")).toBeTruthy();
-    expect(within(unlicensed).queryByText("CC-BY-SA")).toBeNull();
+    expect(within(unlicensed).queryByText("CC BY-SA")).toBeNull();
   });
 
   it("shows the source host on a card without nesting an anchor in the button", () => {
@@ -306,6 +319,7 @@ describe("ProjectView", () => {
       />,
     );
 
+    selectGridView();
     const card = screen.getByRole("button", { name: "Open project Hydra" });
     const chip = card.querySelector("[data-source-chip]");
     expect(chip?.textContent).toBe("Printables");
