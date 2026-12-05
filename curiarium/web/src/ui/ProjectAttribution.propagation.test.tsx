@@ -43,6 +43,7 @@ vi.mock("./asset-grid/AssetGrid", () => ({
 }));
 
 import ProjectView from "./ProjectView";
+import { VIEW_MODE_STORAGE_KEY } from "./asset-grid/useViewMode";
 import { listAssets, listProjectAssets, updateProject } from "../lib/api";
 import { resetToasts } from "../lib/toast";
 
@@ -107,6 +108,8 @@ const initial = [
 beforeEach(() => {
   vi.clearAllMocks();
   resetToasts();
+  // This suite is about the CARD grid; the index opens on the list.
+  sessionStorage.setItem(VIEW_MODE_STORAGE_KEY, "grid");
   listProjectAssetsMock.mockResolvedValue({ items: [], hasMore: false });
   listAssetsMock.mockResolvedValue({ items: [], hasMore: false });
   updateProjectMock.mockImplementation(async (id, patch) => {
@@ -116,7 +119,10 @@ beforeEach(() => {
   });
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  sessionStorage.removeItem(VIEW_MODE_STORAGE_KEY);
+});
 
 describe("Project attribution propagation", () => {
   it("updates the edited card, and only that card, when a licence is saved", async () => {
@@ -149,7 +155,7 @@ describe("Project attribution propagation", () => {
     await waitFor(() => {
       const chips = Array.from(document.querySelectorAll("[data-licence-chip]"));
       expect(chips).toHaveLength(1);
-      expect(chips[0].textContent).toBe("CC-BY-SA");
+      expect(chips[0].textContent).toBe("CC BY-SA");
     });
     // Saving closes the dialog it was made in.
     expect(screen.queryByRole("dialog", { name: "Edit details" })).toBeNull();
@@ -157,10 +163,10 @@ describe("Project attribution propagation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Back to projects" }));
 
     const hydra = cardFor("Hydra");
-    expect(within(hydra).getByText("CC-BY-SA")).toBeTruthy();
+    expect(within(hydra).getByText("CC BY-SA")).toBeTruthy();
     expect(within(hydra).queryByText("Licence unknown")).toBeNull();
     // The untouched project keeps its honest unknown state.
     expect(within(cardFor("Solo")).getByText("Licence unknown")).toBeTruthy();
-    expect(within(cardFor("Solo")).queryByText("CC-BY-SA")).toBeNull();
+    expect(within(cardFor("Solo")).queryByText("CC BY-SA")).toBeNull();
   });
 });

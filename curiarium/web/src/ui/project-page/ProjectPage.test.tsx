@@ -553,7 +553,7 @@ describe("ProjectPage hero", () => {
 
     // The licence is stated ONCE on the page (CRITIQUE F18).
     expect(document.querySelectorAll("[data-licence-chip]").length).toBe(1);
-    expect(document.querySelector("[data-licence-chip]")?.textContent).toBe("CC-BY-SA");
+    expect(document.querySelector("[data-licence-chip]")?.textContent).toBe("CC BY-SA");
 
     expect(screen.getByText("3 files")).toBeTruthy();
     expect(screen.getByText("5.0 KB")).toBeTruthy();
@@ -1137,7 +1137,7 @@ describe("ProjectPage details", () => {
     await awaitMembers();
 
     const chips = Array.from(document.querySelectorAll("[data-licence-chip]"));
-    expect(chips.map(element => element.textContent)).toEqual(["CC-BY-SA"]);
+    expect(chips.map(element => element.textContent)).toEqual(["CC BY-SA"]);
     expect(document.querySelectorAll("[data-licence-unknown]").length).toBe(0);
     // The meta line states the term; the URL is read and edited in the dialog,
     // so a link squeezed in here would compete with the page's commands.
