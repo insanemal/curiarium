@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 import NotFound from "./NotFound";
+import css from "../index.css?raw";
 
 afterEach(cleanup);
 
@@ -74,5 +75,93 @@ describe("NotFound", () => {
       expect(screen.getByText(/Asset pages live at \/asset\/<id>\./), pathname).toBeTruthy();
       expect(screen.getAllByRole("link"), pathname).toHaveLength(1);
     }
+  });
+});
+
+/**
+ * Source guard for the Not found shell: `index.css` must not shrink `.not-found`
+ * itself.
+ *
+ * The defect it catches: `.not-found { max-width: 720px }` sized the whole
+ * section, so its `.page-head` and `<h1>` measured 720px while every other
+ * destination's page head spanned the 1144px shell. The 720px measure was meant
+ * for the Empty's prose only.
+ *
+ * SCOPE, stated so nobody assumes more than it checks: this scans the *source
+ * text* of `index.css` and cannot see a cascade, specificity or a media query.
+ * The real proof of the layout is the browser capture; this guard only keeps
+ * the declarations from coming back unnoticed.
+ *
+ * It also holds the other half of the layout: the 720px box must be centred
+ * (`margin-inline: auto`), because a capped-but-left-aligned box leaves the
+ * Empty's content in the left third of the full-width page head.
+ */
+
+/** The raw source with comments removed, so a comment's braces and examples
+ *  cannot be mistaken for CSS. */
+function withoutComments(sheet: string): string {
+  return sheet.replace(/\/\*[\s\S]*?\*\//g, "");
+}
+
+/** The declaration body of the rule whose selector is exactly `selector`, or
+ *  `null` when no such rule exists. Nested rules are matched by the same loop.
+ *  `.not-found .empty` and `.not-found code` are different selectors and are
+ *  therefore never returned for `.not-found`. */
+function declarationsOf(sheet: string, selector: string): string | null {
+  const text = withoutComments(sheet);
+  for (const match of text.matchAll(/([^{};]+)\{([^{}]*)\}/g)) {
+    if (match[1].trim() === selector) return match[2];
+  }
+  return null;
+}
+
+/** The value a declaration body gives `property`, or `null` when it declares
+ *  none. A missing rule is also `null`: it declares nothing. */
+function declaredValue(declarations: string | null, property: string): string | null {
+  if (declarations === null) return null;
+  const match = declarations.match(new RegExp(`(?:^|;)\\s*${property}\\s*:\\s*([^;]+)`));
+  return match === null ? null : match[1].trim();
+}
+
+describe("Not found keeps the destination's full width", () => {
+  it("declares no max-width on .not-found itself", () => {
+    const body = declarationsOf(css, ".not-found");
+    // A parser that silently matched nothing would make the assertion below
+    // pass forever, so an existing rule must carry declarations.
+    if (body !== null) {
+      expect(body.trim(), "the .not-found rule exists, so it declares something").not.toBe("");
+    }
+    expect(
+      declaredValue(body, "max-width"),
+      "a max-width on .not-found shrinks its page head and <h1> to 720px while every other destination's head spans the destination width"
+    ).toBeNull();
+  });
+
+  it("keeps the 720px reading measure on the Empty's prose, centred", () => {
+    // The positive control: the measure must not have merely disappeared.
+    const empty = declarationsOf(css, ".not-found .empty");
+    expect(
+      declaredValue(empty, "max-width"),
+      ".not-found .empty is the block the 720px reading measure belongs to"
+    ).toBe("720px");
+
+    // Capped is not the same as centred: a 720px box left-aligned inside the
+    // 1144px content box puts the Empty's centred content in the left third of
+    // a full-width page head (measured: box at x=280, 424px of dead space on
+    // its right), while every other screen's Empty is centred.
+    expect(
+      declaredValue(empty, "margin-inline"),
+      "the 720px measure is centred in the destination's content box by margin-inline: auto, not left-aligned inside it"
+    ).toBe("auto");
+  });
+
+  it("detects the measure wherever it is declared (the parser cannot rot)", () => {
+    const onSection = ".not-found { max-width: 720px; }";
+    expect(declaredValue(declarationsOf(onSection, ".not-found"), "max-width")).toBe("720px");
+
+    const onEmpty = ".not-found .empty { max-width: 720px; margin-inline: auto; }";
+    expect(declaredValue(declarationsOf(onEmpty, ".not-found"), "max-width")).toBeNull();
+    expect(declaredValue(declarationsOf(onEmpty, ".not-found .empty"), "max-width")).toBe("720px");
+    expect(declaredValue(declarationsOf(onEmpty, ".not-found .empty"), "margin-inline")).toBe("auto");
   });
 });

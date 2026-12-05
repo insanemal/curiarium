@@ -376,6 +376,25 @@ export default function AuditLog({ onUnauthorized }: Props): ReactElement {
       {events.length > 0 && (
         <div className="overflow-x-auto">
           <table className="table" aria-label="Audit log">
+            {/* `table-layout: auto` hands its spare width to whichever content
+                asks for the most, and an unbounded Detail fact line is always
+                that content: measured, it took 596px of the table's 1144 and
+                ellipsised the columns that answer "what happened, to what, by
+                whom". These five widths are the budget and Detail takes the
+                remainder, clipped by the shared `.table td` clamp and the
+                toggle span's ellipsis rather than pushing the table wide.
+                Actor gets 160px, not the 150px of the ticket's proportions,
+                because the rows this log actually holds need it; the 10px
+                comes out of Action, which needs 162px for its longest typical
+                label. */}
+            <colgroup>
+              <col style={{ width: "160px" }} />
+              <col style={{ width: "160px" }} />
+              <col style={{ width: "230px" }} />
+              <col style={{ width: "200px" }} />
+              <col style={{ width: "90px" }} />
+              <col />
+            </colgroup>
             <thead>
               <tr>
                 <th scope="col" className="fit num">

@@ -9,6 +9,7 @@ vi.mock("../lib/api", () => ({
 
 import AuditLog from "./AuditLog";
 import { UnauthorizedError, listAuditEvents, type AuditEvent } from "../lib/api";
+import css from "../index.css?raw";
 
 const listMock = vi.mocked(listAuditEvents);
 
@@ -91,6 +92,43 @@ describe("AuditLog", () => {
     expect(table.getByText("count 1")).toBeTruthy();
     expect(screen.getByText(new Date(baseEvent.created_at).toLocaleString())).toBeTruthy();
     expect(screen.getByText("Showing 1–1 of 1")).toBeTruthy();
+  });
+
+  it("gives each column an explicit width and leaves Detail the remainder", async () => {
+    // Catches the auto table layout handing all its spare width to the Detail
+    // cell: the three columns that answer "what happened, to what, by whom"
+    // were the ones ellipsised ("system sys…", "Pruned expir…",
+    // "20261106T…") while Detail grew to 600px.
+    const { container } = render(<AuditLog />);
+
+    await screen.findByText("root");
+
+    const cols = container.querySelectorAll('[aria-label="Audit log"] colgroup > col');
+    expect(cols, "one <col> per column").toHaveLength(6);
+
+    const widths = Array.from(cols, col => (col as HTMLElement).style.width);
+    expect(widths, "When, Actor, Action, Target, Request, then Detail's remainder").toEqual([
+      "160px",
+      "160px",
+      "230px",
+      "200px",
+      "90px",
+      "",
+    ]);
+
+    // The widths are only right if they line up with the header order, so a
+    // reordered column breaks the test instead of silently mis-assigning a
+    // width.
+    const headers = within(screen.getByRole("table")).getAllByRole("columnheader");
+    expect(headers, "the header order the widths are assigned against").toHaveLength(6);
+    expect(headers.map(header => header.textContent), "column names in DOM order").toEqual([
+      "When",
+      "Actor",
+      "Action",
+      "Target",
+      "Request",
+      "Detail",
+    ]);
   });
 
   it("prints the code itself when the table has never heard of it", async () => {
@@ -370,5 +408,73 @@ describe("AuditLog", () => {
     render(<AuditLog onUnauthorized={onUnauthorized} />);
 
     await waitFor(() => expect(onUnauthorized).toHaveBeenCalledTimes(1));
+  });
+});
+
+/**
+ * Source guard for the audit table's Detail cell: `index.css` must not give
+ * `.table td.audit-detail-cell` its own `max-width`.
+ *
+ * The defect it catches: a px cap raised that cell's preferred width above the
+ * remainder the colgroup leaves it, so `table-layout: auto` paid the deficit
+ * out of the five declared columns and the ellipsised "what happened" columns
+ * came back. The colgroup is now the only thing that sizes the column; a px cap
+ * on the cell is that shave returning.
+ *
+ * SCOPE, stated so nobody assumes more than it checks: this scans the *source
+ * text* of `index.css` and cannot see a cascade, specificity or a media query.
+ * The real proof of the layout is the browser capture; this guard only keeps
+ * the declaration from coming back unnoticed.
+ */
+
+/** The raw source with comments removed, so a comment's braces and examples
+ *  cannot be mistaken for CSS. */
+function withoutComments(sheet: string): string {
+  return sheet.replace(/\/\*[\s\S]*?\*\//g, "");
+}
+
+/** The declaration body of the rule whose selector is exactly `selector`, or
+ *  `null` when no such rule exists. Nested rules are matched by the same loop. */
+function declarationsOf(sheet: string, selector: string): string | null {
+  const text = withoutComments(sheet);
+  for (const match of text.matchAll(/([^{};]+)\{([^{}]*)\}/g)) {
+    if (match[1].trim() === selector) return match[2];
+  }
+  return null;
+}
+
+/** The value a declaration body gives `property`, or `null` when it declares
+ *  none. A missing rule is also `null`: it declares nothing. */
+function declaredValue(declarations: string | null, property: string): string | null {
+  if (declarations === null) return null;
+  const match = declarations.match(new RegExp(`(?:^|;)\\s*${property}\\s*:\\s*([^;]+)`));
+  return match === null ? null : match[1].trim();
+}
+
+describe("The audit Detail cell is sized by the colgroup, not a max-width", () => {
+  const SELECTOR = ".table td.audit-detail-cell";
+
+  it("declares no max-width on .table td.audit-detail-cell", () => {
+    const body = declarationsOf(css, SELECTOR);
+    // A parser that silently matched nothing would make the assertion below
+    // pass forever, so an existing rule must carry declarations.
+    if (body !== null) {
+      expect(body.trim(), "the rule exists, so it declares something").not.toBe("");
+    }
+    expect(
+      declaredValue(body, "max-width"),
+      "a px max-width on the Detail cell lifts its preferred width above the colgroup's remainder, and table-layout: auto pays that deficit by shaving the five declared columns"
+    ).toBeNull();
+  });
+
+  it("detects the cap wherever it is declared (the parser cannot rot)", () => {
+    const withCap = `${SELECTOR} { max-width: 20rem; }`;
+    expect(
+      declaredValue(declarationsOf(withCap, SELECTOR), "max-width"),
+      "the synthetic sheet is the exact defect this guard exists to catch"
+    ).toBe("20rem");
+
+    const withoutCap = `${SELECTOR} { overflow: hidden; }`;
+    expect(declaredValue(declarationsOf(withoutCap, SELECTOR), "max-width")).toBeNull();
   });
 });

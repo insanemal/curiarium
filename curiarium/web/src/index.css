@@ -2812,11 +2812,13 @@ html, body, #root { height: 100%; }
     color: var(--mv-text);
   }
 
-  /* The Detail column is the one cell with a sentence in it, so it gets a
-     bounded width where every other cell may shrink to nothing. */
-  .table td.audit-detail-cell {
-    max-width: 20rem;
-  }
+  /* The Detail column is sized by the colgroup's remainder, not by a cap here.
+     A `max-width` competes with that and loses the wrong way: 20rem (320px) is
+     wider than the 304px the five declared columns leave it at 1440x900, so
+     `table-layout: auto` paid the difference out of those columns and none of
+     them painted at its stated width. The shared `.table td` clamp and the
+     toggle span's own ellipsis already clip a long fact line instead of
+     pushing the table, so a px cap must not come back. */
 
   /* The expanded row is a prose block: it has to undo the table cell's fixed row
      height, its zero max-width and its nowrap, or the JSON would be one clipped
@@ -2848,10 +2850,13 @@ html, body, #root { height: 100%; }
   }
 
   /* ---------- Not found ---------- */
-  /* The Empty primitive inside the shell, at the design's 720px form width so
-     the one sentence keeps a readable measure instead of spanning the page. */
-  .not-found {
+  /* The section keeps the shell's full width, so its `.page-head` and `<h1>`
+     span the destination like every other screen's. The design's 720px measure
+     is the Empty's prose reading width, and it is centred: left-aligned in a
+     full-width section it would sit in the left third of the page head. */
+  .not-found .empty {
     max-width: 720px;
+    margin-inline: auto;
   }
   /* The path is a literal, not prose: mono, and a step under the bold line so
      "Nothing at" still leads the sentence. */
