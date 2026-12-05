@@ -6,35 +6,15 @@
 
 import type { BundleDetectItem, BundleMatch } from "../../lib/api/bundles";
 import type { ArchiveExtractResult } from "../../lib/api/imports";
-import { canOfferEnrich, canOfferRecheck, countLabel, rowBucket } from "./bundleRows";
+import {
+  canOfferEnrich,
+  canOfferRecheck,
+  countLabel,
+  createdProjectLine,
+} from "./bundleRows";
+import { rowState, type RowState } from "./bundleSegments";
+import { formatClock } from "./ReviewQueueView";
 import { formatReviewCount } from "./useReviewCounts";
-
-/** Why a report with rows shows none of them. A project outranks a dismissal,
- *  exactly as `rowBucket` says, so a queue of one kind is never confused with a
- *  queue of the other. */
-export type HiddenReason = "created" | "dismissed" | "mixed";
-
-export function hiddenReason(rows: BundleDetectItem[]): HiddenReason {
-  if (rows.every(row => rowBucket(row) === "created")) return "created";
-  if (rows.every(row => rowBucket(row) === "dismissed")) return "dismissed";
-  return "mixed";
-}
-
-/** What an empty queue says when the rows exist but are hidden. The mixed state
- *  is not either named one: folding it into one of them would make that branch
- *  lie, so it names both. */
-export const HIDDEN_COPY: Record<HiddenReason, string> = {
-  created: "Every detected bundle has a project.",
-  dismissed: "Every detected bundle is dismissed.",
-  mixed: "Every detected bundle is dismissed or already has a project.",
-};
-
-/** The instruction that names the way out; the mixed state names none, so it
- *  shows both toggles instead. */
-export const HIDDEN_HINT: Partial<Record<HiddenReason, string>> = {
-  created: "Turn on Show created to see them.",
-  dismissed: "Turn on Show dismissed to see them.",
-};
 
 /** What the queue says while the scan is still registering an extraction. */
 export function settlingLine(results: ArchiveExtractResult[]): string {
@@ -86,11 +66,67 @@ export function selectionCountLine(count: number): string {
   return `${countLabel(count, "bundle", "bundles")} selected`;
 }
 
-/** The list and the badge both read the same "Showing X of Y" line. */
-export function showingLine(shown: number, visible: number): string {
-  return `Showing ${shown} of ${visible}`;
+/** The screen's one detection sentence: when the walk ran and what it found, in
+ *  the row-state vocabulary the segments use. The counts are the caller's
+ *  `summaryFromRows` answer, so this line and the filter bar can never describe
+ *  the same report two ways. Without a timestamp the sentence starts at the
+ *  found count - there is no clock to claim. */
+export function detectedLine(args: {
+  at: number | null;
+  found: number;
+  awaiting: number;
+  projects: number;
+  dismissed: number;
+}): string {
+  const body = `${args.found} found: ${args.awaiting} awaiting, ${args.projects} already projects, ${args.dismissed} dismissed`;
+  if (args.at === null) return body;
+  return `Detected ${formatClock(args.at)} \u00b7 ${body}`;
 }
 
-/** The detail pane's create door, said as the OUTCOME rather than as the
- *  subsystem: the operator is about to make a project out of this row's match. */
-export const CREATE_TRIGGER_LABEL = "Create project from this match";
+/** How much of the list the DOM is holding. This counts the ROWS THE VIRTUALISER
+ *  PAINTED, not a filtered total: the segments own which rows exist, and this
+ *  only says the DOM is a window over them. It deliberately contains neither
+ *  "Showing" nor "of N shown" - the retired sentence that made the painted count
+ *  read as a total. */
+export function rowsLine(rendered: number, total: number): string {
+  if (rendered >= total) return countLabel(total, "row", "rows");
+  return `${rendered} of ${total} rows \u00b7 scroll for more`;
+}
+
+/** The one door each row state offers, or null for the two states that offer
+ *  none. The segment bar and the row's primary button read the same map, so a
+ *  state cannot be named one door in the filter and another beside the row. */
+export const PRIMARY_LABELS: Record<RowState, string | null> = {
+  ready: "Create project",
+  "extract-first": "Extract and create project",
+  "not-scanned": "Scan this folder",
+  "already-project": null,
+  dismissed: null,
+};
+
+/** The state's door, with the row's file count when it has one. A zero or an
+ *  unknown count adds nothing: the label then says only what pressing it does. */
+export function primaryLabelFor(state: RowState, files?: number | null): string | null {
+  const label = PRIMARY_LABELS[state];
+  if (label === null) return null;
+  if (typeof files === "number" && files > 0) {
+    return `${label} \u00b7 ${countLabel(files, "file", "files")}`;
+  }
+  return label;
+}
+
+/** The one sentence that stands where a row with no primary door would have had
+ *  one. An already-project row says which project it is (the same sentence the
+ *  detail pane speaks); a dismissed row says what dismiss did and how to undo
+ *  it. The three actionable states return null, because their door is the
+ *  sentence and the caller renders nothing else. */
+export function stateSentence(row: BundleDetectItem): string | null {
+  const state = rowState(row);
+  if (state === "already-project") {
+    return createdProjectLine(row) ?? "This bundle already belongs to a project.";
+  }
+  if (state === "dismissed") {
+    return "This bundle is dismissed. Undo dismiss puts it back in the queue.";
+  }
+  return null;
+}

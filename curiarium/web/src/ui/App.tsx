@@ -320,15 +320,22 @@ export default function App() {
   const projectId = route.name === "projects" ? route.projectId : null;
   const settingsSection = route.name === "settings" ? route.section : null;
 
-  // Each queue owns its own data. `enabled` includes `reviewOpen` and the
-  // resolved queue key so a fetch happens per entry, not per app load: the app
-  // does not pay a whole-library walk or a ledger read just to paint a badge,
-  // and entering a queue is still exactly one fetch. Every guard and
-  // every fetch reads the same derived key, never the URL's raw one: a viewer's
-  // `/review/bundles` must neither render the bundle queue nor arm its walk.
+  // Each queue owns its own data. The four ledger reads include `reviewOpen` and
+  // the resolved queue key so a fetch happens per entry, not per app load: the
+  // app does not pay a ledger read just to paint a badge, and entering a queue is
+  // still exactly one fetch. The bundle walk below is the one exception - it is
+  // armed by the destination, because the tab's count IS its report. Every guard
+  // and every fetch reads the same derived key, never the URL's raw one: a
+  // viewer's `/review/bundles` must neither render the bundle queue nor arm its
+  // walk.
   const resolvedQueue = resolveQueue(role, reviewOpen && route.name === "review" ? route.queue : null);
+  // The walk is armed by the DESTINATION, not by its Bundles tab: SCREENS §6
+  // requires that tab to show a spinner and then a number as soon as Review
+  // opens, and `useReviewCounts` reads this hook's one report - there is no
+  // second count endpoint. Still never on app load, still never polled, still
+  // exactly one walk per activation.
   const bundleReview = useBundleDetect({
-    enabled: canContribute && reviewOpen && resolvedQueue === "bundles",
+    enabled: canContribute && reviewOpen,
     onUnauthorized: handleUnauthorized,
   });
   // The imports queue is armed by READ, not contribute: the newest mount-import
@@ -366,6 +373,13 @@ export default function App() {
     trashReview.trash,
     operationsReview.activeCount,
   );
+
+  // The bundle tab is the only queue whose count comes from an async walk, so it
+  // is the one that can be pending: a spinner until the first report answers,
+  // then the number. Every other badge is a synchronous derivation.
+  const reviewPending = bundleReview.loading && bundleReview.report === null
+    ? (["bundles"] as const)
+    : [];
 
   const handleFoldersChanged = React.useCallback(() => {
     setFolderVersion(v => v + 1);
@@ -937,6 +951,7 @@ export default function App() {
                     activeQueue={resolvedQueue}
                     counts={reviewCounts}
                     onSelect={handleOpenReview}
+                    pending={reviewPending}
                     role={role}
                   />
                   {/* One tabpanel for whichever queue the role may actually open:
@@ -961,6 +976,7 @@ export default function App() {
                         onFoldersChanged={handleFoldersChanged}
                         onProjectImported={handleProjectImported}
                         onUnauthorized={handleUnauthorized}
+                        scrollElementRef={mainScrollRef}
                       />
                     )}
                     {resolvedQueue === "imports" && (

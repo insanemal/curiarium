@@ -4,6 +4,76 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.5.0] — 2026-12-05
+
+Phase 3 (third slice) of the interface redesign: the Review bundles screen (`3e`). The information
+architecture is untouched — the same destinations, the same URLs, the same Operations-inside-Review —
+and nothing below the interface moved: no API module, no route, no schema (17), no migration, no new
+dependency and no API contract change.
+
+### One segmented filter whose counts partition the report
+
+`review/bundleSegments.ts` owns the screen's arithmetic: `rowState` is ONE total assignment of every
+report row to exactly one of `ready`, `extract-first`, `not-scanned`, `already-project` and `dismissed`
+(a precedence, because `blocked_reason` has four server values and a `refusedButOnDisk` row is
+simultaneously awaiting and already-a-project), and `segmentCounts`/`rowsInSegment` read that one
+answer. The segments — Awaiting · Ready · Extract first · Not scanned · Already projects · Dismissed ·
+All — print numbers that add up to `report.bundles.length`, which is what kills the "186 found" beside
+"Showing 33 of 33" pair: every count on the screen, including the h1's and the tab's, comes from the
+rows the table actually holds. The two visibility checkboxes (`Show dismissed`, `Show created`) are
+gone; those rows are reached as the Dismissed and Already projects segments, whose counts match the
+rows they reveal.
+
+### The rows are the shared virtualised table
+
+`AssetListBody`'s table was extracted into `asset-grid/VirtualTable.tsx`, and the bundle queue mounts
+it as a `role="grid"` of `role="row"`s. The Library and the project page keep the same shell and the
+same DOM (`data-asset-table`, `data-virtual-list`, the two `aria-hidden` spacer rows); only the columns
+and the row component differ. The queue keeps its one-tab-stop contract: exactly one data row is
+tabbable, nothing focusable lives inside a row, j/k are the ArrowDown/ArrowUp aliases, Space is the
+selection glyph and Enter is the archive door. The path is no longer a column — it is in the Name
+cell's tooltip and in the inspector, and the search field reaches it.
+
+### One outcome-named primary per row state
+
+`review/BundlePrimaryAction.tsx` is the one door the pane renders, chosen by `rowState`: "Create
+project", "Extract and create project · N files", "Scan this folder". A row that cannot act renders **no**
+primary and one adjacent sentence instead, never a disabled button. The retired
+"Create project from this match" trigger and the duplicate "Extract" door are gone; the archive door
+survives only as the Status cell's badge (and Enter), where the row that offers it is named.
+
+### One detection line, and the notice cards are links
+
+The h1's meta line now carries the whole detection story once — `Detected 14:32 · 33 found: 12
+awaiting, 18 already projects, 3 dismissed` — replacing the "33 bundles found · N high confidence"
+headline and the "Showing X of Y" footer. The duplicates panel and the scan-fidelity notice stop being
+two full-width cards above the rows: each is a link on that same meta line that opens its disclosure,
+and both close again from the link that opened them.
+
+### The inspector: labelled sections, and what is in the archive versus what would be extracted
+
+The detail pane is `.inspector-sec` sections with a `dl` of labelled facts (`Source`, `In the archive`,
+`Cover`, `Archive`, `Creator`, `Licence`, `Excerpt`), a state badge whose title names the detector and
+the shape, the "In the archive" counts, and — beside the shape chooser — the counts the chosen shape
+would import, so the row's contents and the extraction's promise are read as two different numbers in
+two different places. Dismiss is a ghost action below the pane's one primary.
+
+### One walk, armed by entering Review
+
+`useBundleDetect` holds the report and nothing else: the segment the operator is looking at is view
+state in `BundleReviewView`, so re-entering the queue starts on Awaiting again. The hook lost its two
+reveal toggles and its persistence paragraph, and the walk is now armed by the DESTINATION —
+`enabled: canContribute && reviewOpen` — because `useReviewCounts` reads that one report and there is no
+second count endpoint. Still never on app load, never polled, and exactly one walk per activation, so
+the Bundles tab's count is a spinner and then a number (`ReviewQueueTabs` grew a pending set) whichever
+queue the URL opened.
+
+<!-- 3f (Operations) appends its own subsection here, under this same heading. -->
+
+### Upgrading
+
+Nothing to do beyond pulling: no schema change (17), no migration, no new dependency, no new route.
+
 ## [6.4.0] — 2026-12-05
 
 Phase 3 (second half) of the interface redesign: the asset page (`3c`) and the project page (`3d`).

@@ -528,6 +528,11 @@ function withDuplicates(overrides: Partial<BundleReport> = {}): BundleReport {
   });
 }
 
+/** Open a meta-line disclosure by its own link text. */
+function openDisclosure(label: RegExp | string): void {
+  fireEvent.click(screen.getByRole("button", { name: label }));
+}
+
 /** The duplicate notice, found by its own attribute: it is not a landmark. */
 function duplicatePanel(): HTMLElement {
   const node = document.querySelector("[data-duplicate-report]");
@@ -564,10 +569,6 @@ function makeState(overrides: Partial<BundleDetectState> = {}): BundleDetectStat
     busy: false,
     error: null,
     lastRefreshedAt: null,
-    showDismissed: false,
-    setShowDismissed: vi.fn(),
-    showCreated: false,
-    setShowCreated: vi.fn(),
     refresh: vi.fn(async () => {}),
     dismiss: vi.fn(async () => {}),
     enrich: vi.fn(async () => {}),
@@ -633,7 +634,7 @@ function scanProps(): { scan: LibraryScanState; canScan: boolean; onScanChanged:
 }
 
 /** The create door's ONE trigger, by its outcome label. */
-const CREATE_DOOR = "Create project from this match";
+const CREATE_DOOR = "Create project";
 
 function createDoor(): HTMLButtonElement | null {
   return screen.queryByRole("button", { name: CREATE_DOOR }) as HTMLButtonElement | null;
@@ -664,11 +665,23 @@ async function pressCreate(): Promise<{ name: string; bundle: Record<string, unk
 
 /** The listbox, when the queue renders one at all. */
 function listboxOrNull(): HTMLElement | null {
-  return screen.queryByRole("listbox", { name: "Bundles to confirm" });
+  return screen.queryByRole("grid", { name: "Bundles to confirm" });
 }
 
 function listbox(): HTMLElement {
-  return screen.getByRole("listbox", { name: "Bundles to confirm" });
+  return screen.getByRole("grid", { name: "Bundles to confirm" });
+}
+
+/** The header's select-all, the one focusable control outside a data row. */
+function selectAllBox(): HTMLInputElement {
+  const box = listbox().querySelector<HTMLInputElement>("thead input[type='checkbox']");
+  if (!box) throw new Error("no select-all box");
+  return box;
+}
+
+/** Select every row the current segment/filter shows. */
+function selectAllShown(): void {
+  fireEvent.click(selectAllBox());
 }
 
 /** The queue header's own count, the number the badge paints. */
@@ -699,18 +712,20 @@ function rowElement(key: string): HTMLElement {
   return row;
 }
 
-/** The blocked-reason cell of a row: the mouse's door to the extract dialog. */
+/** The row's Status badge: the mouse's door to the extract dialog on an
+ *  archive-first row, and a plain state word everywhere else. */
 function statusCell(key: string): HTMLElement {
-  const cell = rowElement(key).querySelector<HTMLElement>(".review-row-status");
-  if (!cell) throw new Error(`no status cell for ${key}`);
+  const cell = rowElement(key).querySelector<HTMLElement>("td:last-child [data-tone]");
+  if (!cell) throw new Error(`no status badge for ${key}`);
   return cell;
 }
 
 /** The row's own words for who made the project, which is not the queue's
  *  bucket verdict: the two are allowed to disagree. */
+/** The row's Status badge: the state's word and, for a project, its chip. */
 function stateCell(key: string): HTMLElement {
-  const cell = rowElement(key).querySelector<HTMLElement>(".review-row-state");
-  if (!cell) throw new Error(`no state cell for ${key}`);
+  const cell = rowElement(key).querySelector<HTMLElement>("td:last-child [data-tone]");
+  if (!cell) throw new Error(`no status badge for ${key}`);
   return cell;
 }
 
@@ -725,29 +740,16 @@ function detailTitle(): string | null {
   return within(detail()).getByRole("heading").textContent;
 }
 
-/** Both reveal toggles need live setters, exactly as the hook supplies them. */
-function VisibilityHarness({ initial }: { initial: BundleDetectState }) {
-  const [showDismissed, setShowDismissed] = React.useState(initial.showDismissed);
-  const [showCreated, setShowCreated] = React.useState(initial.showCreated);
-  return (
-    <BundleReviewView
-      {...scanProps()}
-      state={{
-        ...initial,
-        showDismissed,
-        setShowDismissed: (value: boolean) => {
-          initial.setShowDismissed(value);
-          setShowDismissed(value);
-        },
-        showCreated,
-        setShowCreated: (value: boolean) => {
-          initial.setShowCreated(value);
-          setShowCreated(value);
-        },
-      }}
-      canContribute
-    />
-  );
+/** Pick a segment from the filter bar. */
+function showSegment(name: string): void {
+  fireEvent.click(screen.getByRole("radio", { name: new RegExp(`^${name}: `) }));
+}
+
+/** Pick a confidence band from the select. */
+function showConfidence(value: string): void {
+  fireEvent.change(screen.getByRole("combobox", { name: "Confidence" }), {
+    target: { value },
+  });
 }
 
 beforeEach(() => {
@@ -786,7 +788,7 @@ describe("BundleReviewView states", () => {
     const loading = screen.getByText("Detecting vendor bundles…");
     expect(loading.className).toBe("review-loading");
     expect(loading.getAttribute("aria-busy")).toBe("true");
-    expect(screen.queryByRole("listbox", { name: "Bundles to confirm" })).toBeNull();
+    expect(screen.queryByRole("grid", { name: "Bundles to confirm" })).toBeNull();
   });
 
   it("offers a retry when the first fetch failed and there is nothing to show", () => {
@@ -794,7 +796,7 @@ describe("BundleReviewView states", () => {
     renderView(state);
 
     expect(screen.getByRole("alert").textContent).toContain("Bundle detection is unavailable.");
-    expect(screen.queryByRole("listbox", { name: "Bundles to confirm" })).toBeNull();
+    expect(screen.queryByRole("grid", { name: "Bundles to confirm" })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(state.refresh).toHaveBeenCalledTimes(1);
@@ -815,29 +817,28 @@ describe("BundleReviewView states", () => {
     expect(screen.queryByText("Every detected bundle is dismissed.")).toBeNull();
   });
 
-  it("tells the operator a dismissal filter hid every row, not that detection found none", () => {
+  it("gives a dismissed row its own segment, not an empty report", () => {
     const dismissed = makeBundle({ key: "Dismissed_one", title: "Dismissed one", dismissed: true });
-    const state = makeState({ report: makeReport([dismissed]) });
-    render(<VisibilityHarness initial={state} />);
+    renderView(makeState({ report: makeReport([dismissed]) }));
 
-    expect(screen.getByText("Every detected bundle is dismissed.")).toBeTruthy();
+    // The default Awaiting segment is empty, and says so with its own way out.
+    expect(screen.getByText("No bundles in this segment.")).toBeTruthy();
     expect(screen.queryByText("No vendor bundles were detected.")).toBeNull();
-    expect(screen.queryByRole("listbox", { name: "Bundles to confirm" })).toBeNull();
-    expect(screen.getByText("Turn on Show dismissed to see them.")).toBeTruthy();
 
-    // The hint has to be actionable, so the toggle stays on screen here.
-    fireEvent.click(screen.getByRole("checkbox", { name: "Show dismissed" }));
+    showSegment("Dismissed");
     expect(rowKeys()).toEqual(["Dismissed_one"]);
   });
 
   it("says no bundles match a filter and clears it on request", () => {
     renderView(makeState({ report: makeReport([moai, cableClip]) }));
 
-    fireEvent.click(screen.getByRole("button", { name: "Blocked" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Filter by name or path" }), {
+      target: { value: "zzz" },
+    });
     expect(screen.getByText("No bundles match this filter.")).toBeTruthy();
-    expect(rowKeys()).toEqual([]);
+    expect(listboxOrNull()).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show all bundles" }));
     expect(screen.queryByText("No bundles match this filter.")).toBeNull();
     expect(rowKeys()).toEqual(["Moai", "Cable_clip"]);
   });
@@ -880,81 +881,94 @@ describe("BundleReviewView states", () => {
   });
 });
 
-describe("BundleReviewView filters", () => {
-  it("shows exactly the rows each filter names", () => {
+describe("BundleReviewView segments", () => {
+  it("shows exactly the rows each segment names", () => {
     renderView(makeState());
 
+    // Awaiting is the default: the three actionable states, in queue order.
     expect(rowKeys()).toEqual(["Moai", "Cable_clip", "Legacy_vase", "import/Moai.zip"]);
-    expect(screen.getByRole("button", { name: "All" }).getAttribute("aria-pressed")).toBe("true");
 
-    fireEvent.click(screen.getByRole("button", { name: "Ready" }));
+    showSegment("Ready");
     expect(rowKeys()).toEqual(["Moai", "Cable_clip"]);
-    expect(screen.getByRole("button", { name: "Ready" }).getAttribute("aria-pressed")).toBe("true");
 
-    fireEvent.click(screen.getByRole("button", { name: "Blocked" }));
-    expect(rowKeys()).toEqual(["Legacy_vase", "import/Moai.zip"]);
+    showSegment("Extract first");
+    expect(rowKeys()).toEqual(["import/Moai.zip"]);
 
-    fireEvent.click(screen.getByRole("button", { name: "Low confidence" }));
-    expect(rowKeys()).toEqual(["Cable_clip", "import/Moai.zip"]);
+    showSegment("Not scanned");
+    expect(rowKeys()).toEqual(["Legacy_vase"]);
 
-    expect(screen.getByText("Showing 2 of 4")).toBeTruthy();
+    showSegment("All");
+    expect(rowKeys()).toEqual(["Moai", "Cable_clip", "Legacy_vase", "import/Moai.zip"]);
   });
 
-  it("shows exactly the medium rows for the medium chip", () => {
+  it("partitions the total: the seven printed counts name exactly the rows each segment shows", () => {
+    const dismissed = makeBundle({ key: "Dismissed_one", title: "Dismissed one", dismissed: true });
+    const settled = makeBundle({
+      key: "Settled",
+      title: "Settled",
+      existing_project_id: "p-settled",
+      existing_project_name: "Settled project",
+      existing_project_match: "marker",
+    });
+    const report = makeReport([moai, cableClip, legacyVase, moaiZip, dismissed, settled]);
+    renderView(makeState({ report }));
+
+    // The printed counts, read off the DOM: the fixture is 2 ready, 1 extract,
+    // 1 not-scanned, 1 project, 1 dismissed.
+    const countOf = (label: string): number =>
+      Number(
+        screen
+          .getByRole("radio", { name: new RegExp(`^${label}: `) })
+          .querySelector(".sidebar-count")?.textContent,
+      );
+    expect(countOf("Awaiting")).toBe(4);
+    expect(countOf("Ready")).toBe(2);
+    expect(countOf("Extract first")).toBe(1);
+    expect(countOf("Not scanned")).toBe(1);
+    expect(countOf("Already projects")).toBe(1);
+    expect(countOf("Dismissed")).toBe(1);
+    expect(countOf("All")).toBe(6);
+
+    // The count NAMES the rows the segment reveals.
+    showSegment("Already projects");
+    expect(rowKeys()).toEqual(["Settled"]);
+
+    showSegment("Dismissed");
+    expect(rowKeys()).toEqual(["Dismissed_one"]);
+  });
+
+  it("filters by confidence without folding two bands together", () => {
     renderView(makeState({ report: makeReport([moai, mediumDragon, cableClip]) }));
 
-    fireEvent.click(screen.getByRole("button", { name: "Medium confidence" }));
+    showConfidence("medium");
     expect(rowKeys()).toEqual(["Dragon_5390184"]);
-    expect(
-      screen.getByRole("button", { name: "Medium confidence" }).getAttribute("aria-pressed"),
-    ).toBe("true");
 
-    // The low chip is its own set: a filter that folded the two together would
-    // return both rows here and prove nothing about the medium chord.
-    fireEvent.click(screen.getByRole("button", { name: "Low confidence" }));
+    showConfidence("low");
     expect(rowKeys()).toEqual(["Cable_clip"]);
-  });
 
-  it("reveals dismissed rows once Show dismissed is on", () => {
-    const dismissed = makeBundle({ key: "Dismissed_one", title: "Dismissed one", dismissed: true });
-    const state = makeState({ report: makeReport([moai, dismissed]) });
-    render(<VisibilityHarness initial={state} />);
-
+    showConfidence("high");
     expect(rowKeys()).toEqual(["Moai"]);
 
-    fireEvent.click(screen.getByRole("checkbox", { name: "Show dismissed" }));
-
-    expect(state.setShowDismissed).toHaveBeenCalledWith(true);
-    expect(rowKeys()).toEqual(["Moai", "Dismissed_one"]);
-    expect(screen.getByText("Showing 2 of 2")).toBeTruthy();
+    showConfidence("any");
+    expect(rowKeys()).toEqual(["Moai", "Dragon_5390184", "Cable_clip"]);
   });
 });
 
 describe("BundleReviewView confidence", () => {
-  it("gives each confidence its own tone", () => {
+  it("draws three bars and the band's own word for each confidence", () => {
     renderView(makeState({ report: makeReport([moai, mediumDragon, cableClip]) }));
 
-    // The cell's own class, scoped to its row: its `title` is now the actable
-    // reason for a row with a door, so only the text/content identifies the cell.
-    const cell = (key: string): HTMLElement => {
-      const node = rowElement(key).querySelector<HTMLElement>(".review-row-confidence");
-      if (!node) throw new Error(`no confidence cell for ${key}`);
-      return node;
-    };
-    const high = cell(moai.key);
-    const medium = cell(mediumDragon.key);
-    const low = cell(cableClip.key);
+    const cell = (key: string): HTMLElement =>
+      rowElement(key).querySelectorAll("td")[3] as HTMLElement;
 
-    expect(high.dataset.tone).toBe("success");
-    expect(medium.dataset.tone).toBe("warning");
-    // Low is deliberately the muted zinc, not amber: amber now means "medium,
-    // worth a look", so amber on ~117 low rows would drown that signal.
-    expect(low.dataset.tone).toBe("neutral");
-
-    // Three distinct tones, not three spans sharing one: a two-way
-    // `confidenceTone` collapses two of these into one string.
-    const tones = [high, medium, low].map(node => node.dataset.tone);
-    expect(new Set(tones).size).toBe(3);
+    expect(cell(moai.key).textContent).toContain("High");
+    expect(cell(mediumDragon.key).textContent).toContain("Medium");
+    expect(cell(cableClip.key).textContent).toContain("Low");
+    // Three bars each, and the whole cell names the detector in its title.
+    for (const key of [moai.key, mediumDragon.key, cableClip.key]) {
+      expect(cell(key).querySelectorAll(".review-conf-bar")).toHaveLength(3);
+      expect(cell(key).getAttribute("title")).toBeTruthy();
+    }
   });
 });
 
@@ -976,101 +990,46 @@ describe("BundleReviewView badge agreement", () => {
     const expected = report.bundles.filter(needsDecision).map(row => row.key);
 
     expect(expected).toEqual(["Moai"]);
-    // What the operator sees: the header's number and the list it heads.
+    // What the operator sees: the header's number and the rows it heads.
     const rendered = rowKeys();
-    expect(headerCount()).toBe(String(rendered.length));
-    // ...and both are the shared predicate's answer on the same array.
     expect(rendered).toEqual(expected);
-    expect(headerCount()).toBe(String(expected.length));
+    expect(headerCount()).toBe("1 awaiting");
+    // ...and the Awaiting segment prints the same number, once.
+    expect(
+      screen
+        .getByRole("radio", { name: "Awaiting: 1" })
+        .querySelector(".sidebar-count")?.textContent,
+    ).toBe("1");
   });
 });
 
 describe("BundleReviewView empty states", () => {
-  const COPY = {
-    none: "No vendor bundles were detected.",
-    created: "Every detected bundle has a project.",
-    dismissed: "Every detected bundle is dismissed.",
-    mixed: "Every detected bundle is dismissed or already has a project.",
-    filtered: "No bundles match this filter.",
-  };
+  it("says nothing was detected only when the report is genuinely empty", () => {
+    renderView(makeState({ report: makeReport([]) }));
 
-  const TOGGLE_NAMES = ["Show dismissed", "Show created"];
-
-  const dismissedRow = makeBundle({ key: "Old", title: "Old bundle", dismissed: true });
-  const createdRow = makeBundle({
-    key: "Settled",
-    title: "Settled bundle",
-    existing_project_id: "3f2a6c1e-8f4b-4c7d-9a1e-2b5c8d0f4a61",
-    existing_project_name: "Settled project",
+    expect(screen.getByText("No vendor bundles were detected.")).toBeTruthy();
+    expect(screen.queryByText("No bundles in this segment.")).toBeNull();
   });
 
-  type Case = {
-    name: string;
-    state: BundleDetectState;
-    copy: string;
-    /** The reveal toggles on screen: the way out, and nothing else. */
-    toggles: string[];
-    /** A filter button to press after mounting, for the filter-empty case. */
-    filter?: string;
-  };
-
-  const cases: Case[] = [
-    {
-      name: "nothing detected",
-      state: makeState({ report: makeReport([]) }),
-      copy: COPY.none,
-      toggles: [],
-    },
-    {
-      name: "every bundle has a project",
-      state: makeState({ report: makeReport([createdRow]) }),
-      copy: COPY.created,
-      toggles: ["Show created"],
-    },
-    {
-      name: "every bundle is dismissed",
-      state: makeState({ report: makeReport([dismissedRow]) }),
-      copy: COPY.dismissed,
-      toggles: ["Show dismissed"],
-    },
-    {
-      name: "some dismissed and some created",
-      state: makeState({ report: makeReport([dismissedRow, createdRow]) }),
-      copy: COPY.mixed,
-      toggles: ["Show created", "Show dismissed"],
-    },
-    {
-      name: "the filter hid every row",
-      state: makeState({ report: makeReport([moai, cableClip]) }),
-      copy: COPY.filtered,
-      // The filter branch sits inside the normal toolbar, so both toggles stay.
-      toggles: ["Show dismissed", "Show created"],
-      filter: "Blocked",
-    },
-  ];
-
-  it("gives each state its own words", () => {
-    expect(new Set(Object.values(COPY)).size).toBe(Object.values(COPY).length);
-  });
-
-  for (const testCase of cases) {
-    it(`says "${testCase.copy}" when ${testCase.name}, and nothing else`, () => {
-      renderView(testCase.state);
-      if (testCase.filter) fireEvent.click(screen.getByRole("button", { name: testCase.filter }));
-
-      expect(screen.getByText(testCase.copy)).toBeTruthy();
-      for (const other of Object.values(COPY)) {
-        if (other === testCase.copy) continue;
-        expect(screen.queryByText(other)).toBeNull();
-      }
-      // The instruction always comes with the control it names, and a branch
-      // shows no toggle that is not its way out.
-      const shown = TOGGLE_NAMES.filter(
-        name => screen.queryByRole("checkbox", { name }) !== null,
-      );
-      expect(shown.sort()).toEqual([...testCase.toggles].sort());
+  it("names an empty segment and offers one way back to everything", () => {
+    const createdRow = makeBundle({
+      key: "Settled",
+      title: "Settled bundle",
+      existing_project_id: "3f2a6c1e-8f4b-4c7d-9a1e-2b5c8d0f4a61",
+      existing_project_name: "Settled project",
     });
-  }
+    renderView(makeState({ report: makeReport([createdRow]) }));
+
+    // Awaiting is empty, but the report is not: the words say which.
+    expect(screen.getByText("No bundles in this segment.")).toBeTruthy();
+    expect(screen.queryByText("No vendor bundles were detected.")).toBeNull();
+    expect(listboxOrNull()).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show all bundles" }));
+
+    expect(rowKeys()).toEqual(["Settled"]);
+    expect(screen.queryByText("No bundles in this segment.")).toBeNull();
+  });
 });
 
 describe("BundleReviewView existing-project chips", () => {
@@ -1085,23 +1044,22 @@ describe("BundleReviewView existing-project chips", () => {
   });
 
   it("says the bundle is in a project, not that the app created it", () => {
-    const state = makeState({ report: makeReport([assetRow]) });
-    render(<VisibilityHarness initial={state} />);
+    renderView(makeState({ report: makeReport([assetRow]) }));
 
-    fireEvent.click(screen.getByRole("checkbox", { name: "Show created" }));
+    showSegment("Already projects");
 
     expect(stateCell("Clockwork").textContent).toBe("In project");
     expect(stateCell("Clockwork").textContent).not.toBe("Created");
-    // The hover title is the detail line's own sentence, so the chip cannot
+    // The hover title is the detail line's own sentence, so the badge cannot
     // abbreviate one claim while the panel makes another.
     expect(stateCell("Clockwork").getAttribute("title")).toBe(
       "Already in Fates End - ClockworkMonster Tower (matched by shared files)",
     );
     expect(
-      within(detail()).getByText(
+      within(detail()).getAllByText(
         "Already in Fates End - ClockworkMonster Tower (matched by shared files)",
-      ),
-    ).toBeTruthy();
+      ).length,
+    ).toBeGreaterThan(0);
   });
 
   it("still says Created for the marker identity beside an asset row", () => {
@@ -1113,28 +1071,28 @@ describe("BundleReviewView existing-project chips", () => {
       existing_project_name: "Moai statue",
       existing_project_match: "marker",
     });
-    const state = makeState({ report: makeReport([markedRow, assetRow]) });
-    render(<VisibilityHarness initial={state} />);
+    renderView(makeState({ report: makeReport([markedRow, assetRow]) }));
 
-    fireEvent.click(screen.getByRole("checkbox", { name: "Show created" }));
+    showSegment("Already projects");
 
-    // One render, two identities: the chip must follow the match, not the id.
+    // One render, two identities: the badge must follow the match, not the id.
     expect(stateCell("Moai_marked").textContent).toBe("Created");
     expect(stateCell("Clockwork").textContent).toBe("In project");
   });
 
-  it("keeps an asset-matched row in the Show created bucket, off the count and out of the badge", () => {
+  it("keeps an asset-matched row in the projects segment, off the awaiting count", () => {
     renderView(makeState({ report: makeReport([assetRow]) }));
 
-    // The words changed; the bucket did not. The row is still settled, so the
-    // default view is the created empty state and never the mixed one.
-    expect(screen.queryByRole("listbox", { name: "Bundles to confirm" })).toBeNull();
-    expect(screen.getByText("Every detected bundle has a project.")).toBeTruthy();
-    expect(screen.getByText("Turn on Show created to see them.")).toBeTruthy();
+    // The words changed; the bucket did not. The row is settled, so the default
+    // segment is empty rather than the report being.
+    expect(screen.queryByRole("grid", { name: "Bundles to confirm" })).toBeNull();
+    expect(screen.getByText("No bundles in this segment.")).toBeTruthy();
+    expect(headerCount()).toBe("0 awaiting");
     expect(
-      screen.queryByText("Every detected bundle is dismissed or already has a project."),
-    ).toBeNull();
-    expect(headerCount()).toBe("0");
+      screen
+        .getByRole("radio", { name: "Already projects: 1" })
+        .querySelector(".sidebar-count")?.textContent,
+    ).toBe("1");
   });
 });
 
@@ -1143,7 +1101,7 @@ describe("BundleReviewView writes", () => {
     const state = makeState({ report: makeReport([moai, cableClip]) });
     renderView(state);
 
-    fireEvent.click(screen.getByRole("button", { name: "Select all shown" }));
+    selectAllShown();
     fireEvent.click(screen.getByRole("button", { name: /^Dismiss selected/ }));
     expect(state.dismiss).toHaveBeenCalledWith(["Moai", "Cable_clip"], true);
 
@@ -1153,28 +1111,29 @@ describe("BundleReviewView writes", () => {
   });
 
   it("undoes a dismissal from the detail panel with the false flag", () => {
-    const state = makeState({
-      report: makeReport([makeBundle({ dismissed: true })]),
-      showDismissed: true,
-    });
+    const state = makeState({ report: makeReport([makeBundle({ dismissed: true })]) });
     renderView(state);
 
+    // A dismissed row lives in its own segment now.
+    showSegment("Dismissed");
     fireEvent.click(within(detail()).getByRole("button", { name: "Undo dismiss" }));
 
     expect(state.dismiss).toHaveBeenCalledWith(["Moai"], false);
   });
 
-  it("offers archive extraction only on the zip-only row", () => {
-    renderView(makeState({ report: makeReport([moaiZip]) }));
-    expect(within(detail()).getByRole("button", { name: "Extract Moai zip" })).toBeTruthy();
-    cleanup();
-
-    renderView(makeState({ report: makeReport([legacyVase]) }));
-    expect(within(detail()).queryByRole("button", { name: /^Extract / })).toBeNull();
+  it("offers the archive door only on the zip-only row", () => {
+    renderView(makeState({ report: makeReport([moaiZip, moai]) }));
+    // The archive-first row's status badge is the mouse's door to the extract
+    // dialog; a ready row's badge is inert.
+    expect(
+      statusCell("import/Moai.zip").className,
+    ).toContain("underline");
+    expect(statusCell(moai.key).className).not.toContain("underline");
     cleanup();
 
     renderView(makeState({ report: makeReport([moaiZip]) }), false);
-    expect(within(detail()).queryByRole("button", { name: /^Extract / })).toBeNull();
+    // A viewer has no door: the badge is a plain status word.
+    expect(statusCell("import/Moai.zip").className).not.toContain("underline");
   });
 
   it("reports the extraction to the hook and leaves the refetch to it", async () => {
@@ -1182,7 +1141,9 @@ describe("BundleReviewView writes", () => {
     serveExtract("import/Moai.zip", EXTRACT_RESULT);
     renderView(state);
 
-    fireEvent.click(within(detail()).getByRole("button", { name: "Extract Moai zip" }));
+    fireEvent.click(statusCell("import/Moai.zip"));
+    const dialog = screen.getByRole("dialog", { name: "Extract Moai zip" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Extract Moai zip" }));
     fireEvent.click(await screen.findByRole("button", { name: "Extract 2 files" }));
 
     await waitFor(() => expect(state.afterExtract).toHaveBeenCalledTimes(1));
@@ -1219,7 +1180,9 @@ describe("BundleReviewView writes", () => {
     const state = makeState({ report: makeReport([moaiZip]) });
     renderView(state);
 
-    fireEvent.click(within(detail()).getByRole("button", { name: "Extract Moai zip" }));
+    fireEvent.click(statusCell("import/Moai.zip"));
+    const dialog = screen.getByRole("dialog", { name: "Extract Moai zip" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Extract Moai zip" }));
     await waitFor(() => expect(plannedExtractTargets()).toEqual(["import/Moai.zip"]));
     fireEvent.click(await screen.findByRole("button", { name: "Extract 2 files" }));
 
@@ -1237,20 +1200,21 @@ describe("BundleReviewView writes", () => {
 
     expect(rowKeys()).toEqual(["Moai", "import/Moai.zip"]);
     expect(within(detail()).getByRole("heading").textContent).toBe("Moai statue");
-    expect(within(detail()).getByText("Creator sculpteo")).toBeTruthy();
+    expect(within(detail()).getByText("sculpteo")).toBeTruthy();
 
     expect(screen.queryByRole("button", { name: /^Create/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /Dismiss/ })).toBeNull();
     expect(screen.queryByLabelText("Name for Moai statue")).toBeNull();
     expect(screen.queryByRole("group", { name: "Bundle actions" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Select all shown" })).toBeNull();
-    // The filters and both reveal toggles are read controls and stay.
-    expect(screen.getByRole("button", { name: "Blocked" })).toBeTruthy();
-    expect(screen.getByRole("checkbox", { name: "Show dismissed" })).toBeTruthy();
-    expect(screen.getByRole("checkbox", { name: "Show created" })).toBeTruthy();
+    // The segment bar, the confidence select and the search are read controls
+    // and stay; the reveal toggles are gone.
+    expect(screen.getByRole("radiogroup", { name: "Show" })).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "Confidence" })).toBeTruthy();
+    expect(screen.getByRole("searchbox", { name: "Filter by name or path" })).toBeTruthy();
+    expect(screen.queryByRole("checkbox", { name: /Show / })).toBeNull();
   });
 
-  it("hides an already-created bundle and reports its project once Show created is on", () => {
+  it("keeps an already-created bundle in its own segment and names its project", () => {
     // The wire sends the existing project's uuid AND its name, so the panel can
     // name the project without ever putting the uuid on screen.
     const projectId = "3f2a6c1e-8f4b-4c7d-9a1e-2b5c8d0f4a61";
@@ -1260,33 +1224,32 @@ describe("BundleReviewView writes", () => {
       existing_project_id: projectId,
       existing_project_name: "Moai statue",
     });
-    const state = makeState({ report: makeReport([created]) });
-    render(<VisibilityHarness initial={state} />);
+    renderView(makeState({ report: makeReport([created]) }));
 
-    // Created rows are permanently done, so they are hidden by default - and
-    // the queue says why rather than claiming nothing was detected. With no
-    // rows there is no list, and no detail panel for the hidden row either.
-    expect(screen.queryByRole("listbox", { name: "Bundles to confirm" })).toBeNull();
+    // Created rows are settled, so the default segment is empty - and the queue
+    // says which, rather than claiming nothing was detected. With no rows there
+    // is no table, and no detail panel for the hidden row either.
+    expect(screen.queryByRole("grid", { name: "Bundles to confirm" })).toBeNull();
     expect(screen.queryByRole("complementary", { name: "Bundle details" })).toBeNull();
-    expect(screen.getByText("Every detected bundle has a project.")).toBeTruthy();
-    expect(screen.getByText("Turn on Show created to see them.")).toBeTruthy();
+    expect(screen.getByText("No bundles in this segment.")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("checkbox", { name: "Show created" }));
+    showSegment("Already projects");
 
     expect(rowKeys()).toEqual(["Moai_created"]);
     expect(within(listbox()).getByText("Created")).toBeTruthy();
-    expect(within(detail()).getByText("Already created as project Moai statue")).toBeTruthy();
+    expect(
+      within(detail()).getAllByText("Already created as project Moai statue").length,
+    ).toBeGreaterThan(0);
     // The identity is never rendered: a uuid on screen is the bug this ticket
     // removes, so the panel must not contain it anywhere.
     expect(within(detail()).queryByText(new RegExp(projectId))).toBeNull();
-    // There is nothing to create, so neither the name field nor the button is
-    // offered; dismissing is still a real decision, so that stays.
+    // There is nothing to create, so neither the name field nor the primary
+    // door is offered; dismissing is still a real decision, so that stays.
     expect(within(detail()).queryByRole("button", { name: "Create project" })).toBeNull();
     expect(within(detail()).queryByLabelText("Name for Moai created")).toBeNull();
     expect(within(detail()).getByRole("button", { name: "Dismiss" })).toBeTruthy();
   });
 });
-
 
 describe("BundleReviewView source-page enrichment", () => {
   const ENRICHED_AT = "2026-11-05T12:00:00+00:00";
@@ -1372,19 +1335,17 @@ describe("BundleReviewView source-page enrichment", () => {
     const state = makeState({ report: makeReport([moai, mediumDragon, cableClip]) });
     renderView(state);
 
-    const none = screen.getByRole("button", {
-      name: "Enrich selected (0)",
-    }) as HTMLButtonElement;
-    expect(none.getAttribute("data-bundle-enrich-selected")).toBe("true");
-    expect(none.disabled).toBe(true);
+    // No selection, no bar: nothing advertises a bulk write it cannot make.
+    expect(screen.queryByRole("group", { name: "Bundle actions" })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Select all shown" }));
+    selectAllShown();
 
     // Moai has both fields (no gap) and Cable_clip has no source, so only the
     // dragon is enrichable even though three rows are selected.
     const mixed = screen.getByRole("button", {
       name: "Enrich selected (1 of 3)",
     }) as HTMLButtonElement;
+    expect(mixed.getAttribute("data-bundle-enrich-selected")).toBe("true");
     expect(mixed.getAttribute("title")).toBe(bulkEnrichTitle(1, 3));
     expect(mixed.getAttribute("title")).toContain("1 of the 3");
     expect(mixed.disabled).toBe(false);
@@ -1407,17 +1368,12 @@ describe("BundleReviewView source-page enrichment", () => {
     const state = makeState({ report: makeReport([moaiZip, cableClip, legacyVase]) });
     renderView(state);
 
-    // Nothing is selected yet: the bar says so, and the sentence that explains a
-    // wholly-unenrichable selection must not speak while the count says none. The
-    // sentence is per row now, so neither of the two causes speaks in the bar
-    // either - the scoped query is what separates the bar from the detail pane,
-    // which has been saying `NO_SOURCE_PAGE_REASON` about the active row all along.
-    expect(screen.getByText("No bundles selected")).toBeTruthy();
+    // Nothing is selected yet, so there is no bar and no sentence to speak. The
+    // sentence is per row now, so once the bar exists neither cause speaks in it.
     const bar = () => screen.getByRole("group", { name: "Bundle actions" });
-    expect(within(bar()).queryByText(NO_SOURCE_PAGE_REASON)).toBeNull();
-    expect(within(bar()).queryByText(NO_PAYLOAD_DOOR_REASON)).toBeNull();
+    expect(screen.queryByRole("group", { name: "Bundle actions" })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Select all shown" }));
+    selectAllShown();
 
     const none = screen.getByRole("button", {
       name: "Enrich selected (0 of 3)",
@@ -1449,16 +1405,21 @@ describe("BundleReviewView source-page enrichment", () => {
     expect(state.enrich).not.toHaveBeenCalled();
   });
 
-  it("keeps the reason beside the extract door it does not displace", () => {
+  it("keeps the reason beside the extract door it does not displace", async () => {
     renderView(makeState({ report: makeReport([moaiZip]) }));
 
     expect(detail().querySelector("[data-bundle-enrich-reason]")?.textContent).toBe(
       NO_SOURCE_PAGE_REASON,
     );
     // The zip-only door is still a real action, so the sentence must not shove
-    // it aside: both stand, one for the door that is absent, one for the door
-    // that is present.
-    expect(within(detail()).getByRole("button", { name: "Extract Moai zip" })).toBeTruthy();
+    // it aside: the extract-and-create panel stands beside it.
+    await waitFor(() =>
+      expect(
+        within(detail()).getByRole("button", {
+          name: "Extract and create 'Moai' from 2 files",
+        }),
+      ).toBeTruthy(),
+    );
   });
 
   it("flips both the reason and the door when ArrowDown leaves a source-less row", () => {
@@ -1497,7 +1458,7 @@ describe("BundleReviewView source-page enrichment", () => {
     const state = makeState({ report: makeReport(rows) });
     renderView(state);
 
-    fireEvent.click(screen.getByRole("button", { name: "Select all shown" }));
+    selectAllShown();
     fireEvent.click(screen.getByRole("button", { name: "Enrich selected (25 of 30)" }));
 
     expect(state.enrich).toHaveBeenCalledTimes(1);
@@ -1518,12 +1479,16 @@ describe("BundleReviewView source-page enrichment", () => {
       "From the source page: creator, licence, licence URL (fetched 2026-11-05)",
     );
 
-    // The order is the point: the detector's guess is stated first, then what
-    // the vendor's page supplied, so the two claims cannot be read as one.
-    const facts = Array.from(detail().querySelectorAll(".review-detail-facts > span"));
-    const detectedAt = facts.findIndex(node => node.textContent?.startsWith("Detected by"));
-    expect(detectedAt).toBeGreaterThan(-1);
-    expect(facts.indexOf(line as HTMLElement)).toBeGreaterThan(detectedAt);
+    // The order is the point: the detector is named by the confidence badge in
+    // the FIRST section, and the page's provenance is a later fact row, so the
+    // two claims cannot be read as one.
+    const badge = within(detail()).getByTitle("Detected by thingiverse-readme (root-docs)");
+    const enrichment = detail().querySelector("[data-bundle-enrichment]");
+    expect(badge).toBeTruthy();
+    expect(enrichment).toBeTruthy();
+    expect(
+      badge.compareDocumentPosition(enrichment as Node) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   it("keeps the server's refusal sentence verbatim in the alert", () => {
@@ -1654,8 +1619,8 @@ function queueXRow(overrides: Partial<BundleDetectItem> = {}): BundleDetectItem 
  *  `generic-bundle`, `low`, shape `generic`, AND claimed by a project through
  *  shared files (`existing_project_match: "assets"`,
  *  `existing_project_name: "Project of the pile's own part"`, id
- *  `MEASURED_PROJECT_ID`). Rendered with Show created on, which is the only way
- *  this row reaches the queue at all. */
+ *  `MEASURED_PROJECT_ID`). Rendered in the Already projects segment, which is
+ *  the only way this row reaches the list at all. */
 function pileRow(overrides: Partial<BundleDetectItem> = {}): BundleDetectItem {
   return makeBundle({
     key: "import/Pile",
@@ -1895,11 +1860,13 @@ describe("BundleReviewView offers only the actions that can succeed", () => {
       name: "Review and import",
     }) as HTMLButtonElement;
     expect(gate.disabled).toBe(false);
-    expect(statusCell(orphan.key).textContent).not.toContain("Blocked - ");
+    // The status badge is the state's word, not a refusal sentence.
+    expect(statusCell(orphan.key).textContent).toBe("Not scanned");
     // And no extraction in place, no one-step: `extractPathFor` answers null, so
-    // neither control renders.
+    // neither control renders. The primary slot is the folder scan instead.
     expect(detail().querySelector("[data-extract-plan]")).toBeNull();
     expect(within(detail()).queryByRole("button", { name: /^Extract/ })).toBeNull();
+    expect(detail().querySelector("[data-bundle-primary='not-scanned']")).toBeTruthy();
   });
 
   it("counts nothing in the bulk bar, disables the button, and says why in the row's words", () => {
@@ -1908,7 +1875,7 @@ describe("BundleReviewView offers only the actions that can succeed", () => {
     const dangling = danglingRow();
     renderView(makeState({ report: makeReport([dangling]) }));
 
-    fireEvent.click(screen.getByRole("button", { name: "Select all shown" }));
+    selectAllShown();
 
     const button = enrichButton();
     expect(button.textContent).toBe("Enrich selected (0 of 1)");
@@ -1932,7 +1899,7 @@ describe("BundleReviewView offers only the actions that can succeed", () => {
     // and has no refusal to explain. The deleted paragraph stays gone either way.
     renderView(makeState({ report: makeReport([orphanRow()]) }));
 
-    fireEvent.click(screen.getByRole("button", { name: "Select all shown" }));
+    selectAllShown();
 
     const button = enrichButton();
     expect(button.textContent).toBe("Enrich selected (1)");
@@ -1957,7 +1924,7 @@ describe("BundleReviewView offers only the actions that can succeed", () => {
     for (const rows of [[noPage, withPage], [withPage, noPage]]) {
       const view = renderView(makeState({ report: makeReport(rows) }));
 
-      fireEvent.click(screen.getByRole("button", { name: "Select all shown" }));
+      selectAllShown();
 
       const button = enrichButton();
       expect(button.textContent).toBe("Enrich selected (0 of 2)");
@@ -1977,9 +1944,11 @@ describe("BundleReviewView offers only the actions that can succeed", () => {
     // answer is that the bar has nothing to say, so it renders nothing - while the button stays
     // where it was, still disabled, still counting the selection.
     const rows = [pileAlphaRow(), xbox360Row()];
-    renderView(makeState({ report: makeReport(rows), showCreated: true }));
+    renderView(makeState({ report: makeReport(rows) }));
 
-    fireEvent.click(screen.getByRole("button", { name: "Select all shown" }));
+    // Both rows are settled, so they live in the projects segment.
+    showSegment("Already projects");
+    selectAllShown();
 
     expect(bulkBar().querySelector("[data-bundle-enrich-none-reason]")).toBeNull();
     expect(bulkBar().querySelector(".review-detail-reason")).toBeNull();
@@ -2005,7 +1974,7 @@ describe("BundleReviewView offers only the actions that can succeed", () => {
     expect(state.dismiss).toHaveBeenCalledWith([dangling.key], true);
 
     // The bulk Dismiss is live too, while the Enrich button beside it stays shut.
-    fireEvent.click(screen.getByRole("button", { name: "Select all shown" }));
+    selectAllShown();
     expect(enrichButton().disabled).toBe(true);
     const dismissSelected = screen.getByRole("button", {
       name: "Dismiss selected (1)",
@@ -2025,7 +1994,7 @@ describe("BundleReviewView offers only the actions that can succeed", () => {
     expect(detail().querySelector("[data-bundle-enrich-reason]")).toBeNull();
     expect(screen.queryByText(NO_PAYLOAD_DOOR_REASON)).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Select all shown" }));
+    selectAllShown();
     const button = enrichButton();
     expect(button.textContent).toBe("Enrich selected (1)");
     expect(button.disabled).toBe(false);
@@ -2047,19 +2016,16 @@ describe("BundleReviewView offers only the actions that can succeed", () => {
       [queueXRow(), NO_SOURCE_PAGE_REASON],
       [pileRow(), null],
     ];
-    // `import/Pile` measured an existing project match, so it needs the created
-    // rows revealed to be in the queue at all.
-    renderView(
-      makeState({ report: makeReport(cases.map(([row]) => row)), showCreated: true }),
-    );
+    renderView(makeState({ report: makeReport(cases.map(([row]) => row)) }));
 
     expect(rowKeys()).toEqual(cases.map(([row]) => row.key));
     for (const [row, expectedReason] of cases) {
       expect(isArchiveOnly(row)).toBe(true);
       fireEvent.click(rowElement(row.key));
 
-      // The detail pane's AT-safe extract button, named for this row's title.
-      expect(within(detail()).getByRole("button", { name: `Extract ${row.title}` })).toBeTruthy();
+      // The primary slot's ONE door for these rows: extract-and-create, which
+      // plans on mount and carries the archive's own file count.
+      expect(detail().querySelector("[data-bundle-primary='extract-first']")).toBeTruthy();
       // No enrichment door for a row whose files a door can reach.
       expect(detail().querySelector("[data-bundle-enrich]")).toBeNull();
       const reason = detail().querySelector<HTMLElement>("[data-bundle-enrich-reason]");
@@ -2138,7 +2104,9 @@ describe("BundleReviewView archive extraction", () => {
     renderView(makeState({ report: makeReport([refusedPair]) }));
 
     expect(rowElement("import/endorphin").getAttribute("aria-keyshortcuts")).toBe("Enter");
-    fireEvent.click(within(detail()).getByRole("button", { name: "Extract Endorphin pile" }));
+    fireEvent.click(statusCell("import/endorphin"));
+    const dialog = screen.getByRole("dialog", { name: "Extract Endorphin pile" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Extract Endorphin pile" }));
     // The twin is what is planned - never the directory the row's key names.
     await waitFor(() => expect(plannedExtractTargets()).toEqual(["import/endorphin.zip"]));
   });
@@ -2172,36 +2140,29 @@ describe("BundleReviewView archive extraction", () => {
     expect(within(detail()).queryByRole("button", { name: /^Extract / })).toBeNull();
   });
 
-  it("refuses the zero-count bulk doors and draws no create among them", () => {
+  it("draws no create among the bulk doors, and no bulk bar before a selection", () => {
     renderView(makeState({ report: makeReport([moaiZip]) }));
 
-    // A zip-only row is not creatable, so the detail pane's door is shut...
-    const door = createDoor();
-    expect(door).not.toBeNull();
-    expect(door?.disabled).toBe(true);
-    fireEvent.click(door as HTMLButtonElement);
+    // A zip-only row's own door is extract-and-create: there is no create door
+    // to be disabled, and nothing to press here.
+    expect(createDoor()).toBeNull();
     expect(createPlans()).toHaveLength(0);
 
-    // ...and the bulk bar offers no create at all: the only write it offers for
-    // a selection this size is the extraction that row needs.
+    // No selection, no bar: the only control that could open one is the header's
+    // select-all.
+    expect(screen.queryByRole("group", { name: "Bundle actions" })).toBeNull();
+
+    selectAllShown();
     const actions = screen.getByRole("group", { name: "Bundle actions" });
     expect(within(actions).queryByRole("button", { name: /create/i })).toBeNull();
-    const extractNone = within(actions).getByRole("button", {
-      name: "Extract selected archives (0)",
+    const extract = within(actions).getByRole("button", {
+      name: "Extract selected archives (1)",
     }) as HTMLButtonElement;
-    expect(extractNone.disabled).toBe(true);
-    // A disabled door explains itself: the reason is the attribute, not an
-    // opacity class.
-    expect(extractNone.title).toBe("Select at least one row to extract");
-
-    // The same selection proves the contrast: a blocked row can be dismissed, so
-    // the bar is not disabling everything it draws.
-    fireEvent.click(selectionCheck(moaiZip.key));
+    expect(extract.disabled).toBe(false);
     expect(
       (screen.getByRole("button", { name: "Dismiss selected (1)" }) as HTMLButtonElement).disabled,
     ).toBe(false);
   });
-
 
   it("opens the extract flow from the keyboard with Enter on an archive-only row", () => {
     renderView(makeState());
@@ -2250,7 +2211,9 @@ describe("BundleReviewView archive extraction", () => {
     serveExtract("import/Moai.zip", EXTRACT_RESULT);
     renderView(state);
 
-    fireEvent.click(within(detail()).getByRole("button", { name: "Extract Moai zip" }));
+    fireEvent.click(statusCell("import/Moai.zip"));
+    const dialog = screen.getByRole("dialog", { name: "Extract Moai zip" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Extract Moai zip" }));
     fireEvent.click(await screen.findByRole("button", { name: "Extract 2 files" }));
 
     const notice = await screen.findByText(/waiting for the library scan to register/);
@@ -2273,7 +2236,9 @@ describe("BundleReviewView archive extraction", () => {
         afterExtract: vi.fn(async (): Promise<SettleOutcome> => "timeout"),
       }),
     );
-    fireEvent.click(within(detail()).getByRole("button", { name: "Extract Moai zip" }));
+    fireEvent.click(statusCell("import/Moai.zip"));
+    const timeoutDialog = screen.getByRole("dialog", { name: "Extract Moai zip" });
+    fireEvent.click(within(timeoutDialog).getByRole("button", { name: "Extract Moai zip" }));
     fireEvent.click(await screen.findByRole("button", { name: "Extract 2 files" }));
 
     const timedOut = await screen.findByText(/taking longer than expected/);
@@ -2281,7 +2246,7 @@ describe("BundleReviewView archive extraction", () => {
 
     // That line tells the operator to refresh the queue, so taking its advice
     // has to clear it: a notice that outlives its own instruction is a lie.
-    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    fireEvent.click(screen.getByRole("button", { name: "Detect again" }));
     await waitFor(() =>
       expect(screen.queryByText(/taking longer than expected/)).toBeNull(),
     );
@@ -2290,11 +2255,9 @@ describe("BundleReviewView archive extraction", () => {
   it("offers the bulk extract only for a selection of archive-only rows", () => {
     renderView(makeState());
 
-    // Nothing selected: the door is shut and its count says zero.
-    const none = screen.getByRole("button", {
-      name: "Extract selected archives (0)",
-    }) as HTMLButtonElement;
-    expect(none.disabled).toBe(true);
+    // Nothing selected: there is no bar at all, which is the strongest form of
+    // "the extract door cannot act".
+    expect(screen.queryByRole("group", { name: "Bundle actions" })).toBeNull();
 
     // One archive-only row: the button opens the same dialog the row does.
     fireEvent.click(selectionCheck("import/Moai.zip"));
@@ -2317,93 +2280,56 @@ describe("BundleReviewView archive extraction", () => {
     expect(mixed.disabled).toBe(false);
     cleanup();
 
-    // No zip-only row in the selection: the same button counts nothing.
+    // No zip-only row in the selection: the bar stands, and the extract door says
+    // why it cannot act.
     renderView(makeState());
     fireEvent.click(selectionCheck("Moai"));
     const ready = screen.getByRole("button", {
       name: "Extract selected archives (0)",
     }) as HTMLButtonElement;
     expect(ready.disabled).toBe(true);
+    expect(ready.title).toBe("None of the selected rows is an archive");
   });
 
-  it("drops a stale confirmation when the row changes to another archive", async () => {
+  it("writes the archive its own dialog names, whatever row is active behind it", async () => {
+    serveExtract(ALPHA_KEY);
     renderView(makeState({ report: makeReport([alphaZip, betaZip]) }));
 
     fireEvent.click(rowElement(ALPHA_KEY));
-    fireEvent.click(within(detail()).getByRole("button", { name: "Extract Alpha" }));
+    fireEvent.click(statusCell(ALPHA_KEY));
+    const dialog = screen.getByRole("dialog", { name: "Extract Alpha" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Extract Alpha" }));
     await screen.findByRole("button", { name: "Extract 2 files" });
 
+    // The row behind the dialog changes; the dialog still names Alpha.
     fireEvent.click(rowElement(BETA_KEY));
-
-    // The confirmation belonged to Alpha. Left standing it would read as
-    // Beta's own - one archive confirmed, another extracted - so the action has
-    // to be back at idle, offering the new row's trigger instead.
     expect(detailTitle()).toBe("Beta");
-    expect(within(detail()).queryByRole("button", { name: /^Extract \d+ files$/ })).toBeNull();
-    expect(within(detail()).getByRole("button", { name: "Extract Beta" })).toBeTruthy();
-  });
 
-  it("writes the archive the new row names, never the one the row left behind", async () => {
-    serveExtract(BETA_KEY);
-    renderView(makeState({ report: makeReport([alphaZip, betaZip]) }));
-
-    fireEvent.click(rowElement(ALPHA_KEY));
-    fireEvent.click(within(detail()).getByRole("button", { name: "Extract Alpha" }));
-    await screen.findByRole("button", { name: "Extract 2 files" });
-    // Alpha's plan was a READ on the way to its confirmation - nothing written.
-    expect(plannedExtractTargets()).toEqual([ALPHA_KEY]);
-
-    fireEvent.click(rowElement(BETA_KEY));
-    // The row change is where the old bug fired: a confirmation still armed for
-    // Alpha was the one on screen, so the write it led to named Alpha.
-    expect(submitOperationMock).not.toHaveBeenCalled();
-
-    fireEvent.click(within(detail()).getByRole("button", { name: "Extract Beta" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Extract 3 files" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Extract 2 files" }));
 
     await waitFor(() => expect(submitOperationMock).toHaveBeenCalledTimes(1));
-    // The plan submitted is Beta's own: the archived count (3) is a fact about
-    // the archive the plan describes, and the id names it.
     expect(submitOperationMock).toHaveBeenCalledWith({
-      planId: `plan-extract-only:${BETA_KEY}`,
+      planId: `plan-extract-only:${ALPHA_KEY}`,
       idempotencyKey: expect.any(String),
     });
-
-    // Alpha is legitimately planned on the way to its confirmation (a READ), so
-    // the "never Alpha" claim is scoped to the write and to every plan after the
-    // row change - the submit pinned above makes the first of those the only one.
-    expect(plannedExtractTargets().slice(1)).toEqual([BETA_KEY]);
   });
 
-  it("does not take focus when the remount drops the stale confirmation", async () => {
+  it("does not steal a caret the operator left on the document", () => {
     renderView(makeState({ report: makeReport([alphaZip, betaZip]) }));
 
-    fireEvent.click(rowElement(ALPHA_KEY));
-    fireEvent.click(within(detail()).getByRole("button", { name: "Extract Alpha" }));
-    await screen.findByRole("button", { name: "Extract 2 files" });
-
-    // In a browser the confirmation panel's own button held the caret. The
-    // remount must not chase it: `previousStageRef` starts null, so the mount
-    // is skipped.
-    (document.activeElement as HTMLElement).blur();
+    // A row activation is a read: it must not focus anything on its own.
+    (document.activeElement as HTMLElement | null)?.blur?.();
     expect(document.activeElement).toBe(document.body);
 
     fireEvent.click(rowElement(BETA_KEY));
 
     expect(document.activeElement).toBe(document.body);
-    expect(within(detail()).getByRole("button", { name: "Extract Beta" })).toBeTruthy();
+    expect(detailTitle()).toBe("Beta");
   });
 
-  it("leaves the operator's caret on the row that changed", async () => {
+  it("leaves the operator's caret on the row that changed", () => {
     renderView(makeState({ report: makeReport([alphaZip, betaZip]) }));
 
-    fireEvent.click(rowElement(ALPHA_KEY));
-    fireEvent.click(within(detail()).getByRole("button", { name: "Extract Alpha" }));
-    await screen.findByRole("button", { name: "Extract 2 files" });
-
-    // `fireEvent.click` does not move focus in jsdom, so the caret has to be
-    // placed by hand - this is the row the operator was reading when the panel
-    // reset itself.
     const betaRow = rowElement(BETA_KEY);
     betaRow.focus();
     fireEvent.click(betaRow);
@@ -2411,7 +2337,7 @@ describe("BundleReviewView archive extraction", () => {
     expect(document.activeElement).toBe(betaRow);
   });
 
-  it("returns focus from the aside's own extract trigger to the row that replaces the archive", async () => {
+  it("returns focus from the extract dialog to the row that replaces the archive", async () => {
     // The queue as the settle refetch leaves it: the zip-only row is gone and
     // the extracted directory has registered as a ready row.
     function RefetchHarness() {
@@ -2428,14 +2354,13 @@ describe("BundleReviewView archive extraction", () => {
     serveExtract("import/Moai.zip", EXTRACT_RESULT);
     render(<RefetchHarness />);
 
-    const trigger = within(detail()).getByRole("button", { name: "Extract Moai zip" });
-    // `fireEvent.click` does not move focus in jsdom, so the operator's caret
-    // has to be placed by hand - and asserted, or this test would pass through
-    // the listbox's own recovery and prove nothing about the aside door.
-    trigger.focus();
-    expect(detail().contains(document.activeElement)).toBe(true);
+    const zipRow = rowElement("import/Moai.zip");
+    zipRow.focus();
+    expect(document.activeElement).toBe(zipRow);
 
-    fireEvent.click(trigger);
+    fireEvent.click(statusCell("import/Moai.zip"));
+    const dialog = screen.getByRole("dialog", { name: "Extract Moai zip" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Extract Moai zip" }));
     fireEvent.click(await screen.findByRole("button", { name: "Extract 2 files" }));
 
     await waitFor(() => expect(detailTitle()).toBe("Moai statue"));
@@ -2468,7 +2393,7 @@ describe("BundleReviewView keyboard and focus", () => {
   it("keeps exactly one tab stop in the listbox", () => {
     renderView(makeState());
 
-    const options = Array.from(listbox().querySelectorAll("[role='option']"));
+    const options = Array.from(listbox().querySelectorAll("[data-bundle-row]"));
     expect(options.length).toBe(4);
     expect(options.filter(option => option.getAttribute("tabindex") === "0").length).toBe(1);
     expect(options[0].getAttribute("tabindex")).toBe("0");
@@ -2573,23 +2498,25 @@ describe("BundleReviewView keyboard and focus", () => {
     serveExtract("import/Moai.zip", EXTRACT_RESULT);
     render(<EmptyingHarness />);
 
-    const trigger = within(detail()).getByRole("button", { name: "Extract Moai zip" });
-    trigger.focus();
-    expect(detail().contains(document.activeElement)).toBe(true);
+    const row = rowElement("import/Moai.zip");
+    row.focus();
+    expect(document.activeElement).toBe(row);
 
-    fireEvent.click(trigger);
+    fireEvent.click(statusCell("import/Moai.zip"));
+    const dialog = screen.getByRole("dialog", { name: "Extract Moai zip" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Extract Moai zip" }));
     fireEvent.click(await screen.findByRole("button", { name: "Extract 2 files" }));
 
     // Nothing survived to take the row's place: neither the listbox nor the
     // detail pane renders, so the queue's own region is the only home. It is
     // only a home because it accepts programmatic focus.
-    await waitFor(() => expect(screen.queryByRole("listbox", { name: "Bundles to confirm" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("grid", { name: "Bundles to confirm" })).toBeNull());
     const queue = screen.getByRole("region", { name: "Bundles to confirm" });
     expect(document.activeElement).toBe(queue);
     expect(document.activeElement).not.toBe(document.body);
   });
 
-  it("does not pull a filter chip's caret to the queue after an aside recovery", async () => {
+  it("does not pull a filter control's caret to the queue after an aside recovery", async () => {
     function RefetchHarness() {
       const [bundles, setBundles] = React.useState([moaiZip]);
       const state = makeState({
@@ -2604,30 +2531,27 @@ describe("BundleReviewView keyboard and focus", () => {
     serveExtract("import/Moai.zip", EXTRACT_RESULT);
     render(<RefetchHarness />);
 
-    // First the aside's own recovery, which is what leaves a stale flag behind
+    // First the queue's own recovery, which is what leaves a stale flag behind
     // if the ladder does not consume it.
-    const trigger = within(detail()).getByRole("button", { name: "Extract Moai zip" });
-    trigger.focus();
-    fireEvent.click(trigger);
+    rowElement("import/Moai.zip").focus();
+    fireEvent.click(statusCell("import/Moai.zip"));
+    const dialog = screen.getByRole("dialog", { name: "Extract Moai zip" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Extract Moai zip" }));
     fireEvent.click(await screen.findByRole("button", { name: "Extract 2 files" }));
     await waitFor(() => expect(detailTitle()).toBe("Moai statue"));
     expect(document.activeElement?.getAttribute("data-bundle-row")).toBe("Moai");
 
-    // Now the operator picks a filter that hides the one row left. jsdom does
-    // not focus on click, so the chip is focused by hand first. `Moai` is a
-    // high-confidence ready row, so `Medium confidence` empties the filtered
-    // list while `rows` stays non-empty - the branch that renders the toolbar,
-    // and with it this chip.
-    const chip = screen.getByRole("button", { name: "Medium confidence" });
-    chip.focus();
-    expect(document.activeElement).toBe(chip);
-    fireEvent.click(chip);
+    // Now the operator filters the one row away. `Moai` is high-confidence, so
+    // the medium band empties the filtered list while `rows` stays non-empty -
+    // the branch that renders the toolbar, and with it this select.
+    const band = screen.getByRole("combobox", { name: "Confidence" });
+    band.focus();
+    expect(document.activeElement).toBe(band);
+    fireEvent.change(band, { target: { value: "medium" } });
 
     await screen.findByText("No bundles match this filter.");
-    // The layout - and with it the chip that was clicked - is still mounted: a
-    // filter that hides every row is not an empty queue.
-    expect(screen.queryByRole("button", { name: "Medium confidence" })).not.toBeNull();
-    expect(document.activeElement).toBe(chip);
+    expect(screen.queryByRole("combobox", { name: "Confidence" })).not.toBeNull();
+    expect(document.activeElement).toBe(band);
   });
 });
 
@@ -2647,21 +2571,39 @@ describe("BundleReviewView detail panel", () => {
     ).toBeTruthy();
     expect(within(panel).getByText("Cover images/hero.jpg")).toBeTruthy();
     expect(within(panel).getByText("Archive Moai.zip - twin verified")).toBeTruthy();
-    expect(within(panel).getByText("Creator sculpteo")).toBeTruthy();
-    expect(within(panel).getByText("Licence CC BY")).toBeTruthy();
+    expect(within(panel).getByText("sculpteo")).toBeTruthy();
+    expect(within(panel).getByText("CC BY")).toBeTruthy();
     expect(
-      within(panel).getByText("Source https://www.thingiverse.com/thing:2493386"),
+      within(panel).getByText("https://www.thingiverse.com/thing:2493386"),
     ).toBeTruthy();
-    expect(within(panel).getByText("Detected by thingiverse-readme (root-docs)")).toBeTruthy();
+    // The detector and shape are the confidence badge's title now.
+    expect(within(panel).getByTitle("Detected by thingiverse-readme (root-docs)").textContent).toBe(
+      "High confidence",
+    );
     expect(within(panel).getByText("A Moai statue.")).toBeTruthy();
+    // The labelled fact rows, in section order.
+    const terms = Array.from(panel.querySelectorAll(".kv dt")).map(node => node.textContent);
+    expect(terms).toEqual([
+      "Source",
+      "In the archive",
+      "Cover",
+      "Archive",
+      "Creator",
+      "Licence",
+      "Excerpt",
+    ]);
   });
 
-  it("asks for a selection when the filter hid every row", () => {
+  it("leaves the inspector empty when a filter hides every row", () => {
     renderView(makeState({ report: makeReport([moai]) }));
 
-    fireEvent.click(screen.getByRole("button", { name: "Blocked" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Filter by name or path" }), {
+      target: { value: "zzz" },
+    });
 
-    expect(within(detail()).getByText("Select a bundle to see its details.")).toBeTruthy();
+    // Filtered-empty replaces the layout: there is no detail pane to address.
+    expect(screen.queryByRole("complementary", { name: "Bundle details" })).toBeNull();
+    expect(screen.getByText("No bundles match this filter.")).toBeTruthy();
   });
 });
 
@@ -2863,10 +2805,10 @@ describe("BundleReviewView import-as chooser", () => {
     );
   });
 
-  it("selects that reading, shuts the create door and offers the split door", async () => {
+  it("selects that reading, stands a sentence where the create door was, and offers the split door", async () => {
     // The contract change: choosing a reading the server cannot enact must not
-    // silently create the recommendation. It selects, the Create button refuses
-    // with the server's own reason, and the split door takes its place.
+    // silently create the recommendation. The primary slot becomes the server's
+    // own reason, and the split door takes the create door's place.
     const state = makeState({ report: makeReport([autoSplitTopFolders]) });
     renderView(state);
 
@@ -2880,12 +2822,8 @@ describe("BundleReviewView import-as chooser", () => {
       (within(importAs()).getByRole("radio", { checked: true }) as HTMLInputElement).value,
     ).toBe("split-top-folders");
 
-    const door = createDoor() as HTMLButtonElement;
-    expect(door.disabled).toBe(true);
-
-    // The bulk bar offers no create at all, so no second door can send it.
-    const actions = screen.getByRole("group", { name: "Bundle actions" });
-    expect(within(actions).queryByRole("button", { name: /create/i })).toBeNull();
+    expect(createDoor()).toBeNull();
+    expect(document.querySelector(".review-primary-reason")?.textContent).toBe(SPLIT_NOTE);
 
     // The split door takes the create door's place, and its one action is live
     // once the plan names something to do.
@@ -2903,11 +2841,12 @@ describe("BundleReviewView import-as chooser", () => {
     fireEvent.click(
       within(importAs()).getByRole("radio", { name: SHAPE_LABELS["split-top-folders"] }),
     );
-    const door = createDoor() as HTMLButtonElement;
-    expect(door.disabled).toBe(true);
-    fireEvent.click(door);
 
+    // The door is not disabled - it is ABSENT, with the server's reason standing
+    // where it would have been.
+    expect(createDoor()).toBeNull();
     expect(createPlans()).toHaveLength(0);
+    expect(document.querySelector(".review-primary-reason")?.textContent).toBe(SPLIT_NOTE);
   });
 
   it("keeps the create door shut when a refetch marks the stored choice unenactable", () => {
@@ -2940,15 +2879,12 @@ describe("BundleReviewView import-as chooser", () => {
       />,
     );
 
-    // The choice is still offered, so it still stands - and the create door
-    // refuses it: no plan is asked for while it is shut.
+    // The choice is still offered, so it still stands - and the create door is
+    // gone rather than dead, with the server's reason in its place.
     expect(
       (within(importAs()).getByRole("radio", { checked: true }) as HTMLInputElement).value,
     ).toBe("split-top-folders");
-    const door = createDoor() as HTMLButtonElement;
-    expect(door.disabled).toBe(true);
-    fireEvent.click(door);
-
+    expect(createDoor()).toBeNull();
     expect(createPlans()).toHaveLength(0);
   });
 
@@ -3007,7 +2943,7 @@ describe("BundleReviewView import-as chooser", () => {
   it("gains no focusable control in the option, and the listbox keeps one tab stop", () => {
     renderView(makeState());
 
-    const options = Array.from(listbox().querySelectorAll("[role='option']"));
+    const options = Array.from(listbox().querySelectorAll("[data-bundle-row]"));
     expect(options.length).toBe(4);
     for (const option of options) {
       // Not a button, not a radio, not the glyph: the chooser lives in the pane.
@@ -3037,7 +2973,7 @@ describe("BundleReviewView import-as chooser", () => {
     // `unresolved_directory` is a readiness fact now: the import door is live, and
     // the row does not call itself blocked beside it. A generic low row is a
     // guided review, so that live door is the panel's.
-    expect(statusCell(legacyVase.key).textContent).toBe("no matching folder on disk");
+    expect(statusCell(legacyVase.key).textContent).toBe("Not scanned");
     expect(
       (within(detail()).getByRole("button", { name: "Review and import" }) as HTMLButtonElement)
         .disabled,
@@ -3050,12 +2986,10 @@ describe("BundleReviewView import-as chooser", () => {
     // recommendation sets no `creatable: false`, so the words follow that door:
     // the sentence says what the row is and the refusal word is not spoken beside
     // a live Extract button.
-    expect(statusCell(moaiZip.key).textContent).toBe(
-      "zip only - extract the archive in place, then the scan registers it",
-    );
+    expect(statusCell(moaiZip.key).textContent).toBe("Extract first");
     expect(statusCell(moaiZip.key).textContent).not.toContain("Blocked");
-    expect((createDoor() as HTMLButtonElement).disabled).toBe(true);
-    expect(within(detail()).getByRole("button", { name: "Extract Moai zip" })).toBeTruthy();
+    expect(createDoor()).toBeNull();
+    expect(detail().querySelector("[data-bundle-primary='extract-first']")).toBeTruthy();
   });
 });
 
@@ -3166,27 +3100,34 @@ describe("BundleReviewView covers", () => {
     renderView(makeState({ report: makeReport([noCover, preview]) }));
 
     const cells = rowElement("Cover").children.length;
-    expect(cells).toBe(6);
+    expect(cells).toBe(5);
     expect(rowElement("Preview").children.length).toBe(cells);
   });
 });
 
 describe("BundleReviewView duplicate archives", () => {
-  it("announces the duplicate groups and their reclaimable size", () => {
+  it("links the duplicate groups and their reclaimable size from the meta line", () => {
     renderView(makeState({ report: withDuplicates() }));
+
+    const link = screen.getByRole("button", { name: "2 duplicate groups (3.0 KB)" });
+    expect(link.getAttribute("aria-expanded")).toBe("false");
+    // Shut until the operator asks: the queue is not a stack of full-width cards.
+    expect(document.querySelector("[data-duplicate-report]")).toBeNull();
+
+    fireEvent.click(link);
+    expect(link.getAttribute("aria-expanded")).toBe("true");
 
     const panel = duplicatePanel();
     expect(within(panel).getByText("2 duplicate groups - 3.0 KB reclaimable")).toBeTruthy();
     // The notice is a reading aid, and says so where the operator reads it.
     expect(panel.textContent).toContain("Nothing is deleted or moved here");
-    // Collapsed by default: the summary is the notice, the paths are on request.
-    expect(within(panel).queryByText("Moai (1).zip")).toBeNull();
   });
 
   it("copies the server's duplicate text verbatim, not one it rebuilt", async () => {
     const writeText = vi.fn(async () => {});
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     renderView(makeState({ report: withDuplicates() }));
+    openDisclosure(/duplicate groups/);
 
     fireEvent.click(screen.getByRole("button", { name: "Copy report" }));
 
@@ -3201,6 +3142,7 @@ describe("BundleReviewView duplicate archives", () => {
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
     Object.defineProperty(document, "execCommand", { configurable: true, value: () => false });
     renderView(makeState({ report: withDuplicates() }));
+    openDisclosure(/duplicate groups/);
 
     fireEvent.click(screen.getByRole("button", { name: "Copy report" }));
 
@@ -3208,18 +3150,7 @@ describe("BundleReviewView duplicate archives", () => {
     Reflect.deleteProperty(document, "execCommand");
   });
 
-  it("adds no element at all when the report has no duplicates", () => {
-    // Byte-for-byte: the whole queue's markup with the panel present, minus the
-    // panel's own serialisation, must equal the markup with no panel at all.
-    // A stray wrapper, an empty `<div>` or a leftover placeholder cannot pass.
-    renderView(makeState({ report: withDuplicates() }));
-    const panelHtml = duplicatePanel().outerHTML;
-    const queue = document.querySelector(".review-queue") as HTMLElement;
-    const withHtml = queue.innerHTML;
-    expect(withHtml).toContain(panelHtml);
-    cleanup();
-
-    // The second fixture is the payload an older server sends: the field omitted.
+  it("offers neither the link nor the body when the report has no duplicates", () => {
     const withoutDuplicates = [
       makeReport([moai], { duplicates: [], duplicates_total_bytes: 0, duplicates_text: "" }),
       makeReport([moai]),
@@ -3227,14 +3158,12 @@ describe("BundleReviewView duplicate archives", () => {
     for (const report of withoutDuplicates) {
       renderView(makeState({ report }));
       expect(document.querySelector("[data-duplicate-report]")).toBeNull();
-      expect((document.querySelector(".review-queue") as HTMLElement).innerHTML).toBe(
-        withHtml.replace(panelHtml, ""),
-      );
+      expect(screen.queryByRole("button", { name: /duplicate groups/ })).toBeNull();
       cleanup();
     }
   });
 
-  it("renders an en dash, never a false zero, when the walk was cut short", () => {
+  it("says the walk was cut short in the notice rather than offering a false count", () => {
     renderView(
       makeState({
         report: makeReport([moai], {
@@ -3246,35 +3175,34 @@ describe("BundleReviewView duplicate archives", () => {
       }),
     );
 
-    // The panel exists - silence would be the under-reporting the ticket forbids.
-    const text = duplicatePanel().textContent ?? "";
-    expect(text).toContain("\u2013");
-    expect(text).not.toContain("0 duplicate groups");
-    expect(text).not.toContain("0 B reclaimable");
-    // No text from the server, so no copy advertised.
-    expect(screen.queryByRole("button", { name: "Copy report" })).toBeNull();
+    // The truncation notice is the sentence; with no group to name there is no
+    // disclosure link to open, and so nothing that could print a plausible zero.
+    expect(screen.getByText(/bundles are not in this list\./)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /duplicate groups/ })).toBeNull();
+    expect(document.querySelector("[data-duplicate-report]")).toBeNull();
   });
 
-  it("says the walk was cut short rather than under-reporting", () => {
+  it("prints an en dash inside the link when the walk was cut short", () => {
     renderView(makeState({ report: withDuplicates({ truncated: true }) }));
 
+    const link = screen.getByRole("button", { name: /duplicate groups \(/ });
+    const label = link.textContent ?? "";
+    expect(label).toContain("\u2013");
+    expect(label).not.toContain("0 duplicate groups");
+
+    fireEvent.click(link);
     const panel = duplicatePanel();
     expect(
       within(panel).getByText(
         "The walk stopped at the report limit, so this list is a lower bound: some duplicate groups may be missing.",
       ),
     ).toBeTruthy();
-    const text = panel.textContent ?? "";
-    expect(text).toContain("Duplicate groups: \u2013");
-    expect(text).toContain("reclaimable size \u2013");
-    // An exact-looking "(2)" beside a `–` total would read as the whole list.
-    expect(within(panel).getByRole("button", { name: "Show the 2 listed groups" })).toBeTruthy();
-    expect(within(panel).queryByRole("button", { name: "Show groups (2)" })).toBeNull();
+    expect(panel.textContent ?? "").toContain("\u2013");
   });
 
   it("offers no destructive control", () => {
     renderView(makeState({ report: withDuplicates() }));
-    fireEvent.click(screen.getByRole("button", { name: "Show groups (2)" }));
+    openDisclosure(/duplicate groups/);
 
     const names = screen.getAllByRole("button").map(button => button.textContent ?? "");
     expect(names.length).toBeGreaterThan(0);
@@ -3285,23 +3213,20 @@ describe("BundleReviewView duplicate archives", () => {
     );
   });
 
-  it("expands to the groups' sizes, copy counts and paths", () => {
+  it("lists the groups' sizes, copy counts and paths", () => {
     renderView(makeState({ report: withDuplicates() }));
-
-    fireEvent.click(screen.getByRole("button", { name: "Show groups (2)" }));
+    openDisclosure(/duplicate groups/);
 
     const panel = duplicatePanel();
     expect(within(panel).getByText("2.0 KB - 2 copies - 2.0 KB reclaimable")).toBeTruthy();
     expect(within(panel).getByText("Moai.zip")).toBeTruthy();
     expect(within(panel).getByText("Moai (1).zip")).toBeTruthy();
     expect(within(panel).getByText("Ender3 (1).zip")).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: "Hide groups" }));
-    expect(within(panel).queryByText("Moai (1).zip")).toBeNull();
   });
 
   it("offers no copy when the server sent no report text", () => {
     renderView(makeState({ report: withDuplicates({ duplicates_text: "" }) }));
+    openDisclosure(/duplicate groups/);
 
     // Nothing to copy means no button: a copy that copies nothing would only
     // toast a lie.
@@ -3313,12 +3238,15 @@ describe("BundleReviewView duplicate archives", () => {
 });
 
 describe("BundleReviewView scan fidelity", () => {
-  it("announces the refused count and the rule-set stamp beside the duplicate report", () => {
+  it("links the refused count from the meta line, beside the duplicate link", () => {
     renderView(
       makeState({
         report: withDuplicates({ rule_set: FIDELITY_RULE_SET, refused: FIDELITY_REFUSALS }),
       }),
     );
+
+    const link = screen.getByRole("button", { name: "2 paths not considered" });
+    fireEvent.click(link);
 
     const panel = scanFidelityPanel();
     expect(within(panel).getByText("2 paths refused")).toBeTruthy();
@@ -3327,49 +3255,32 @@ describe("BundleReviewView scan fidelity", () => {
     expect(panel.textContent).toContain(FIDELITY_STAMP);
     expect(panel.textContent).toContain(FIDELITY_RULE_SET.version);
     expect(panel.textContent).toContain(FIDELITY_STAMP.slice(0, 8));
-    // Both notices hold their own place: the new one did not displace the old.
-    expect(
-      within(document.querySelector("[data-duplicate-report]") as HTMLElement).getByText(
-        "2 duplicate groups - 3.0 KB reclaimable",
-      ),
-    ).toBeTruthy();
+    // Both disclosures hold their own place.
+    expect(screen.getByRole("button", { name: "2 duplicate groups (3.0 KB)" })).toBeTruthy();
   });
 
-  it("adds no element at all when the server said nothing about the scan", () => {
-    // Byte-for-byte: the whole queue's markup with the panel present, minus the
-    // panel's own serialisation, must equal the markup with no panel at all. A
-    // stray wrapper, an empty `<div>` or a leftover placeholder cannot pass.
-    // Each fixture is compared against its OWN baseline, because a truncated
-    // report legitimately renders other notices too.
+  it("offers no element at all when the server said nothing about the scan", () => {
     const shapes: Array<Partial<BundleReport>> = [{}, { truncated: true }];
     for (const shape of shapes) {
-      renderView(makeState({ report: withFidelity(shape) }));
-      const panelHtml = scanFidelityPanel().outerHTML;
-      const withHtml = (document.querySelector(".review-queue") as HTMLElement).innerHTML;
-      expect(withHtml).toContain(panelHtml);
-      cleanup();
-
-      // The second fixture is the payload an older server sends: the fields omitted.
       renderView(makeState({ report: makeReport([moai], shape) }));
       expect(document.querySelector("[data-scan-fidelity]")).toBeNull();
-      expect((document.querySelector(".review-queue") as HTMLElement).innerHTML).toBe(
-        withHtml.replace(panelHtml, ""),
-      );
+      expect(screen.queryByRole("button", { name: /not considered/ })).toBeNull();
       cleanup();
     }
   });
 
-  it("renders zero as zero rather than a dash", () => {
+  it("offers no refused link when nothing was refused", () => {
+    // A real zero is the server's answer, but the meta link exists only when
+    // there is something to disclose.
     renderView(makeState({ report: withFidelity({ refused: [] }) }));
 
-    // A real zero is the server's answer, and the notice exists because it said so.
-    const panel = scanFidelityPanel();
-    expect(panel.textContent).toContain("0 paths refused");
-    expect(within(panel).queryByText(`Paths refused: \u2013`)).toBeNull();
+    expect(screen.queryByRole("button", { name: /not considered/ })).toBeNull();
+    expect(document.querySelector("[data-scan-fidelity]")).toBeNull();
   });
 
   it("offers no control that acts on a path", () => {
     renderView(makeState({ report: withFidelity() }));
+    openDisclosure(/not considered/);
 
     const panel = scanFidelityPanel();
     expect(panel.querySelectorAll("button, a")).toHaveLength(0);
@@ -3380,6 +3291,47 @@ describe("BundleReviewView scan fidelity", () => {
     expect(names.filter(name => /delete|remove|move|rename|prune|clean|purge/i.test(name))).toEqual(
       [],
     );
+  });
+});
+
+describe("BundleReviewView disclosure keyboard", () => {
+  it("closes the open notice on Escape and hands the caret back to its link", () => {
+    renderView(
+      makeState({
+        report: withDuplicates({ rule_set: FIDELITY_RULE_SET, refused: FIDELITY_REFUSALS }),
+      }),
+    );
+
+    const duplicates = screen.getByRole("button", { name: "2 duplicate groups (3.0 KB)" });
+    openDisclosure("2 duplicate groups (3.0 KB)");
+    expect(duplicates.getAttribute("aria-expanded")).toBe("true");
+    expect(document.querySelector("[data-duplicate-report]")).not.toBeNull();
+
+    // Dispatched from a control INSIDE the expanded body: the listener is on
+    // `document` precisely because that panel is not a descendant of the meta
+    // line, so this is the key that would be lost to a handler on the links.
+    fireEvent.keyDown(within(duplicatePanel()).getByRole("button", { name: "Copy report" }), {
+      key: "Escape",
+    });
+
+    expect(document.querySelector("[data-duplicate-report]")).toBeNull();
+    expect(duplicates.getAttribute("aria-expanded")).toBe("false");
+    // Not <body>: the panel the caret was in is gone, and the link it came from
+    // is the only home left.
+    expect(document.activeElement).toBe(duplicates);
+
+    // The second disclosure owes the same, from a key pressed with the focus
+    // nowhere in the panel.
+    const refused = screen.getByRole("button", { name: "2 paths not considered" });
+    fireEvent.click(refused);
+    expect(refused.getAttribute("aria-expanded")).toBe("true");
+    expect(document.querySelector("[data-scan-fidelity]")).not.toBeNull();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    expect(document.querySelector("[data-scan-fidelity]")).toBeNull();
+    expect(refused.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(refused);
   });
 });
 
@@ -3420,7 +3372,8 @@ describe("BundleReviewView extract and create door", () => {
       existing_project_id: "p1",
       existing_project_name: "Moai zip",
     });
-    renderView(makeState({ report: makeReport([alreadyCreated]), showCreated: true }));
+    renderView(makeState({ report: makeReport([alreadyCreated]) }));
+    showSegment("Already projects");
     expect(detailTitle()).toBe("Moai zip");
     expect(detail().querySelector("[data-extract-plan]")).toBeNull();
     cleanup();
@@ -3434,24 +3387,17 @@ describe("BundleReviewView extract and create door", () => {
     );
   });
 
-  it("keeps plain Extract beside the panel, and the bulk label byte-identical", async () => {
+  it("keeps the panel beside the row's archive door, and the bulk label byte-identical", async () => {
     renderView(makeState({ report: makeReport([moaiZip]) }));
     await waitFor(() => expect(extractPanel()).toBeTruthy());
 
-    // Both doors in the aside at once: the panel is added, not swapped in for
-    // plain Extract, which extracts and waits without creating a project.
-    expect(within(detail()).getByRole("button", { name: "Extract Moai zip" })).toBeTruthy();
+    // The panel is the aside's ONE extract-and-create door; the row's badge is
+    // the in-place extract door, and it points at the whole job.
     expect(extractAction()?.textContent).toBe("Extract and create 'Moai' from 2 files");
-
-    // The row's blocked-reason cell points at the whole job and keeps its click
-    // behaviour: it is a text edit, not a new control.
     expect(statusCell("import/Moai.zip").getAttribute("title")).toBe(EXTRACT_AND_CREATE_ROW_TITLE);
 
     // The bulk bar's own door and its words are untouched.
-    expect(
-      (screen.getByRole("button", { name: "Extract selected archives (0)" }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(true);
+    expect(screen.queryByRole("group", { name: "Bundle actions" })).toBeNull();
     fireEvent.click(selectionCheck("import/Moai.zip"));
     expect(screen.getByRole("button", { name: "Extract selected archives (1)" })).toBeTruthy();
   });
@@ -3517,7 +3463,7 @@ describe("BundleReviewView extract and create door", () => {
 describe("BundleReviewView new parts on an already-created row", () => {
   const projectId = "3f2a6c1e-8f4b-4c7d-9a1e-2b5c8d0f4a61";
 
-  /** A created row is hidden until Show created is on, so the harness starts
+  /** A created row lives in the Already projects segment, so the harness starts
    *  there: the sentence lives in the detail panel of a row a reader opened. */
   function renderCreated(overrides: Partial<BundleDetectItem>) {
     const row = makeBundle({
@@ -3527,7 +3473,8 @@ describe("BundleReviewView new parts on an already-created row", () => {
       existing_project_name: "Moai statue",
       ...overrides,
     });
-    render(<VisibilityHarness initial={makeState({ report: makeReport([row]), showCreated: true })} />);
+    renderView(makeState({ report: makeReport([row]) }));
+    showSegment("Already projects");
     return row;
   }
 
@@ -3543,7 +3490,9 @@ describe("BundleReviewView new parts on an already-created row", () => {
     expect(newPartsSpan()?.textContent).toBe("3 new parts since this was created");
     // The existing sentence is untouched and still present: this is a second
     // fact about the same row, not a replacement.
-    expect(within(detail()).getByText("Already created as project Moai statue")).toBeTruthy();
+    expect(
+      within(detail()).getAllByText("Already created as project Moai statue").length,
+    ).toBeGreaterThan(0);
     // A second project for one folder is exactly what the marker prevents.
     expect(within(detail()).queryByRole("button", { name: "Create project" })).toBeNull();
     expect(within(detail()).queryByLabelText("Name for Moai created")).toBeNull();
@@ -3580,9 +3529,9 @@ describe("BundleReviewView storage scan on an unresolved row", () => {
 
     fireEvent.click(rowElement("Legacy_vase"));
 
-    const action = within(detail()).getByRole("button", { name: "Rescan storage folder" });
+    const action = within(detail()).getByRole("button", { name: "Scan this folder" });
     expect(detail().querySelector('[data-scan-surface="detail"]')).toBeTruthy();
-    expect(within(detail()).getAllByRole("button", { name: "Rescan storage folder" })).toHaveLength(
+    expect(within(detail()).getAllByRole("button", { name: "Scan this folder" })).toHaveLength(
       1,
     );
 
@@ -3610,11 +3559,11 @@ describe("BundleReviewView storage scan on an unresolved row", () => {
 
     // The one-tab-stop invariant this file pins everywhere: a single roving
     // option carries tabindex 0.
-    const options = Array.from(listbox().querySelectorAll("[role='option']"));
+    const options = Array.from(listbox().querySelectorAll("[data-bundle-row]"));
     expect(options.filter(option => option.getAttribute("tabindex") === "0")).toHaveLength(1);
 
     // The action is in the pane, not absent.
-    expect(within(detail()).getByRole("button", { name: "Rescan storage folder" })).toBeTruthy();
+    expect(within(detail()).getByRole("button", { name: "Scan this folder" })).toBeTruthy();
   });
 
   // The level claim that used to live here was the falsifier: the scan used to
@@ -3627,7 +3576,7 @@ describe("BundleReviewView storage scan on an unresolved row", () => {
 
     fireEvent.click(rowElement("Legacy_vase"));
 
-    expect(within(detail()).getByRole("button", { name: "Rescan storage folder" })).toBeTruthy();
+    expect(within(detail()).getByRole("button", { name: "Scan this folder" })).toBeTruthy();
     expect(detail().querySelector('[data-scan-surface="detail"]')).toBeTruthy();
 
     // The same mount withholds it on request: the prop is independent of the
@@ -3642,8 +3591,9 @@ describe("BundleReviewView storage scan on an unresolved row", () => {
       />,
     );
 
-    expect(within(detail()).queryByRole("button", { name: "Rescan storage folder" })).toBeNull();
-    expect(detail().querySelector('[data-scan-surface="detail"]')).toBeNull();
+    // The door goes; the READ lines stay, because they are true for a viewer.
+    expect(within(detail()).queryByRole("button", { name: "Scan this folder" })).toBeNull();
+    expect(detail().querySelector('[data-scan-surface="detail"]')).toBeTruthy();
   });
 });
 
@@ -4118,10 +4068,9 @@ describe("the split door", () => {
       params: { shape: "split-top-folders" },
     });
 
-    // (c) No create was attempted for a shape the server refuses.
-    const door = createDoor() as HTMLButtonElement;
-    expect(door.disabled).toBe(true);
-    fireEvent.click(door);
+    // (c) No create was attempted for a shape the server refuses: the door is
+    // absent, and the reason stands in its place.
+    expect(createDoor()).toBeNull();
     expect(createPlans()).toHaveLength(0);
   });
 
@@ -4259,7 +4208,7 @@ describe("the split door", () => {
 });
 
 describe("BundleReviewView one queue, one write", () => {
-  it("keeps a marker-matched created row behind Show created", () => {
+  it("keeps a marker-matched created row in the Already projects segment", () => {
     // The app's own marker is the app's record of having made the project, so
     // the row stays where it always was - unlike a row whose FILES matched, which
     // the list shows (Mf-70eq).
@@ -4273,15 +4222,13 @@ describe("BundleReviewView one queue, one write", () => {
       blocked_reason: "unresolved_directory",
       assets_total: 4,
     });
-    render(
-      <VisibilityHarness initial={makeState({ report: makeReport([markerMatched]) })} />,
-    );
+    renderView(makeState({ report: makeReport([markerMatched]) }));
 
-    // The default toggles hide it, and the queue says why it is empty.
-    expect(screen.getByText("Every detected bundle has a project.")).toBeTruthy();
+    // The default segment is Awaiting, and the settled row is not in it.
+    expect(screen.getByText("No bundles in this segment.")).toBeTruthy();
     expect(listboxOrNull()).toBeNull();
 
-    fireEvent.click(screen.getByRole("checkbox", { name: "Show created" }));
+    showSegment("Already projects");
 
     expect(rowKeys()).toEqual(["Marker_created"]);
     expect(statusCell("Marker_created")).toBeTruthy();
@@ -4350,7 +4297,7 @@ describe("BundleReviewView one queue, one write", () => {
     const state = makeState({ report: makeReport([moai, cableClip, moaiZip]) });
     renderView(state);
 
-    fireEvent.click(screen.getByRole("button", { name: "Select all shown" }));
+    selectAllShown();
 
     const actions = screen.getByRole("group", { name: "Bundle actions" });
     // Three buttons and the live count, and not one of them makes a project: a
@@ -4361,6 +4308,7 @@ describe("BundleReviewView one queue, one write", () => {
       // names a page with a gap to fill.
       "Enrich selected (0 of 3)",
       "Dismiss selected (3)",
+      "Clear selection",
     ]);
     expect(within(actions).queryByRole("button", { name: /create/i })).toBeNull();
     expect(within(actions).getByText("3 bundles selected").getAttribute("aria-live")).toBe(

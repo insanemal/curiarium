@@ -11,6 +11,8 @@ type Props = {
   /** `null` per queue means "not known yet" and renders as a dash, never a zero. */
   counts?: ReviewCounts;
   onSelect?: (key: ReviewQueueKey) => void;
+  /** Queues whose count is being computed right now: a spinner, not a dash. */
+  pending?: readonly ReviewQueueKey[];
   /** `null` until the session answers; an unknown role gets no review surface. */
   role?: Role | null;
 };
@@ -26,11 +28,16 @@ type Props = {
  * Enter/Space/click activate the focused tab. Automatic activation would fire a
  * queue's first fetch on every arrow key, which is a whole-library walk for the
  * bundle queue.
+ *
+ * A pending queue has no number yet - the walk that produces it is still
+ * running - so it shows a spinner and says "counting…" in its accessible name.
+ * A dash would read as "none", which is a different and false claim.
  */
 export default function ReviewQueueTabs({
   activeQueue = null,
   counts,
   onSelect,
+  pending = [],
   role = null,
 }: Props) {
   const tabs = useRef(new Map<ReviewQueueKey, HTMLButtonElement | null>());
@@ -89,9 +96,13 @@ export default function ReviewQueueTabs({
       {visible.map(queue => {
         const selected = activeQueue === queue.key;
         const count = counts?.[queue.key] ?? null;
+        // While the walk that produces this count is still running there is no
+        // number at all, so the badge is a spinner and the spoken name says so.
+        const isPending = pending.includes(queue.key);
         // An `aria-label` replaces the button's contents, so the count has to
         // appear here too or the badge is never announced.
         const countText = describeQueueCount(queue.key, count);
+        const spokenCount = isPending ? "counting…" : countText;
         const Icon = queue.icon;
         return (
           <button
@@ -105,8 +116,8 @@ export default function ReviewQueueTabs({
             aria-selected={selected}
             aria-controls={`review-tabpanel-${queue.key}`}
             tabIndex={queue.key === tabStop ? 0 : -1}
-            aria-label={`${queue.label}: ${countText}`}
-            title={countText}
+            aria-label={`${queue.label}: ${spokenCount}`}
+            title={isPending ? "Counting…" : countText}
             data-testid={`review-count-${queue.key}`}
             data-queue={queue.key}
             className="review-tab"
@@ -114,7 +125,11 @@ export default function ReviewQueueTabs({
           >
             <Icon className="h-4 w-4" aria-hidden="true" />
             <span>{queue.label}</span>
-            <span className="sidebar-count">{formatReviewCount(count)}</span>
+            {isPending ? (
+              <span className="review-tab-spinner" aria-hidden="true" />
+            ) : (
+              <span className="sidebar-count">{formatReviewCount(count)}</span>
+            )}
           </button>
         );
       })}

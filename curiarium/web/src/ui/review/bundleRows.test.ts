@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import {
   ENRICH_MAX_KEYS,
-  type BundleDetectCounts,
   type BundleDetectItem,
   type BundleEnrichment,
   type BundleMatch,
@@ -39,6 +38,7 @@ import {
   canOfferRecheck,
   canRecheck,
   confidenceLabel,
+  confidenceWord,
   countLabel,
   countsLine,
   coverLine,
@@ -48,7 +48,6 @@ import {
   enrichmentLine,
   extractPathFor,
   hasThingSource,
-  headline,
   importMatches,
   importShapes,
   isArchiveOnly,
@@ -56,7 +55,6 @@ import {
   isBlocked,
   isCreatable,
   isEnactable,
-  matchesFilter,
   matchesVisibility,
   needsDecision,
   needsEnrichment,
@@ -154,60 +152,6 @@ const blockedHigh = makeBundle({
   blocked_reason: "unresolved_directory",
 });
 const readyLow = makeBundle({ key: "Cable_clip", confidence: "low" });
-
-function makeCounts(overrides: Partial<BundleDetectCounts> = {}): BundleDetectCounts {
-  return {
-    total: 0,
-    offered: 0,
-    withheld: 0,
-    high: 0,
-    low: 0,
-    ready: 0,
-    blocked: 0,
-    dismissed: 0,
-    already_created: 0,
-    ...overrides,
-  };
-}
-
-describe("matchesFilter", () => {
-  it("keeps every row for the all filter", () => {
-    for (const row of [readyHigh, blockedHigh, readyLow]) {
-      expect(matchesFilter(row, "all")).toBe(true);
-    }
-  });
-
-  it("keeps only ready rows for the ready filter", () => {
-    expect(matchesFilter(readyHigh, "ready")).toBe(true);
-    expect(matchesFilter(blockedHigh, "ready")).toBe(false);
-    expect(matchesFilter(readyLow, "ready")).toBe(true);
-  });
-
-  it("keeps only blocked rows for the blocked filter", () => {
-    expect(matchesFilter(readyHigh, "blocked")).toBe(false);
-    expect(matchesFilter(blockedHigh, "blocked")).toBe(true);
-    expect(matchesFilter(readyLow, "blocked")).toBe(false);
-  });
-
-  it("keeps only low-confidence rows for the low filter", () => {
-    expect(matchesFilter(readyHigh, "low")).toBe(false);
-    expect(matchesFilter(blockedHigh, "low")).toBe(false);
-    expect(matchesFilter(readyLow, "low")).toBe(true);
-  });
-
-  it("keeps a medium row for the medium chip and not for the low one", () => {
-    const readyMedium = makeBundle({ key: "Dragon_5390184", confidence: "medium" });
-
-    expect(matchesFilter(readyMedium, "medium")).toBe(true);
-    expect(matchesFilter(readyHigh, "medium")).toBe(false);
-    expect(matchesFilter(readyLow, "medium")).toBe(false);
-
-    // The discriminating pair: folding `medium` into the low leg (or the reverse)
-    // makes one of these two assertions fail.
-    expect(matchesFilter(readyMedium, "low")).toBe(false);
-    expect(matchesFilter(readyLow, "medium")).toBe(false);
-  });
-});
 
 describe("isBlocked", () => {
   it("treats a ready row as unblocked and any other status as blocked", () => {
@@ -646,14 +590,14 @@ describe("matchesVisibility", () => {
     }
   });
 
-  it("hides a dismissed row until Show dismissed is on", () => {
+  it("hides a dismissed row until showDismissed is on", () => {
     expect(matchesVisibility(dismissed, { showDismissed: false, showCreated: false })).toBe(false);
     expect(matchesVisibility(dismissed, { showDismissed: false, showCreated: true })).toBe(false);
     expect(matchesVisibility(dismissed, { showDismissed: true, showCreated: false })).toBe(true);
     expect(matchesVisibility(dismissed, { showDismissed: true, showCreated: true })).toBe(true);
   });
 
-  it("hides a created row until Show created is on", () => {
+  it("hides a created row until showCreated is on", () => {
     expect(matchesVisibility(created, { showDismissed: false, showCreated: false })).toBe(false);
     expect(matchesVisibility(created, { showDismissed: true, showCreated: false })).toBe(false);
     expect(matchesVisibility(created, { showDismissed: false, showCreated: true })).toBe(true);
@@ -693,9 +637,9 @@ describe("matchesVisibility", () => {
     expect(matchesVisibility(dismissedToo, { showDismissed: true, showCreated: false })).toBe(true);
   });
 
-  it("keeps a marker-matched created row behind Show created", () => {
+  it("keeps a marker-matched created row out of the defaults", () => {
     // The app's own marker is the app's record of HAVING made the project, so it
-    // stays where it was: behind the toggle.
+    // stays where it was: out of the default visibility.
     const markerMatched = makeBundle({
       existing_project_id: "project-7",
       existing_project_name: "Moai statue",
@@ -1174,7 +1118,7 @@ describe("a row already in a project by shared files", () => {
     );
   });
 
-  it("is visible once Show created is on", () => {
+  it("is visible once showCreated is on", () => {
     expect(matchesVisibility(assetMatched, { showDismissed: false, showCreated: true })).toBe(true);
   });
 
@@ -1428,36 +1372,14 @@ describe("confidenceLabel", () => {
   });
 });
 
-describe("headline", () => {
-  it("says no bundles were found", () => {
-    expect(headline(makeCounts())).toBe("0 bundles found - 0 high confidence, 0 medium, 0 low");
-  });
-
-  it("uses the singular for exactly one bundle", () => {
-    expect(headline(makeCounts({ total: 1, high: 1 }))).toBe(
-      "1 bundle found - 1 high confidence, 0 medium, 0 low",
-    );
-  });
-
-  it("uses the plural for two bundles", () => {
-    expect(headline(makeCounts({ total: 2, high: 1, low: 1 }))).toBe(
-      "2 bundles found - 1 high confidence, 0 medium, 1 low",
-    );
-  });
-
-  it("says 0 medium for a payload that omits the medium count", () => {
-    // Built without the `medium` key at all, which is exactly what a report
-    // written before the medium confidence looks like. Dropping the `?? 0` in
-    // `headline` makes the middle number read `undefined`.
-    const line = headline(makeCounts({ total: 1, high: 1 }));
-    expect(line).toBe("1 bundle found - 1 high confidence, 0 medium, 0 low");
-    expect(line).not.toContain("undefined");
-  });
-
-  it("reads the middle number from the medium count", () => {
-    expect(headline(makeCounts({ total: 4, high: 1, medium: 2, low: 1 }))).toBe(
-      "4 bundles found - 1 high confidence, 2 medium, 1 low",
-    );
+describe("confidenceWord", () => {
+  it("says the short word beside the bars", () => {
+    expect(confidenceWord("high")).toBe("High");
+    expect(confidenceWord("medium")).toBe("Medium");
+    expect(confidenceWord("low")).toBe("Low");
+    // An unknown value reads as the lowest level, the same arm `confidenceLabel`
+    // falls back to.
+    expect(confidenceWord("future-level")).toBe("Low");
   });
 });
 

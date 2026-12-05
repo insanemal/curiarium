@@ -1,6 +1,7 @@
 import React from "react";
 
 import type { BundleReport } from "../../lib/api/bundles";
+import { countLabel } from "./bundleRows";
 import {
   refusedCount,
   refusedLine,
@@ -8,24 +9,40 @@ import {
   ruleSetStamp,
   showsScanFidelity,
 } from "./scanFidelity";
+import { formatReviewCount } from "./useReviewCounts";
+
+/** The meta line's link: how many paths the walk refused to offer. `–` stands
+ *  where a cut-short walk cannot prove the count. */
+export function refusedLinkLabel(report: BundleReport): string {
+  const count = refusedCount(report);
+  if (count === null) return `${formatReviewCount(null)} paths not considered`;
+  return `${countLabel(count, "path", "paths")} not considered`;
+}
 
 /**
- * The scan-fidelity notice: how many paths the walk refused to offer, and the
- * rule set that decided it.
+ * The scan-fidelity notice's BODY: how many paths the walk refused to offer, and
+ * the rule set that decided it.
  *
- * Module-level default export on purpose: a parent re-render must not remount
- * this component, and there is no state inside it to lose.
+ * A disclosure body, not an always-visible card: the meta line's link expands
+ * it, and it renders only while that link is open. Module-level default export
+ * on purpose: a parent re-render must not remount this component, and there is
+ * no state inside it to lose.
  */
-export default function ScanFidelityNotice({ report }: { report: BundleReport }): React.ReactElement | null {
-  // No element at all, not an empty shell: this sits in `ReviewQueueView`'s
-  // notices, a flex column which leaves no track for an absent child, so there
-  // is nothing to hold (the same reasoning as the duplicate panel's).
+export default function ScanFidelityNotice({
+  report,
+  open,
+}: {
+  report: BundleReport;
+  open: boolean;
+}): React.ReactElement | null {
+  // No element at all, not an empty shell: there is nothing to hold while the
+  // disclosure is shut or the report has nothing to say.
   //
   // Deliberately no truncation paragraph of its own: `truncated` makes
-  // `showsDuplicateReport` true by construction, so the duplicate panel is always
-  // present above this one whenever a walk was cut short, and it already says so.
-  // A second copy would be one claim in two places, free to drift.
-  if (!showsScanFidelity(report)) return null;
+  // `showsDuplicateReport` true by construction, so the duplicate body is always
+  // present above this one whenever a walk was cut short, and it already says
+  // so. A second copy would be one claim in two places, free to drift.
+  if (!open || !showsScanFidelity(report)) return null;
 
   const count = refusedCount(report);
   const stamp = ruleSetStamp(report);

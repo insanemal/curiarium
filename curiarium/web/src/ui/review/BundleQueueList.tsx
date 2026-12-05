@@ -1,60 +1,78 @@
-// The bundle queue's listbox.
+// The bundle queue's table: one virtualised list of bundles, in queue order,
+// mounted on the shared `VirtualTable` shell in the grid's LIST mode.
 //
-// One queue, one tab stop: the ACTIVE option is the only tabbable element, and
-// nothing inside a `role="option"` is focusable at all. The selection glyph and
-// the blocked-reason cell are `span`s with an `onClick` and no `tabIndex`/`role`
-// on purpose - a control inside an option would be a second tab stop per row,
-// and the speed of the queue comes from never leaving the rows. Their keyboard
-// equivalents are Space (the glyph) and Enter (the archive door), handled here.
+// One tab stop per ROW: the active row is the only tabbable data row and nothing
+// focusable lives inside one - the selection glyph and the status badge are
+// `span`s with an `onClick` and no `tabIndex`/`role` on purpose. The only
+// focusable control outside a data row is the header's select-all box. Their
+// keyboard equivalents are Space (the glyph) and Enter (the archive door),
+// handled on the table element.
+//
+// The path is deliberately not a column: it is in the name cell's tooltip and in
+// the inspector, and the search field reaches it.
 
 import React from "react";
 import { Check } from "lucide-react";
+import type { TableHTMLAttributes } from "react";
 
 import type { BundleDetectItem } from "../../lib/api/bundles";
 import type { ResolvedTheme } from "../../lib/settings";
+import VirtualTable, { type VirtualTableColumn } from "../asset-grid/VirtualTable";
 import Badge, { type BadgeTone } from "../primitives/Badge";
+import Checkbox from "../primitives/Checkbox";
+import { useVirtualRows } from "../useVirtualRows";
 import {
   actableReason,
   archiveExtractTitle,
   confidenceLabel,
+  confidenceWord,
+  countsLine,
   isArchiveOnly,
   rowStateChip,
-  statusLine,
 } from "./bundleRows";
+import { rowsLine } from "./bundleQueueCopy";
+import { rowState, STATE_LABELS, type RowState } from "./bundleSegments";
 import { CoverThumb } from "./BundleQueueChrome";
 
-/** The old card's tones, kept so a row's confidence reads the same way here:
- *  high is the vendor telling us, medium is an id we inferred from the folder
- *  name (worth a look), low is a shape guess. Low used to be an ad-hoc
- *  `text-zinc-500`; it is now the one neutral token (`--mv-text-muted`), which
- *  is a desaturated cast rather than pure grey in the dark themes - that is the
- *  point. */
-function confidenceTone(confidence: string): BadgeTone {
-  if (confidence === "high") return "success";
-  if (confidence === "medium") return "warning";
-  return "neutral";
+/** A row state's tone. Kept beside the two places a state is painted (this
+ *  table's Status cell and the inspector's badge) so one state cannot wear two
+ *  colours. */
+function stateTone(state: RowState): BadgeTone {
+  switch (state) {
+    case "ready":
+      return "success";
+    case "extract-first":
+      return "warning";
+    case "already-project":
+      return "accent";
+    case "not-scanned":
+      return "neutral";
+    case "dismissed":
+      return "neutral";
+  }
 }
 
-/** The blocked-reason cell has two faces. It is a zip-only row's only door, so
- *  its live face carries the door's own underline and pointer; its shut face is
- *  the same sentence styled as any plain row's, because a cell that still looks
- *  like a door while refusing is the defect the run's write gate exists
- *  against. */
+/** The Status cell's words: the archive door keeps the state's own word, and an
+ *  existing project keeps the chip's weaker words ("Created"/"In project"). */
+function stateLabel(row: BundleDetectItem): string {
+  if (rowState(row) === "already-project") return rowStateChip(row).label;
+  return STATE_LABELS[rowState(row)];
+}
+
+/** The archive door's two faces. A live door carries the underline and pointer;
+ *  a shut one is the same badge styled as any other status, because a control
+ *  that still looks like a door while refusing is the defect the run's write
+ *  gate exists against. */
 function blockedReasonClass(live: boolean): string {
   if (!live) return "review-row-status";
   return "review-row-status underline decoration-dotted underline-offset-2 hover:text-accent cursor-pointer";
 }
 
-function rowClassName(selected: boolean, active: boolean): string {
-  const classes = ["review-row"];
-  if (selected) classes.push("is-selected");
-  if (active) classes.push("is-current");
-  return classes.join(" ");
-}
-
 type Props = {
-  /** The rows the queue is showing, in queue order. */
+  /** The rows the queue is showing, in queue order (already filtered). */
   rows: BundleDetectItem[];
+  /** The shell's scroll container, so the window follows it. */
+  scrollElementRef?: React.RefObject<HTMLElement | null>;
   selectedKeys: string[];
   /** The row the detail pane describes. Never null while `rows` is non-empty. */
   activeKey: string | null;
@@ -65,19 +83,31 @@ type Props = {
   theme: ResolvedTheme;
   /** The row elements, so the host's focus ladder can move the caret to the row
    *  that replaced a vanished one. */
-  rowRefs: React.MutableRefObject<Map<string, HTMLDivElement>>;
+  rowRefs: React.MutableRefObject<Map<string, HTMLElement>>;
   /** Where the active row sat, so a vanish lands on its successor. */
   lastIndexRef: React.MutableRefObject<number>;
+  /** The header's select-all state, and the one control that changes it. */
+  selectAll: { checked: boolean; indeterminate: boolean; onChange: () => void };
   onActivate: (key: string) => void;
   onToggleSelection: (key: string) => void;
-  /** Enter on a zip-only row: the blocked-reason cell's keyboard equivalent. */
+  /** Enter on a zip-only row: the status badge's keyboard equivalent. */
   onExtract: (row: BundleDetectItem) => void;
-  /** Whether focus is inside the list, which the host's ladder reads. */
+  /** Whether focus is inside the table, which the host's ladder reads. */
   onFocusChange: (inside: boolean) => void;
 };
 
+const COLUMNS: readonly VirtualTableColumn[] = [
+  { key: "name", label: "Name" },
+  { key: "contents", label: "Contents" },
+  { key: "confidence", label: "Confidence", className: "fit" },
+  { key: "status", label: "Status", className: "fit" },
+];
+
+const COL_WIDTHS = ["36px", "44%", "auto", "108px", "124px"] as const;
+
 export default function BundleQueueList({
   rows,
+  scrollElementRef,
   selectedKeys,
   activeKey,
   canContribute,
@@ -85,11 +115,18 @@ export default function BundleQueueList({
   theme,
   rowRefs,
   lastIndexRef,
+  selectAll,
   onActivate,
   onToggleSelection,
   onExtract,
   onFocusChange,
 }: Props): React.ReactElement {
+  const items = React.useMemo(() => rows.map(row => ({ id: row.key })), [rows]);
+  const virtual = useVirtualRows({ scrollElementRef, items, cols: 1, mode: "list" });
+  const painted = rows.slice(virtual.startRow, virtual.endRow + 1);
+  const paintedCount =
+    virtual.endRow >= virtual.startRow ? virtual.endRow - virtual.startRow + 1 : 0;
+
   const moveActive = (index: number): void => {
     const row = rows[index];
     if (!row) return;
@@ -98,20 +135,26 @@ export default function BundleQueueList({
     rowRefs.current.get(row.key)?.focus();
   };
 
-  // Arrow keys, Home/End, Space and Enter: the mouse's gestures, without one. A
-  // click on the row body moves the detail target; the glyph toggles bulk
-  // selection. Space is the glyph's keyboard equivalent on the active row, and
-  // Enter is the blocked-reason cell's.
-  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
+  // Arrow keys, Home/End, j/k, Space and Enter: the mouse's gestures, without a
+  // mouse. A click on the row body moves the detail target; the glyph toggles
+  // bulk selection. j/k are the inspector's own movement keys, so the two panes
+  // answer the same gesture. Nothing focusable lives in a row except the header
+  // checkbox, which owns its own keys, so a key arriving from an input is left
+  // to that input.
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLTableElement>): void => {
+    const target = event.target;
+    if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
     if (rows.length === 0) return;
     const last = rows.length - 1;
     const current = Math.max(0, rows.findIndex(row => row.key === activeKey));
     switch (event.key) {
       case "ArrowDown":
+      case "j":
         event.preventDefault();
         moveActive(Math.min(current + 1, last));
         break;
       case "ArrowUp":
+      case "k":
         event.preventDefault();
         moveActive(Math.max(current - 1, 0));
         break;
@@ -128,10 +171,10 @@ export default function BundleQueueList({
         if (canContribute && activeKey !== null) onToggleSelection(activeKey);
         break;
       case "Enter": {
-        // The blocked-reason cell is the mouse's door (it cannot be focusable
-        // inside an option); Enter is its keyboard equivalent, gated on the
-        // same `canContribute && isArchiveOnly` predicate plus the run's write
-        // lock, so the two cannot disagree about who may extract when.
+        // The status badge is the mouse's door (it cannot be focusable inside a
+        // row); Enter is its keyboard equivalent, gated on the same
+        // `canContribute && isArchiveOnly` predicate plus the run's write lock,
+        // so the two cannot disagree about who may extract when.
         event.preventDefault();
         if (!canContribute || actionsLocked || activeKey === null) break;
         const row = rows.find(item => item.key === activeKey);
@@ -143,45 +186,82 @@ export default function BundleQueueList({
     }
   };
 
-  const handleBlur = (event: React.FocusEvent<HTMLDivElement>): void => {
+  const handleBlur = (event: React.FocusEvent<HTMLTableElement>): void => {
     const next = event.relatedTarget;
     if (next instanceof Node && event.currentTarget.contains(next)) return;
     onFocusChange(false);
   };
 
-  const renderRow = (row: BundleDetectItem): React.ReactElement => {
+  const columns: readonly VirtualTableColumn[] = [
+    {
+      key: "select",
+      // The header's select-all is the only focusable control outside a data row.
+      label: (
+        <Checkbox
+          ariaLabel="Select all rows shown"
+          checked={selectAll.checked}
+          indeterminate={selectAll.indeterminate}
+          onChange={selectAll.onChange}
+        />
+      ),
+      className: "fit",
+    },
+    ...COLUMNS,
+  ];
+
+  const tableProps = {
+    "data-bundle-table": true,
+    "aria-rowcount": rows.length + 1,
+    onKeyDown: handleKeyDown,
+    onFocus: () => onFocusChange(true),
+    onBlur: handleBlur,
+  } as TableHTMLAttributes<HTMLTableElement>;
+
+  const renderRow = (
+    row: BundleDetectItem,
+    rowIndex: number,
+    rowRef: (element: HTMLElement | null) => void,
+  ): React.ReactElement => {
     const isSelected = selectedKeys.includes(row.key);
     const isActive = row.key === activeKey;
+    const state = rowState(row);
     const chip = rowStateChip(row);
-    // The cell only renders for a contributor; whether its door is live also
-    // needs the archive-only shape and a queue whose writes are not held by the
-    // one-step run.
-    const archiveDoorLive = !actionsLocked && isArchiveOnly(row);
+    // The badge only renders as a door for a contributor, and only while the
+    // one-step run does not hold the queue's writes.
+    const archiveDoorLive = !actionsLocked && state === "extract-first";
+    const archiveBadge = canContribute && state === "extract-first";
     return (
-      <div
-        key={row.key}
-        role="option"
+      <tr
+        role="row"
         aria-selected={isSelected}
         // The row the detail panel describes, not only the row styled as current.
         aria-current={isActive ? "true" : undefined}
-        // Only the archive-only option advertises Enter, and `aria-keyshortcuts`
-        // is the one way to say so without adding a tab stop. While the run
-        // holds the queue's writes the door is shut, so the shortcut is not
-        // advertised either.
+        // Only the archive-first row advertises Enter, and `aria-keyshortcuts`
+        // is the one way to say so without adding a tab stop.
         aria-keyshortcuts={canContribute && archiveDoorLive ? "Enter" : undefined}
+        aria-rowindex={rowIndex + 2}
         data-bundle-row={row.key}
+        data-row-index={rowIndex}
         tabIndex={isActive ? 0 : -1}
-        className={rowClassName(isSelected, isActive)}
+        className={
+          isSelected && isActive
+            ? "review-row is-selected is-current"
+            : isSelected
+              ? "review-row is-selected"
+              : isActive
+                ? "review-row is-current"
+                : "review-row"
+        }
         ref={element => {
+          rowRef(element);
           if (element) rowRefs.current.set(row.key, element);
           else rowRefs.current.delete(row.key);
         }}
         onClick={() => onActivate(row.key)}
       >
-        <CoverThumb cover={row.cover} theme={theme} />
-        <span className="review-row-name">
-          {/* A plain span, not a checkbox: nothing focusable may live inside an
-              option, or the listbox would have a second tab stop per row. The
+        <td className="fit">
+          {/* A plain span, not a checkbox: nothing focusable may live inside a
+              data row, or the table would have a second tab stop per row. The
               row body selects the detail target, this glyph selects for bulk
               actions, and Space is this glyph's keyboard equivalent. */}
           <span
@@ -198,62 +278,80 @@ export default function BundleQueueList({
           >
             {isSelected && <Check className="h-3 w-3" />}
           </span>
-          <span className="truncate">{row.title}</span>
-        </span>
-        <span className="review-row-path" title={row.rel_path}>{row.rel_path}</span>
-        <Badge
-          tone={confidenceTone(row.confidence)}
-          className="review-row-confidence"
-          title={actableReason(row) ?? confidenceLabel(row.confidence)}
-        >
-          {row.confidence}
-        </Badge>
-        {/* For a zip-only row the blocked reason IS the affordance: clicking
-            it extracts the archive in place. Deliberately not a <button>, not
-            `role="button"` and not `tabIndex` - nothing focusable may live
-            inside an option, or the listbox would have a second tab stop per
-            row (see the glyph above). Space is already bulk selection, so
-            Enter on the option is the keyboard equivalent. Every other row,
-            and this cell while a one-step run holds the queue's writes, keeps
-            a plain, inert status cell. */}
-        {canContribute && isArchiveOnly(row) ? (
-          <span
-            className={blockedReasonClass(archiveDoorLive)}
-            title={archiveDoorLive ? archiveExtractTitle(row) : undefined}
-            onClick={event => {
-              // Shut while the run owns the queue's writes. Returning before
-              // `stopPropagation` lets the row's own click move the detail
-              // target, which is a read and never a write.
-              if (!archiveDoorLive) return;
-              event.stopPropagation();
-              onExtract(row);
-            }}
-          >
-            {statusLine(row)}
+        </td>
+        <td>
+          <div className="namecell">
+            <CoverThumb cover={row.cover} theme={theme} />
+            <span className="n trunc" title={row.rel_path}>
+              {row.title}
+            </span>
+          </div>
+        </td>
+        <td className="num">{countsLine(row)}</td>
+        <td className="fit" title={actableReason(row) ?? confidenceLabel(row.confidence)}>
+          <span className="review-conf">
+            <span className="review-conf-bar" data-level={1} aria-hidden="true" />
+            <span className="review-conf-bar" data-level={2} aria-hidden="true" />
+            <span className="review-conf-bar" data-level={3} aria-hidden="true" />
+            <span className="review-conf-word">{confidenceWord(row.confidence)}</span>
           </span>
-        ) : (
-          <span className="review-row-status">{statusLine(row)}</span>
-        )}
-        <span className="review-row-state" title={chip.title ?? undefined}>
-          {chip.label}
-        </span>
-      </div>
+        </td>
+        <td className="fit">
+          {/* For an archive-first row the badge IS the affordance: clicking it
+              extracts the archive in place. Deliberately not a <button>, not
+              `role="button"` and not `tabIndex` - nothing focusable may live
+              inside a data row. Space is bulk selection, so Enter on the row is
+              the keyboard equivalent. Every other row, and this cell while a
+              one-step run holds the queue's writes, keeps an inert badge. */}
+          <Badge
+            tone={stateTone(state)}
+            className={archiveBadge ? blockedReasonClass(archiveDoorLive) : undefined}
+            title={
+              state === "already-project"
+                ? (chip.title ?? undefined)
+                : archiveBadge
+                  ? archiveDoorLive
+                    ? archiveExtractTitle(row)
+                    : undefined
+                  : undefined
+            }
+            onClick={
+              archiveBadge
+                ? event => {
+                    // Shut while the run owns the queue's writes. Returning
+                    // before `stopPropagation` lets the row's own click move the
+                    // detail target, which is a read and never a write.
+                    if (!archiveDoorLive) return;
+                    event.stopPropagation();
+                    onExtract(row);
+                  }
+                : undefined
+            }
+          >
+            {stateLabel(row)}
+          </Badge>
+        </td>
+      </tr>
     );
   };
 
   return (
-    <div
-      className="review-list"
-      role="listbox"
-      // A viewer can select rows to read them but has no bulk write to feed, so
-      // the list must not advertise a multi-select it cannot do.
-      aria-multiselectable={canContribute ? true : undefined}
-      aria-label="Bundles to confirm"
-      onKeyDown={handleKeyDown}
-      onFocus={() => onFocusChange(true)}
-      onBlur={handleBlur}
-    >
-      {rows.map(renderRow)}
-    </div>
+    <>
+      <VirtualTable
+        virtual={virtual}
+        rows={painted}
+        rowKey={row => row.key}
+        columns={columns}
+        cellCount={5}
+        colWidths={COL_WIDTHS}
+        tableProps={tableProps}
+        role="grid"
+        ariaLabel="Bundles to confirm"
+        renderRow={renderRow}
+      />
+      <div className="review-toolbar">
+        <span className="review-summary num">{rowsLine(paintedCount, rows.length)}</span>
+      </div>
+    </>
   );
 }

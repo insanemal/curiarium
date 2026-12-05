@@ -62,11 +62,13 @@ export function hasScanSurface(state: LibraryScanState, canContribute: boolean):
 }
 
 /** The trigger's own words, per surface. The Library toolbar is the library-wide
- *  entry point, so it names the library; the queue's three surfaces keep their
- *  queue wording. */
+ *  entry point, so it names the library; a detection row walks its own folder,
+ *  so it says so; the queue's panel surfaces keep the storage-folder wording. */
 function triggerLabel(surface: ScanSurface, running: boolean): string {
   if (running) return "Scanning...";
-  return surface === "library-toolbar" ? "Scan library" : "Rescan storage folder";
+  if (surface === "library-toolbar") return "Scan library";
+  if (surface === "detail") return "Scan this folder";
+  return "Rescan storage folder";
 }
 
 export default function ScanStorageAction({

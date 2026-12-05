@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 
 import type { BundleDetectItem } from "../../lib/api/bundles";
-import type { BundleFilter } from "./bundleRows";
 import BundleBulkBar from "./BundleBulkBar";
 
 function makeRow(overrides: Partial<BundleDetectItem> = {}): BundleDetectItem {
@@ -44,28 +43,19 @@ type Props = React.ComponentProps<typeof BundleBulkBar>;
 
 function renderBar(overrides: Partial<Props> = {}) {
   const handlers = {
-    onFilter: vi.fn(),
-    onShowDismissed: vi.fn(),
-    onShowCreated: vi.fn(),
-    onSelectAll: vi.fn(),
     onClearSelection: vi.fn(),
     onExtract: vi.fn(),
     onEnrich: vi.fn(),
     onDismiss: vi.fn(),
   };
   const props: Props = {
-    filter: "all" as BundleFilter,
-    showDismissed: false,
-    showCreated: false,
-    shown: 3,
-    visible: 4,
     canContribute: true,
-    selected: [],
+    selected: [makeRow()],
     extractableCount: 0,
     enrichableCount: 0,
     enrichNoneLine: null,
     actionsLocked: false,
-    selectionCount: "No bundles selected",
+    selectionCount: "1 bundle selected",
     ...handlers,
     ...overrides,
   };
@@ -81,71 +71,45 @@ afterEach(() => {
   cleanup();
 });
 
-describe("BundleBulkBar chrome", () => {
-  it("offers the filter chips, both reveal toggles and the showing line", () => {
-    renderBar({ filter: "ready" });
+describe("BundleBulkBar presence", () => {
+  it("renders nothing at all with no selection", () => {
+    const { container } = renderBar({ selected: [], selectionCount: "No bundles selected" });
 
-    const pressed = screen.getAllByRole("button", { pressed: true });
-    expect(pressed.map(button => button.textContent)).toEqual(["Ready"]);
-    expect(screen.getByRole("checkbox", { name: "Show dismissed" })).toBeTruthy();
-    expect(screen.getByRole("checkbox", { name: "Show created" })).toBeTruthy();
-    expect(screen.getByText("Showing 3 of 4")).toBeTruthy();
+    expect(container.innerHTML).toBe("");
+    expect(screen.queryByRole("group", { name: "Bundle actions" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /\(0\)/ })).toBeNull();
   });
 
-  it("hands the filter chip and toggle changes to the host", () => {
-    const bar = renderBar();
+  it("renders nothing for a viewer, even with a selection", () => {
+    const { container } = renderBar({ canContribute: false });
 
-    fireEvent.click(screen.getByRole("button", { name: "Blocked" }));
-    expect(bar.onFilter).toHaveBeenCalledWith("blocked");
-
-    fireEvent.click(screen.getByRole("checkbox", { name: "Show created" }));
-    expect(bar.onShowCreated).toHaveBeenCalledWith(true);
-
-    fireEvent.click(screen.getByRole("checkbox", { name: "Show dismissed" }));
-    expect(bar.onShowDismissed).toHaveBeenCalledWith(true);
+    expect(container.innerHTML).toBe("");
   });
 
-  it("selects everything shown and clears the selection", () => {
-    const bar = renderBar({ selected: [makeRow()] });
+  it("renders the selection bar once a row is selected", () => {
+    renderBar();
 
-    fireEvent.click(screen.getByRole("button", { name: "Select all shown" }));
-    expect(bar.onSelectAll).toHaveBeenCalledTimes(1);
-
-    fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
-    expect(bar.onClearSelection).toHaveBeenCalledTimes(1);
-  });
-
-  it("disables Clear selection when nothing is selected", () => {
-    renderBar({ selected: [] });
-
-    expect(
-      (screen.getByRole("button", { name: "Clear selection" }) as HTMLButtonElement).disabled,
-    ).toBe(true);
+    expect(actions()).toBeTruthy();
   });
 });
 
 describe("BundleBulkBar actions", () => {
-  it("offers exactly four bulk doors, none of them a create", () => {
-    // Three buttons and the live count, in one group: a project is made one row
-    // at a time through the operation surface, never in bulk.
+  it("offers the four bulk doors and the live count, none of them a create", () => {
     renderBar({ selected: [makeRow()], extractableCount: 1, enrichableCount: 1 });
 
     const group = actions();
-    expect(group.children).toHaveLength(4);
     const buttons = within(group).getAllByRole("button");
-    expect(buttons).toHaveLength(3);
     expect(buttons.map(button => button.textContent)).toEqual([
       "Extract selected archives (1)",
       "Enrich selected (1)",
       "Dismiss selected (1)",
+      "Clear selection",
     ]);
-    // The fourth child is the count, spoken once.
-    expect(within(group).getByText("No bundles selected").getAttribute("aria-live")).toBe(
-      "polite",
-    );
     // No door here creates a project, and no name mentions creating one.
     for (const button of buttons) expect(button.textContent).not.toMatch(/create/i);
-    expect(within(group).queryByRole("button", { name: /create/i })).toBeNull();
+    expect(within(group).getByText("1 bundle selected").getAttribute("aria-live")).toBe(
+      "polite",
+    );
   });
 
   it("counts the selection it would send, in the rows' own words", () => {
@@ -161,6 +125,16 @@ describe("BundleBulkBar actions", () => {
     expect(bar.onEnrich).toHaveBeenCalledTimes(1);
   });
 
+  it("says why the extract door cannot act when nothing selected is an archive", () => {
+    renderBar({ selected: [makeRow()], extractableCount: 0 });
+
+    const extract = screen.getByRole("button", {
+      name: "Extract selected archives (0)",
+    }) as HTMLButtonElement;
+    expect(extract.disabled).toBe(true);
+    expect(extract.title).toBe("None of the selected rows is an archive");
+  });
+
   it("shuts every door while a write owns the queue", () => {
     renderBar({
       selected: [makeRow()],
@@ -170,34 +144,41 @@ describe("BundleBulkBar actions", () => {
     });
 
     for (const button of within(actions()).getAllByRole("button")) {
+      // Clearing the selection is a reading, not a write: it stays live.
+      if (button.textContent === "Clear selection") continue;
       expect((button as HTMLButtonElement).disabled).toBe(true);
     }
   });
 
-  it("makes Dismiss secondary while it cannot act, and primary while it can", () => {
+  it("makes Dismiss primary while it can act, secondary-with-reason while the run holds the queue", () => {
     // A disabled primary is not allowed: the loudest control on the bar must
     // never be the one that cannot be pressed, so the look follows the reason.
-    const empty = renderBar({ selected: [] });
+    const live = renderBar({ selected: [makeRow()] });
 
-    const shut = screen.getByRole("button", { name: "Dismiss selected (0)" });
+    const primary = screen.getByRole("button", { name: "Dismiss selected (1)" });
+    expect((primary as HTMLButtonElement).disabled).toBe(false);
+    expect(primary.className).toContain("btn-primary");
+    expect(primary.className).not.toContain("btn-secondary");
+    expect(primary.hasAttribute("title")).toBe(false);
+    fireEvent.click(primary);
+    expect(live.onDismiss).toHaveBeenCalledTimes(1);
+
+    live.unmount();
+
+    renderBar({ selected: [makeRow()], actionsLocked: true });
+    const shut = screen.getByRole("button", { name: "Dismiss selected (1)" });
     expect((shut as HTMLButtonElement).disabled).toBe(true);
     expect(shut.className).toContain("btn-secondary");
     expect(shut.className).not.toContain("btn-primary");
-    expect(shut.title).toBe("Select at least one row to dismiss");
-    fireEvent.click(shut);
-    expect(empty.onDismiss).not.toHaveBeenCalled();
+    expect(shut.title).toBe("Another write is in progress");
+  });
 
-    empty.unmount();
+  it("clears the selection from its own ghost button", () => {
+    const bar = renderBar();
 
-    const chosen = renderBar({ selected: [makeRow()] });
+    fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
 
-    const live = screen.getByRole("button", { name: "Dismiss selected (1)" });
-    expect((live as HTMLButtonElement).disabled).toBe(false);
-    expect(live.className).toContain("btn-primary");
-    expect(live.className).not.toContain("btn-secondary");
-    expect(live.hasAttribute("title")).toBe(false);
-    fireEvent.click(live);
-    expect(chosen.onDismiss).toHaveBeenCalledTimes(1);
+    expect(bar.onClearSelection).toHaveBeenCalledTimes(1);
   });
 
   it("says why nothing in the selection can be enriched, in the same group", () => {
@@ -218,16 +199,5 @@ describe("BundleBulkBar actions", () => {
     renderBar({ selected: [makeRow()], enrichableCount: 0, enrichNoneLine: null });
 
     expect(document.querySelector("[data-bundle-enrich-none-reason]")).toBeNull();
-  });
-
-  it("gives a viewer neither the actions nor the selection controls", () => {
-    renderBar({ canContribute: false, selected: [] });
-
-    // A read-only view keeps the chips and the toggles it can use...
-    expect(screen.getByRole("checkbox", { name: "Show created" })).toBeTruthy();
-    expect(screen.getByText("Showing 3 of 4")).toBeTruthy();
-    // ...and gets no bulk write and nothing that promises one.
-    expect(screen.queryByRole("group", { name: "Bundle actions" })).toBeNull();
-    expect(screen.queryByRole("button", { name: /Select all shown|Clear selection/ })).toBeNull();
   });
 });

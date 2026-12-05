@@ -247,3 +247,77 @@ describe("ReviewQueueView body", () => {
     expect(regions[0].tabIndex).toBe(-1);
   });
 });
+
+describe("ReviewQueueView meta and labels", () => {
+  it("puts a suffix inside the count pill", () => {
+    render(
+      <ReviewQueueView
+        title="Bundles to confirm"
+        explanation="Bundles."
+        count={33}
+        countSuffix="awaiting"
+        countTitle={describeQueueCount("bundles", 33)}
+      >
+        <p>rows</p>
+      </ReviewQueueView>,
+    );
+
+    const count = screen.getByText("33 awaiting");
+    expect(count.className).toBe("review-queue-count");
+    expect(count.getAttribute("title")).toBe("33 bundles awaiting a decision");
+  });
+
+  it("renders the caller's meta line before the refreshed stamp", () => {
+    render(
+      <ReviewQueueView
+        title="Bundles to confirm"
+        explanation="Bundles."
+        count={1}
+        countTitle={describeQueueCount("bundles", 1)}
+        lastRefreshedAt={FIXED_AT}
+        meta={<span className="review-detected">Detected 13:56</span>}
+      >
+        <p>rows</p>
+      </ReviewQueueView>,
+    );
+
+    const pageMeta = document.querySelector(".page-meta");
+    const children = Array.from(pageMeta?.children ?? []);
+    expect(children[0].textContent).toBe("Detected 13:56");
+    expect(children[1].className).toBe("review-refreshed");
+  });
+
+  it("renames the refresh button and its busy label", () => {
+    render(
+      <ReviewQueueView
+        title="Bundles to confirm"
+        explanation="Bundles."
+        count={1}
+        countTitle={describeQueueCount("bundles", 1)}
+        onRefresh={vi.fn()}
+        refreshLabel="Detect again"
+      >
+        <p>rows</p>
+      </ReviewQueueView>,
+    );
+
+    expect(screen.getByRole("button", { name: "Detect again" })).toBeTruthy();
+    cleanup();
+
+    render(
+      <ReviewQueueView
+        title="Bundles to confirm"
+        explanation="Bundles."
+        count={1}
+        countTitle={describeQueueCount("bundles", 1)}
+        onRefresh={vi.fn()}
+        refreshLabel="Detect again"
+        refreshing
+      >
+        <p>rows</p>
+      </ReviewQueueView>,
+    );
+
+    expect(screen.getByRole("button", { name: "Detecting…" })).toBeTruthy();
+  });
+});

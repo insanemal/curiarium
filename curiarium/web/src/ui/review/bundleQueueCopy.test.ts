@@ -2,18 +2,19 @@ import { describe, expect, it } from "vitest";
 
 import type { BundleDetectItem, BundleMatch } from "../../lib/api/bundles";
 import type { ArchiveExtractResult } from "../../lib/api/imports";
+import { createdProjectLine } from "./bundleRows";
 import {
-  CREATE_TRIGGER_LABEL,
-  HIDDEN_COPY,
-  HIDDEN_HINT,
+  PRIMARY_LABELS,
   SETTLE_TIMEOUT_LINE,
+  detectedLine,
   enrichActionLabel,
-  hiddenReason,
+  primaryLabelFor,
+  rowsLine,
   selectionCountLine,
   settlingLine,
   shapeCountsLine,
-  showingLine,
   staleDismissalsLine,
+  stateSentence,
   truncationLine,
 } from "./bundleQueueCopy";
 
@@ -77,30 +78,122 @@ function makeExtract(path = "import/Moai.zip"): ArchiveExtractResult {
   };
 }
 
-describe("hiddenReason and its copy", () => {
-  it("names the one bucket that hid every row, and both when they are mixed", () => {
-    const created = makeRow({ existing_project_id: "p-1", existing_project_name: "Moai" });
-    const dismissed = makeRow({ key: "B", dismissed: true });
+describe("detectedLine", () => {
+  const summary = { found: 186, awaiting: 33, projects: 153, dismissed: 0 };
 
-    // A project outranks a dismissal, exactly as `rowBucket` says.
-    expect(hiddenReason([created])).toBe("created");
-    expect(hiddenReason([dismissed])).toBe("dismissed");
-    expect(hiddenReason([created, dismissed])).toBe("mixed");
-    expect(hiddenReason([{ ...created, dismissed: true }])).toBe("created");
+  it("says the found count and the three state counts", () => {
+    expect(detectedLine({ at: null, ...summary })).toBe(
+      "186 found: 33 awaiting, 153 already projects, 0 dismissed",
+    );
   });
 
-  it("says what an empty queue means, and how to leave it", () => {
-    expect(HIDDEN_COPY.created).toBe("Every detected bundle has a project.");
-    expect(HIDDEN_COPY.dismissed).toBe("Every detected bundle is dismissed.");
-    // The mixed state is not either named one, so it names both.
-    expect(HIDDEN_COPY.mixed).toBe(
-      "Every detected bundle is dismissed or already has a project.",
+  it("prefixes the local clock when the walk is stamped", () => {
+    const line = detectedLine({ at: Date.UTC(2026, 0, 2, 13, 56), ...summary });
+
+    expect(line).toContain("186 found: 33 awaiting, 153 already projects, 0 dismissed");
+    // The clock is the one formatter's, not a second one invented here.
+    expect(line).toMatch(/^Detected \d{1,2}:\d{2}(?:\s?[ap]m)? \u00b7 \d+ found: /i);
+  });
+});
+
+describe("rowsLine", () => {
+  it("names the painted rows against the scrollable total, never a filter", () => {
+    expect(rowsLine(2, 5)).toBe("2 of 5 rows \u00b7 scroll for more");
+    expect(rowsLine(0, 5)).toBe("0 of 5 rows \u00b7 scroll for more");
+  });
+
+  it("says only the total once every row is painted, in the singular too", () => {
+    expect(rowsLine(5, 5)).toBe("5 rows");
+    expect(rowsLine(7, 5)).toBe("5 rows");
+    expect(rowsLine(1, 1)).toBe("1 row");
+    expect(rowsLine(0, 0)).toBe("0 rows");
+  });
+
+  it("never restates the retired Showing sentence", () => {
+    expect(rowsLine(2, 5)).not.toContain("Showing");
+    expect(rowsLine(5, 5)).not.toContain("Showing");
+  });
+});
+
+describe("PRIMARY_LABELS and primaryLabelFor", () => {
+  it("gives each state its one door, and the two settled states none", () => {
+    expect(PRIMARY_LABELS).toEqual({
+      ready: "Create project",
+      "extract-first": "Extract and create project",
+      "not-scanned": "Scan this folder",
+      "already-project": null,
+      dismissed: null,
+    });
+  });
+
+  it("adds the row's file count to an actionable state", () => {
+    expect(primaryLabelFor("ready", 3)).toBe("Create project \u00b7 3 files");
+    expect(primaryLabelFor("ready", 1)).toBe("Create project \u00b7 1 file");
+    expect(primaryLabelFor("extract-first", 2)).toBe(
+      "Extract and create project \u00b7 2 files",
     );
-    expect(HIDDEN_HINT.created).toBe("Turn on Show created to see them.");
-    expect(HIDDEN_HINT.dismissed).toBe("Turn on Show dismissed to see them.");
-    // The mixed state offers both toggles instead of naming one instruction that
-    // would be wrong for half the rows.
-    expect(HIDDEN_HINT.mixed).toBeUndefined();
+    expect(primaryLabelFor("not-scanned", 12)).toBe("Scan this folder \u00b7 12 files");
+  });
+
+  it("says nothing extra for a zero or an unknown count", () => {
+    for (const files of [0, null, undefined] as const) {
+      expect(primaryLabelFor("ready", files)).toBe("Create project");
+    }
+    expect(primaryLabelFor("ready")).toBe("Create project");
+  });
+
+  it("offers no door for the two settled states, with or without a count", () => {
+    for (const state of ["already-project", "dismissed"] as const) {
+      expect(primaryLabelFor(state)).toBeNull();
+      expect(primaryLabelFor(state, 9)).toBeNull();
+    }
+  });
+});
+
+describe("stateSentence", () => {
+  const project = makeRow({
+    existing_project_id: "project-7",
+    existing_project_name: "Moai statue",
+    existing_project_match: "marker",
+  });
+
+  it("says which project an already-project row belongs to", () => {
+    expect(stateSentence(project)).toBe(createdProjectLine(project));
+    expect(stateSentence(project)).toBe("Already created as project Moai statue");
+  });
+
+  it("says what a dismissal means and how to undo it", () => {
+    expect(stateSentence(makeRow({ dismissed: true }))).toBe(
+      "This bundle is dismissed. Undo dismiss puts it back in the queue.",
+    );
+  });
+
+  it("returns null for the three actionable states, whose door is the sentence", () => {
+    expect(stateSentence(makeRow({ status: "ready" }))).toBeNull();
+    expect(
+      stateSentence(
+        makeRow({
+          rel_path: "Import/Ghost.zip",
+          status: "blocked",
+          blocked_reason: "archive_only",
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      stateSentence(makeRow({ status: "blocked", blocked_reason: "unresolved_directory" })),
+    ).toBeNull();
+  });
+
+  it("does not give a refused-but-on-disk row the project sentence", () => {
+    const refused = makeRow({
+      status: "blocked",
+      blocked_reason: "unresolved_directory",
+      assets_total: 9,
+      existing_project_id: "project-refused",
+      existing_project_name: "Held elsewhere",
+      existing_project_match: "assets",
+    });
+    expect(stateSentence(refused)).toBeNull();
   });
 });
 
@@ -182,13 +275,5 @@ describe("the queue's plain lines", () => {
     expect(selectionCountLine(0)).toBe("No bundles selected");
     expect(selectionCountLine(1)).toBe("1 bundle selected");
     expect(selectionCountLine(3)).toBe("3 bundles selected");
-  });
-
-  it("says what the filter left of the visible rows", () => {
-    expect(showingLine(2, 5)).toBe("Showing 2 of 5");
-  });
-
-  it("names the create door by its outcome, not by its subsystem", () => {
-    expect(CREATE_TRIGGER_LABEL).toBe("Create project from this match");
   });
 });

@@ -1097,6 +1097,22 @@ html, body, #root { height: 100%; }
     border-color: var(--mv-accent-border);
   }
 
+  /* A queue whose count is being computed: the walk is running, so there is no
+     number to print yet. Same circular-spinner idiom as `.spinner`, sized for
+     the tab row. */
+  .review-tab-spinner {
+    width: 10px;
+    height: 10px;
+    border: 2px solid var(--mv-border-strong);
+    border-top-color: var(--mv-accent);
+    border-radius: 9999px;
+    animation: spin 0.8s linear infinite;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .review-tab-spinner { animation: none; }
+  }
+
   /* The shell every review queue reuses: title, honest count, refresh and the
      one-line explanation. Rows and controls belong to each queue. */
   .review-queue { @apply flex min-h-0 flex-col gap-3; }
@@ -1329,21 +1345,37 @@ html, body, #root { height: 100%; }
     .inspector { overflow: visible; }
   }
 
-  .review-list { @apply flex min-w-0 flex-col gap-px; }
-
   .review-row {
-    @apply grid items-center gap-3 rounded-lg border border-transparent px-2.5 text-[12px] transition-colors;
-    padding-block: var(--mv-density-row-pad-y);
-    grid-template-columns: 2.5rem minmax(0, 1.6fr) minmax(0, 1.4fr) 7.5rem minmax(0, 1fr) 6rem;
+    @apply text-[12px];
     color: var(--mv-text-muted);
     cursor: default;
   }
 
-  .review-row:hover { background: var(--mv-hover); }
-  .review-row.is-selected { background: var(--mv-accent-soft); }
-  .review-row.is-current { color: var(--mv-text); box-shadow: inset 0 0 0 1px var(--mv-accent-border); }
+  /* The pane's target: the row the inspector describes. */
+  .table tr.is-current td {
+    background: var(--mv-selected);
+    color: var(--mv-text);
+  }
+  .table tr.is-current td:first-child {
+    box-shadow: inset 2px 0 0 var(--mv-accent-border);
+  }
 
-  .review-row-name { @apply flex min-w-0 items-center gap-2 font-medium; color: var(--mv-text); }
+  /* The bundle table's header is sticky in its own scroll window, like the
+     Library's: the same shell paints both, so only the surface is named here. */
+  [data-bundle-table] thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--mv-surface-0);
+  }
+
+  /* The row's vertical air is the density token's, as it was when these rows were
+     a grid list rather than table rows: the shared shell fixes the line, this is
+     the padding above and below it. Scoped to the bundle table, because the
+     Library and the project list keep their own row height. */
+  [data-bundle-table] tbody td {
+    padding-block: var(--mv-density-row-pad-y);
+  }
 
   .review-check {
     @apply grid h-4 w-4 shrink-0 place-items-center rounded border;
@@ -1354,17 +1386,45 @@ html, body, #root { height: 100%; }
 
   .review-check.is-selected { background: var(--mv-accent); border-color: var(--mv-accent); }
 
-  .review-row-path { @apply truncate font-mono text-[11px]; color: var(--mv-text-subtle); }
-  .review-row-confidence { @apply text-[11px] font-semibold; }
   .review-row-status { @apply truncate text-[11px]; color: var(--mv-text-muted); }
-  .review-row-state { @apply text-[11px] font-semibold; color: var(--mv-text-subtle); }
+
+  /* The confidence cell: three bars that fill with the band, and the band's own
+     word beside them. Drawn from the palette only, so every theme re-tints it. */
+  .review-conf { @apply inline-flex items-end gap-1.5; }
+  .review-conf-bar {
+    display: inline-block;
+    width: 3px;
+    margin-right: 1px;
+    border-radius: 1px;
+    background: var(--mv-border-strong);
+  }
+  .review-conf-bar[data-level="1"] { height: 4px; background: var(--mv-text-muted); }
+  .review-conf-bar[data-level="2"] { height: 7px; }
+  .review-conf-bar[data-level="3"] { height: 10px; }
+  .review-conf-word { @apply text-[11px]; color: var(--mv-text-muted); }
+
+  /* The inspector's primary slot: one door, stacked, never squeezed beside the
+     controls that are remedies for it. */
+  .review-primary { @apply flex flex-col gap-2; }
+  .review-primary-reason { @apply text-[11px]; color: var(--mv-text-muted); }
+
+  /* A meta-line link: a button that reads as an underlined link. */
+  .review-meta-link {
+    @apply text-[11px] underline underline-offset-2;
+    color: var(--mv-text-muted);
+  }
+  .review-meta-link:hover { color: var(--mv-text); }
+
+  .review-detail-position { @apply text-[11px]; color: var(--mv-text-subtle); }
+  .review-detail-path { @apply text-[11px]; color: var(--mv-text-subtle); overflow-wrap: anywhere; }
+  .review-detail-badges { @apply mt-2 flex flex-wrap items-center gap-1.5; }
 
   /* The row's leading cell: a served thumbnail or a rendered frame in a fixed
-     square, so every row keeps the same columns. The panel background and border
-     make the square read as a slot rather than a hole. Every row always renders
-     this span - an empty square for a `none` cover, or for one whose grants are
-     not settled yet - precisely so the six-track grid on `.review-row` never
-     shifts, rather than offering a broken image. */
+     square. The panel background and border make the square read as a slot
+     rather than a hole. Every row always renders this span - an empty square for
+     a `none` cover, or for one whose grants are not settled yet - so the fixed
+     square keeps the Name cell's leading slot the same width in every row and
+     the name column never shifts, rather than offering a broken image. */
   .review-thumb {
     @apply grid place-items-center overflow-hidden rounded-md border;
     width: var(--mv-density-row-thumb);

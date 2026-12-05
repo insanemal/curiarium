@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render, within } from "@testing-library/react";
 
 import type { BundleRefusal, BundleReport, BundleRuleSet } from "../../lib/api/bundles";
-import ScanFidelityNotice from "./ScanFidelityNotice";
+import ScanFidelityNotice, { refusedLinkLabel } from "./ScanFidelityNotice";
 
 const STAMP = "a".repeat(64);
 const RULE_SET: BundleRuleSet = { version: "2026-11-04.2", stamp: STAMP };
@@ -45,8 +45,17 @@ afterEach(() => {
 });
 
 describe("ScanFidelityNotice", () => {
+  it("renders nothing while its disclosure is shut", () => {
+    const { container } = render(
+      <ScanFidelityNotice report={makeReport({ refused: REFUSALS, rule_set: RULE_SET })} open={false} />,
+    );
+
+    expect(container.innerHTML).toBe("");
+    expect(document.querySelector("[data-scan-fidelity]")).toBeNull();
+  });
+
   it("names the refused count and keeps the whole stamp reachable", () => {
-    render(<ScanFidelityNotice report={makeReport({ refused: REFUSALS, rule_set: RULE_SET })} />);
+    render(<ScanFidelityNotice report={makeReport({ refused: REFUSALS, rule_set: RULE_SET })} open />);
 
     const notice = panel();
     expect(within(notice).getByText("2 paths refused")).toBeTruthy();
@@ -58,7 +67,7 @@ describe("ScanFidelityNotice", () => {
   });
 
   it("adds no element at all when the server said nothing about the scan", () => {
-    const { container } = render(<ScanFidelityNotice report={makeReport({})} />);
+    const { container } = render(<ScanFidelityNotice report={makeReport({})} open />);
 
     // No empty shell either: there is nothing to hold in the notices column.
     expect(container.innerHTML).toBe("");
@@ -66,7 +75,7 @@ describe("ScanFidelityNotice", () => {
   });
 
   it("renders a real zero as zero", () => {
-    render(<ScanFidelityNotice report={makeReport({ refused: [], rule_set: RULE_SET })} />);
+    render(<ScanFidelityNotice report={makeReport({ refused: [], rule_set: RULE_SET })} open />);
 
     // The notice exists because the server answered, and its answer is `0`.
     const text = panel().textContent ?? "";
@@ -76,7 +85,10 @@ describe("ScanFidelityNotice", () => {
 
   it("renders a dash for the count of a cut-short walk and still shows the stamp", () => {
     render(
-      <ScanFidelityNotice report={makeReport({ refused: REFUSALS, rule_set: RULE_SET, truncated: true })} />,
+      <ScanFidelityNotice
+        report={makeReport({ refused: REFUSALS, rule_set: RULE_SET, truncated: true })}
+        open
+      />,
     );
 
     const text = panel().textContent ?? "";
@@ -87,7 +99,7 @@ describe("ScanFidelityNotice", () => {
   });
 
   it("offers nothing clickable", () => {
-    render(<ScanFidelityNotice report={makeReport({ refused: REFUSALS, rule_set: RULE_SET })} />);
+    render(<ScanFidelityNotice report={makeReport({ refused: REFUSALS, rule_set: RULE_SET })} open />);
 
     // A reading aid that acts on a path would invite an operator to act on a
     // path this notice cannot see.
@@ -95,9 +107,29 @@ describe("ScanFidelityNotice", () => {
   });
 
   it("carries the full stamp in the stamp element's title", () => {
-    render(<ScanFidelityNotice report={makeReport({ refused: REFUSALS, rule_set: RULE_SET })} />);
+    render(<ScanFidelityNotice report={makeReport({ refused: REFUSALS, rule_set: RULE_SET })} open />);
 
     const stamped = within(panel()).getByTitle(STAMP);
     expect(stamped.getAttribute("title")).toBe(STAMP);
+  });
+});
+
+describe("refusedLinkLabel", () => {
+  it("names the refused count the way the meta line reads it", () => {
+    expect(refusedLinkLabel(makeReport({ refused: REFUSALS, rule_set: RULE_SET }))).toBe(
+      "2 paths not considered",
+    );
+  });
+
+  it("uses a dash for a cut-short walk, never a false zero", () => {
+    expect(
+      refusedLinkLabel(makeReport({ refused: REFUSALS, rule_set: RULE_SET, truncated: true })),
+    ).toBe("\u2013 paths not considered");
+  });
+
+  it("counts an empty refusal list as a real zero", () => {
+    expect(refusedLinkLabel(makeReport({ refused: [], rule_set: RULE_SET }))).toBe(
+      "0 paths not considered",
+    );
   });
 });

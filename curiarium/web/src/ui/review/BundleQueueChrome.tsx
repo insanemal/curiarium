@@ -11,21 +11,23 @@ import { type BundleCover, type BundleReport } from "../../lib/api/bundles";
 import { fileUrl } from "../../lib/api/mediaUrls";
 import { extOf } from "../../lib/assetKinds";
 import { copyText } from "../../lib/clipboard";
+import { formatBytes } from "../../lib/format";
 import type { ResolvedTheme } from "../../lib/settings";
 import { notifyError, notifyInfo } from "../../lib/toast";
 import { useFileGrants } from "../../lib/useFileGrants";
 import ErrorBoundary from "../ErrorBoundary";
 import { ModelSnapshot } from "../ModelViewer";
 import { PreviewThumb } from "../PreviewThumb";
+import { countLabel } from "./bundleRows";
 import {
   duplicateGroupCount,
   duplicateGroupLine,
   duplicateReclaimableBytes,
   duplicateReportText,
   duplicateSummaryLine,
-  duplicateToggleLabel,
   showsDuplicateReport,
 } from "./duplicateArchives";
+import { formatReviewCount } from "./useReviewCounts";
 
 const SECONDARY_BUTTON =
   "text-xs px-2.5 py-1.5 rounded-md border border-panel-strong disabled:opacity-60";
@@ -98,20 +100,32 @@ export function CoverThumb({
 const TRUNCATED_DUPLICATES =
   "The walk stopped at the report limit, so this list is a lower bound: some duplicate groups may be missing.";
 
+/** The meta line's link: the groups and their reclaimable size, in the report's
+ *  own two numbers. `–` stands where the report cannot prove one. */
+export function duplicatesLinkLabel(report: BundleReport): string {
+  const groups = duplicateGroupCount(report);
+  const bytes = duplicateReclaimableBytes(report);
+  const groupsText =
+    groups === null
+      ? `${formatReviewCount(null)} duplicate groups`
+      : countLabel(groups, "duplicate group", "duplicate groups");
+  const bytesText = bytes === null ? formatReviewCount(null) : formatBytes(bytes);
+  return `${groupsText} (${bytesText})`;
+}
+
 /**
- * The duplicate-archive notice: what the walk found on disk, and its report text
- * to carry out of the app.
+ * The duplicate-archive notice's BODY: what the walk found on disk, and its
+ * report text to carry out of the app. It renders only while the meta line's
+ * link has it open, so the queue is not a stack of full-width cards.
  */
 export function DuplicateArchivesPanel({
   report,
+  open,
 }: {
   report: BundleReport;
+  open: boolean;
 }): React.ReactElement | null {
-  const [open, setOpen] = React.useState(false);
-  // No element at all, not an empty shell: this sits in `ReviewQueueView`'s
-  // notices, a flex column which leaves no track for an absent child, so there
-  // is nothing to hold - unlike `CoverThumb` in the six-track row grid.
-  if (!showsDuplicateReport(report)) return null;
+  if (!open || !showsDuplicateReport(report)) return null;
 
   const groups = report.duplicates ?? [];
   const count = duplicateGroupCount(report);
@@ -141,19 +155,9 @@ export function DuplicateArchivesPanel({
             Copy report
           </button>
         )}
-        {groups.length > 0 && (
-          <button
-            type="button"
-            className="review-filter"
-            aria-expanded={open}
-            onClick={() => setOpen(!open)}
-          >
-            {duplicateToggleLabel(groups.length, open, report.truncated)}
-          </button>
-        )}
       </div>
       {report.truncated && <p className="review-notice">{TRUNCATED_DUPLICATES}</p>}
-      {open && groups.length > 0 && (
+      {groups.length > 0 && (
         <ul className="flex flex-col gap-1 text-[11px]">
           {groups.map(group => (
             <li key={group.sha256}>
