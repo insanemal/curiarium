@@ -128,6 +128,43 @@ describe("ReviewQueueTabs counts", () => {
   });
 });
 
+describe("ReviewQueueTabs pending counts", () => {
+  it("shows a spinner, not a number, while the walk is still counting", () => {
+    render(
+      <ReviewQueueTabs
+        role="editor"
+        counts={{ bundles: null, imports: 1, missing: null, trash: null, operations: null }}
+        pending={["bundles"]}
+      />,
+    );
+
+    const pending = screen.getByTestId("review-count-bundles");
+    expect(pending.querySelector(".review-tab-spinner")).toBeTruthy();
+    // No `.sidebar-count` at all: a number here would be a claim the queue
+    // cannot make yet, and a dash would read as "none".
+    expect(pending.querySelector(".sidebar-count")).toBeNull();
+    expect(pending.textContent).not.toMatch(/\d/);
+    expect(pending.getAttribute("title")).toBe("Counting…");
+    expect(pending.getAttribute("aria-label")).toBe("Bundles to confirm: counting…");
+  });
+
+  it("leaves a non-pending neighbour showing its number", () => {
+    render(
+      <ReviewQueueTabs
+        role="editor"
+        counts={{ bundles: null, imports: 3, missing: null, trash: null, operations: null }}
+        pending={["bundles"]}
+      />,
+    );
+
+    expect(screen.getByTestId("review-count-imports").querySelector(".review-tab-spinner")).toBeNull();
+    expect(badgeOf(screen.getByTestId("review-count-imports")).textContent).toBe("3");
+    expect(screen.getByTestId("review-count-imports").getAttribute("title")).toBe(
+      "3 imports running",
+    );
+  });
+});
+
 describe("ReviewQueueTabs imports count (AC-8)", () => {
   it("shows an en dash for an unknown imports count, never a zero", () => {
     render(<ReviewQueueTabs role="viewer" counts={{ bundles: null, imports: null, missing: null, trash: null, operations: null }} />);

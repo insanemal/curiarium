@@ -12,6 +12,8 @@ type Props = {
    * `null` = not known yet, rendered as a dash.
    */
   count: number | null;
+  /** Suffix inside the count pill, e.g. "awaiting" -> "33 awaiting". */
+  countSuffix?: string;
   /** What the count means in words, e.g. "3 bundles awaiting a decision". */
   countTitle: string;
   /** `null` until the first successful fetch. */
@@ -26,6 +28,12 @@ type Props = {
   /** Omitted by a queue that polls instead of offering a refresh. */
   onRefresh?: () => void;
   refreshing?: boolean;
+  /** The refresh button's idle label ("Detect again"). Its busy label is
+   *  `Detecting…` when a custom label is given, and the historic
+   *  `Refreshing…`/`Refresh` pair otherwise. */
+  refreshLabel?: string;
+  /** A queue-specific meta line, rendered before the refreshed stamp. */
+  meta?: ReactNode;
   /** Notices that belong to the whole queue: truncation, stale dismissals. */
   notices?: ReactNode;
   /** Aggregate line under the explanation; `undefined` renders nothing. */
@@ -69,17 +77,35 @@ export default function ReviewQueueView({
   title,
   explanation,
   count,
+  countSuffix,
   countTitle,
   lastRefreshedAt = null,
   lastRefreshedLabel,
   onRefresh,
   refreshing = false,
+  refreshLabel,
+  meta,
   notices,
   summary,
   rootRef,
   children,
 }: Props) {
   const refreshed = refreshedText(lastRefreshedAt, lastRefreshedLabel);
+  const refreshWords =
+    refreshLabel === undefined
+      ? refreshing
+        ? "Refreshing…"
+        : "Refresh"
+      : refreshing
+        ? "Detecting…"
+        : refreshLabel;
+  const inMeta =
+    meta === undefined && refreshed === null ? undefined : (
+      <>
+        {meta}
+        {refreshed !== null && <span className="review-refreshed">{refreshed}</span>}
+      </>
+    );
 
   return (
     <section
@@ -99,6 +125,7 @@ export default function ReviewQueueView({
         count={
           <span className="review-queue-count" title={countTitle}>
             {formatReviewCount(count)}
+            {countSuffix === undefined ? null : ` ${countSuffix}`}
           </span>
         }
         actions={
@@ -109,11 +136,11 @@ export default function ReviewQueueView({
               onClick={onRefresh}
               disabled={refreshing}
             >
-              {refreshing ? "Refreshing…" : "Refresh"}
+              {refreshWords}
             </button>
           ) : undefined
         }
-        meta={refreshed !== null ? <span className="review-refreshed">{refreshed}</span> : undefined}
+        meta={inMeta}
       />
       <p className="review-explanation">{explanation}</p>
       {summary !== undefined && <p className="review-queue-summary">{summary}</p>}

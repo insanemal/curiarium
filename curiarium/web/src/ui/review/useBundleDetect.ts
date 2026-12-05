@@ -27,10 +27,6 @@ export type BundleDetectState = {
   busy: boolean;
   error: string | null;
   lastRefreshedAt: number | null;
-  showDismissed: boolean;
-  setShowDismissed: (value: boolean) => void;
-  showCreated: boolean;
-  setShowCreated: (value: boolean) => void;
   refresh: () => Promise<void>;
   dismiss: (keys: string[], dismissed: boolean) => Promise<void>;
   enrich: (keys: string[], options?: { refresh?: boolean }) => Promise<void>;
@@ -113,13 +109,10 @@ function savedThingiverseCookie(): string | undefined {
  *
  * A failure becomes an error string; nothing here throws out of the hook.
  *
- * The two reveal toggles (`showDismissed`, `showCreated`) are session state: they
- * default off, survive leaving and re-entering the queue because the hook stays
- * mounted for the App's lifetime, and reset on reload. Nothing is written to
- * localStorage on purpose - a persisted Show created would put the dead rows
- * back in the queue for whoever ever flipped it, which is the bug this queue
- * exists to avoid. Created rows are permanently done, so hiding them is the
- * default the ticket settles on.
+ * The segment the operator is looking at is VIEW state, not report state: it
+ * lives in `BundleReviewView` (`bundleSegments`), so this hook holds only the
+ * report. Because that state no longer exists here, re-entering the queue
+ * starts on Awaiting again rather than restoring a remembered reveal.
  *
  * `waitAfterExtract` exists because the view used to refresh *immediately* after
  * the extraction POST (`BundleReviewView.tsx:530`), which cannot work: on the
@@ -144,8 +137,6 @@ export function useBundleDetect({ enabled, onUnauthorized }: Props): BundleDetec
   const [error, setError] = React.useState<string | null>(null);
   const [notice, setNotice] = React.useState<string | null>(null);
   const [lastRefreshedAt, setLastRefreshedAt] = React.useState<number | null>(null);
-  const [showDismissed, setShowDismissed] = React.useState(false);
-  const [showCreated, setShowCreated] = React.useState(false);
   // Mirrored every render (not only when `enabled` changes) so the settle loop
   // below reads the queue's live open/closed state rather than the value it
   // closed over when the extraction began.
@@ -237,8 +228,8 @@ export function useBundleDetect({ enabled, onUnauthorized }: Props): BundleDetec
   // operator's reason, and `cached`/`unavailable`/`unknown` each need their own
   // words. The ordering matters as much: `refresh` writes `error` itself, so
   // the message is computed and set AFTER the refetch it waited for, or the
-  // refetch would clear it. `notice` survives `refresh` for the same reason the
-  // toggle state does: only a new answer replaces it.
+  // refetch would clear it. `notice` survives `refresh`: only a new answer
+  // replaces it.
   const enrich = React.useCallback(
     async (keys: string[], options: { refresh?: boolean } = {}) => {
       if (!enabled) return;
@@ -299,10 +290,6 @@ export function useBundleDetect({ enabled, onUnauthorized }: Props): BundleDetec
     busy,
     error,
     lastRefreshedAt,
-    showDismissed,
-    setShowDismissed,
-    showCreated,
-    setShowCreated,
     refresh,
     dismiss,
     enrich,

@@ -38,7 +38,7 @@ import type { LibraryScanState } from "./useLibraryScan";
 const planOperationMock = vi.mocked(operationsApi.planOperation);
 const submitOperationMock = vi.mocked(operationsApi.submitOperation);
 
-const CREATE_DOOR = "Create project from this match";
+const CREATE_DOOR = "Create project";
 
 function makeRow(overrides: Partial<BundleDetectItem> = {}): BundleDetectItem {
   return {
@@ -181,7 +181,6 @@ function renderPanel(overrides: Partial<Props> = {}) {
     onOpenGuided: vi.fn(),
     onDismiss: vi.fn(),
     onEnrich: vi.fn(),
-    onExtracted: vi.fn(),
     onArranged: vi.fn(),
     onArchiveCreated: vi.fn(),
     onCreated: vi.fn(),
@@ -190,6 +189,8 @@ function renderPanel(overrides: Partial<Props> = {}) {
   };
   const props: Props = {
     row: makeRow(),
+    position: 1,
+    total: 4,
     canContribute: true,
     canScan: false,
     scan: makeScanState(),
@@ -237,12 +238,23 @@ describe("BundleDetailPanel facts", () => {
 
     expect(screen.getByRole("heading", { name: "Moai" })).toBeTruthy();
     expect(screen.getByText("import/Moai")).toBeTruthy();
+    // The inspector is sections, not one flat fact list: the position line, the
+    // state badge and the confidence badge come first, then the labelled facts.
+    expect(screen.getByText("1 of 4 \u00b7 j/k to move")).toBeTruthy();
+    expect(screen.getByText("Ready")).toBeTruthy();
+    expect(screen.getByTitle("Detected by engine:one-project (one-project)").textContent).toBe(
+      "High confidence",
+    );
+
     // The counts line and the chosen shape's census both state the files.
     expect(screen.getAllByText(/3 models/).length).toBeGreaterThan(0);
-    expect(screen.getByText("Creator sculpteo")).toBeTruthy();
-    expect(screen.getByText("Licence CC BY")).toBeTruthy();
+    expect(screen.getByText("In the archive")).toBeTruthy();
+    expect(screen.getByText("sculpteo")).toBeTruthy();
+    expect(screen.getByText("CC BY")).toBeTruthy();
     expect(screen.getByText("A carved head.")).toBeTruthy();
-    expect(screen.getByText(/Detected by engine:one-project/)).toBeTruthy();
+    // Every labelled fact is a real term/definition pair.
+    const terms = Array.from(document.querySelectorAll(".kv dt")).map(node => node.textContent);
+    expect(terms).toEqual(["Source", "In the archive", "Cover", "Creator", "Licence", "Excerpt"]);
   });
 
   it("asks for a selection when there is no active row", () => {
@@ -258,7 +270,9 @@ describe("BundleDetailPanel facts", () => {
       row: makeRow({ existing_project_id: "p-1", existing_project_name: "Moai statue" }),
     });
 
-    expect(screen.getByText("Already created as project Moai statue")).toBeTruthy();
+    // The line is spoken twice on purpose: as a fact row and as the primary
+    // slot's sentence, where a door would have stood.
+    expect(screen.getAllByText("Already created as project Moai statue").length).toBe(2);
     expect(screen.queryByRole("button", { name: CREATE_DOOR })).toBeNull();
     expect(screen.queryByRole("textbox")).toBeNull();
   });
@@ -346,7 +360,7 @@ describe("BundleDetailPanel create door", () => {
     expect(panel.onCreated).toHaveBeenCalledTimes(1);
   });
 
-  it("asks for nothing at all from a row that is not creatable", async () => {
+  it("offers no create at all from a row that is not creatable", async () => {
     renderPanel({
       row: makeRow({
         status: "blocked",
@@ -355,17 +369,17 @@ describe("BundleDetailPanel create door", () => {
       }),
     });
 
-    expect(createDoor().disabled).toBe(true);
-    // The shut door names the row's own blocked reason, which is the sentence the
-    // facts above already state - not an opacity class and not silence (F13).
-    expect(createDoor().title).toBe(
-      "zip only - extract the archive in place, then the scan registers it",
-    );
-    fireEvent.click(createDoor());
-
+    // The row's ONE door is the extract-and-create panel, so the create trigger
+    // is absent rather than dead. The panel plans on mount, and its plan is the
+    // extraction, never a create this row cannot have.
+    expect(screen.queryByRole("button", { name: CREATE_DOOR })).toBeNull();
     expect(createPlans()).toHaveLength(0);
-    // The row's own door is still there, which is why the create is refused.
-    expect(screen.getByRole("button", { name: /^Extract / })).toBeTruthy();
+    await waitFor(() =>
+      expect(planOperationMock).toHaveBeenCalledWith(
+        expect.objectContaining({ workflow: "extract-and-create" }),
+      ),
+    );
+    expect(screen.getByRole("button", { name: /^Extract and create / })).toBeTruthy();
   });
 
   it("shuts the door while a write owns the queue, and plans nothing", () => {
@@ -379,20 +393,19 @@ describe("BundleDetailPanel create door", () => {
     expect(planOperationMock).not.toHaveBeenCalled();
   });
 
-  it("gives each of the three blocking predicates its own sentence", () => {
+  it("gives each of the three blocking predicates its own sentence", async () => {
     // A shut door is three different situations, and one sentence for all three
     // would leave the operator guessing which. Built from the fixtures above:
     // a locked queue, a chosen shape the server cannot enact (`creatable: false`
     // on the `manual` match), and a row the server cannot create at all.
-    const titleOf = (overrides: Partial<Props>): string => {
-      const view = renderPanel(overrides);
-      const title = createDoor().title;
-      view.unmount();
-      return title;
-    };
+    // The busy queue keeps the door, refused with its reason.
+    const lockedView = renderPanel({ actionsLocked: true });
+    expect(createDoor().disabled).toBe(true);
+    expect(createDoor().title).toBe("Another write is in progress");
+    lockedView.unmount();
 
-    const locked = titleOf({ actionsLocked: true });
-    const arranging = titleOf({
+    // A chosen shape the server cannot enact gets a SENTENCE and no door at all.
+    const arrangingView = renderPanel({
       shape: "manual",
       row: makeRow({
         matches: [
@@ -421,17 +434,24 @@ describe("BundleDetailPanel create door", () => {
         ],
       }),
     });
-    const blocked = titleOf({
+    expect(screen.queryByRole("button", { name: CREATE_DOOR })).toBeNull();
+    expect(document.querySelector(".review-primary-reason")?.textContent).toBe(
+      "more than one project could be made from this folder",
+    );
+    arrangingView.unmount();
+
+    // A row the server cannot create is offered its own door instead.
+    renderPanel({
       row: makeRow({
         status: "blocked",
         blocked_reason: "archive_only",
         archive: { rel_path: "import/Moai.zip", twin_verified: false },
       }),
     });
-
-    for (const title of [locked, arranging, blocked]) expect(title.length).toBeGreaterThan(0);
-    expect(new Set([locked, arranging, blocked]).size).toBe(3);
-    expect(arranging).toBe("This match needs its files extracted first");
+    expect(screen.queryByRole("button", { name: CREATE_DOOR })).toBeNull();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /^Extract and create / })).toBeTruthy(),
+    );
   });
 
   it("gives a viewer the facts and no door", () => {

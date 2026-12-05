@@ -4,7 +4,6 @@
 
 import {
   ENRICH_MAX_KEYS,
-  type BundleDetectCounts,
   type BundleDetectItem,
   type BundleMatch,
   type BundleSuggestion,
@@ -19,41 +18,12 @@ import { DRIFT_KNOWN, DRIFT_NOT_APPLICABLE } from "../projectBundleDrift";
 // copy per module.
 import { formatReviewCount } from "./useReviewCounts";
 
-export type BundleFilter = "all" | "ready" | "blocked" | "medium" | "low";
-
-export const BUNDLE_FILTERS: { id: BundleFilter; label: string }[] = [
-  { id: "all", label: "All" },
-  { id: "ready", label: "Ready" },
-  { id: "blocked", label: "Blocked" },
-  // Ordered as the confidences read, high to low, so the chips are a ladder an
-  // operator can walk down rather than a set in arrival order.
-  { id: "medium", label: "Medium confidence" },
-  { id: "low", label: "Low confidence" },
-];
-
 /** The server's blocked reasons, said the way an operator would say them. */
 export const BLOCKED_REASON_LABELS: Record<string, string> = {
   unresolved_directory: "no matching folder on disk",
   not_scanned: "no model file registered by a scan",
   archive_only: "zip only - extract the archive in place, then the scan registers it",
 };
-
-export function headline(counts: BundleDetectCounts): string {
-  const bundles = counts.total === 1 ? "1 bundle" : `${counts.total} bundles`;
-  // The `?? 0` is what makes an older payload safe: a report written before the
-  // medium confidence omits the field, and this shows `0 medium` rather than
-  // `undefined medium`.
-  const medium = counts.medium ?? 0;
-  return `${bundles} found - ${counts.high} high confidence, ${medium} medium, ${counts.low} low`;
-}
-
-export function matchesFilter(row: BundleDetectItem, filter: BundleFilter): boolean {
-  if (filter === "ready") return row.status === "ready";
-  if (filter === "blocked") return row.status !== "ready";
-  if (filter === "medium") return row.confidence === "medium";
-  if (filter === "low") return row.confidence === "low";
-  return true;
-}
 
 export function isBlocked(row: BundleDetectItem): boolean {
   return row.status !== "ready";
@@ -399,9 +369,9 @@ export type VisibilityOptions = {
  * The row is not creatable and never becomes so: a project already holds these
  * files, and a second create would duplicate it. What it is, is a row the
  * operator has to SEE - the queue holds it, the walk found its files, and hiding
- * it behind "Show created" hides work on disk. So the reveal toggles keep it
- * visible at their defaults while every create door stays shut, exactly as the
- * server's `existing_project_id` says.
+ * it behind the created-rows reveal hides work on disk. So the reveal toggles
+ * keep it visible at their defaults while every create door stays shut, exactly
+ * as the server's `existing_project_id` says.
  *
  * A `marker`-matched row is deliberately NOT here: that identity is the app's own
  * record of having made the project, so an already-created row keeps its place
@@ -428,6 +398,14 @@ export function matchesVisibility(row: BundleDetectItem, options: VisibilityOpti
  *  list agree by construction rather than by coincidence. */
 export function needsDecision(row: BundleDetectItem): boolean {
   return matchesVisibility(row, { showDismissed: false, showCreated: false });
+}
+
+/** The short word beside the confidence bars. `confidenceLabel` stays the long
+ *  "Low confidence" sentence; this is the adjective alone. */
+export function confidenceWord(confidence: string): string {
+  if (confidence === "high") return "High";
+  if (confidence === "medium") return "Medium";
+  return "Low";
 }
 
 export function confidenceLabel(confidence: string): string {

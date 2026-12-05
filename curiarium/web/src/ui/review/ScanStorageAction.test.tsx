@@ -196,8 +196,16 @@ describe("ScanStorageAction", () => {
     ).toBeTruthy();
   });
 
-  it("keeps the queue surfaces' own wording", () => {
+  it("names the folder on a detection row's surface", () => {
     renderAction(makeState(), { surface: "detail" });
+
+    expect(screen.getByRole("button", { name: "Scan this folder" }).textContent).toBe(
+      "Scan this folder",
+    );
+  });
+
+  it("keeps the queue panel's storage-folder wording", () => {
+    renderAction(makeState(), { surface: "panel" });
 
     expect(screen.getByRole("button", { name: "Rescan storage folder" }).textContent).toBe(
       "Rescan storage folder",
@@ -220,7 +228,7 @@ describe("ScanStorageAction", () => {
     expect(planOperationMock).not.toHaveBeenCalled();
     expect(submitOperationMock).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Rescan storage folder" }));
+    fireEvent.click(screen.getByRole("button", { name: "Scan this folder" }));
 
     await waitFor(() =>
       expect(planOperationMock).toHaveBeenCalledWith({

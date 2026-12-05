@@ -497,15 +497,23 @@ function createOperation(target: string, projectId: string | null): Operation {
 
 /** The detail pane's create door: press the trigger, then approve the review. */
 async function createActiveRow(): Promise<void> {
-  fireEvent.click(screen.getByRole("button", { name: "Create project from this match" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create project" }));
   fireEvent.click(await screen.findByRole("button", { name: "Create 'Moai statue' from 3 files" }));
 }
 
-/** The bundle rows of the open queue. Scoped to the panel because the status
- *  bar's theme `<select>` is a list of `option`s too, and a row is not one of its
- *  choices. */
+/** The bundle queue's table. It is a `role="grid"` of `role="row"`s now, and the
+ *  data rows are the ones carrying `data-bundle-row` - the header row does not. */
+function bundleGrid(): HTMLElement {
+  return screen.getByRole("grid", { name: "Bundles to confirm" });
+}
+
 function bundleRows(): HTMLElement[] {
-  return within(screen.getByRole("listbox", { name: "Bundles to confirm" })).getAllByRole("option");
+  return Array.from(bundleGrid().querySelectorAll<HTMLElement>("tr[data-bundle-row]"));
+}
+
+/** The segment bar's radio, named `"<label>: <count>"`. */
+function segmentRadio(label: string): HTMLElement {
+  return screen.getByRole("radio", { name: new RegExp(`^${label}: \\d+$`) });
 }
 
 function openQueueLink(): HTMLElement {
@@ -588,24 +596,39 @@ describe("App review destination", () => {
     expect(screen.queryAllByTestId("review-count-bundles")).toHaveLength(0);
   });
 
-  it("opens the queue with exactly one full-report fetch and paints the badge from it", async () => {
+  it("arms one full-report walk when Review opens and paints the badge from it", async () => {
+    // The walk belongs to the DESTINATION now: SCREENS §6 requires the Bundles
+    // tab to show a spinner and then a number the moment Review opens, and
+    // `useReviewCounts` reads this hook's one report - there is no second count
+    // endpoint. What is unchanged is the price: one walk per Review entry, never
+    // one per tab.
     await renderApp();
 
     fireEvent.click(openQueueLink());
 
     expect(await screen.findByRole("heading", { name: /^Bundles to confirm/ })).toBeTruthy();
     expect(screen.getAllByRole("tablist")).toHaveLength(1);
-    await screen.findByRole("listbox", { name: "Bundles to confirm" });
+    await screen.findByRole("grid", { name: "Bundles to confirm" });
     expect(getBundleReportMock).toHaveBeenCalledTimes(1);
     expect(getBundleReportMock).toHaveBeenCalledWith({ includeDismissed: true, limit: 1000 });
     // Undismissed and not already a project: the dismissed row does not count.
     await waitFor(() => expect(badgeText()).toBe("1"));
+
+    // Switching queues is a tab, not a re-entry: the walk is already armed and
+    // its report is already the badge's, so the tab adds no second read.
+    fireEvent.click(queueTab("imports"));
+    await waitFor(() => expect(pathname()).toBe("/review/imports"));
+    fireEvent.click(queueTab("bundles"));
+    await waitFor(() => expect(pathname()).toBe("/review/bundles"));
+    await screen.findByRole("grid", { name: "Bundles to confirm" });
+    expect(getBundleReportMock).toHaveBeenCalledTimes(1);
+    expect(badgeText()).toBe("1");
   });
 
   it("does not poll while the operator sits in the queue", async () => {
     await renderApp();
     fireEvent.click(openQueueLink());
-    await screen.findByRole("listbox", { name: "Bundles to confirm" });
+    await screen.findByRole("grid", { name: "Bundles to confirm" });
     expect(getBundleReportMock).toHaveBeenCalledTimes(1);
 
     await settle(60);
@@ -619,7 +642,7 @@ describe("App review destination", () => {
       .mockResolvedValueOnce(SECOND_REPORT);
     await renderApp();
     fireEvent.click(openQueueLink());
-    await screen.findByRole("listbox", { name: "Bundles to confirm" });
+    await screen.findByRole("grid", { name: "Bundles to confirm" });
     await waitFor(() => expect(badgeText()).toBe("1"));
 
     // A create whose own step names NO project (the server's name-collision skip
@@ -637,17 +660,28 @@ describe("App review destination", () => {
     });
     await waitFor(() => expect(getBundleReportMock).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(badgeText()).toBe("0"));
-    // Both remaining rows are settled - one created, one dismissed - and the
-    // queue has nothing pending, so it says which kinds are hidden rather than
-    // claiming either one alone. No listbox, no created row.
-    expect(
-      await screen.findByText("Every detected bundle is dismissed or already has a project."),
-    ).toBeTruthy();
-    expect(within(screen.getByRole("tabpanel")).queryAllByRole("option")).toHaveLength(0);
+    // Both remaining rows are settled - one created, one dismissed - so the
+    // default Awaiting segment holds nothing. It says so rather than claiming
+    // either kind alone, and renders no table at all.
+    expect(await screen.findByText("No bundles in this segment.")).toBeTruthy();
+    expect(screen.queryByRole("grid", { name: "Bundles to confirm" })).toBeNull();
 
-    fireEvent.click(screen.getByRole("checkbox", { name: "Show created" }));
+    // The created row is reached by the segment that counts it, not by a reveal
+    // checkbox: the radio prints its own total, and the rows it reveals are that
+    // many.
+    const alreadyProjects = segmentRadio("Already projects");
+    const printed = Number(alreadyProjects.getAttribute("aria-label")?.split(": ")[1]);
+    fireEvent.click(alreadyProjects);
 
-    expect(await screen.findByText("Already created as project Moai statue")).toBeTruthy();
+    expect(bundleRows()).toHaveLength(printed);
+    expect(bundleRows()).toHaveLength(1);
+    // The pane names the project the row already belongs to, in the slot where
+    // an actionable row would carry its primary door: a row that cannot act gets
+    // a sentence, never a disabled button.
+    const primarySlot = screen
+      .getByRole("complementary", { name: "Bundle details" })
+      .querySelector(".review-primary-reason");
+    expect(primarySlot?.textContent).toBe("Already created as project Moai statue");
   });
 
   it("refetches once after a dismiss and updates the badge from the new report", async () => {
@@ -656,7 +690,7 @@ describe("App review destination", () => {
       .mockResolvedValueOnce(DISMISSED_REPORT);
     await renderApp();
     fireEvent.click(openQueueLink());
-    await screen.findByRole("listbox", { name: "Bundles to confirm" });
+    await screen.findByRole("grid", { name: "Bundles to confirm" });
     await waitFor(() => expect(badgeText()).toBe("1"));
 
     // Space is the row glyph's keyboard equivalent: it selects for the bulk bar.
@@ -692,7 +726,7 @@ describe("App review destination", () => {
     expect(
       screen.getByRole("tab", { name: /^Imports running/ }).getAttribute("aria-controls"),
     ).toBe("review-tabpanel-imports");
-    expect(screen.queryByRole("listbox", { name: "Bundles to confirm" })).toBeNull();
+    expect(screen.queryByRole("grid", { name: "Bundles to confirm" })).toBeNull();
     expect(getBundleReportMock).not.toHaveBeenCalled();
   });
 
@@ -705,7 +739,7 @@ describe("App review destination", () => {
     await screen.findByRole("link", { name: "Review" });
 
     fireEvent.click(openQueueLink());
-    await screen.findByRole("listbox", { name: "Bundles to confirm" });
+    await screen.findByRole("grid", { name: "Bundles to confirm" });
 
     expect(getBundleReportMock).toHaveBeenCalledTimes(1);
   });
@@ -713,7 +747,7 @@ describe("App review destination", () => {
   it("refetches once on re-entry, not on every render", async () => {
     await renderApp();
     fireEvent.click(openQueueLink());
-    await screen.findByRole("listbox", { name: "Bundles to confirm" });
+    await screen.findByRole("grid", { name: "Bundles to confirm" });
     expect(getBundleReportMock).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole("link", { name: "Library" }));
@@ -730,7 +764,7 @@ describe("App review destination", () => {
   it("the queue survives a destination round trip", async () => {
     await renderApp();
     fireEvent.click(openQueueLink());
-    await screen.findByRole("listbox", { name: "Bundles to confirm" });
+    await screen.findByRole("grid", { name: "Bundles to confirm" });
 
     // Deliberately NOT the destination's default queue: only a queue the URL
     // names can come back, so a round trip through Trash says something.
@@ -755,16 +789,17 @@ describe("App review destination", () => {
     expect(screen.getByRole("link", { name: "Review" }).getAttribute("aria-current")).toBe(
       "page",
     );
-    // One row, never two, and the bundle queue the destination opened first is
-    // not re-armed by coming Back: one read per entry, none for the round trip.
+    // One row, never two, and the walk is armed by the DESTINATION, not by the
+    // Bundles tab: the trash switch added none, and coming Back is a second
+    // entry, so it costs exactly one more walk and no more.
     expect(screen.getAllByRole("tablist")).toHaveLength(1);
-    expect(getBundleReportMock).toHaveBeenCalledTimes(1);
+    expect(getBundleReportMock).toHaveBeenCalledTimes(2);
   });
 
   it("the rail's Library link returns to /library", async () => {
     await renderApp();
     fireEvent.click(openQueueLink());
-    await screen.findByRole("listbox", { name: "Bundles to confirm" });
+    await screen.findByRole("grid", { name: "Bundles to confirm" });
 
     fireEvent.click(screen.getByRole("link", { name: "Library" }));
 
@@ -784,7 +819,7 @@ describe("App review destination", () => {
   it("leaving the Review destination lands on the rail's current link, not <body>", async () => {
     await renderApp();
     fireEvent.click(openQueueLink());
-    await screen.findByRole("listbox", { name: "Bundles to confirm" });
+    await screen.findByRole("grid", { name: "Bundles to confirm" });
 
     // A queue tab holds focus inside the destination, the way a keyboard user
     // arrives here with the arrow keys.
@@ -802,7 +837,7 @@ describe("App review destination", () => {
   it("does not steal focus from a rail link that stays mounted", async () => {
     await renderApp();
     fireEvent.click(openQueueLink());
-    await screen.findByRole("listbox", { name: "Bundles to confirm" });
+    await screen.findByRole("grid", { name: "Bundles to confirm" });
 
     // The rail is mounted at every destination, so Settings survives the move.
     const settings = screen.getByRole("link", { name: "Settings" });
@@ -821,7 +856,7 @@ describe("App review destination", () => {
   it("mounts one trail above the queue tabs, naming the resolved queue", async () => {
     await renderApp();
     fireEvent.click(openQueueLink());
-    await screen.findByRole("listbox", { name: "Bundles to confirm" });
+    await screen.findByRole("grid", { name: "Bundles to confirm" });
 
     const trails = screen.getAllByRole("navigation", { name: "Breadcrumb" });
     expect(trails).toHaveLength(1);
@@ -868,7 +903,7 @@ describe("App project list hand-off", () => {
   async function openQueue(): Promise<void> {
     await renderApp();
     fireEvent.click(openQueueLink());
-    await screen.findByRole("listbox", { name: "Bundles to confirm" });
+    await screen.findByRole("grid", { name: "Bundles to confirm" });
     expect(listProjectsSpy).not.toHaveBeenCalled();
   }
 
@@ -927,7 +962,7 @@ describe("App project list hand-off", () => {
     await waitFor(() => expect(listProjectsSpy).toHaveBeenCalledTimes(1));
 
     expect(screen.queryByRole("heading", { name: /^Bundles to confirm/ })).toBeNull();
-    expect(screen.queryByRole("listbox", { name: "Bundles to confirm" })).toBeNull();
+    expect(screen.queryByRole("grid", { name: "Bundles to confirm" })).toBeNull();
 
     // Then the facts that a queue-kept state would also satisfy, so this test says
     // the whole gesture and not just the departure. Exactly one destination is
@@ -966,7 +1001,7 @@ describe("App project list hand-off", () => {
     await waitFor(() => expect(submitOperationMock).toHaveBeenCalledTimes(1));
     // Bumped, not landed: the row names no project to land on.
     expect(pathname()).toBe("/review/bundles");
-    expect(screen.getByRole("listbox", { name: "Bundles to confirm" })).toBeTruthy();
+    expect(screen.getByRole("grid", { name: "Bundles to confirm" })).toBeTruthy();
     // The notification reached the shell: the queue's `onProjectsChanged` is
     // `handleAssetsChanged`, and one notification is one counts re-read. Delete
     // that prop from App's `<BundleReviewView>` and this is 0.
@@ -1031,9 +1066,12 @@ describe("the Review queue is part of the address (AC-1)", () => {
   /** The count a queue's OWN header announces.
    *
    *  Four queues reuse `ReviewQueueView`, whose `.review-queue-count` prints the
-   *  same `formatReviewCount` the tab does. The Operations pane is the odd leg:
-   *  it announces a sentence ("3 operations -- 2 in flight"), so its number is
-   *  read out of that line rather than a bare count span. */
+   *  same `formatReviewCount` the tab does - plus a word of its own where the
+   *  queue names its unit (the bundle pill reads "1 awaiting"), so the compared
+   *  part is the NUMBER, which is the one thing the two places must agree on.
+   *  The Operations pane is the odd leg: it announces a sentence ("3 operations
+   *  -- 2 in flight"), so its number is read out of that line rather than a bare
+   *  count span. */
   function queueHeaderCount(key: (typeof KEYS)[number]): string {
     if (key === "operations") {
       const line = document.querySelector('[data-operations-count="true"]')?.textContent ?? "";
@@ -1046,7 +1084,8 @@ describe("the Review queue is part of the address (AC-1)", () => {
       trash: "Trash",
     }[key];
     const region = screen.getByRole("region", { name: title });
-    return region.querySelector(".review-queue-count")?.textContent ?? "";
+    const pill = region.querySelector(".review-queue-count")?.textContent ?? "";
+    return pill.match(/^(\d+|\u2013)/)?.[0] ?? pill;
   }
 
   it("gives each of the five queues a tab whose count is the number that queue announces", async () => {
@@ -1076,7 +1115,7 @@ describe("the Review queue is part of the address (AC-1)", () => {
 
     await renderAsAdmin();
     fireEvent.click(openQueueLink());
-    await screen.findByRole("listbox", { name: "Bundles to confirm" });
+    await screen.findByRole("grid", { name: "Bundles to confirm" });
 
     for (const key of KEYS) {
       fireEvent.click(queueTab(key));
@@ -1102,7 +1141,7 @@ describe("the Review queue is part of the address (AC-1)", () => {
     // restored, so the URL is the assertion.
     await renderAsAdmin();
     fireEvent.click(openQueueLink());
-    await screen.findByRole("listbox", { name: "Bundles to confirm" });
+    await screen.findByRole("grid", { name: "Bundles to confirm" });
 
     for (const key of KEYS) {
       fireEvent.click(queueTab(key));

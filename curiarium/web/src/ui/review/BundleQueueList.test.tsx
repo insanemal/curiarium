@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 // The row's cover cell asks the grant cache for a signature and derives a url;
 // neither is what this suite is about, so both are stubbed at their modules.
@@ -58,7 +58,7 @@ const ZIP_ONLY = makeRow({
 type Props = React.ComponentProps<typeof BundleQueueList>;
 
 function renderList(overrides: Partial<Props> = {}) {
-  const rowRefs = { current: new Map<string, HTMLDivElement>() };
+  const rowRefs = { current: new Map<string, HTMLElement>() };
   const lastIndexRef = { current: 0 };
   const handlers = {
     onActivate: vi.fn(),
@@ -75,6 +75,7 @@ function renderList(overrides: Partial<Props> = {}) {
     theme: "light",
     rowRefs,
     lastIndexRef,
+    selectAll: { checked: false, indeterminate: false, onChange: vi.fn() },
     ...handlers,
     ...overrides,
   };
@@ -82,70 +83,179 @@ function renderList(overrides: Partial<Props> = {}) {
   return { ...view, ...handlers, rowRefs, lastIndexRef };
 }
 
-function listbox(): HTMLElement {
-  return screen.getByRole("listbox", { name: "Bundles to confirm" });
+function grid(): HTMLElement {
+  return screen.getByRole("grid", { name: "Bundles to confirm" });
 }
 
 function option(key: string): HTMLElement {
-  const row = listbox().querySelector<HTMLElement>(`[data-bundle-row="${key}"]`);
+  const row = grid().querySelector<HTMLElement>(`[data-bundle-row="${key}"]`);
   if (!row) throw new Error(`no row for ${key}`);
   return row;
+}
+
+/** The painted data rows, in order. Never a fixed count: the virtualiser's
+ *  window is what decides it. */
+function paintedKeys(): string[] {
+  return Array.from(grid().querySelectorAll("[data-bundle-row]")).map(
+    node => node.getAttribute("data-bundle-row") ?? "",
+  );
 }
 
 afterEach(() => {
   cleanup();
 });
 
-describe("BundleQueueList tab stops", () => {
-  it("keeps exactly one tab stop, on the active option", () => {
-    renderList({ activeKey: ZIP_ONLY.key });
+describe("BundleQueueList table", () => {
+  it("is the shared virtualised table, with one row per bundle in queue order", () => {
+    renderList();
 
-    const options = within(listbox()).getAllByRole("option");
-    expect(options).toHaveLength(2);
-    expect(options.filter(node => node.getAttribute("tabindex") === "0")).toHaveLength(1);
-    expect(option(ZIP_ONLY.key).getAttribute("tabindex")).toBe("0");
-    expect(option(READY.key).getAttribute("tabindex")).toBe("-1");
+    const table = grid();
+    expect(table.tagName).toBe("TABLE");
+    expect(table.getAttribute("data-bundle-table")).toBe("true");
+    // The header row counts too.
+    expect(table.getAttribute("aria-rowcount")).toBe("3");
+    expect(Array.from(table.querySelectorAll("th")).map(th => th.textContent)).toEqual([
+      "",
+      "Name",
+      "Contents",
+      "Confidence",
+      "Status",
+    ]);
+    expect(paintedKeys()).toEqual([READY.key, ZIP_ONLY.key]);
+    expect(table.querySelectorAll("tbody tr[data-row-index]")).toHaveLength(2);
   });
 
-  it("puts no focusable element inside any option", () => {
+  it("prints the painted-row sentence under the table", () => {
+    renderList();
+
+    // A small fixture paints every row, so the sentence is the total.
+    expect(screen.getByText("2 rows")).toBeTruthy();
+  });
+
+  it("keeps exactly one tab stop, on the active row", () => {
+    renderList({ activeKey: ZIP_ONLY.key });
+
+    expect(option(ZIP_ONLY.key).getAttribute("tabindex")).toBe("0");
+    expect(option(READY.key).getAttribute("tabindex")).toBe("-1");
+    expect(grid().querySelectorAll("[data-bundle-row][tabindex='0']")).toHaveLength(1);
+  });
+
+  it("puts no focusable element inside any data row", () => {
     renderList({ selectedKeys: [READY.key] });
 
-    for (const row of within(listbox()).getAllByRole("option")) {
-      expect(row.querySelectorAll("button, input, select, textarea, a[href], [tabindex]")).toHaveLength(
-        0,
-      );
+    for (const key of paintedKeys()) {
+      expect(
+        option(key).querySelectorAll("button, input, select, textarea, a[href], [tabindex]"),
+      ).toHaveLength(0);
     }
+  });
+
+  it("keeps the select-all in the header, as the only focusable control outside a row", () => {
+    const selectAll = { checked: false, indeterminate: true, onChange: vi.fn() };
+    renderList({ selectAll });
+
+    const header = grid().querySelector("thead");
+    const box = header?.querySelector<HTMLInputElement>("input[type='checkbox']");
+    expect(box?.getAttribute("aria-label")).toBe("Select all rows shown");
+    expect(box?.indeterminate).toBe(true);
+    fireEvent.click(box as HTMLInputElement);
+    expect(selectAll.onChange).toHaveBeenCalledTimes(1);
+
+    // No other focusable control is left on the table outside a row.
+    expect(grid().querySelectorAll("button, select, textarea, a[href]")).toHaveLength(0);
   });
 
   it("keeps the selection glyph a span, with no role and no tab stop", () => {
     renderList({ selectedKeys: [READY.key] });
 
     const glyph = option(READY.key).querySelector<HTMLElement>(".review-check");
-    expect(glyph).not.toBeNull();
     expect(glyph?.tagName).toBe("SPAN");
     expect(glyph?.getAttribute("role")).toBeNull();
     expect(glyph?.getAttribute("tabindex")).toBeNull();
-    // It is a reading of the selection, not a second thing to announce.
     expect(glyph?.getAttribute("aria-hidden")).toBe("true");
   });
 
-  it("keeps the blocked-reason cell a span, so Enter stays the archive door", () => {
+  it("keeps the status badge a span, so Enter stays the archive door", () => {
     renderList();
 
-    const cell = option(ZIP_ONLY.key).querySelector<HTMLElement>(".review-row-status");
-    expect(cell?.tagName).toBe("SPAN");
-    expect(cell?.getAttribute("role")).toBeNull();
-    expect(cell?.getAttribute("tabindex")).toBeNull();
-    // Only the archive-only option advertises Enter, and it does so without a
-    // tab stop of its own.
+    const badge = option(ZIP_ONLY.key).querySelector<HTMLElement>("[data-bundle-row] [data-tone]");
+    expect(badge?.tagName).toBe("SPAN");
+    expect(badge?.getAttribute("role")).toBeNull();
+    expect(badge?.getAttribute("tabindex")).toBeNull();
     expect(option(ZIP_ONLY.key).getAttribute("aria-keyshortcuts")).toBe("Enter");
     expect(option(READY.key).getAttribute("aria-keyshortcuts")).toBeNull();
   });
+});
 
-  it("advertises no multi-select to a viewer", () => {
-    renderList({ canContribute: false });
+describe("BundleQueueList cells", () => {
+  it("shows the title with the path in its tooltip, and no path column", () => {
+    renderList();
 
-    expect(listbox().getAttribute("aria-multiselectable")).toBeNull();
+    const name = option(READY.key).querySelector<HTMLElement>(".namecell .n");
+    expect(name?.textContent).toBe("Moai");
+    expect(name?.getAttribute("title")).toBe("import/Moai");
+    // The path is not a cell any more.
+    expect(option(READY.key).textContent).not.toContain("import/Moai");
+  });
+
+  it("prints the counts sentence in the Contents cell", () => {
+    renderList();
+
+    expect(option(READY.key).textContent).toContain("3 models");
+    expect(option(READY.key).querySelector("td.num")?.textContent).toContain("4 registered assets");
+  });
+
+  it("draws three confidence bars and the band's own word", () => {
+    renderList();
+
+    const cell = option(READY.key).querySelectorAll("td")[3];
+    expect(cell.querySelectorAll(".review-conf-bar")).toHaveLength(3);
+    expect(
+      Array.from(cell.querySelectorAll(".review-conf-bar")).map(node =>
+        node.getAttribute("data-level"),
+      ),
+    ).toEqual(["1", "2", "3"]);
+    expect(cell.textContent).toContain("High");
+    expect(cell.getAttribute("title")).toBeTruthy();
+  });
+
+  it("words the status badge from the row state", () => {
+    renderList({
+      rows: [
+        READY,
+        ZIP_ONLY,
+        makeRow({
+          key: "Held",
+          existing_project_id: "p-1",
+          existing_project_name: "Held",
+          existing_project_match: "marker",
+        }),
+        makeRow({ key: "Gone", dismissed: true }),
+        makeRow({ key: "Unscanned", status: "blocked", blocked_reason: "unresolved_directory" }),
+      ],
+    });
+
+    const badge = (key: string): HTMLElement | null =>
+      option(key).querySelector<HTMLElement>("[data-tone]");
+    expect(badge(READY.key)?.textContent).toBe("Ready");
+    expect(badge(READY.key)?.getAttribute("data-tone")).toBe("success");
+    expect(badge(ZIP_ONLY.key)?.textContent).toBe("Extract first");
+    expect(badge(ZIP_ONLY.key)?.getAttribute("data-tone")).toBe("warning");
+    expect(badge("Held")?.textContent).toBe("Created");
+    expect(badge("Held")?.getAttribute("data-tone")).toBe("accent");
+    expect(badge("Gone")?.textContent).toBe("Dismissed");
+    expect(badge("Gone")?.getAttribute("data-tone")).toBe("neutral");
+    expect(badge("Unscanned")?.textContent).toBe("Not scanned");
+    expect(badge("Unscanned")?.getAttribute("data-tone")).toBe("neutral");
+  });
+
+  it("marks the detail target with aria-current and the selection with aria-selected", () => {
+    renderList({ activeKey: ZIP_ONLY.key, selectedKeys: [READY.key] });
+
+    expect(option(ZIP_ONLY.key).getAttribute("aria-current")).toBe("true");
+    expect(option(ZIP_ONLY.key).getAttribute("aria-selected")).toBe("false");
+    expect(option(READY.key).getAttribute("aria-current")).toBeNull();
+    expect(option(READY.key).getAttribute("aria-selected")).toBe("true");
   });
 });
 
@@ -156,35 +266,45 @@ describe("BundleQueueList keyboard", () => {
 
     // End lands on the last row, Home on the first, and both move the DETAIL
     // target, not only the caret.
-    fireEvent.keyDown(listbox(), { key: "End" });
+    fireEvent.keyDown(grid(), { key: "End" });
     expect(onActivate).toHaveBeenLastCalledWith(ZIP_ONLY.key);
     expect(document.activeElement).toBe(option(ZIP_ONLY.key));
 
-    fireEvent.keyDown(listbox(), { key: "Home" });
+    fireEvent.keyDown(grid(), { key: "Home" });
     expect(onActivate).toHaveBeenLastCalledWith(READY.key);
 
-    fireEvent.keyDown(listbox(), { key: "ArrowDown" });
+    fireEvent.keyDown(grid(), { key: "ArrowDown" });
     expect(onActivate).toHaveBeenLastCalledWith(ZIP_ONLY.key);
-    fireEvent.keyDown(listbox(), { key: "ArrowUp" });
+    fireEvent.keyDown(grid(), { key: "ArrowUp" });
+    expect(onActivate).toHaveBeenLastCalledWith(READY.key);
+  });
+
+  it("moves with j and k too, the inspector's own keys", () => {
+    const { onActivate } = renderList({ activeKey: READY.key });
+
+    fireEvent.keyDown(grid(), { key: "j" });
+    expect(onActivate).toHaveBeenLastCalledWith(ZIP_ONLY.key);
+
+    fireEvent.keyDown(grid(), { key: "k" });
     expect(onActivate).toHaveBeenLastCalledWith(READY.key);
   });
 
   it("clamps at both ends instead of wrapping", () => {
     const { onActivate } = renderList({ activeKey: READY.key });
 
-    fireEvent.keyDown(listbox(), { key: "ArrowUp" });
+    fireEvent.keyDown(grid(), { key: "ArrowUp" });
     expect(onActivate).toHaveBeenLastCalledWith(READY.key);
 
     cleanup();
     const second = renderList({ rows: [READY], activeKey: READY.key });
-    fireEvent.keyDown(listbox(), { key: "ArrowDown" });
+    fireEvent.keyDown(grid(), { key: "ArrowDown" });
     expect(second.onActivate).toHaveBeenLastCalledWith(READY.key);
   });
 
   it("toggles the active row's selection with Space", () => {
     const { onToggleSelection, onActivate } = renderList({ activeKey: ZIP_ONLY.key });
 
-    fireEvent.keyDown(listbox(), { key: " " });
+    fireEvent.keyDown(grid(), { key: " " });
 
     expect(onToggleSelection).toHaveBeenCalledWith(ZIP_ONLY.key);
     // Space is the glyph's equivalent; it does not move the detail target.
@@ -194,24 +314,24 @@ describe("BundleQueueList keyboard", () => {
   it("opens the archive door with Enter on a zip-only row, and nowhere else", () => {
     const { onExtract } = renderList({ activeKey: READY.key });
 
-    fireEvent.keyDown(listbox(), { key: "Enter" });
+    fireEvent.keyDown(grid(), { key: "Enter" });
     expect(onExtract).not.toHaveBeenCalled();
 
     cleanup();
     const zip = renderList({ activeKey: ZIP_ONLY.key });
-    fireEvent.keyDown(listbox(), { key: "Enter" });
+    fireEvent.keyDown(grid(), { key: "Enter" });
     expect(zip.onExtract).toHaveBeenCalledWith(ZIP_ONLY);
   });
 
-  it("refuses both Space and Enter while a write owns the queue", () => {
+  it("refuses Enter while a write owns the queue, and Space still selects", () => {
     const { onExtract, onToggleSelection } = renderList({
       activeKey: ZIP_ONLY.key,
       actionsLocked: true,
       selectedKeys: [],
     });
 
-    fireEvent.keyDown(listbox(), { key: "Enter" });
-    fireEvent.keyDown(listbox(), { key: " " });
+    fireEvent.keyDown(grid(), { key: "Enter" });
+    fireEvent.keyDown(grid(), { key: " " });
 
     expect(onExtract).not.toHaveBeenCalled();
     // Space still selects: selecting is a reading, and the lock is on writes.
@@ -226,11 +346,20 @@ describe("BundleQueueList keyboard", () => {
       canContribute: false,
     });
 
-    fireEvent.keyDown(listbox(), { key: " " });
-    fireEvent.keyDown(listbox(), { key: "Enter" });
+    fireEvent.keyDown(grid(), { key: " " });
+    fireEvent.keyDown(grid(), { key: "Enter" });
 
     expect(onToggleSelection).not.toHaveBeenCalled();
     expect(onExtract).not.toHaveBeenCalled();
+  });
+
+  it("leaves the header checkbox's own keys to it", () => {
+    const { onToggleSelection } = renderList({ activeKey: ZIP_ONLY.key });
+
+    const box = grid().querySelector<HTMLInputElement>("thead input[type='checkbox']");
+    fireEvent.keyDown(box as HTMLInputElement, { key: " " });
+
+    expect(onToggleSelection).not.toHaveBeenCalled();
   });
 });
 
@@ -253,16 +382,16 @@ describe("BundleQueueList mouse and focus", () => {
     expect(onActivate).not.toHaveBeenCalled();
   });
 
-  it("opens the archive dialog from the blocked-reason cell", () => {
+  it("opens the archive dialog from the status badge", () => {
     const { onExtract } = renderList();
-    const cell = option(ZIP_ONLY.key).querySelector(".review-row-status") as HTMLElement;
+    const badge = option(ZIP_ONLY.key).querySelector<HTMLElement>("[data-tone]") as HTMLElement;
 
-    fireEvent.click(cell);
+    fireEvent.click(badge);
 
     expect(onExtract).toHaveBeenCalledWith(ZIP_ONLY);
   });
 
-  it("reports whether focus is inside the list, so the host can restore it", () => {
+  it("reports whether focus is inside the table, so the host can restore it", () => {
     const { onFocusChange } = renderList();
 
     fireEvent.focus(option(READY.key));
@@ -270,24 +399,5 @@ describe("BundleQueueList mouse and focus", () => {
 
     fireEvent.blur(option(READY.key), { relatedTarget: document.body });
     expect(onFocusChange).toHaveBeenLastCalledWith(false);
-  });
-});
-
-describe("BundleQueueList rows", () => {
-  it("marks the detail target with aria-current and the selection with aria-selected", () => {
-    renderList({ activeKey: ZIP_ONLY.key, selectedKeys: [READY.key] });
-
-    expect(option(ZIP_ONLY.key).getAttribute("aria-current")).toBe("true");
-    expect(option(ZIP_ONLY.key).getAttribute("aria-selected")).toBe("false");
-    expect(option(READY.key).getAttribute("aria-current")).toBeNull();
-    expect(option(READY.key).getAttribute("aria-selected")).toBe("true");
-  });
-
-  it("keeps the row's own state words beside the queue's verdict", () => {
-    renderList({ report: undefined } as unknown as Partial<Props>);
-
-    // The state cell is the row's own bucket word, and it is silent for a row
-    // that still needs a decision.
-    expect(option(READY.key).querySelector(".review-row-state")?.textContent).toBe("");
   });
 });

@@ -4,41 +4,45 @@ import { ENRICH_MAX_KEYS, type BundleDetectItem } from "../../lib/api/bundles";
 import type { ArchiveExtractResult } from "../../lib/api/imports";
 import type { ResolvedTheme } from "../../lib/settings";
 import ArchiveExtractDialog, { type ExtractTarget } from "../archive/ArchiveExtractDialog";
-import BundleBulkBar, { visibilityToggle } from "./BundleBulkBar";
+import BundleBulkBar from "./BundleBulkBar";
 import BundleDetailPanel from "./BundleDetailPanel";
-import { DuplicateArchivesPanel } from "./BundleQueueChrome";
+import BundleFilterBar from "./BundleFilterBar";
+import { DuplicateArchivesPanel, duplicatesLinkLabel } from "./BundleQueueChrome";
 import BundleQueueList from "./BundleQueueList";
 import {
   activeShape,
   bulkEnrichNoneLine,
   canOfferEnrich,
   extractPathFor,
-  headline,
   importMatches,
   importShapes,
   isArchiveOnly,
   isEnactable,
-  matchesFilter,
-  matchesVisibility,
   typedName,
-  type BundleFilter,
 } from "./bundleRows";
 import {
-  HIDDEN_COPY,
-  HIDDEN_HINT,
   SETTLE_TIMEOUT_LINE,
+  detectedLine,
   enrichActionLabel,
-  hiddenReason,
   selectionCountLine,
   settlingLine,
   staleDismissalsLine,
   truncationLine,
 } from "./bundleQueueCopy";
+import {
+  matchesConfidence,
+  matchesQuery,
+  rowsInSegment,
+  segmentCounts,
+  summaryFromRows,
+  type ConfidenceFilter,
+  type SegmentId,
+} from "./bundleSegments";
 import ReviewQueueView from "./ReviewQueueView";
-import ScanFidelityNotice from "./ScanFidelityNotice";
+import ScanFidelityNotice, { refusedLinkLabel } from "./ScanFidelityNotice";
 import type { BundleDetectState } from "./useBundleDetect";
 import type { LibraryScanState } from "./useLibraryScan";
-import { bundleBadgeCount, describeQueueCount } from "./useReviewCounts";
+import { describeQueueCount } from "./useReviewCounts";
 
 /** The archives the given rows can extract. `extractPathFor` is the one rule, so
  *  the dialog is never handed a row that has no door: a ready row's twin zip is
@@ -86,16 +90,27 @@ type Props = {
    *  that door replaced used to call it: a 401 mid-session still ends on a fresh
    *  sign-in instead of a sentence on an expired session. */
   onUnauthorized?: () => void;
+  /** The app shell's scroll container, so the queue's table virtualises against
+   *  the element that actually scrolls. */
+  scrollElementRef?: React.RefObject<HTMLElement | null>;
 };
 
+/** Which of the meta line's two disclosure bodies is open. */
+type OpenDisclosure = "duplicates" | "refused" | null;
+
 /**
- * The bundle queue: one list on the left, the active row's details on the right,
- * and ONE kind of write.
+ * The bundle queue: one table on the left, the active row's inspector on the
+ * right, and ONE kind of write.
  *
  * Nothing here creates a project directly any more. A create is the shared
  * operation surface, planned on press and submitted from the review, so this
- * container only holds the queue's own state: what is filtered, what is selected,
- * which row is active, and the per-row drafts an operator has typed.
+ * container only holds the queue's own state: which segment and filter the
+ * operator chose, what is selected, which row is active, and the per-row drafts
+ * an operator has typed.
+ *
+ * The counts are computed ONCE here, from `report.bundles`, and every number the
+ * screen prints - the header count, the segment bar, the rows - reads that one
+ * answer. That is what kills the "186 found" vs "Showing 33 of 33" pair.
  *
  * The container also owns the focus-restoration ladder (`lastIndexRef`,
  * `listHadFocusRef`, `asideHadFocusRef`, `queueRootRef`): a refetch can remove or
@@ -113,18 +128,9 @@ export default function BundleReviewView({
   onProjectImported,
   onUnauthorized,
   theme = "light",
+  scrollElementRef,
 }: Props) {
-  const {
-    report,
-    loading,
-    busy,
-    error,
-    showDismissed,
-    setShowDismissed,
-    showCreated,
-    setShowCreated,
-    refresh,
-  } = state;
+  const { report, loading, busy, error, refresh } = state;
 
   // The split door and the guided panel have ONE completion signal, this
   // handler, and it bumps both versions in one commit. A split rewrites
@@ -160,7 +166,14 @@ export default function BundleReviewView({
     onProjectsChanged?.();
   }, [refresh, onProjectsChanged]);
 
-  const [filter, setFilter] = React.useState<BundleFilter>("all");
+  const [segment, setSegment] = React.useState<SegmentId>("awaiting");
+  const [confidence, setConfidence] = React.useState<ConfidenceFilter>("any");
+  const [query, setQuery] = React.useState("");
+  const [open, setOpen] = React.useState<OpenDisclosure>(null);
+  // Escape puts the caret back on the link it shut, so each meta-line link keeps
+  // a ref of its own: a disclosure is reopened from where the operator left it.
+  const duplicatesLinkRef = React.useRef<HTMLButtonElement | null>(null);
+  const refusedLinkRef = React.useRef<HTMLButtonElement | null>(null);
   const [selectedKeys, setSelectedKeys] = React.useState<string[]>([]);
   const [names, setNames] = React.useState<Record<string, string>>({});
   // Groups the operator took out of a compound row's project, per row key. A row
@@ -176,7 +189,7 @@ export default function BundleReviewView({
   // Which row's guided panel is open, keyed by row AND shape: a stale key simply
   // stops matching, so a row or shape change closes the panel without an effect.
   const [guidedForKey, setGuidedForKey] = React.useState<string | null>(null);
-  // One dialog serves every extraction door (the blocked-reason cell, Enter on a
+  // One dialog serves every extraction door (the status badge, Enter on a
   // zip-only row, the bulk bar). `returnKey` is the row to put focus back on when
   // it closes, so a keyboard user who pressed Enter is not dropped on <body>.
   const [extractRequest, setExtractRequest] = React.useState<{
@@ -187,12 +200,12 @@ export default function BundleReviewView({
   const [settleTimedOut, setSettleTimedOut] = React.useState(false);
 
   // One gate on every MUTATING door in the queue: the three bulk doors, the
-  // detail pane's create/dismiss/enrich, that pane's own extract action, the
-  // blocked-reason cell and Enter on a zip-only row. The controls it leaves
-  // alone cannot race a run: the filters, the reveal toggles, Refresh, `Select
-  // all shown` / `Clear selection` and the typed-name and group-include inputs.
+  // inspector's create/dismiss/enrich, that pane's own extract action, the
+  // status badge and Enter on a zip-only row. The controls it leaves alone
+  // cannot race a run: the segments and filters, Refresh, the header's
+  // select-all and the typed-name and group-include inputs.
   const actionsLocked = busy;
-  const rowRefs = React.useRef(new Map<string, HTMLDivElement>());
+  const rowRefs = React.useRef(new Map<string, HTMLElement>());
   // Where the active row sat before a refetch reordered or removed it. A key
   // survives a reorder; the remembered index is only the fallback for a row that
   // vanished, so the operator lands on whatever took its place.
@@ -205,25 +218,52 @@ export default function BundleReviewView({
   // the same settle refetch, so it needs the same memory.
   const asideHadFocusRef = React.useRef(false);
   // The landmark the empty-queue step of the focus ladder hands the caret to:
-  // an emptied queue renders neither the listbox nor a row.
+  // an emptied queue renders no table row.
   const queueRootRef = React.useRef<HTMLElement | null>(null);
 
+  // Escape closes whichever disclosure is open and hands the caret back to its
+  // link. The listener is on `document`, not on the meta line, because the body a
+  // link expands renders in the queue body, OUTSIDE the meta slot: a keydown in
+  // that panel (on its own "Copy report" button) would never bubble to a handler
+  // mounted on the links. Capture phase, so a control in the panel cannot keep
+  // the key from reaching the document; and the listener exists only while a body
+  // is open, so an Escape pressed anywhere else is left alone.
+  React.useEffect(() => {
+    if (open === null) return;
+    function handleEscape(event: globalThis.KeyboardEvent): void {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      const link =
+        open === "duplicates" ? duplicatesLinkRef.current : refusedLinkRef.current;
+      // Close and restore in one step: the link is never unmounted with the
+      // panel, so focus lands on it before the removed button could drop the
+      // caret on <body>.
+      setOpen(null);
+      link?.focus();
+    }
+    document.addEventListener("keydown", handleEscape, true);
+    return () => document.removeEventListener("keydown", handleEscape, true);
+  }, [open]);
+
   const rows = React.useMemo(() => report?.bundles ?? [], [report]);
-  // One fetch feeds both toggles, and the badge calls the same predicate on the
-  // same array: this is what keeps the count and the list from drifting.
+  // The one count, from the rows the list actually shows. `awaiting` is the
+  // header's number and the tab badge's number, and the seven segments partition
+  // `all`.
+  const counts = React.useMemo(() => segmentCounts(rows), [rows]);
   const visible = React.useMemo(
-    () => rows.filter(row => matchesVisibility(row, { showDismissed, showCreated })),
-    [rows, showDismissed, showCreated],
+    () =>
+      rowsInSegment(rows, segment).filter(
+        row => matchesConfidence(row, confidence) && matchesQuery(row, query),
+      ),
+    [rows, segment, confidence, query],
   );
-  const filtered = React.useMemo(
-    () => visible.filter(row => matchesFilter(row, filter)),
-    [visible, filter],
-  );
-  const selected = visible.filter(row => selectedKeys.includes(row.key));
+  // Selection is explicit and survives a segment change: a row stays selected
+  // when the operator looks at another segment.
+  const selected = rows.filter(row => selectedKeys.includes(row.key));
   const extractableSelected = selected.filter(isArchiveOnly);
-  // The bulk count, the bulk disabled state and the detail pane's door are one
+  // The bulk count, the bulk disabled state and the inspector's door are one
   // predicate: `canOfferEnrich` is the single answer to "would this row be sent",
-  // so a row the bar counts is a row the detail pane offers, and neither drifts.
+  // so a row the bar counts is a row the inspector offers, and neither drifts.
   const enrichableSelected = selected.filter(canOfferEnrich);
   // Nothing sendable: the bar says why in the selected rows' own words. Each
   // row's sentence is decided by the predicates that refused its doors
@@ -234,21 +274,40 @@ export default function BundleReviewView({
   const enrichNoneLine =
     selected.length > 0 && enrichableSelected.length === 0 ? bulkEnrichNoneLine(selected) : null;
   const stale = report?.stale_dismissals ?? [];
-  const activeRow = filtered.find(row => row.key === activeKey) ?? null;
+  const activeRow = visible.find(row => row.key === activeKey) ?? null;
   const activeShapeName = activeRow ? activeShape(activeRow, chosenShape[activeRow.key]) : "";
   // The row-and-shape identity the guided panel is opened under.
   const guidedKey = activeRow === null ? "" : `${activeRow.key}/${activeShapeName}`;
+
+  const allVisibleSelected =
+    visible.length > 0 && visible.every(row => selectedKeys.includes(row.key));
+  const someVisibleSelected = visible.some(row => selectedKeys.includes(row.key));
+  const selectAll = {
+    checked: allVisibleSelected,
+    indeterminate: !allVisibleSelected && someVisibleSelected,
+    onChange: () => {
+      if (allVisibleSelected) {
+        const shown = new Set(visible.map(row => row.key));
+        setSelectedKeys(previous => previous.filter(key => !shown.has(key)));
+        return;
+      }
+      setSelectedKeys(previous => [
+        ...previous,
+        ...visible.filter(row => !previous.includes(row.key)).map(row => row.key),
+      ]);
+    },
+  };
 
   // The active key, not an index: a refetch reorders rows and an index would
   // silently point at a different bundle after every mutation.
   React.useEffect(() => {
     const restoreFocus = listHadFocusRef.current || asideHadFocusRef.current;
-    if (filtered.length === 0) {
+    if (visible.length === 0) {
       if (activeKey !== null) setActiveKey(null);
-      // Neither the listbox nor the aside renders a row here, so the queue's own
-      // region is the only honest home. Both flags are consumed: a later filter
-      // chip that empties the list must not have its caret stolen by a flag left
-      // standing.
+      // Neither the table nor the aside renders a row here, so the queue's own
+      // region is the only honest home. Both flags are consumed: a later segment
+      // change that empties the list must not have its caret stolen by a flag
+      // left standing.
       if (restoreFocus) {
         asideHadFocusRef.current = false;
         listHadFocusRef.current = false;
@@ -256,13 +315,13 @@ export default function BundleReviewView({
       }
       return;
     }
-    const index = filtered.findIndex(row => row.key === activeKey);
+    const index = visible.findIndex(row => row.key === activeKey);
     if (index >= 0) {
       lastIndexRef.current = index;
       return;
     }
-    const nextIndex = Math.min(lastIndexRef.current, filtered.length - 1);
-    const nextKey = filtered[nextIndex].key;
+    const nextIndex = Math.min(lastIndexRef.current, visible.length - 1);
+    const nextKey = visible[nextIndex].key;
     lastIndexRef.current = nextIndex;
     setActiveKey(nextKey);
     // The rows are already committed, so this focuses the replacement row before
@@ -274,7 +333,7 @@ export default function BundleReviewView({
       asideHadFocusRef.current = false;
       rowRefs.current.get(nextKey)?.focus();
     }
-  }, [filtered, activeKey]);
+  }, [visible, activeKey]);
 
   const toggleSelection = (key: string) => {
     setSelectedKeys(prev =>
@@ -344,10 +403,9 @@ export default function BundleReviewView({
     openExtract(extractTargets(extractableSelected), activeKey);
   };
 
-  // Shared by the dialog and the detail pane's own `ArchiveExtractAction`, so the
-  // two doors cannot settle, or report, differently. `afterExtract` waits for the
-  // library walk to register the extracted files and then refetches: the hook
-  // owns the refetch, so this view never calls `refresh` for it.
+  // The dialog's settle: `afterExtract` waits for the library walk to register
+  // the extracted files and then refetches. The hook owns the refetch, so this
+  // view never calls `refresh` for it.
   const handleExtracted = (results: ArchiveExtractResult[]) => {
     // `files > 0` is the direct test of "something was written": a junk-only
     // archive answers `files: 0` with `already_present: false`, so filtering on
@@ -402,24 +460,58 @@ export default function BundleReviewView({
     void state.enrich([activeRow.key]);
   };
 
-  const showDismissedToggle = visibilityToggle("Show dismissed", showDismissed, setShowDismissed);
-  const showCreatedToggle = visibilityToggle("Show created", showCreated, setShowCreated);
-
   const notices = (
     <>
       {report?.truncated && (
         <p className="review-notice">
           {/* The report's own array, not the filtered view: the shortfall this
-              sentence names is the server's `limit`, and the filter chips are the
-              operator's choice, already said by the summary beside the list. */}
+              sentence names is the server's `limit`, and the segment bar is the
+              operator's choice, already said by the counts beside it. */}
           {truncationLine(rows.length, report.counts.offered, report.counts.withheld)}
         </p>
       )}
       {stale.length > 0 && <p className="review-notice">{staleDismissalsLine(stale.length)}</p>}
-      {report && <DuplicateArchivesPanel report={report} />}
-      {report && <ScanFidelityNotice report={report} />}
     </>
   );
+
+  const hasDuplicates = (report?.duplicates?.length ?? 0) > 0;
+  const hasRefusals = (report?.refused?.length ?? 0) > 0;
+  const meta =
+    report === null ? undefined : (
+      <>
+        <span className="review-detected num">
+          {detectedLine({ at: state.lastRefreshedAt, ...summaryFromRows(rows) })}
+        </span>
+        {hasDuplicates && (
+          <>
+            {" \u00b7 "}
+            <button
+              ref={duplicatesLinkRef}
+              type="button"
+              className="review-meta-link"
+              aria-expanded={open === "duplicates"}
+              onClick={() => setOpen(open === "duplicates" ? null : "duplicates")}
+            >
+              {duplicatesLinkLabel(report)}
+            </button>
+          </>
+        )}
+        {hasRefusals && (
+          <>
+            {" \u00b7 "}
+            <button
+              ref={refusedLinkRef}
+              type="button"
+              className="review-meta-link"
+              aria-expanded={open === "refused"}
+              onClick={() => setOpen(open === "refused" ? null : "refused")}
+            >
+              {refusedLinkLabel(report)}
+            </button>
+          </>
+        )}
+      </>
+    );
 
   let body: React.ReactNode;
   if (!report) {
@@ -441,149 +533,158 @@ export default function BundleReviewView({
     }
   } else if (rows.length === 0) {
     body = <p className="review-empty">No vendor bundles were detected.</p>;
-  } else if (visible.length === 0) {
-    // Rows exist but are hidden, and which ones changes what the queue should
-    // say. Each branch keeps the toggle that is its way out on screen, so the
-    // instruction always has its control.
-    const reason = hiddenReason(rows);
-    body = (
-      <>
-        <div className="review-toolbar">
-          {reason !== "dismissed" && showCreatedToggle}
-          {reason !== "created" && showDismissedToggle}
-        </div>
-        <p className="review-empty">{HIDDEN_COPY[reason]}</p>
-        {HIDDEN_HINT[reason] && <p className="review-empty">{HIDDEN_HINT[reason]}</p>}
-      </>
-    );
   } else {
+    const filteredEmpty = visible.length === 0;
+    const emptyLine =
+      segment !== "all" && confidence === "any" && query === ""
+        ? "No bundles in this segment."
+        : "No bundles match this filter.";
     body = (
       <>
+        {report && <DuplicateArchivesPanel report={report} open={open === "duplicates"} />}
+        {report && <ScanFidelityNotice report={report} open={open === "refused"} />}
+        <BundleFilterBar
+          segment={segment}
+          onSegment={setSegment}
+          counts={counts}
+          confidence={confidence}
+          onConfidence={setConfidence}
+          query={query}
+          onQuery={setQuery}
+        />
+        {/* The bar renders nothing without a selection, so it sits here rather
+            than behind a capability check. */}
         <BundleBulkBar
-          filter={filter}
-          onFilter={setFilter}
-          showDismissed={showDismissed}
-          showCreated={showCreated}
-          onShowDismissed={setShowDismissed}
-          onShowCreated={setShowCreated}
-          shown={filtered.length}
-          visible={visible.length}
           canContribute={canContribute}
           selected={selected}
           extractableCount={extractableSelected.length}
           enrichableCount={enrichableSelected.length}
           enrichNoneLine={enrichNoneLine}
           actionsLocked={actionsLocked}
-          onSelectAll={() => setSelectedKeys(filtered.map(row => row.key))}
           onClearSelection={() => setSelectedKeys([])}
           onExtract={extractSelected}
           onEnrich={enrichSelected}
           onDismiss={dismissSelected}
           selectionCount={selectionCountLine(selected.length)}
         />
-        {/* Filtered empty is a third state: the rows exist, the filter hid them.
-            Say so, and give the way back instead of a dead list. */}
-        {filtered.length === 0 && (
-          <div className="review-toolbar">
-            <p className="review-empty">No bundles match this filter.</p>
-            <button type="button" className="review-filter" onClick={() => setFilter("all")}>
-              Clear filters
-            </button>
-          </div>
-        )}
         {/* `review-notice` rather than a new class: the stylesheet owns the
-            queue's notice chrome, and this ticket's scope does not reach
-            `index.css`. */}
+            queue's notice chrome. */}
         {(settling || settleTimedOut) && (
           <p role="status" aria-live="polite" className="review-notice">
             {settling ?? SETTLE_TIMEOUT_LINE}
           </p>
         )}
-        <div className="review-layout">
-          <BundleQueueList
-            rows={filtered}
-            selectedKeys={selectedKeys}
-            activeKey={activeKey}
-            canContribute={canContribute}
-            actionsLocked={actionsLocked}
-            theme={theme}
-            rowRefs={rowRefs}
-            lastIndexRef={lastIndexRef}
-            onActivate={setActiveKey}
-            onToggleSelection={toggleSelection}
-            onExtract={row => openExtract(extractTargets([row]), row.key)}
-            onFocusChange={inside => {
-              listHadFocusRef.current = inside;
-            }}
-          />
-          <aside
-            className="review-detail"
-            aria-label="Bundle details"
-            // React's onFocus/onBlur are focusin/focusout, so they bubble: a
-            // focus anywhere in this subtree sets the flag, which is the point.
-            onFocus={() => {
-              asideHadFocusRef.current = true;
-            }}
-            onBlur={event => {
-              const next = event.relatedTarget;
-              if (next instanceof Node && event.currentTarget.contains(next)) return;
-              asideHadFocusRef.current = false;
-            }}
-          >
-            <BundleDetailPanel
-              row={activeRow}
+        {filteredEmpty ? (
+          <div className="review-toolbar">
+            <p className="review-empty">{emptyLine}</p>
+            <button
+              type="button"
+              className="review-filter"
+              onClick={() => {
+                setSegment("all");
+                setConfidence("any");
+                setQuery("");
+              }}
+            >
+              Show all bundles
+            </button>
+          </div>
+        ) : (
+          <div className="review-layout">
+            <BundleQueueList
+              rows={visible}
+              scrollElementRef={scrollElementRef}
+              selectedKeys={selectedKeys}
+              activeKey={activeKey}
               canContribute={canContribute}
-              canScan={canScan}
-              scan={scan}
-              nameValue={
-                activeRow === null ? "" : names[activeRow.key] ?? activeRow.name_suggestion
-              }
-              name={activeRow === null ? "" : typedName(names, activeRow)}
-              shape={activeRow === null ? undefined : chosenShape[activeRow.key]}
-              excluded={activeRow === null ? [] : excludedGroups[activeRow.key] ?? []}
-              guidedOpen={canContribute && guidedForKey === guidedKey}
               actionsLocked={actionsLocked}
               theme={theme}
-              onNameChange={value => {
-                if (activeRow === null) return;
-                setNames(prev => ({ ...prev, [activeRow.key]: value }));
+              rowRefs={rowRefs}
+              lastIndexRef={lastIndexRef}
+              selectAll={selectAll}
+              onActivate={setActiveKey}
+              onToggleSelection={toggleSelection}
+              onExtract={row => openExtract(extractTargets([row]), row.key)}
+              onFocusChange={inside => {
+                listHadFocusRef.current = inside;
               }}
-              onChooseShape={shape => {
-                if (activeRow === null) return;
-                chooseShape(activeRow, shape);
-              }}
-              onToggleGroupExclusion={(name, include) => {
-                if (activeRow === null) return;
-                toggleGroupExclusion(activeRow.key, name, include);
-              }}
-              onOpenGuided={() => setGuidedForKey(guidedKey)}
-              onDismiss={dismissActive}
-              onEnrich={enrichActive}
-              onExtracted={handleExtracted}
-              onArranged={handleArranged}
-              onArchiveCreated={handleArchiveCreated}
-              onCreated={handleCreated}
-              onScanChanged={onScanChanged}
-              onUnauthorized={onUnauthorized}
             />
-          </aside>
-        </div>
+            <aside
+              className="review-detail"
+              aria-label="Bundle details"
+              // React's onFocus/onBlur are focusin/focusout, so they bubble: a
+              // focus anywhere in this subtree sets the flag, which is the point.
+              onFocus={() => {
+                asideHadFocusRef.current = true;
+              }}
+              onBlur={event => {
+                const next = event.relatedTarget;
+                if (next instanceof Node && event.currentTarget.contains(next)) return;
+                asideHadFocusRef.current = false;
+              }}
+            >
+              <BundleDetailPanel
+                row={activeRow}
+                position={
+                  activeRow === null
+                    ? 0
+                    : visible.findIndex(row => row.key === activeRow.key) + 1
+                }
+                total={visible.length}
+                canContribute={canContribute}
+                canScan={canScan}
+                scan={scan}
+                nameValue={
+                  activeRow === null ? "" : names[activeRow.key] ?? activeRow.name_suggestion
+                }
+                name={activeRow === null ? "" : typedName(names, activeRow)}
+                shape={activeRow === null ? undefined : chosenShape[activeRow.key]}
+                excluded={activeRow === null ? [] : excludedGroups[activeRow.key] ?? []}
+                guidedOpen={canContribute && guidedForKey === guidedKey}
+                actionsLocked={actionsLocked}
+                theme={theme}
+                onNameChange={value => {
+                  if (activeRow === null) return;
+                  setNames(prev => ({ ...prev, [activeRow.key]: value }));
+                }}
+                onChooseShape={shape => {
+                  if (activeRow === null) return;
+                  chooseShape(activeRow, shape);
+                }}
+                onToggleGroupExclusion={(name, include) => {
+                  if (activeRow === null) return;
+                  toggleGroupExclusion(activeRow.key, name, include);
+                }}
+                onOpenGuided={() => setGuidedForKey(guidedKey)}
+                onDismiss={dismissActive}
+                onEnrich={enrichActive}
+                onArranged={handleArranged}
+                onArchiveCreated={handleArchiveCreated}
+                onCreated={handleCreated}
+                onScanChanged={onScanChanged}
+                onUnauthorized={onUnauthorized}
+              />
+            </aside>
+          </div>
+        )}
       </>
     );
   }
+
+  const awaitingCount = report?.truncated ? null : counts.awaiting;
 
   return (
     <ReviewQueueView
       title="Bundles to confirm"
       explanation="Folders that look like one download each: a Thingiverse README and licence, sibling docs, or a model/image/text mix. Detection writes nothing - creating a project is a separate, explicit step."
-      count={bundleBadgeCount(report)}
-      countTitle={describeQueueCount("bundles", bundleBadgeCount(report))}
+      count={awaitingCount}
+      countSuffix="awaiting"
+      countTitle={describeQueueCount("bundles", awaitingCount)}
+      refreshLabel="Detect again"
+      meta={meta}
       // The empty-queue step of the focus ladder focuses this landmark: a row
       // that vanished with nothing to replace it leaves no other home.
       rootRef={queueRootRef}
-      // The big count is what still needs a decision; this line carries the
-      // whole walk's totals, the way the old Settings card's aggregate did.
-      summary={report === null ? undefined : headline(report.counts)}
       lastRefreshedAt={state.lastRefreshedAt}
       onRefresh={refreshNow}
       refreshing={loading || busy}

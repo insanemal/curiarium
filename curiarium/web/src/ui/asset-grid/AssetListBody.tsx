@@ -1,9 +1,10 @@
-import type { ReactElement } from "react";
+import type { ReactElement, TableHTMLAttributes } from "react";
 
 import type { Asset } from "../../lib/api";
 import type { VirtualRowsResult } from "../useVirtualRows";
 import type { SortDir, SortKey } from "./assetGridMeta";
 import AssetRow, { type AssetRowProps } from "./AssetRow";
+import VirtualTable, { type VirtualTableColumn } from "./VirtualTable";
 
 type Props = {
   /** Virtualization result from the root, in `list` mode; its refs attach verbatim. */
@@ -79,21 +80,25 @@ export function columnsFor(variant: "library" | "project"): readonly Column[] {
   return variant === "project" ? PROJECT_COLUMNS : LIBRARY_COLUMNS;
 }
 
+/** `Column` is the Asset table's own vocabulary; the shell wants its generic
+ *  column shape, so the sort key and its spoken label are mapped once here. */
+function virtualColumns(columns: readonly Column[]): readonly VirtualTableColumn[] {
+  return columns.map(column => ({
+    key: column.key,
+    label: column.label,
+    className: column.className,
+    ...(column.sortable === undefined
+      ? {}
+      : { sortKey: column.sortable, sortLabel: column.label }),
+  }));
+}
+
 /**
- * The Library's list view: a real `<table>`, virtualised by the SAME hook the
- * grid uses.
- *
- * It is a table and not a div soup because the thing has columns: a screen
- * reader announces "Size, 446 MB" instead of reading a row of loose text. The
- * virtualiser is the grid's, driven in `list` mode, so the list inherits every
- * scroll, measurement, retention and re-anchoring behaviour the grid earned -
- * including the focus pin that stops a row unmounting under a keyboard user
- * mid-interaction.
- *
- * The two spacers are `<tr>`s spanning every column. A `<tbody>` cannot hold a
- * bare height, so a spacer is a real row with an `aria-hidden` cell; it is the
- * smallest lie that keeps the scroll height exact. The body has no gap: list
- * rows are separated by their own border, which is why `virtual.gap` is 0 here.
+ * The Library's list view: the shared `VirtualTable` shell with the Asset row
+ * component and one of two column sets. The shell owns the table, the header,
+ * the spacers and the virtualiser's refs (see `VirtualTable` for why those are
+ * shaped the way they are); this component owns what an asset row IS: the
+ * columns and the `<AssetRow>` it paints.
  *
  * `variant` is a column set, not a second component: the project page mounts
  * this table, the same `.table` / `.namecell` / `.rowthumb` / `tr.is-selected`
@@ -111,65 +116,35 @@ export default function AssetListBody({
   groupOf,
 }: Props): ReactElement {
   const columns = columnsFor(variant);
-  const columnCount = columns.length;
+  const items = renderedRows
+    .map(row => row[0])
+    .filter((item): item is Asset => item !== undefined);
 
-  const indicator = (key: string): string => {
-    if (key !== sortKey) return "";
-    return sortDir === "asc" ? " \u2191" : " \u2193";
-  };
+  // The DOM keeps its historical `data-asset-table="true"` value: the attribute
+  // is a marker, and the tests select it by presence.
+  const tableProps = {
+    "data-asset-table": true,
+    "data-asset-table-variant": variant,
+  } as TableHTMLAttributes<HTMLTableElement>;
 
   return (
-    <div ref={virtual.setGridWrapRef} data-virtual-grid data-virtual-list>
-      <table className="table" data-asset-table data-asset-table-variant={variant}>
-        <thead>
-          <tr>
-            {columns.map(column => (
-              <th key={column.key} className={column.className} scope="col">
-                {column.sortable !== undefined ? (
-                  <button
-                    type="button"
-                    className="sort"
-                    onClick={() => onSort(column.sortable as SortKey)}
-                    aria-label={`Sort by ${column.label}`}
-                  >
-                    {column.label}
-                    {indicator(column.key)}
-                  </button>
-                ) : (
-                  column.label
-                )}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {virtual.startRow > 0 && (
-            <tr data-virtual-spacer="top" aria-hidden="true">
-              <td colSpan={columnCount} style={{ height: virtual.topSpacer }} />
-            </tr>
-          )}
-          {renderedRows.map((row, offset) => {
-            const item = row[0];
-            if (!item) return null;
-            const rowIndex = virtual.startRow + offset;
-            return (
-              <AssetRow
-                key={item.id}
-                {...rowProps(item)}
-                variant={variant}
-                groupLabel={groupOf === undefined ? undefined : groupOf(item)}
-                rowIndex={rowIndex}
-                rowRef={virtual.setRowRef(rowIndex)}
-              />
-            );
-          })}
-          {virtual.endRow >= 0 && virtual.endRow < virtual.rowCount - 1 && (
-            <tr data-virtual-spacer="bottom" aria-hidden="true">
-              <td colSpan={columnCount} style={{ height: virtual.bottomSpacer }} />
-            </tr>
-          )}
-        </tbody>
-      </table>
-    </div>
+    <VirtualTable
+      virtual={virtual}
+      rows={items}
+      rowKey={item => item.id}
+      columns={virtualColumns(columns)}
+      cellCount={columns.length}
+      sort={{ key: sortKey, dir: sortDir, onSort: key => onSort(key as SortKey) }}
+      tableProps={tableProps}
+      renderRow={(item, rowIndex, rowRef) => (
+        <AssetRow
+          {...rowProps(item)}
+          variant={variant}
+          groupLabel={groupOf === undefined ? undefined : groupOf(item)}
+          rowIndex={rowIndex}
+          rowRef={rowRef}
+        />
+      )}
+    />
   );
 }

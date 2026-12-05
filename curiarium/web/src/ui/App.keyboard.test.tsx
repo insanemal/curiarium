@@ -22,8 +22,8 @@ import { DRAWER_TABBABLE_SELECTOR, tabbableIn } from "../lib/focusTrap";
 // shell.
 const { layout } = vi.hoisted(() => ({ layout: { narrow: false } }));
 
-/** The bundle report every mount reads. One row, so the queue renders a listbox
- *  to walk; a test that needs an empty queue says so. */
+/** The bundle report every mount reads. Two rows, so the queue renders a table
+ *  to walk; a test that needs a different queue says so. */
 const bundleState = vi.hoisted(() => ({ rows: [] as unknown[] }));
 
 function bundleReport() {
@@ -93,6 +93,25 @@ function bundleRow() {
   };
 }
 
+/** One archive-only bundle: a zip with no folder beside it, so the row's own
+ *  door is extracting it in place and Enter is that door's keyboard
+ *  equivalent. */
+function archiveRow() {
+  return {
+    ...bundleRow(),
+    key: "import/Zip",
+    rel_path: "import/Zip",
+    title: "Zip only",
+    name_suggestion: "Zip only",
+    status: "blocked",
+    blocked_reason: "archive_only",
+    archive: { rel_path: "import/Zip.zip", twin_verified: false },
+    assets_total: 0,
+    assets_registered: 0,
+    matches: [],
+  };
+}
+
 vi.mock("./useNarrowLayout", () => ({ useNarrowLayout: () => layout.narrow }));
 
 // The barrel has to carry every name App's and Sidebar's import graph reaches.
@@ -158,6 +177,33 @@ vi.mock("../lib/api/trash", () => ({
 vi.mock("../lib/api/operations", async importOriginal => ({
   ...(await importOriginal<typeof import("../lib/api/operations")>()),
   listOperations: vi.fn(async () => []),
+  // The keyboard pass below walks TWO doors that plan the moment they mount (the
+  // archive row's extract-and-create panel and the extract dialog's entry
+  // picker). A plan is not this file's subject and this suite reaches no network,
+  // so the plan is answered here, shaped the way the wire shapes one.
+  planOperation: vi.fn(async () => ({
+    plan_id: "plan-keyboard",
+    workflow: "extract",
+    target: "import/Zip.zip",
+    steps: [{ index: 0, op: "extract", summary: "extract 1 archive" }],
+    review: {
+      workflow: "extract",
+      target: "import/Zip.zip",
+      moves: 0,
+      creates: 0,
+      adopts: 0,
+      deletes: 0,
+      members: 1,
+      groups: [],
+      entries: [],
+      cover: null,
+      excluded: [],
+      existing_project_id: null,
+      existing_project_name: null,
+      move_list: [],
+      projects: [],
+    },
+  })),
 }));
 
 vi.mock("../lib/settings", async importOriginal => ({
@@ -369,18 +415,21 @@ describe("the shell's keyboard pass (AC-4)", () => {
     );
   });
 
-  it("walks tabs -> queue -> row -> panel with one tab stop at each stage", async () => {
+  it("walks tabs -> segments -> grid -> panel with one tab stop at each stage", async () => {
     // The whole point of one queue: the operator Tab reaches the tab strip, then
-    // the listbox, then the row, then the pane's controls - and NOTHING inside a
-    // `role="option"` is a stop of its own, so a queue of a hundred rows never
-    // costs a hundred Tabs.
-    bundleState.rows = [bundleRow()];
+    // the segmented control, then the table's single roving row, then the pane's
+    // controls - and NOTHING inside a `tr[data-bundle-row]` is a stop of its own,
+    // so a queue of a hundred rows never costs a hundred Tabs. The header's
+    // select-all box IS a real stop; the data rows contribute exactly one
+    // between them.
+    bundleState.rows = [bundleRow(), archiveRow()];
     try {
       render(<App />);
       fireEvent.click(await screen.findByRole("link", { name: "Review" }));
 
-      const listbox = await screen.findByRole("listbox", { name: "Bundles to confirm" });
+      const grid = await screen.findByRole("grid", { name: "Bundles to confirm" });
       const tablist = screen.getByRole("tablist", { name: "Review" });
+      const segments = screen.getByRole("radiogroup", { name: "Show" });
       const panel = screen.getByRole("complementary", { name: "Bundle details" });
 
       // Stage 1 - the tab strip: one roving tab, in the strip.
@@ -388,31 +437,83 @@ describe("the shell's keyboard pass (AC-4)", () => {
       expect(tabStops).toHaveLength(1);
       expect(tabStops[0].getAttribute("role")).toBe("tab");
 
-      // Stage 2 - the queue: the listbox itself is not a stop; its roving row is,
-      // and it is the only one. The option is a stop only because it carries
-      // `tabindex="0"`, which is the roving row the selector is asked for.
-      const rowStops = tabbableIn(listbox, `${DRAWER_TABBABLE_SELECTOR}, [role="option"][tabindex="0"]`);
-      expect(rowStops).toHaveLength(1);
-      const options = within(listbox).getAllByRole("option");
-      expect(rowStops[0]).toBe(options.find(option => option.getAttribute("tabindex") === "0"));
+      // Stage 2 - the segmented control: the same one-tab-stop rule, one roving
+      // radio, and it is the selected one.
+      const segmentStops = tabbableIn(segments, DRAWER_TABBABLE_SELECTOR);
+      expect(segmentStops).toHaveLength(1);
+      expect(segmentStops[0].getAttribute("role")).toBe("radio");
+      expect(segmentStops[0].getAttribute("aria-checked")).toBe("true");
 
-      // Nothing focusable inside ANY option, at any depth.
-      for (const option of options) {
+      // Stage 3 - the table. Two data rows, ONE stop between them; the header's
+      // select-all box is a stop of its own, which is why the assertion is about
+      // the rows and not about the whole grid.
+      const selectAllBox = within(grid).getByRole("checkbox", { name: "Select all rows shown" });
+      const rowStops = Array.from(
+        grid.querySelectorAll<HTMLElement>('tr[data-bundle-row][tabindex="0"]'),
+      );
+      expect(rowStops).toHaveLength(1);
+      const dataRows = Array.from(grid.querySelectorAll<HTMLElement>("tr[data-bundle-row]"));
+      expect(dataRows).toHaveLength(2);
+      expect(rowStops[0]).toBe(dataRows[0]);
+      // The box and only the box: no data row appears in the tabbable list.
+      expect(tabbableIn(grid, DRAWER_TABBABLE_SELECTOR)).toEqual([selectAllBox]);
+
+      // Nothing focusable inside ANY data row, at any depth.
+      for (const row of dataRows) {
         expect(
-          option.querySelectorAll(
+          row.querySelectorAll(
             'button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])',
           ),
         ).toHaveLength(0);
       }
 
-      // Stage 3 - the pane owns the controls, and every one of them is a real
-      // stop: the name field, the shape radios, the create door and the rest.
+      // Stage 4 - the aside owns the controls: the name field and the row's one
+      // primary door, named for the outcome rather than the subsystem.
       const panelStops = tabbableIn(panel, DRAWER_TABBABLE_SELECTOR);
-      expect(panelStops.length).toBeGreaterThan(0);
       expect(panelStops).toContain(screen.getByRole("textbox", { name: "Name for Moai" }));
-      expect(panelStops).toContain(
-        screen.getByRole("button", { name: "Create project from this match" }),
+      expect(within(panel).getByRole("button", { name: "Create project" })).toBeTruthy();
+
+      // --- The keyboard pass itself (AC-6), on the real table ---
+      const activeRow = (): HTMLElement => {
+        const row = grid.querySelector<HTMLElement>('tr[data-bundle-row][aria-current="true"]');
+        if (!row) throw new Error("no active row");
+        return row;
+      };
+      const activeKey = (): string | null => activeRow().getAttribute("data-bundle-row");
+
+      expect(activeKey()).toBe("import/Moai");
+      expect(activeRow().getAttribute("tabindex")).toBe("0");
+
+      // ArrowDown and `j` are the same gesture: they move the active row, and
+      // the one tab stop moves with it.
+      fireEvent.keyDown(activeRow(), { key: "ArrowDown" });
+      expect(activeKey()).toBe("import/Zip");
+      fireEvent.keyDown(activeRow(), { key: "k" });
+      expect(activeKey()).toBe("import/Moai");
+      fireEvent.keyDown(activeRow(), { key: "j" });
+      expect(activeKey()).toBe("import/Zip");
+      const stopsAfterMove = grid.querySelectorAll<HTMLElement>(
+        'tr[data-bundle-row][tabindex="0"]',
       );
+      expect(stopsAfterMove).toHaveLength(1);
+      expect(stopsAfterMove[0]).toBe(activeRow());
+
+      // Space is bulk selection: the row is selected and the bar that feeds the
+      // write appears. It is absent before that, so the appearance is the
+      // assertion.
+      expect(screen.queryByRole("group", { name: "Bundle actions" })).toBeNull();
+      fireEvent.keyDown(activeRow(), { key: " " });
+      expect(activeRow().getAttribute("aria-selected")).toBe("true");
+      expect(await screen.findByRole("group", { name: "Bundle actions" })).toBeTruthy();
+
+      // Enter on an archive-only row is the status badge's keyboard equivalent.
+      fireEvent.keyDown(activeRow(), { key: "Enter" });
+      expect(await screen.findByRole("dialog", { name: "Extract Zip only" })).toBeTruthy();
+
+      // Escape closes it and hands the caret back to the row that opened it.
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(document.activeElement).toBe(activeRow());
     } finally {
       bundleState.rows = [];
     }

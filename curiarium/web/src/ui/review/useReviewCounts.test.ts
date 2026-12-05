@@ -140,10 +140,6 @@ function makeState(report: BundleReport | null): BundleDetectState {
     busy: false,
     error: null,
     lastRefreshedAt: null,
-    showDismissed: false,
-    setShowDismissed: () => undefined,
-    showCreated: false,
-    setShowCreated: () => undefined,
     refresh: async () => undefined,
     dismiss: async () => undefined,
     // Source-page enrichment is the queue view's concern; these fixtures never
