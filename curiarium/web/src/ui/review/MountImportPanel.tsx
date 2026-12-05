@@ -5,6 +5,7 @@ import {
   formatTime,
   isFailure,
   modeLabel,
+  neverRan,
   reason,
   rejectedNote,
   statusLabel,
@@ -19,6 +20,12 @@ const MAX_VISIBLE_ERRORS = 5;
  *  and a line of zeros would be a claim the server has not made. */
 const COUNTERS_LATER =
   "The walk's counters are reported when it finishes: the operations ledger records a run's totals with its result, not while it runs.";
+
+/** The one sentence the panel owes before any walk has run, shared by the two
+ *  shapes of that state: no row read yet (`status === null`) and the empty row
+ *  the API answers in its place (`status.status === null`). */
+const NEVER_RAN =
+  "No mounted import has run. Imports from mounted folders appear here while they walk.";
 
 function timingLine(status: MountImportStatus): string {
   const started = formatTime(status.started_at);
@@ -93,6 +100,10 @@ function FinishedWalk({ status }: { status: MountImportStatus }) {
  * already carries the title, count and Refresh, so this panel only states the
  * walk itself - and, before any walk has ever run, one idle line saying so.
  *
+ * "Never run" is the empty ledger row too: with no `mount-import` operation the
+ * API answers a status whose own `status` is null, and its zeroed counters are
+ * not a walk that found nothing, so that row reads as the idle line alone.
+ *
  * The walk is an operation in the shared ledger now, so the copy says so: there
  * is no run history to page and no live overlay to fill in, only one row whose
  * step reports its totals when it finishes.
@@ -100,16 +111,18 @@ function FinishedWalk({ status }: { status: MountImportStatus }) {
 export default function MountImportPanel({ state }: { state: MountImportState }) {
   const { status, loading, error } = state;
   const walking = status !== null && status.running;
+  const emptyLedger = status !== null && neverRan(status);
 
   return (
     <div className="review-panel">
       {walking && <RunningWalk status={status} />}
-      {status && !walking && (
+      {status && !walking && !emptyLedger && (
         <div className="flex flex-col gap-1">
           <p className="text-sm font-medium">No walk currently running</p>
           <FinishedWalk status={status} />
         </div>
       )}
+      {emptyLedger && <p className="text-sm opacity-70">{NEVER_RAN}</p>}
       {!status && loading && <p className="text-sm">Loading the mount import...</p>}
       {!status && !loading && error && (
         <div className="flex flex-col gap-1">
@@ -126,11 +139,7 @@ export default function MountImportPanel({ state }: { state: MountImportState })
           </div>
         </div>
       )}
-      {!status && !loading && !error && (
-        <p className="text-sm opacity-70">
-          No mounted import has run. Imports from mounted folders appear here while they walk.
-        </p>
-      )}
+      {!status && !loading && !error && <p className="text-sm opacity-70">{NEVER_RAN}</p>}
     </div>
   );
 }

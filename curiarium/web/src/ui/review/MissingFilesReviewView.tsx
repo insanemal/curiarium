@@ -46,22 +46,38 @@ function scanWhen(scan: LibraryScanStatus | null): string | null {
 }
 
 /**
+ * What the last completed scan counted, in the header's own grammar. A run with
+ * no recorded finish counted nothing it can claim, so it contributes no
+ * counters - an unfinished walk is not evidence about the disk.
+ */
+function scanCounters(scan: LibraryScanStatus | null): string | null {
+  if (!scan || scan.finished_at == null) return null;
+  return `${scan.registered} new · ${scan.known} known · ${scan.missing} missing · ${scan.failed} failed`;
+}
+
+/**
  * What the header may claim, per scan outcome. Only a whole-library run that
  * finished with no failures may claim completeness, so a folder-scoped run
  * names the folder it walked and says what that leaves out. A run without a
  * finish time is `unknown`, so no coverage claim is made for it.
+ *
+ * The counters are folded in here rather than printed beside the header: one
+ * sentence states the scan once, and the scope of it once. An unfinished run
+ * contributes no counters, so the middle segment is absent rather than empty.
  */
 function scanLabel(scan: LibraryScanStatus | null, outcome: MissingScanOutcome): string {
   // A completed outcome always has a finish time (`scanOutcome` guarantees it);
   // the fallback only keeps the type honest without ever being reached.
   const when = scanWhen(scan) ?? "at an unknown time";
+  const counters = scanCounters(scan);
+  const counted = counters === null ? "" : `${counters} · `;
   switch (outcome) {
     case "clean":
-      return `Last scan ${when} walked the whole library; every check passed`;
+      return `Last scan ${when} · ${counted}walked the whole library; every check passed`;
     case "failed":
-      return `Last scan ${when} walked ${scan?.scope || "the whole library"} and could not check every file`;
+      return `Last scan ${when} · ${counted}walked ${scan?.scope || "the whole library"} and could not check every file`;
     case "partial":
-      return `Last scan ${when} walked ${scan?.scope || "one folder"}; files outside it were not checked`;
+      return `Last scan ${when} · ${counted}walked ${scan?.scope || "one folder"}; files outside it were not checked`;
     case "unknown":
       return "No completed scan is known for this session";
   }
@@ -111,6 +127,8 @@ export default function MissingFilesReviewView({
           state={state}
           canContribute={canContribute}
           surface="panel"
+          showStatus={false}
+          triggerVariant="secondary"
           onChanged={onScanChanged}
           onUnauthorized={onUnauthorized}
         />

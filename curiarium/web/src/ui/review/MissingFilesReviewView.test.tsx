@@ -285,9 +285,65 @@ describe("MissingFilesReviewView queue", () => {
     renderView();
 
     expect(screen.getByText(/Files you copied into the storage folder/)).toBeTruthy();
-    expect(
-      await screen.findByText("Last scan: 3 new, 1 known, 0 missing, 0 failed"),
-    ).toBeTruthy();
+    // The counters live in the header's one sentence now, not in a second line
+    // beside it.
+    expect((await headerLabel()).textContent).toMatch(
+      /^Last scan .+ · 3 new · 1 known · 0 missing · 0 failed · walked the whole library; every check passed$/,
+    );
+  });
+});
+
+describe("MissingFilesReviewView scan sheet", () => {
+  it("states the last scan once, counters and coverage in one header sentence", async () => {
+    // A row keeps the empty state (and its own scan action) off screen, so the
+    // counts below are the whole document's, not the header's.
+    listAssetsMock.mockResolvedValue({ items: [missingAsset], hasMore: false });
+    const { unmount } = renderView();
+
+    expect((await headerLabel()).textContent).toMatch(
+      /^Last scan .+ · 3 new · 1 known · 0 missing · 0 failed · walked the whole library; every check passed$/,
+    );
+    // The defect this guards: one scan stated three times became ONE sentence.
+    expect(document.body.textContent?.match(/Last scan/g)).toHaveLength(1);
+    expect(document.body.textContent).not.toContain("Walked:");
+    unmount();
+
+    listAssetsMock.mockResolvedValue({ items: [missingAsset], hasMore: false });
+    renderView({
+      state: makeState({
+        scan: makeStatus({ scope: "import/2-color_standing_cat_62536" }),
+      }),
+    });
+
+    const scoped = await headerLabel();
+    expect(scoped.textContent).toContain("import/2-color_standing_cat_62536");
+    expect(scoped.textContent).toMatch(/files outside it were not checked/);
+    expect(scoped.textContent).toMatch(/3 new · 1 known · 0 missing · 0 failed/);
+    expect(document.body.textContent?.match(/Last scan/g)).toHaveLength(1);
+    expect(document.body.textContent).not.toContain("Walked:");
+  });
+
+  it("weighs the panel's Rescan as secondary and the empty state's scan as primary", async () => {
+    listAssetsMock.mockResolvedValue({ items: [missingAsset], hasMore: false });
+    const { container, unmount } = renderView();
+
+    const panel = container.querySelector<HTMLElement>('[data-scan-surface="panel"]');
+    if (!panel) throw new Error("the scan panel is not rendered");
+    const panelButton = within(panel).getByRole("button", { name: "Rescan storage folder" });
+    expect(panelButton.className.split(" ")).toContain("btn-secondary");
+    expect(panelButton.className.split(" ")).not.toContain("btn-primary");
+    unmount();
+
+    // The empty state is not in a title row: its scan stays the surface's own
+    // primary action.
+    listAssetsMock.mockResolvedValue({ items: [], hasMore: false });
+    const second = renderView();
+    await screen.findByText("Every file an asset points at is on disk.");
+    const empty = second.container.querySelector<HTMLElement>('[data-scan-surface="empty"]');
+    if (!empty) throw new Error("the empty-state scan action is not rendered");
+    const emptyButton = within(empty).getByRole("button", { name: "Rescan storage folder" });
+    expect(emptyButton.className.split(" ")).toContain("btn-primary");
+    expect(emptyButton.className.split(" ")).not.toContain("btn-secondary");
   });
 });
 
@@ -457,15 +513,15 @@ describe("MissingFilesReviewView contribute permission", () => {
     );
 
     // The failure report is a read on the newest `library-scan` row, so a viewer
-    // keeps it; only the write disappears. Scoped to the panel because the queue
-    // carries its own sort and row controls.
+    // keeps it; only the write disappears. The queue's panel is not mounted for
+    // a viewer at all: it folds the status into the header, and a viewer has no
+    // control to put there, so an empty wrapper would be a landmine with a
+    // surface attribute and nothing in it.
     expect(screen.getByText("2 files failed")).toBeTruthy();
     expect(screen.getByText("a.stl: IntegrityError: duplicate name")).toBeTruthy();
     expect(screen.getByText("b.stl: IntegrityError: duplicate name")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Copy" })).toBeTruthy();
 
-    const panel = container.querySelector<HTMLElement>('[data-scan-surface="panel"]');
-    if (!panel) throw new Error("the scan panel is not rendered");
-    expect(within(panel).queryAllByRole("button")).toHaveLength(0);
+    expect(container.querySelector('[data-scan-surface="panel"]')).toBeNull();
   });
 });

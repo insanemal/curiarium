@@ -34,6 +34,20 @@ type Props = {
    * row passes its own folder key so the plan names what it will walk.
    */
   scope?: string;
+  /**
+   * Whether this surface states the last scan's own counters and what it
+   * walked. The missing queue's panel passes `false`: its header already folds
+   * both into one sentence, and a line that says the scope and the last scan a
+   * second time is the same fact printed three ways. The error line is NOT
+   * this flag's: a refusal's sentence must still reach the operator.
+   */
+  showStatus?: boolean;
+  /**
+   * The trigger's own weight in a title row: a secondary trigger is a queue
+   * whose primary action is a row, not the scan. The Library toolbar keeps the
+   * primary look it has always had.
+   */
+  triggerVariant?: "primary" | "secondary";
   /** The shell's one change signal, so a submitted scan is adopted by the
    *  active-work chip without a second poller. */
   onChanged?: () => void;
@@ -55,10 +69,15 @@ function scanScopeLine(scan: LibraryScanStatus): string | null {
 }
 
 /** Whether this surface has anything to say: either the role may scan or there
- *  is a read (a status or an error line) to report. Exported so a host can gate
- *  its own row instead of mounting one around an empty action. */
-export function hasScanSurface(state: LibraryScanState, canContribute: boolean): boolean {
-  return canContribute || state.scan !== null || (state.error ?? null) !== null;
+ *  is a read to report - the status line (when `showStatus`) or the error line,
+ *  which no flag removes. Exported so a host can gate its own row instead of
+ *  mounting one around an empty action. */
+export function hasScanSurface(
+  state: LibraryScanState,
+  canContribute: boolean,
+  showStatus = true,
+): boolean {
+  return canContribute || (showStatus && state.scan !== null) || (state.error ?? null) !== null;
 }
 
 /** The trigger's own words, per surface. The Library toolbar is the library-wide
@@ -76,6 +95,8 @@ export default function ScanStorageAction({
   canContribute,
   surface,
   scope = "",
+  showStatus = true,
+  triggerVariant = "primary",
   onChanged,
   onUnauthorized,
 }: Props) {
@@ -84,7 +105,7 @@ export default function ScanStorageAction({
   const coverage = scan ? scanScopeLine(scan) : null;
 
   // Nothing to say: no control for this role and no read to report.
-  if (!hasScanSurface(state, canContribute)) return null;
+  if (!hasScanSurface(state, canContribute, showStatus)) return null;
 
   return (
     <div className="flex items-center gap-3 flex-wrap" data-scan-surface={surface}>
@@ -95,6 +116,7 @@ export default function ScanStorageAction({
           canContribute={canContribute}
           variant="trigger"
           triggerLabel={triggerLabel(surface, Boolean(scan?.running))}
+          triggerVariant={triggerVariant}
           dataPrefix="scan"
           // A walk already holds the slot, so the door refuses rather than
           // queueing a second one the server would only refuse. That is a BUSY
@@ -106,8 +128,8 @@ export default function ScanStorageAction({
           onUnauthorized={onUnauthorized}
         />
       )}
-      {scan && <span className="text-xs opacity-80">{scanLine(scan)}</span>}
-      {scan && coverage && (
+      {showStatus && scan && <span className="text-xs opacity-80">{scanLine(scan)}</span>}
+      {showStatus && scan && coverage && (
         <span className="text-xs opacity-80" data-scan-scope>
           {coverage}
         </span>

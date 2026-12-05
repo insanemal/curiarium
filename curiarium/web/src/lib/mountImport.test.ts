@@ -7,6 +7,7 @@ import {
   formatTime,
   isFailure,
   modeLabel,
+  neverRan,
   reason,
   rejectedNote,
   statusLabel,
@@ -75,6 +76,58 @@ describe("isFailure", () => {
     expect(isFailure(makeStatus({ status: "done", outcome: "registered" }))).toBe(false);
     expect(isFailure(makeStatus({ status: "running", outcome: null }))).toBe(false);
     expect(isFailure(makeStatus({ status: "mystery", outcome: null }))).toBe(false);
+  });
+});
+
+describe("neverRan", () => {
+  it("is true for the empty status the API answers when the ledger holds no walk", () => {
+    expect(
+      neverRan(
+        makeStatus({
+          status: null,
+          running: false,
+          outcome: null,
+          mode: null,
+          root: null,
+          reason: null,
+          error: null,
+          started_at: null,
+          finished_at: null,
+          registered: 0,
+          known: 0,
+          ignored: 0,
+          failed: 0,
+          rejected: 0,
+          discovered: 0,
+          skipped: 0,
+          errors: [],
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it("is false for every recorded status, walking or ended", () => {
+    expect(neverRan(makeStatus({ status: "done", outcome: null }))).toBe(false);
+    expect(neverRan(makeStatus({ status: "failed", outcome: null }))).toBe(false);
+    expect(neverRan(makeStatus({ status: "cancelled", outcome: null }))).toBe(false);
+    expect(neverRan(makeStatus({ status: "queued", running: true, outcome: null }))).toBe(false);
+    expect(neverRan(makeStatus({ status: "running", running: true, outcome: null }))).toBe(false);
+  });
+
+  it("is false for a finished walk that counted nothing, because that walk did run", () => {
+    const foundNothing = makeStatus({
+      status: "done",
+      outcome: "registered",
+      registered: 0,
+      known: 0,
+      ignored: 0,
+      failed: 0,
+      rejected: 0,
+      discovered: 0,
+      skipped: 0,
+    });
+
+    expect(neverRan(foundNothing)).toBe(false);
   });
 });
 

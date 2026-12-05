@@ -150,7 +150,13 @@ function makeState(overrides: Partial<LibraryScanState> = {}): LibraryScanState 
 
 function renderAction(
   state: LibraryScanState,
-  props: { surface?: "library-toolbar" | "panel" | "empty" | "detail"; canContribute?: boolean; scope?: string } = {},
+  props: {
+    surface?: "library-toolbar" | "panel" | "empty" | "detail";
+    canContribute?: boolean;
+    scope?: string;
+    showStatus?: boolean;
+    triggerVariant?: "primary" | "secondary";
+  } = {},
 ) {
   return render(
     <ScanStorageAction
@@ -158,6 +164,8 @@ function renderAction(
       canContribute={props.canContribute ?? true}
       surface={props.surface ?? "empty"}
       scope={props.scope}
+      showStatus={props.showStatus}
+      triggerVariant={props.triggerVariant}
     />,
   );
 }
@@ -388,6 +396,75 @@ describe("ScanStorageAction", () => {
     expect(container.firstChild).toBeNull();
     expect(container.querySelector("[data-scan-surface]")).toBeNull();
   });
+
+  it("folds the status away on a surface whose header already states it", () => {
+    // The missing queue's panel folds the counters and the scope into its own
+    // header sentence, so this line would be the same fact printed three ways.
+    const { container } = renderAction(makeState(), { surface: "panel", showStatus: false });
+
+    expect(screen.queryByText(/Last scan:/)).toBeNull();
+    expect(container.querySelector("[data-scan-scope]")).toBeNull();
+    expect(container.querySelector("[data-scan-surface]")?.textContent).toBe(
+      "Rescan storage folder",
+    );
+    expect(screen.getByRole("button", { name: "Rescan storage folder" })).toBeTruthy();
+  });
+
+  it("keeps the refusal line even when the status is folded away", () => {
+    // The refusal's sentence is not the status flag's: it must still reach the
+    // operator on a surface that states the scan through its own header.
+    renderAction(makeState({ error: "Failed to plan the operation" }), {
+      surface: "panel",
+      showStatus: false,
+    });
+
+    expect(screen.queryByText(/Last scan:/)).toBeNull();
+    expect(screen.getByText("Failed to plan the operation")).toBeTruthy();
+  });
+
+  it("prints the status and the scope as one unbroken pair with default props", () => {
+    // The Library toolbar and the queue's empty state keep today's render: the
+    // counters line then the scope line, in that order, with nothing between
+    // them. Asserted as the composed text, so a separator, a reorder or a
+    // dropped line all fail here rather than passing on a substring.
+    const { container, unmount } = renderAction(makeState(), { surface: "library-toolbar" });
+    const toolbar = container.querySelector<HTMLElement>("[data-scan-surface]");
+    if (!toolbar) throw new Error("the scan surface is not rendered");
+    expect(toolbar.textContent).toBe(
+      "Scan libraryLast scan: 3 new, 1 known, 1 missing, 0 failedWalked: the whole library",
+    );
+    const counters = toolbar.querySelectorAll("span")[0];
+    expect(counters.className).toBe("text-xs opacity-80");
+    expect(counters.textContent).toBe("Last scan: 3 new, 1 known, 1 missing, 0 failed");
+    const scope = toolbar.querySelector("[data-scan-scope]");
+    expect(scope?.className).toBe("text-xs opacity-80");
+    expect(scope?.textContent).toBe("Walked: the whole library");
+    unmount();
+
+    const empty = renderAction(makeState(), { surface: "empty" });
+    const emptySurface = empty.container.querySelector<HTMLElement>("[data-scan-surface]");
+    if (!emptySurface) throw new Error("the scan surface is not rendered");
+    expect(emptySurface.textContent).toBe(
+      "Rescan storage folder" +
+        "Last scan: 3 new, 1 known, 1 missing, 0 failed" +
+        "Walked: the whole library",
+    );
+  });
+
+  it("weighs its trigger per surface and keeps the primary look by default", () => {
+    const { unmount } = renderAction(makeState(), { surface: "panel", triggerVariant: "secondary" });
+    const secondary = screen.getByRole("button", { name: "Rescan storage folder" });
+    expect(secondary.className.split(" ")).toContain("btn-secondary");
+    expect(secondary.className.split(" ")).not.toContain("btn-primary");
+    unmount();
+
+    // The Library toolbar keeps its primary look: the scan is that toolbar's
+    // one library-wide action.
+    renderAction(makeState(), { surface: "library-toolbar" });
+    const primary = screen.getByRole("button", { name: "Scan library" });
+    expect(primary.className.split(" ")).toContain("btn-primary");
+    expect(primary.className.split(" ")).not.toContain("btn-secondary");
+  });
 });
 
 describe("hasScanSurface", () => {
@@ -401,5 +478,15 @@ describe("hasScanSurface", () => {
     expect(hasScanSurface(makeState({ scan: null, loaded: false }), true)).toBe(true);
     expect(hasScanSurface(makeState(), false)).toBe(true);
     expect(hasScanSurface(makeState({ scan: null, error: "no scan status" }), false)).toBe(true);
+  });
+
+  it("treats the status read as opt-in, so a folding surface mounts nothing", () => {
+    // A role that may not scan and a surface that states the scan itself must
+    // mount nothing, not an empty wrapper. The flag is opt-in: the default
+    // still counts the status read.
+    expect(hasScanSurface(makeState(), false, false)).toBe(false);
+    expect(hasScanSurface(makeState(), false)).toBe(true);
+    // The error line is not the flag's: a refusal still needs its surface.
+    expect(hasScanSurface(makeState({ error: "no scan status" }), false, false)).toBe(true);
   });
 });

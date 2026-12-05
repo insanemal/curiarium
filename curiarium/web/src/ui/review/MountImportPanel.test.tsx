@@ -52,6 +52,10 @@ const COUNTERS_LATER =
   "The walk's counters are reported when it finishes: the operations ledger records a run's " +
   "totals with its result, not while it runs.";
 
+/** The idle sentence, shared by the no-row-yet and empty-row states. */
+const NEVER_RAN =
+  "No mounted import has run. Imports from mounted folders appear here while they walk.";
+
 afterEach(() => {
   cleanup();
 });
@@ -293,5 +297,43 @@ describe("MountImportPanel idle state (AC-3)", () => {
       expect(screen.queryByText(label)).toBeNull();
     }
     expect(screen.queryByText(/discovered/)).toBeNull();
+  });
+
+  it("renders the idle line alone for the empty ledger row the real API answers", () => {
+    // The wire answers the empty status, not a 404: every field is null and
+    // every counter is zero. Those zeroes are a row that never ran, so the
+    // panel owes the same one line as before the first read - nothing more.
+    renderPanel(
+      makeState({
+        status: makeStatus({
+          status: null,
+          running: false,
+          outcome: null,
+          mode: null,
+          root: null,
+          reason: null,
+          error: null,
+          started_at: null,
+          finished_at: null,
+          registered: 0,
+          known: 0,
+          ignored: 0,
+          failed: 0,
+          rejected: 0,
+          discovered: 0,
+          skipped: 0,
+          errors: [],
+        }),
+      }),
+    );
+
+    expect(screen.getByText(NEVER_RAN)).toBeTruthy();
+    expect(screen.queryByText("No walk currently running")).toBeNull();
+    expect(screen.queryByText("No walk recorded")).toBeNull();
+    expect(screen.queryByText("Mode not recorded")).toBeNull();
+    expect(document.body.textContent || "").not.toMatch(/discovered/);
+    for (const label of ["Succeeded", "Failed", "Cancelled", "Skipped"]) {
+      expect(screen.queryByText(label)).toBeNull();
+    }
   });
 });

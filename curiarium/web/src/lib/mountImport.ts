@@ -45,6 +45,16 @@ export function isFailure(status: MountImportStatus): boolean {
   return status.status === "failed";
 }
 
+/**
+ * Whether the ledger holds no walk at all. The API answers the empty status
+ * rather than a 404, so "nothing has ever run" is a fact about the row's own
+ * `status` - the counters beside it are the zeroes of a row that never ran,
+ * not a walk that found nothing.
+ */
+export function neverRan(status: MountImportStatus): boolean {
+  return status.status === null;
+}
+
 export function modeLabel(status: MountImportStatus): string {
   if (status.mode === "copy") return "Copied into storage";
   if (status.mode === "reference") return "Referenced in place";

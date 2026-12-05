@@ -282,6 +282,12 @@ type Props = {
   variant?: "always" | "trigger" | "one-click";
   /** The trigger button's label, for variant="trigger". */
   triggerLabel?: string;
+  /**
+   * The door's own weight in a title row: a secondary trigger is a queue whose
+   * primary action is a row, not the scan. Only the ENABLED trigger changes
+   * look; a disabled door already renders secondary WITH its reason (§6.1).
+   */
+  triggerVariant?: "primary" | "secondary";
   onChanged?: () => void;
   /** Fired once a row THIS door queued appears, before it finishes: the shell's
    *  active-work chip can adopt the row it just submitted instead of waiting for
@@ -359,6 +365,8 @@ const PANEL_TABBABLE_SELECTOR =
 type TriggerProps = {
   label: string;
   size: ButtonSize;
+  /** The look an ENABLED trigger wears; a disabled door is always secondary. */
+  variant: "primary" | "secondary";
   className?: string;
   /** The panel's own busy state: a submit or a plan read is in flight. */
   busy: boolean;
@@ -377,7 +385,7 @@ type TriggerProps = {
  * tooltip. Busy is not a precondition - a busy door keeps the primary look, its
  * label and its width, and turns the spinner on.
  */
-function TriggerButton({ label, size, className, busy, flags, onClick, gate }: TriggerProps): React.ReactElement {
+function TriggerButton({ label, size, variant, className, busy, flags, onClick, gate }: TriggerProps): React.ReactElement {
   if (gate.disabled === true) {
     return (
       <Button
@@ -395,7 +403,7 @@ function TriggerButton({ label, size, className, busy, flags, onClick, gate }: T
   }
   return (
     <Button
-      variant="primary"
+      variant={variant}
       size={size}
       className={className}
       loading={busy}
@@ -416,6 +424,7 @@ export default function OperationPanel(props: Props): React.ReactElement | null 
     words,
     variant = "always",
     triggerLabel,
+    triggerVariant = "primary",
     onChanged,
     onSubmitted,
     onUnauthorized,
@@ -663,6 +672,7 @@ export default function OperationPanel(props: Props): React.ReactElement | null 
         <TriggerButton
           label={triggerLabel ?? workflowLabel(workflow, mode)}
           size={triggerSize}
+          variant={triggerVariant}
           className={triggerClassName}
           busy={busy || loading === true}
           flags={flag("trigger")}
@@ -680,6 +690,7 @@ export default function OperationPanel(props: Props): React.ReactElement | null 
         <TriggerButton
           label={label ?? workflowLabel(workflow, mode)}
           size={triggerSize}
+          variant={triggerVariant}
           className={triggerClassName}
           busy={controlsOff}
           flags={flag("action")}
