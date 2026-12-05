@@ -29,7 +29,7 @@ function renderSection(
 ): Mock<(next: AppSettings) => void> {
   const onChange = vi.fn<(next: AppSettings) => void>();
   render(
-    <ConnectedAppsSection settings={{ ...settings, ...overrides }} onChange={onChange} onBack={vi.fn()} />,
+    <ConnectedAppsSection settings={{ ...settings, ...overrides }} onChange={onChange} />,
   );
   return onChange;
 }

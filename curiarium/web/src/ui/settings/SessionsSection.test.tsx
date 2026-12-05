@@ -60,7 +60,7 @@ afterEach(() => {
 
 describe("SessionsSection", () => {
   it("renders one card per session with its device label and address", async () => {
-    render(<SessionsSection onBack={() => {}} />);
+    render(<SessionsSection />);
 
     expect(await screen.findByText("Firefox on Linux")).toBeTruthy();
     expect(
@@ -72,7 +72,7 @@ describe("SessionsSection", () => {
   });
 
   it("marks the current session and offers no revoke button for it", async () => {
-    render(<SessionsSection onBack={() => {}} />);
+    render(<SessionsSection />);
 
     expect(await screen.findByText("This device")).toBeTruthy();
     const revokeButtons = screen.getAllByRole("button", { name: "Revoke" });
@@ -82,13 +82,13 @@ describe("SessionsSection", () => {
   it("says so when the current session is the only one", async () => {
     listSessionsMock.mockResolvedValue([currentSession]);
 
-    render(<SessionsSection onBack={() => {}} />);
+    render(<SessionsSection />);
 
     expect(await screen.findByText(/No other devices are signed in to this account\./)).toBeTruthy();
   });
 
   it("revokes another session and re-reads the list", async () => {
-    render(<SessionsSection onBack={() => {}} />);
+    render(<SessionsSection />);
 
     fireEvent.click(await screen.findByRole("button", { name: "Revoke" }));
 
@@ -99,16 +99,24 @@ describe("SessionsSection", () => {
   it("shows an inline error instead of throwing when the list fails", async () => {
     listSessionsMock.mockRejectedValue(new Error("boom"));
 
-    render(<SessionsSection onBack={() => {}} />);
+    render(<SessionsSection />);
 
     expect(await screen.findByText("Sessions are unavailable right now.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Back" })).toBeTruthy();
+  });
+
+  it("offers no Back control: the section list beside the form replaced it", () => {
+    render(<SessionsSection />);
+
+    // The redesign deleted `SectionHeader` (SCREENS §8): the section list beside
+    // the form is the way back, and the page title lives in `PageHeader`. A
+    // second Back control here would be a second answer to the same question.
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
   });
 
   it("shows an error and keeps the row when a revoke fails", async () => {
     revokeSessionMock.mockRejectedValue(new Error("nope"));
 
-    render(<SessionsSection onBack={() => {}} />);
+    render(<SessionsSection />);
 
     fireEvent.click(await screen.findByRole("button", { name: "Revoke" }));
 
@@ -117,11 +125,35 @@ describe("SessionsSection", () => {
     expect(listSessionsMock).toHaveBeenCalledTimes(1);
   });
 
+  // Sign-in off is a fact about the deployment, not a fault in the screen: one
+  // neutral Empty, no request at all, and none of the error grammar.
+  it("states that sign-in is off instead of reading or warning about sessions", () => {
+    const onUnauthorized = vi.fn();
+
+    render(<SessionsSection authRequired={false} onUnauthorized={onUnauthorized} />);
+
+    expect(
+      screen.getByText("Sign-in is off on this server, so there are no sessions to manage."),
+    ).toBeTruthy();
+    // The AUTH_MODE sentence is the one way to change it, so it is on screen.
+    expect(screen.getByText(/AUTH_MODE/)).toBeTruthy();
+
+    // Nothing is asked: the API answers these routes with a 503 while sign-in is off.
+    expect(listSessionsMock).not.toHaveBeenCalled();
+    expect(revokeSessionMock).not.toHaveBeenCalled();
+    expect(onUnauthorized).not.toHaveBeenCalled();
+
+    // Neutral wording only: no "unavailable", no alert role, no danger colour.
+    expect(document.body.textContent).not.toMatch(/unavailable/i);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(document.querySelector(".text-danger")).toBeNull();
+  });
+
   it("hands an UnauthorizedError to the caller", async () => {
     const onUnauthorized = vi.fn();
     listSessionsMock.mockRejectedValue(new UnauthorizedError());
 
-    render(<SessionsSection onBack={() => {}} onUnauthorized={onUnauthorized} />);
+    render(<SessionsSection onUnauthorized={onUnauthorized} />);
 
     await waitFor(() => expect(onUnauthorized).toHaveBeenCalledTimes(1));
     expect(screen.queryByText("Sessions are unavailable right now.")).toBeNull();

@@ -4,18 +4,16 @@ import { ENGRAVER_OPTIONS, SLICER_OPTIONS, type AppSettings } from "../../lib/se
 import { disabledWithReason } from "../primitives/disabled";
 import Panel from "../primitives/Panel";
 import Select from "../primitives/Select";
-import SectionHeader from "./SectionHeader";
 
 type Props = {
   settings: AppSettings;
   onChange: (next: AppSettings) => void;
-  onBack: () => void;
 };
 
 /** The two Open in buttons are one decision - which helper app answers each
  *  file kind - so they share a section, but each panel keeps its OWN updater so
  *  a slicer change can never rewrite the engraving key (and the reverse). */
-export default function ConnectedAppsSection({ settings, onChange, onBack }: Props): ReactElement {
+export default function ConnectedAppsSection({ settings, onChange }: Props): ReactElement {
   function updateSlicer(patch: Partial<AppSettings["slicer"]>): void {
     onChange({
       ...settings,
@@ -38,12 +36,6 @@ export default function ConnectedAppsSection({ settings, onChange, onBack }: Pro
 
   return (
     <div className="flex flex-col gap-4">
-      <SectionHeader
-        title="Connected apps"
-        subtitle="Choose the slicer and the laser app the Open in buttons launch."
-        onBack={onBack}
-      />
-
       <Panel as="section" gap={4}>
         <h3 className="text-lg font-semibold">Slicer</h3>
         <p className="text-xs opacity-70">

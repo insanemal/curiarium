@@ -1,10 +1,14 @@
+import { Monitor } from "lucide-react";
 import React from "react";
 import { UnauthorizedError, listSessions, revokeSession, type UserSession } from "../../lib/api";
+import Empty from "../primitives/Empty";
 import Panel from "../primitives/Panel";
-import SectionHeader from "./SectionHeader";
+import { SIGN_IN_OFF_TURN_ON } from "./settingsValues";
 
 type Props = {
-  onBack: () => void;
+  /** `/health`'s `auth_required`. With sign-in off there is nothing to manage -
+   *  and, because the API answers these routes with a 503, nothing is asked. */
+  authRequired?: boolean;
   onUnauthorized?: () => void;
 };
 
@@ -45,7 +49,27 @@ function Badge({ children }: { children: string }) {
   );
 }
 
-export default function SessionsSection({ onBack, onUnauthorized }: Props) {
+/**
+ * Sign-in off is a fact about the deployment, not a fault in the screen: one
+ * neutral `Empty` that says what is true and how to change it. No request is
+ * made at all - the section body, which is the only thing that talks to the API,
+ * is not mounted.
+ */
+export default function SessionsSection({ authRequired = true, onUnauthorized }: Props) {
+  if (!authRequired) {
+    return (
+      <Empty
+        icon={Monitor}
+        title="Sign-in is off on this server, so there are no sessions to manage."
+      >
+        <p>{SIGN_IN_OFF_TURN_ON}</p>
+      </Empty>
+    );
+  }
+  return <SessionsBody onUnauthorized={onUnauthorized} />;
+}
+
+function SessionsBody({ onUnauthorized }: { onUnauthorized?: () => void }) {
   const [sessions, setSessions] = React.useState<UserSession[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
@@ -101,12 +125,6 @@ export default function SessionsSection({ onBack, onUnauthorized }: Props) {
 
   return (
     <div className="flex flex-col gap-4">
-      <SectionHeader
-        title="Sessions"
-        subtitle="Devices signed in to this account."
-        onBack={onBack}
-      />
-
       {loading && <p className="text-sm opacity-70">Loading sessions…</p>}
 
       {error && <p className="text-xs text-danger">{error}</p>}

@@ -49,6 +49,16 @@ function urlInput(): HTMLInputElement {
   return screen.getByPlaceholderText("https://curiarium.local") as HTMLInputElement;
 }
 
+/** The section list beside the form; every in-page move between sections. */
+function sectionNav(): HTMLElement {
+  return screen.getByRole("navigation", { name: "Settings sections" });
+}
+
+/** The nav entry for a section the operator is NOT in: a real `<a href>`. */
+function navLink(name: string): HTMLElement {
+  return within(sectionNav()).getByRole("link", { name });
+}
+
 /** Render at the network section with a typed, unsaved URL. */
 function renderTypedUrl(onSectionChange: (next: Section | null) => void) {
   const utils = render(view("network", onSectionChange));
@@ -62,11 +72,12 @@ afterEach(() => {
 
 describe("Settings draft guard", () => {
   // AC-8: leaving a section with a draft asks first, and Escape means "stay".
-  it("asks before Back discards a typed URL; Escape keeps the section and refocuses the input", () => {
+  it("asks before the section list discards a typed URL; Escape keeps the section and refocuses the input", () => {
     const onSectionChange = vi.fn();
     renderTypedUrl(onSectionChange);
 
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    // The Back button was replaced by the section list — SCREENS §8.
+    fireEvent.click(navLink("Appearance"));
 
     const dialog = screen.getByRole("dialog", { name: "Discard unsaved changes?" });
     expect(onSectionChange).not.toHaveBeenCalled();
@@ -79,24 +90,28 @@ describe("Settings draft guard", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(onSectionChange).not.toHaveBeenCalled();
     expect(urlInput()).toBeTruthy();
-    // Staying puts the caret back on the draft, not on the Back button.
+    // Staying puts the caret back on the draft, not on the nav link.
     expect(document.activeElement).toBe(urlInput());
   });
 
   // AC-9b: Discard throws the typing away, moves, and a return shows the saved
   // value rather than the abandoned draft.
-  it("confirming Discard moves to the index and reseeds the draft", () => {
+  it("confirming Discard moves to the Appearance section and reseeds the draft", () => {
     const onSectionChange = vi.fn();
     const { rerender } = renderTypedUrl(onSectionChange);
 
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    // The destination is the section list's link, not the Back button — SCREENS §8.
+    fireEvent.click(navLink("Appearance"));
     fireEvent.click(screen.getByRole("button", { name: "Discard" }));
 
     expect(onSectionChange).toHaveBeenCalledTimes(1);
-    expect(onSectionChange).toHaveBeenCalledWith(null);
+    expect(onSectionChange).toHaveBeenCalledWith("appearance");
 
-    rerender(view(null, onSectionChange));
-    expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toBeTruthy();
+    // The index is reached from the rail now, so the move this test can show is
+    // the one the section list asked for: the Appearance page itself.
+    rerender(view("appearance", onSectionChange));
+    expect(screen.getByRole("heading", { level: 1, name: "Appearance" })).toBeTruthy();
+    expect(screen.queryByPlaceholderText("https://curiarium.local")).toBeNull();
 
     rerender(view("network", onSectionChange));
     expect(urlInput().value).toBe("");
@@ -140,10 +155,40 @@ describe("Settings draft guard", () => {
     const onSectionChange = vi.fn();
     render(view("network", onSectionChange));
 
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    // The Back button was replaced by the section list — SCREENS §8. A clean
+    // section goes straight through, no dialog and no second stop.
+    fireEvent.click(navLink("Appearance"));
 
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(onSectionChange).toHaveBeenCalledTimes(1);
-    expect(onSectionChange).toHaveBeenCalledWith(null);
+    expect(onSectionChange).toHaveBeenCalledWith("appearance");
+  });
+
+  // SCREENS §8: the list marks where you are and only links elsewhere - a link
+  // to the page you are already on is a tab stop that does nothing.
+  it("marks the current section instead of linking to it", () => {
+    render(view("network", vi.fn()));
+    const nav = sectionNav();
+
+    const current = within(nav).getByText("Reverse proxy");
+    expect(current.tagName).toBe("SPAN");
+    expect(current.getAttribute("aria-current")).toBe("page");
+    expect(current.closest("a")).toBeNull();
+
+    const appearance = within(nav).getByText("Appearance");
+    expect(appearance.closest("a")?.getAttribute("href")).toBe("/settings/appearance");
+  });
+
+  it("offers no link to the section already open", () => {
+    render(view("network", vi.fn()));
+
+    // Not merely "not the current one": there is no such link at all, so the
+    // current section cannot be re-entered (or asked to discard its own draft).
+    const nav = sectionNav();
+    expect(within(nav).queryByRole("link", { name: "Reverse proxy" })).toBeNull();
+    expect(nav.querySelectorAll("a[href='/settings/network']")).toHaveLength(0);
+    // The rest of the list is still links, so the absence above is the mark and
+    // not an empty list.
+    expect(within(nav).getAllByRole("link").length).toBeGreaterThan(0);
   });
 });

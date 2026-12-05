@@ -52,7 +52,7 @@ function makeStorage(overrides: Partial<StorageSettingsState> = {}): StorageSett
 }
 
 function renderSection(storage: StorageSettingsState = makeStorage()) {
-  return render(<StorageSection storage={storage} onBack={() => {}} />);
+  return render(<StorageSection storage={storage} />);
 }
 
 afterEach(() => {

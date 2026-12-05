@@ -10,10 +10,9 @@ import type { StorageSettingsState } from "./useStorageSettings";
 type Props = {
   storage: StorageSettingsState;
   onUnauthorized?: () => void;
-  onBack: () => void;
 };
 
-export default function StorageSection({ storage, onUnauthorized, onBack }: Props) {
+export default function StorageSection({ storage, onUnauthorized }: Props) {
   const {
     template: storageTemplate,
     initial: storageInitial,
@@ -47,14 +46,6 @@ export default function StorageSection({ storage, onUnauthorized, onBack }: Prop
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-xl font-semibold">Storage Structure</h2>
-          <p className="text-sm opacity-70">Choose how managed model files are organized on disk.</p>
-        </div>
-        <button className="text-sm px-3 py-2 rounded-md border border-panel-strong" onClick={onBack}>Back</button>
-      </div>
-
       <Panel gap={4}>
         <div>
           <div className="text-lg font-semibold">Path template</div>
