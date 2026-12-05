@@ -4,6 +4,131 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.8.0] — 2026-12-05
+
+Phase 4 — the polish phase, and the last — of the interface redesign ships as 6.8.0: `Mf-hvud` (4a, the
+motion, the copy pass and the states audit across the ten screens) and `Mf-dg5u` (4b, narrow widths and
+the five-theme capture pass), with one API fix riding alongside, `Mf-er33`, the licence write path. Phase 4
+adds no screen; the ten screens are the ones phase 3 completed, `3a` through `3j`. Nothing below the
+interface moved for 4a and 4b: no route, no schema (17), no migration, no new web dependency. The one API
+change in this release is the licence table plus its tests.
+
+### The seven transitions, and all seven of them exist
+
+`.plans/ui-redesign/DESIGN-SYSTEM.md` §7 names seven transitions and nothing else may have motion. All
+seven now exist and are tested in `web/src/lib/motion.test.ts` — 11 cases: the seven transitions, a case
+proving the stylesheet parser reaches inside `@layer` and `@media` so a passing assertion means something,
+and three asserting nothing else gets motion.
+
+Hover and press are colour at 120ms, on colour properties only. A menu opens over 160ms as opacity plus a
+4px slide from the side it opened. Both disclosure chevrons rotate over the same 160ms. A dialog runs over
+220ms with the scrim fading and the card settling from 98%. The selection bar replaces the toolbar with one
+160ms opacity cross-fade. A just-finished row fades the selection wash out once over 1.2s. The skeleton's
+shimmer is 1.4s and linear.
+
+Two new duration tokens joined the three that existed: `--mv-dur-fade` (1.2s) and `--mv-dur-skel` (1.4s)
+beside `--mv-dur-fast` (120ms), `--mv-dur-med` (160ms) and `--mv-dur-slow` (220ms). The
+`prefers-reduced-motion` block zeroes all five. `.skel` additionally sets `animation: none` under reduce,
+because a 0 ms infinite loop is still a loop, and `.spinner` stops there too — a rotation is the one motion
+§7 does not name, and it was the one motion the media query did not cover.
+
+Transition #5 was implemented rather than deferred: `ui/asset-grid/LibraryToolbar.tsx` keeps both surfaces
+always mounted in one 40px grid cell, and the muted one carries `inert` and `aria-hidden`, so the bar
+genuinely cross-fades into the toolbar's place and there is no second tab stop.
+`LibraryToolbar.test.tsx` proves the tab stops move with the visible surface by modelling the `[inert]`
+rule by hand, since jsdom implements none.
+
+### The copy pass and the states audit
+
+The copy table in `SCREENS.md` was applied to the screens in this phase's set. UI text that described the
+machinery rather than the thing — engine terminology, "walk", "registers it", "reverse read" — keeps the
+fact and drops the machinery. Four rows of the table render from files outside that set — the Sessions
+error line, the asset page's licence and facts, the `No preview` placeholder and the plan result — and are
+left for a later pass; the last needs a design call rather than a copy edit, because it is the only place
+a zero-step plan names the blocking project.
+
+A new ratchet, `web/src/lib/noImplementationVoice.test.ts`, greps the ban list in the style of
+`noRawStatusColor`. Its `EXEMPTIONS` table is empty and a test asserts it is empty; it ships at zero
+exemptions, and four files were widened beyond the declared set so that no exemption was needed.
+
+Every screen's loading, empty, filtered-empty, error and unknown states were checked against
+`SCREENS.md`, and the matrix (`.plans/ui-redesign/evidence/phase4-states.md`, 70 cells) has no cell reading
+"not checked". The Projects index no longer hangs on "Loading projects…" forever: a failed read is a danger
+banner with Retry, and a later failure keeps the rows and says when they were last read. Operations carry
+the same Retry and a last-read time. The grid's error banner survives a failed refresh instead of being
+hidden by rows already on screen. The filtered-empty state names the query ("Nothing matched …") and proves
+its hidden count, which is never 0 and never a guess, and its `Clear search and filters` also clears the
+query ref — the old Reset left the search applied, which was a real bug.
+
+`Skeleton` has zero production call sites: the primitive and its unit test exist and no production code
+imports them, so every loading state in the app is a text line. The matrix says so plainly rather than
+implying otherwise.
+
+### The licence write path
+
+`proposal_engine.LICENCE_TABLE` resolved three of the eleven distinct non-null `licence` values the
+152-project reference library stores, so the other eight fell through `licence_from_token` to the echo
+path: the enrichment door wrote the vendor's token back verbatim and offered no display. It now resolves
+all eleven, with eight keys added in the spelling `_TOKEN_SEPARATORS` produces and no others. The display
+side, `web/src/lib/licence.ts`, was already right in 6.7.0.
+
+`cc` gets a display, `CC (version not given)`, and no URL: a token naming the licence family but no version
+is not a legal claim, so linking a 4.0 deed would assert a version the uploader never stated, and 41 rows
+say only "some Creative Commons licence". `cc-sa` and the long Thingiverse forms still get their 4.0 deeds,
+and `pd0` is CC0, not by/4.0.
+
+The door now says per row which of the two things happened: `fields == ("licence",)` when it normalised the
+token, and `fields == ("licence","licence_url")` when it also linked. An unrecognised token such as `WTFPL`
+is still echoed verbatim with no URL and is not mapped to "CC".
+
+A frozen fixture, `api/tests/fixtures/licences/measured_library.json`, holds the eleven measured values
+with their row counts (sum 90; the other 62 projects record nothing), so the test cannot drift from the
+measurement. `api/tests/test_licence_table_mirror.py` parses `licence.ts`'s `CANONICAL` map with the
+standard library, folds both sides the way `foldLicence` does, and pins the API against the web in both
+directions with the exception sets asserted exactly: API-only is `{cczero}`, web-only is the eight
+display-only spellings.
+
+The `rule_set_tables` digest moved in the same commit (`061c9b96…` to `426f0e78…`) because the table is
+inside the stamp, so reports stamped before it are not comparable.
+
+### 125 captures, and the overflows they found
+
+4b closed two evidence gaps: nothing had been captured below 1440px, and only two of the five palettes had
+been looked at. The capture rig took 125 screenshots — 5 screens (library, asset, project, review bundles,
+audit) × 5 themes (Neon Purple, Neon Green, Neon Blue, Dark, Light) × 5 widths (1440, 1180, 1024, 768,
+390) — and asserts horizontal fit by machine in every one rather than by eye: both `documentElement` and
+`main` scroll extents, the second being the real signal because `<main>` is the scroller. The first passes
+by construction in this shell, and the script prints it as such.
+
+It found 15 real overflows, all at 390 and identical across the five themes: the project page at 764px,
+review bundles at 669px, audit at 435px. All are fixed. The projects table drops Creator and Source at
+1024 and Licence too at 768, leaving Name · Files · Size · Updated, with all seven values still carried in
+the row's `title`. The audit table keeps a declared inner scroll at 768, inside its own overflow container,
+so the page still does not scroll.
+
+Light was captured first, and the elevation question was settled by looking rather than by moving a ratio:
+the outline plus `--mv-shadow-pop` carry elevation on the white-on-white surfaces, so no palette value
+changed and no contrast minimum moved.
+
+Two narrow-width defects and one design question were filed rather than invented: `Mf-hszy` (the project
+page's file table clips Name to one character at 390; the column set is outside 4b's touch-set), `Mf-94u6`
+(the review bundles queue squeezes Name to 30px at 390; its widths are fixed and the wrapper cannot become
+an overflow container, because the queue is virtualised with the page as scroller), and `Mf-vx7e` for the
+owner (does Light's outline need to be darker, and should cards and panels wear `--mv-border-strong`).
+
+### Upgrading
+
+Nothing to do beyond pulling: no route, no schema (17), no migration, no new dependency, and no API
+contract change. The capture rig is a local script that borrows `npx playwright@1.65.2` from the cache,
+deliberately not a dependency.
+
+The version moves to 6.8.0 in `curiarium/api/version.py` and its three mirrors — `curiarium/web/package.json`
+and the two places `package-lock.json` carries it, which is exactly what `check_version.py` compares. The
+OpenAPI fixture's `info.version` moves with it, and that is the only change in the contract fixture.
+
+Database reports stamped before this release are not comparable with later ones, because the rule-set
+digest moved with the licence table.
+
 ## [6.7.0] — 2026-12-05
 
 Phase 3 (sixth slice, and the last) of the interface redesign: the Projects index (`3i`) and Audit
