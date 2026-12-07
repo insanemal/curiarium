@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { ComponentProps } from "react";
 
 // The panel imports the domain module directly, so the mock lives there. The
 // original is spread back so every other export keeps working - `enrichBundles`
@@ -313,16 +313,82 @@ function makeCreateOperation(target: string): Operation {
   };
 }
 
+/** A row whose TITLE suggestion differs from both the engine's name suggestion
+ *  and any text a test types: three distinct strings, so an assertion can never
+ *  pass by printing the wrong one. */
+const TITLE_SUGGESTION = "Desk lamp, in the page's own words";
+const TYPED_NAME = "Desk lamp MK2 (operator typed)";
+const DETAIL_PANE_NAME = "Typed in the detail pane";
+
+function makeTitleRow(): BundleDetectItem {
+  return makeRow({
+    name_suggestion: "Desk lamp, the engine's guess",
+    metadata_suggestions: [
+      { field: "title", value: TITLE_SUGGESTION, where: "README.txt", confidence: "high" },
+      { field: "licence", value: "CC BY-NC", where: "README.txt", confidence: "high" },
+    ],
+  });
+}
+
+function titleBoxValue(): string | null | undefined {
+  return suggestionBox("title").querySelector("[data-suggestion-value]")?.textContent;
+}
+
+function nameReadout(): string | null {
+  return document.querySelector("[data-name-readout]")?.textContent ?? null;
+}
+
+/** Edit Title -> type -> Save, exactly as an operator does it. */
+function typeTitle(value: string): void {
+  fireEvent.click(suggestionBox("title").querySelector("[data-suggestion-edit]") as HTMLElement);
+  fireEvent.change(document.querySelector("[data-suggestion-edit-input]") as HTMLElement, {
+    target: { value },
+  });
+  fireEvent.click(document.querySelector("[data-suggestion-save]") as HTMLElement);
+}
+
+/** The host's name, made observable. "The panel is controlled" is only a
+ *  claim a test can check if the string the box prints is the host's and the
+ *  host's own value can be read back. Absent for a viewer, so the viewer test
+ *  still proves the whole door renders nothing. */
+type HarnessProps = {
+  row: BundleDetectItem;
+  /** The host's name at mount: the detail pane's draft, as the view hands it. */
+  initialName?: string;
+  canContribute?: boolean;
+  onChanged?: () => void;
+  onUnauthorized?: () => void;
+};
+
+function Harness({
+  row,
+  initialName,
+  canContribute = true,
+  onChanged,
+  onUnauthorized,
+}: HarnessProps): React.ReactElement {
+  const [name, setName] = React.useState(initialName ?? row.name_suggestion);
+  return (
+    <>
+      <GuidedImportPanel
+        row={row}
+        canContribute={canContribute}
+        name={name}
+        onNameChange={setName}
+        onChanged={onChanged}
+        onUnauthorized={onUnauthorized}
+      />
+      {canContribute && <span data-name-readout="true">{name}</span>}
+      <Toaster />
+    </>
+  );
+}
+
 function renderPanel(
   row: BundleDetectItem = makeRow(),
-  props: Partial<Omit<ComponentProps<typeof GuidedImportPanel>, "row">> = {},
+  props: Omit<HarnessProps, "row"> = {},
 ): ReturnType<typeof render> {
-  return render(
-    <>
-      <GuidedImportPanel row={row} canContribute {...props} />
-      <Toaster />
-    </>,
-  );
+  return render(<Harness row={row} {...props} />);
 }
 
 function applyButton(): HTMLButtonElement {
@@ -677,5 +743,87 @@ describe("GuidedImportPanel", () => {
       cleanup();
       planOperationMock.mockClear();
     }
+  });
+
+  describe("the project name", () => {
+    it("shows the typed name in the title box after Save", async () => {
+      renderPanel(makeTitleRow());
+      await waitForApply();
+
+      typeTitle(TYPED_NAME);
+
+      // The rendered value, never the state object: this is the read that used to
+      // print the server's suggestion again and tell the operator their edit was
+      // discarded.
+      expect(suggestionBox("title").getAttribute("data-suggestion-accepted")).toBe("true");
+      expect(titleBoxValue()).toBe(TYPED_NAME);
+
+      // The door's confirm is a second, independent readout of the same string:
+      // the plan echoes the submitted name, as the server's plan does.
+      fireEvent.click(applyButton());
+      expect(
+        await screen.findByRole("button", { name: `Create '${TYPED_NAME}' from 3 files` }),
+      ).toBeTruthy();
+      const plans = createPlans();
+      // And no `title` key ever reaches the wire: the name has its own field and
+      // the server hard-refuses an unknown metadata key.
+      expect(plans[plans.length - 1].params).toEqual({ name: TYPED_NAME, bundle: { metadata: {} } });
+    });
+
+    it("is controlled: the host holds the name, through Save and through Accept", async () => {
+      renderPanel(makeTitleRow());
+      expect(nameReadout()).toBe("Desk lamp, the engine's guess");
+
+      typeTitle(TYPED_NAME);
+      expect(nameReadout()).toBe(TYPED_NAME);
+
+      // Accept Title is a SECOND code path with its own handler, so it is measured
+      // separately rather than assumed to ride on Save's.
+      cleanup();
+      planOperationMock.mockClear();
+      renderPanel(makeTitleRow());
+      expect(nameReadout()).toBe("Desk lamp, the engine's guess");
+      fireEvent.click(suggestionBox("title").querySelector("[data-suggestion-accept]") as HTMLElement);
+      expect(nameReadout()).toBe(TITLE_SUGGESTION);
+      expect(titleBoxValue()).toBe(TITLE_SUGGESTION);
+    });
+
+    it("prints the host's name before any click, when the detail pane typed it", () => {
+      renderPanel(makeTitleRow(), { initialName: DETAIL_PANE_NAME });
+
+      // No accept, no edit, no click: the UNCACCEPTED branch must already agree
+      // with the string the detail pane's own input shows. This is the assertion
+      // that catches "typed in the detail field, the guided box disagrees".
+      expect(suggestionBox("title").getAttribute("data-suggestion-accepted")).toBeNull();
+      expect(titleBoxValue()).toBe(DETAIL_PANE_NAME);
+      expect(nameReadout()).toBe(DETAIL_PANE_NAME);
+    });
+
+    it("Undo accept restores the box's own suggestion, the name and the wire", async () => {
+      renderPanel(makeTitleRow());
+      await waitForApply();
+
+      typeTitle(TYPED_NAME);
+      fireEvent.click(
+        suggestionBox("title").querySelector("[data-suggestion-undo-accept]") as HTMLElement,
+      );
+
+      // Guard (this half needed no change, and says so): the box goes back to the
+      // box's OWN suggestion - deliberately not `row.name_suggestion`, which is a
+      // different string in this fixture precisely so the two can be told apart.
+      expect(suggestionBox("title").getAttribute("data-suggestion-accepted")).toBeNull();
+      expect(titleBoxValue()).toBe(TITLE_SUGGESTION);
+      // The half that was broken: the one holder goes back too...
+      expect(nameReadout()).toBe(TITLE_SUGGESTION);
+
+      // ...and the wire follows it.
+      fireEvent.click(applyButton());
+      await waitFor(() => expect(createPlans()).not.toHaveLength(0));
+      const plans = createPlans();
+      expect(plans[plans.length - 1].params).toEqual({
+        name: TITLE_SUGGESTION,
+        bundle: { metadata: {} },
+      });
+    });
   });
 });
