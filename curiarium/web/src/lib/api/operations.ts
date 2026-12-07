@@ -29,7 +29,9 @@ export type OperationMove = {
   action: string;
 };
 
-/** One project the plan would create, with the members it would hold. */
+/** One project the plan would create, with its name, the root it would be filed
+ *  under, and the members it would hold. A create-project plan carries the one
+ *  project it would make; a split-and-create plan carries one per subfolder. */
 export type OperationProject = {
   name: string;
   root: string;
@@ -71,7 +73,8 @@ export type OperationEntry = {
 
 /** Everything the operator approves in one action. The counts are the plan's;
  *  `move_list` is the moves half and `projects` the creates half, so a
- *  split-and-create review is one payload naming both. */
+ *  split-and-create review is one payload naming both. A create-project review
+ *  names the one project it would make in `projects`, and `[]` when it dedupes. */
 export type OperationReview = {
   workflow: string;
   target: string;
@@ -98,6 +101,10 @@ export type OperationReview = {
   existing_project_id: string | null;
   existing_project_name: string | null;
   move_list: OperationMove[];
+  /** The projects the plan would make. A create-project plan names the one
+   *  project it would create (name, root and member count), so its action can
+   *  read the plan alone; `[]` when the create dedupes onto an existing project.
+   *  A split-and-create plan names one per subfolder. */
   projects: OperationProject[];
 };
 

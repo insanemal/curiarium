@@ -301,23 +301,16 @@ export function extractExistingLine(review: OperationReview): string {
  * will hold. A nameless project says "a project" rather than printing nothing,
  * and a plan that measured no files names no count.
  *
- * The NAME has two sources because a create-project review carries none: its
- * planners never populate `projects` (see `planOutcome`), so the door's own
- * submit param is the only name on this side of the wire. The plan's name still
- * wins when a server ever sends one, and the COUNT is always the review's own
- * measurement - a number read from a param would promise files the plan never
- * counted.
+ * The NAME has exactly one source: the plan. The API emits the one project the
+ * create would make in `projects`, so that is what this reads. A door's submit
+ * param is deliberately NOT a source: it is not what the plan measured, and a
+ * chain of two sources (plan first, submit param as fallback) is exactly what
+ * let the create-project hole survive. The COUNT is likewise always the
+ * review's own measurement - a number read from a param would promise files the
+ * plan never counted.
  */
-export function createActionLabel(
-  review: OperationReview,
-  params: Record<string, unknown> = {},
-): string {
-  // The plan's own name wins when a server ever sends one; the door's submit
-  // param is the only name a create-project review carries today. The COUNT is
-  // always the review's measurement, never a param's.
-  const planned = (review.projects[0]?.name ?? "").trim();
-  const submitted = typeof params.name === "string" ? params.name.trim() : "";
-  const name = planned !== "" ? planned : submitted;
+export function createActionLabel(review: OperationReview): string {
+  const name = (review.projects[0]?.name ?? "").trim();
   const subject = name ? `'${name}'` : "a project";
   if (review.members > 0) return `Create ${subject} from ${fileCount(review.members)}`;
   return `Create ${subject}`;
@@ -328,7 +321,7 @@ export function createActionLabel(
  *  button promises exactly what the review measured. A zero-step plan gets no
  *  label at all, because it gets no button. */
 export function extractActionLabel(review: OperationReview): string {
-  const name = (review.projects[0]?.name ?? review.existing_project_name ?? "").trim();
+  const name = (review.projects[0]?.name ?? "").trim();
   const subject = name ? `'${name}'` : "a project";
   return `Extract and create ${subject} from ${fileCount(review.members)}`;
 }
@@ -341,7 +334,7 @@ export function extractDoneLine(operation: Operation, plan: OperationPlan): stri
   if (create === undefined) return "Done: no project was created";
   const status = create.result?.status;
   const resultName = create.result?.name;
-  const plannedName = plan.review.projects[0]?.name ?? plan.review.existing_project_name;
+  const plannedName = plan.review.projects[0]?.name;
   const name = typeof resultName === "string" && resultName ? resultName : (plannedName ?? "");
   const subject = name ? `project '${name}'` : "the project";
   if (status === "already_created") {
@@ -461,11 +454,12 @@ export type ReviewAction = PlanOutcome | { kind: "host" };
  * ONE outcome label per workflow, singular or plural derived from the review's
  * own counts - never a hardcoded count, never a raw workflow key.
  *
- * `params` is the third argument for the two working sets the review
- * deliberately does not carry: enrich's bundle keys (enrich adds no files, so
- * its `members` is 0 and a count read from the review would be a fabrication)
- * and the create-project door's submit name (its planners never populate
- * `projects`). Absent keys fall back to a sentence that names no number.
+ * `params` is the third argument for the working sets the review deliberately
+ * does not carry: enrich's bundle keys (enrich adds no files, so its `members`
+ * is 0 and a count read from the review would be a fabrication) and the
+ * regenerate-thumbs mode. The create-project arm reads the plan alone and does
+ * not forward `params`. Absent keys fall back to a sentence that names no
+ * number.
  *
  * A zero-count plan is deliberately NOT answered here: `planOutcome` owns the
  * "nothing to press" case and the reason it states, so this function only ever
@@ -478,7 +472,7 @@ export function actionLabel(
 ): string {
   switch (workflow) {
     case "create-project":
-      return createActionLabel(review, params);
+      return createActionLabel(review);
     case "split-and-create":
       return review.projects.length <= 1
         ? "Split into 1 project"
@@ -536,9 +530,12 @@ export function actionLabel(
  * what can act on it.
  *
  * The panel used to read `review.projects.length` for create-project, but the
- * create-project planners never populate `projects` (they send `creates: 0 if
- * existing else 1` and `projects: []`), so that read killed the action for EVERY
- * create-project plan and the submit was never reached.
+ * create-project planners once sent `projects: []` (they send `creates: 0 if
+ * existing else 1`), so that read killed the action for EVERY create-project
+ * plan and the submit was never reached. The API now emits the one project the
+ * create would make in `projects`, so the read is honest - but this function
+ * still branches on `creates` first, because a dedupe hit writes nothing and a
+ * button over it would be a lie.
  *
  * The default arm is an action on purpose: a new workflow can be badly worded,
  * but it can never be silent.
@@ -557,7 +554,7 @@ export function planOutcome(
           projectId: review.existing_project_id,
         };
       }
-      return { kind: "action", label: createActionLabel(review, params) };
+      return { kind: "action", label: createActionLabel(review) };
     case "extract-and-create":
       if (review.creates === 0) {
         return {
@@ -1006,8 +1003,7 @@ export function doneLine(
       const create = operation.steps.find(step => step.op === "create-project");
       const status = create?.result?.status;
       const resultName = create?.result?.name;
-      const plannedName =
-        plan?.review.projects[0]?.name ?? plan?.review.existing_project_name ?? "";
+      const plannedName = plan?.review.projects[0]?.name ?? "";
       const name = typeof resultName === "string" && resultName ? resultName : plannedName;
       if (name) {
         if (status === "already_created") {

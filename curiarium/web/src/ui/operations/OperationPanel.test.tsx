@@ -33,7 +33,8 @@ import {
 } from "../../lib/api/operations";
 import { UnauthorizedError } from "../../lib/api/http";
 import OperationPanel from "./OperationPanel";
-import { actionLabel } from "./operationView";
+import { actionLabel, OPERATION_WORKFLOWS } from "./operationView";
+import { projectHref } from "../../lib/route";
 import type { OperationRun } from "./useOperationRun";
 
 const planOperationMock = vi.mocked(planOperation);
@@ -599,12 +600,15 @@ describe("OperationPanel: every plan ends in exactly one outcome", () => {
     name: string;
     workflow: string;
     review: Partial<Review>;
-    outcome: "action" | "nothing";
-  };
+  } & (
+    | { outcome: "action"; label: string }
+    | { outcome: "nothing"; reason: string; door: string | null }
+  );
 
   const CASES: readonly Case[] = [
     {
       name: "create-project, nothing exists yet",
+      label: "Create 'Moai statue' from 3 files",
       workflow: "create-project",
       review: {
         workflow: "create-project",
@@ -613,7 +617,7 @@ describe("OperationPanel: every plan ends in exactly one outcome", () => {
         creates: 1,
         members: 3,
         move_list: [],
-        projects: [],
+        projects: [{ name: "Moai statue", root: "import/Moai", members: 3 }],
         existing_project_id: null,
         existing_project_name: null,
       },
@@ -621,6 +625,8 @@ describe("OperationPanel: every plan ends in exactly one outcome", () => {
     },
     {
       name: "create-project, the project already exists",
+      reason: 'The project "Moai statue" already exists, so there is nothing to create.',
+      door: "project-7",
       workflow: "create-project",
       review: {
         workflow: "create-project",
@@ -637,6 +643,7 @@ describe("OperationPanel: every plan ends in exactly one outcome", () => {
     },
     {
       name: "split-and-create",
+      label: "Split into 3 projects",
       workflow: "split-and-create",
       review: {
         workflow: "split-and-create",
@@ -661,6 +668,7 @@ describe("OperationPanel: every plan ends in exactly one outcome", () => {
     },
     {
       name: "adopt, 171 files",
+      label: "Add 171 files in 8 groups",
       workflow: "adopt",
       review: {
         workflow: "adopt",
@@ -679,6 +687,8 @@ describe("OperationPanel: every plan ends in exactly one outcome", () => {
     },
     {
       name: "adopt, nothing left to add",
+      reason: "Every file in this folder is already in the project.",
+      door: "p1",
       workflow: "adopt",
       review: {
         workflow: "adopt",
@@ -697,6 +707,7 @@ describe("OperationPanel: every plan ends in exactly one outcome", () => {
     },
     {
       name: "extract-and-create",
+      label: "Extract and create 'Moai' from 14 files",
       workflow: "extract-and-create",
       review: {
         workflow: "extract-and-create",
@@ -720,6 +731,8 @@ describe("OperationPanel: every plan ends in exactly one outcome", () => {
     },
     {
       name: "extract-and-create, already created",
+      reason: 'The project "Moai" already exists, so there is nothing to create.',
+      door: "project-7",
       workflow: "extract-and-create",
       review: {
         workflow: "extract-and-create",
@@ -736,6 +749,7 @@ describe("OperationPanel: every plan ends in exactly one outcome", () => {
     },
     {
       name: "extract",
+      label: "Extract 14 files",
       workflow: "extract",
       review: {
         workflow: "extract",
@@ -752,6 +766,7 @@ describe("OperationPanel: every plan ends in exactly one outcome", () => {
     },
     {
       name: "library-scan",
+      label: "Scan the whole library",
       workflow: "library-scan",
       review: {
         workflow: "library-scan",
@@ -768,6 +783,7 @@ describe("OperationPanel: every plan ends in exactly one outcome", () => {
     },
     {
       name: "import-link",
+      label: "Import from the page",
       workflow: "import-link",
       review: {
         workflow: "import-link",
@@ -784,6 +800,7 @@ describe("OperationPanel: every plan ends in exactly one outcome", () => {
     },
     {
       name: "import-zip",
+      label: "Import 3 files from the zip",
       workflow: "import-zip",
       review: {
         workflow: "import-zip",
@@ -800,6 +817,7 @@ describe("OperationPanel: every plan ends in exactly one outcome", () => {
     },
     {
       name: "enrich",
+      label: "Read the source page",
       workflow: "enrich",
       review: {
         workflow: "enrich",
@@ -816,6 +834,7 @@ describe("OperationPanel: every plan ends in exactly one outcome", () => {
     },
     {
       name: "regenerate-thumbs, work to do",
+      label: "Fill 41 thumbnails in the whole library",
       workflow: "regenerate-thumbs",
       review: {
         workflow: "regenerate-thumbs",
@@ -832,6 +851,8 @@ describe("OperationPanel: every plan ends in exactly one outcome", () => {
     },
     {
       name: "regenerate-thumbs, nothing to do",
+      reason: "No missing thumbnails",
+      door: null,
       workflow: "regenerate-thumbs",
       review: {
         workflow: "regenerate-thumbs",
@@ -848,6 +869,7 @@ describe("OperationPanel: every plan ends in exactly one outcome", () => {
     },
     {
       name: "mount-import",
+      label: "Import the mounted folder",
       workflow: "mount-import",
       review: {
         workflow: "mount-import",
@@ -881,22 +903,88 @@ describe("OperationPanel: every plan ends in exactly one outcome", () => {
       dataPrefix: "guard",
     });
 
-    // The door spent a request computing this plan: it must offer the one thing
-    // the operator can do, or say why there is nothing. NEVER neither.
-    await waitFor(() => {
-      const action = container.querySelector("[data-guard-action-button]");
-      const reason = container.querySelector("[data-guard-no-action-reason]");
-      expect(action !== null || reason !== null).toBe(true);
-    });
-    const action = container.querySelector("[data-guard-action-button]");
-    const reason = container.querySelector("[data-guard-no-action-reason]");
     if (testCase.outcome === "action") {
-      expect(action).not.toBeNull();
-      expect(reason).toBeNull();
-    } else {
-      expect(reason).not.toBeNull();
-      expect(action).toBeNull();
+      // One plan, one confirm - not merely "a" confirm. A second copy would
+      // queue a second operation over the same paths.
+      await waitFor(() =>
+        expect(container.querySelectorAll("[data-guard-action-button]")).toHaveLength(1),
+      );
+      expect(container.querySelectorAll("[data-guard-no-action-reason]")).toHaveLength(0);
+      expect(container.querySelector("[data-guard-action-button]")?.textContent).toBe(
+        testCase.label,
+      );
+      return;
     }
-    cleanup();
+
+    // The door spent a request computing this plan: a nothing plan states exactly
+    // ONE reason, offers no button, and names the project that can act on it.
+    await waitFor(() =>
+      expect(container.querySelectorAll("[data-guard-no-action-reason]")).toHaveLength(1),
+    );
+    expect(container.querySelectorAll("[data-guard-action-button]")).toHaveLength(0);
+    expect(container.querySelector("[data-guard-no-action-reason]")?.textContent).toBe(
+      testCase.reason,
+    );
+    const door = container.querySelector("[data-guard-no-action-door]");
+    if (testCase.door === null) {
+      expect(door).toBeNull();
+    } else {
+      expect(door?.getAttribute("href")).toBe(projectHref(testCase.door));
+    }
+  });
+
+  it("names no project when the plan names none, whatever the door submits", async () => {
+    // RED ON fe3532e7 BY CONSTRUCTION. Before the amendment
+    // `createActionLabel(review, params)` fell back to `params.name`, so this
+    // exact tree rendered `Create 'Moai statue' from 3 files`. The plan is the
+    // PRE-amendment shape (`projects: []`) while the door submits its real
+    // params: the only name the label may read is the plan's, and the plan
+    // names none. This is the DOM-side twin of the `@ts-expect-error` lock in
+    // `operationView.test.ts` - a param is not a source, and the fallback chain
+    // cannot come back.
+    planOperationMock.mockResolvedValue(
+      makePlan({
+        plan_id: "plan-param-is-not-a-source",
+        workflow: "create-project",
+        target: "import/Moai",
+        steps: [{ index: 0, op: "create-project", summary: "create the project" }],
+        review: makeReview({
+          workflow: "create-project",
+          target: "import/Moai",
+          moves: 0,
+          creates: 1,
+          members: 3,
+          move_list: [],
+          projects: [],
+          existing_project_id: null,
+          existing_project_name: null,
+        }),
+      }),
+    );
+    const { container } = renderPanel({
+      workflow: "create-project",
+      target: "import/Moai",
+      params: { name: "Moai statue", bundle: {} },
+      dataPrefix: "guard",
+    });
+
+    await waitFor(() =>
+      expect(container.querySelectorAll("[data-guard-action-button]")).toHaveLength(1),
+    );
+    expect(container.querySelector("[data-guard-action-button]")?.textContent).toBe(
+      "Create a project from 3 files",
+    );
+  });
+
+  it("covers every workflow the ledger carries", () => {
+    // A new workflow without a guard row is a workflow whose plan nobody proved
+    // ends in an outcome. The message names the missing workflow.
+    const covered = [...new Set(CASES.map(testCase => testCase.workflow))].sort();
+    const expected = [...OPERATION_WORKFLOWS].sort();
+    const missing = expected.filter(workflow => !covered.includes(workflow));
+    expect(missing, `the guard table has no outcome case for: ${missing.join(", ")}`).toEqual(
+      [],
+    );
+    expect(covered).toEqual(expected);
   });
 });

@@ -121,9 +121,8 @@ function makeScanState(): LibraryScanState {
   };
 }
 
-/** The plan a `create-project` door is issued from. The create-project planners
- *  never populate `projects` (that field belongs to split-and-create and
- *  extract-and-create), so the wire shape is `creates: 1, projects: []`. */
+/** The plan a `create-project` door is issued from. The plan names the one
+ *  project the create will make: its name, root and member count. */
 function createPlan(target: string): OperationPlan {
   return {
     plan_id: `plan-create:${target}`,
@@ -144,7 +143,7 @@ function createPlan(target: string): OperationPlan {
       existing_project_id: null,
       existing_project_name: null,
       move_list: [],
-      projects: [],
+      projects: [{ name: "Moai statue", root: target, members: 6 }],
     },
   };
 }

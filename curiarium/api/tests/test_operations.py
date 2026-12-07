@@ -279,20 +279,31 @@ def test_a_plan_names_its_steps_its_counts_and_its_exclusions(client: TestClient
     assert review["cover"]["rel_path"] == f"{WIDGET}/render.png"
 
 
-def test_a_create_project_review_carries_empty_move_and_project_lists(
+def test_a_create_project_review_carries_an_empty_move_list_and_names_the_one_project(
     client: TestClient, seeded: list[str]
 ) -> None:
-    """The two additive review keys a split fills, answered empty by a create.
+    """A create moves nothing, but it does name the one project it would make.
 
     A client may read `review.move_list` and `review.projects` unconditionally, so
-    a create-project review must answer two empty lists rather than omit the keys.
-    Mutation: drop the defaults from `OperationReviewOut` and a reader of either
-    key breaks on the workflow that makes neither.
+    a create-project review answers both keys: `move_list` empty because nothing
+    is relocated, and `projects` holding the single project the create would make,
+    named from the plan's own name and rooted at the key. That single source is
+    what the web's `createActionLabel` reads; the review is the only place the
+    create's name is decided before the run.
+    Mutation: drop `projects` from the planner and the review stops naming the
+    project it will make.
     """
     review = plan_of(client)["review"]
 
     assert review["move_list"] == []
-    assert review["projects"] == []
+    # The request carries no `name`, so the project is named after the key's last
+    # segment; `members` is the count the plan would attach, asserted against the
+    # review's own count so the two can never disagree (and against the concrete
+    # number, so a silently-zero census cannot pass).
+    assert review["projects"] == [
+        {"name": WIDGET, "root": WIDGET, "members": review["members"]}
+    ]
+    assert review["projects"][0]["members"] == 4
     # And the create's own two lists are still populated: the split's keys are
     # additive, not a replacement for `groups`/`cover`.
     assert review["groups"]
@@ -507,6 +518,10 @@ def test_a_plan_reports_an_existing_project_instead_of_offering_a_second_create(
     assert review["creates"] == 0
     assert review["existing_project_name"] == WIDGET
     assert review["existing_project_id"] is not None
+    # A deduped create names its project in `existing_project_name`, never in
+    # `projects`: each terminal state has exactly one field behind it and the two
+    # are never both read.
+    assert review["projects"] == []
 
 
 def test_a_client_cannot_smuggle_a_step_list_in(client: TestClient, seeded: list[str]) -> None:

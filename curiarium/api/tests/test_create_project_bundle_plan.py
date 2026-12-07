@@ -221,7 +221,12 @@ def test_the_bundle_review_carries_the_rows_shape_groups_marker_cover_and_metada
     assert review["adopts"] == len(ALL_MEMBERS)
     assert review["creates"] == 1, "nothing names this key yet"
     assert review["moves"] == 0 and review["deletes"] == 0
-    assert review["move_list"] == [] and review["projects"] == []
+    assert review["move_list"] == []
+    # The plan names the one project it would make, from the operator's `name` and
+    # the key, with the member count it would attach.
+    assert review["projects"] == [
+        {"name": "My Kit", "root": KEY, "members": len(ALL_MEMBERS)}
+    ]
     # The census is the same shape the directory mode answers in.
     assert review["groups"] == [{"name": "", "members": 2, "models": 2}, {"name": GROUP, "members": 2, "models": 1}]
     assert sum(count for count in review["by_role"].values()) == review["members"]

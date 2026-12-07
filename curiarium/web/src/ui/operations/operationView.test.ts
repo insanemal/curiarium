@@ -10,6 +10,7 @@ import type {
 } from "../../lib/api/operations";
 import {
   actionLabel,
+  createActionLabel,
   doneLine,
   emptyQueueLine,
   excludedLine,
@@ -489,25 +490,35 @@ describe("actionLabel", () => {
         review({ members: 5, projects: [{ name: "Moai statue", root: "import/Moai", members: 5 }] }),
       ),
     ).toBe("Create 'Moai statue' from 5 files");
-    // The plan's own name wins over the door's submit param when a server sends
-    // one; it is the only name a review can carry.
+    // The plan is the ONLY source of the name; the door's submit param is not
+    // read, so the label is the same whether or not a param is passed.
     expect(
       actionLabel(
         "create-project",
         review({ members: 5, projects: [{ name: "Planned", root: "import/Moai", members: 5 }] }),
-        { name: "Submitted" },
       ),
     ).toBe("Create 'Planned' from 5 files");
-    // The wire shape: the create-project planners never populate `projects`, so
-    // the name comes from the params the door is about to submit.
-    expect(actionLabel("create-project", review({ members: 5 }), { name: "Moai statue" })).toBe(
-      "Create 'Moai statue' from 5 files",
-    );
     // A plan that names no project still has an outcome to say.
     expect(actionLabel("create-project", review({ members: 1 }))).toBe("Create a project from 1 file");
     expect(actionLabel("create-project", review({ members: 5 }))).toBe("Create a project from 5 files");
+    // A whitespace-only name reads as no name at all, never as an empty quote.
+    expect(
+      actionLabel(
+        "create-project",
+        review({ members: 5, projects: [{ name: "   ", root: "import/Moai", members: 5 }] }),
+      ),
+    ).toBe("Create a project from 5 files");
     // And one that measured no files names no count.
     expect(actionLabel("create-project", review())).toBe("Create a project");
+  });
+
+  it("answers from the plan alone, so a second source cannot be reintroduced", () => {
+    // @ts-expect-error - createActionLabel reads the plan and only the plan; a
+    // second argument would be a second source, and a second source is what let
+    // the hole survive. Removing this error re-opens the fallback chain.
+    createActionLabel(review({ members: 3 }), { name: "Moai statue" });
+    // The one-argument call still answers, so the lock is exercised here too.
+    expect(createActionLabel(review({ members: 3 }))).toBe("Create a project from 3 files");
   });
 
   it("labels split-and-create from the plan's project count", () => {
@@ -686,10 +697,14 @@ describe("planOutcome", () => {
 
   const CASES: readonly Case[] = [
     {
-      name: "create-project with a name to submit",
+      name: "create-project whose plan names the project it will make",
       workflow: "create-project",
-      review: review({ workflow: "create-project", creates: 1, members: 3, projects: [] }),
-      params: { name: "Moai statue" },
+      review: review({
+        workflow: "create-project",
+        creates: 1,
+        members: 3,
+        projects: [{ name: "Moai statue", root: "import/Moai", members: 3 }],
+      }),
       expected: { kind: "action", label: "Create 'Moai statue' from 3 files" },
     },
     {

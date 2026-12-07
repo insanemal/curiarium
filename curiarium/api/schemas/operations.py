@@ -114,9 +114,13 @@ class OperationReviewOut(BaseModel):
   existing_project_id: Optional[str] = None
   existing_project_name: Optional[str] = None
   # The other half of a plan that moves bytes: the moves themselves and the
-  # projects they feed. Empty for a workflow that makes neither, so a
-  # `create-project` review answers with two empty lists rather than omitting the
-  # keys a client may read unconditionally.
+  # projects they feed. `move_list` is empty for a workflow that relocates
+  # nothing, and `projects` names the one project a create would make; both keys
+  # are always present rather than omitted, because a client may read them
+  # unconditionally. A create that dedupes against an existing project answers
+  # `projects: []` there instead, and the project it would answer is named in
+  # `existing_project_name` - each terminal state has exactly one field behind
+  # it.
   move_list: List[OperationMoveOut] = []
   projects: List[OperationProjectOut] = []
   # The archive's own listing, for the two extract workflows only; defaulted so

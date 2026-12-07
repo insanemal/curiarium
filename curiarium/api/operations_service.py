@@ -640,6 +640,12 @@ def _plan_create_project(session: Session, target: str, params: dict) -> Tuple[l
         if cover.get("asset_id")
         else None,
         "excluded": excluded,
+        # The create's NAME has exactly one source: this plan. The one project the
+        # create would make is emitted (or, when it dedupes against an existing
+        # project, an empty list) in ALL FOUR mode x case combinations - both
+        # planners, existing and not - so the reviewed digest moves once, now, and
+        # never again when only one branch starts emitting it.
+        "projects": [] if existing else [{"name": name, "root": key, "members": count}],
         "existing_project_id": existing.project.id if existing else None,
         "existing_project_name": existing.project.name if existing else None,
     }
@@ -816,7 +822,12 @@ def _plan_create_project_from_bundle(session: Session, key: str, params: dict) -
         "existing_project_id": existing.project.id if existing else None,
         "existing_project_name": existing.project.name if existing else None,
         "move_list": [],
-        "projects": [],
+        # The create's NAME has exactly one source: this plan. The one project the
+        # create would make is emitted (or, when it dedupes against an existing
+        # project, an empty list) in ALL FOUR mode x case combinations - both
+        # planners, existing and not - so the reviewed digest moves once, now, and
+        # never again when only one branch starts emitting it.
+        "projects": [] if existing else [{"name": name, "root": key, "members": count}],
     }
     return steps, review, [key]
 
