@@ -11,7 +11,7 @@ filed rather than invented — ships as 6.9.0: `Mf-vx7e` (the card and panel edg
 file table at 390), `Mf-94u6` (the bundle queue at 390), `Mf-2cwf` (the heading's ring) and `Mf-econ`
 (a comment that had gone false). Every file the batch touched is under `curiarium/web/src`: no route, no
 schema (17), no migration, no new web dependency, no API contract change, and no rule-set digest, so
-reports stamped before this release stay comparable with later ones. Nine defects and questions were found
+reports stamped before this release stay comparable with later ones. Ten defects and questions were found
 here and filed rather than fixed; they are listed at the end, and the two side effects of the Light decision
 are stated where they happen rather than summarised away.
 
@@ -180,9 +180,25 @@ and eight spellings in the web table are display-only on purpose, because wideni
 vocabulary past the eleven values the library actually holds is out of scope. Nothing else in the web app
 described the API's table, so no other file moved.
 
+### The evidence pass refuted three things: two are corrected here, one is filed
+
+A fix-forward after the release is what made the record true, and it moved one attribute and one comment.
+`Mf-hszy` gave its project rows a `title` and no `aria-label`, so at 768px and below — where `.col-group` is
+`display: none` and the Group cell therefore leaves the accessibility tree — a screen-reader user got no
+group at all, while the queue's rows, which `Mf-94u6` had deliberately given both attributes from one
+string, still carried it. `AssetRow` now hands the same `projectRowTitle` string to `aria-label` as to
+`title`, from one variable, because two separately authored strings drift exactly as the two tables in the
+same app already had. And `index.css`'s dead-band comment quantified its (correct) mechanism with
+"190.2px at table 736 and 333.5px at 992" — one-column figures for Contents alone, never the state the
+comment describes. With both columns hidden and Name not stretched the measured band is **280.17px at table
+736** and **413.53px at 992**, so the comment now carries those numbers and names that state: the same class
+of correction as `Mf-econ`, a false measurement inside a comment, and corrected rather than left.
+The third thing the pass refuted is the queue's Status badge ellipsizing at 390 — a design decision about
+badge text or width, so it is `Mf-pc80` and the list below is ten tickets.
+
 ### Filed, not fixed
 
-Nine tickets came out of this batch. None of them is a regression this release introduced, and none blocks
+Ten tickets came out of this batch. None of them is a regression this release introduced, and none blocks
 it; they are written down because a phone budget and a contrast decision both produce questions faster
 than they answer them.
 
@@ -204,6 +220,9 @@ than they answer them.
   rule is half applied; it needs the owner's eye because of `.card.is-selected`'s ring.
 - `Mf-k7mh` — the `Contents` comment's "364.5px at 1024" is wrong in three places: the probe printed
   323.53 at 1024 and 410.89 at 1180, so the defect above is argued from a number nobody measured.
+- `Mf-pc80` — the bundle queue's Status cell is 96px at 390 against 108px of content, so an "Extract first"
+  badge ellipsizes on the phone. `Mf-94u6` handed the freed Contents and Confidence width to Name and left
+  Status at 96; the badge's text or its width is the owner's decision. Recoverable from the row title.
 
 ### Upgrading
 

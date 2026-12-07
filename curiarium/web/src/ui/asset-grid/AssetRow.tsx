@@ -58,6 +58,12 @@ const KIND_LABEL: Record<string, string> = {
  * which is noise, not information. Every later part uses the same fallback as
  * its cell (`|| "–"`), so the tooltip can never contradict a cell still on
  * screen.
+ *
+ * The same string is the row's `title` and its `aria-label`, deliberately: at
+ * 768px and below `display: none` on `.col-group` takes the Group cell out of
+ * the accessibility tree entirely, so the hover tooltip is unreachable with a
+ * pointer that is not there - the accessible name is what a screen-reader user
+ * gets. One string, both attributes, so the two can never disagree.
  */
 function projectRowTitle(
   item: Asset,
@@ -156,6 +162,7 @@ const AssetRow = memo(function AssetRow({
       data-asset-id={item.id}
       data-selected={selected ? "true" : undefined}
       title={rowTitle}
+      aria-label={rowTitle}
     >
       <td className="fit">
         <Checkbox

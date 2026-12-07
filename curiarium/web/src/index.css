@@ -3138,8 +3138,10 @@ html, body, #root { height: 100%; }
        colgroup is 36px / 44% / auto / 108px / 124px, so the `auto` column
        (Contents) is the only one that absorbs the table's remainder. Hiding it
        leaves every survivor painting its declared width and drops a dead band
-       exactly as wide as the hidden columns at the table's right edge -
-       measured 190.2px at table 736 and 333.5px at 992 - while
+       exactly as wide as the two hidden columns at the table's right edge -
+       measured with both columns hidden and Name not stretched: 280.17px at
+       table 736 (Contents 190.17 + Confidence 90) and 413.53px at 992
+       (Contents 323.53 + Confidence 90) - while
        `table.scrollWidth == clientWidth` stays true, so a "no sideways scroll"
        assertion goes GREEN on a visibly broken table. `width: 100%` on Name is
        what puts the remainder back (a cell width outranks a col width in auto

@@ -389,6 +389,29 @@ describe("AssetListBody project variant", () => {
     expect(libraryRow?.querySelector("a.n")?.getAttribute("title")).toBe("part-0.stl");
     expect(libraryRow?.hasAttribute("title")).toBe(false);
   });
+
+  it("exposes a project row's tooltip as its accessible name too", () => {
+    const view = render(
+      <Harness items={ITEMS.slice(0, 1)} variant="project" groupOf={() => "Top level"} />,
+    );
+
+    const projectRow = document.querySelector<HTMLElement>("tr[data-row-index]");
+    // `.col-group` is `display: none` below 768px, which removes the Group cell
+    // from the accessibility tree: the row's own name is then the only place a
+    // screen reader can read the value the table dropped. One string, both
+    // attributes - the rule BundleQueueList already holds.
+    expect(projectRow?.getAttribute("aria-label")).toBe(projectRow?.getAttribute("title"));
+    expect(projectRow?.getAttribute("aria-label")).toBe(
+      "Part 0 \u00b7 part-0.stl \u00b7 Top level \u00b7 stl \u00b7 1000 B",
+    );
+
+    view.unmount();
+    render(<Harness items={ITEMS.slice(0, 1)} />);
+    const libraryRow = document.querySelector<HTMLElement>("tr[data-row-index]");
+    // The library drops no column and carries neither attribute.
+    expect(libraryRow?.hasAttribute("title")).toBe(false);
+    expect(libraryRow?.hasAttribute("aria-label")).toBe(false);
+  });
 });
 
 describe("AssetListBody narrow widths", () => {
