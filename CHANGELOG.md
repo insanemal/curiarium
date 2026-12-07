@@ -4,6 +4,222 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.9.0] — 2026-12-07
+
+Batch 92 — the two phone budgets, the page heading's focus ring, and the Light-outline decision 6.8.0
+filed rather than invented — ships as 6.9.0: `Mf-vx7e` (the card and panel edge), `Mf-hszy` (the project
+file table at 390), `Mf-94u6` (the bundle queue at 390), `Mf-2cwf` (the heading's ring) and `Mf-econ`
+(a comment that had gone false). Every file the batch touched is under `curiarium/web/src`: no route, no
+schema (17), no migration, no new web dependency, no API contract change, and no rule-set digest, so
+reports stamped before this release stay comparable with later ones. Nine defects and questions were found
+here and filed rather than fixed; they are listed at the end, and the two side effects of the Light decision
+are stated where they happen rather than summarised away.
+
+### Light's card edge is #87848c, and the five rules that draw one now use it
+
+`Mf-vx7e` was not a defect report but a question for the owner: Light's `--mv-border-strong` measured
+1.471:1 on white and 1.267:1 on the sunken well, and the five rules that draw a card or a panel edge were
+painting `--mv-border` — 1.257:1 — while `DESIGN-SYSTEM.md` §2.1's own table says `--mv-border-strong` *is*
+the card and panel edge. The owner decided: darken it. It is `#87848c` at both declarations — `:root` and the
+`[data-preview-theme="light"]` mirror that `ThemeTiles.test.tsx` parses, so the copy cannot drift from the
+token — and Light's outline now measures **3.678:1** on surface-1 and **3.166:1** on the sunken surface,
+clearing WCAG 1.4.11's 3:1 floor for a non-text boundary. The pair was proven red before the token moved
+(1.4713:1 and 1.2666:1) and green after.
+
+Exactly five border declarations moved to `var(--mv-border-strong)`: `.card`, `.preview-frame`,
+`.inspector`, `.panel`, `.settings-rows`. The other 22 `var(--mv-border)` sites deliberately keep it —
+row and table rules, section separators, hairlines, chrome seams, and the boundaries of fills that sit on a
+sunken or disabled surface — because none of them outlines a raised surface, and that is why `--mv-border`
+itself stayed `#e7e4ec`. The token is not Light-only, so the same five rules' edges strengthened in the four
+dark themes too, where they still sit at 1.34–1.59:1 by design: those themes elevate by a lighter surface
+rather than by an outline, which is exactly why 3:1 cannot be asked of them.
+
+`palette.test.ts` gains the `borderStrong` token and a `CARD_EDGE_CHECKS` of exactly two pairs — the outline
+against surface-1 and against the sunken well — at the existing `NON_TEXT_MINIMUM` (3, never a 1.0 floor).
+Both are gated to `:root` by `checksFor()`, so `:root` runs 31 checks and each dark block 29, and a new pin
+asserts exactly those two counts so a typo in the selector fails by name instead of silently skipping the
+pair. The gate is not decoration: a naive `CONTRAST_CHECKS` entry would have red four of the five theme
+blocks for a Light-only rule. The duplicate-label check spans both arrays, so the two new pairs cannot
+collide with an existing label.
+
+Cards did **not** gain a shadow. The owner decided the outline and not the shadow, and it would clobber
+`.card.is-selected`'s accent ring; the question is filed (`Mf-rxtr`), not smuggled in.
+
+Two side effects, stated because they are real and this release caused the first:
+
+- `--mv-border-strong` `#87848c` and `--mv-border-control` `#8b8597` are now **1.033:1** apart (2.42:1
+  before), so every rule that swaps the strong outline for the control colour on hover is a no-op on
+  Light: `.card:hover`, `.btn-secondary:hover` and `.theme-tile:hover`. The card loses nothing a pointer
+  was reading — its hover cue is `.card:hover .over`, the checkbox and kebab fading in — but the other two
+  had that border as their only hover signal on Light, `.btn-secondary`'s background move being white to
+  white there, and it is now gone. In the four dark themes the pair still differs (2.3–2.6:1), so the
+  effect is Light-only.
+- `.badge-neutral`, `.tag` and `.status-bar-api` take their boundary from `--mv-border` on Light's white
+  surface at **1.257:1** and remain effectively invisible there. This batch changed nothing about them —
+  the defect predates it — but the capture pass that framed the `Mf-vx7e` question is what makes it
+  visible, and no check covers it: `palette.test.ts` has never carried `--mv-border` as a contrast
+  subject, only as a required token. Filed as `Mf-5fx6`.
+
+### The page heading is a landmark, so its ring is suppressed, and only its ring
+
+`h1[data-page-heading]` takes focus on every route change so a screen reader announces the new page, and
+that focus *did* match `:focus-visible` in Chromium — which is why the title wore the 2px accent ring in
+**all 125** of 6.8.0's phase-4 captures. The evidence settled it, after two comments in the tree had
+asserted the opposite. The focus stays; the visible ring goes, through one rule in `@layer base` keyed on
+the focus contract's own marker:
+
+    h1[data-page-heading]:focus { outline: none; }
+
+`:focus`, not `:focus-visible`, because the modality heuristic is the thing that failed: a programmatic
+focus is not a pointer interaction and the engine still counts it as visible. A
+`:not(h1[data-page-heading])` carve-out in the ring rule was considered and **rejected**: Chromium and
+Firefox paint their own UA `:focus-visible { outline: auto }` and Tailwind v3's preflight re-adds
+`:-moz-focusring { outline: auto }`, so a carve-out hands the heading back to the engine, in the engine's
+colour. The `outline: none` is load-bearing, not belt and braces. The focus call and `tabIndex={-1}` are
+untouched: the heading still receives focus, it simply does not draw a ring for it.
+
+The two comments that claimed "a programmatic focus does not match `:focus-visible`" were false and are
+corrected rather than merely deleted — `index.css`'s page-header block and `PageHeader.tsx` now say what
+was measured, and when — and the two comments in `index.css` that counted the app's outline suppressions
+as *one* now say two, naming each other.
+
+`noPrivateFocusRing.test.ts` goes from a one-entry deny to a two-entry whitelist rather than being
+weakened: the count stays exact at 2, the three field selectors are byte-identical, the heading rule is
+required by predicate so deleting it fails by name, its selector is pinned combinator-free and its body
+pinned to exactly `outline: none;`, the ring rule's four selectors are pinned verbatim, and the detector is
+widened to `outline: 0` and `outline-style: none` so the count cannot be evaded by spelling.
+`App.keyboard.test.tsx` needed no change: it already asserts `document.activeElement`, which is the
+behaviour that matters and the behaviour this commit preserved.
+
+Browser probe, 5 themes x 390/1440 x library/project/settings: 30/30 headings measure
+`outline-style: none`, and a 20/20 positive control of focused controls still paints `solid 2px` in
+`--mv-focus-ring`. Deleting the rule flips exactly the ten headings no pointer had touched back to solid,
+which is the mutation that proves the rule is what does the work.
+
+### The project file table gives up Group at 768
+
+At 390 the project page's file table gave Name 90px of a 358px table — 32px of usable width once the 20px
+of cell padding, the 28px thumbnail and the 10px gap are paid, about five characters of a filename —
+because Group, Ext and Size held fixed budgets. Group is the column the folder tree above already answers,
+so it is the one that goes: at 768px and below a `col-group` class hides the header and the cell together,
+on the `<th>` and on the hand-written `<td>` both, so the two cannot disagree about which column went. Ext
+and Size stay.
+
+Name recovers Group's measured 72px. The before is measured, and so is the 72px; the after is the plan's
+approved budget, not a result: 162px of cell, 104px usable, about 16 characters. This change shipped
+without a post-change browser pass — dist was not rebuilt, the capture rig was left alone and no headless
+browser was installed — so the 390 before/after captures and the AC-7 evidence are still owed. What is
+measured is 90px of cell and 32px of usable width before, 72px recovered, and no page scroll at 390 when
+the column goes.
+
+The dropped value is not lost from the table's own data. Each project row's `<tr title>` now reads
+name · filename · group · ext · size, built by one helper so that the tooltip and the cells share their
+fallbacks, and the anchor under the pointer carries the same string — the innermost `title` wins, so a
+filename-only anchor title would mask the row tooltip exactly where the pointer lands. Library rows keep
+the filename and no row tooltip, which a test pins so the project variant cannot leak into them. The
+tooltip is hover-only and the project page has no inspector, so on touch the dropped Group is gone *from
+the table*: a structured project still has the tree pane beside it, a tree-less one has nothing.
+
+A latent bug fell out of the same edit: `groupLabel`'s `??` became `||`, because `groupOf` can answer `""`
+and an empty cell is not a fallback. The cell and the tooltip now share one en dash.
+
+The tests pin the th/td class pair — a header-only edit keeps every cell count equal and silently shifts
+every heading one column, so no count catches it — the exact title string, both anchor titles, the
+empty-group fallback, and, parsing `index.css?raw` through a brace-matched media-block slice, that
+`.col-group` really sits inside the 768 block with `display: none`, where a rule in a differently numbered
+block cannot satisfy the assertion. The same pin was added for `Mf-dg5u`'s `col-creator` and `col-source`
+(1024) and `col-licence` (768), which had shipped untested, with the 1024 slice doubling as the negative
+control for the phone one.
+
+### The bundle queue gives up Contents and Confidence at 768
+
+At 390 the review bundles queue left the Name cell 70.23px — 27px of text once the thumbnail and gap were
+paid, enough for "The …" — because `COL_WIDTHS` paid Contents, Confidence and Status their fixed widths
+first. At 768px and below the queue drops Contents and Confidence and moves the remainder to Name: the
+Name cell goes **70.23px → 226px** and `span.n`'s client width **27.31px** (68px of the string clipped)
+→ 95px, at which four of the eight fixture names fit whole; the usable budget goes from about four
+characters to about 27. The mechanism is CSS `col-*` classes and never a JS width array, because `<col>`
+has no `className` hook: the classes ride the `<th>` and the `<td>`, and `COL_WIDTHS` is untouched.
+
+The finding that made this non-trivial is one line of arithmetic. The colgroup is
+`36px / 44% / auto / 108px / 124px`, so Contents' `auto` column is the only one that absorbs the table's
+remainder. Hiding it alone leaves every survivor painting its declared width and drops a dead band exactly
+as wide as the hidden columns at the table's right edge — measured 190.2px at table 736 and 333.5px at
+992 — while `table.scrollWidth == clientWidth` stays true, so the no-page-scroll assertion goes green on a
+visibly broken table. The `display: none` is therefore paired, in the same block, with
+`.col-name { width: 100% }`: a cell width outranks a col width in auto layout, which is what puts the
+remainder back. With both rules the measured dead band is 0 at 390, 768, 1024, 1180, 1181 and 1440.
+
+No DOM changes: `COL_WIDTHS`, `cellCount` and the `<colgroup>` are untouched, and the spacer's `colspan`
+still describes the wide table.
+
+Each row gains a `title` and an identical `aria-label` built from the cells' own functions — `countsLine`,
+`confidenceLabel`, `stateLabel`, plus the title and `rel_path` — so the tooltip cannot contradict a cell
+still on screen; `span.n` loses its path-only title for the same innermost-title reason. `aria-hidden` was
+considered on the dropped cells and **rejected**: `display: none` already removes them from the
+accessibility tree, and a statically authored `aria-hidden` would hide them at 1440 too. A test asserts no
+cell carries one. The dropped facts are also all four in the detail panel, so on touch they are reachable
+there — which is what makes the phone budget safe here and not on the project page.
+
+Two things this run found and filed rather than fixed. `Contents` is clipped at *every* desktop width — a
+447px `nowrap` sentence against a column that never exceeds **410.89px** (323.53 at 1024, 410.89 at 1180,
+204.81 at 1440) — so the cell carries its own title and the compact form is `Mf-lmc2`. And the table drops
+from 1148px to 521px one pixel above the 1180 breakpoint, when the aside takes its 600px back: `Mf-36k9`.
+Neither is a regression — the first predates this batch, the second is the layout's own breakpoint — and
+the UI is honest at both.
+
+### A comment that had gone false
+
+`web/src/lib/licence.ts`'s doc block said the backend's `LICENCE_TABLE` "knows only three" of the 11
+distinct non-null licence values the reference library holds. That was true when it was written at 6.7.0 —
+three is exactly what it resolved — and false the moment `Mf-er33` widened the table to 20 keys for 6.8.0.
+`Mf-econ` is comment-only, no code change: the block now states the 6.8.0 measurement (all eleven resolved),
+names `curiarium/api/tests/test_licence_table_mirror.py` as the thing that keeps the two hand-maintained
+tables honest in both directions, and names the mirror test's two exception sets — API-only is `{cczero}`,
+and eight spellings in the web table are display-only on purpose, because widening the enrichment door's
+vocabulary past the eleven values the library actually holds is out of scope. Nothing else in the web app
+described the API's table, so no other file moved.
+
+### Filed, not fixed
+
+Nine tickets came out of this batch. None of them is a regression this release introduced, and none blocks
+it; they are written down because a phone budget and a contrast decision both produce questions faster
+than they answer them.
+
+- `Mf-i6as` — `.project-body` keeps its `288px minmax(0,1fr)` grid at every width, so a structured project
+  at 390 gives the files pane about 102px. No column budget can save that pane; the grid has to change.
+- `Mf-36k9` — the 1181px cliff: the bundle queue's table drops 1148px → 521px one pixel above the 1180
+  breakpoint, when the aside takes its width back.
+- `Mf-lmc2` — `Contents` is clipped at every desktop width: a 447px sentence in a column that never
+  exceeds 410.89px. Needs a compact form in the shared formatter, not a width.
+- `Mf-jawk` — `.review-thumb` has no `flex: none`, unlike `.rowthumb`, so the thumbnail can be squeezed by
+  the text beside it.
+- `Mf-1wjo` — is a fourth breakpoint value warranted, or should the three that exist absorb the phone
+  budgets?
+- `Mf-vtgg` — the detail panel's Status word diverges from the row badge's on rows that are already
+  projects.
+- `Mf-5fx6` — Light's `.badge-neutral`, `.tag` and `.status-bar-api` are invisible at 1.257:1, and no
+  palette check covers `--mv-border` at all.
+- `Mf-rxtr` — cards and panels still carry no `--mv-shadow-pop`, so `DESIGN-SYSTEM.md` §2.1's elevation
+  rule is half applied; it needs the owner's eye because of `.card.is-selected`'s ring.
+- `Mf-k7mh` — the `Contents` comment's "364.5px at 1024" is wrong in three places: the probe printed
+  323.53 at 1024 and 410.89 at 1180, so the defect above is argued from a number nobody measured.
+
+### Upgrading
+
+Nothing to do beyond pulling: no route, no schema (17), no migration, no new dependency, no API contract
+change and no data touch. No rule-set digest moved, so reports stamped before this release remain
+comparable with later ones.
+
+The version moves to 6.9.0 in `curiarium/api/version.py` and its three mirrors — `curiarium/web/package.json`
+and the two places `package-lock.json` carries it, which is exactly what `check_version.py` compares. The
+OpenAPI fixture's `info.version` moves with it, and that is the only change in the contract fixture.
+
+The capture rig and the probes stay local tooling: `.plans/` is gitignored and the rig borrows
+`npx playwright` from the cache, so no dependency moved and no lockfile line changed except the version.
+That also means the 390 measurements quoted above are working-tree evidence, not shipped history — the
+commit that made each change, and its tests, are what the repository keeps.
+
 ## [6.8.0] — 2026-12-05
 
 Phase 4 — the polish phase, and the last — of the interface redesign ships as 6.8.0: `Mf-hvud` (4a, the
