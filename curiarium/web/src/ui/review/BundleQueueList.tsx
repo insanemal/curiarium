@@ -25,10 +25,12 @@ import Badge, { type BadgeTone } from "../primitives/Badge";
 import Checkbox from "../primitives/Checkbox";
 import { useVirtualRows } from "../useVirtualRows";
 import {
+  COUNTS_LEGEND,
   actableReason,
   archiveExtractTitle,
   confidenceLabel,
   confidenceWord,
+  countsCompactLine,
   countsLine,
   isArchiveOnly,
   rowStateChip,
@@ -130,7 +132,11 @@ type Props = {
 // widths either way - `display: none` is a cascade outcome, not a DOM edit.
 const COLUMNS: readonly VirtualTableColumn[] = [
   { key: "name", label: "Name", className: "col-name" },
-  { key: "contents", label: "Contents", className: "col-contents" },
+  {
+    key: "contents",
+    label: <span title={COUNTS_LEGEND}>Contents</span>,
+    className: "col-contents",
+  },
   { key: "confidence", label: "Confidence", className: "fit col-confidence" },
   { key: "status", label: "Status", className: "fit" },
 ];
@@ -329,15 +335,22 @@ export default function BundleQueueList({
             </span>
           </div>
         </td>
-        {/* Measured and still the constraint: the Contents column is 323.53px at
-            1024, 410.89px at 1180 (its widest), 204.81px at 1440 (runD-after.txt).
-            The counts sentence it holds today (the pre-Mf-lmc2 state) is a 447px
-            `nowrap` string, so the cell is clipped at every width, not only on a
-            phone: the tooltip is what makes the desktop cell readable. Whatever the
-            compact form (Mf-lmc2) puts here must still fit the column's 410.89px
-            ceiling - most widths give it less - or keep that title. */}
+        {/* The tightest budget is 1440's 204.81px column - 184.81px of content
+            box once the cell's 2x10px padding is taken - not 1180's 410.89px,
+            which is the WIDEST column, so Mf-k7mh's comment named the wrong
+            ceiling. Measured column widths: 323.53px at 1024, 410.89px at 1180,
+            204.81px at 1440 (runD-after.txt). What paints here now is the
+            compact line, which fits that budget; the full counts sentence stays
+            reachable in this cell's `title`. */}
         <td className="num col-contents" title={countsLine(row)}>
-          {countsLine(row)}
+          {/* The compact span is what paints, since the full sentence cannot fit
+              this column at any width. It stays reachable three ways - this
+              cell's `title`, the `sr-only` span below, and the row's own
+              title/aria-label (`bundleRowTitle`) - the house idiom of a
+              `title` + `sr-only` pair that `ScanFidelityNotice.tsx` already
+              uses for the rule-set stamp. */}
+          <span aria-hidden="true">{countsCompactLine(row)}</span>
+          <span className="sr-only">{countsLine(row)}</span>
         </td>
         <td
           className="fit col-confidence"

@@ -40,6 +40,7 @@ import {
   confidenceLabel,
   confidenceWord,
   countLabel,
+  countsCompactLine,
   countsLine,
   coverLine,
   createdProjectLine,
@@ -1289,6 +1290,99 @@ describe("countsLine", () => {
     expect(countsLine(row)).toBe(
       "794 models, 10 images, 2 documents, 78 other files, 1 archive - 885 registered assets",
     );
+  });
+});
+
+describe("countsCompactLine", () => {
+  // These are STRINGS, never widths: jsdom paints nothing, so the line's fit in
+  // the Contents column is proven by the browser probe's committed JSON only.
+  it("leads with the registered-asset total and letters the roles", () => {
+    // `makeBundle()` carries no `archive_count`, so that one role is an en dash
+    // (`\u2013a`), never a `0a`: unknown is not zero.
+    expect(countsCompactLine(makeBundle())).toBe("8 assets \u00b7 3m 5i 2d \u2013a");
+  });
+
+  it("reproduces the Mf-7oow widest row's compact line", () => {
+    const row = makeBundle({
+      model_count: 794,
+      image_count: 10,
+      text_count: 2,
+      other_count: 78,
+      archive_count: 1,
+      assets_total: 885,
+    });
+    expect(countsCompactLine(row)).toBe("885 assets \u00b7 794m 10i 2d 78f 1a");
+  });
+
+  it("drops a zero role, because the total already carries the row's size", () => {
+    // `image_count: 0` while its neighbours stay non-zero, so the drop is what
+    // the string proves - the fixture already has `other_count: 0`.
+    expect(countsCompactLine(makeBundle({ image_count: 0 }))).toBe(
+      "8 assets \u00b7 3m 2d \u2013a",
+    );
+  });
+
+  it("keeps an unknown archive and drops a known empty one", () => {
+    expect(countsCompactLine(makeBundle({ archive_count: undefined }))).toBe(
+      "8 assets \u00b7 3m 5i 2d \u2013a",
+    );
+    expect(countsCompactLine(makeBundle({ archive_count: 0 }))).toBe("8 assets \u00b7 3m 5i 2d");
+  });
+
+  it("says just the total when every role is zero", () => {
+    const row = makeBundle({
+      model_count: 0,
+      image_count: 0,
+      text_count: 0,
+      other_count: 0,
+      archive_count: 0,
+      assets_total: 0,
+    });
+    expect(countsCompactLine(row)).toBe("0 assets");
+  });
+
+  it("reads `assets_total`, never a sum of the roles", () => {
+    // The report counts REGISTERED files: this row has 4 models and 205
+    // registered assets, so the leading number is `assets_total` and a sum of
+    // the roles would be a different, wrong number.
+    const row = makeBundle({
+      model_count: 4,
+      image_count: 0,
+      text_count: 0,
+      other_count: 0,
+      archive_count: 0,
+      assets_total: 205,
+    });
+    expect(countsCompactLine(row)).toBe("205 assets \u00b7 4m");
+  });
+
+  it("never contradicts its own full sentence: every compact number is in countsLine", () => {
+    const rows = [
+      makeBundle(),
+      makeBundle({
+        model_count: 794,
+        image_count: 10,
+        text_count: 2,
+        other_count: 78,
+        archive_count: 1,
+        assets_total: 885,
+      }),
+      makeBundle({
+        model_count: 4,
+        image_count: 0,
+        text_count: 0,
+        other_count: 0,
+        archive_count: 0,
+        assets_total: 205,
+      }),
+    ];
+    for (const row of rows) {
+      const compact = countsCompactLine(row);
+      const full = countsLine(row);
+      for (const number of compact.match(/\d+/g) ?? []) {
+        expect(full).toContain(number);
+      }
+    }
   });
 });
 

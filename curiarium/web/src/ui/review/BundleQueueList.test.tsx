@@ -318,13 +318,54 @@ describe("BundleQueueList cells", () => {
     expect(option(READY.key).textContent).toContain("3 models");
     const contents = option(READY.key).querySelector("td.num");
     expect(contents?.textContent).toContain("4 registered assets");
-    // AC-7: the sentence is a 447px nowrap string in a column that is never
-    // that wide - 323.53px at 1024, 410.89px at 1180 (its widest), 204.81px
-    // at 1440 (runD-after.txt) - so the cell has to be hoverable at every
-    // width, not only where the narrow block hides it.
+    // The full sentence is a 447px nowrap string in a column that is never that
+    // wide - 323.53px at 1024, 410.89px at 1180 (the WIDEST column, not the
+    // budget), 204.81px at 1440 (runD-after.txt). So the binding budget is
+    // 1440's 204.81px column, 184.81px of content box, and the cell has to keep
+    // the full sentence reachable at every width, not only where the narrow
+    // block hides it.
     expect(contents?.getAttribute("title")).toBe(
       "3 models, 1 image, 0 documents, 0 other files, 0 archives - 4 registered assets",
     );
+  });
+
+  it("paints the compact line and keeps the full sentence in an sr-only span", () => {
+    renderList();
+
+    const full = "3 models, 1 image, 0 documents, 0 other files, 0 archives - 4 registered assets";
+    const contents = option(READY.key).querySelector<HTMLElement>("td.num.col-contents");
+    expect(contents).not.toBeNull();
+
+    // What paints: the row's size then only its non-zero roles, as count+letter.
+    const painted = contents?.querySelector("[aria-hidden='true']");
+    expect(painted?.textContent).toBe("4 assets \u00b7 3m 1i");
+
+    // What a screen reader gets instead: the full sentence, never dropped.
+    const hidden = contents?.querySelector(".sr-only");
+    expect(hidden?.textContent).toBe(full);
+    expect(contents?.getAttribute("title")).toBe(full);
+
+    // Three-way reachability: the row's own tooltip and label still carry it.
+    const row = option(READY.key);
+    expect(row.getAttribute("title")).toContain(full);
+    expect(row.getAttribute("aria-label")).toContain(full);
+  });
+
+  it("gives the Contents header the legend for the compact line's letters", () => {
+    renderList();
+
+    const headers = Array.from(grid().querySelectorAll("thead th"));
+    const contents = headers[2];
+    // The title lands on the label node `VirtualTable` renders inside the th:
+    // `VirtualTableColumn.label` is already a `ReactNode`, so no column type had
+    // to change. Hard-coded, not read from `COUNTS_LEGEND`: an assertion that
+    // reads the constant cannot catch a wrong constant. Header text and the
+    // narrow block's class stay exactly as they were.
+    expect(contents?.querySelector("span")?.getAttribute("title")).toBe(
+      "m = models, i = images, d = documents, f = other files, a = archives",
+    );
+    expect(contents?.textContent).toBe("Contents");
+    expect(contents?.classList.contains("col-contents")).toBe(true);
   });
 
   it("draws three confidence bars and the band's own word", () => {

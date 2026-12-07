@@ -791,6 +791,46 @@ export function countsLine(row: BundleDetectItem): string {
   return `${parts.join(", ")} - ${countLabel(row.assets_total, "registered asset", "registered assets")}`;
 }
 
+/** The Contents header's legend for the compact line's role letters. One
+ *  definition, so the header cannot drift from `countsCompactLine`'s letters,
+ *  and one exact string for the suite to pin. */
+export const COUNTS_LEGEND =
+  "m = models, i = images, d = documents, f = other files, a = archives";
+
+/** One role's part of the compact line: its count and the letter the legend
+ *  defines. A zero count adds nothing (the total already carries the row's
+ *  size), and an ABSENT count is the one formatter's en dash rather than a
+ *  zero, so an unknown archive still says `–a`. */
+function compactRole(count: number | undefined, letter: string): string | null {
+  if (count === undefined) return `${formatReviewCount(null)}${letter}`;
+  if (count === 0) return null;
+  return `${count}${letter}`;
+}
+
+/** The Contents cell's compact form of `countsLine`: the row's size first, then
+ *  only the roles that are non-zero or unknown, as count + letter - "4 assets ·
+ *  3m 1i". A row with no non-zero role says just "0 assets".
+ *
+ *  The leading number is `assets_total`, never a sum of the roles: the report
+ *  counts REGISTERED files, and a row can be 3 models with 0 registered assets
+ *  or 4 models with 205. The full sentence lives on in the cell's `title`, an
+ *  `sr-only` span and the row's own title, so this form only ever shortens.
+ *
+ *  Unit-tested for its strings, never for its width: jsdom paints nothing, and
+ *  the fit is proven by the browser probe's committed JSON (1440 gives this
+ *  column 184.81px of content box; the widest plausible row paints 174px). */
+export function countsCompactLine(row: BundleDetectItem): string {
+  const parts = [
+    compactRole(row.model_count, "m"),
+    compactRole(row.image_count, "i"),
+    compactRole(row.text_count, "d"),
+    compactRole(row.other_count, "f"),
+    compactRole(row.archive_count, "a"),
+  ].filter((part): part is string => part !== null);
+  const total = countLabel(row.assets_total, "asset", "assets");
+  return parts.length === 0 ? total : `${total} \u00b7 ${parts.join(" ")}`;
+}
+
 export function coverLine(row: BundleDetectItem): string {
   // One branch per reason rather than a nested ternary: each reason's suffix is
   // an independent fact, and a reader must be able to add a fourth without
