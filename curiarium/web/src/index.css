@@ -1759,6 +1759,7 @@ html, body, #root { height: 100%; }
     @apply grid place-items-center overflow-hidden rounded-md border;
     width: var(--mv-density-row-thumb);
     height: var(--mv-density-row-thumb);
+    flex: none;
     border-color: var(--mv-border-strong);
     background: var(--mv-surface-sunken);
   }
