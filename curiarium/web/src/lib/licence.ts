@@ -82,9 +82,15 @@ const NOTHING: ReadonlySet<string> = new Set([
  *
  * The set is not a guess: it is SCREENS §4's table plus every value the real
  * 152-project library actually holds (measured against the live database - 11
- * distinct non-null terms, of which the backend's own `LICENCE_TABLE` knows only
- * three). The long forms are Thingiverse's display names for the same licences
- * as the short ones, which is exactly why they must resolve to the same label.
+ * distinct non-null terms, all resolved by the backend's own `LICENCE_TABLE` as
+ * of 6.8.0). The two tables are hand-maintained in two languages and nothing at
+ * runtime compares them, so `curiarium/api/tests/test_licence_table_mirror.py`
+ * folds both key sets and asserts they agree in both directions, with each
+ * direction's exception named exactly: API-only is `{cczero}`, and eight
+ * spellings here are display-only on purpose - widening the enrichment door's
+ * vocabulary past the eleven values the library actually holds is out of scope.
+ * The long forms are Thingiverse's display names for the same licences as the
+ * short ones, which is exactly why they must resolve to the same label.
  */
 const CANONICAL: ReadonlyMap<string, string> = new Map([
   // Creative Commons with no version: the term names a licence family but not
