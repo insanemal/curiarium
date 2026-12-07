@@ -29,8 +29,14 @@ type Props = {
   row: BundleDetectItem;
   /** The write gate: a viewer renders nothing and issues no request. */
   canContribute: boolean;
-  /** The pane's typed name, when the operator already typed one. */
-  initialName?: string;
+  /** The project's name, as the detail pane's own input holds it. This panel
+   *  keeps NO copy: a copy is a second name that can be seen disagreeing with
+   *  the first, and the operator's own edit is the case that shows it. */
+  name: string;
+  /** A title edit, an accepted title and an undone title all rename through
+   *  here, so the queue's input, both create doors and this panel's box can
+   *  never plan two different names for one row. */
+  onNameChange: (value: string) => void;
   /** The host's refetch signal. */
   onChanged?: () => void;
   /** Session expiry is the host's news. */
@@ -58,8 +64,8 @@ function savedThingiverseCookie(): string | undefined {
 /**
  * The guided import door: everything the engine parsed for one row, in the
  * operator's hands before anything is written. Self-contained on purpose - it
- * owns its own write, so the host only supplies the row, the gate and its
- * callbacks.
+ * owns its own write, so the host supplies the row, the gate, its callbacks and
+ * the project's name, which the panel deliberately does not own.
  *
  * Nothing is pre-accepted: `accepted`/`dismissed` start empty, and a create
  * writes only what this panel's map names. A shape the server cannot enact is
@@ -70,11 +76,11 @@ function savedThingiverseCookie(): string | undefined {
 export default function GuidedImportPanel({
   row,
   canContribute,
-  initialName,
+  name,
+  onNameChange,
   onChanged,
   onUnauthorized,
 }: Props): React.ReactElement | null {
-  const [name, setName] = React.useState(initialName ?? row.name_suggestion);
   const [cover, setCover] = React.useState("engine");
   const [sources, setSources] = React.useState<string[]>(() => {
     const first = row.provenance?.candidates?.[0]?.url ?? row.source_url ?? "";
@@ -146,10 +152,20 @@ export default function GuidedImportPanel({
     });
   }
 
+  /** The ONE value a suggestion box shows. A title IS the project's name - the
+   *  server refuses a `title` metadata key, so `accepted` never carries one - and
+   *  every other field is what the operator accepted, or else what the server
+   *  suggested. The accepted box, the unaccepted box and `startEdit` all read
+   *  this, so no box can print a value the others disagree with. */
+  function shownValue(suggestion: BundleSuggestion): string {
+    if (suggestion.field === "title") return name;
+    return accepted[suggestion.field] ?? suggestion.value;
+  }
+
   function accept(suggestion: BundleSuggestion): void {
     // The project's name has its own field, and the server refuses a `title`
     // metadata key, so accepting a title renames the create instead.
-    if (suggestion.field === "title") setName(suggestion.value);
+    if (suggestion.field === "title") onNameChange(suggestion.value);
     else setAccepted(prev => ({ ...prev, [suggestion.field]: suggestion.value }));
     markAccepted(suggestion.field);
     if (editing === suggestion.field) setEditing(null);
@@ -165,15 +181,20 @@ export default function GuidedImportPanel({
     if (editing === "source_url") setEditing(null);
   }
 
-  /** Taking an accept back forgets the decision: the title keeps its typed name
-   *  (it lives in `name`, not in the metadata map). */
-  function undoAccept(field: string): void {
-    unmarkAccepted(field);
-    if (field === "title") return;
+  /** Taking an accept back forgets the decision. A title has no metadata entry
+   *  to delete: it goes back to the box's OWN suggestion through the one holder,
+   *  which does overwrite a name typed in this panel - exactly what Undo already
+   *  means for every other field. */
+  function undoAccept(suggestion: BundleSuggestion): void {
+    unmarkAccepted(suggestion.field);
+    if (suggestion.field === "title") {
+      onNameChange(suggestion.value);
+      return;
+    }
     setAccepted(prev => {
-      if (prev[field] === undefined) return prev;
+      if (prev[suggestion.field] === undefined) return prev;
       const next = { ...prev };
-      delete next[field];
+      delete next[suggestion.field];
       return next;
     });
   }
@@ -200,11 +221,11 @@ export default function GuidedImportPanel({
 
   function startEdit(suggestion: BundleSuggestion): void {
     setEditing(suggestion.field);
-    setEditingValue(accepted[suggestion.field] ?? suggestion.value);
+    setEditingValue(shownValue(suggestion));
   }
 
   function saveEdit(field: string): void {
-    if (field === "title") setName(editingValue);
+    if (field === "title") onNameChange(editingValue);
     else setAccepted(prev => ({ ...prev, [field]: editingValue }));
     markAccepted(field);
     setEditing(null);
@@ -439,9 +460,7 @@ export default function GuidedImportPanel({
                     Accepted
                   </Badge>
                 </span>
-                <span data-suggestion-value="true">
-                  {accepted[suggestion.field] ?? suggestion.value}
-                </span>
+                <span data-suggestion-value="true">{shownValue(suggestion)}</span>
                 <span data-suggestion-source="true" className="text-muted font-mono">
                   {suggestionSourceLine(suggestion)}
                 </span>
@@ -450,7 +469,7 @@ export default function GuidedImportPanel({
                     type="button"
                     className={SECONDARY_BUTTON}
                     data-suggestion-undo-accept="true"
-                    onClick={() => undoAccept(suggestion.field)}
+                    onClick={() => undoAccept(suggestion)}
                   >
                     Undo accept
                   </button>
@@ -471,7 +490,7 @@ export default function GuidedImportPanel({
                 </Badge>{" "}
                 {label}
               </span>
-              <span data-suggestion-value="true">{suggestion.value}</span>
+              <span data-suggestion-value="true">{shownValue(suggestion)}</span>
               <span data-suggestion-source="true" className="text-muted font-mono">
                 {suggestionSourceLine(suggestion)}
               </span>

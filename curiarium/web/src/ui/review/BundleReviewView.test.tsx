@@ -3104,6 +3104,51 @@ describe("BundleReviewView import-as chooser", () => {
     expect(createDoor()).toBeNull();
     expect(detail().querySelector("[data-bundle-primary='extract-first']")).toBeTruthy();
   });
+
+  it("takes the project's name from the guided panel's title edit, everywhere the queue reads it", async () => {
+    const typed = "LED Lamp MK2 (operator typed)";
+    const row = autoRow({
+      metadata_suggestions: [
+        {
+          field: "title",
+          value: "LED Lamp MK2, in the page's own words",
+          where: "README.txt",
+          confidence: "high",
+        },
+      ],
+    });
+    // The plan echoes the submitted body, which is what the server does, so the
+    // confirm button reads the name the door actually sent.
+    planOperationMock.mockImplementation(async input =>
+      input.workflow === "create-project"
+        ? createPlanNamed(input.target, input.params)
+        : makeOperationPlan(),
+    );
+    renderView(makeState({ report: makeReport([row]) }));
+
+    // Open the panel BEFORE typing. The order is load-bearing: a panel that
+    // seeded a private copy of the name at mount looks right here and lies on
+    // the next keystroke.
+    fireEvent.click(within(detail()).getByRole("button", { name: "Review first" }));
+    fireEvent.click(within(detail()).getByRole("button", { name: "Edit Title" }));
+    fireEvent.change(document.querySelector("[data-suggestion-edit-input]") as HTMLElement, {
+      target: { value: typed },
+    });
+    fireEvent.click(document.querySelector("[data-suggestion-save]") as HTMLElement);
+
+    // ONE holder: the detail pane's own input shows the text typed two inches
+    // above it in the guided panel.
+    const nameInput = within(detail()).getByLabelText(`Name for ${row.title}`) as HTMLInputElement;
+    expect(nameInput.value).toBe(typed);
+
+    // And the queue's primary create door plans that same string...
+    const params = await pressCreate();
+    expect(params.name).toBe(typed);
+    // ...which the server's own plan repeats back as the confirm's subject.
+    expect(
+      await screen.findByRole("button", { name: `Create '${typed}' from 3 files` }),
+    ).toBeTruthy();
+  });
 });
 
 describe("BundleReviewView covers", () => {
@@ -3947,6 +3992,15 @@ function createPlanFor(target: string, overrides: Partial<OperationPlan> = {}): 
     },
     ...overrides,
   };
+}
+
+/** The plan a create door is issued from, named by the body the door submitted.
+ *  The server names the project after `params.name`, so a plan that echoes it
+ *  turns the confirm button into an independent readout of that string. */
+function createPlanNamed(target: string, params?: Record<string, unknown>): OperationPlan {
+  const base = createPlanFor(target);
+  const name = typeof params?.name === "string" ? params.name : "";
+  return { ...base, review: { ...base.review, projects: [{ name, root: target, members: 3 }] } };
 }
 
 /** What one archive's `extract` step reports: the shape the deleted route used to

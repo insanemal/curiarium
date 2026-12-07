@@ -463,7 +463,8 @@ export default function BundleDetailPanel({
           key={guidedKey}
           row={row}
           canContribute={canContribute}
-          initialName={name}
+          name={nameValue}
+          onNameChange={onNameChange}
           onChanged={onArranged}
           onUnauthorized={onUnauthorized}
         />
