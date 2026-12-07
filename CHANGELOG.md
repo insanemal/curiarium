@@ -189,10 +189,13 @@ existed.) The over-generosity is a *contents* defect, which is why it routes to
 
 ### Also in this release
 
-`Mf-jgza` landed three commits in the same checkout while this batch ran, owned by its own batch: the create
-doors now end in an action or a stated reason rather than in silence. Its detail belongs to that batch's
-record; it is named here because it ships in this release and a release note that omitted it would be
-incomplete.
+This checkout is shared with concurrent batches, and their lanes merged while this batch ran: `Mf-jgza`
+(the create doors end in an action or a stated reason, never in silence), `Mf-93wp` (the guided import
+shows the name the operator typed rather than the server's suggestion, and the title box and the project
+name are one value) and any further lane of theirs that lands before this release is pushed. Each is owned
+by its own batch's record; they are named here because a release note that omitted them would be
+incomplete, and enumerated by name because a reader of this section deserves to know that 6.10.0 is not
+only batch 93's work.
 
 ## [6.9.0] — 2026-12-07
 
