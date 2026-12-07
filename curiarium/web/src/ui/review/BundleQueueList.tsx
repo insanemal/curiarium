@@ -33,10 +33,9 @@ import {
   countsCompactLine,
   countsLine,
   isArchiveOnly,
-  rowStateChip,
 } from "./bundleRows";
 import { rowsLine } from "./bundleQueueCopy";
-import { rowState, STATE_LABELS, type RowState } from "./bundleSegments";
+import { rowState, rowStatusLine, rowStatusWords, type RowState } from "./bundleSegments";
 import { CoverThumb } from "./BundleQueueChrome";
 
 /** A row state's tone. Kept beside the two places a state is painted (this
@@ -57,13 +56,6 @@ function stateTone(state: RowState): BadgeTone {
   }
 }
 
-/** The Status cell's words: the archive door keeps the state's own word, and an
- *  existing project keeps the chip's weaker words ("Created"/"In project"). */
-function stateLabel(row: BundleDetectItem): string {
-  if (rowState(row) === "already-project") return rowStateChip(row).label;
-  return STATE_LABELS[rowState(row)];
-}
-
 /**
  * The row's one tooltip, reused as its accessible label: name, path, contents,
  * confidence, status.
@@ -71,8 +63,8 @@ function stateLabel(row: BundleDetectItem): string {
  * Contents and Confidence are hidden at 768px and below (`.col-contents` /
  * `.col-confidence`), so the row has to carry what they said or a phone loses
  * both facts. Every part is the cells' own function - `countsLine`,
- * `confidenceLabel`, `stateLabel` - so the tooltip can never contradict a cell
- * that is still on screen.
+ * `confidenceLabel`, `rowStatusLine` - so the tooltip can never contradict a
+ * cell that is still on screen.
  *
  * `title` and `aria-label` are the same string from one call: `display: none`
  * has already removed those two cells from the accessibility tree, which makes
@@ -85,7 +77,7 @@ function bundleRowTitle(row: BundleDetectItem): string {
     row.rel_path,
     countsLine(row),
     confidenceLabel(row.confidence),
-    stateLabel(row),
+    rowStatusLine(row),
   ].join(" \u00b7 ");
 }
 
@@ -263,7 +255,7 @@ export default function BundleQueueList({
     const isSelected = selectedKeys.includes(row.key);
     const isActive = row.key === activeKey;
     const state = rowState(row);
-    const chip = rowStateChip(row);
+    const words = rowStatusWords(row);
     // The badge only renders as a door for a contributor, and only while the
     // one-step run does not hold the queue's writes.
     const archiveDoorLive = !actionsLocked && state === "extract-first";
@@ -375,7 +367,7 @@ export default function BundleQueueList({
             className={archiveBadge ? blockedReasonClass(archiveDoorLive) : undefined}
             title={
               state === "already-project"
-                ? (chip.title ?? undefined)
+                ? (words.title ?? undefined)
                 : archiveBadge
                   ? archiveDoorLive
                     ? archiveExtractTitle(row)
@@ -395,7 +387,7 @@ export default function BundleQueueList({
                 : undefined
             }
           >
-            {stateLabel(row)}
+            {words.visible}
           </Badge>
         </td>
       </tr>

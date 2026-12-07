@@ -751,14 +751,17 @@ export type RowStateChip = { label: string; title: string | null };
 
 export function rowStateChip(row: BundleDetectItem): RowStateChip {
   if (row.existing_project_id) {
-    // Only the asset identity is a claim about the files rather than the app's
-    // own record, so only it needs the weaker words. Its title is the same
-    // sentence the detail line speaks, so the chip and the panel cannot
-    // disagree.
+    // Both already-project words carry the same sentence, because
+    // `createdProjectLine` is the ONE sentence for the row's created identity:
+    // the marker, source URL and name identities say "Already created as
+    // project X", while the asset identity says "Already in X (matched by
+    // shared files)". Only the label differs - the asset match is a claim about
+    // the files rather than the app's own record, so only it needs the weaker
+    // word - and the title keeps the chip and the panel from disagreeing.
     if (row.existing_project_match === "assets") {
       return { label: ROW_STATE_IN_PROJECT, title: createdProjectLine(row) };
     }
-    return { label: ROW_STATE_CREATED, title: null };
+    return { label: ROW_STATE_CREATED, title: createdProjectLine(row) };
   }
   if (row.dismissed) return { label: ROW_STATE_DISMISSED, title: null };
   return { label: "", title: null };

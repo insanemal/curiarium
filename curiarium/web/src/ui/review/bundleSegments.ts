@@ -6,7 +6,7 @@
 // `report.counts`, whose totals describe the walk rather than these rows.
 
 import type { BundleDetectItem } from "../../lib/api/bundles";
-import { isArchiveOnly, refusedButOnDisk } from "./bundleRows";
+import { isArchiveOnly, refusedButOnDisk, rowStateChip } from "./bundleRows";
 
 /** The five states a report row can be in, and the whole of its state: every
  *  row belongs to exactly one of these. */
@@ -71,6 +71,44 @@ export const STATE_LABELS: Record<RowState, string> = {
   "already-project": "Already a project",
   dismissed: "Dismissed",
 };
+
+/** One row's Status words, spelled the same way on every surface that speaks
+ *  them: the cells' badge, the inspector's badge and the row's one tooltip.
+ *
+ *  The chip's short word is canonical because the Status cell is 96px at
+ *  390/768 and 106px above that, while `Already a project` wants 109px - the
+ *  long phrase would clip inside the cell and, at >=1024, grow the `fit` column
+ *  by 23px at the `auto` Contents column's expense, which has 10.81px of slack
+ *  at 1440. So `visible` is what both badges print, and the state's own word
+ *  rides on `statePhrase`: the panel badge's `title` plus an `sr-only` sibling,
+ *  and the row title's parenthetical (`rowStatusLine`). */
+export type RowStatusWords = {
+  /** The word the Status cell and the panel badge both print. */
+  visible: string;
+  /** The state's own word, when it says more than `visible` does. */
+  statePhrase: string | null;
+  /** The sentence `visible` abbreviates, for a hover `title`. */
+  title: string | null;
+};
+
+export function rowStatusWords(row: BundleDetectItem): RowStatusWords {
+  if (rowState(row) !== "already-project") {
+    return { visible: STATE_LABELS[rowState(row)], statePhrase: null, title: null };
+  }
+  const chip = rowStateChip(row);
+  return {
+    visible: chip.label,
+    statePhrase: STATE_LABELS["already-project"],
+    title: chip.title,
+  };
+}
+
+/** The row's status clause inside its one tooltip/accessible label: the visible
+ *  word, with the state's own word in parentheses when the two differ. */
+export function rowStatusLine(row: BundleDetectItem): string {
+  const words = rowStatusWords(row);
+  return words.statePhrase ? `${words.visible} (${words.statePhrase})` : words.visible;
+}
 
 /** The single-state segment a row belongs to. Never `awaiting` or `all`, which
  *  are the two aggregations rather than row states. */

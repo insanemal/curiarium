@@ -41,7 +41,7 @@ import {
   shapeLabel,
 } from "./bundleRows";
 import { enrichActionLabel, shapeCountsLine } from "./bundleQueueCopy";
-import { rowState, STATE_LABELS } from "./bundleSegments";
+import { rowState, rowStatusWords } from "./bundleSegments";
 import { CoverThumb } from "./BundleQueueChrome";
 import BundlePrimaryAction from "./BundlePrimaryAction";
 import GuidedImportPanel from "./GuidedImportPanel";
@@ -156,6 +156,7 @@ export default function BundleDetailPanel({
   const lockedReason = actionsLocked ? "Another write is in progress" : null;
 
   const state = rowState(row);
+  const words = rowStatusWords(row);
   const archive = archiveLine(row);
   const createdLine = createdProjectLine(row);
   const newParts = newPartsLine(row);
@@ -176,7 +177,14 @@ export default function BundleDetailPanel({
         <h2 className="review-detail-title">{row.title}</h2>
         <span className="review-detail-path font-mono">{row.rel_path}</span>
         <div className="review-detail-badges">
-          <Badge tone={stateTone(state)}>{STATE_LABELS[state]}</Badge>
+          {/* The cell's word is what both badges print, so a reader never sees
+              two words for one state. `Badge` types `children: string`, which
+              is why the state's own phrase is a SIBLING `sr-only` span inside
+              this flex row rather than inside the badge. */}
+          <Badge tone={stateTone(state)} title={words.statePhrase ?? undefined}>
+            {words.visible}
+          </Badge>
+          {words.statePhrase && <span className="sr-only">{words.statePhrase}</span>}
           {/* The badge says how sure the match is; the rule that produced it is
               the tooltip's job, because the detector's raw token is the
               detector's own name for itself, not the operator's. */}

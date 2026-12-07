@@ -1,13 +1,21 @@
 import { describe, expect, it } from "vitest";
 
 import type { BundleDetectCounts, BundleDetectItem } from "../../lib/api/bundles";
-import { needsDecision, refusedButOnDisk } from "./bundleRows";
+import {
+  ROW_STATE_CREATED,
+  ROW_STATE_IN_PROJECT,
+  needsDecision,
+  refusedButOnDisk,
+  rowStateChip,
+} from "./bundleRows";
 import {
   SEGMENTS,
   STATE_LABELS,
   matchesConfidence,
   matchesQuery,
   rowState,
+  rowStatusLine,
+  rowStatusWords,
   rowsInSegment,
   segmentCounts,
   segmentOf,
@@ -361,5 +369,150 @@ describe("matchesQuery", () => {
     });
 
     expect(matchesQuery(row, "anon-6641")).toBe(true);
+  });
+});
+
+describe("rowStatusWords", () => {
+  const projectId = "project-status-words";
+  const marker = makeRow({
+    key: "Marker",
+    existing_project_id: projectId,
+    existing_project_name: "Moai",
+    existing_project_match: "marker",
+  });
+  const assets = makeRow({
+    key: "Assets",
+    existing_project_id: projectId,
+    existing_project_name: "Moai",
+    existing_project_match: "assets",
+  });
+  const namelessMarker = makeRow({
+    key: "Nameless",
+    existing_project_id: projectId,
+    existing_project_name: null,
+    existing_project_match: "marker",
+  });
+  const projectlessRows: readonly (readonly [RowState, BundleDetectItem])[] = [
+    ["ready", makeRow()],
+    [
+      "extract-first",
+      makeRow({
+        rel_path: "Import/Ghost.zip",
+        status: "blocked",
+        blocked_reason: "archive_only",
+      }),
+    ],
+    [
+      "not-scanned",
+      makeRow({ status: "blocked", blocked_reason: "not_scanned", assets_total: 0 }),
+    ],
+    ["dismissed", makeRow({ dismissed: true })],
+  ];
+
+  it("gives every state that is not a project its own word, and nothing else", () => {
+    for (const [state, row] of projectlessRows) {
+      expect(rowState(row)).toBe(state);
+      expect(rowStatusWords(row)).toEqual({
+        visible: STATE_LABELS[state],
+        statePhrase: null,
+        title: null,
+      });
+    }
+  });
+
+  it("prints the chip's short word and carries the state's phrase beside it", () => {
+    expect(rowStatusWords(marker)).toEqual({
+      visible: "Created",
+      statePhrase: "Already a project",
+      title: "Already created as project Moai",
+    });
+    expect(rowStatusWords(assets)).toEqual({
+      visible: "In project",
+      statePhrase: "Already a project",
+      title: "Already in Moai (matched by shared files)",
+    });
+    expect(rowStatusWords(namelessMarker)).toEqual({
+      visible: "Created",
+      statePhrase: "Already a project",
+      title: "Already created as a project - its name is unavailable.",
+    });
+  });
+});
+
+describe("rowStatusLine", () => {
+  const projectId = "project-status-line";
+  const marker = makeRow({
+    key: "Marker",
+    existing_project_id: projectId,
+    existing_project_name: "Moai",
+    existing_project_match: "marker",
+  });
+  const assets = makeRow({
+    key: "Assets",
+    existing_project_id: projectId,
+    existing_project_name: "Moai",
+    existing_project_match: "assets",
+  });
+
+  it("adds the state's own word in parentheses only when the two differ", () => {
+    expect(rowStatusLine(marker)).toBe("Created (Already a project)");
+    expect(rowStatusLine(assets)).toBe("In project (Already a project)");
+    expect(rowStatusLine(makeRow())).toBe("Ready");
+    expect(rowStatusLine(makeRow({ dismissed: true }))).toBe("Dismissed");
+  });
+
+  it("ends an already-project row with the visible word and the state phrase", () => {
+    for (const row of [marker, assets]) {
+      expect(rowStatusLine(row).endsWith(`${rowStatusWords(row).visible} (Already a project)`)).toBe(
+        true,
+      );
+    }
+  });
+});
+
+describe("rowStatusWords width guard", () => {
+  const projectId = "project-width-guard";
+  const alreadyProjects = [
+    makeRow({
+      key: "Marker",
+      existing_project_id: projectId,
+      existing_project_name: "Moai",
+      existing_project_match: "marker",
+    }),
+    makeRow({
+      key: "SourceUrl",
+      existing_project_id: projectId,
+      existing_project_name: "Moai",
+      existing_project_match: "source_url",
+    }),
+    makeRow({
+      key: "Name",
+      existing_project_id: projectId,
+      existing_project_name: "Moai",
+      existing_project_match: "name",
+    }),
+    makeRow({
+      key: "Assets",
+      existing_project_id: projectId,
+      existing_project_name: "Moai",
+      existing_project_match: "assets",
+    }),
+    makeRow({ key: "NoMatch", existing_project_id: projectId, existing_project_name: "Moai" }),
+  ];
+
+  it("never lets a project row print more than one of the two chip words", () => {
+    // INV-3: the Status cell is 96px at 390/768 and 106px above that, while
+    // `Already a project` wants 109px. A future ticket cannot lengthen the cell
+    // without failing this line.
+    for (const row of alreadyProjects) {
+      const visible = rowStatusWords(row).visible;
+      expect([ROW_STATE_CREATED, ROW_STATE_IN_PROJECT]).toContain(visible);
+    }
+  });
+
+  it("keeps the title on the chip and on the words one value", () => {
+    for (const row of alreadyProjects) {
+      expect(rowStatusWords(row).title).toBe(rowStateChip(row).title);
+    }
   });
 });

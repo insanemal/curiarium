@@ -1173,7 +1173,7 @@ describe("rowStateChip", () => {
             existing_project_match,
           }),
         ),
-      ).toEqual({ label: "Created", title: null });
+      ).toEqual({ label: "Created", title: "Already created as project Moai statue" });
     }
   });
 
@@ -1182,11 +1182,11 @@ describe("rowStateChip", () => {
     // "the server did not say", and neither may borrow the assets words.
     expect(rowStateChip(makeBundle({ existing_project_id: projectId }))).toEqual({
       label: "Created",
-      title: null,
+      title: "Already created as a project - its name is unavailable.",
     });
     expect(
       rowStateChip(makeBundle({ existing_project_id: projectId, existing_project_match: null })),
-    ).toEqual({ label: "Created", title: null });
+    ).toEqual({ label: "Created", title: "Already created as a project - its name is unavailable." });
   });
 
   it("says Dismissed for a dismissal and nothing at all for a fresh row", () => {
@@ -1197,7 +1197,7 @@ describe("rowStateChip", () => {
     expect(rowStateChip(makeBundle())).toEqual({ label: "", title: null });
     expect(rowStateChip(makeBundle({ dismissed: true, existing_project_id: projectId }))).toEqual({
       label: "Created",
-      title: null,
+      title: "Already created as a project - its name is unavailable.",
     });
   });
 

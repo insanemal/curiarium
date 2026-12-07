@@ -80,6 +80,7 @@ import {
   SHAPE_LABELS,
   SHAPE_MANUAL,
   bulkEnrichTitle,
+  createdProjectLine,
   isArchiveOnly,
   needsDecision,
 } from "./bundleRows";
@@ -729,6 +730,13 @@ function stateCell(key: string): HTMLElement {
   return cell;
 }
 
+/** The inspector's state badge: the same word the row's Status cell prints. */
+function panelBadge(key: string): HTMLElement {
+  const badge = detail().querySelector<HTMLElement>(".review-detail-badges [data-tone]");
+  if (!badge) throw new Error(`no detail badge for ${key}`);
+  return badge;
+}
+
 /** The row's bulk-selection glyph, which is how a selection is made by mouse. */
 function selectionCheck(key: string): HTMLElement {
   const glyph = rowElement(key).querySelector<HTMLElement>(".review-check");
@@ -1141,6 +1149,48 @@ describe("BundleReviewView existing-project chips", () => {
     // One render, two identities: the badge must follow the match, not the id.
     expect(stateCell("Moai_marked").textContent).toBe("Created");
     expect(stateCell("Clockwork").textContent).toBe("In project");
+  });
+
+  it("prints the cell's word in the panel and keeps the long phrase beside it", () => {
+    const markedRow = makeBundle({
+      key: "Moai_marked",
+      rel_path: "Moai_marked",
+      title: "Moai marked",
+      existing_project_id: projectId,
+      existing_project_name: "Moai statue",
+      existing_project_match: "marker",
+    });
+    const specimens = [
+      { row: markedRow, visible: "Created", line: "Created (Already a project)" },
+      { row: assetRow, visible: "In project", line: "In project (Already a project)" },
+    ];
+
+    for (const specimen of specimens) {
+      renderView(makeState({ report: makeReport([specimen.row]) }));
+      showSegment("Already projects");
+
+      // The defect: two surfaces, two words for one state.
+      expect(stateCell(specimen.row.key).textContent).toBe(
+        panelBadge(specimen.row.key).textContent,
+      );
+      expect(stateCell(specimen.row.key).textContent).toBe(specimen.visible);
+      // The phrase moves to the panel badge's title and to a sibling span the
+      // badge's `children: string` cannot hold.
+      expect(panelBadge(specimen.row.key).getAttribute("title")).toBe("Already a project");
+      const phrases = within(detail()).getAllByText("Already a project");
+      expect(phrases.length).toBe(1);
+      expect(phrases[0].className).toContain("sr-only");
+      // And to the parenthetical of the row's one tooltip/accessible label.
+      const label = rowElement(specimen.row.key).getAttribute("title") ?? "";
+      expect(label.endsWith(` \u00b7 ${specimen.line}`)).toBe(true);
+      expect(rowElement(specimen.row.key).getAttribute("aria-label")).toBe(label);
+      // The cell badge's hover title is still the chip's sentence.
+      expect(stateCell(specimen.row.key).getAttribute("title")).toBe(
+        createdProjectLine(specimen.row),
+      );
+
+      cleanup();
+    }
   });
 
   it("keeps an asset-matched row in the projects segment, off the awaiting count", () => {
