@@ -259,9 +259,11 @@ function makeEnrichOperation(overrides: Partial<Operation> = {}): Operation {
   };
 }
 
-/** The plan the server issues for one create: one project and the files it will
- *  hold. The panel's door is the shared operation surface, so this is the only
- *  body a create can come from. */
+/** The plan the server issues for one create. The create-project planners never
+ *  populate `projects` (that field belongs to split-and-create and
+ *  extract-and-create), so the wire shape is `creates: 1, projects: []`; the
+ *  panel's door is the shared operation surface, so this is the only body a
+ *  create can come from. */
 function makeCreatePlan(target: string): OperationPlan {
   const base = makePlan();
   return {
@@ -278,7 +280,7 @@ function makeCreatePlan(target: string): OperationPlan {
       creates: 1,
       members: 3,
       move_list: [],
-      projects: [{ name: "Renamed Moai", root: target, members: 3 }],
+      projects: [],
     },
   };
 }

@@ -1,10 +1,10 @@
 import React from "react";
 
 import type { OperationPlan, OperationReview as Review } from "../../lib/api/operations";
+import NoActionReason from "./NoActionReason";
 import {
   excludedLine,
   extractCoverLine,
-  extractExistingLine,
   extractGroupLine,
   operationActionLabel,
   operationMoveLine,
@@ -12,6 +12,7 @@ import {
   projectLine,
   reviewFacts,
   workflowLabel,
+  type ReviewAction,
 } from "./operationView";
 
 /**
@@ -21,10 +22,18 @@ import {
  * Every sentence comes from `operationView`, so a door cannot word a move, a
  * count or a group differently from this surface. The two headings and the
  * empty-exclusion line are the only words this file owns. `dataPrefix` is the
- * door's attribute namespace ("split" renders `data-split-*`), and
- * `actionLabel` is the one action: `null` means the plan has nothing to approve
- * (a zero-step plan, or a plan with nothing to do), so no button is rendered at
- * all rather than a dead one.
+ * door's attribute namespace ("split" renders `data-split-*`), and `action` is
+ * the plan's outcome decided ONCE in `operationView.planOutcome`, so "no button"
+ * and "no reason" cannot both happen: an `action` renders the button, a
+ * `nothing` renders the server's reason and the door to what can act, and
+ * `host` renders neither because the host's own banner carries the action.
+ *
+ * The freestanding `existing` span is gone. It printed "the project already
+ * exists, so there is nothing to create" above an ADOPT door's own real action
+ * (adopt always has an existing project), i.e. a create-specific sentence was
+ * wrong for the one workflow that always carried it. The truthful place for that
+ * sentence is the `nothing` outcome, which only the workflows with nothing to do
+ * reach.
  *
  * `children` is the door's own controls (the archive entry picker), rendered
  * after the facts and before the action, inside the same group.
@@ -36,9 +45,9 @@ import {
 
 type Props = {
   plan: OperationPlan;
-  /** The one action's outcome label; `null` means there is NO action (a zero-step
-   *  plan, or a plan with nothing to do) and no button is rendered. */
-  actionLabel: string | null;
+  /** The plan's outcome: an action to press, the reason there is nothing to
+   *  press, or `host` when the host owns the one action. */
+  action: ReviewAction;
   busy: boolean;
   onConfirm: () => void;
   /** The door's attribute namespace: "split" yields data-split-* etc. */
@@ -85,7 +94,7 @@ function roleLine(role: string, count: number): string {
 }
 
 export default function OperationReview(props: Props): React.ReactElement {
-  const { plan, actionLabel, busy, onConfirm, dataPrefix, children, actionFirst } = props;
+  const { plan, action, busy, onConfirm, dataPrefix, children, actionFirst } = props;
   const review = plan.review;
 
   // The door's attribute namespace, built once: every tag below is mechanical.
@@ -102,24 +111,33 @@ export default function OperationReview(props: Props): React.ReactElement {
   const byRole = review.by_role ?? {};
   const roles = ROLE_ORDER.filter(role => (byRole[role] ?? 0) > 0);
   const coverLine = extractCoverLine(review.cover);
-  const existingName = (review.existing_project_name ?? "").trim();
 
-  // Hoisted so the ONE action renders in exactly one place, whichever order the
+  // Hoisted so the ONE outcome renders in exactly one place, whichever order the
   // door asks for: a second copy would be a second confirm over one plan.
-  const action =
-    actionLabel !== null ? (
-      <div className="review-detail-actions">
-        <button
-          type="button"
-          className="text-xs px-2.5 py-1.5 rounded-md bg-accent disabled:opacity-60"
-          {...flag("action-button")}
-          disabled={busy}
-          onClick={onConfirm}
-        >
-          {actionLabel}
-        </button>
-      </div>
-    ) : null;
+  function outcomeSlot(): React.ReactElement | null {
+    switch (action.kind) {
+      case "action":
+        return (
+          <div className="review-detail-actions">
+            <button
+              type="button"
+              className="text-xs px-2.5 py-1.5 rounded-md bg-accent disabled:opacity-60"
+              {...flag("action-button")}
+              disabled={busy}
+              onClick={onConfirm}
+            >
+              {action.label}
+            </button>
+          </div>
+        );
+      case "nothing":
+        return <NoActionReason outcome={action} dataPrefix={dataPrefix} />;
+      case "host":
+        // The host's own banner carries the action; this surface describes only.
+        return null;
+    }
+  }
+  const actionSlot = outcomeSlot();
 
   return (
     <div
@@ -128,7 +146,7 @@ export default function OperationReview(props: Props): React.ReactElement {
       aria-label={`${workflowLabel(plan.workflow)} review`}
       {...flag("plan")}
     >
-      {actionFirst === true && action}
+      {actionFirst === true && actionSlot}
 
       <h3 className="text-sm font-semibold">What will happen</h3>
       <ul className="flex flex-col gap-1">
@@ -211,11 +229,6 @@ export default function OperationReview(props: Props): React.ReactElement {
           {coverLine}
         </span>
       )}
-      {existingName !== "" && (
-        <span {...flag("existing")}>
-          {extractExistingLine(review)}
-        </span>
-      )}
 
       {children}
 
@@ -234,7 +247,7 @@ export default function OperationReview(props: Props): React.ReactElement {
         ))
       )}
 
-      {actionFirst !== true && action}
+      {actionFirst !== true && actionSlot}
     </div>
   );
 }

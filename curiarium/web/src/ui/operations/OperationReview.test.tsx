@@ -63,7 +63,7 @@ describe("OperationReview", () => {
     const { container } = render(
       <OperationReview
         plan={plan}
-        actionLabel="Create project"
+        action={{ kind: "action", label: "Create project" }}
         busy={false}
         onConfirm={vi.fn()}
         dataPrefix="review"
@@ -110,7 +110,7 @@ describe("OperationReview", () => {
     const { container } = render(
       <OperationReview
         plan={plan}
-        actionLabel="Split into 3 projects"
+        action={{ kind: "action", label: "Split into 3 projects" }}
         busy={false}
         onConfirm={vi.fn()}
         dataPrefix="review"
@@ -145,7 +145,7 @@ describe("OperationReview", () => {
     const { container } = render(
       <OperationReview
         plan={plan}
-        actionLabel="Add 171 files in 9 groups"
+        action={{ kind: "action", label: "Add 171 files in 9 groups" }}
         busy={false}
         onConfirm={vi.fn()}
         dataPrefix="review"
@@ -178,7 +178,7 @@ describe("OperationReview", () => {
     const { container } = render(
       <OperationReview
         plan={plan}
-        actionLabel="Extract 6 files"
+        action={{ kind: "action", label: "Extract 6 files" }}
         busy={false}
         onConfirm={vi.fn()}
         dataPrefix="review"
@@ -191,9 +191,9 @@ describe("OperationReview", () => {
     expect(screen.getByRole("button").textContent).toBe("Extract 6 files");
   });
 
-  it("renders the cover and the existing-project lines for extract-and-create", () => {
-    // Catches a review that drops the two facts the operator needs to recognise
-    // the archive: which image becomes the cover, and which project already owns it.
+  it("renders the cover line for extract-and-create", () => {
+    // Catches a review that drops the fact the operator needs to recognise the
+    // archive: which image becomes the cover.
     const plan = makePlan({
       workflow: "extract-and-create",
       steps: [{ index: 0, op: "extract", summary: "extract the archive" }],
@@ -208,7 +208,7 @@ describe("OperationReview", () => {
     const { container } = render(
       <OperationReview
         plan={plan}
-        actionLabel="Extract and create 'Old Tower' from 6 files"
+        action={{ kind: "action", label: "Extract and create 'Old Tower' from 6 files" }}
         busy={false}
         onConfirm={vi.fn()}
         dataPrefix="review"
@@ -217,9 +217,6 @@ describe("OperationReview", () => {
 
     expect(container.querySelector("[data-review-cover]")?.textContent).toBe(
       'The project\'s cover is "01_Wizard/cover.png".',
-    );
-    expect(container.querySelector("[data-review-existing]")?.textContent).toBe(
-      'The project "Old Tower" already exists, so there is nothing to create.',
     );
   });
 
@@ -241,7 +238,7 @@ describe("OperationReview", () => {
     const { container } = render(
       <OperationReview
         plan={plan}
-        actionLabel="Scan the whole library"
+        action={{ kind: "action", label: "Scan the whole library" }}
         busy={false}
         onConfirm={vi.fn()}
         dataPrefix="review"
@@ -259,7 +256,7 @@ describe("OperationReview", () => {
     const empty = render(
       <OperationReview
         plan={makePlan()}
-        actionLabel={null}
+        action={{ kind: "host" }}
         busy={false}
         onConfirm={vi.fn()}
         dataPrefix="review"
@@ -277,7 +274,7 @@ describe("OperationReview", () => {
             excluded: [{ path: "Container/notes.psd", reason: "does not hold a model" }],
           }),
         })}
-        actionLabel={null}
+        action={{ kind: "host" }}
         busy={false}
         onConfirm={vi.fn()}
         dataPrefix="review"
@@ -295,7 +292,7 @@ describe("OperationReview", () => {
     render(
       <OperationReview
         plan={makePlan()}
-        actionLabel={null}
+        action={{ kind: "host" }}
         busy={false}
         onConfirm={vi.fn()}
         dataPrefix="review"
@@ -311,7 +308,7 @@ describe("OperationReview", () => {
     render(
       <OperationReview
         plan={makePlan()}
-        actionLabel="Create project"
+        action={{ kind: "action", label: "Create project" }}
         busy
         onConfirm={onConfirm}
         dataPrefix="review"
@@ -339,7 +336,7 @@ describe("OperationReview", () => {
     const { container } = render(
       <OperationReview
         plan={plan}
-        actionLabel="Extract and create 'Moai' from 14 files"
+        action={{ kind: "action", label: "Extract and create 'Moai' from 14 files" }}
         busy={false}
         onConfirm={vi.fn()}
         dataPrefix="review"
@@ -373,7 +370,7 @@ describe("OperationReview", () => {
     const { container } = render(
       <OperationReview
         plan={plan}
-        actionLabel="Extract and create 'Moai' from 14 files"
+        action={{ kind: "action", label: "Extract and create 'Moai' from 14 files" }}
         busy={false}
         onConfirm={vi.fn()}
         dataPrefix="review"
@@ -391,5 +388,85 @@ describe("OperationReview", () => {
     expect(container.querySelector(".review-detail-actions")?.parentElement?.lastElementChild).toBe(
       container.querySelector(".review-detail-actions"),
     );
+  });
+
+  it("states a nothing outcome's reason verbatim and offers no button", () => {
+    // Catches silence: a plan with nothing to do must say WHY, in the server's
+    // own sentence, rather than rendering an empty action slot.
+    const { container } = render(
+      <OperationReview
+        plan={makePlan()}
+        action={{
+          kind: "nothing",
+          reason: 'The project "Moai statue" already exists, so there is nothing to create.',
+          projectId: null,
+        }}
+        busy={false}
+        onConfirm={vi.fn()}
+        dataPrefix="review"
+      />,
+    );
+
+    expect(container.querySelector("[data-review-no-action-reason]")?.textContent).toBe(
+      'The project "Moai statue" already exists, so there is nothing to create.',
+    );
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+  });
+
+  it("offers the existing project's own page when the outcome names one", () => {
+    // "Nothing to do" is not a dead end: the create cannot run (the project
+    // already exists), so the door is the project that can act.
+    const { container } = render(
+      <OperationReview
+        plan={makePlan()}
+        action={{
+          kind: "nothing",
+          reason: "There is no subfolder here to split into a project.",
+          projectId: "project/7",
+        }}
+        busy={false}
+        onConfirm={vi.fn()}
+        dataPrefix="review"
+      />,
+    );
+
+    const door = container.querySelector("[data-review-no-action-door]");
+    expect(door?.tagName).toBe("A");
+    expect(door?.getAttribute("href")).toBe("/projects/project%2F7");
+    expect(door?.textContent).toBe("Open the project");
+  });
+
+  it("renders no door when the outcome names no project", () => {
+    // A reason without a project is still complete: an invented destination
+    // would send the operator somewhere the server never named.
+    const { container } = render(
+      <OperationReview
+        plan={makePlan()}
+        action={{ kind: "nothing", reason: "No missing thumbnails", projectId: null }}
+        busy={false}
+        onConfirm={vi.fn()}
+        dataPrefix="review"
+      />,
+    );
+
+    expect(container.querySelector("[data-review-no-action-door]")).toBeNull();
+  });
+
+  it("renders neither a button nor a reason when the host owns the one action", () => {
+    // `host` is not silence: the dialog describes the plan and the banner forty
+    // lines away carries the action.
+    const { container } = render(
+      <OperationReview
+        plan={makePlan()}
+        action={{ kind: "host" }}
+        busy={false}
+        onConfirm={vi.fn()}
+        dataPrefix="review"
+      />,
+    );
+
+    expect(screen.getByText("What will happen")).toBeTruthy();
+    expect(container.querySelector("[data-review-action-button]")).toBeNull();
+    expect(container.querySelector("[data-review-no-action-reason]")).toBeNull();
   });
 });

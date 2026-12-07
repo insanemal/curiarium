@@ -39,6 +39,7 @@ What is authoritative, what is historical, and what to read when.
 | [0014](adr/0014-project-contents-are-the-engines-groups.md) | A project's contents are the detection engine's nested groups, measured on read from the one route that already reads the marker and the disk |
 | [0015](adr/0015-review-is-one-queue-with-no-direct-write-path.md) | A create is one queue with no direct write path: `POST /bundles/create` is deleted and a confirmed detection row is a `create-project` plan |
 | [0016](adr/0016-settings-is-an-index-and-drafts-are-guarded.md) | Settings is one table rendered as an index of real links, its drafts are kept and asked about rather than re-seeded, and identity is stated only by the shell |
+| [0017](adr/0017-a-planned-operation-ends-in-one-of-four-states.md) | A planned operation ends in one of four states, and "nothing to do" always states its reason and offers the door that can act |
 
 ## Historical — kept for provenance, describes an earlier project
 

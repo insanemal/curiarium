@@ -446,9 +446,10 @@ function clickPickerAppend(): void {
 
 /** One `POST /bundles/create` answer, shaped the way the wire answers: counters
  *  plus one result per key, with the `project_id` the server sends. */
-/** The plan a `create-project` door is issued from: the one project it will make
- *  and the files it will hold. */
-function createPlan(target: string, name = "Moai statue"): OperationPlan {
+/** The plan a `create-project` door is issued from. The create-project planners
+ *  never populate `projects` (that field belongs to split-and-create and
+ *  extract-and-create), so the wire shape is `creates: 1, projects: []`. */
+function createPlan(target: string): OperationPlan {
   return {
     plan_id: `plan-create:${target}`,
     workflow: "create-project",
@@ -468,7 +469,7 @@ function createPlan(target: string, name = "Moai statue"): OperationPlan {
       existing_project_id: null,
       existing_project_name: null,
       move_list: [],
-      projects: [{ name, root: target, members: 3 }],
+      projects: [],
     },
   };
 }

@@ -279,9 +279,12 @@ describe("ExtractAndCreatePanel", () => {
     renderPanel();
     await settlePlan();
 
+    expect(document.querySelector("[data-extract-no-action-reason]")?.textContent).toBe(
+      'The project "Old Tower" already exists, so there is nothing to create.',
+    );
     expect(
-      document.querySelector("[data-extract-existing]")?.textContent,
-    ).toBe('The project "Old Tower" already exists, so there is nothing to create.');
+      document.querySelector("[data-extract-no-action-door]")?.getAttribute("href"),
+    ).toBe("/projects/p-existing");
     expect(actionButton()).toBeNull();
     expect(screen.queryByRole("button", { name: /extract and create/i })).toBeNull();
     expect(submitOperationMock).not.toHaveBeenCalled();

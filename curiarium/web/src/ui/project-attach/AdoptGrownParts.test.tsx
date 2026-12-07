@@ -193,7 +193,7 @@ function Harness(props: HarnessProps): ReactElement {
       {withReview === true && run.plan !== null && (
         <OperationReview
           plan={run.plan}
-          actionLabel={null}
+          action={{ kind: "host" }}
           busy={false}
           onConfirm={() => {}}
           dataPrefix="adopt"

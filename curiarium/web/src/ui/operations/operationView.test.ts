@@ -29,6 +29,7 @@ import {
   operationMoveLine,
   operationStatusLine,
   paramsMode,
+  planOutcome,
   planSteps,
   progressLine,
   projectLine,
@@ -45,6 +46,7 @@ import {
   stepTone,
   targetLabel,
   tookLine,
+  type PlanOutcome,
   undoLine,
   workChipText,
   workChipTone,
@@ -487,8 +489,23 @@ describe("actionLabel", () => {
         review({ members: 5, projects: [{ name: "Moai statue", root: "import/Moai", members: 5 }] }),
       ),
     ).toBe("Create 'Moai statue' from 5 files");
+    // The plan's own name wins over the door's submit param when a server sends
+    // one; it is the only name a review can carry.
+    expect(
+      actionLabel(
+        "create-project",
+        review({ members: 5, projects: [{ name: "Planned", root: "import/Moai", members: 5 }] }),
+        { name: "Submitted" },
+      ),
+    ).toBe("Create 'Planned' from 5 files");
+    // The wire shape: the create-project planners never populate `projects`, so
+    // the name comes from the params the door is about to submit.
+    expect(actionLabel("create-project", review({ members: 5 }), { name: "Moai statue" })).toBe(
+      "Create 'Moai statue' from 5 files",
+    );
     // A plan that names no project still has an outcome to say.
     expect(actionLabel("create-project", review({ members: 1 }))).toBe("Create a project from 1 file");
+    expect(actionLabel("create-project", review({ members: 5 }))).toBe("Create a project from 5 files");
     // And one that measured no files names no count.
     expect(actionLabel("create-project", review())).toBe("Create a project");
   });
@@ -546,16 +563,13 @@ describe("actionLabel", () => {
 
   it("labels the thumbnail fill with the plan's members and its scope", () => {
     // The count is the plan's `members` - the rows the run would write NOW - so
-    // the button promises the review's own measurement, and a zero-member plan
-    // says there is nothing to fill rather than naming a count of zero.
+    // the button promises the review's own measurement. A zero-member plan is
+    // planOutcome's; a label names work that will happen.
     expect(actionLabel("regenerate-thumbs", review({ members: 41, target: "" }))).toBe(
       "Fill 41 thumbnails in the whole library",
     );
     expect(actionLabel("regenerate-thumbs", review({ members: 41, target: "Props" }))).toBe(
       "Fill 41 thumbnails in 'Props'",
-    );
-    expect(actionLabel("regenerate-thumbs", review({ members: 0 }))).toBe(
-      "No missing thumbnails",
     );
   });
 
@@ -612,15 +626,6 @@ describe("actionLabel for the thumbnail workflow's two modes", () => {
     ).toBe("Re-encode 3 thumbnails in 'build'");
   });
 
-  it("names its own zero sentence per mode", () => {
-    // A zero-member stale plan is "nothing to re-encode", never the fill's
-    // "nothing missing": the two doors promise two different jobs.
-    expect(
-      actionLabel("regenerate-thumbs", review({ members: 0 }), { mode: "regenerate-stale" }),
-    ).toBe("No thumbnails to re-encode");
-    expect(actionLabel("regenerate-thumbs", review({ members: 0 }))).toBe("No missing thumbnails");
-  });
-
   it("reads an unknown mode as the server's own default", () => {
     expect(
       actionLabel("regenerate-thumbs", review({ members: 3, target: "" }), { mode: "future-mode" }),
@@ -664,6 +669,191 @@ describe("actionLabel singular and plural", () => {
         mode: "regenerate-stale",
       }),
     ).toBe("Re-encode 3 thumbnails in the whole library");
+  });
+});
+
+describe("planOutcome", () => {
+  /** One plan per workflow, in the shape the SERVER issues it, and the one state
+   *  it must end in. `creates: 0` appears on real work here on purpose: it is the
+   *  trap this suite exists for. */
+  type Case = {
+    name: string;
+    workflow: string;
+    review: OperationReview;
+    params?: Record<string, unknown>;
+    expected: PlanOutcome;
+  };
+
+  const CASES: readonly Case[] = [
+    {
+      name: "create-project with a name to submit",
+      workflow: "create-project",
+      review: review({ workflow: "create-project", creates: 1, members: 3, projects: [] }),
+      params: { name: "Moai statue" },
+      expected: { kind: "action", label: "Create 'Moai statue' from 3 files" },
+    },
+    {
+      name: "create-project whose project already exists",
+      workflow: "create-project",
+      review: review({
+        workflow: "create-project",
+        creates: 0,
+        existing_project_id: "project-7",
+        existing_project_name: "Moai statue",
+      }),
+      expected: {
+        kind: "nothing",
+        reason: 'The project "Moai statue" already exists, so there is nothing to create.',
+        projectId: "project-7",
+      },
+    },
+    {
+      name: "create-project whose existing project has no name",
+      workflow: "create-project",
+      review: review({
+        workflow: "create-project",
+        creates: 0,
+        existing_project_id: "project-7",
+        existing_project_name: null,
+      }),
+      expected: {
+        kind: "nothing",
+        reason: "This archive already has a project, so there is nothing to create.",
+        projectId: "project-7",
+      },
+    },
+    {
+      name: "adopt, which carries creates: 0 while adding 171 files",
+      workflow: "adopt",
+      review: review({ workflow: "adopt", creates: 0, members: 171 }),
+      expected: { kind: "action", label: "Add 171 files" },
+    },
+    {
+      name: "adopt with nothing left to add",
+      workflow: "adopt",
+      review: review({
+        workflow: "adopt",
+        creates: 0,
+        members: 0,
+        existing_project_id: "p1",
+      }),
+      expected: {
+        kind: "nothing",
+        reason: "Every file in this folder is already in the project.",
+        projectId: "p1",
+      },
+    },
+    {
+      name: "library-scan, which measures nothing at plan time",
+      workflow: "library-scan",
+      review: review({ workflow: "library-scan", target: "" }),
+      expected: { kind: "action", label: "Scan the whole library" },
+    },
+    {
+      name: "extract, which carries creates: 0 while writing 14 files",
+      workflow: "extract",
+      review: review({ workflow: "extract", creates: 0, members: 14 }),
+      expected: { kind: "action", label: "Extract 14 files" },
+    },
+    {
+      name: "extract-and-create with an archive to extract",
+      workflow: "extract-and-create",
+      review: review({
+        workflow: "extract-and-create",
+        creates: 1,
+        members: 14,
+        projects: [{ name: "Moai", root: "Moai", members: 14 }],
+      }),
+      expected: { kind: "action", label: "Extract and create 'Moai' from 14 files" },
+    },
+    {
+      name: "extract-and-create whose project already exists",
+      workflow: "extract-and-create",
+      review: review({
+        workflow: "extract-and-create",
+        creates: 0,
+        existing_project_id: "project-7",
+        existing_project_name: "Moai",
+      }),
+      expected: {
+        kind: "nothing",
+        reason: 'The project "Moai" already exists, so there is nothing to create.',
+        projectId: "project-7",
+      },
+    },
+    {
+      name: "enrich, which adds no files",
+      workflow: "enrich",
+      review: review({ workflow: "enrich", target: "" }),
+      expected: { kind: "action", label: "Read the source page" },
+    },
+    {
+      name: "import-link",
+      workflow: "import-link",
+      review: review({ workflow: "import-link", target: "" }),
+      expected: { kind: "action", label: "Import from the page" },
+    },
+    {
+      name: "import-zip",
+      workflow: "import-zip",
+      review: review({ workflow: "import-zip", members: 3 }),
+      expected: { kind: "action", label: "Import 3 files from the zip" },
+    },
+    {
+      name: "mount-import",
+      workflow: "mount-import",
+      review: review({ workflow: "mount-import", target: "/mnt/models" }),
+      expected: { kind: "action", label: "Import the mounted folder" },
+    },
+    {
+      name: "regenerate-thumbs with thumbnails to fill",
+      workflow: "regenerate-thumbs",
+      review: review({ workflow: "regenerate-thumbs", members: 41, target: "" }),
+      expected: { kind: "action", label: "Fill 41 thumbnails in the whole library" },
+    },
+    {
+      name: "regenerate-thumbs with nothing missing",
+      workflow: "regenerate-thumbs",
+      review: review({ workflow: "regenerate-thumbs", members: 0, target: "" }),
+      expected: { kind: "nothing", reason: "No missing thumbnails", projectId: null },
+    },
+    {
+      name: "regenerate-thumbs with nothing to re-encode",
+      workflow: "regenerate-thumbs",
+      review: review({ workflow: "regenerate-thumbs", members: 0, target: "" }),
+      params: { mode: "regenerate-stale" },
+      expected: { kind: "nothing", reason: "No thumbnails to re-encode", projectId: null },
+    },
+    {
+      name: "split-and-create with no subfolder to split",
+      workflow: "split-and-create",
+      review: review({ workflow: "split-and-create", projects: [] }),
+      expected: {
+        kind: "nothing",
+        reason: "There is no subfolder here to split into a project.",
+        projectId: null,
+      },
+    },
+    {
+      name: "an unknown workflow is an action by default",
+      workflow: "future-workflow",
+      review: review({ workflow: "future-workflow" }),
+      expected: { kind: "action", label: "Run future-workflow" },
+    },
+  ];
+
+  it.each(CASES)("$name", testCase => {
+    expect(planOutcome(testCase.workflow, testCase.review, testCase.params)).toEqual(
+      testCase.expected,
+    );
+  });
+
+  it("cannot express a nothing outcome without a stated reason", () => {
+    // The union, not a convention, is what keeps silence out: `npm run
+    // typecheck` fails on a `nothing` that names no reason.
+    // @ts-expect-error - a nothing outcome must carry its reason.
+    const silent: PlanOutcome = { kind: "nothing", projectId: null };
+    expect(silent.kind).toBe("nothing");
   });
 });
 

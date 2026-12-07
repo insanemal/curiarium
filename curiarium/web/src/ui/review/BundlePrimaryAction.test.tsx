@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 // The door's writes are the only requests this component may make, so they are
 // mocked at their domain module.
@@ -21,7 +21,7 @@ vi.mock("../../lib/api/operations", async importOriginal => ({
 }));
 
 import type { BundleDetectItem } from "../../lib/api/bundles";
-import type { OperationPlan } from "../../lib/api/operations";
+import type { Operation, OperationPlan } from "../../lib/api/operations";
 import BundlePrimaryAction from "./BundlePrimaryAction";
 import type { LibraryScanState } from "./useLibraryScan";
 
@@ -72,6 +72,9 @@ function makeScanState(): LibraryScanState {
   };
 }
 
+/** The plan a `create-project` door is issued from. The create-project planners
+ *  never populate `projects` (that field belongs to split-and-create and
+ *  extract-and-create), so the wire shape is `creates: 1, projects: []`. */
 function createPlan(target: string): OperationPlan {
   return {
     plan_id: `plan-create:${target}`,
@@ -92,8 +95,36 @@ function createPlan(target: string): OperationPlan {
       existing_project_id: null,
       existing_project_name: null,
       move_list: [],
-      projects: [{ name: "Moai statue", root: target, members: 4 }],
+      projects: [],
     },
+  };
+}
+
+/** One finished `create-project` row, so a submit has an answer to poll. */
+function createOperation(target: string): Operation {
+  return {
+    id: "op-create",
+    workflow: "create-project",
+    target,
+    status: "done",
+    submitted_by: "operator",
+    created_at: "2026-01-01T00:00:00Z",
+    started_at: "2026-01-01T00:00:01Z",
+    finished_at: "2026-01-01T00:00:02Z",
+    error: null,
+    undo_state: "none",
+    superseded_by: null,
+    steps: [
+      {
+        index: 0,
+        op: "create-project",
+        status: "done",
+        result: { status: "created", name: "Moai statue", project_id: "project-1" },
+        error: null,
+        started_at: null,
+        finished_at: null,
+      },
+    ],
   };
 }
 
@@ -166,6 +197,10 @@ beforeEach(() => {
   });
   operationsApi.listOperations.mockReset();
   operationsApi.listOperations.mockResolvedValue([]);
+  operationsApi.submitOperation.mockReset();
+  operationsApi.submitOperation.mockResolvedValue(createOperation("Moai"));
+  operationsApi.getOperation.mockReset();
+  operationsApi.getOperation.mockResolvedValue(createOperation("Moai"));
 });
 
 afterEach(cleanup);
@@ -177,6 +212,23 @@ describe("BundlePrimaryAction: one outcome per row state", () => {
     expect(primary().getAttribute("data-bundle-primary")).toBe("ready");
     expect(screen.getByRole("button", { name: "Create project" })).toBeTruthy();
     expect(document.querySelector(".review-primary-reason")).toBeNull();
+  });
+
+  it("offers the create door's one action once the plan lands, and submits it once", async () => {
+    // The door spent a round trip computing a plan, so it must END in something
+    // the operator can press. The review's `projects` is empty on the wire (the
+    // create-project planners never populate it), so the label's name comes from
+    // the params the door is about to submit and the count from the review.
+    renderAction();
+
+    fireEvent.click(screen.getByRole("button", { name: "Create project" }));
+
+    const action = await screen.findByRole("button", { name: "Create 'Moai statue' from 4 files" });
+    expect(action.getAttribute("data-create-action-button")).toBe("true");
+    expect(document.querySelector("[data-create-no-action-reason]")).toBeNull();
+
+    fireEvent.click(action);
+    await waitFor(() => expect(operationsApi.submitOperation).toHaveBeenCalledTimes(1));
   });
 
   it("gives an archive-first row the extract-and-create door, labelled with its file count", async () => {
