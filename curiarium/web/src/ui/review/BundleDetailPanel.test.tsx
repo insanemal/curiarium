@@ -121,7 +121,9 @@ function makeScanState(): LibraryScanState {
   };
 }
 
-function createPlan(target: string, name = "Moai statue"): OperationPlan {
+/** The plan a `create-project` door is issued from. The plan names the one
+ *  project the create will make: its name, root and member count. */
+function createPlan(target: string): OperationPlan {
   return {
     plan_id: `plan-create:${target}`,
     workflow: "create-project",
@@ -141,7 +143,7 @@ function createPlan(target: string, name = "Moai statue"): OperationPlan {
       existing_project_id: null,
       existing_project_name: null,
       move_list: [],
-      projects: [{ name, root: target, members: 6 }],
+      projects: [{ name: "Moai statue", root: target, members: 6 }],
     },
   };
 }

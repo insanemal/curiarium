@@ -298,9 +298,16 @@ export function extractExistingLine(review: OperationReview): string {
 
 /**
  * The create's one action, named for the project it will MAKE and the files it
- * will hold. Both come from the plan the server issued, so the button promises
- * exactly what the review measured; a nameless project says "a project" rather
- * than printing nothing, and a plan that measured no files names no count.
+ * will hold. A nameless project says "a project" rather than printing nothing,
+ * and a plan that measured no files names no count.
+ *
+ * The NAME has exactly one source: the plan. The API emits the one project the
+ * create would make in `projects`, so that is what this reads. A door's submit
+ * param is deliberately NOT a source: it is not what the plan measured, and a
+ * chain of two sources (plan first, submit param as fallback) is exactly what
+ * let the create-project hole survive. The COUNT is likewise always the
+ * review's own measurement - a number read from a param would promise files the
+ * plan never counted.
  */
 export function createActionLabel(review: OperationReview): string {
   const name = (review.projects[0]?.name ?? "").trim();
@@ -314,7 +321,7 @@ export function createActionLabel(review: OperationReview): string {
  *  button promises exactly what the review measured. A zero-step plan gets no
  *  label at all, because it gets no button. */
 export function extractActionLabel(review: OperationReview): string {
-  const name = (review.projects[0]?.name ?? review.existing_project_name ?? "").trim();
+  const name = (review.projects[0]?.name ?? "").trim();
   const subject = name ? `'${name}'` : "a project";
   return `Extract and create ${subject} from ${fileCount(review.members)}`;
 }
@@ -327,7 +334,7 @@ export function extractDoneLine(operation: Operation, plan: OperationPlan): stri
   if (create === undefined) return "Done: no project was created";
   const status = create.result?.status;
   const resultName = create.result?.name;
-  const plannedName = plan.review.projects[0]?.name ?? plan.review.existing_project_name;
+  const plannedName = plan.review.projects[0]?.name;
   const name = typeof resultName === "string" && resultName ? resultName : (plannedName ?? "");
   const subject = name ? `project '${name}'` : "the project";
   if (status === "already_created") {
@@ -430,15 +437,33 @@ function adoptActionLabel(review: OperationReview): string {
   return `Add ${files} in ${groups} groups`;
 }
 
+/** What a plan can end in. A plan that spent a round trip must land on one of
+ *  these: an action the operator can press, or a stated reason why there is
+ *  nothing to press. There is deliberately no third, silent case. */
+export type PlanOutcome =
+  | { kind: "action"; label: string }
+  | { kind: "nothing"; reason: string; projectId: string | null };
+
+/** What a review surface is handed: the plan's own outcome, or `host` when the
+ *  surface is read-only because the host owns the one action (the project page's
+ *  "What will happen" dialog). `host` is never silence: the host's own banner
+ *  carries the action. */
+export type ReviewAction = PlanOutcome | { kind: "host" };
+
 /**
  * ONE outcome label per workflow, singular or plural derived from the review's
  * own counts - never a hardcoded count, never a raw workflow key.
  *
- * `params` is the third argument because enrich's working set is its bundle
- * keys, which the review deliberately does not carry: enrich adds no files, so
- * its `members` is 0 and a count read from the review would be a fabrication.
- * The count therefore comes from the params the panel is about to submit, and
- * absent keys fall back to a sentence that names no number.
+ * `params` is the third argument for the working sets the review deliberately
+ * does not carry: enrich's bundle keys (enrich adds no files, so its `members`
+ * is 0 and a count read from the review would be a fabrication) and the
+ * regenerate-thumbs mode. The create-project arm reads the plan alone and does
+ * not forward `params`. Absent keys fall back to a sentence that names no
+ * number.
+ *
+ * A zero-count plan is deliberately NOT answered here: `planOutcome` owns the
+ * "nothing to press" case and the reason it states, so this function only ever
+ * answers with a label for work that will happen.
  */
 export function actionLabel(
   workflow: string,
@@ -462,8 +487,8 @@ export function actionLabel(
       return review.target === "" ? "Scan the whole library" : `Scan '${review.target}'`;
     case "regenerate-thumbs": {
       // The count is the plan's own `members`: the rows the run would write now.
+      // A zero-member plan is planOutcome's; a label names work that will happen.
       const words = thumbWords(paramsMode(params));
-      if (review.members === 0) return words.nothing;
       const where = review.target === "" ? "the whole library" : `'${review.target}'`;
       return `${words.action} ${counted(review.members, ...words.member)} in ${where}`;
     }
@@ -485,6 +510,92 @@ export function actionLabel(
       return "Import the mounted folder";
     default:
       return `Run ${workflow}`;
+  }
+}
+
+/**
+ * What this plan ENDS in, decided once here so a door cannot answer "no button"
+ * and "no reason" at the same time.
+ *
+ * `creates === 0` is NOT a global nothing signal. Adopt, extract, library-scan,
+ * enrich and the thumbnail fill all carry it while having real work to do - the
+ * server counts what a workflow creates, and a workflow that creates nothing is
+ * not a workflow with nothing to do. Only the two workflows whose CREATE is the
+ * work read it that way.
+ *
+ * A button over `creates === 0` would be a LIE: `project_create_service`
+ * answers `already_created` on a dedupe hit and writes nothing, so the run would
+ * report success over work it did not do. The honest answer is the reason the
+ * plan already carries plus a door to the existing project's own page, which is
+ * what can act on it.
+ *
+ * The panel used to read `review.projects.length` for create-project, but the
+ * create-project planners once sent `projects: []` (they send `creates: 0 if
+ * existing else 1`), so that read killed the action for EVERY create-project
+ * plan and the submit was never reached. The API now emits the one project the
+ * create would make in `projects`, so the read is honest - but this function
+ * still branches on `creates` first, because a dedupe hit writes nothing and a
+ * button over it would be a lie.
+ *
+ * The default arm is an action on purpose: a new workflow can be badly worded,
+ * but it can never be silent.
+ */
+export function planOutcome(
+  workflow: string,
+  review: OperationReview,
+  params: Record<string, unknown> = {},
+): PlanOutcome {
+  switch (workflow) {
+    case "create-project":
+      if (review.creates === 0) {
+        return {
+          kind: "nothing",
+          reason: extractExistingLine(review),
+          projectId: review.existing_project_id,
+        };
+      }
+      return { kind: "action", label: createActionLabel(review) };
+    case "extract-and-create":
+      if (review.creates === 0) {
+        return {
+          kind: "nothing",
+          reason: extractExistingLine(review),
+          projectId: review.existing_project_id,
+        };
+      }
+      return { kind: "action", label: extractActionLabel(review) };
+    case "split-and-create":
+      if (review.projects.length === 0) {
+        return {
+          kind: "nothing",
+          reason: "There is no subfolder here to split into a project.",
+          projectId: review.existing_project_id,
+        };
+      }
+      return { kind: "action", label: actionLabel(workflow, review, params) };
+    case "adopt":
+      if (review.members === 0) {
+        return {
+          kind: "nothing",
+          reason: "Every file in this folder is already in the project.",
+          projectId: review.existing_project_id,
+        };
+      }
+      return { kind: "action", label: actionLabel(workflow, review, params) };
+    case "regenerate-thumbs":
+      // `members` is the rows the run would write NOW, so a zero-member plan is
+      // the server saying every thumbnail is already there. The mode decides
+      // WHICH zero sentence: the two doors promise two different jobs.
+      if (review.members === 0) {
+        return {
+          kind: "nothing",
+          reason: thumbWords(paramsMode(params)).nothing,
+          projectId: null,
+        };
+      }
+      return { kind: "action", label: actionLabel(workflow, review, params) };
+    default:
+      return { kind: "action", label: actionLabel(workflow, review, params) };
   }
 }
 
@@ -892,8 +1003,7 @@ export function doneLine(
       const create = operation.steps.find(step => step.op === "create-project");
       const status = create?.result?.status;
       const resultName = create?.result?.name;
-      const plannedName =
-        plan?.review.projects[0]?.name ?? plan?.review.existing_project_name ?? "";
+      const plannedName = plan?.review.projects[0]?.name ?? "";
       const name = typeof resultName === "string" && resultName ? resultName : plannedName;
       if (name) {
         if (status === "already_created") {

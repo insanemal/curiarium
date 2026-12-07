@@ -7,7 +7,6 @@ import React from "react";
 import {
   listOperations,
   type Operation,
-  type OperationReview as Review,
   type OperationUndo,
 } from "../../lib/api/operations";
 import { UnauthorizedError } from "../../lib/api/http";
@@ -16,12 +15,13 @@ import Button, { type ButtonSize } from "../primitives/Button";
 import type { DisabledProps } from "../primitives/disabled";
 import OperationProgress from "./OperationProgress";
 import OperationReview from "./OperationReview";
+import NoActionReason from "./NoActionReason";
 import { isTerminal, useOperationRun, type OperationRun } from "./useOperationRun";
 import {
-  actionLabel,
   doneLine,
   inFlightFor,
   paramsMode,
+  planOutcome,
   stateLine,
   stepLine,
   THUMB_STALE_MODE,
@@ -169,35 +169,6 @@ export function wordsFor(workflow: string, mode?: string): OperationWords {
     undoLabel: shape.undoLabel,
     ariaLabel: shape.ariaLabel,
   };
-}
-
-/**
- * Whether the plan has nothing for the operator to approve, so it must be shown
- * with NO action: a zero-step plan is the server's own answer that there is
- * nothing left to do, and a button over it would promise work that will not
- * happen. Only the workflows whose review can say that are listed; the rest
- * always have an action.
- */
-export function nothingToDo(workflow: string, review: Review): boolean {
-  switch (workflow) {
-    case "create-project":
-      // A plan that names no project has nothing to create: the server already
-      // found one for this row, so the review states that and shows no action.
-      return review.projects.length === 0;
-    case "split-and-create":
-      return review.projects.length === 0;
-    case "adopt":
-      return review.members === 0;
-    case "extract-and-create":
-      return review.creates === 0;
-    case "regenerate-thumbs":
-      // `members` is the number of rows the run would write NOW: a plan that
-      // found every thumbnail present has no step and no action to offer. That
-      // holds in both modes: a zero-member plan plans no step at all.
-      return review.members === 0;
-    default:
-      return false;
-  }
 }
 
 /** How many rows the in-flight lookup asks for: more than enough to find the one
@@ -608,13 +579,11 @@ export default function OperationPanel(props: Props): React.ReactElement | null 
   // Every control the panel offers is refused while a request is in flight, and
   // while the caller says another write is already running on this target.
   const controlsOff = busy || loading === true || gate.disabled === true;
-  // A plan with nothing to approve gets no button: the review still states why.
-  const label =
-    plan === null
-      ? null
-      : nothingToDo(workflow, plan.review)
-        ? null
-        : actionLabel(workflow, plan.review, params);
+  // The plan's ONE outcome, decided once outside this panel: an action to press
+  // or the reason there is nothing to press. A plan is a round trip already
+  // spent, so these are the only two answers it may end in.
+  const outcome =
+    plan === null ? null : planOutcome(workflow, plan.review, params);
 
   // A trigger door's control comes back once the run has ENDED, beside the
   // narration: the operator may want a second extract of the same archive, and a
@@ -639,8 +608,8 @@ export default function OperationPanel(props: Props): React.ReactElement | null 
     variant === "one-click" &&
     inFlight === null &&
     operation === null &&
-    plan !== null &&
-    label !== null;
+    outcome !== null &&
+    outcome.kind === "action";
 
   return (
     <div ref={containerRef} tabIndex={-1} className="flex flex-col gap-2">
@@ -686,9 +655,9 @@ export default function OperationPanel(props: Props): React.ReactElement | null 
         />
       )}
 
-      {showOneClick && (
+      {showOneClick && outcome !== null && outcome.kind === "action" && (
         <TriggerButton
-          label={label ?? workflowLabel(workflow, mode)}
+          label={outcome.label}
           size={triggerSize}
           variant={triggerVariant}
           className={triggerClassName}
@@ -698,6 +667,17 @@ export default function OperationPanel(props: Props): React.ReactElement | null 
           onClick={() => void run.submit()}
         />
       )}
+
+      {/* The one-click door reaches a `nothing` outcome too (an adopt with no
+          grown files). Without this branch it rendered NOTHING AT ALL - the
+          plan was computed and its reason dropped on the floor. */}
+      {variant === "one-click" &&
+        inFlight === null &&
+        operation === null &&
+        outcome !== null &&
+        outcome.kind === "nothing" && (
+          <NoActionReason outcome={outcome} dataPrefix={prefix} />
+        )}
 
       {/* The plan is a READ the click does not wait for: between the press and the
           answer the door shows that it heard, instead of nothing at all. */}
@@ -726,10 +706,10 @@ export default function OperationPanel(props: Props): React.ReactElement | null 
         </p>
       )}
 
-      {!showTrigger && showReview && plan !== null && (
+      {!showTrigger && showReview && plan !== null && outcome !== null && (
         <OperationReview
           plan={plan}
-          actionLabel={label}
+          action={outcome}
           busy={controlsOff}
           onConfirm={() => void run.submit()}
           dataPrefix={prefix}

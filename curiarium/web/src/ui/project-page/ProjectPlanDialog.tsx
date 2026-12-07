@@ -14,11 +14,12 @@ type Props = {
  * "What will happen": the server's plan, in one dialog, READ-ONLY.
  *
  * It is `OperationReview` - the same surface every workflow shares - with
- * `actionLabel={null}`, which is that component's own way of saying "there is no
- * action here": it renders the facts and no button at all. So the dialog can only
- * ever describe, and the ONE submit path from this page is the banner's action.
- * Two buttons for one plan, forty lines apart, is how the old screen ended up
- * with three (CRITIQUE F13).
+ * `action={{ kind: "host" }}`. `host` says the dialog owns no action because the
+ * banner's own action does: it renders the facts and no button at all. That is
+ * different from "there is nothing to do", which states its reason. So the dialog
+ * can only ever describe, and the ONE submit path from this page is the banner's
+ * action. Two buttons for one plan, forty lines apart, is how the old screen
+ * ended up with three (CRITIQUE F13).
  *
  * A dialog and not an inline panel because the banner is one line: an operator
  * who wants the plan asks for it, reads it, and dismisses it without the page
@@ -40,7 +41,7 @@ export default function ProjectPlanDialog({ plan, onClose }: Props): ReactElemen
     >
       <OperationReview
         plan={plan}
-        actionLabel={null}
+        action={{ kind: "host" }}
         // Nothing in this dialog submits, so nothing here can be busy.
         busy={false}
         onConfirm={() => {}}

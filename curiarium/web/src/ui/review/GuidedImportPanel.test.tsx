@@ -259,10 +259,11 @@ function makeEnrichOperation(overrides: Partial<Operation> = {}): Operation {
   };
 }
 
-/** The plan the server issues for one create: one project and the files it will
- *  hold. The panel's door is the shared operation surface, so this is the only
+/** The plan the server issues for one create. The plan names the one project the
+ *  create will make: its name (the door's submitted name), root and member
+ *  count. The panel's door is the shared operation surface, so this is the only
  *  body a create can come from. */
-function makeCreatePlan(target: string): OperationPlan {
+function makeCreatePlan(target: string, name: string): OperationPlan {
   const base = makePlan();
   return {
     ...base,
@@ -278,9 +279,17 @@ function makeCreatePlan(target: string): OperationPlan {
       creates: 1,
       members: 3,
       move_list: [],
-      projects: [{ name: "Renamed Moai", root: target, members: 3 }],
+      projects: [{ name, root: target, members: 3 }],
     },
   };
+}
+
+/** The name a create door submits, or the target's last path segment when it
+ *  submits none - the same one project the server would plan. */
+function createPlanName(target: string, params?: Record<string, unknown>): string {
+  const submitted = params?.name;
+  if (typeof submitted === "string" && submitted.trim() !== "") return submitted.trim();
+  return target.split("/").pop() ?? target;
 }
 
 /** One `create-project` operation row. */
@@ -352,7 +361,9 @@ beforeEach(() => {
   // resolve; the shared panels' in-flight lookup is a read too, and nothing is
   // running for a fresh target.
   planOperationMock.mockImplementation(async input =>
-    input.workflow === "create-project" ? makeCreatePlan(input.target) : makePlan(),
+    input.workflow === "create-project"
+      ? makeCreatePlan(input.target, createPlanName(input.target, input.params))
+      : makePlan(),
   );
   listOperationsMock.mockReset();
   listOperationsMock.mockResolvedValue([]);

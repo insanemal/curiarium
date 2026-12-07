@@ -3921,8 +3921,8 @@ function extractOnlyPlanFor(target: string): OperationPlan {
   };
 }
 
-/** The plan a `create-project` door is issued from: one project, and the files
- *  it will hold. Nothing in this ticket lets a create happen any other way. */
+/** The plan a `create-project` door is issued from. The plan names the one
+ *  project the create will make: its name, root and member count. */
 function createPlanFor(target: string, overrides: Partial<OperationPlan> = {}): OperationPlan {
   return {
     plan_id: `plan-create:${target}`,

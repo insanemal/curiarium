@@ -33,7 +33,8 @@ import {
 } from "../../lib/api/operations";
 import { UnauthorizedError } from "../../lib/api/http";
 import OperationPanel from "./OperationPanel";
-import { actionLabel } from "./operationView";
+import { actionLabel, OPERATION_WORKFLOWS } from "./operationView";
+import { projectHref } from "../../lib/route";
 import type { OperationRun } from "./useOperationRun";
 
 const planOperationMock = vi.mocked(planOperation);
@@ -371,6 +372,14 @@ describe("OperationPanel", () => {
     // ...and there is no action at all, not merely a disabled one.
     expect(container.querySelector("[data-create-action-button]")).toBeNull();
     expect(screen.queryByRole("button", { name: /^Create/ })).toBeNull();
+    // The reason is the server's own sentence, verbatim, and the one door that
+    // can act is the project that already exists.
+    expect(container.querySelector("[data-create-no-action-reason]")?.textContent).toBe(
+      'The project "Moai statue" already exists, so there is nothing to create.',
+    );
+    expect(container.querySelector("[data-create-no-action-door]")?.getAttribute("href")).toBe(
+      "/projects/project-7",
+    );
     expect(submitOperationMock).not.toHaveBeenCalled();
   });
 
@@ -542,6 +551,24 @@ describe("OperationPanel with an injected run", () => {
     expect(screen.queryByText("8 groups")).toBeNull();
   });
 
+  it("states the one-click door's nothing outcome instead of rendering silence", () => {
+    // Today this door rendered NOTHING AT ALL when its plan had nothing to do:
+    // the round trip was spent and its reason dropped on the floor.
+    const base = makeAdoptPlan();
+    const run = makeRun({
+      plan: { ...base, review: { ...base.review, members: 0, groups: [] } },
+    });
+    const { container } = render(injectedPanel(run));
+
+    expect(container.querySelector("[data-adopt-no-action-reason]")?.textContent).toBe(
+      "Every file in this folder is already in the project.",
+    );
+    expect(container.querySelector("[data-adopt-no-action-door]")?.getAttribute("href")).toBe(
+      "/projects/p1",
+    );
+    expect(actionButton()).toBeNull();
+  });
+
   it("renders nothing for a viewer even when a run is injected", async () => {
     // The role gate is unchanged by the seam: a viewer gets no control at all,
     // and the host's run is not even looked at.
@@ -562,5 +589,402 @@ describe("OperationPanel with an injected run", () => {
     expect(container.innerHTML).toBe("");
     expect(planOperationMock).not.toHaveBeenCalled();
     expect(listOperationsMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("OperationPanel: every plan ends in exactly one outcome", () => {
+  /** One plan per workflow, in the shape the SERVER issues it. `creates: 0` is
+   *  NOT a nothing signal: adopt, extract, library-scan, enrich and the thumbnail
+   *  fill all carry it while having real work to do. */
+  type Case = {
+    name: string;
+    workflow: string;
+    review: Partial<Review>;
+  } & (
+    | { outcome: "action"; label: string }
+    | { outcome: "nothing"; reason: string; door: string | null }
+  );
+
+  const CASES: readonly Case[] = [
+    {
+      name: "create-project, nothing exists yet",
+      label: "Create 'Moai statue' from 3 files",
+      workflow: "create-project",
+      review: {
+        workflow: "create-project",
+        target: "import/Moai",
+        moves: 0,
+        creates: 1,
+        members: 3,
+        move_list: [],
+        projects: [{ name: "Moai statue", root: "import/Moai", members: 3 }],
+        existing_project_id: null,
+        existing_project_name: null,
+      },
+      outcome: "action",
+    },
+    {
+      name: "create-project, the project already exists",
+      reason: 'The project "Moai statue" already exists, so there is nothing to create.',
+      door: "project-7",
+      workflow: "create-project",
+      review: {
+        workflow: "create-project",
+        target: "import/Moai",
+        moves: 0,
+        creates: 0,
+        members: 0,
+        move_list: [],
+        projects: [],
+        existing_project_id: "project-7",
+        existing_project_name: "Moai statue",
+      },
+      outcome: "nothing",
+    },
+    {
+      name: "split-and-create",
+      label: "Split into 3 projects",
+      workflow: "split-and-create",
+      review: {
+        workflow: "split-and-create",
+        target: "Container",
+        moves: 3,
+        creates: 3,
+        members: 27,
+        move_list: [
+          { source: "Container/Alpha", target: "Alpha", kind: "dir", action: "hoist" },
+          { source: "Container/Beta", target: "Beta", kind: "dir", action: "hoist" },
+          { source: "Container/Gamma", target: "Gamma", kind: "dir", action: "hoist" },
+        ],
+        projects: [
+          { name: "Alpha", root: "Alpha", members: 9 },
+          { name: "Beta", root: "Beta", members: 9 },
+          { name: "Gamma", root: "Gamma", members: 9 },
+        ],
+        existing_project_id: null,
+        existing_project_name: null,
+      },
+      outcome: "action",
+    },
+    {
+      name: "adopt, 171 files",
+      label: "Add 171 files in 8 groups",
+      workflow: "adopt",
+      review: {
+        workflow: "adopt",
+        target: "p1",
+        moves: 0,
+        creates: 0,
+        adopts: 1,
+        members: 171,
+        groups: makeAdoptPlan().review.groups,
+        move_list: [],
+        projects: [],
+        existing_project_id: "p1",
+        existing_project_name: "Hydra",
+      },
+      outcome: "action",
+    },
+    {
+      name: "adopt, nothing left to add",
+      reason: "Every file in this folder is already in the project.",
+      door: "p1",
+      workflow: "adopt",
+      review: {
+        workflow: "adopt",
+        target: "p1",
+        moves: 0,
+        creates: 0,
+        adopts: 0,
+        members: 0,
+        groups: [],
+        move_list: [],
+        projects: [],
+        existing_project_id: "p1",
+        existing_project_name: "Hydra",
+      },
+      outcome: "nothing",
+    },
+    {
+      name: "extract-and-create",
+      label: "Extract and create 'Moai' from 14 files",
+      workflow: "extract-and-create",
+      review: {
+        workflow: "extract-and-create",
+        target: "import/Moai.zip",
+        moves: 1,
+        creates: 1,
+        members: 14,
+        projects: [{ name: "Moai", root: "Moai", members: 14 }],
+        move_list: [
+          {
+            source: "import/Moai.zip",
+            target: "Moai/_source/Moai.zip",
+            kind: "file",
+            action: "file-archive",
+          },
+        ],
+        existing_project_id: null,
+        existing_project_name: null,
+      },
+      outcome: "action",
+    },
+    {
+      name: "extract-and-create, already created",
+      reason: 'The project "Moai" already exists, so there is nothing to create.',
+      door: "project-7",
+      workflow: "extract-and-create",
+      review: {
+        workflow: "extract-and-create",
+        target: "import/Moai.zip",
+        moves: 0,
+        creates: 0,
+        members: 0,
+        projects: [],
+        move_list: [],
+        existing_project_id: "project-7",
+        existing_project_name: "Moai",
+      },
+      outcome: "nothing",
+    },
+    {
+      name: "extract",
+      label: "Extract 14 files",
+      workflow: "extract",
+      review: {
+        workflow: "extract",
+        target: "import/Moai.zip",
+        moves: 0,
+        creates: 0,
+        members: 14,
+        projects: [],
+        move_list: [],
+        existing_project_id: null,
+        existing_project_name: null,
+      },
+      outcome: "action",
+    },
+    {
+      name: "library-scan",
+      label: "Scan the whole library",
+      workflow: "library-scan",
+      review: {
+        workflow: "library-scan",
+        target: "",
+        moves: 0,
+        creates: 0,
+        members: 0,
+        projects: [],
+        move_list: [],
+        existing_project_id: null,
+        existing_project_name: null,
+      },
+      outcome: "action",
+    },
+    {
+      name: "import-link",
+      label: "Import from the page",
+      workflow: "import-link",
+      review: {
+        workflow: "import-link",
+        target: "",
+        moves: 0,
+        creates: 0,
+        members: 0,
+        projects: [],
+        move_list: [],
+        existing_project_id: null,
+        existing_project_name: null,
+      },
+      outcome: "action",
+    },
+    {
+      name: "import-zip",
+      label: "Import 3 files from the zip",
+      workflow: "import-zip",
+      review: {
+        workflow: "import-zip",
+        target: "import/Moai.zip",
+        moves: 0,
+        creates: 0,
+        members: 3,
+        projects: [],
+        move_list: [],
+        existing_project_id: null,
+        existing_project_name: null,
+      },
+      outcome: "action",
+    },
+    {
+      name: "enrich",
+      label: "Read the source page",
+      workflow: "enrich",
+      review: {
+        workflow: "enrich",
+        target: "",
+        moves: 0,
+        creates: 0,
+        members: 0,
+        projects: [],
+        move_list: [],
+        existing_project_id: null,
+        existing_project_name: null,
+      },
+      outcome: "action",
+    },
+    {
+      name: "regenerate-thumbs, work to do",
+      label: "Fill 41 thumbnails in the whole library",
+      workflow: "regenerate-thumbs",
+      review: {
+        workflow: "regenerate-thumbs",
+        target: "",
+        moves: 0,
+        creates: 0,
+        members: 41,
+        projects: [],
+        move_list: [],
+        existing_project_id: null,
+        existing_project_name: null,
+      },
+      outcome: "action",
+    },
+    {
+      name: "regenerate-thumbs, nothing to do",
+      reason: "No missing thumbnails",
+      door: null,
+      workflow: "regenerate-thumbs",
+      review: {
+        workflow: "regenerate-thumbs",
+        target: "",
+        moves: 0,
+        creates: 0,
+        members: 0,
+        projects: [],
+        move_list: [],
+        existing_project_id: null,
+        existing_project_name: null,
+      },
+      outcome: "nothing",
+    },
+    {
+      name: "mount-import",
+      label: "Import the mounted folder",
+      workflow: "mount-import",
+      review: {
+        workflow: "mount-import",
+        target: "",
+        moves: 0,
+        creates: 0,
+        members: 0,
+        projects: [],
+        move_list: [],
+        existing_project_id: null,
+        existing_project_name: null,
+      },
+      outcome: "action",
+    },
+  ];
+
+  it.each(CASES)("ends in exactly one outcome: $name", async testCase => {
+    planOperationMock.mockResolvedValue(
+      makePlan({
+        plan_id: `plan-${testCase.name}`,
+        workflow: testCase.workflow,
+        target: testCase.review.target ?? "",
+        steps: [{ index: 0, op: "scan", summary: "one step" }],
+        review: makeReview({ ...testCase.review, workflow: testCase.workflow }),
+      }),
+    );
+    const { container } = renderPanel({
+      workflow: testCase.workflow,
+      target: testCase.review.target ?? "",
+      params: testCase.workflow === "create-project" ? { name: "Moai statue", bundle: {} } : {},
+      dataPrefix: "guard",
+    });
+
+    if (testCase.outcome === "action") {
+      // One plan, one confirm - not merely "a" confirm. A second copy would
+      // queue a second operation over the same paths.
+      await waitFor(() =>
+        expect(container.querySelectorAll("[data-guard-action-button]")).toHaveLength(1),
+      );
+      expect(container.querySelectorAll("[data-guard-no-action-reason]")).toHaveLength(0);
+      expect(container.querySelector("[data-guard-action-button]")?.textContent).toBe(
+        testCase.label,
+      );
+      return;
+    }
+
+    // The door spent a request computing this plan: a nothing plan states exactly
+    // ONE reason, offers no button, and names the project that can act on it.
+    await waitFor(() =>
+      expect(container.querySelectorAll("[data-guard-no-action-reason]")).toHaveLength(1),
+    );
+    expect(container.querySelectorAll("[data-guard-action-button]")).toHaveLength(0);
+    expect(container.querySelector("[data-guard-no-action-reason]")?.textContent).toBe(
+      testCase.reason,
+    );
+    const door = container.querySelector("[data-guard-no-action-door]");
+    if (testCase.door === null) {
+      expect(door).toBeNull();
+    } else {
+      expect(door?.getAttribute("href")).toBe(projectHref(testCase.door));
+    }
+  });
+
+  it("names no project when the plan names none, whatever the door submits", async () => {
+    // RED ON fe3532e7 BY CONSTRUCTION. Before the amendment
+    // `createActionLabel(review, params)` fell back to `params.name`, so this
+    // exact tree rendered `Create 'Moai statue' from 3 files`. The plan is the
+    // PRE-amendment shape (`projects: []`) while the door submits its real
+    // params: the only name the label may read is the plan's, and the plan
+    // names none. This is the DOM-side twin of the `@ts-expect-error` lock in
+    // `operationView.test.ts` - a param is not a source, and the fallback chain
+    // cannot come back.
+    planOperationMock.mockResolvedValue(
+      makePlan({
+        plan_id: "plan-param-is-not-a-source",
+        workflow: "create-project",
+        target: "import/Moai",
+        steps: [{ index: 0, op: "create-project", summary: "create the project" }],
+        review: makeReview({
+          workflow: "create-project",
+          target: "import/Moai",
+          moves: 0,
+          creates: 1,
+          members: 3,
+          move_list: [],
+          projects: [],
+          existing_project_id: null,
+          existing_project_name: null,
+        }),
+      }),
+    );
+    const { container } = renderPanel({
+      workflow: "create-project",
+      target: "import/Moai",
+      params: { name: "Moai statue", bundle: {} },
+      dataPrefix: "guard",
+    });
+
+    await waitFor(() =>
+      expect(container.querySelectorAll("[data-guard-action-button]")).toHaveLength(1),
+    );
+    expect(container.querySelector("[data-guard-action-button]")?.textContent).toBe(
+      "Create a project from 3 files",
+    );
+  });
+
+  it("covers every workflow the ledger carries", () => {
+    // A new workflow without a guard row is a workflow whose plan nobody proved
+    // ends in an outcome. The message names the missing workflow.
+    const covered = [...new Set(CASES.map(testCase => testCase.workflow))].sort();
+    const expected = [...OPERATION_WORKFLOWS].sort();
+    const missing = expected.filter(workflow => !covered.includes(workflow));
+    expect(missing, `the guard table has no outcome case for: ${missing.join(", ")}`).toEqual(
+      [],
+    );
+    expect(covered).toEqual(expected);
   });
 });
