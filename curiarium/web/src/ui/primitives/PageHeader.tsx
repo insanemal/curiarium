@@ -66,10 +66,15 @@ export type PageHeaderProps = {
  * then returns early. One focus move per navigation. A layout effect would add a
  * forced reflow per route change and buy nothing.
  *
- * The `h1` always carries `tabIndex={-1}` and `data-page-heading`, and never an
- * outline rule of its own: a programmatic focus does not match `:focus-visible`,
- * so the page gets no second ring and `lib/noPrivateFocusRing.test.ts` keeps its
- * one ring rule.
+ * The `h1` always carries `tabIndex={-1}` and `data-page-heading` and no inline
+ * outline rule. A programmatic focus DOES match `:focus-visible` in Chromium -
+ * measured: the title wears the accent ring in all 125 phase-4 captures
+ * (`.plans/ui-redesign/evidence/phase4/phase4-narrow.md`, section 1) - so the
+ * page gets a second ring on every route change, and it is the stylesheet, not
+ * this component, that suppresses it: `h1[data-page-heading]:focus {
+ * outline: none; }` in `index.css`'s `@layer base`, keyed on the marker above so
+ * it reaches this heading and no other. Do not delete that rule to "restore"
+ * the ring, and do not copy it onto a control.
  */
 export default function PageHeader({
   crumbs,

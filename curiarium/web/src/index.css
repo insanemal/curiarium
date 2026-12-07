@@ -415,12 +415,39 @@ html, body, #root { height: 100%; }
 
   /* The fields' inner controls must not double the ring the field already
      draws; `.sidebar-search` is pinned by the guard for the reason above. Their
-     clear/remove buttons are covered by the same descendant selector. Nothing
-     else may suppress an outline: the guard asserts exactly one suppression
-     rule and exactly one ring rule. */
+     clear/remove buttons are covered by the same descendant selector. This is
+     one of exactly TWO outline-suppression rules in the app - the other is the
+     page heading's, immediately below - and `lib/noPrivateFocusRing.test.ts`
+     pins each selector list verbatim with one stated reason apiece, so a third
+     cannot arrive unargued. */
   .sidebar-search :focus,
   .tag-input-field :focus,
   .field :focus {
+    outline: none;
+  }
+
+  /* The page heading is a landmark, not a control. It carries `tabindex="-1"`
+     and `PageHeader` moves focus onto it on every route change so a screen
+     reader announces the new page; that focus is the contract and it stays.
+     What this removes is the ring that focus paints for MOUSE users: Chromium
+     matches `:focus-visible` for a programmatic focus, which is why the title
+     carries an accent ring in all 125 phase-4 captures
+     (`.plans/ui-redesign/evidence/phase4/phase4-narrow.md`, section 1). The
+     ring is correct for a control and wrong for a landmark, so it is
+     suppressed here and nowhere else.
+
+     Why a suppression rather than a `:not(h1[data-page-heading])` carve-out in
+     the ring rule above: Chromium and Firefox both paint their own
+     `:focus-visible { outline: auto ... }` from the UA sheet, and Tailwind v3
+     preflight re-adds `:-moz-focusring { outline: auto }`, so excluding the
+     heading from the author rule would hand it back to the engine - the same
+     ring, in the engine's colour and at the engine's width. `outline: none` is
+     load-bearing, not a convenience. It is keyed on `:focus` rather than
+     `:focus-visible` because the modality heuristic is the thing that failed,
+     and on the focus contract's own marker (a compound selector, no descendant
+     combinator) so it covers both `.page-title` and `.object-title` and reaches
+     no other heading, subtree or control. */
+  h1[data-page-heading]:focus {
     outline: none;
   }
 
@@ -1889,8 +1916,9 @@ html, body, #root { height: 100%; }
      is deliberately NOT shipped: it is the same box as `.field` minus the icon
      slot, and a second box class would need its own entry in the ring rule, its
      own entry in the suppression rule, and its own focus care, which
-     `lib/noPrivateFocusRing.test.ts` forbids by construction (one ring rule, one
-     suppression rule, one ring token, used once). A bare text control therefore
+     `lib/noPrivateFocusRing.test.ts` forbids by construction: one ring rule, one
+     ring token used once, and exactly two suppression rules (this one, and the
+     page heading's - a landmark, not a control). A bare text control therefore
      renders `.field` with the control inside it.
    ========================================================================== */
 @layer components {
@@ -2363,10 +2391,16 @@ html, body, #root { height: 100%; }
      every length is a token or a 4px multiple.
 
      NOTHING here paints or suppresses a focus ring. The page title is
-     `tabindex="-1"` so a route change can land focus on it, and `:focus-visible`
-     does not match a programmatic focus, so the header adds no second ring and
-     needs no `outline: none` - `lib/noPrivateFocusRing.test.ts` stays green
-     with its one ring rule, its one suppression rule and its 3 selectors. */
+     `tabindex="-1"` so a route change can land focus on it, and that focus DOES
+     match `:focus-visible` in Chromium - measured, not inferred: all 125 phase-4
+     captures show the ring around the title
+     (`.plans/ui-redesign/evidence/phase4/phase4-narrow.md`, section 1). The ring
+     is therefore painted and then suppressed by one rule in `@layer base`,
+     `h1[data-page-heading]:focus { outline: none; }`. The suppression lives
+     there, keyed on the marker, so it reaches this heading and no other
+     heading, subtree or control; `lib/noPrivateFocusRing.test.ts` keeps it
+     honest with one ring rule, two suppression rules, the four ring selectors
+     and the 3 field selectors all pinned. */
   .crumbs {
     display: flex;
     align-items: center;
