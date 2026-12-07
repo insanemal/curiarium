@@ -266,8 +266,8 @@ type ContrastCheck = {
 // below, plus the four the script does not check: accent-strong on
 // accent-contrast, accent on the background, accent on the accent-soft wash over
 // the composited panel, and the focus ring on the background. That is the 29
-// pinned below; CARD_EDGE_CHECKS adds the Light-only card-edge pair on top (31
-// checks for `:root`, 29 for every dark block).
+// pinned below; CARD_EDGE_CHECKS and CHIP_EDGE_CHECKS add the Light-only
+// boundary pairs on top (33 checks for `:root`, 29 for every dark block).
 const CONTRAST_CHECKS: ContrastCheck[] = [
   {
     label: "accent on accent-contrast",
@@ -436,9 +436,37 @@ const CARD_EDGE_CHECKS: ContrastCheck[] = [
   },
 ];
 
-/** The checks that apply to one theme block: the card-edge pair is Light-only. */
+// The chip outline reuses the same --mv-border-strong boundary, drawn around the
+// pill fills --mv-surface-2 and --mv-surface-sunken. Light clears 3:1 against
+// both: 3.68 on surface-2 and 3.17 on the sunken surface. No dark block does -
+// surface-2 / sunken reads 1.31 / 1.55 in html.dark, 1.39 / 1.59 in
+// html.theme-neon, 1.26 / 1.43 in html.theme-purple and 1.37 / 1.58 in
+// html.theme-blue, so 8 of the 10 dark readings sit under the floor.
+//
+// This is MEASURED DEBT and an OPEN OWNER DECISION, not a satisfied requirement.
+// The pair is therefore checked for Light only. Two paths can close it: a
+// chip-specific outline token that each theme can tune, or lighter dark chip
+// fills. The obvious fix is unavailable - raising --mv-border-strong inside the
+// dark blocks would repaint every dark card and panel edge, which a previous
+// ticket deliberately settled the other way.
+const CHIP_EDGE_CHECKS: ContrastCheck[] = [
+  {
+    label: "chip outline on surface-2",
+    minimum: NON_TEXT_MINIMUM,
+    measure: palette => contrastRatio(palette.borderStrong, palette.surface2),
+  },
+  {
+    label: "chip outline on the sunken surface",
+    minimum: NON_TEXT_MINIMUM,
+    measure: palette => contrastRatio(palette.borderStrong, palette.sunken),
+  },
+];
+
+/** The checks that apply to one theme block: both boundary pairs are Light-only. */
 function checksFor(selector: string): ContrastCheck[] {
-  return selector === ":root" ? [...CONTRAST_CHECKS, ...CARD_EDGE_CHECKS] : CONTRAST_CHECKS;
+  return selector === ":root"
+    ? [...CONTRAST_CHECKS, ...CARD_EDGE_CHECKS, ...CHIP_EDGE_CHECKS]
+    : CONTRAST_CHECKS;
 }
 
 describe("theme palette defined on disk", () => {
@@ -459,16 +487,19 @@ describe("theme palette defined on disk", () => {
 
   it("names every contrast check once", () => {
     // A duplicated label would silently double-count a pair instead of adding one.
-    const labels = [...CONTRAST_CHECKS, ...CARD_EDGE_CHECKS].map(check => check.label);
+    const labels = [...CONTRAST_CHECKS, ...CARD_EDGE_CHECKS, ...CHIP_EDGE_CHECKS].map(check => check.label);
     const duplicates = labels.filter((label, index) => labels.indexOf(label) !== index);
     expect(duplicates, `the check lists repeat ${duplicates.join(", ")}`).toEqual([]);
     expect(CONTRAST_CHECKS.length, `CONTRAST_CHECKS holds ${CONTRAST_CHECKS.length} checks; the pair list is 29`).toBe(29);
   });
 
-  it("applies the Light-only card-edge pair to :root alone", () => {
-    // Pins the selector string: a typo in checksFor would silently skip the pair
+  it("applies the Light-only card-edge and chip-edge pairs to :root alone", () => {
+    // Pins the selector string: a typo in checksFor would silently skip a pair
     // instead of failing, which is worse than no check at all.
-    expect(checksFor(":root").length, `:root runs ${checksFor(":root").length} checks; Light is 29 + 2`).toBe(31);
+    expect(
+      checksFor(":root").length,
+      `:root runs ${checksFor(":root").length} checks; Light is 29 + 2 + 2`,
+    ).toBe(33);
     expect(checksFor("html.dark").length, `html.dark runs ${checksFor("html.dark").length} checks; a dark block is 29`).toBe(29);
   });
 });

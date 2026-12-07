@@ -41,7 +41,7 @@
   --mv-selected: rgba(139, 60, 199, 0.12);
   /* borders */
   --mv-border: #e7e4ec;             /* dividers between rows */
-  --mv-border-strong: #87848c;      /* card / panel outlines: >= 3:1 on surface-1 and sunken */
+  --mv-border-strong: #87848c;      /* card / panel / chip outlines: >= 3:1 on surface-1 and sunken */
   --mv-border-control: #8b8597;     /* input, checkbox, select outline: >= 3:1 */
   /* text */
   --mv-text: #16131d;
@@ -1270,7 +1270,7 @@ html, body, #root { height: 100%; }
   .status-bar-api {
     @apply inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium;
     color: var(--mv-text-muted);
-    border-color: var(--mv-border);
+    border-color: var(--mv-border-strong);
     background: var(--mv-surface-sunken);
   }
 
@@ -2274,7 +2274,7 @@ html, body, #root { height: 100%; }
     white-space: nowrap;
   }
   .badge svg { width: 12px; height: 12px; stroke-width: 2.2; }
-  .badge-neutral { background: var(--mv-surface-2); color: var(--mv-text-muted); border: 1px solid var(--mv-border); }
+  .badge-neutral { background: var(--mv-surface-2); color: var(--mv-text-muted); border: 1px solid var(--mv-border-strong); }
   .badge-accent { background: var(--mv-accent-soft); color: var(--mv-text); }
   .badge-danger { background: var(--mv-danger-soft); color: var(--mv-danger); }
   .badge-warning { background: var(--mv-warning-soft); color: var(--mv-warning); }
@@ -2287,7 +2287,7 @@ html, body, #root { height: 100%; }
     padding: 0 7px;
     border-radius: var(--mv-radius-sm);
     background: var(--mv-surface-2);
-    border: 1px solid var(--mv-border);
+    border: 1px solid var(--mv-border-strong);
     color: var(--mv-text-muted);
     font-size: var(--mv-text-xs);
   }
