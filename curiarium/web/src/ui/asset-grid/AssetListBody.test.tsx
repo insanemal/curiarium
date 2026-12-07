@@ -54,12 +54,38 @@ vi.mock("../LightBurnPreview", () => ({
 }));
 
 import { chunkRows } from "../../lib/virtualGrid";
+import { formatBytes } from "../../lib/format";
+import indexCss from "../../index.css?raw";
 import { useVirtualRows } from "../useVirtualRows";
 import AssetListBody, { columnsFor } from "./AssetListBody";
 import type { AssetRowProps } from "./AssetRow";
 import type { SortDir, SortKey } from "./assetGridMeta";
 
 const TOTAL = 2000;
+
+/**
+ * The text inside the `@media (max-width: <width>px)` block, by brace match: a
+ * slice of that block only, so a rule in a differently-numbered block cannot
+ * satisfy an assertion aimed at this one.
+ */
+function mediaBlock(css: string, width: number): string {
+  const match = Array.from(css.matchAll(/@media\s*\(max-width:\s*(\d+)px\)/g)).find(
+    candidate => Number(candidate[1]) === width,
+  );
+  if (match === undefined || match.index === undefined) {
+    throw new Error(`no @media (max-width: ${width}px) block`);
+  }
+  const open = css.indexOf("{", match.index);
+  let depth = 0;
+  for (let i = open; i < css.length; i += 1) {
+    if (css[i] === "{") depth += 1;
+    else if (css[i] === "}") {
+      depth -= 1;
+      if (depth === 0) return css.slice(open + 1, i);
+    }
+  }
+  throw new Error(`unterminated @media (max-width: ${width}px) block`);
+}
 
 function makeAsset(index: number): Asset {
   return {
@@ -296,5 +322,82 @@ describe("AssetListBody project variant", () => {
     const bottom = document.querySelector<HTMLElement>('[data-virtual-spacer="bottom"]');
     expect(bottom).not.toBeNull();
     expect(bottom!.querySelector("td")!.getAttribute("colspan")).toBe("6");
+  });
+
+  it("drops Group from the header and the cell in the same class", () => {
+    render(
+      <Harness items={ITEMS.slice(0, 2)} variant="project" groupOf={() => "Top level"} />,
+    );
+
+    const header = screen.getByRole("columnheader", { name: "Group" });
+    const row = document.querySelector<HTMLElement>("tr[data-row-index]");
+    const cell = row?.querySelector<HTMLElement>("[data-row-group]");
+    expect(cell).not.toBeNull();
+
+    const headerHasClass = header.classList.contains("col-group");
+    const cellHasClass = cell!.classList.contains("col-group");
+    // A header-only edit leaves the cell count intact - the header still paints
+    // a column - and silently shifts every heading one column along, so no
+    // count can catch it. Only the pair can.
+    expect(headerHasClass).toBe(cellHasClass);
+    expect(headerHasClass).toBe(true);
+  });
+
+  it("gives every project row the same tooltip its cells print", () => {
+    render(
+      <Harness items={ITEMS.slice(0, 1)} variant="project" groupOf={() => "Top level"} />,
+    );
+
+    const row = document.querySelector<HTMLElement>("tr[data-row-index]");
+    // The row's own reading order, built from the same cells the table prints.
+    expect(row?.getAttribute("title")).toBe(
+      ["Part 0", "part-0.stl", "Top level", "stl", formatBytes(1000)].join(" \u00b7 "),
+    );
+    // Pinned literally as well: the string is the contract, not the join.
+    expect(row?.getAttribute("title")).toBe(
+      "Part 0 \u00b7 part-0.stl \u00b7 Top level \u00b7 stl \u00b7 1000 B",
+    );
+  });
+
+  it("an empty group renders an en dash in the cell and the title, not a blank", () => {
+    render(<Harness items={ITEMS.slice(0, 1)} variant="project" groupOf={() => ""} />);
+
+    const row = document.querySelector<HTMLElement>("tr[data-row-index]");
+    // `groupOf` can answer "": `??` would leave the cell blank, so this pins `||`.
+    expect(row?.querySelector("[data-row-group]")?.textContent).toBe("\u2013");
+    expect(row?.getAttribute("title")).toContain(" \u00b7 \u2013 \u00b7 ");
+    expect(row?.getAttribute("title")).toBe(
+      "Part 0 \u00b7 part-0.stl \u00b7 \u2013 \u00b7 stl \u00b7 1000 B",
+    );
+  });
+
+  it("the anchor's title is the row's title in a project, the filename in the library", () => {
+    const view = render(
+      <Harness items={ITEMS.slice(0, 1)} variant="project" groupOf={() => "Top level"} />,
+    );
+
+    const projectRow = document.querySelector<HTMLElement>("tr[data-row-index]");
+    const rowTitle = projectRow?.getAttribute("title");
+    // The innermost `title` wins, so a filename-only anchor would mask the row's
+    // tooltip exactly where the pointer lands.
+    expect(projectRow?.querySelector("a.n")?.getAttribute("title")).toBe(rowTitle);
+
+    view.unmount();
+    render(<Harness items={ITEMS.slice(0, 1)} />);
+    const libraryRow = document.querySelector<HTMLElement>("tr[data-row-index]");
+    // The library keeps its filename anchor and has no row tooltip at all.
+    expect(libraryRow?.querySelector("a.n")?.getAttribute("title")).toBe("part-0.stl");
+    expect(libraryRow?.hasAttribute("title")).toBe(false);
+  });
+});
+
+describe("AssetListBody narrow widths", () => {
+  it("index.css hides .col-group inside the 768px block", () => {
+    const block = mediaBlock(indexCss, 768);
+    // jsdom cannot evaluate the media query, so no rendered assertion can prove
+    // this class is anything but a dead hook: the stylesheet's own block is the
+    // only evidence, and the slice is pinned to the 768 block number so a rule
+    // in a differently-numbered block cannot satisfy it.
+    expect(block).toMatch(/\.col-group[^{}]*\{[^}]*display:\s*none/);
   });
 });

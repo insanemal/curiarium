@@ -3108,6 +3108,12 @@ html, body, #root { height: 100%; }
 
   @media (max-width: 768px) {
     .col-licence { display: none; }
+    /* Group is the column the tree already answers, and the one whose width the
+       Name cell needs: 72px of a 358px table at 390px, behind a truncated "Top
+       level". The class is on the header and the cell both (AssetListBody's
+       PROJECT_COLUMNS and AssetRow), so the two can never disagree about which
+       column went. */
+    .col-group { display: none; }
     /* `.fit` is `width: 1%` "shrink to content" with `max-width: none`, which is
        right while there is room: the column takes its content's width. On a
        phone that same rule is what lets one unbreakable folder token - 488px of

@@ -4,9 +4,34 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 
 import type { Project } from "../../lib/api";
 import { formatBytes, formatDate } from "../../lib/format";
+import indexCss from "../../index.css?raw";
 import type { VirtualRowsResult } from "../useVirtualRows";
 import ProjectsTable from "./ProjectsTable";
 import type { ProjectSort, ProjectSortKey } from "./projectsIndex";
+
+/**
+ * The text inside the `@media (max-width: <width>px)` block, by brace match: a
+ * slice of that block only, so a rule in a differently-numbered block cannot
+ * satisfy an assertion aimed at this one.
+ */
+function mediaBlock(css: string, width: number): string {
+  const match = Array.from(css.matchAll(/@media\s*\(max-width:\s*(\d+)px\)/g)).find(
+    candidate => Number(candidate[1]) === width,
+  );
+  if (match === undefined || match.index === undefined) {
+    throw new Error(`no @media (max-width: ${width}px) block`);
+  }
+  const open = css.indexOf("{", match.index);
+  let depth = 0;
+  for (let i = open; i < css.length; i += 1) {
+    if (css[i] === "{") depth += 1;
+    else if (css[i] === "}") {
+      depth -= 1;
+      if (depth === 0) return css.slice(open + 1, i);
+    }
+  }
+  throw new Error(`unterminated @media (max-width: ${width}px) block`);
+}
 
 // The grant minter is installed by importing the real `lib/api` barrel; this
 // suite has no transport, so the one function the covers read is stubbed and a
@@ -201,5 +226,20 @@ describe("ProjectsTable", () => {
     expect(cells[3].textContent).toBe("–");
     expect(cells[5].textContent).toBe("–");
     expect(cells[6].textContent).toBe("–");
+  });
+
+  it("drops Creator and Source at 1024px and Licence at 768px", () => {
+    const tablet = mediaBlock(indexCss, 1024);
+    // jsdom never evaluates a media query, so the stylesheet's own blocks are the
+    // only evidence these narrow hooks are live. Each class is asserted
+    // individually because Creator and Source may share one grouped rule.
+    expect(tablet).toMatch(/\.col-creator[^{}]*\{[^}]*display:\s*none/);
+    expect(tablet).toMatch(/\.col-source[^{}]*\{[^}]*display:\s*none/);
+
+    const phone = mediaBlock(indexCss, 768);
+    expect(phone).toMatch(/\.col-licence[^{}]*\{[^}]*display:\s*none/);
+    // Creator belongs to the 1024 block, so its absence here proves the pins
+    // above landed in the right blocks rather than in any block at all.
+    expect(phone).not.toMatch(/\.col-creator/);
   });
 });

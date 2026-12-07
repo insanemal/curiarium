@@ -49,6 +49,32 @@ const KIND_LABEL: Record<string, string> = {
 };
 
 /**
+ * The project row's tooltip: the cells that survive plus the filename.
+ *
+ * Group is dropped at 768px and below (`.col-group`), so the row has to carry
+ * it somewhere or a phone loses the one fact the tree was asked for. The
+ * identity leads with the name and adds the filename only when it differs: when
+ * the name IS the filename the two would print as "part-0.stl · part-0.stl",
+ * which is noise, not information. Every later part uses the same fallback as
+ * its cell (`|| "–"`), so the tooltip can never contradict a cell still on
+ * screen.
+ */
+function projectRowTitle(
+  item: Asset,
+  ext: string,
+  groupLabel: string | undefined,
+): string {
+  const identity =
+    item.filename === item.name ? item.name : `${item.name} · ${item.filename}`;
+  return [
+    identity,
+    groupLabel || "\u2013",
+    ext || "\u2013",
+    formatBytes(item.size),
+  ].join(" · ");
+}
+
+/**
  * One file as a table row: checkbox, thumbnail, name, kind, extension, size,
  * tags, kebab.
  *
@@ -92,6 +118,11 @@ const AssetRow = memo(function AssetRow({
   useFileGrants([item.url, item.thumb_url]);
 
   const ext = extOf(item.filename);
+  // The row's whole story in one string: an anchor's own `title` would otherwise
+  // sit on top of it at exactly the spot the pointer rests, so the Link below
+  // reuses this instead of its filename in project mode.
+  const rowTitle =
+    variant === "project" ? projectRowTitle(item, ext, groupLabel) : undefined;
   const kind = KIND_LABEL[classifyMemberRole(item)] ?? "File";
   const sections = cardMenuSections({
     item,
@@ -124,6 +155,7 @@ const AssetRow = memo(function AssetRow({
       className={selected ? "is-selected" : undefined}
       data-asset-id={item.id}
       data-selected={selected ? "true" : undefined}
+      title={rowTitle}
     >
       <td className="fit">
         <Checkbox
@@ -150,7 +182,13 @@ const AssetRow = memo(function AssetRow({
               "FILE"
             )}
           </span>
-          <Link to={assetHref(item.id)} className="n" title={item.filename}>
+          {/* The innermost `title` wins, so in project mode the anchor carries
+              the row's title rather than masking it with the filename alone. */}
+          <Link
+            to={assetHref(item.id)}
+            className="n"
+            title={variant === "project" ? rowTitle : item.filename}
+          >
             {item.name}
           </Link>
           {item.missing_since && (
@@ -169,9 +207,12 @@ const AssetRow = memo(function AssetRow({
         <>
           {/* Name · Group · Ext · Size. The Group cell is the deepest declared
               node the file sits in, so the table and the tree describe a file's
-              place with the same words. */}
-          <td className="fit muted" data-row-group>
-            {groupLabel ?? "\u2013"}
+              place with the same words. `.col-group` drops header and cell
+              together at 768px and below; the row's `title` keeps the value.
+              `|| "–"` rather than `?? "–"`: `groupOf` can answer "", and an
+              empty cell is not a fallback. */}
+          <td className="fit muted col-group" data-row-group>
+            {groupLabel || "\u2013"}
           </td>
           <td className="fit">
             <span className="font-mono text-subtle">{ext || "\u2013"}</span>

@@ -66,11 +66,18 @@ const LIBRARY_COLUMNS: readonly Column[] = [
  * already answered by `Ext`, while "which folder did this come from" is the
  * question the tree asks. That is the design's column set - Name · Group · Ext ·
  * Size - and it is stated ONCE, here, for both tables.
+ *
+ * At widths of 768px and below Group is dropped entirely (`.col-group` in
+ * index.css's `max-width: 768px` block): a phone has no room for a column of
+ * truncated folder words, and the tree above the table already answers the same
+ * question. Nothing is lost on that screen - each row's `title` still spells
+ * the group out (`AssetRow`'s `projectRowTitle`), so the value survives its
+ * column.
  */
 const PROJECT_COLUMNS: readonly Column[] = [
   { key: "select", label: "", className: "fit" },
   { key: "name", label: "Name", sortable: "name" },
-  { key: "group", label: "Group", className: "fit" },
+  { key: "group", label: "Group", className: "fit col-group" },
   { key: "ext", label: "Ext", className: "fit" },
   { key: "size", label: "Size", className: "num fit", sortable: "size" },
   { key: "more", label: "", className: "fit" },
