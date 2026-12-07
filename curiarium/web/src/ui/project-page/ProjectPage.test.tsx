@@ -2172,6 +2172,18 @@ describe("ProjectPage group tree", () => {
     await waitFor(() => expect(document.querySelector("[data-project-tree]")).not.toBeNull());
     const pane = document.querySelector("[data-project-tree]") as HTMLElement;
     expect(pane.querySelector("[data-group-tree]")?.getAttribute("role")).toBe("tree");
+
+    // Mf-i6as: below 768px the pane becomes a band above the table, and that
+    // stack comes from SOURCE ORDER - the tree precedes the files pane in the
+    // document - never from a CSS `order` property, so the tree stays where a
+    // keyboard user reaching it with the tab key expects to find it.
+    const body = pane.closest(".project-body");
+    const files = body?.querySelector("[data-project-files]");
+    expect(body).not.toBeNull();
+    expect(files).not.toBeNull();
+    expect(
+      pane.compareDocumentPosition(files as Node) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   it("renders no pane for a one-group folder, and the files start immediately", async () => {

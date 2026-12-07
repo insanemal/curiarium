@@ -3151,5 +3151,52 @@ html, body, #root { height: 100%; }
        the spacer's `colspan` still describe the wide table. */
     .col-contents, .col-confidence { display: none; }
     .col-name { width: 100%; }
+
+    /* Mf-i6as: a STRUCTURED project at a phone width. `.project-body`'s
+       288px rail never narrowed, so at 390 the grid split 358px into 288 + 70
+       and handed the file table 70px - less than the header's own 260.34px
+       floor, so no column budget could save it (measured before: <main>
+       640/390, `.project-files-pane` 70, `table` 260.34 overflowing a 70px
+       pane, 0/26 rendered names whole). A narrower rail is not a fix either:
+       288px is 80% of a 390px body, and the rail could not go below the width
+       that holds "extra-parts-a" in 32px of padding plus an 8px chevron, which
+       at 768 still cost Name 340px. Collapsing or toggling the tree buys 0px
+       over the stack and takes the tree's single tab stop away (focusRow()'s
+       rowRefs.focus() no-ops on a display:none row). The one arrangement that
+       fits is the stack, and it fits at every width this block covers:
+       measured after at 390 - <main>390/390, files pane 358, table 358,
+       budget 36/162/44/75/41 with dead band 0, Name usable 104 of
+       blessing-divinity-hope's 133 (a 29px clip, the same row
+       runE-final.txt records for the tree-less page); at 768 - files 736,
+       table 736, Name 540, every name whole. The rail rule below is what the
+       1024px-and-wider widths keep, unchanged. */
+    .project-body { grid-template-columns: minmax(0, 1fr); }
+
+    /* The tree is not hidden, not reordered and not toggled: it keeps its rows,
+       its role="tree" and its roving tab stop, and becomes a BAND above the
+       table instead of a column beside it. The divider moves from the right
+       edge to the bottom edge, and the 24px gutter indent goes with the column
+       it was indenting; the rows carry their own left padding.
+       `max-height: 40vh` is the cap a group tree needs because it is unbounded
+       content - uncapped, a deep tree pushes the table past the fold and the
+       files pane is then below the phone's viewport. `overscroll-behavior:
+       contain` keeps an arrow-key focus move inside that band from paging
+       <main>: this is the app's one nested scroller. */
+    .project-tree-pane {
+      border-right: 0;
+      border-bottom: 1px solid var(--mv-border);
+      padding: 10px 0 12px;
+      max-height: 40vh;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+
+    /* The files pane gives up its horizontal inset (16px left + the 24px
+       gutter) so the table gets the body's whole width: 358 of 390 and 736 of
+       768, which is exactly the budget runE-final.txt records for the
+       tree-less page. Only the horizontal halves go - the 4px top and 24px
+       bottom stay, and `min-width: 0` from the base rule is what lets the
+       table shrink in the first place. */
+    .project-files-pane { padding: 4px 0 24px; }
   }
 }
