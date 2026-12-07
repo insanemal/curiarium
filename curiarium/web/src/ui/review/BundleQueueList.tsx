@@ -8,8 +8,11 @@
 // keyboard equivalents are Space (the glyph) and Enter (the archive door),
 // handled on the table element.
 //
-// The path is deliberately not a column: it is in the name cell's tooltip and in
-// the inspector, and the search field reaches it.
+// The path is deliberately not a column: it is in the row's tooltip and in the
+// inspector, and the search field reaches it. At 768px and below the row's
+// tooltip is also where Contents and Confidence go: `.col-contents` and
+// `.col-confidence` hide those columns and `.col-name` takes their width (see
+// the narrow block in index.css).
 
 import React from "react";
 import { Check } from "lucide-react";
@@ -59,6 +62,31 @@ function stateLabel(row: BundleDetectItem): string {
   return STATE_LABELS[rowState(row)];
 }
 
+/**
+ * The row's one tooltip, reused as its accessible label: name, path, contents,
+ * confidence, status.
+ *
+ * Contents and Confidence are hidden at 768px and below (`.col-contents` /
+ * `.col-confidence`), so the row has to carry what they said or a phone loses
+ * both facts. Every part is the cells' own function - `countsLine`,
+ * `confidenceLabel`, `stateLabel` - so the tooltip can never contradict a cell
+ * that is still on screen.
+ *
+ * `title` and `aria-label` are the same string from one call: `display: none`
+ * has already removed those two cells from the accessibility tree, which makes
+ * the label load-bearing rather than decorative, and two separately authored
+ * strings would drift apart.
+ */
+function bundleRowTitle(row: BundleDetectItem): string {
+  return [
+    row.title,
+    row.rel_path,
+    countsLine(row),
+    confidenceLabel(row.confidence),
+    stateLabel(row),
+  ].join(" \u00b7 ");
+}
+
 /** The archive door's two faces. A live door carries the underline and pointer;
  *  a shut one is the same badge styled as any other status, because a control
  *  that still looks like a door while refusing is the defect the run's write
@@ -96,10 +124,14 @@ type Props = {
   onFocusChange: (inside: boolean) => void;
 };
 
+// The `col-*` classes are the narrow block's hooks (index.css, `<=768px`): each
+// one is on the header here and on the row's own cell below, so the two cannot
+// disagree about which column went. The `col` elements keep their declared
+// widths either way - `display: none` is a cascade outcome, not a DOM edit.
 const COLUMNS: readonly VirtualTableColumn[] = [
-  { key: "name", label: "Name" },
-  { key: "contents", label: "Contents" },
-  { key: "confidence", label: "Confidence", className: "fit" },
+  { key: "name", label: "Name", className: "col-name" },
+  { key: "contents", label: "Contents", className: "col-contents" },
+  { key: "confidence", label: "Confidence", className: "fit col-confidence" },
   { key: "status", label: "Status", className: "fit" },
 ];
 
@@ -230,10 +262,16 @@ export default function BundleQueueList({
     // one-step run does not hold the queue's writes.
     const archiveDoorLive = !actionsLocked && state === "extract-first";
     const archiveBadge = canContribute && state === "extract-first";
+    const rowTitle = bundleRowTitle(row);
     return (
       <tr
         role="row"
         aria-selected={isSelected}
+        // One computed string for both: the tooltip is hover-only, and the
+        // label is all a screen reader gets of Contents and Confidence once
+        // the narrow block hides their cells.
+        title={rowTitle}
+        aria-label={rowTitle}
         // The row the detail panel describes, not only the row styled as current.
         aria-current={isActive ? "true" : undefined}
         // Only the archive-first row advertises Enter, and `aria-keyshortcuts`
@@ -279,16 +317,29 @@ export default function BundleQueueList({
             {isSelected && <Check className="h-3 w-3" />}
           </span>
         </td>
-        <td>
+        <td className="col-name">
           <div className="namecell">
             <CoverThumb cover={row.cover} theme={theme} />
-            <span className="n trunc" title={row.rel_path}>
+            {/* The name and its thumbnail are the largest hover targets left
+                once two columns are gone. The innermost title wins, so a
+                path-only title here would mask the row's tooltip exactly where
+                the pointer rests; it carries the same string instead. */}
+            <span className="n trunc" title={rowTitle}>
               {row.title}
             </span>
           </div>
         </td>
-        <td className="num">{countsLine(row)}</td>
-        <td className="fit" title={actableReason(row) ?? confidenceLabel(row.confidence)}>
+        {/* The counts sentence is a 447px `nowrap` string and the column never
+            gets that wide (364.5px at 1024, 204.81px at 1440), so the cell is
+            clipped at every width, not only on a phone: the tooltip is what
+            makes the desktop cell readable. The compact form is a follow-up. */}
+        <td className="num col-contents" title={countsLine(row)}>
+          {countsLine(row)}
+        </td>
+        <td
+          className="fit col-confidence"
+          title={actableReason(row) ?? confidenceLabel(row.confidence)}
+        >
           <span className="review-conf">
             <span className="review-conf-bar" data-level={1} aria-hidden="true" />
             <span className="review-conf-bar" data-level={2} aria-hidden="true" />

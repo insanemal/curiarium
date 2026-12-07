@@ -9,7 +9,33 @@ vi.mock("../../lib/useFileGrants", () => ({ useFileGrants: () => true }));
 vi.mock("../../lib/api/mediaUrls", () => ({ fileUrl: (rel: string) => `/${rel}` }));
 
 import type { BundleDetectItem } from "../../lib/api/bundles";
+import indexCss from "../../index.css?raw";
 import BundleQueueList from "./BundleQueueList";
+
+/**
+ * The text inside the `@media (max-width: <width>px)` block, by brace match: a
+ * slice of that block only, so a rule in a differently-numbered block cannot
+ * satisfy an assertion aimed at this one. The same idiom as
+ * `AssetListBody.test.tsx` / `ProjectsTable.test.tsx` (after Mf-hszy).
+ */
+function mediaBlock(css: string, width: number): string {
+  const match = Array.from(css.matchAll(/@media\s*\(max-width:\s*(\d+)px\)/g)).find(
+    candidate => Number(candidate[1]) === width,
+  );
+  if (match === undefined || match.index === undefined) {
+    throw new Error(`no @media (max-width: ${width}px) block`);
+  }
+  const open = css.indexOf("{", match.index);
+  let depth = 0;
+  for (let i = open; i < css.length; i += 1) {
+    if (css[i] === "{") depth += 1;
+    else if (css[i] === "}") {
+      depth -= 1;
+      if (depth === 0) return css.slice(open + 1, i);
+    }
+  }
+  throw new Error(`unterminated @media (max-width: ${width}px) block`);
+}
 
 function makeRow(overrides: Partial<BundleDetectItem> = {}): BundleDetectItem {
   return {
@@ -198,26 +224,115 @@ describe("BundleQueueList table", () => {
 });
 
 describe("BundleQueueList cells", () => {
-  it("shows the title with the path in its tooltip, and no path column", () => {
+  it("steers the row tooltip and the name's tooltip with one string, built from the cells", () => {
     renderList();
 
-    const name = option(READY.key).querySelector<HTMLElement>(".namecell .n");
+    // The literal is the contract, not a regex. At 768 and below the narrow
+    // block hides Contents and Confidence, so this string is where a phone gets
+    // both facts; it is assembled from `countsLine`, `confidenceLabel` and
+    // `stateLabel` so it cannot drift from the cells that are still on screen.
+    const title =
+      "Moai \u00b7 import/Moai \u00b7 3 models, 1 image, 0 documents, 0 other files, 0 archives - 4 registered assets \u00b7 High confidence \u00b7 Ready";
+    const row = option(READY.key);
+    expect(row.getAttribute("title")).toBe(title);
+    expect(row.getAttribute("aria-label")).toBe(title);
+
+    const name = row.querySelector<HTMLElement>(".namecell .n");
     expect(name?.textContent).toBe("Moai");
-    expect(name?.getAttribute("title")).toBe("import/Moai");
-    // The path is not a cell any more.
-    expect(option(READY.key).textContent).not.toContain("import/Moai");
+    // This used to be rel_path alone. The innermost title wins, so a path-only
+    // title here would mask the row's tooltip exactly where the pointer rests -
+    // and the name/thumb are the largest hover targets left once two columns
+    // are gone.
+    expect(name?.getAttribute("title")).toBe(title);
+
+    // The path is still not a cell.
+    expect(row.textContent).not.toContain("import/Moai");
+  });
+
+  it("keeps the DOM in lockstep at five, so hiding a column edits nothing", () => {
+    // More rows than the virtual window paints, so a spacer row exists and its
+    // colspan is observable.
+    const rows = Array.from({ length: 40 }, (_, index) =>
+      makeRow({
+        key: `bundle-${index}`,
+        rel_path: `import/bundle-${index}`,
+        title: `Bundle ${index}`,
+      }),
+    );
+    renderList({ rows, activeKey: rows[0].key });
+
+    const table = grid();
+    const firstRow = table.querySelector<HTMLElement>("tbody tr[data-bundle-row]");
+    const spacer = table.querySelector<HTMLElement>("tbody tr[data-virtual-spacer]");
+    expect(firstRow).not.toBeNull();
+    expect(spacer).not.toBeNull();
+
+    expect(table.querySelectorAll("colgroup > col")).toHaveLength(5);
+    expect(table.querySelectorAll("thead th")).toHaveLength(5);
+    expect(firstRow?.querySelectorAll("td")).toHaveLength(5);
+    expect(spacer?.querySelector("td")?.getAttribute("colspan")).toBe("5");
+
+    // The narrow block's class sits on the header AND the cell: a header-only
+    // edit keeps every count above equal and shifts every heading one column.
+    const headers = Array.from(table.querySelectorAll("thead th"));
+    const cells = Array.from(firstRow?.querySelectorAll("td") ?? []);
+    for (const [index, className] of [
+      [1, "col-name"],
+      [2, "col-contents"],
+      [3, "col-confidence"],
+    ] as const) {
+      expect(headers[index]?.classList.contains(className)).toBe(true);
+      expect(cells[index]?.classList.contains(className)).toBe(true);
+    }
+
+    // `display: none` already takes the dropped cells out of the accessibility
+    // tree at <=768. A statically authored aria-hidden would hide them at every
+    // width including 1440, so none may appear on a cell.
+    expect(table.querySelectorAll("tbody td[aria-hidden]")).toHaveLength(0);
+  });
+
+  it("drops Contents and Confidence at 768 and hands their width to Name", () => {
+    const phone = mediaBlock(indexCss, 768);
+    // One unit, three rules: the colgroup is 36px/44%/auto/108px/124px, so
+    // Contents is the only column that absorbs the remainder. Hiding it without
+    // `width: 100%` on Name leaves a dead band at the table's right edge while
+    // `scrollWidth == clientWidth` stays true, i.e. a no-scroll assertion goes
+    // green on a visibly broken table.
+    expect(phone).toMatch(/\.col-contents[^{}]*\{[^}]*display:\s*none/);
+    expect(phone).toMatch(/\.col-confidence[^{}]*\{[^}]*display:\s*none/);
+    expect(phone).toMatch(/\.col-name[^{}]*\{[^}]*width:\s*100%/);
+
+    // This pins the AUTHORING contract, not the cascade outcome: jsdom computes
+    // no widths, so "the remainder really lands on Name" is proven by the
+    // browser probe and its committed JSON under
+    // .plans/ui-redesign/evidence/phase4/column-budget/, never by this test.
+    // The 1024 slice is the negative control: Name still carries a colgroup
+    // width there, and nothing gives it the remainder.
+    const desktop = mediaBlock(indexCss, 1024);
+    expect(desktop).not.toMatch(/\.col-name[^{}]*\{[^}]*width:\s*100%/);
   });
 
   it("prints the counts sentence in the Contents cell", () => {
     renderList();
 
     expect(option(READY.key).textContent).toContain("3 models");
-    expect(option(READY.key).querySelector("td.num")?.textContent).toContain("4 registered assets");
+    const contents = option(READY.key).querySelector("td.num");
+    expect(contents?.textContent).toContain("4 registered assets");
+    // AC-7: the sentence is a 447px nowrap string in a column that is never
+    // that wide (364.5px at 1024, 204.81px at 1440), so the cell has to be
+    // hoverable at every width, not only where the narrow block hides it.
+    expect(contents?.getAttribute("title")).toBe(
+      "3 models, 1 image, 0 documents, 0 other files, 0 archives - 4 registered assets",
+    );
   });
 
   it("draws three confidence bars and the band's own word", () => {
     renderList();
 
+    // Positional on purpose, and it survives only because this change is
+    // CSS-only: `display: none` removes no cell from the DOM, so td[3] is still
+    // Confidence at 390. Reordering the cells breaks this pin, which is the
+    // point - a lockstep assertion above would not catch a swap.
     const cell = option(READY.key).querySelectorAll("td")[3];
     expect(cell.querySelectorAll(".review-conf-bar")).toHaveLength(3);
     expect(

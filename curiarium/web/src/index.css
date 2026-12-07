@@ -3128,5 +3128,26 @@ html, body, #root { height: 100%; }
        room, and on the last column its sort button then painted 21px past the
        table - the sideways scroll this block exists to stop. */
     .table td.fit { max-width: 6rem; }
+
+    /* The bundle queue gives up Contents and Confidence, and hands their width
+       to Name. Each class sits on the header (`BundleQueueList`'s COLUMNS) and
+       on the cell, so a header-only edit cannot silently shift every heading
+       one column while the counts still add up.
+
+       These two rules are ONE unit and must not be separated. The queue's
+       colgroup is 36px / 44% / auto / 108px / 124px, so the `auto` column
+       (Contents) is the only one that absorbs the table's remainder. Hiding it
+       leaves every survivor painting its declared width and drops a dead band
+       exactly as wide as the hidden columns at the table's right edge -
+       measured 190.2px at table 736 and 333.5px at 992 - while
+       `table.scrollWidth == clientWidth` stays true, so a "no sideways scroll"
+       assertion goes GREEN on a visibly broken table. `width: 100%` on Name is
+       what puts the remainder back (a cell width outranks a col width in auto
+       layout): with both rules the dead band is 0 at every width.
+
+       `display: none` does not change the DOM, so COL_WIDTHS, `cellCount` and
+       the spacer's `colspan` still describe the wide table. */
+    .col-contents, .col-confidence { display: none; }
+    .col-name { width: 100%; }
   }
 }
