@@ -329,10 +329,13 @@ export default function BundleQueueList({
             </span>
           </div>
         </td>
-        {/* The counts sentence is a 447px `nowrap` string and the column never
-            gets that wide (364.5px at 1024, 204.81px at 1440), so the cell is
-            clipped at every width, not only on a phone: the tooltip is what
-            makes the desktop cell readable. The compact form is a follow-up. */}
+        {/* Measured and still the constraint: the Contents column is 323.53px at
+            1024, 410.89px at 1180 (its widest), 204.81px at 1440 (runD-after.txt).
+            The counts sentence it holds today (the pre-Mf-lmc2 state) is a 447px
+            `nowrap` string, so the cell is clipped at every width, not only on a
+            phone: the tooltip is what makes the desktop cell readable. Whatever the
+            compact form (Mf-lmc2) puts here must still fit the column's 410.89px
+            ceiling - most widths give it less - or keep that title. */}
         <td className="num col-contents" title={countsLine(row)}>
           {countsLine(row)}
         </td>

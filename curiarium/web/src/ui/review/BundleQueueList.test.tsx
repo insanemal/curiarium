@@ -319,8 +319,9 @@ describe("BundleQueueList cells", () => {
     const contents = option(READY.key).querySelector("td.num");
     expect(contents?.textContent).toContain("4 registered assets");
     // AC-7: the sentence is a 447px nowrap string in a column that is never
-    // that wide (364.5px at 1024, 204.81px at 1440), so the cell has to be
-    // hoverable at every width, not only where the narrow block hides it.
+    // that wide - 323.53px at 1024, 410.89px at 1180 (its widest), 204.81px
+    // at 1440 (runD-after.txt) - so the cell has to be hoverable at every
+    // width, not only where the narrow block hides it.
     expect(contents?.getAttribute("title")).toBe(
       "3 models, 1 image, 0 documents, 0 other files, 0 archives - 4 registered assets",
     );
