@@ -3173,6 +3173,21 @@ html, body, #root { height: 100%; }
     .col-contents, .col-confidence { display: none; }
     .col-name { width: 100%; }
 
+    /* The queue's Status cell is the one `.fit` CELL the six-rem cap above is
+       wrong for. That cap exists for the project table's folder token, one
+       unbreakable 488px string; Status holds a CLOSED vocabulary, and its widest
+       cell word is "Not scanned" at 86px. The widest state phrase ("Already a
+       project", 109px) is not in this cell either: it rides in the badge's
+       `title`, in the panel's badge as an `sr-only` sibling, and in the row's
+       one tooltip (Mf-vtgg). Capped, the cell painted 96px against 116px of
+       content, so the badge ate the cell's whole 10px right padding - right gap
+       0, td.scrollWidth 116 against clientWidth 96 - and a 109px word would
+       have crossed the edge by 25px. Uncapped, the column takes its content's
+       106px, the width it already paints above this block, and Name pays the
+       10px. `col-status` is this rule's own hook, on the header and on the cell
+       like the `col-*` above, so no other table's fit cell loses the cap. */
+    .table td.fit.col-status { max-width: none; }
+
     /* Mf-i6as: a STRUCTURED project at a phone width. `.project-body`'s
        288px rail never narrowed, so at 390 the grid split 358px into 288 + 70
        and handed the file table 70px - less than the header's own 260.34px

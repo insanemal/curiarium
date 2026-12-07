@@ -130,7 +130,7 @@ const COLUMNS: readonly VirtualTableColumn[] = [
     className: "col-contents",
   },
   { key: "confidence", label: "Confidence", className: "fit col-confidence" },
-  { key: "status", label: "Status", className: "fit" },
+  { key: "status", label: "Status", className: "fit col-status" },
 ];
 
 const COL_WIDTHS = ["36px", "44%", "auto", "108px", "124px"] as const;
@@ -355,7 +355,7 @@ export default function BundleQueueList({
             <span className="review-conf-word">{confidenceWord(row.confidence)}</span>
           </span>
         </td>
-        <td className="fit">
+        <td className="fit col-status">
           {/* For an archive-first row the badge IS the affordance: clicking it
               extracts the archive in place. Deliberately not a <button>, not
               `role="button"` and not `tabIndex` - nothing focusable may live

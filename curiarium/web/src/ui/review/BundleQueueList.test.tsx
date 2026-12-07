@@ -280,6 +280,7 @@ describe("BundleQueueList cells", () => {
       [1, "col-name"],
       [2, "col-contents"],
       [3, "col-confidence"],
+      [4, "col-status"],
     ] as const) {
       expect(headers[index]?.classList.contains(className)).toBe(true);
       expect(cells[index]?.classList.contains(className)).toBe(true);
@@ -310,6 +311,29 @@ describe("BundleQueueList cells", () => {
     // width there, and nothing gives it the remainder.
     const desktop = mediaBlock(indexCss, 1024);
     expect(desktop).not.toMatch(/\.col-name[^{}]*\{[^}]*width:\s*100%/);
+  });
+
+  it("uncaps only the Status cell, and only inside the narrow block", () => {
+    const phone = mediaBlock(indexCss, 768);
+    // The cap stays: the project table's folder token is one unbreakable 488px
+    // string and the cap is what keeps it out of <main> (Mf-hszy / Mf-i6as).
+    expect(phone).toMatch(/\.table td\.fit\s*\{[^}]*max-width:\s*6rem/);
+    // The queue's Status cell is the one fit cell with a bounded vocabulary, so
+    // it is the one the narrow block uncaps - through its own `col-status` hook,
+    // never by touching the shared rule above.
+    expect(phone).toMatch(/\.table td\.fit\.col-status\s*\{[^}]*max-width:\s*none/);
+    // Above the narrow block the base `.fit` rule already says `max-width: none`
+    // (width: 1% is the same "shrink to content"), so this rule must not exist
+    // there: a copy in the 1024 slice would be a fourth breakpoint.
+    expect(mediaBlock(indexCss, 1024)).not.toMatch(/col-status/);
+    // The sheet's width set stays the five blocks the evidence runs measured.
+    expect(indexCss.match(/@media\s*\(max-width:\s*\d+px\)/g)).toEqual([
+      "@media (max-width: 1280px)",
+      "@media (max-width: 1180px)",
+      "@media (max-width: 1180px)",
+      "@media (max-width: 1024px)",
+      "@media (max-width: 768px)",
+    ]);
   });
 
   it("prints the counts sentence in the Contents cell", () => {

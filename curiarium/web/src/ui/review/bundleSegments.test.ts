@@ -501,9 +501,11 @@ describe("rowStatusWords width guard", () => {
   ];
 
   it("never lets a project row print more than one of the two chip words", () => {
-    // INV-3: the Status cell is 96px at 390/768 and 106px above that, while
-    // `Already a project` wants 109px. A future ticket cannot lengthen the cell
-    // without failing this line.
+    // INV-3: since Mf-pc80 the Status cell paints 106px at every capture width -
+    // 390, 768, 1024 and up - because the narrow block no longer caps it (it was
+    // 96px at 390/768). `Already a project` still wants 109px, so the cell
+    // prints the chip's short word and the long phrase rides in the title. A
+    // future ticket cannot lengthen the cell without failing this line.
     for (const row of alreadyProjects) {
       const visible = rowStatusWords(row).visible;
       expect([ROW_STATE_CREATED, ROW_STATE_IN_PROJECT]).toContain(visible);
