@@ -136,9 +136,33 @@ describe("project body at narrow widths", () => {
 
   it("adds no fourth breakpoint", () => {
     // Sorted so a failure prints the actual set rather than a set mismatch.
+    // 1280 is not a new tier: it is the width the bundle queue's aside docks at,
+    // and the declaration was MOVED there out of the 1180 block (see the next
+    // case), so the set is the three narrow tiers plus that one owner.
     expect([...new Set(mediaWidths(SHEET))].sort((left, right) => left - right)).toEqual([
-      768, 1024, 1180,
+      768, 1024, 1180, 1280,
     ]);
+  });
+
+  it("docks the bundle queue's aside at 1280 and proves the 1180 block gave it up", () => {
+    // Mf-36k9: `<main>` gives 264px back to the rail the pixel 1280 -> 1281
+    // crosses, and the aside's declared 22rem = 352px plus the 12px gap on top
+    // of that is the 627px the queue lost at 1181. The single-column declaration
+    // is therefore RELOCATED to a 1280 block, never duplicated: at <=1180 the
+    // cascade resolves the same declaration from the same sheet, so every width
+    // Mf-k7mh and the phone tickets measured is unchanged.
+    expect(mediaWidths(SHEET).filter(width => width === 1280)).toHaveLength(1);
+    expect(declared(mediaBlock(SHEET, 1280), ".review-layout", "grid-template-columns")).toBe(
+      "minmax(0, 1fr)",
+    );
+    // The owner is proved by absence: if the 1180 block still declared the
+    // template, the queue would keep the old geometry at 1181-1280.
+    expect(
+      declared(mediaBlock(SHEET, 1180), ".review-layout", "grid-template-columns"),
+    ).toBeNull();
+    // The base rule is untouched: 22rem is the aside's measured width, not the
+    // 600px the ticket's prose claimed.
+    expect(declared(BASE, ".review-layout", "grid-template-columns")).toBe("minmax(0, 1fr) 22rem");
   });
 
   it("keeps exactly one 768px block", () => {

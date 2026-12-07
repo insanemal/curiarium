@@ -907,6 +907,21 @@ describe("BundleReviewView layout", () => {
     expect(items[0].querySelector("[data-virtual-list]")).not.toBeNull();
     expect(items[0].getAttribute("style")).toBeNull();
   });
+
+  it("keeps the detail as the grid's second child, so a stacked layout reads list then detail", () => {
+    // Mf-36k9 makes `.review-layout` single-column for 1181-1280. In one column
+    // the child order IS the visual order, so the pane must stay the second item
+    // or the detail would sit above the rows it describes. jsdom evaluates no
+    // media query, so the sheet's half of this pair is asserted on the raw CSS in
+    // lib/projectBodyLayout.test.ts; this is the DOM half.
+    renderView(makeState({ report: makeReport([moai, cableClip]) }));
+
+    const layout = document.querySelector(".review-layout");
+    if (!(layout instanceof HTMLElement)) throw new Error("no review layout");
+    expect(layout.children).toHaveLength(2);
+    expect(layout.children[1].classList.contains("review-detail")).toBe(true);
+    expect(layout.children[1]).toBe(detail());
+  });
 });
 
 describe("BundleReviewView count", () => {

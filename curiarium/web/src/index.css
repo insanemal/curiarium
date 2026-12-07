@@ -1525,8 +1525,28 @@ html, body, #root { height: 100%; }
     color: var(--mv-text);
   }
 
-  @media (max-width: 1180px) {
+  /* The queue's aside docks at 1280, not 1180. The rail returns to the flex row
+     at 1181px, so the width above this block is a budget, not a taste: 264
+     (rail) + 32 (main's gutters) + 352 (the aside's declared 22rem) + 12 (the
+     grid gap) + 620 (the list) = 1280. Docking at 1180 charged the table for all
+     three at once - 264 rail + 352 aside + 12 gap, less the single pixel the
+     viewport had gained = 627px - so 1148px at 1180 was 521px at 1181, and the
+     narrowest desktop was the one just above a breakpoint. 1181-1280 is now the
+     single-column band (table 885/904/984, Contents 263.61/274.25/319.05 against
+     a 447px want - still clipped, which is Mf-lmc2's, not this block's); the
+     cliff that remains is at 1281, where the pane returns: 984 -> 621, 363px.
+     This is the ONE declaration MOVED out of the 1180 block below, so every
+     width <= 1180 measures exactly what it measured before. Keep this block
+     ABOVE the 1180 one: `useNarrowLayout.test.ts` reads the drawer's breakpoint
+     as the last max-width query before the scrim rule, which is 1180. That scan
+     is a text search on this raw sheet, so this comment deliberately does not
+     spell the scrim's selector: a literal here would be found first and the
+     scan would retarget at 1280. */
+  @media (max-width: 1280px) {
     .review-layout { grid-template-columns: minmax(0, 1fr); }
+  }
+
+  @media (max-width: 1180px) {
     .review-detail { position: static; }
 
     /* The wordmark drops its rail-width column so the narrow bar fits its
