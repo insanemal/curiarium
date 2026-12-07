@@ -4,6 +4,196 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.10.0] — 2026-12-07
+
+Batch 93 — nine measured layout defects, driven serially to closure: `Mf-i6as` (the structured project at
+390), `Mf-36k9` (the 1181 cliff), `Mf-5fx6` (Light's chips), `Mf-lmc2` (the Contents cell), `Mf-pc80` (the
+Status cell), `Mf-vtgg` (one state, one word), `Mf-jawk` (the thumbnail's flex), `Mf-k7mh` (a comment that
+had gone false) and `Mf-1wjo` (a question, answered with measurements). Every product file this batch touches
+is under `curiarium/web/src`, and its eight commits change no route, no schema (17), no migration, no new web
+dependency, no API contract and no rule-set digest, so reports stamped before this release stay comparable
+with later ones. The batch ran serially
+because five of the nine tickets rewrite `index.css`'s media blocks and four rewrite the same queue table — and it did one thing a reader must be told up front: **`index.css` now has a fourth width
+value, 1280**, which the 1181 section below owns and justifies.
+
+A tenth ticket was filed the same day and is deliberately **not** in this batch: `Mf-rxtr` asks whether
+cards and panels should wear `--mv-shadow-pop`, which is an owner decision rather than a layout defect —
+`Mf-vx7e`'s gate ruled the shadow out of scope for exactly that reason, and nothing here pre-empts it.
+
+Five of the nine tickets arrived with a number that a fresh measurement contradicted. In every case the
+measurement won and the ticket was corrected in place rather than quietly satisfied — the files pane at 390
+was 70px, not ~102px; the thumbnail crush was live in four of eight rows, not latent; the Contents column's
+widest point is 1180 but its *tightest* desktop budget is 1440's 184.81px; the Status cell paints 96px
+because a `6rem` cap, not because of `COL_WIDTHS`; and the 1181 cliff's "600px aside" is a 352px aside plus
+a 264px rail plus a 12px gap. Three more defects were found and filed rather than fixed: a dead
+`position: static`, the dark half of the chip contrast, and three four-sided edges still drawn with the
+divider token.
+
+### A structured project at 390 stacks the tree over its table
+
+`Mf-i6as` was the worst of the nine and the only one with no evidence either way, because the capture rig had
+only ever measured a *tree-less* project. With a structured fixture in place, the shipping 6.9.0 build at
+390px measured `.project-body` as `288px 70px` — a **70px** files pane (the ticket said ~102px) holding a
+260.34px table that hung out of it, with `<main>` overflowing **640 against 390**. The 288px rail is 80% of
+the 358px box it splits, so no column budget could save it.
+
+Three rule-sets now land **inside the existing 768 block** — no new block, no new width:
+`.project-body { grid-template-columns: minmax(0, 1fr) }`, the tree becomes a band above the table
+(divider moved from the right edge to the bottom, `max-height: 40vh`, `overflow-y: auto`,
+`overscroll-behavior: contain`), and the files pane gives up its horizontal inset. At 390 that gives the
+files pane **358px**, the table **358px**, a column budget of 36/162/44/75/41 with a dead band of 0, Name
+usable **104px**, and `<main>` **390/390**. At 768 the files pane goes 448 → **736** and Name 212 → **540**
+with every name whole. 1024/1180/1440 measure byte-identically to before. The tree keeps its rows, its
+`role="tree"` and its roving tab stop — a design that bought 0px less but took the tab stop away was
+measured and rejected, as was every rail narrow enough to fit. A narrower rail is not the fix either:
+`main.scrollWidth = 32 + rail + 320`, so any non-zero rail still overflows at 390.
+
+The `640` was the page's real floor, and it came from the rail pushing the 320px search field, not from
+`.project-body` itself: the `.project-body` fix alone takes `<main>` to 390/390, while `width: auto` on the
+search alone leaves it at 580. One residual is filed rather than fixed — at a 320px viewport 16 + 320 > 320,
+which is pre-existing on every screen including a tree-less one and sits below the capture grid's narrowest
+width.
+
+`projectBodyLayout.test.ts` pins the three declarations, the intact base rules, the sheet's width set and
+the existence of exactly **one** 768 block (`mediaBlock()`'s `.find()` takes the first, so a second block
+would silently retarget `Mf-hszy`'s column-drop assertion), and `ProjectPage.test.tsx` pins that the tree
+precedes the files pane in document order — the precondition that lets the stack come from source order
+rather than a CSS `order`.
+
+### The 1181 cliff: the queue's aside docks at 1280, and that is the fourth width
+
+`Mf-36k9` reported that the bundle queue's table fell from 1148px at 1180 to 521px at 1181, and blamed a
+600px aside. There is no 600px rule: the aside is exactly the `22rem` it declares, and the 627px loss is
+**264 (the rail returning to the flex row) + 352 (the aside) + 12 (the gap) − 1 (the pixel gained)**.
+
+The fix is one declaration **relocated**, not added: `.review-layout`'s single-column
+`grid-template-columns` moves out of the 1180 block into a new `@media (max-width: 1280px)` block above it.
+1181/1200/1280 now measure **885 / 904 / 984**, Contents 65.77 → **263.61**, Name 223.23 → **389.39**, with
+`main.scrollWidth == clientWidth` at all three; 1024, 1180 and 1440 are untouched, so every other ticket's
+recorded column measurement still holds. The 1280 is the arithmetic the rail and the aside require
+(264 + 32 + 352 + 12 + 620), and it is admissible because it arrives owning the declaration it took — the
+condition `Mf-1wjo` set. A residual cliff remains at 1281 (**984 → 621**, 363px instead of 627, floor 621
+instead of 521) and is stated rather than smoothed over.
+
+The same probe found a dead rule: `.review-detail { position: static }` inside the 1180 block has never had
+an effect, because the base `position: sticky` at `index.css:1771` wins on source order (this batch's own 1280
+block pushed it down from 1748). Computed `position`
+is `sticky` at 390, 768, 1024, 1180 and 1181 — the block's own comment describes a promise the cascade
+breaks. Filed as its own defect rather than fixed here, because a `max-width` reset after the base rule
+would also fire at ≤1180 and change three tickets' tiers.
+
+### Light's chips take #87848c — and the dark half is measured debt, stated
+
+`Mf-5fx6` measured three chips drawing a four-sided edge with the *divider* token: `.badge-neutral`, `.tag`
+and `.status-bar-api` sat at **1.257:1** on Light's white surface and **1.0821:1** against the API chip's
+own fill. The owner's principle — a rule the system passes everywhere is not broken in one place — decided
+it: chips take `--mv-border-strong`, the same `#87848c` the card edges took in 6.9.0. They now measure
+**3.6782:1** and **3.1664:1**.
+
+The instruction also asked for the pair to be asserted "per theme selector", and that clause **cannot be
+made true**: across the five themes, `--mv-border-strong` against the chip fills passes in Light (3.6782 /
+3.1664) and fails in all four dark themes — 1.3148 / 1.5514, 1.3885 / 1.5937, 1.2557 / 1.4324 and
+1.3663 / 1.5824 — because dark elevates by a lighter surface, which is exactly the asymmetry that made
+`Mf-vx7e`'s `:root`-only gating correct for cards. Chips have no such elevation. An Oracle veto caught the
+first plan quietly choosing the convenient half of that contradiction; the plan that shipped asserts the
+pair for `:root` only (`CHIP_EDGE_CHECKS`, two pairs at `NON_TEXT_MINIMUM`, `:root` 31 → **33** checks, each
+dark block unchanged at 29) and records the dark gap as an **open owner decision** with its numbers, in the
+comment and in the ticket. The two paths are a chip-specific outline token or lighter dark chip fills, and
+raising `--mv-border-strong` is rejected because it would repaint every dark card edge. Filed as `Mf-b1nl`.
+
+That enumeration also found **six** four-sided `--mv-border` edges, not three: `.border-panel`, `.rowthumb`
+and `.seg` still draw a boundary with the divider token. Filed as `Mf-hl7w`, with the seventeen sites that
+correctly stay named — of the twenty `var(--mv-border)` uses at 6.10.0, three are the filed edges.
+
+### The Contents cell says what fits: "8 assets · 3m 5i 2d –a"
+
+`Mf-lmc2` measured the counts sentence at **447px** of `nowrap` text in a column that is 323.53px at 1024
+and 204.81px at 1440 — clipped at every desktop width, not only on a phone. The cell now renders
+`countsCompactLine(row)`: a leading total plus only the non-zero-or-unknown roles as count+letter
+(`8 assets · 3m 5i 2d –a`, `0 assets` for an empty row, `–a` because a missing archive count is an en dash
+and not a zero, and the total never a sum of the roles). It paints **174px** in the **184.81px** content box
+at 1440 — 10.81px of slack — and nothing overflows at 390/768/1024/1180/1181/1280/1440.
+
+`countsLine` is untouched: it has five call sites, so changing it would have rewritten a tooltip, an
+inspector fact and a sentence in one edit. The full sentence still reaches the reader **three ways from that
+one call** — the cell's `title`, an `sr-only` span inside the cell (so Ctrl-F, copy, `textContent` and
+assistive tech all still get it), and the row's `title`/`aria-label`. The letter codes are published on the
+Contents header as `COUNTS_LEGEND`, because a cell that abbreviates without a legend is a cell that guesses.
+Both of the ticket's own suggested forms were measured dead: non-zero roles in full words paints 198px and
+`3 models · 1 img · 4 assets` paints 317px on the widest plausible row.
+
+`Mf-k7mh` repaired the figure the argument rested on: "364.5px at 1024" appears nowhere in the probe and was
+wrong in three places (a cell comment, a test comment and the `Mf-lmc2` ticket). The measured triple —
+323.53 at 1024, **410.89 at 1180 (its widest)**, 204.81 at 1440 — is now in all three, with `CHANGELOG`'s
+own quotation of the bad figure deliberately left intact because it is the defect's name.
+
+### The Status cell: 96px was a 6rem cap, and the badge was eating its own padding
+
+`Mf-pc80` reported a 96px cell against 108px of content. The 96 comes from the existing narrow block's
+`.table td.fit { max-width: 6rem }` — a cap that exists for the project table's unbounded folder token — and
+`COL_WIDTHS` never had a say at all: 108px is *Confidence's* budget, Status declares 124px, and both `<col>`
+hints are dead because `.table td.fit { width: 1% }` on the cells outranks them under `table-layout: auto`.
+The visible fault was subtler than clipped glyphs: no badge's text was ellipsised, but the badge ate the
+cell's entire 10px right padding, so its right gap measured **0.00** with `scrollWidth` 116 against
+`clientWidth` 96.
+
+One new hook (`col-status`, on the header *and* the cell so the two cannot disagree) and one rule inside the
+same 768 block exempts that cell from the cap. At 390 and 768 the Status cell goes 96 → **106** with a
+**10px** right gap on every row, name-took-the-remainder holds (Name 226 → 216 at 390, 604 → 594 at 768) and
+the dead band stays 0. Above 768 the rule is inert: Contents keeps its 204.81px column and its 10.81px of
+slack at 1440, byte-identical. With every badge rewritten to the 109px `Already a project`, Status reaches
+131px and still clips nothing — so the short word is load-bearing, which is the next section's contract.
+
+### One state, one word
+
+`Mf-vtgg` found the queue describing one state twice: the row's Status cell said `Created` while the detail
+panel said `Already a project`. The cell's short word is now canonical and the **panel badge adopts it
+verbatim**, by construction rather than by convention: one new authority,
+`rowStatusWords(row) → { visible, statePhrase, title }`, feeds the cell, the row's one title/aria-label
+string and the panel, and `stateLabel` is deleted so no component holds a status literal. The state phrase
+is not lost — it is the panel badge's `title`, an `sr-only` sibling, and the parenthetical in the row title
+(`… · Created (Already a project)`), so a reader who filtered by "Already projects" finds that word on every
+row in it. The long phrase cannot be the cell's: it wants 109px where the cell meets 96, and at ≥1024 it
+would grow the `fit` Status column by 23px and re-clip the Contents cell that has 10.81px of slack.
+
+The regression test is an equality, not a sample: `stateCell.textContent === panelBadge(k).textContent`,
+which fails on 6.9.0 with `expected 'Created' to be 'Already a project'`. The panel badge row's painted
+width is unchanged at 390/768/1024/1440 (delta 0.00), because the short word only shrinks the badge inside
+it.
+
+### The review thumbnail stops being the thing that shrinks
+
+`Mf-jawk` said the 40px `.review-thumb` was crushed to 12.92px but called it latent. It was not: with no
+injection at all, `/review/bundles` at 390 painted `[40, 31.25, 40, 36.94, 27.78, 29.81, 40, 40]` — four of
+eight below the declared size, worst 27.78px, computed `flex: 0 1 auto`. The crush is title-dependent rather
+than width-dependent: `.n` reaches its `min-content` floor and the deficit lands on the flex item with no
+floor of its own. `flex: none` — one declaration, the one `.rowthumb` already carries — takes every row to
+exactly 40px (and to 32px in compact density, so it follows the token), with the name column absorbing the
+squeeze by design. `coverThumb.test.tsx` pins the declaration for both siblings inside the base slice, so
+relocating either into a media block fails the test.
+
+### Is a fourth breakpoint warranted? No — and the answer is measured
+
+`Mf-1wjo` asked whether the `<=768` tier was over-generous at 736. It closes as answered with **no** new
+value, and with no source change at all. Its "736" is a *table* width equal to viewport 768 (at 736 the Name
+cell is 572/502, not 604/534). A 480 tier does not buy the space back: force-showing both hidden columns at
+481 pins Contents at **65.77px against a 447px want** at *every* width from 390 to 768, while Confidence
+costs a flat 90px and is not width-bound at all, and the one crossover that matters — where Confidence and an
+untruncated Name first coexist — is viewport **572**. Names clip 8/8 at 480–481, 4/8 at 560 and only fit from
+638, so a 480 tier would be mis-thresholded by ~92px. The design-system price settles it: at 6.9.0
+the 768 block held five rules — four documented 390 rules plus one unmeasured one — so nothing was stealable
+and a new value would have owned a single selector. (This batch adds four more to that block — three from
+`Mf-i6as`, one from `Mf-pc80` — which is a different claim: those rules belong to the tier that already
+existed.) The over-generosity is a *contents* defect, which is why it routes to
+`Mf-lmc2`, `Mf-pc80` and `Mf-vtgg` rather than to a new tier.
+
+### Also in this release
+
+`Mf-jgza` landed three commits in the same checkout while this batch ran, owned by its own batch: the create
+doors now end in an action or a stated reason rather than in silence. Its detail belongs to that batch's
+record; it is named here because it ships in this release and a release note that omitted it would be
+incomplete.
+
 ## [6.9.0] — 2026-12-07
 
 Batch 92 — the two phone budgets, the page heading's focus ring, and the Light-outline decision 6.8.0
