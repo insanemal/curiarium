@@ -47,6 +47,13 @@ type Props = {
  * sit here rather than in the sticky toolbar because they act on the scope, not
  * on the current filter, and a sticky row holding both would follow the operator
  * down the page with two buttons they long since decided about.
+ *
+ * This row states the COMMANDS only. The scan's own counters and coverage
+ * sentences, and the popup a finished run leaves behind, are the work chip's news
+ * now (the shell marks that row `data-work-finished`); printed here as well they
+ * were three tenants in one slot with no room to wrap, and the head overflowed.
+ * The cost is recorded rather than hidden: a VIEWER now loses the last-scan read
+ * line on this row, and keeps it in Review > Missing and in the chip.
  */
 export default function LibraryPageHead({
   scope,
@@ -95,7 +102,11 @@ export default function LibraryPageHead({
     );
   }
 
-  const showScan = libraryScan !== undefined && hasScanSurface(libraryScan, canContribute);
+  // The status flag is part of the gate: `showStatus={false}` below leaves a
+  // viewer with a read and no error nothing to say, so mounting the surface
+  // anyway would be an empty wrapper around a ScanStorageAction that returns null.
+  const showScan =
+    libraryScan !== undefined && hasScanSurface(libraryScan, canContribute, false);
 
   return (
     <PageHeader
@@ -115,6 +126,8 @@ export default function LibraryPageHead({
               state={libraryScan}
               canContribute={canContribute}
               surface="library-toolbar"
+              showStatus={false}
+              inlineDone={false}
               onChanged={onScanChanged}
               onUnauthorized={onUnauthorized}
             />

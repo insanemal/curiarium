@@ -14,12 +14,14 @@ import type { LibraryScanState } from "./useLibraryScan";
 const operationsApi = vi.hoisted(() => ({
   planOperation: vi.fn(),
   submitOperation: vi.fn(),
+  getOperation: vi.fn(),
   listOperations: vi.fn(),
 }));
 vi.mock("../../lib/api/operations", async importOriginal => ({
   ...(await importOriginal<typeof import("../../lib/api/operations")>()),
   planOperation: operationsApi.planOperation,
   submitOperation: operationsApi.submitOperation,
+  getOperation: operationsApi.getOperation,
   listOperations: operationsApi.listOperations,
 }));
 
@@ -135,6 +137,35 @@ function scanOperation(): Operation {
   };
 }
 
+/** The row the door's own poll answers once the walk has ended: a scan that
+ *  reported no counters yet, so its done line is the historic sentence. */
+function finishedScanRow(): Operation {
+  const queued = scanOperation();
+  return {
+    ...queued,
+    status: "done",
+    started_at: "2026-01-01T00:00:00Z",
+    finished_at: "2026-01-01T00:01:00Z",
+    steps: queued.steps.map(step => ({ ...step, status: "done" })),
+  };
+}
+
+/** Arms a scan from the surface's own trigger, confirms its plan, and lets the
+ *  door's one poll answer the finished row: a run's popup is judged on the state
+ *  a COMPLETED run leaves behind, not on a queued row that would show one
+ *  anyway.
+ *
+ *  The done signal read here is the trigger coming back beside the narration
+ *  (`showTrigger` is true once the row is terminal), which is true whether the
+ *  popup is gated away or not. */
+async function armFinishedScan(triggerName: RegExp): Promise<void> {
+  fireEvent.click(screen.getByRole("button", { name: triggerName }));
+  const review = await screen.findByRole("group", { name: "Library scan review" });
+  fireEvent.click(within(review).getByRole("button", { name: "Scan the whole library" }));
+  await waitFor(() => expect(operationsApi.getOperation).toHaveBeenCalled());
+  await screen.findByRole("button", { name: triggerName });
+}
+
 /** The whole hook state, so a test states only the field it is about. */
 function makeState(overrides: Partial<LibraryScanState> = {}): LibraryScanState {
   return {
@@ -156,6 +187,7 @@ function renderAction(
     scope?: string;
     showStatus?: boolean;
     triggerVariant?: "primary" | "secondary";
+    inlineDone?: boolean;
   } = {},
 ) {
   return render(
@@ -166,6 +198,7 @@ function renderAction(
       scope={props.scope}
       showStatus={props.showStatus}
       triggerVariant={props.triggerVariant}
+      inlineDone={props.inlineDone}
     />,
   );
 }
@@ -175,6 +208,10 @@ beforeEach(() => {
   planOperationMock.mockImplementation(async input => scanPlanFor(input.target));
   submitOperationMock.mockReset();
   submitOperationMock.mockResolvedValue(scanOperation());
+  // The door's one poll, so a case can answer the finished row instead of
+  // reaching the network.
+  operationsApi.getOperation.mockReset();
+  operationsApi.getOperation.mockResolvedValue(scanOperation());
   operationsApi.listOperations.mockReset();
   operationsApi.listOperations.mockResolvedValue([]);
 });
@@ -464,6 +501,39 @@ describe("ScanStorageAction", () => {
     const primary = screen.getByRole("button", { name: "Scan library" });
     expect(primary.className.split(" ")).toContain("btn-primary");
     expect(primary.className.split(" ")).not.toContain("btn-secondary");
+  });
+
+  it("folds the finished popup away only where the host owns the narration", async () => {
+    // Catches a mount that forgets to forward the prop - the popup would stay
+    // parked in the title row that already folds the same news into its own
+    // sentence - and one that forwards it to EVERY surface, which would leave
+    // the scan narrating nowhere at all.
+    operationsApi.getOperation.mockResolvedValue(finishedScanRow());
+
+    const owner = renderAction(makeState(), { surface: "panel" });
+    await armFinishedScan(/Rescan storage folder/);
+    // The default is not this prop's business: a surface that owns its own
+    // narration keeps the popup the finished run leaves behind.
+    expect(owner.container.querySelector("[data-scan-dialog]")).not.toBeNull();
+    expect(owner.container.querySelector("[data-scan-result]")?.textContent).toBe(
+      "Done: the scan finished.",
+    );
+    owner.unmount();
+
+    const folded = renderAction(makeState(), { surface: "panel", inlineDone: false });
+    await armFinishedScan(/Rescan storage folder/);
+    expect(folded.container.querySelector("[data-scan-dialog]")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("keeps the default: a finished run still shows its popup where the panel owns it", () => {
+    // Catches the default drifting to `false`, which would delete the missing
+    // queue's in-place narration; the case above pins the panel's popup, and
+    // the Library toolbar keeps the line it prints today either way.
+    const { container } = renderAction(makeState(), { surface: "library-toolbar" });
+
+    expect(container.textContent).toContain("Last scan: 3 new, 1 known, 1 missing, 0 failed");
+    expect(container.querySelector("[data-scan-dialog]")).toBeNull();
   });
 });
 

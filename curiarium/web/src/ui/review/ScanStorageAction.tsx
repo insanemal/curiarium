@@ -43,6 +43,17 @@ type Props = {
    */
   showStatus?: boolean;
   /**
+   * Whether a run that FINISHES narrates the finish here. True by default, so a
+   * surface that owns its own narration keeps the popup a finished scan leaves
+   * behind; a host whose title row states the finish itself passes `false`, and
+   * the popup steps aside rather than printing the same news twice.
+   *
+   * Done only: a failed or cancelled scan keeps its popup and its sentence
+   * whatever this says, because a refusal is the one line the operator must never
+   * have to hunt for.
+   */
+  inlineDone?: boolean;
+  /**
    * The trigger's own weight in a title row: a secondary trigger is a queue
    * whose primary action is a row, not the scan. The Library toolbar keeps the
    * primary look it has always had.
@@ -99,6 +110,7 @@ export default function ScanStorageAction({
   surface,
   scope = "",
   showStatus = true,
+  inlineDone = true,
   triggerVariant = "primary",
   onChanged,
   onUnauthorized,
@@ -121,6 +133,7 @@ export default function ScanStorageAction({
           triggerLabel={triggerLabel(surface, Boolean(scan?.running))}
           triggerVariant={triggerVariant}
           dataPrefix="scan"
+          inlineDone={inlineDone}
           // A walk already holds the slot, so the door refuses rather than
           // queueing a second one the server would only refuse. That is a BUSY
           // state, not a precondition: the door keeps its label and turns the
