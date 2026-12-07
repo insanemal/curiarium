@@ -294,6 +294,18 @@ type Props = {
    *  screen" can follow it. */
   onOperation?: (operation: Operation | null) => void;
   /**
+   * Whether a run that FINISHES narrates the finish here. True by default, so
+   * every door that owns its own narration reads exactly as before; a host whose
+   * title row states the finish itself passes `false`, and the popup steps aside
+   * rather than printing the same news twice.
+   *
+   * Done only: a failed or cancelled run keeps its popup and its sentence
+   * whatever this says, because a refusal is the one line the operator must never
+   * have to hunt for. The runner's callbacks still fire, so the shell's work chip
+   * still hears the finish from a door that stopped drawing it.
+   */
+  inlineDone?: boolean;
+  /**
    * A PRECONDITION the host owns: another write is in flight on the same archive,
    * or the row cannot be created at all. A disabled control has to say why
    * (DESIGN-SYSTEM §6.1), so this is `disabledWithReason`'s union rather than a
@@ -408,6 +420,7 @@ export default function OperationPanel(props: Props): React.ReactElement | null 
     triggerClassName,
     triggerSize = "default",
     onOperation,
+    inlineDone = true,
     injectedRun,
     reviewActionFirst,
   } = props;
@@ -719,7 +732,7 @@ export default function OperationPanel(props: Props): React.ReactElement | null 
         </OperationReview>
       )}
 
-      {operation !== null && (
+      {operation !== null && (inlineDone || operation.status !== "done") && (
         <OperationProgress
           operation={operation}
           plan={plan}

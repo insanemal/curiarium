@@ -55,11 +55,14 @@ vi.mock("../lib/api/bundles", () => ({
 // these witnesses measure. The original is spread back so Cancel, Undo and the
 // shared progress dialog keep their real behaviour.
 //
-// The same module ALSO backs the shell's active-work chip, which issues three
+// The same module ALSO backs the shell's active-work chip, which issues four
 // `GET /operations?state=` probes at every app mount. Those are answered by
 // their own spy, so the chip stays hidden and the probes never land in the
 // queue's read counts: the two readers are told apart by the `state` token,
-// which the queue's own filters only ever send empty.
+// which the queue's own filters only ever send empty. `done` is one of the
+// chip's probes since Mf-hhg7 (its fifth read narrates the newest finish): the
+// token is the chip's, not a queue filter, so a queue read can never be counted
+// as one.
 const operationsApi = vi.hoisted(() => ({
   queueReads: vi.fn(),
   activeWorkProbes: vi.fn(async () => [] as unknown[]),
@@ -67,7 +70,7 @@ const operationsApi = vi.hoisted(() => ({
   submitOperation: vi.fn(),
   // Inlined rather than shared with the hook: a module-level const is still in
   // its temporal dead zone when this hoisted factory first runs.
-  activeWorkStates: ["queued", "running", "cancelling", "failed"],
+  activeWorkStates: ["queued", "running", "cancelling", "failed", "done"],
 }));
 vi.mock("../lib/api/operations", async importOriginal => ({
   ...(await importOriginal<typeof import("../lib/api/operations")>()),

@@ -3,6 +3,8 @@ import type { ReactElement } from "react";
 import { reviewHref } from "../lib/route";
 import Link from "./Link";
 import {
+  queueRows,
+  resultLine,
   stateLine,
   stepLine,
   workChipText,
@@ -85,6 +87,9 @@ export default function ActiveWorkChip(props: {
  * so the door lives in the panel it opens. It carries no role, no `aria-modal`
  * and no focus management.
  *
+ * A finished run may be narrated here as the last-known finish, and the panel
+ * still carries no control: the queue is where an operator acts.
+ *
  * `data-side="above"` is the honest side for the entry animation (§7 row 2): the
  * box is pinned to the bottom of the viewport, above the bar's chip, so it always
  * arrives from below - the stylesheet's `.active-work-panel[data-side="above"]`
@@ -97,6 +102,9 @@ export function ActiveWorkPanel(props: {
   const { state, open } = props;
   if (!open) return null;
   if (state.error !== null) return null;
+
+  // The hook always answers this; a state that predates the read may omit it.
+  const lastDone = state.lastDone ?? null;
 
   return (
     <div id={ACTIVE_WORK_PANEL_ID} className="active-work-panel" data-side="above">
@@ -120,6 +128,14 @@ export function ActiveWorkPanel(props: {
             </li>
           ))}
         </ul>
+      )}
+      {lastDone !== null && (
+        <div className="flex flex-col gap-1" data-work-finished>
+          <span className="text-xs text-muted">
+            Last finished · {stateLine(lastDone.workflow, lastDone.status)}
+          </span>
+          <span className="text-xs text-muted">{resultLine(queueRows([lastDone])[0])}</span>
+        </div>
       )}
     </div>
   );

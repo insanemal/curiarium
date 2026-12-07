@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 
 import type { Operation, OperationStep } from "../lib/api/operations";
+import { queueRows, resultLine, stateLine } from "./operations/operationView";
 import type { ActiveWorkState } from "./operations/useActiveWork";
 import ActiveWorkChip, {
   ACTIVE_WORK_PANEL_ID,
@@ -47,6 +48,8 @@ function makeState(overrides: Partial<ActiveWorkState> = {}): ActiveWorkState {
     failedCount: 0,
     busy: false,
     error: null,
+    // The finished-run read the panel narrates.
+    lastDone: null,
     refresh: () => undefined,
     ...overrides,
   };
@@ -67,6 +70,26 @@ function extracting(): Operation {
       makeStep({ index: 1, op: "extract", status: "done" }),
       makeStep({ index: 2, op: "extract", status: "running" }),
       makeStep({ index: 3, op: "extract", status: "pending" }),
+    ],
+  });
+}
+
+/** A finished library scan whose own report is the four-counter census, and whose
+ *  `undo_state` the server advertises even though that undo answers 409. */
+function finishedScan(): Operation {
+  return makeOperation({
+    id: "op-scan-done",
+    workflow: "library-scan",
+    status: "done",
+    finished_at: "2026-01-01T00:01:00Z",
+    undo_state: "available",
+    steps: [
+      makeStep({
+        index: 0,
+        op: "scan",
+        status: "done",
+        result: { registered: 3, known: 1, missing: 1, ignored: 0 },
+      }),
     ],
   });
 }
@@ -154,11 +177,24 @@ describe("ActiveWorkChip", () => {
 
   it("offers no Cancel and no Undo", () => {
     // Catches an action smuggled into a read-only status chip, where a viewer
-    // would be shown a button the server refuses.
+    // would be shown a button the server refuses. The finished scan below even
+    // advertises `undo_state: "available"`, but the undo route answers 409 for
+    // that workflow, so the chip must never offer it: this assertion is about
+    // the hands-off rule, not about hiding a control that would work.
     renderChip(makeState({ active: [makeOperation()] }), true);
     render(<ActiveWorkPanel state={makeState({ active: [makeOperation()] })} open />);
 
     expect(screen.queryByRole("button", { name: /cancel|undo/i })).toBeNull();
+
+    const finished = finishedScan();
+    const { container } = render(
+      <ActiveWorkPanel state={makeState({ lastDone: finished })} open />,
+    );
+
+    // Scoped to this render: the two renders above still sit in `document.body`,
+    // and the chip's own toggle is a button.
+    expect(within(container).queryAllByRole("button")).toHaveLength(0);
+    expect(container.textContent).toContain(resultLine(queueRows([finished])[0]));
   });
 });
 
@@ -232,5 +268,33 @@ describe("ActiveWorkPanel", () => {
     const link = screen.getByRole("link", { name: "Open Operations queue" });
     expect(link.getAttribute("href")).toBe("/review/operations");
     expect(container.querySelector("ul")).toBeNull();
+  });
+
+  it("narrates the newest finished run, with a label and no control", () => {
+    // Catches a finished run narrated as a live one, a second vocabulary for the
+    // counters (the panel must say what `resultLine` says, or the queue and the
+    // chip drift), an unlabelled row that reads as breaking news instead of as a
+    // finish that may be a month old, and any control - Undo above all -
+    // smuggled into a read-only status chip.
+    const row = finishedScan();
+    const { container } = render(<ActiveWorkPanel state={makeState({ lastDone: row })} open />);
+
+    const block = container.querySelector<HTMLElement>("[data-work-finished]");
+    expect(block).not.toBeNull();
+    // Narrowed for `within`; the assertion above is the failure this case wants.
+    if (block === null) throw new Error("the panel carries no finished block");
+
+    // One vocabulary: the expected lines ARE the queue's own builders, never
+    // literals retyped here - a second spelling would agree with the DOM even
+    // when both drifted from the queue.
+    expect(block.textContent).toContain(stateLine(row.workflow, row.status));
+    expect(block.textContent).toContain(resultLine(queueRows([row])[0]));
+    // A label, so a finished row from months ago does not read as news.
+    expect(block.textContent).toMatch(/last finished/i);
+
+    // Narration only: no button, no link, and no dialog to open.
+    expect(within(block).queryByRole("button")).toBeNull();
+    expect(within(block).queryByRole("link")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

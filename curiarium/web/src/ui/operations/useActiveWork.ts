@@ -52,6 +52,11 @@ export type ActiveWorkState = {
   active: Operation[];
   /** How many failed operations the chip names; 0 when the read failed too. */
   failedCount: number;
+  /** The newest finished operation, or null: narration for the chip's
+   *  disclosure, not a count of finished work and not a control surface. It is
+   *  optional so a state built by hand before this read existed (a host's own
+   *  fixture) still types; the hook always answers it. */
+  lastDone?: Operation | null;
   /** A read is in flight. */
   busy: boolean;
   /** The last read's failure sentence, or null. */
@@ -97,6 +102,7 @@ function mergeActive(answers: Operation[][]): Operation[] {
 export function useActiveWork({ onUnauthorized }: Props): ActiveWorkState {
   const [active, setActive] = React.useState<Operation[]>([]);
   const [failedCount, setFailedCount] = React.useState(0);
+  const [lastDone, setLastDone] = React.useState<Operation | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   // Advanced after every settled non-auth read; see the hook's doc comment.
@@ -120,14 +126,19 @@ export function useActiveWork({ onUnauthorized }: Props): ActiveWorkState {
       // only shape that finds the newest queued, the newest running and the
       // newest cancelling row without inventing a query parameter or an endpoint.
       // The fourth read is the failed count the chip names, capped at the API's
-      // own limit.
-      const [answers, failed] = await Promise.all([
+      // own limit. The fifth read is the newest finish, so the chip can narrate
+      // it without reading the ledger.
+      const [answers, failed, done] = await Promise.all([
         Promise.all(ACTIVE_STATES.map(state => listOperations({ state, limit: 1 }))),
         listOperations({ state: "failed", limit: FAILED_WORK_LIMIT }),
+        listOperations({ state: "done", limit: 1 }),
       ]);
       if (id !== seq.current) return;
       setActive(mergeActive(answers));
       setFailedCount(failed.filter(operation => operation.status === "failed").length);
+      // Never trust the server's filter: only a row it calls `done` may be
+      // narrated as the newest finish.
+      setLastDone(done.find(operation => operation.status === "done") ?? null);
       setError(null);
       setPollTick(tick => tick + 1);
     } catch (err) {
@@ -142,6 +153,8 @@ export function useActiveWork({ onUnauthorized }: Props): ActiveWorkState {
       setError(failureDetail(err));
       // A failed read is not an authority on how many runs failed either.
       setFailedCount(0);
+      // `lastDone` is deliberately left untouched: a failed read is not news
+      // that the finish did not happen, the same rule the active rows follow.
       // The next poll must survive a failure that changed no row.
       setPollTick(tick => tick + 1);
     } finally {
@@ -176,5 +189,5 @@ export function useActiveWork({ onUnauthorized }: Props): ActiveWorkState {
     void read();
   }, [read]);
 
-  return { active, failedCount, busy, error, refresh };
+  return { active, failedCount, lastDone, busy, error, refresh };
 }

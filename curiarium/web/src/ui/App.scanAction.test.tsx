@@ -277,6 +277,38 @@ function scanRow(overrides: Partial<Operation> = {}): Operation {
   };
 }
 
+/** The `state=done` row the ledger keeps once the run has ended, carrying the
+ *  census the scan reported. The chip narrates these four counts now; the
+ *  Library title row no longer does (Mf-hhg7). */
+function doneScanRow(): Operation {
+  return scanRow({
+    status: "done",
+    finished_at: "2026-01-01T00:01:00Z",
+    steps: [
+      {
+        index: 0,
+        op: "scan",
+        status: "done",
+        result: { registered: 3, known: 1, missing: 1, ignored: 0 },
+        error: null,
+        started_at: null,
+        finished_at: null,
+      },
+    ],
+  });
+}
+
+/** Answers each `state=` query from `byState`, and answers nothing to a query
+ *  with no `state` (a door's in-flight lookup on mount). Needed because the chip
+ *  now reads `state=done` as well (Mf-hhg7): one row returned for EVERY query
+ *  would hand that read a RUNNING row and let the chip narrate a live run as
+ *  finished. `useActiveWork.test.ts`'s `answerByState` is the model. */
+function answerByState(byState: Partial<Record<string, Operation[]>>): void {
+  operationsApi.listOperations.mockImplementation(
+    async input => byState[input?.state ?? ""] ?? [],
+  );
+}
+
 /** Press the Library toolbar's door and confirm the review it shows. Two
  *  gestures on purpose: the plan is a READ the operator asks for, and the review
  *  is the thing they approve. */
@@ -333,7 +365,7 @@ afterEach(() => {
 });
 
 describe("App storage scan from the cold Library toolbar (Mf-7mio)", () => {
-  it("starts a scan from the library toolbar and polls it to the last-scan line", async () => {
+  it("starts a scan from the library toolbar and follows it to the finished trigger", async () => {
     getMeMock.mockResolvedValue(me("editor"));
     getScanStatusMock
       // The activation read and the read the submit triggers: the scan is
@@ -360,9 +392,9 @@ describe("App storage scan from the cold Library toolbar (Mf-7mio)", () => {
     expect(screen.queryAllByText("Scan library")).toHaveLength(1);
 
     // Mutation note: the ledger is the arm now, so a test whose queue is not
-    // walking reds BOTH halves below - the line never leaves "Scan in progress"
-    // AND no "Last scan:" ever appears - because the poll loop never arms.
-    operationsApi.listOperations.mockResolvedValue([scanRow()]);
+    // walking reds the finish below - the trigger never returns to "Scan
+    // library" - because the shell's scan poll loop never arms.
+    answerByState({ running: [scanRow()] });
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       fireEvent.click(toolbarAction);
@@ -376,10 +408,11 @@ describe("App storage scan from the cold Library toolbar (Mf-7mio)", () => {
       fireEvent.click(screen.getByRole("button", { name: "Scan the whole library" }));
       await flush();
       expect(submitScanMock).toHaveBeenCalledTimes(1);
-      // The one line beside the action, inside the toolbar's own surface.
-      expect(
-        screen.getByText("Scan in progress").closest('[data-scan-surface="library-toolbar"]'),
-      ).toBeTruthy();
+      // The title row states no read of the scan: its own sentences were evicted
+      // to the work chip (Mf-hhg7). A run still IN FLIGHT keeps its progress
+      // popup wherever it is mounted - only a finished one is evicted - so the
+      // thing that must be absent here is the counter sentence.
+      expect(screen.queryByText("Scan in progress")).toBeNull();
       expect(screen.queryByText(/Last scan:/)).toBeNull();
 
       await act(async () => {
@@ -387,11 +420,20 @@ describe("App storage scan from the cold Library toolbar (Mf-7mio)", () => {
       });
       await flush();
 
-      expect(
-        screen
-          .getByText("Last scan: 3 new, 1 known, 1 missing, 0 failed")
-          .closest('[data-scan-surface="library-toolbar"]'),
-      ).toBeTruthy();
+      // The door's own poll answers the ended row, which puts the trigger back.
+      operationsApi.getOperation.mockResolvedValue(doneScanRow());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+      await flush();
+
+      // The trigger is back, and it is the whole of what the toolbar says: no
+      // counter sentence, no scope sentence, no finished popup.
+      const toolbar = document.querySelector('[data-scan-surface="library-toolbar"]');
+      expect(toolbar?.textContent).toBe("Scan library");
+      expect(toolbar?.querySelector("[data-scan-scope]")).toBeNull();
+      expect(screen.queryByText(/Last scan:/)).toBeNull();
+      expect(screen.queryByText(/Checked:/)).toBeNull();
     } finally {
       vi.useRealTimers();
     }
@@ -414,7 +456,7 @@ describe("App storage scan from the cold Library toolbar (Mf-7mio)", () => {
 
     const listAssetsBefore = listAssetsMock.mock.calls.length;
 
-    operationsApi.listOperations.mockResolvedValue([scanRow()]);
+    answerByState({ running: [scanRow()] });
     const toolbarAction = screen.getByRole("button", { name: "Scan library" });
     // The Library toolbar, not the queue's panel: the submitted row is on the
     // ledger, which is what keeps the poll loop alive without the queue.
@@ -460,7 +502,7 @@ describe("App storage scan from the cold Library toolbar (Mf-7mio)", () => {
     expect(tree()).toBeTruthy();
     expect(tree().getAttribute("data-folders-version")).toBe("0");
 
-    operationsApi.listOperations.mockResolvedValue([scanRow()]);
+    answerByState({ running: [scanRow()] });
 
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
@@ -516,7 +558,7 @@ describe("App storage scan from the cold Library toolbar (Mf-7mio)", () => {
     expect(submitScanMock).toHaveBeenCalledTimes(1);
   });
 
-  it("gives a viewer no Scan button but does see the last-scan line", async () => {
+  it("gives a viewer no Scan button and no read line on the Library title row", async () => {
     getMeMock.mockResolvedValue(me("viewer"));
 
     await renderApp();
@@ -532,22 +574,148 @@ describe("App storage scan from the cold Library toolbar (Mf-7mio)", () => {
     expect(getScanStatusMock).not.toHaveBeenCalled();
 
     // A viewer's Review entry resolves to imports; the missing queue is a tab
-    // away, and its entry read stays READ.
+    // away, and its entry read stays READ. The queue states the last scan in its
+    // own header sentence, which is where a viewer keeps the read: the title row
+    // no longer prints `Last scan:`/`Checked:` for anyone, because the finished
+    // run is narrated in the work chip (Mf-hhg7).
     fireEvent.click(screen.getByRole("link", { name: "Review" }));
     await waitFor(() => expect(screen.getByRole("tabpanel").id).toBe("review-tabpanel-imports"));
     fireEvent.click(await screen.findByRole("tab", { name: /^Missing files/ }));
     await screen.findByRole("heading", { name: /^Missing files/ });
     await waitFor(() => expect(getScanStatusMock).toHaveBeenCalledTimes(1));
+    expect(screen.getByText(/checked the whole library; every check passed/)).toBeTruthy();
 
-    // Back on the library the shell still knows what the last scan said, so the
-    // line renders where the action would be - and the action still does not.
+    // Back on the library the shell still knows what the last scan said, but a
+    // viewer's title row carries no read line and no action: the scope's only
+    // read for them is the queue above.
     fireEvent.click(screen.getByRole("link", { name: "Library" }));
     await flush();
 
-    expect(document.querySelector('[data-scan-surface="library-toolbar"]')).toBeTruthy();
-    expect(screen.getByText("Last scan: 3 new, 1 known, 1 missing, 0 failed")).toBeTruthy();
+    expect(document.querySelector('[data-scan-surface="library-toolbar"]')).toBeNull();
+    expect(screen.queryByText(/Last scan:/)).toBeNull();
+    expect(screen.queryByText(/Checked:/)).toBeNull();
     expect(screen.queryByRole("button", { name: /Scan library|Rescan/ })).toBeNull();
     expect(planOperationMock).not.toHaveBeenCalled();
     expect(submitScanMock).not.toHaveBeenCalled();
+  });
+
+  it("carries only the trigger on the title row once the scan read is armed", async () => {
+    // Catches the three tenants the owner photographed: the trigger, the
+    // `Last scan:` counters and the `Checked:` scope sentence all sat in the
+    // Library's `.page-actions`, so the row painted 839px inside a 358px head at
+    // 390 and pushed Add files past the viewport. A cold Library reads no
+    // counters, so the read is armed by entering the missing queue first.
+    getMeMock.mockResolvedValue(me("editor"));
+
+    await renderApp();
+    await settle(30);
+    expect(getScanStatusMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("link", { name: "Review" }));
+    fireEvent.click(await screen.findByRole("tab", { name: /^Missing files/ }));
+    await screen.findByRole("heading", { name: /^Missing files/ });
+    await waitFor(() => expect(getScanStatusMock).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole("link", { name: "Library" }));
+    await flush();
+
+    const toolbar = document.querySelector('[data-scan-surface="library-toolbar"]');
+    expect(toolbar).not.toBeNull();
+    // The whole row, composed: the command and not one character more.
+    expect(toolbar?.textContent).toBe("Scan library");
+    expect(toolbar?.querySelector("[data-scan-scope]")).toBeNull();
+    expect(toolbar?.querySelector("[data-scan-dialog]")).toBeNull();
+    expect(toolbar?.querySelector("[data-scan-step]")).toBeNull();
+  });
+
+  it("evicts a finished scan's popup from the title row (Mf-hhg7)", async () => {
+    // Catches a COMPLETED run's narration parked under the command that ran it:
+    // the head doubled 46 -> 106 at 1024/1280/1440 and the row overflowed at 390
+    // with Add files at x=743, because the popup lived inside `.page-actions`.
+    getMeMock.mockResolvedValue(me("editor"));
+    getScanStatusMock
+      .mockResolvedValueOnce(makeStatus({ running: true, finished_at: null }))
+      .mockResolvedValueOnce(makeStatus({ running: true, finished_at: null }))
+      .mockResolvedValue(makeStatus({ finished_at: 200, missing: 1 }));
+
+    await renderApp();
+    await settle(30);
+
+    answerByState({ running: [scanRow()] });
+    // The door's own poll answers the finished row: this case is about the state
+    // a COMPLETED run leaves in the title row, not about a queued one (which
+    // keeps its popup wherever it is mounted).
+    operationsApi.getOperation.mockResolvedValue(doneScanRow());
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await startScanFromToolbar();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1700);
+      });
+      await flush();
+    } finally {
+      vi.useRealTimers();
+    }
+
+    const actions = document.querySelector(".page-actions");
+    expect(actions).not.toBeNull();
+    expect(actions?.querySelector("[data-scan-dialog]")).toBeNull();
+    expect(actions?.querySelector("[data-scan-step]")).toBeNull();
+    expect(actions?.querySelector("[data-scan-result]")).toBeNull();
+    // The command is still there, alone, beside Add files.
+    expect(actions?.querySelector("[data-add-files]")).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Scan library" })).toBeTruthy();
+  });
+
+  it("prints a finished scan's counters once, in the work chip (Mf-hhg7)", async () => {
+    // Catches the same four numbers printed twice: the census the scan reported
+    // used to run off the title row while the chip also narrated the run. It is
+    // now ONE sentence, in the chip, and the title row states no scan at all.
+    getMeMock.mockResolvedValue(me("editor"));
+    getScanStatusMock
+      .mockResolvedValueOnce(makeStatus({ running: true, finished_at: null }))
+      .mockResolvedValueOnce(makeStatus({ running: true, finished_at: null }))
+      .mockResolvedValue(makeStatus({ finished_at: 200, missing: 1 }));
+
+    await renderApp();
+    await settle(30);
+
+    answerByState({ running: [scanRow()] });
+    operationsApi.getOperation.mockResolvedValue(doneScanRow());
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await startScanFromToolbar();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1700);
+      });
+      await flush();
+      // The run has ended: the ledger keeps the finished row now and answers
+      // nothing active, so the next read set is what the chip narrates.
+      answerByState({ done: [doneScanRow()] });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1700);
+      });
+      await flush();
+    } finally {
+      vi.useRealTimers();
+    }
+
+    // Nothing of the scan is left in the title row.
+    expect(screen.queryByText(/Last scan:/)).toBeNull();
+    expect(document.querySelector("[data-scan-scope]")).toBeNull();
+
+    // The chip is the door: one click opens the disclosure that narrates it.
+    fireEvent.click(screen.getByRole("button", { name: "No work running" }));
+    await flush();
+
+    const panel = document.getElementById("active-work-panel");
+    expect(panel).not.toBeNull();
+    expect(panel?.querySelector("[data-work-finished]")).not.toBeNull();
+    expect(panel?.textContent).toContain("3 new \u00b7 1 known \u00b7 1 missing \u00b7 0 ignored");
+    // Exactly once on the whole page: the counters are not printed twice.
+    expect((document.body.textContent ?? "").match(/known/gi) ?? []).toHaveLength(1);
+    expect(document.body.textContent).not.toContain("Last scan:");
   });
 });

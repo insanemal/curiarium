@@ -2470,7 +2470,10 @@ html, body, #root { height: 100%; }
     overflow: hidden;
     flex: none;
   }
-  .page-head .titles { min-width: 0; flex: 1; }
+  /* The content basis is NOT optional: `flex: 1` is a basis of 0, so once
+     `.page-actions` may shrink it absorbs all the negative free space and
+     `h1.page-title` paints at 0px. */
+  .page-head .titles { min-width: 0; flex: 1 1 12rem; }
 
   /* `page` needs no font rule of its own beyond the base layer's h1, but the
      rule is stated so the two title sizes are one place to read. `object`
@@ -2511,7 +2514,22 @@ html, body, #root { height: 100%; }
     color: var(--mv-text-muted);
   }
   .page-meta .sep { color: var(--mv-border-control); }
-  .page-actions { display: flex; flex: none; align-items: center; gap: var(--mv-space-2); }
+  /* Two commands, not three tenants: the scan's counters/coverage sentences and a
+     finished run's popup are the work chip's news now, so this row may shrink and
+     wrap. Measured before the fix: the row painted 839x106 inside a 358px head at
+     390, and `main` scrolled 855/390 instead of nothing. */
+  .page-actions {
+    display: flex;
+    flex: 0 1 auto;
+    min-width: 0;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: center;
+    gap: var(--mv-space-2);
+  }
+  /* A flex item's automatic minimum size is its content, so the children opt in
+     for a long sentence to shrink inside the row that just learned how. */
+  .page-actions > * { min-width: 0; }
 
   /* ---------- The project page (Mf-5ewp, redesign phase 3d) ----------
      The 288px group pane, the table beside it, and the two-line description.

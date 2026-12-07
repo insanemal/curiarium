@@ -71,22 +71,65 @@ afterEach(() => {
 });
 
 describe("useActiveWork reads", () => {
-  it("issues the three active `state=` reads at limit 1 and the failed read at the cap", async () => {
+  it("issues a five-read set: one `state=` read per active state, the failed read, and the done read", async () => {
     // Catches a hook that reads the whole ledger (and misses a long-running row
-    // outside the page window), one that forgets a state or the failed count,
-    // and one that adds a query parameter the endpoint does not have.
+    // outside the page window), one that forgets a state, the failed count or
+    // the finished run, and one that adds a query parameter the endpoint does
+    // not have. The ORDER is load-bearing: the source issues one `Promise.all`,
+    // so these five calls are one read set and never five separate rounds.
     const { result } = renderHook(() => useActiveWork({ onUnauthorized: () => undefined }));
     await settle();
 
-    expect(listOperationsMock).toHaveBeenCalledTimes(ACTIVE_STATES.length + 1);
+    expect(listOperationsMock).toHaveBeenCalledTimes(ACTIVE_STATES.length + 2);
     expect(listOperationsMock.mock.calls.map(([input]) => input)).toEqual([
       ...ACTIVE_STATES.map(state => ({ state, limit: 1 })),
       { state: "failed", limit: FAILED_WORK_LIMIT },
+      { state: "done", limit: 1 },
     ]);
     expect(result.current.active).toEqual([]);
     expect(result.current.failedCount).toBe(0);
+    // Nothing has finished yet: an empty ledger has no row to narrate.
+    expect(result.current.lastDone).toBeNull();
     expect(result.current.error).toBeNull();
     expect(result.current.busy).toBe(false);
+  });
+
+  it("narrates the newest finished row from the done read", async () => {
+    // Catches a chip that blanks its finished line on a transient read failure
+    // (a failed read is not news that the finish did not happen - the same rule
+    // the active rows follow), and one that shows a row the server did not call
+    // `done`.
+    answerByState({
+      // A live row keeps the poll chain armed; the finished row is what the
+      // panel narrates beside it.
+      running: [makeOperation({ id: "op-run", status: "running" })],
+      done: [
+        makeOperation({
+          id: "op-scan-done",
+          status: "done",
+          finished_at: "2026-01-01T00:01:00Z",
+        }),
+      ],
+    });
+    const { result } = renderHook(() => useActiveWork({ onUnauthorized: () => undefined }));
+    await settle();
+
+    expect(result.current.lastDone?.id).toBe("op-scan-done");
+
+    listOperationsMock.mockRejectedValueOnce(new Error("the ledger is unavailable right now"));
+    await tick();
+
+    // The failure is not news about the finish: the row the chip already knew
+    // survives it, exactly as the active rows do.
+    expect(result.current.error).toBe("the ledger is unavailable right now");
+    expect(result.current.lastDone?.id).toBe("op-scan-done");
+
+    // The one-shot rejection is spent, so the next read is a success again: the
+    // finished row is still narrated after the read recovers.
+    await tick();
+
+    expect(result.current.error).toBeNull();
+    expect(result.current.lastDone?.id).toBe("op-scan-done");
   });
 
   it("counts only `status === \"failed\"` rows, and clears the count after a failed read", async () => {
@@ -176,20 +219,20 @@ describe("useActiveWork polling", () => {
     const { result } = renderHook(() => useActiveWork({ onUnauthorized: () => undefined }));
     await settle();
 
-    expect(listOperationsMock).toHaveBeenCalledTimes(4);
+    expect(listOperationsMock).toHaveBeenCalledTimes(5);
     expect(result.current.active.map(row => row.id)).toEqual(["op-1"]);
 
     await tick(ACTIVE_WORK_POLL_MS - 1);
-    expect(listOperationsMock).toHaveBeenCalledTimes(4);
+    expect(listOperationsMock).toHaveBeenCalledTimes(5);
 
     // The runner finished the row: the next read set answers nothing active.
     byState = {};
     await tick(1);
-    expect(listOperationsMock).toHaveBeenCalledTimes(8);
+    expect(listOperationsMock).toHaveBeenCalledTimes(10);
     expect(result.current.active).toEqual([]);
 
     await tick(ACTIVE_WORK_POLL_MS * 4);
-    expect(listOperationsMock).toHaveBeenCalledTimes(8);
+    expect(listOperationsMock).toHaveBeenCalledTimes(10);
   });
 
   it("re-arms after a failed poll and clears the sentence on the next success", async () => {
@@ -199,7 +242,7 @@ describe("useActiveWork polling", () => {
     answerByState({ running });
     const { result } = renderHook(() => useActiveWork({ onUnauthorized: () => undefined }));
     await settle();
-    expect(listOperationsMock).toHaveBeenCalledTimes(4);
+    expect(listOperationsMock).toHaveBeenCalledTimes(5);
 
     listOperationsMock.mockRejectedValueOnce(new Error("the ledger is unavailable right now"));
     await tick();
@@ -209,7 +252,7 @@ describe("useActiveWork polling", () => {
 
     await tick();
     expect(result.current.error).toBeNull();
-    expect(listOperationsMock).toHaveBeenCalledTimes(12);
+    expect(listOperationsMock).toHaveBeenCalledTimes(15);
   });
 });
 
@@ -228,7 +271,7 @@ describe("useActiveWork failures", () => {
     expect(result.current.busy).toBe(false);
 
     await tick(ACTIVE_WORK_POLL_MS * 4);
-    expect(listOperationsMock).toHaveBeenCalledTimes(4);
+    expect(listOperationsMock).toHaveBeenCalledTimes(5);
   });
 
   it("surfaces a failed read as a sentence instead of throwing", async () => {
@@ -264,7 +307,7 @@ describe("useActiveWork under StrictMode", () => {
     });
     await settle();
 
-    expect(listOperationsMock).toHaveBeenCalledTimes(4);
+    expect(listOperationsMock).toHaveBeenCalledTimes(5);
     expect(result.current.active).toEqual([]);
   });
 });

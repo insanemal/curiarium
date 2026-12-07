@@ -153,8 +153,13 @@ function makeRun(overrides: Partial<OperationRun> = {}): OperationRun {
   };
 }
 
-/** The host's run, handed to a one-click adopt door. */
-function injectedPanel(run: OperationRun): ReactElement {
+/** The host's run, handed to a one-click adopt door. `overrides` are the panel's
+ *  own props, spread last, so a case can state one door POLICY (who owns the
+ *  narration) without restating the seam every other case reads. */
+function injectedPanel(
+  run: OperationRun,
+  overrides: Partial<ComponentProps<typeof OperationPanel>> = {},
+): ReactElement {
   return (
     <OperationPanel
       workflow="adopt"
@@ -163,6 +168,7 @@ function injectedPanel(run: OperationRun): ReactElement {
       injectedRun={run}
       variant="one-click"
       dataPrefix="adopt"
+      {...overrides}
     />
   );
 }
@@ -409,6 +415,73 @@ describe("OperationPanel", () => {
 
     expect(await screen.findByText("What will happen")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Split into 3 projects" })).toBeTruthy();
+  });
+
+  it("evicts a finished run's popup when the host owns the narration", () => {
+    // Catches a done row that paints its popup in the title row the host just
+    // evicted it from: the Library title row folds the finished scan into its
+    // own sentence, so a popup parked under it is that sentence twice.
+    render(
+      injectedPanel(
+        makeRun({
+          operation: makeOperation({
+            workflow: "adopt",
+            status: "done",
+            finished_at: "2026-01-01T00:01:00Z",
+          }),
+        }),
+        { inlineDone: false },
+      ),
+    );
+
+    expect(document.querySelector("[data-adopt-dialog]")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("keeps a failed run's sentence in place whatever the host says", () => {
+    // Catches a gate on `!isTerminal`, or on anything wider than `done`, which
+    // would silently mute refusals - the one sentence an operator must still
+    // read beside the command they just gave.
+    render(
+      injectedPanel(
+        makeRun({
+          operation: makeOperation({
+            workflow: "adopt",
+            status: "failed",
+            error: "the move was refused",
+            finished_at: "2026-01-01T00:01:00Z",
+          }),
+        }),
+        { inlineDone: false },
+      ),
+    );
+
+    const dialog = document.querySelector("[data-adopt-dialog]");
+    expect(dialog).not.toBeNull();
+    // The runner's own words, not a paraphrase: the refusal is the row's.
+    expect(dialog?.textContent).toContain("the move was refused");
+    expect(document.querySelector("[data-adopt-error]")).not.toBeNull();
+  });
+
+  it("keeps the finished popup when the prop is omitted", () => {
+    // The regression lock for the injected-project path and every other door:
+    // the default must stay `true`, so a run no title row owns still narrates
+    // where it was started.
+    render(
+      injectedPanel(
+        makeRun({
+          operation: makeOperation({
+            workflow: "adopt",
+            status: "done",
+            finished_at: "2026-01-01T00:01:00Z",
+          }),
+        }),
+      ),
+    );
+
+    const dialog = document.querySelector("[data-adopt-dialog]");
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain("Done: 171 files added");
   });
 });
 
