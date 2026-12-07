@@ -16,7 +16,10 @@
    because `src/lib/palette.test.ts` parses them as literals; the semantic role
    tokens sit beside them, and the two panel aliases at the end of every block
    re-point at the new ones. There are no gradients: elevation is a lighter
-   surface plus one outline, so `--mv-bg` is a flat hex in every theme. */
+   surface plus one outline, so `--mv-bg` is a flat hex in every theme. In
+   Light, `--mv-border-strong` clears the 1.4.11 3:1 floor on both surface-1 and
+   the sunken well; the four dark blocks stay deliberately below it, because they
+   elevate with a lighter surface rather than a darker outline. */
 :root {
   color-scheme: light;
   /* legacy, literal — palette.test.ts */
@@ -38,7 +41,7 @@
   --mv-selected: rgba(139, 60, 199, 0.12);
   /* borders */
   --mv-border: #e7e4ec;             /* dividers between rows */
-  --mv-border-strong: #d7d3df;      /* card / panel outlines */
+  --mv-border-strong: #87848c;      /* card / panel outlines: >= 3:1 on surface-1 and sunken */
   --mv-border-control: #8b8597;     /* input, checkbox, select outline: >= 3:1 */
   /* text */
   --mv-text: #16131d;
@@ -239,7 +242,7 @@ html.theme-blue {
    `noPrivateFocusRing.test.ts` pins that token to the five theme blocks. */
 [data-preview-theme="light"] {
   --mv-surface-0: #f5f4f8;
-  --mv-border-strong: #d7d3df;
+  --mv-border-strong: #87848c;
   --mv-accent: #8b3cc7;
   --mv-text-subtle: #676176;
 }
@@ -548,7 +551,7 @@ html, body, #root { height: 100%; }
     min-width: 0;
     border-radius: var(--mv-radius-md);
     background: var(--mv-surface-1);
-    border: 1px solid var(--mv-border);
+    border: 1px solid var(--mv-border-strong);
     overflow: hidden;
     /* The hover/press colour transition is the shared ledger rule above. */
   }
@@ -1433,7 +1436,7 @@ html, body, #root { height: 100%; }
     display: grid;
     place-items: center;
     overflow: hidden;
-    border: 1px solid var(--mv-border);
+    border: 1px solid var(--mv-border-strong);
     border-radius: var(--mv-radius-md);
     background: var(--mv-surface-sunken);
   }
@@ -1452,7 +1455,7 @@ html, body, #root { height: 100%; }
     min-width: 0;
     min-height: 0;
     overflow-y: auto;
-    border: 1px solid var(--mv-border);
+    border: 1px solid var(--mv-border-strong);
     border-radius: var(--mv-radius-md);
     background: var(--mv-surface-1);
   }
@@ -2198,7 +2201,7 @@ html, body, #root { height: 100%; }
      stylesheet needed no guard of its own. */
   .panel {
     background: var(--mv-surface-1);
-    border: 1px solid var(--mv-border);
+    border: 1px solid var(--mv-border-strong);
     border-radius: var(--mv-radius-md);
     padding: var(--mv-space-4);
   }
@@ -2668,7 +2671,7 @@ html, body, #root { height: 100%; }
     margin: 0;
     padding: 0;
     list-style: none;
-    border: 1px solid var(--mv-border);
+    border: 1px solid var(--mv-border-strong);
     border-radius: var(--mv-radius-md);
     background: var(--mv-surface-1);
     overflow: hidden;

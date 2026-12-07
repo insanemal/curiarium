@@ -185,6 +185,7 @@ type Palette = {
   hoverOverSurface1: Rgb;
   selectedOverSurface1: Rgb;
   borderControl: Rgb;
+  borderStrong: Rgb;
 };
 
 const themeBlocks = parseThemeBlocks(css);
@@ -251,6 +252,7 @@ function paletteFor(selector: string): Palette {
     hoverOverSurface1: tokenColor(tokens, "--mv-hover", surface1, selector),
     selectedOverSurface1: tokenColor(tokens, "--mv-selected", surface1, selector),
     borderControl: tokenColor(tokens, "--mv-border-control", surface1, selector),
+    borderStrong: resolveSurface(token(tokens, "--mv-border-strong", selector)),
   };
 }
 
@@ -260,11 +262,12 @@ type ContrastCheck = {
   measure: (palette: Palette) => number;
 };
 
-// Every one of the 25 pairs in `.plans/ui-redesign/tools/contrast.py` has a
-// counterpart below, plus the four it does not check: accent-strong on
+// The 25 pairs in `.plans/ui-redesign/tools/contrast.py` all have a counterpart
+// below, plus the four the script does not check: accent-strong on
 // accent-contrast, accent on the background, accent on the accent-soft wash over
-// the composited panel, and the focus ring on the background. So nothing the
-// script guards is left out, and nothing here is measured twice.
+// the composited panel, and the focus ring on the background. That is the 29
+// pinned below; CARD_EDGE_CHECKS adds the Light-only card-edge pair on top (31
+// checks for `:root`, 29 for every dark block).
 const CONTRAST_CHECKS: ContrastCheck[] = [
   {
     label: "accent on accent-contrast",
@@ -415,6 +418,29 @@ const CONTRAST_CHECKS: ContrastCheck[] = [
   },
 ];
 
+// The card and panel edge is a non-text boundary drawn with --mv-border-strong.
+// It is checked for Light only: the four dark themes elevate with a LIGHTER
+// surface (DESIGN-SYSTEM.md 2.1), so their outline sits at 1.34-1.59:1 by
+// design and belongs in CONTRAST_CHECKS only if that rule were abandoned. A
+// naive entry would red four of the five theme blocks for a Light-only rule.
+const CARD_EDGE_CHECKS: ContrastCheck[] = [
+  {
+    label: "card edge on surface-1",
+    minimum: NON_TEXT_MINIMUM,
+    measure: palette => contrastRatio(palette.borderStrong, palette.surface1),
+  },
+  {
+    label: "card edge on the sunken surface",
+    minimum: NON_TEXT_MINIMUM,
+    measure: palette => contrastRatio(palette.borderStrong, palette.sunken),
+  },
+];
+
+/** The checks that apply to one theme block: the card-edge pair is Light-only. */
+function checksFor(selector: string): ContrastCheck[] {
+  return selector === ":root" ? [...CONTRAST_CHECKS, ...CARD_EDGE_CHECKS] : CONTRAST_CHECKS;
+}
+
 describe("theme palette defined on disk", () => {
   it.each(THEME_BLOCKS)("%s defines the full accent and surface token set", selector => {
     const tokens = themeBlocks.get(selector);
@@ -433,15 +459,22 @@ describe("theme palette defined on disk", () => {
 
   it("names every contrast check once", () => {
     // A duplicated label would silently double-count a pair instead of adding one.
-    const labels = CONTRAST_CHECKS.map(check => check.label);
+    const labels = [...CONTRAST_CHECKS, ...CARD_EDGE_CHECKS].map(check => check.label);
     const duplicates = labels.filter((label, index) => labels.indexOf(label) !== index);
-    expect(duplicates, `CONTRAST_CHECKS repeats ${duplicates.join(", ")}`).toEqual([]);
-    expect(labels.length, `CONTRAST_CHECKS holds ${labels.length} checks; the pair list is 29`).toBe(29);
+    expect(duplicates, `the check lists repeat ${duplicates.join(", ")}`).toEqual([]);
+    expect(CONTRAST_CHECKS.length, `CONTRAST_CHECKS holds ${CONTRAST_CHECKS.length} checks; the pair list is 29`).toBe(29);
+  });
+
+  it("applies the Light-only card-edge pair to :root alone", () => {
+    // Pins the selector string: a typo in checksFor would silently skip the pair
+    // instead of failing, which is worse than no check at all.
+    expect(checksFor(":root").length, `:root runs ${checksFor(":root").length} checks; Light is 29 + 2`).toBe(31);
+    expect(checksFor("html.dark").length, `html.dark runs ${checksFor("html.dark").length} checks; a dark block is 29`).toBe(29);
   });
 });
 
 describe.each(THEME_BLOCKS)("%s contrast", selector => {
-  it.each(CONTRAST_CHECKS)("keeps $label at AA (>= $minimum:1)", ({ label, minimum, measure }) => {
+  it.each(checksFor(selector))("keeps $label at AA (>= $minimum:1)", ({ label, minimum, measure }) => {
     const ratio = measure(paletteFor(selector));
 
     expect(
