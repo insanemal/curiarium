@@ -72,7 +72,7 @@ export type ProjectsIndexState = {
  * The index's state, owned by whoever outlives the index (see
  * `ProjectsIndexState`).
  *
- * `useViewMode("list")` is called here rather than in the component for the same
+ * `useViewMode("grid")` is called here rather than in the component for the same
  * reason: the view preference is the session's, and the drill-down must not
  * reset it either.
  */
@@ -82,7 +82,7 @@ export function useProjectsIndexState({
   /** Runs the create; resolves true when the row reached the list. */
   onCreateProject: (name: string) => Promise<boolean>;
 }): ProjectsIndexState {
-  const [viewMode, setViewMode] = useViewMode("list");
+  const [viewMode, setViewMode] = useViewMode("grid");
   const [filters, setFilters] = useState<ProjectFilters>(NO_PROJECT_FILTERS);
   const [sort, setSort] = useState<ProjectSort>(DEFAULT_PROJECT_SORT);
   const [creating, setCreating] = useState(false);
@@ -230,10 +230,10 @@ function CreateProjectForm({
  * The Projects index: the page head, the sticky toolbar and the list or the card
  * grid, painted from the state its owner hands it.
  *
- * The LIST is the first view - a project index is a listing whose questions are
- * "which one", "how big", "which licence" - and the grid is one keystroke away
- * through the toolbar's view switch. The choice is the session's, shared with
- * the Library (`useViewMode`).
+ * The GRID is the first view - a cover is what tells you which project it is,
+ * and the grid is the scan - while the table is one keystroke away through the
+ * toolbar's view switch. The choice is the session's, shared with the Library
+ * (`useViewMode`).
  *
  * Filter options come from ALL projects rather than the filtered set: an option
  * that vanished the moment it was chosen would strand the operator inside a

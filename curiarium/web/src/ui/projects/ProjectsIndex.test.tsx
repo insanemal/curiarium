@@ -99,6 +99,11 @@ function renderedRowIds(): string[] {
   );
 }
 
+/** The list view is one click away: the index opens on the grid. */
+function selectListView(): void {
+  fireEvent.click(screen.getByRole("radio", { name: "List" }));
+}
+
 beforeEach(() => {
   sessionStorage.removeItem(VIEW_MODE_STORAGE_KEY);
 });
@@ -109,18 +114,28 @@ afterEach(() => {
 });
 
 describe("ProjectsIndex", () => {
-  it("opens on the list, with the view control saying so", () => {
+  it("opens on the grid, with the view control saying so", () => {
     renderIndex();
 
-    expect(document.querySelector("[data-projects-table]")).not.toBeNull();
-    expect(screen.getByRole("table")).toBeTruthy();
-    expect(screen.getByRole("radio", { name: "List" }).getAttribute("aria-checked")).toBe("true");
-    expect(screen.getByRole("radio", { name: "Grid" }).getAttribute("aria-checked")).toBe("false");
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(document.querySelector("[data-projects-table]")).toBeNull();
+    expect(screen.getByRole("radio", { name: "Grid" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("radio", { name: "List" }).getAttribute("aria-checked")).toBe("false");
     expect(document.querySelectorAll("[data-project-card]")).toHaveLength(3);
   });
 
-  it("swaps to cards on Grid and back to rows on List", () => {
+  it("swaps to rows on List and back to cards on Grid", () => {
     renderIndex();
+
+    // The grid is first: no table, a card.
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Open project Hydra" }).closest("[data-project-card]"),
+    ).not.toBeNull();
+
+    fireEvent.click(screen.getByRole("radio", { name: "List" }));
+    expect(screen.getByRole("table")).toBeTruthy();
+    expect(document.querySelector("[data-projects-table]")).not.toBeNull();
 
     fireEvent.click(screen.getByRole("radio", { name: "Grid" }));
     expect(screen.queryByRole("table")).toBeNull();
@@ -130,7 +145,6 @@ describe("ProjectsIndex", () => {
 
     fireEvent.click(screen.getByRole("radio", { name: "List" }));
     expect(screen.getByRole("table")).toBeTruthy();
-    expect(document.querySelector("[data-projects-table]")).not.toBeNull();
   });
 
   it("names the destination and states the count in its one heading", () => {
@@ -143,6 +157,7 @@ describe("ProjectsIndex", () => {
 
   it("reports how much of the list a query is showing", () => {
     renderIndex();
+    selectListView();
 
     fireEvent.change(screen.getByRole("searchbox", { name: "Search projects" }), {
       target: { value: "l" },
@@ -155,6 +170,7 @@ describe("ProjectsIndex", () => {
 
   it("reorders the rendered rows from a column header", () => {
     renderIndex();
+    selectListView();
     expect(renderedRowIds()).toEqual(["p1", "p3", "p2"]);
 
     fireEvent.click(screen.getByRole("button", { name: "Sort by Name" }));
@@ -169,6 +185,7 @@ describe("ProjectsIndex", () => {
 
   it("says which licence matched nothing, and offers the way back", () => {
     const { rerender } = renderIndex();
+    selectListView();
 
     fireEvent.click(screen.getByRole("button", { name: "Licence" }));
     const panel = screen.getByRole("group", { name: "Licence" });
@@ -227,6 +244,7 @@ describe("ProjectsIndex", () => {
 
   it("opens a project from its row's name button", () => {
     const { onOpenProject } = renderIndex();
+    selectListView();
 
     fireEvent.click(screen.getByRole("button", { name: "Open project Lamp" }));
     expect(onOpenProject).toHaveBeenCalledWith("p3");

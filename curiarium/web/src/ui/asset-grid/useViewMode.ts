@@ -44,12 +44,14 @@ function browserSession(): Storage | null {
  * value or a case mismatch all read as the fallback, so a fresh session shows
  * what its screen is for.
  *
- * The fallback exists because the two screens want different FIRST views and the
- * same preference afterwards: the Library's files are pictures, so its fresh
- * session is a grid, while a project is a listing whose questions are "which of
- * these 249 files is the 446 MB ZIP", so its fresh session is the table. Once the
- * operator picks a view, that choice wins on both - it is one session preference,
- * not two, which is why this is a fallback and not a second key.
+ * The fallback exists because the three screens want different FIRST views and
+ * the same preference afterwards. The Library's files are pictures, so its fresh
+ * session is a grid. The projects index opens on the grid too, because a cover
+ * identifies a project faster than a row does. A single project's file listing
+ * is a table, because its question is "which of these 249 files is the 446 MB
+ * ZIP". Once the operator picks a view, that choice wins on all three - one
+ * session preference, not two, which is why this is a fallback and not a second
+ * key.
  */
 export function readStoredViewMode(fallback: ViewMode = DEFAULT_VIEW_MODE): ViewMode {
   try {
@@ -87,7 +89,8 @@ export function subscribeViewMode(listener: ViewModeListener): () => void {
  * The current view mode and the one way to change it.
  *
  * `fallback` is what a session with no stored preference shows: the Library's
- * grid or the project page's table (see `readStoredViewMode`).
+ * grid, the projects index's grid, or a project's contents table (see
+ * `readStoredViewMode`).
  */
 export function useViewMode(
   fallback: ViewMode = DEFAULT_VIEW_MODE,

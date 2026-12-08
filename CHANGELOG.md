@@ -4,6 +4,47 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.14.0] — 2026-12-08
+
+`Mf-u9qa` — the projects index now opens on the grid, and a project card's cover is a
+frame instead of a fixed 128px strip. The owner's words: "Project view needs to default
+to grid. And the preview images need to be bigger vertically. They are fine
+horizontally. They just feel a tad squished." So the grid became the index's first view,
+and the cover became a 4:3 box rather than the fixed height it was.
+
+**The default moved; the preference did not.** The projects index calls
+`useViewMode("grid")` instead of `("list")`. `AssetGrid.tsx` still passes
+`isProject ? "list" : "grid"`, so a project's CONTENTS listing still opens as the
+table — "which of these 249 files is the 446 MB ZIP" is a row question. ONE session key
+(`mv.library.view`) is unchanged, so a stored preference still wins on every screen; the
+fallback only decides a fresh session. The table is one keystroke away through the
+toolbar's view switch.
+
+**The cover frame is a token, declared once.** `--mv-project-cover-aspect: 4 / 3` lives
+in the `html` token block and is consumed by one rule,
+`.project-card-cover { aspect-ratio: var(--mv-project-cover-aspect) }`, which replaces
+the fixed `h-32`. At the 260px card track that is ~195px of cover against the 128px it
+replaced — a 52% increase in cover height, a card ~295px tall, the same 4 columns at
+1440 and the same column count. `object-cover` is kept, so a cover crops rather than
+letterboxes.
+
+**The cost is density, stated plainly.** The 4:3 cover plus the padded card body makes a
+card ~295px tall (195 + 12px padding, a 24px name line, the 16px file count, a 26px chip
+row, 12px padding, 2px border), so 900 ÷ the ~311px row stride is roughly 2.9 card rows
+per 900px of grid - against ~4 before, when the cover was 128px. The production capture
+that confirms the figures is taken on the merged bundle.
+
+**What did NOT move.** The Library's asset cards stay square - `.card .preview` still
+declares `aspect-ratio: 1 / 1`; the `ProjectsTable` row thumb stays the fixed 28px
+`.rowthumb` box sized from `--mv-row-thumb`; the toolbar, the licence chip and the
+source chip are untouched.
+
+**Blast radius: the stylesheet, one component, one default.** No schema change, no
+migration, no route, no audit action, no response shape, no new storage key.
+
+**Owner decision.** 4:3 was chosen over the requested 3:4 portrait after the owner saw
+the density trade: a portrait frame is taller still, and the grid is a scan.
+
 ## [6.13.0] — 2026-12-08
 
 `Mf-4yp4` — one vocabulary, four doors, and the end of the by-hand suffix tables. The

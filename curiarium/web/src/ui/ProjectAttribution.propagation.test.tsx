@@ -108,7 +108,8 @@ const initial = [
 beforeEach(() => {
   vi.clearAllMocks();
   resetToasts();
-  // This suite is about the CARD grid; the index opens on the list.
+  // This suite is about the CARD grid, which is the index's first view; the key
+  // is set anyway so the suite does not depend on that default.
   sessionStorage.setItem(VIEW_MODE_STORAGE_KEY, "grid");
   listProjectAssetsMock.mockResolvedValue({ items: [], hasMore: false });
   listAssetsMock.mockResolvedValue({ items: [], hasMore: false });

@@ -205,7 +205,8 @@ function Harness({
   );
 }
 
-/** The index opens on the list; these cases are about the card grid. */
+/** The index opens on the grid; the helper clicks Grid anyway, so these cases
+ *  do not depend on that default. */
 function selectGridView(): void {
   fireEvent.click(screen.getByRole("radio", { name: "Grid" }));
 }

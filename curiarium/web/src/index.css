@@ -336,6 +336,12 @@ html {
   --mv-rail-row-h: 30px;
   --mv-card-min: 176px;
   --mv-card-pad: 10px;
+  /* The project card's cover frame. One ratio, so retuning it is one line and
+     not a hunt: 4 / 3 at the 260px card track is ~195px of cover against the
+     128px fixed height it replaced. The Library's asset cards stay square
+     (`.card .preview`, below) - this token is the project card only, and the
+     28px `ProjectsTable` row thumb keeps its own `--mv-row-thumb` box. */
+  --mv-project-cover-aspect: 4 / 3;
   --mv-gutter: 24px;
   --mv-section-gap: 24px;
 
@@ -601,6 +607,14 @@ html, body, #root { height: 100%; }
      whole box, which pushes the honest line down into the badge row; centring
      the CONTENT keeps the tile compact and leaves the corner for `.state`. */
   .card .preview .typetile { align-content: center; }
+
+  /* A project card's cover: the ratio is the token's, not a Tailwind literal.
+     `ProjectPage.test.tsx` asserts zero `aspect-[4/3]` utilities on the page, so
+     the box must be stylesheet-owned; the cover keeps `object-cover`, so the
+     image crops rather than letterboxes. */
+  .project-card-cover {
+    aspect-ratio: var(--mv-project-cover-aspect);
+  }
 
   /* The overlay layer: the select checkbox left, the kebab right. Hidden until
      the card is hovered, selected, or any card is selected - the last case is

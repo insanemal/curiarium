@@ -17,8 +17,9 @@ const SOURCE_CHIP =
  *
  * The cover helper is shared by both views (`ProjectCardGrid` and
  * `ProjectsTable`), so a project looks the same card and row. `iconClassName`
- * is the placeholder icon's own size: the same glyph has to fill a 128px card
- * preview and a 28px row thumb without being clipped by either.
+ * is the placeholder icon's own size: the same glyph has to fill the card's 4:3
+ * cover frame (the `--mv-project-cover-aspect` box) and the 28px row thumb
+ * without being clipped by either.
  */
 export function ProjectCover({
   project,
@@ -83,7 +84,7 @@ export default function ProjectCardGrid({ projects, onOpenProject }: Props): Rea
           onClick={() => onOpenProject(project.id)}
           className="flex flex-col overflow-hidden rounded-lg border border-panel bg-panel-soft text-left transition-colors hover:bg-panel-strong"
         >
-          <ProjectCover project={project} className="h-32 w-full object-cover" />
+          <ProjectCover project={project} className="project-card-cover w-full object-cover" />
           <span className="flex min-w-0 flex-col gap-1 p-3">
             <span className="truncate font-medium">{project.name}</span>
             <span className="text-xs opacity-70">
