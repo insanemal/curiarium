@@ -44,6 +44,9 @@ be reconsidered through a superseding ADR.
 
 - Fresh and legacy databases converge on a declared version.
 - Migration names and versions become compatibility commitments.
+- The ledger carries DATA REPAIRS as well as schema changes, as 003 (asset
+  metadata), 004 (folder identity and reference flags) and 018 (the stored
+  `.3dm` mime) each show by correcting rows, not just shape.
 - Every future schema change must include forward, interruption, and restore
   evidence.
 - The project owns the runner and therefore owns tests for ordering, concurrency,

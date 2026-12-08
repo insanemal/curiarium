@@ -3917,6 +3917,26 @@ otherwise one unparseable README makes a perfectly good bundle unusable.
     an `.obj` is usable without it; the MOUNT door refuses `.mtl`, which is a
     separate ticket and not a reason to hold this one.
 
+    **The rows already written were the part both `Mf-56hi` and `Mf-m378` left
+    behind** (`Mf-8knv`, 2026-12-08). The mime correction at the paragraph above
+    fixed how the value is COMPUTED from 6.11.0 onward; it could not change a
+    `mime` column already stored, because `library_scan` writes the column once
+    and a re-scan never rewrites it. So every `.3dm` row registered before
+    6.11.0 still carried `text/vnd.in3d.3dml`, and `routers/asset_files.py`
+    served it as the `Content-Type` - a Rhino binary framed as 3DML markup in
+    the app's own origin. `Mf-8knv` (migration 18) repairs the stored value with
+    a bounded, exact, guarded `UPDATE ... WHERE lower(filename) LIKE '%.3dm'
+    AND lower(mime) = 'text/vnd.in3d.3dml'`, in the append-only ledger, on BOTH
+    `asset` and `assetfile` (the route serves `AssetFile.mime` for supporting
+    and prepared files, which carried the same lie). A scan was considered and
+    refused: mime is derived from the filename so it is a column, not a property
+    of the bytes on disk; a walk cannot repair a row whose file is
+    `missing_since`, which is exactly the class this repairs; and 3 of the 5
+    `mime` writers store a declared `Content-Type` a recompute would clobber.
+    The guard is the exact wrong value, so a row a future release types better
+    - or one holding a declared type - is never touched, and a second pass
+    matches nothing.
+
 33. **The detector decides what a listing IS; the proposal engine decides what a
     folder COULD become, and they are different modules with different purity
     contracts** (`Mf-yitm`). `bundle_detect` answers from a snapshot it is handed -

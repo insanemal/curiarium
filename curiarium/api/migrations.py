@@ -875,6 +875,73 @@ def _migration_017_drop_import_run_history(conn: Connection) -> None:
     conn.exec_driver_sql("DROP TABLE IF EXISTS import_run")
 
 
+def _migration_018_repair_3dm_mime(conn: Connection) -> None:
+    """Repair the stdlib `.3dm` mime lie already stored in `asset` and `assetfile`.
+
+    DB-only: no file is created, moved, renamed or deleted. Two guarded
+    `UPDATE`s set one column to a constant on the rows that carry the wrong
+    value, so the repair is bounded by those rows and touches nothing else.
+
+    A migration and not a scan, because the wrong value is a COLUMN derived from
+    the filename, not a property of the bytes on disk. A guarded `UPDATE` is
+    exact and bounded; a filesystem walk could not repair a row whose file is
+    `missing_since` - the row is what is wrong - and it would re-read the whole
+    library at boot to repair a column.
+
+    Two tables because both carry the identical derived value and the same lie
+    path. `routers/asset_files.py:80` serves `asset.mime`, but :173 and :233
+    serve `AssetFile.mime` from `assetfile`, which was written by
+    `asset_file_service.py:75` -> `mime_from_content_type`'s empty-Content-Type
+    fallthrough before 6.11.0. Repairing `asset` alone would leave a `.3dm`
+    supporting or prepared file lying forever. One ledger entry, two statements.
+
+    The guard is the exact stdlib value and not a suffix test: a row whose mime
+    came from a DECLARED Content-Type (`routers/uploads.py:114-122`,
+    `asset_service.py:999-1000`) - or one a future release types better, e.g.
+    `model/vnd.rhino` - must not be clobbered. Only the exact wrong value is
+    rewritten, on a name that is a `.3dm` when lowercased on both sides.
+
+    The accepted consequence: a genuine 3DML markup document named `.3dm` whose
+    row was written by the empty-Content-Type fallthrough is corrected too. That
+    is intended, not a loss - after 018 the column equals what
+    `file_utils.guess_mime_from_path` derives for that same filename, so the row
+    and the derivation agree. A content-type guard is not expressible in SQL
+    because the row does not record where its mime came from.
+
+    Idempotency is two layers: `run_migrations` skips an already-applied version
+    (comparing version AND name), and the guarded set-to-constant `UPDATE`
+    matches nothing on a second pass.
+
+    Precedent for a DATA repair in this ledger: 003 (asset metadata) and 004
+    (folder identity / reference flags, which prints a count). 004 is also the
+    cautionary precedent for staying DB-only - it stats the storage root and its
+    docstring records an unmounted-volume misflag liability. 018 does not
+    inherit that, because the mime depends on the NAME alone.
+
+    `assetfile.mime` is `VARCHAR NOT NULL` and `assetfile.filename` is a basename
+    (migration 003 DDL), so the identical guard is safe on that table.
+
+    The `'application/octet-stream'` literal mirrors the single entry in
+    `file_utils.MIMETYPE_OVERRIDES` (`{'.3dm': 'application/octet-stream'}`),
+    which is the source of truth for the honest answer. It is copied rather than
+    imported because migrations are immutable and `file_utils` imports fastapi
+    at module level, which `python -m migrations` must not need - the same rule
+    as `_folder_path_segment` above.
+    """
+    params = {"suffix": "%.3dm", "wrong": "text/vnd.in3d.3dml"}
+    assets = conn.exec_driver_sql(
+        "UPDATE asset SET mime = 'application/octet-stream' "
+        "WHERE lower(filename) LIKE :suffix AND lower(mime) = :wrong",
+        params,
+    ).rowcount
+    files = conn.exec_driver_sql(
+        "UPDATE assetfile SET mime = 'application/octet-stream' "
+        "WHERE lower(filename) LIKE :suffix AND lower(mime) = :wrong",
+        params,
+    ).rowcount
+    print(f"[migration-018] repaired {assets} asset and {files} assetfile .3dm mime value(s)")
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "initial_schema", _migration_001_initial_schema),
     Migration(2, "nested_folders_and_mount_sources", _migration_002_nested_folders_and_mount_sources),
@@ -893,6 +960,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(15, "operations_core", _migration_015_operations_core),
     Migration(16, "move_ledger", _migration_016_move_ledger),
     Migration(17, "drop_import_run_history", _migration_017_drop_import_run_history),
+    Migration(18, "repair_3dm_mime", _migration_018_repair_3dm_mime),
 )
 
 

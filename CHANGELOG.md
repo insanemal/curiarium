@@ -46,6 +46,26 @@ still counts `models` with `is_model_path` while the plan counts roles with
 `classify_entry`, which is the shape of disagreement this release closed for one more
 suffix.
 
+`Mf-8knv` — the rows, not the rule. 6.11.0 corrected how a `.3dm` mime is COMPUTED from
+the name, and that could not reach a `mime` column already stored: `library_scan` writes
+the column once and a re-scan never rewrites it, so every Rhino row registered before
+6.11.0 still carried the stdlib's `text/vnd.in3d.3dml`, and `routers/asset_files.py`
+served it as the `Content-Type` — a Rhino binary framed as 3DML markup in the app's own
+origin. **Migration 18 is a numbered DATA migration, not a scan.** The wrong value is a
+column derived from the filename, so the repair is one bounded, exact, guarded
+`UPDATE ... WHERE lower(filename) LIKE '%.3dm' AND lower(mime) = 'text/vnd.in3d.3dml'`;
+a filesystem walk could not repair a row whose file is `missing_since` — the row is what
+is wrong — and it would re-read the whole library at boot to fix a column. It runs on
+BOTH `asset.mime` and `assetfile.mime`, because the route serves `AssetFile.mime` for
+supporting and prepared files and those carried the same derived value and the same
+pre-6.11.0 fallthrough. **The guard is the exact wrong value, on a name lowercased on
+both sides,** so a row whose mime came from a declared `Content-Type` — or one a future
+release types better, such as `model/vnd.rhino` — is never touched, and a second pass
+matches nothing. **Schema 17 → 18; the ledger is append-only,** so 1-17 are untouched
+and a re-applied 18 rewrites nothing. **`library_scan` is deliberately not changed:** a
+re-scan never rewrites `mime`, and 3 of the 5 `mime` writers store a declared
+`Content-Type` that a recompute would clobber.
+
 ## [6.11.0] — 2026-12-08
 
 `Mf-56hi` — one suffix, measured end to end. A Rhino `.3dm` had been a model to the
