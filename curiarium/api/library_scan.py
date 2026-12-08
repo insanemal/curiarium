@@ -174,10 +174,12 @@ MAX_REPORTED_FAILURES = 100
 # The model extensions the import door accepts, minus the archive: a `.zip` is a
 # container, never a bundle member. This is NOT `file_utils.MODEL_SUFFIXES`, which
 # is the five mime-backed suffixes `is_model_path` answers with: the detect side
-# also carries .lbrn/.lbrn2/.3dm and omits .obj. `.3dm` is a model here and NOT
-# for `is_model_path` (Mf-56hi): the door accepts a Rhino document and the census
-# counts it a member model, while no slicer opens one, and `is_model_path` gates
-# covers and `KIND_MODEL` - the two questions have deliberately different answers.
+# also carries .lbrn/.lbrn2/.3dm, and `.obj` is the one suffix in BOTH tables since
+# 6.12.0 (`Mf-m378`), when the door started accepting it. `.3dm` is a model here
+# and NOT for `is_model_path` (Mf-56hi): the door accepts a Rhino document and the
+# census counts it a member model, while no slicer opens one, and `is_model_path`
+# gates covers and `KIND_MODEL` - the two questions have deliberately different
+# answers.
 MODEL_SUFFIXES = frozenset(IMPORT_ALLOWED_EXTS - {".zip"})
 # Prose that can carry provenance. Deliberately short: a `.pdf` is a document,
 # not a sibling README. This is the BUNDLE-MEMBER text set, narrower than any

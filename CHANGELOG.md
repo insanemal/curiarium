@@ -4,6 +4,48 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.12.0] — 2026-12-08
+
+`Mf-m378` — the mirror image of the previous release, one suffix. A Wavefront `.obj`
+was a model to the detection row and `other` to the role census, for the same reason a
+Rhino `.3dm` had been: the import door refused the suffix and
+`library_scan.MODEL_SUFFIXES` is derived from that allow-list, so the role table could
+not see it while `proposal_engine.MODEL_EXTS` could. Nothing about the row was ever
+wrong — the engine's table had carried `.obj` from the start, and a `.obj` in a folder
+has always moved `model_count` — only the role lagged. `.obj` is now in
+`config.IMPORT_ALLOWED_EXTS` and in `IMPORT_EXT_PRIORITY` at index 2 (weight 70, between
+`.stl` at 80 and `.step` at 60), and so in `MODEL_SUFFIXES`, `classify_entry`, a create
+plan's `groups[].models` and its `by_role` at once. **Why index 2:** the priority list
+is what `import_resolvers.score_download_url` awards a link, so a mesh belongs above the
+CAD interchange formats and below the two print-native ones — appended last it would
+score 10 and lose to a `.zip` that merely *contains* a model.
+
+**What did NOT move, and why that is the point.** `.obj` was already in
+`DEFAULT_MOUNT_IMPORT_EXTS` (so `NAMING_EXTS` is unchanged and a display name still
+loses the extension), already a row in `file_utils.MODEL_MIME_BY_SUFFIX` (so
+`scripts/check_model_table.py`'s EQUALITY pin and the web slicer AFFORDANCE sets stay
+as they are), and already in `proposal_engine.MODEL_EXTS`. No `MIMETYPE_OVERRIDES` row
+was added for it either: unlike `.3dm`, the stdlib is honest about this one —
+`mimetypes.init(files=[])` answers `('model/obj', None)` — so the model table picks the
+suffix up through the ordinary path. `.obj` is therefore the one suffix in BOTH
+`file_utils.MODEL_MIME_BY_SUFFIX` and `library_scan.MODEL_SUFFIXES`: a slicer format and
+an imported model, the two questions answering the same way. No schema (17), migration,
+route, audit action or rule-set digest moved.
+
+On the web the role mirror (`MEMBER_MODEL_EXTS`) gained `obj`, and `UPLOAD_ACCEPT`
+gained the suffix — `SCAN_EXTS` already had it, which is the exact inverse of the `.3dm`
+picker finding in 6.11.0: this time the folder door accepted a file the Files picker
+did not. The Files picker is now pinned by NAME rather than structurally, so a missing
+suffix reds instead of drifting.
+
+**This supersedes the "Report-only, not fixed here: `.obj` ..." paragraph at the end of
+the 6.11.0 section.** That paragraph stays in place as history — it was true when it
+was written — and its other two observations still stand: `proposal_engine.MODEL_EXTS`
+keeps its deliberate wider set (`.scad`, `.lys`), and `archive_service.listing_groups`
+still counts `models` with `is_model_path` while the plan counts roles with
+`classify_entry`, which is the shape of disagreement this release closed for one more
+suffix.
+
 ## [6.11.0] — 2026-12-08
 
 `Mf-56hi` — one suffix, measured end to end. A Rhino `.3dm` had been a model to the

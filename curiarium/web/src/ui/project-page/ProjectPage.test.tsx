@@ -1534,7 +1534,13 @@ describe("ProjectPage documents and kind mix", () => {
     expect(gridState.received?.projectAssetCount).toBe(4);
   });
 
-  it("a .obj member is the grid's Other row, never a page model count", async () => {
+  it("forwards a .obj member to the grid as an ordinary member", async () => {
+    // This page renders no kind sections and no kind count of its own
+    // (`project-kind-mix` does not exist here), so the role question belongs to
+    // `ProjectContents.test.tsx` (which sections a member lands in) and to
+    // `test_bundle_service.py` (what the classifier calls it). What this witness
+    // can honestly pin is that a `.obj` is forwarded like any other member and
+    // that the page's total is the project's own.
     const withObj = [
       ...members,
       makeAsset({
@@ -1552,8 +1558,8 @@ describe("ProjectPage documents and kind mix", () => {
     renderPage({ project: makeProject({ asset_count: 4 }) });
     await awaitMembers();
 
+    expect(gridState.received?.projectAssetCount).toBe(4);
     expect(screen.queryByTestId("project-kind-mix")).toBeNull();
-    expect(screen.queryByText(/other file/)).toBeNull();
     expect(screen.queryByRole("heading", { name: "Documents" })).toBeNull();
   });
 

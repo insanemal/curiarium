@@ -203,14 +203,15 @@ def test_the_engine_imports_no_app_module() -> None:
 def test_the_engine_model_table_is_a_deliberate_superset() -> None:
     """Containment, not equality: the proposal may name a payload no importer accepts.
 
-    The engine answers "what is in this folder", so a `.obj`, `.scad` or `.lys` file is
-    real payload even though no importer here accepts it - that difference is exactly
-    what the proposals exist to expose. Since 6.11.0 a Rhino `.3dm` is no longer an
-    example of that: the import door accepts it, so it is in
-    `library_scan.MODEL_SUFFIXES` too (Mf-56hi). `curiarium/scripts/check_model_table.py`
-    pins EQUALITY for the four copies that must agree with
-    `file_utils.MODEL_MIME_BY_SUFFIX`; this set is not one of them and that gate must
-    not be widened to cover it.
+    The engine answers "what is in this folder", so a `.scad` or `.lys` file is real
+    payload even though no importer here accepts it - that difference is exactly what
+    the proposals exist to expose. Since 6.11.0 a Rhino `.3dm` is no longer an example
+    of that: the import door accepts it, so it is in `library_scan.MODEL_SUFFIXES` too
+    (Mf-56hi). Neither is a `.obj` since 6.12.0 (`Mf-m378`), for the same reason: the
+    door accepts it, so it is in the derived table both sides read.
+    `curiarium/scripts/check_model_table.py` pins EQUALITY for the four copies that
+    must agree with `file_utils.MODEL_MIME_BY_SUFFIX`; this set is not one of them and
+    that gate must not be widened to cover it.
     """
     assert library_scan.MODEL_SUFFIXES <= proposal_engine.MODEL_EXTS, (
         "the engine must accept every suffix the app imports, or a proposal would deny a "
@@ -220,8 +221,12 @@ def test_the_engine_model_table_is_a_deliberate_superset() -> None:
         ".3dm is an imported model since 6.11.0 (Mf-56hi): the door accepts a Rhino "
         "document, so the engine's set must contain it via containment, not as a wider row"
     )
+    assert ".obj" in library_scan.MODEL_SUFFIXES, (
+        ".obj is an imported model since 6.12.0 (Mf-m378): the door accepts a Wavefront "
+        "mesh, so the engine's set must contain it via containment, not as a wider row"
+    )
     wider = proposal_engine.MODEL_EXTS - library_scan.MODEL_SUFFIXES
-    for suffix in (".obj", ".scad", ".lys"):
+    for suffix in (".scad", ".lys"):
         assert suffix in wider, (
             f"{suffix} must stay in the engine's wider table: it is a real payload with no "
             f"importer, which is the case this table is wider for"

@@ -3,7 +3,7 @@ import type { UploadEntry } from "../../lib/uploadTree";
 /** Everything the library accepts, in one place: the pickers' `accept` list
  *  used to be duplicated between the header bar and the project attacher. */
 export const UPLOAD_ACCEPT =
-  ".png,.jpg,.jpeg,.webp,.bmp,.gif,.svg,.stl,.step,.stp,.3mf,.3dm,.lbrn,.lbrn2,.zip";
+  ".png,.jpg,.jpeg,.webp,.bmp,.gif,.svg,.stl,.step,.stp,.3mf,.3dm,.obj,.lbrn,.lbrn2,.zip";
 
 /** A zip-only picker: the member choice happens in the shared prompt. */
 export const ZIP_ACCEPT = ".zip";

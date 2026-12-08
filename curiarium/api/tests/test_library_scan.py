@@ -1675,6 +1675,20 @@ LIVE_ELECTRONICS_FILES = [
     [
         pytest.param(["solo.stl"], ["solo.stl"], set(), {"solo.stl": "solo"}, id="unique-stem"),
         pytest.param(
+            ["solo.obj"],
+            ["solo.obj"],
+            set(),
+            {"solo.obj": "solo"},
+            id="obj-drops-its-extension",
+        ),
+        pytest.param(
+            ["part.stl", "part.obj"],
+            ["part.stl", "part.obj"],
+            set(),
+            {"part.stl": "part (stl)", "part.obj": "part (obj)"},
+            id="obj-collides-with-stl",
+        ),
+        pytest.param(
             ["part.stl", "part.3mf", "part.step"],
             ["part.stl", "part.3mf", "part.step"],
             set(),
@@ -1803,6 +1817,8 @@ def test_the_suffix_tables_are_the_shared_ones() -> None:
         ("part.STL", library_scan.MODEL),
         ("part.3MF", library_scan.MODEL),
         ("part.3dm", library_scan.MODEL),
+        ("part.obj", library_scan.MODEL),
+        ("part.OBJ", library_scan.MODEL),
         ("part.step", library_scan.MODEL),
         ("bundle.zip", library_scan.ARCHIVE),
         ("bundle.ZIP", library_scan.ARCHIVE),

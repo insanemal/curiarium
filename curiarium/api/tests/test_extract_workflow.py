@@ -403,6 +403,27 @@ def test_a_rhino_document_extracts_as_a_model_with_the_honest_mime(
     assert library_scan.classify_entry(row.storage_path or "", row.size) == library_scan.MODEL
 
 
+def test_an_obj_model_extracts_with_the_model_mime(
+    client: TestClient, storage: Path
+) -> None:
+    """Mf-m378, end to end: an extracted `.obj` stores `model/obj` and classifies as a model.
+
+    The model table answers for this suffix, not the host's mime table (which the
+    slim image answers as `application/octet-stream`) and not a stdlib guess: the
+    row proves which one won, and the scan must read the same row as a model. The
+    contrast with the `.3dm` case above is the point - that suffix needed an
+    override, this one did not.
+    """
+    write_zip(storage / "Obj.zip", {"part.stl": STL_BYTES, "plate.obj": b"v\n"})
+
+    run_extract(client, "Obj.zip")
+
+    with Session(engine) as session:
+        row = session.exec(select(Asset).where(Asset.storage_path == "Obj/plate.obj")).one()
+    assert row.mime == "model/obj", "the model table answers, not a stdlib or host guess"
+    assert library_scan.classify_entry(row.storage_path or "", row.size) == library_scan.MODEL
+
+
 # --- 3: a second extract is the idempotent answer ---------------------------
 
 

@@ -479,17 +479,23 @@ RHINO_GRIP = "import/RhinoGrip"
 def test_the_row_and_the_plan_it_previews_count_the_same_models(
     client: TestClient, contributor: Actor, isolated_storage: Path
 ) -> None:
-    """Mf-56hi: the owner's disagreement, asserted as one chain on one fixture.
+    """One chain on one fixture: the row and the plan it previews cannot disagree.
 
     The row's `model_count` is the proposal engine's `facts.models`; the create
     plan's `groups[].models` and `by_role["model"]` are `classify_entry`'s answer.
-    Before this ticket a folder holding a `.3dm` read (2, 1, 1) - the row counted
-    a model the review of the same folder did not - which is how 794 and 793 sat
-    in the same library for months. Asserting the two sides SEPARATELY is what
-    let them drift, so this pins them equal on one fixture or nothing.
+    A folder holding a `.3dm` read (2, 1, 1) before `Mf-56hi` - the row counted a
+    model the review of the same folder did not - which is how 794 and 793 sat in
+    the same library for months. With this fixture's `.obj` added the same split
+    read (3, 3, 2) at HEAD before `Mf-m378`: the row counted the `.obj` (the
+    engine's table had always carried it) and the plan did not, because the import
+    door refused the suffix the role table is derived from. Asserting the two
+    sides SEPARATELY is what let them drift, so this pins them equal on one
+    fixture or nothing - the `.3dm` leg moved in 6.11.0 and the `.obj` leg in
+    6.12.0, on the same chain.
     """
     write_file(isolated_storage / "import" / "RhinoGrip" / "body.stl", STL_BYTES)
     write_file(isolated_storage / "import" / "RhinoGrip" / "lid.3dm", b"3dm")
+    write_file(isolated_storage / "import" / "RhinoGrip" / "plate.obj", b"v\n")
     write_text(isolated_storage / "import" / "RhinoGrip" / "notes.txt", "print at 0.2mm\n")
     scan()
 
@@ -509,19 +515,23 @@ def test_the_row_and_the_plan_it_previews_count_the_same_models(
     detected = row["model_count"]  # the engine's own census
     grouped = sum(group["models"] for group in review["groups"])
     census = review["by_role"]["model"]
-    assert (detected, grouped, census) == (2, 2, 2), (
-        "before Mf-56hi this fixture read (2, 1, 1): the row counted the .3dm a model "
-        "and the review of the same folder did not"
+    assert (detected, grouped, census) == (3, 3, 3), (
+        "before Mf-56hi this fixture read (2, 1, 1) for the .3dm leg, and before "
+        "Mf-m378 (3, 3, 2) for the .obj leg: the row counted a suffix the plan did not"
     )
-    assert review["members"] == 3
+    assert review["members"] == 4
 
     with Session(engine) as session:
         members = bundle_service.members_of(
             RHINO_GRIP, bundle_service.registered_assets(session, RHINO_GRIP)
         )
-    assert "lid.3dm" in [
-        entry.rel_path for entry in members.by_role(library_scan.MODEL)
-    ], "the .3dm is a MEMBER of the plan's model set, not merely a counted row"
+    planned_models = [entry.rel_path for entry in members.by_role(library_scan.MODEL)]
+    assert "lid.3dm" in planned_models, (
+        "the .3dm is a MEMBER of the plan's model set, not merely a counted row"
+    )
+    assert "plate.obj" in planned_models, (
+        "the .obj is a MEMBER of the plan's model set since 6.12.0 (Mf-m378)"
+    )
 
 
 def test_a_viewer_can_read_the_report_but_cannot_create_or_dismiss(

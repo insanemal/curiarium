@@ -6,6 +6,8 @@ the module that owns them. They moved here from the bundle detector's tests with
 the helpers themselves.
 """
 
+import mimetypes
+
 import pytest
 from fastapi import HTTPException
 
@@ -102,3 +104,51 @@ def test_declared_media_type_refuses_to_preview_a_rhino_document() -> None:
         == "application/octet-stream"
     )
     assert asset_file_service.preview_media_type("application/octet-stream", "x.3dm") is None
+
+
+# --- the import door and the honest mime (Mf-m378) --------------------------
+
+
+def test_build_import_filename_accepts_an_obj_model() -> None:
+    """Mf-m378: the door takes `.obj` from the URL and from a caller's override."""
+    assert (
+        file_utils.build_import_filename("https://example.test/files/part.obj", {}, None)
+        == "part.obj"
+    )
+    assert (
+        file_utils.build_import_filename("https://example.test/download", {}, "plate.obj")
+        == "plate.obj"
+    )
+
+
+def test_the_stdlib_is_honest_about_obj_and_wrong_about_3dm() -> None:
+    """Two suffixes, two mime stories, and only one of them needs correcting.
+
+    Measured on Python 3.14.10 with ``mimetypes.init(files=[])``: the built-in table
+    answers ``('model/obj', None)`` for ``.obj`` and ``('text/vnd.in3d.3dml', None)``
+    for ``.3dm``. The published ``python:3.12-slim`` image answers
+    ``application/octet-stream`` for ``.obj`` (an older built-in table, no
+    /etc/mime.types), which is exactly why ``MODEL_MIME_BY_SUFFIX`` answers first: a
+    ``.obj`` stores, downloads and serves as ``model/obj`` whatever the host's mime
+    table says, and no ``MIMETYPE_OVERRIDES`` row is needed for it. ``.3dm`` is the
+    contrast - the stdlib is confidently wrong about it, so ``MIMETYPE_OVERRIDES``
+    corrects it to ``application/octet-stream``.
+
+    ``mimetypes.init`` mutates process-global state, so the measured answers are read
+    inside a ``try`` and the host default is restored in the ``finally``; otherwise
+    every later test in this process would see a table without /etc/mime.types.
+    """
+    assert file_utils.guess_mime_from_path("x.obj") == "model/obj"
+    assert file_utils.MIMETYPE_OVERRIDES == {".3dm": "application/octet-stream"}, (
+        "exactly one row: `.obj` is honest, so it must never be listed here"
+    )
+    try:
+        mimetypes.init(files=[])
+        assert mimetypes.guess_type("x.obj") == ("model/obj", None), (
+            "the stdlib is honest about `.obj` on the measured interpreter"
+        )
+        assert mimetypes.guess_type("x.3dm") == ("text/vnd.in3d.3dml", None), (
+            "and confidently wrong about `.3dm` - that is what the override corrects"
+        )
+    finally:
+        mimetypes.init()

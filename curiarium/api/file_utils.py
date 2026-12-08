@@ -27,8 +27,9 @@ from config import IMPORT_ALLOWED_EXTS
 # `web/src/lib/zipUtils.ts` writes into an archive; `scripts/check_model_table.py`
 # refuses the build when the copies drift. The set is NOT
 # `bundle_detect.MODEL_SUFFIXES`, and must not become it: detection's set also
-# carries .lbrn/.lbrn2 and omits .obj, and detection is the thing this whole
-# area of the codebase refuses to consult.
+# carries .lbrn/.lbrn2/.3dm (`.obj` is the one suffix in both tables since
+# 6.12.0, `Mf-m378`, when the import door started accepting it), and detection
+# is the thing this whole area of the codebase refuses to consult.
 #
 # A suffix can be a model for the import door and the role census without being
 # a row here: `.3dm` is accepted (Mf-56hi) and counted a model by

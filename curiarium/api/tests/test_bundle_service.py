@@ -7997,19 +7997,24 @@ def test_a_project_create_refuses_a_cover_outside_its_member_set(
     assert len(honest.members) == 16, "fifteen models plus the preview that is the cover"
 
 
-def test_an_obj_file_is_a_member_with_role_other(
+def test_an_obj_file_is_a_member_model(
     client: TestClient, isolated_storage: Path
 ) -> None:
-    """The ``.obj`` ruling, measured: registrable, a MEMBER, and ``other`` to the classifier.
+    """The ``.obj`` ruling, measured: registrable, a MEMBER, and ``model`` to the classifier.
 
-    The engine's own `MODEL_EXTS` calls ``.obj`` a model, so the row's
-    ``model_count`` counts it; the ONE classifier ``library_scan.classify_entry``
-    calls it ``other``, and that is the role the created project records. The two
-    answers are pinned side by side on purpose: the row is the engine's measurement
-    and the member role is the classifier's answer.
+    The asymmetry this witness closes is not a row/role disagreement any more: the
+    row always counted a ``.obj`` because the engine's own `MODEL_EXTS` carried it,
+    and only the ROLE sat behind - the import door refused the suffix, and
+    ``library_scan.MODEL_SUFFIXES`` is derived from that allow-list. Since 6.12.0
+    (`Mf-m378`) the door accepts it, so the ONE classifier
+    ``library_scan.classify_entry`` calls it ``model`` and the row never moved. Both
+    halves are pinned side by side: the row is the engine's measurement, the member
+    role is the classifier's answer, and they now agree.
 
     Mutation (run, then restored): filter ``_members_of`` with any suffix table and
-    the member count and the role map below red.
+    the member count and the role map below red; drop ``.obj`` from
+    ``IMPORT_ALLOWED_EXTS`` and the role map, ``registered_model_paths`` and the
+    classifier assertion red while the row's ``model_count`` stays put.
     """
     write_file(isolated_storage / "Obj Thing" / "part.stl", STL_BYTES)
     write_file(isolated_storage / "Obj Thing" / "part.obj", b"v\n")
@@ -8018,11 +8023,11 @@ def test_an_obj_file_is_a_member_with_role_other(
     scan()
     headers = auth_header(client)
 
-    # The engine's model table and the classifier disagree about `.obj`: the row's
-    # engine measurement counts it, while the ROLE the project records is the
-    # classifier's answer, `other`.
+    # The engine's model table always counted `.obj`, and since 6.12.0 the ROLE the
+    # project records is the same answer: the door accepts the suffix, so
+    # `library_scan`'s derived table carries it. Neither half is a second table.
     assert ".obj" in file_utils.MODEL_SUFFIXES
-    assert library_scan.classify_entry("part.obj", 2) == library_scan.OTHER
+    assert library_scan.classify_entry("part.obj", 2) == library_scan.MODEL
     row = row_for(detect(client, headers), "Obj Thing")
 
     assert (row["model_count"], row["image_count"], row["other_count"]) == (2, 1, 0), (
@@ -8032,17 +8037,18 @@ def test_an_obj_file_is_a_member_with_role_other(
     created = create(client, headers, [{"key": "Obj Thing"}])
 
     assert created["results"][0]["assets_added"] == 4, (
-        "an `.obj` is a MEMBER now (Mf-7oow): four files, one of them `other`"
+        "an `.obj` is a MEMBER (Mf-7oow): four files - two models, the preview and the document"
     )
     assert project_storage_paths(created["results"][0]["project_id"]) == {
         "Obj Thing/part.stl",
         "Obj Thing/part.obj",
         "Obj Thing/cover.jpg",
         "Obj Thing/notes.txt",
-    }, "the model, the preview, the .obj and the document - and the `.obj` is still not a model"
-    assert registered_model_paths("Obj Thing") == {"Obj Thing/part.stl"}, (
-        "the MODEL question is unchanged: `file_utils.MODEL_SUFFIXES` is not this answer"
-    )
+    }, "the model, the preview, the .obj and the document - all four registered"
+    assert registered_model_paths("Obj Thing") == {
+        "Obj Thing/part.stl",
+        "Obj Thing/part.obj",
+    }, "the MODEL question follows the same derivation as the role: both .obj and .stl"
     assert registered_asset_paths("Obj Thing") == {
         "Obj Thing/part.stl",
         "Obj Thing/part.obj",
@@ -8056,7 +8062,7 @@ def test_an_obj_file_is_a_member_with_role_other(
 
     assert {entry.rel_path: entry.role for entry in member_set.entries} == {
         "part.stl": library_scan.MODEL,
-        "part.obj": library_scan.OTHER,
+        "part.obj": library_scan.MODEL,
         "cover.jpg": library_scan.IMAGE,
         "notes.txt": library_scan.TEXT,
     }, "the project holds what the row counted, role for role"
@@ -8072,8 +8078,8 @@ def test_the_member_roles_are_the_classifiers_own(
     suffix added to (or dropped from) any detector table moves this witness instead of
     silently changing what a project holds:
 
-    * model   - ``.stl .3mf .step .stp .3dm .lbrn .lbrn2`` (the import allow-list minus
-      the archive);
+    * model   - ``.stl .3mf .step .stp .3dm .obj .lbrn .lbrn2`` (the import allow-list
+      minus the archive);
     * image   - ``.png .jpg .jpeg .webp .bmp`` (``IMAGE_SUFFIXES``);
     * text    - ``.pdf .txt .md .html .htm .rtf`` (``BUNDLE_TEXT_EXTS``);
     * other   - a backup (``.stlbak``), a slicer project (``.scad``, ``.gcode``), and
@@ -8086,15 +8092,19 @@ def test_the_member_roles_are_the_classifiers_own(
     model - that split is how 794 and 793 sat in the same library. As of 6.11.0 the
     door accepts a Rhino document and the scan calls it a model; no slicer in this
     tree opens one, but that is an AFFORDANCE question, which this table is
-    deliberately not allowed to encode.
+    deliberately not allowed to encode. It moved again, the same way and for the
+    same reason, with Mf-m378 (6.12.0): ``.obj`` was ``other`` here while the row
+    counted it, and the door now accepts the suffix, so it is a member model. The
+    two are the mirror image of each other, and ``.obj`` is the one suffix both
+    ``file_utils.MODEL_MIME_BY_SUFFIX`` and ``library_scan.MODEL_SUFFIXES`` carry.
 
     Mutation (each run, then restored): answer ``other`` for a ``.pdf`` and the text
     tally reds; add ``.txt`` to ``IMAGE_SUFFIXES`` and both the text and image tallies
     red; drop the ``.zip`` arm from ``classify_entry`` and the archive tally reds; drop
-    ``.3dm`` from ``IMPORT_ALLOWED_EXTS`` and the model and other tallies red together,
-    which is the drift this witness moved to stop; filter ``_members_of`` by a suffix
-    table and the member-set equality reds with the ``other`` and ``archive`` files
-    missing.
+    ``.3dm`` or ``.obj`` from ``IMPORT_ALLOWED_EXTS`` and the model and other tallies
+    red together, which is the drift this witness moved to stop; filter ``_members_of``
+    by a suffix table and the member-set equality reds with the ``other`` and
+    ``archive`` files missing.
     """
     roles = {
         "part.stl": library_scan.MODEL,
@@ -8104,6 +8114,7 @@ def test_the_member_roles_are_the_classifiers_own(
         "part.stp": library_scan.MODEL,
         "part.lbrn": library_scan.MODEL,
         "part.lbrn2": library_scan.MODEL,
+        "part.obj": library_scan.MODEL,
         "render.png": library_scan.IMAGE,
         "render.jpg": library_scan.IMAGE,
         "render.jpeg": library_scan.IMAGE,
@@ -8140,7 +8151,7 @@ def test_the_member_roles_are_the_classifiers_own(
     for entry in member_set.entries:
         tallies[entry.role] = tallies.get(entry.role, 0) + 1
     assert tallies == {
-        library_scan.MODEL: 7,
+        library_scan.MODEL: 8,
         library_scan.IMAGE: 5,
         library_scan.TEXT: 6,
         library_scan.OTHER: 4,

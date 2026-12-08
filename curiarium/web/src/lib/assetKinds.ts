@@ -60,10 +60,11 @@ export const DOCUMENT_EXTS: ReadonlySet<string> = new Set([
  * above, and deliberately so: those two gate slicer and gallery AFFORDANCES
  * (what this browser can open or paint), while the tables below mirror the ROLE
  * the backend stamped on a member. The two questions have different answers -
- * `.obj` opens in a slicer yet the backend calls it `other`, `.lbrn` is a
- * `model` no slicer here opens, `.3dm` is a member model since 6.11.0 that no
- * slicer here opens either, and `.gif`/`.svg` paint in the gallery yet are
- * `other` files. Do not "unify" them with the affordance sets: a shared table
+ * `.lbrn`/`.lbrn2` and `.3dm` are `model` roles no slicer here opens, and
+ * `.gif`/`.svg` paint in the gallery yet are `other` files. `.obj` is the one
+ * suffix both questions now answer the same way: the import door accepts it
+ * since 6.12.0 (`Mf-m378`), so it is a member `model` as well as a slicer
+ * format. Do not "unify" the tables with the affordance sets: a shared table
  * would have to lie to one caller or the other.
  */
 
@@ -78,6 +79,7 @@ export const MEMBER_MODEL_EXTS: ReadonlySet<string> = new Set([
   "step",
   "stp",
   "3dm",
+  "obj",
   "lbrn",
   "lbrn2",
 ]);

@@ -347,6 +347,41 @@ describe("AddFilesControl sources", () => {
       view.unmount();
     }
   });
+
+  it("accepts every suffix the picker advertises, by name", () => {
+    // `UPLOAD_ACCEPT` used to be pinned only structurally (`accept^=".png"`),
+    // which is how `.3dm` drifted out of it while the folder door took the file.
+    // This is the by-name pin: a literal list, so dropping an entry reds here.
+    const { container } = render(
+      <RealUploaderHarness folderId="folder-12" label="Engineering" />,
+    );
+    openDialog();
+    const input =
+      container.querySelector<HTMLInputElement>('input[type="file"][accept^=".png"]') ??
+      document.querySelector<HTMLInputElement>('input[type="file"][accept^=".png"]');
+    expect(input, "the Files picker is not rendered").not.toBeNull();
+    const accepted = (input?.getAttribute("accept") ?? "").split(",");
+    for (const ext of [
+      ".png",
+      ".jpg",
+      ".jpeg",
+      ".webp",
+      ".bmp",
+      ".gif",
+      ".svg",
+      ".stl",
+      ".step",
+      ".stp",
+      ".3mf",
+      ".3dm",
+      ".obj",
+      ".lbrn",
+      ".lbrn2",
+      ".zip",
+    ]) {
+      expect(accepted, `the Files picker does not accept ${ext}`).toContain(ext);
+    }
+  });
 });
 
 describe("AddFilesControl staging", () => {

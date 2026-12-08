@@ -3534,8 +3534,13 @@ otherwise one unparseable README makes a perfectly good bundle unusable.
     tables are two - `library_scan.MODEL_SUFFIXES` (`library_scan.py:163`) and
     `file_utils.MODEL_SUFFIXES` (`file_utils.py:44`, the one
     `check_model_table.py` guards) - and the ATTACH table is deleted. The `.lbrn` /
-    `.obj` ruling is unchanged and is carried by `library_scan.classify_entry`
-    (`:261`) plus `library_scan.is_counted_model` (`:302`).**
+    `.lbrn2` half of that ruling stands: `classify_entry` answers `model` for both,
+    so both are members. The `.obj` half is superseded by `Mf-m378` (6.12.0): the
+    import door accepts the suffix now, `library_scan.MODEL_SUFFIXES` is derived
+    from that allow-list, so `classify_entry` answers `model` for a `.obj` and it
+    is a member like any other model. The rule is carried by
+    `library_scan.classify_entry` (`:261`) plus `library_scan.is_counted_model`
+    (`:302`) either way.**
 
     **The cover invariant: by construction, plus a belt.** The row's cover and the
     create's cover are one expression now. `_report_row` answers
@@ -3824,15 +3829,15 @@ otherwise one unparseable README makes a perfectly good bundle unusable.
     resolved, which is the same rule by a different route. `bundle_detect` is not
     modified: its tables stay model-side, for shape inference and cover previews.
 
-    **The role table, as measured.** `model` = `.stl .3mf .step .stp .3dm .lbrn
+    **The role table, as measured.** `model` = `.stl .3mf .step .stp .3dm .obj .lbrn
     .lbrn2`; `image` = `.png .jpg .jpeg .webp .bmp` (`library_scan.IMAGE_SUFFIXES`,
     suffix only, no mime guessing); `text` = `.pdf .txt .md .html .htm .rtf`
     (`BUNDLE_TEXT_EXTS`); `archive` = `.zip`; `other` = everything else, including
-    `.stlbak`, `.obj`, `.scad`, `.gcode` and any unknown extension. `.3dm` sits in
-    `model` again since 6.11.0 (`Mf-56hi`) - Decision 32's thesis is TRUE for it,
-    and the paragraph closing that decision records why it briefly was not. Two
-    rulings inside that table are deliberate and recorded because a reader will
-    otherwise read them as bugs:
+    `.stlbak`, `.scad`, `.gcode` and any unknown extension. `.3dm` sits in
+    `model` again since 6.11.0 (`Mf-56hi`) and `.obj` since 6.12.0 (`Mf-m378`) -
+    Decision 32's thesis is TRUE for both, and the paragraph closing that decision
+    records why it briefly was not. Two rulings inside that table are deliberate
+    and recorded because a reader will otherwise read them as bugs:
 
     * **`.stlbak` is a member with role `other`.** It is a BACKUP, not a part: it is
       visible in the project, it is counted, and it is never a model, never a group
@@ -3892,6 +3897,25 @@ otherwise one unparseable README makes a perfectly good bundle unusable.
     corrected at the same time to `application/octet-stream`, so the download
     claims nothing and the preview frame refuses it instead of rendering markup
     as `text/plain`.
+
+    **Its mirror image, and the one suffix both tables carry** (`Mf-m378`,
+    6.12.0). The same class of defect as `Mf-56hi`, the other way round: the ROW
+    always counted a `.obj` - the proposal engine's `MODEL_EXTS` had carried it
+    from the start - while the role census called it `other`, because the import
+    door refused the suffix and `library_scan.MODEL_SUFFIXES` is derived from that
+    allow-list. Nothing about the row was ever wrong; only the role lagged. The
+    door now accepts `.obj`, `classify_entry` answers `model` for it, and the row
+    and the plan of the same folder agree again. `.obj` is also the one suffix in
+    BOTH `file_utils.MODEL_MIME_BY_SUFFIX` and `library_scan.MODEL_SUFFIXES`: it is
+    a slicer format (so it belongs in the mime table and the web AFFORDANCE sets)
+    AND an imported model (so it belongs in the derived role table) - the two
+    questions agree for it and for no other suffix. The stdlib was already honest
+    about it (`mimetypes.init(files=[])` answers `('model/obj', None)`), so no
+    `MIMETYPE_OVERRIDES` row was added; that table still holds exactly one entry,
+    for `.3dm`. A sibling `.mtl` is a member with role `other` - membership has no
+    suffix table, so nothing drops it - but no loader in this tree consumes one, so
+    an `.obj` is usable without it; the MOUNT door refuses `.mtl`, which is a
+    separate ticket and not a reason to hold this one.
 
 33. **The detector decides what a listing IS; the proposal engine decides what a
     folder COULD become, and they are different modules with different purity

@@ -163,14 +163,15 @@ describe("ProjectContents sections", () => {
     }
   });
 
-  it("a .obj member is in Other, never in Models", () => {
+  it("a .obj member is in Models, never in Other", () => {
     const obj = makeAsset("figure.obj");
     renderContents({ members: [obj] });
 
-    // `.obj` opens in a slicer yet the backend's role table calls it `other`:
-    // the page follows the backend, not the affordance.
-    expect(section("models")).toBeNull();
-    expect(section("other")?.querySelector(`[data-asset-id="${obj.id}"]`)).toBeTruthy();
+    // `.obj` is a member `model` since 6.12.0 (`Mf-m378`): the import door
+    // accepts the suffix, so the backend's role table calls it `model`. The page
+    // follows the backend's role table, not the slicer affordance alone.
+    expect(section("models")?.querySelector(`[data-asset-id="${obj.id}"]`)).toBeTruthy();
+    expect(section("other")).toBeNull();
   });
 });
 

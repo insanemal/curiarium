@@ -181,8 +181,6 @@ describe("classifyMemberRole", () => {
   }
 
   it("gives the backend's role where the affordance predicates disagree", () => {
-    // `.obj` opens in a slicer, but `classify_entry` calls it `other`.
-    expect(roleOf("scan.obj")).toBe("other");
     // LightBurn files are `model` to the backend, though no slicer here opens them.
     expect(roleOf("sign.lbrn")).toBe("model");
     expect(roleOf("sign.lbrn2")).toBe("model");
@@ -205,11 +203,14 @@ describe("classifyMemberRole", () => {
     expect(roleOf("photo.png")).toBe("image");
     expect(roleOf("body.stl")).toBe("model");
     expect(roleOf("sign.3mf")).toBe("model");
+    // `.obj` is no longer a disagreement: the import door accepts it since
+    // 6.12.0 (`Mf-m378`), so the slicer format and the member role agree.
+    expect(roleOf("scan.obj")).toBe("model");
   });
 
   it("decides by extension, case-insensitively, and never by mime", () => {
     expect(roleOf("MODEL.STL")).toBe("model");
-    expect(roleOf("SCAN.OBJ")).toBe("other");
+    expect(roleOf("SCAN.OBJ")).toBe("model");
     expect(roleOf("BACKUP.ZIP")).toBe("archive");
     // A truthful `image/png` mime cannot promote a `.gif`, and a lying one
     // cannot promote a suffix the table does not hold.
