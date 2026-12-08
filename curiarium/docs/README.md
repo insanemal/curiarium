@@ -40,6 +40,7 @@ What is authoritative, what is historical, and what to read when.
 | [0015](adr/0015-review-is-one-queue-with-no-direct-write-path.md) | A create is one queue with no direct write path: `POST /bundles/create` is deleted and a confirmed detection row is a `create-project` plan |
 | [0016](adr/0016-settings-is-an-index-and-drafts-are-guarded.md) | Settings is one table rendered as an index of real links, its drafts are kept and asked about rather than re-seeded, and identity is stated only by the shell |
 | [0017](adr/0017-a-planned-operation-ends-in-one-of-four-states.md) | A planned operation ends in one of four states, and "nothing to do" always states its reason and offers the door that can act |
+| [0018](adr/0018-one-suffix-vocabulary.md) | One suffix vocabulary, so a format supported by one door is supported by every door, with rendering kept as a capability rather than an acceptance rule |
 
 ## Historical — kept for provenance, describes an earlier project
 
