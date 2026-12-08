@@ -1,9 +1,12 @@
+import { IMPORTABLE_SUFFIXES, dotless, modelAndImageSuffixes } from "../../lib/extensionTable";
 import type { UploadEntry } from "../../lib/uploadTree";
 
 /** Everything the library accepts, in one place: the pickers' `accept` list
- *  used to be duplicated between the header bar and the project attacher. */
-export const UPLOAD_ACCEPT =
-  ".png,.jpg,.jpeg,.webp,.bmp,.gif,.svg,.stl,.step,.stp,.3mf,.3dm,.obj,.lbrn,.lbrn2,.zip";
+ *  used to be duplicated between the header bar and the project attacher. Now
+ *  it is every importable suffix (25), in `wire_rank` order - the order the
+ *  server weights a download URL by - so the picker starts `.3mf` and ends
+ *  `.svg`. */
+export const UPLOAD_ACCEPT = IMPORTABLE_SUFFIXES.join(",");
 
 /** A zip-only picker: the member choice happens in the shared prompt. */
 export const ZIP_ACCEPT = ".zip";
@@ -18,8 +21,11 @@ export function applyDirectoryAttributes(input: HTMLInputElement | null): void {
   input.setAttribute("directory", "");
 }
 
-/** The extensions the local-folder door accepts; other files are skipped. */
-export const SCAN_EXTS = ["stl", "3mf", "step", "stp", "3dm", "obj", "lbrn", "lbrn2"];
+/** The extensions the local-folder door accepts; other files are skipped.
+ *  24 and not 25: this is the model ∪ image rows only, because `.zip` is a
+ *  container the archive door owns, and `role=text`/`role=other` are never
+ *  importable. Dotless because the folder filter reads the name without its dot. */
+export const SCAN_EXTS: readonly string[] = dotless(modelAndImageSuffixes);
 export const SCAN_EXT_SET = new Set(SCAN_EXTS);
 
 function normalizeRelativePath(path: string): string {

@@ -1,6 +1,8 @@
 import os
 from typing import Optional
 
+from extension_policy import BLOCKED_SUFFIXES, IMPORT_PRIORITY, IMPORTABLE_SUFFIXES
+
 
 def env_int(name: str, default: int) -> int:
     try:
@@ -17,30 +19,21 @@ def env_bool(name: str, default: bool) -> bool:
     return raw.strip().lower() in {"1", "true", "yes", "y", "on"}
 
 
-IMPORT_ALLOWED_EXTS = {".stl", ".3mf", ".step", ".stp", ".3dm", ".obj", ".lbrn", ".lbrn2", ".zip"}
-IMPORT_EXT_PRIORITY = [".3mf", ".stl", ".obj", ".step", ".stp", ".3dm", ".lbrn2", ".lbrn", ".zip"]
-IMPORT_BLOCKED_EXTS = {
-    ".jpg",
-    ".jpeg",
-    ".png",
-    ".gif",
-    ".webp",
-    ".bmp",
-    ".svg",
-    ".jfif",
-    ".tif",
-    ".tiff",
-    ".css",
-    ".js",
-    ".mjs",
-    ".map",
-    ".json",
-    ".ico",
-    ".woff",
-    ".woff2",
-    ".ttf",
-    ".eot",
-}
+# The four import sets are PROJECTIONS of `extension_policy`, never their own
+# copy of the vocabulary (Mf-4yp4). One suffix has one answer per capability, and
+# four doors - the import door, the mount walk, the folder picker and the zip
+# reader - ask about the same formats; four hand-written tables answered three
+# different ways, so a `.png` was storable by three doors and refused by a
+# fourth. `extension_policy.SUFFIX_ROWS` is now the only table, and these read it.
+#
+# `IMPORT_BLOCKED_EXTS` is no longer a hand-picked deny-list: it is exactly
+# `role=other` (the 11 web-clutter suffixes a download page offers BESIDE its
+# payload). The nine images left it because they are importable now, which is the
+# point - being a suffix this server can render says nothing about whether a door
+# may store it.
+IMPORT_ALLOWED_EXTS = set(IMPORTABLE_SUFFIXES)
+IMPORT_EXT_PRIORITY = list(IMPORT_PRIORITY)
+IMPORT_BLOCKED_EXTS = set(BLOCKED_SUFFIXES)
 IMPORT_TIMEOUT_SECONDS = env_int("IMPORT_TIMEOUT_SECONDS", 30)
 IMPORT_MAX_REDIRECTS = env_int("IMPORT_MAX_REDIRECTS", 5)
 IMPORT_MAX_MB = env_int("IMPORT_MAX_MB", 512)
@@ -76,23 +69,10 @@ MOUNT_IMPORT_EXTS_RAW = os.getenv("IMPORT_MOUNT_EXTS", "").strip()
 MOUNT_IMPORT_INCLUDE_HIDDEN = env_bool("IMPORT_MOUNT_INCLUDE_HIDDEN", False)
 MOUNT_IMPORT_ENABLED = env_bool("IMPORT_MOUNT_ON_STARTUP", True)
 MOUNT_IMPORT_COPY = env_bool("IMPORT_MOUNT_COPY", True)
-DEFAULT_MOUNT_IMPORT_EXTS = {
-    ".stl",
-    ".3mf",
-    ".step",
-    ".stp",
-    ".3dm",
-    ".obj",
-    ".svg",
-    ".png",
-    ".jpg",
-    ".jpeg",
-    ".webp",
-    ".bmp",
-    ".lbrn",
-    ".lbrn2",
-    ".zip",
-}
+# The mount door's default set, projected from the same vocabulary: the door and
+# the mount walk accept the same 25 suffixes now, so an operator need not discover
+# a format the import door takes and the walk skips (`Mf-4yp4`).
+DEFAULT_MOUNT_IMPORT_EXTS = set(IMPORTABLE_SUFFIXES)
 
 # Login throttling: failures are counted per submitted username within the
 # window; each repeated lockout strike doubles the lockout, capped at the max.

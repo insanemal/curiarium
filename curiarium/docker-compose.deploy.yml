@@ -69,7 +69,7 @@ services:
       - MAKERWORLD_COOKIE=${MAKERWORLD_COOKIE:-}
       - THINGIVERSE_COOKIE=${THINGIVERSE_COOKIE:-}
       - IMPORT_MOUNT_PATH=${IMPORT_MOUNT_PATH:-}
-      - IMPORT_MOUNT_EXTS=${IMPORT_MOUNT_EXTS:-stl,3mf,step,stp,3dm,obj,svg,png,jpg,jpeg,webp,bmp,lbrn,lbrn2,zip}
+      - IMPORT_MOUNT_EXTS=${IMPORT_MOUNT_EXTS:-3mf,stl,obj,step,stp,3dm,lbrn2,lbrn,ctb,pwmx,pwma,lys,sl1,sl1s,scad,zip,png,jpg,jpeg,webp,gif,bmp,tif,tiff,svg}
       - IMPORT_MOUNT_INCLUDE_HIDDEN=${IMPORT_MOUNT_INCLUDE_HIDDEN:-false}
       - IMPORT_MOUNT_ON_STARTUP=${IMPORT_MOUNT_ON_STARTUP:-false}
       - IMPORT_MOUNT_COPY=${IMPORT_MOUNT_COPY:-true}

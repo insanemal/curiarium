@@ -99,10 +99,12 @@ function pickFiles(
   files: File[],
   kind: "files" | "zip" = "files",
 ): void {
+  // `UPLOAD_ACCEPT` is wire-rank ordered since 6.13.0 (`Mf-4yp4`), so the
+  // files picker now starts `.3mf`; `.png` is still accepted, just later.
   const selector =
     kind === "zip"
       ? 'input[type="file"][accept=".zip"]'
-      : 'input[type="file"][accept^=".png"]';
+      : 'input[type="file"][accept^=".3mf"]';
   const input = container.querySelector<HTMLInputElement>(selector);
   if (!input) throw new Error(`${kind} picker not rendered`);
   fireEvent.change(input, { target: { files } });
@@ -349,35 +351,45 @@ describe("AddFilesControl sources", () => {
   });
 
   it("accepts every suffix the picker advertises, by name", () => {
-    // `UPLOAD_ACCEPT` used to be pinned only structurally (`accept^=".png"`),
-    // which is how `.3dm` drifted out of it while the folder door took the file.
-    // This is the by-name pin: a literal list, so dropping an entry reds here.
+    // `UPLOAD_ACCEPT` used to be pinned only structurally, which is how `.3dm`
+    // drifted out of it while the folder door took the file. This is the by-name
+    // pin: all 25 importable suffixes in wire-rank order since 6.13.0
+    // (`Mf-4yp4`), so dropping an entry reds here.
     const { container } = render(
       <RealUploaderHarness folderId="folder-12" label="Engineering" />,
     );
     openDialog();
     const input =
-      container.querySelector<HTMLInputElement>('input[type="file"][accept^=".png"]') ??
-      document.querySelector<HTMLInputElement>('input[type="file"][accept^=".png"]');
+      container.querySelector<HTMLInputElement>('input[type="file"][accept^=".3mf"]') ??
+      document.querySelector<HTMLInputElement>('input[type="file"][accept^=".3mf"]');
     expect(input, "the Files picker is not rendered").not.toBeNull();
     const accepted = (input?.getAttribute("accept") ?? "").split(",");
     for (const ext of [
+      ".3mf",
+      ".stl",
+      ".obj",
+      ".step",
+      ".stp",
+      ".3dm",
+      ".lbrn2",
+      ".lbrn",
+      ".ctb",
+      ".pwmx",
+      ".pwma",
+      ".lys",
+      ".sl1",
+      ".sl1s",
+      ".scad",
+      ".zip",
       ".png",
       ".jpg",
       ".jpeg",
       ".webp",
-      ".bmp",
       ".gif",
+      ".bmp",
+      ".tif",
+      ".tiff",
       ".svg",
-      ".stl",
-      ".step",
-      ".stp",
-      ".3mf",
-      ".3dm",
-      ".obj",
-      ".lbrn",
-      ".lbrn2",
-      ".zip",
     ]) {
       expect(accepted, `the Files picker does not accept ${ext}`).toContain(ext);
     }
@@ -550,9 +562,10 @@ describe("AddFilesControl Folder… door (moved from Review)", () => {
   it("filters to supported files and names the supported extensions", async () => {
     const { container } = render(<RealUploaderHarness folderId="folder-12" label="Engineering" />);
 
-    // `.3dm` joined the accepted set in 6.11.0 (Mf-56hi) and this hint is the
-    // by-name pin on that set: a suffix added to `SCAN_EXTS` without the door
-    // actually taking the file reds here, and so does a list that drifts from it.
+    // `.3dm` joined the accepted set in 6.11.0 (Mf-56hi); the whole model ∪ image
+    // list joined the vocabulary's wire-rank order in 6.13.0 (`Mf-4yp4`). This
+    // hint is the by-name pin on that set: a suffix added to `SCAN_EXTS` without
+    // the door actually taking the file reds here, and so does a drifted list.
     pickFolder(container, ["Workshop/part.stl", "Workshop/lid.3dm", "Workshop/readme.txt"]);
 
     // Only the supported files are counted and named; the unsupported one is skipped.
@@ -560,7 +573,7 @@ describe("AddFilesControl Folder… door (moved from Review)", () => {
       "Add 2 files to Workshop",
     );
     expect(container.querySelector("[data-folder-scan-hint]")?.textContent).toContain(
-      "stl, 3mf, step, stp, 3dm, obj, lbrn, lbrn2",
+      "3mf, stl, obj, step, stp, 3dm, lbrn2, lbrn, ctb, pwmx, pwma, lys, sl1, sl1s, scad, png, jpg, jpeg, webp, gif, bmp, tif, tiff, svg",
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Add 2 files to Workshop" }));

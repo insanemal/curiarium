@@ -160,6 +160,11 @@ def test_the_shim_bootstraps_the_engine_only_through_sys_path() -> None:
 # A second dependency must be an explicit edit here, not an accident.
 ALLOWED_THIRD_PARTY = {"pypdf"}
 
+# The ONE app module the engine's top level may import: `extension_policy` is the
+# single suffix vocabulary (`Mf-4yp4`) and is pure data - zero imports, no app
+# module, no environment read - so it cannot drag the session/HTTP world in.
+ALLOWED_APP_MODULES = {"extension_policy"}
+
 
 def test_the_engine_imports_no_app_module() -> None:
     """No app import may reach the engine, and `pypdf` is its only third-party one.
@@ -168,6 +173,14 @@ def test_the_engine_imports_no_app_module() -> None:
     the session/HTTP world into a read-only walk and breaks the host tight loop;
     a second third-party dependency slipped in silently would do the same on a
     machine without it. Both are caught mechanically, at every import depth.
+
+    The one exception is `ALLOWED_APP_MODULES`, and it is not a loosening: an
+    ordinary sibling (`config`, `file_utils`, `library_scan`) imports `fastapi` or
+    `sqlalchemy` transitively at ITS top level, so importing one would make this
+    engine APP-FREE in name only while the host tight loop broke. `extension_policy`
+    is admitted because it imports nothing at all, which
+    `test_the_vocabulary_sibling_imports_nothing` proves mechanically rather than
+    taking on trust.
     """
     tree = ast.parse(ENGINE.read_text(encoding="utf-8"))
     every = set()
@@ -186,51 +199,92 @@ def test_the_engine_imports_no_app_module() -> None:
         (node.module or "").split(".")[0]
         for node in tree.body if isinstance(node, ast.ImportFrom)
     }
-    assert every & set(APP_MODULES) == set(), (
-        f"the engine imports app modules {sorted(every & set(APP_MODULES))}: they drag the "
-        f"session and HTTP world into a read-only walk and break the host tight loop"
+    assert every & set(APP_MODULES) <= ALLOWED_APP_MODULES, (
+        f"the engine imports app modules {sorted(every & set(APP_MODULES) - ALLOWED_APP_MODULES)}: "
+        f"they drag the session and HTTP world into a read-only walk and break the host tight "
+        f"loop. The only app module allowed is {sorted(ALLOWED_APP_MODULES)}, which is pure data"
     )
-    assert top_level & set(APP_MODULES) == set(), (
-        f"the engine imports app modules at module level {sorted(top_level & set(APP_MODULES))}"
+    assert top_level & set(APP_MODULES) <= ALLOWED_APP_MODULES, (
+        f"the engine imports app modules at module level "
+        f"{sorted(top_level & set(APP_MODULES) - ALLOWED_APP_MODULES)}"
     )
-    third_party = every - set(sys.stdlib_module_names)
+    # `ALLOWED_APP_MODULES` is subtracted as well: it is a repo module, not a
+    # package, and the two allow-lists answer different questions ("may this app
+    # module in?" and "may this third-party dependency in?").
+    third_party = every - set(sys.stdlib_module_names) - ALLOWED_APP_MODULES
     assert third_party <= ALLOWED_THIRD_PARTY, (
         f"the engine imports non-stdlib modules {sorted(third_party)}; the allow-list is "
         f"{sorted(ALLOWED_THIRD_PARTY)}. Add one deliberately, do not slip it in"
     )
 
 
-def test_the_engine_model_table_is_a_deliberate_superset() -> None:
-    """Containment, not equality: the proposal may name a payload no importer accepts.
+def test_the_vocabulary_sibling_imports_nothing() -> None:
+    """`extension_policy` is admitted to the engine only because it is pure data.
 
-    The engine answers "what is in this folder", so a `.scad` or `.lys` file is real
-    payload even though no importer here accepts it - that difference is exactly what
-    the proposals exist to expose. Since 6.11.0 a Rhino `.3dm` is no longer an example
-    of that: the import door accepts it, so it is in `library_scan.MODEL_SUFFIXES` too
-    (Mf-56hi). Neither is a `.obj` since 6.12.0 (`Mf-m378`), for the same reason: the
-    door accepts it, so it is in the derived table both sides read.
-    `curiarium/scripts/check_model_table.py` pins EQUALITY for the four copies that
-    must agree with `file_utils.MODEL_MIME_BY_SUFFIX`; this set is not one of them and
-    that gate must not be widened to cover it.
+    The engine needs the one suffix vocabulary (`Mf-4yp4`), and a sibling module is
+    importable by an APP-FREE engine only while it imports nothing itself. This is
+    the airtight half of the claim: zero imports at all - not even `os` - and no
+    environment read anywhere in the source, so it can never gain a `config` /
+    `file_utils` / `library_scan` dependency or an `os.getenv` default that would
+    make the engine's own claim false while the engine alone still passed.
+    Mutation: `from config import IMPORT_ALLOWED_EXTS` or an `os.getenv(...)` row
+    here, and the host tight loop breaks on a machine with no settings module.
+    """
+    vocabulary = ENGINE.parent / "extension_policy.py"
+    assert vocabulary.is_file(), f"the vocabulary must live beside the engine, not at {vocabulary}"
+    source = vocabulary.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+
+    collected = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            collected.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            collected.add((node.module or "").split(".")[0])
+    assert collected <= set(sys.stdlib_module_names), (
+        f"the vocabulary imports {sorted(collected - set(sys.stdlib_module_names))}, which is "
+        f"not stdlib: an app module there reaches the engine through it"
+    )
+    assert collected == set(), (
+        f"the vocabulary imports {sorted(collected)}; it must import NOTHING at all - not even "
+        f"`os` - so it can never read the environment or grow an app dependency"
+    )
+    for fragment in ("getenv(", "os.environ"):
+        assert fragment not in source, (
+            f"the vocabulary's source contains {fragment!r}: a default read from the "
+            f"environment makes its rows depend on the host, not on the table"
+        )
+
+
+def test_the_engine_model_table_is_the_door_s_table() -> None:
+    """Equality now, not containment - the superset this test pinned is gone.
+
+    The OBSOLETE premise, recorded rather than deleted: this test used to assert
+    `library_scan.MODEL_SUFFIXES <= proposal_engine.MODEL_EXTS`, because `.scad`,
+    `.lys`, `.ctb` and friends were models to a proposal and payloads to no
+    importer - the gap between what a folder holds and what a door can take was
+    the point of the proposals. `Mf-4yp4` closed it: the door accepts all 15 model
+    suffixes, so the two tables are one set and the remaining difference is
+    CAPABILITY (the viewer knows 5, the cover renderer 4), which
+    `tests/test_extension_vocabulary.py` owns. The point is kept from BOTH sides,
+    so a re-narrowing on either side reds:
     """
     assert library_scan.MODEL_SUFFIXES <= proposal_engine.MODEL_EXTS, (
         "the engine must accept every suffix the app imports, or a proposal would deny a "
         "payload the importer happily stores"
     )
-    assert ".3dm" in library_scan.MODEL_SUFFIXES, (
-        ".3dm is an imported model since 6.11.0 (Mf-56hi): the door accepts a Rhino "
-        "document, so the engine's set must contain it via containment, not as a wider row"
+    assert proposal_engine.MODEL_EXTS == library_scan.MODEL_SUFFIXES, (
+        "one vocabulary since Mf-4yp4: the engine's model table IS the scan's, so neither "
+        "side may re-narrow on its own"
     )
-    assert ".obj" in library_scan.MODEL_SUFFIXES, (
-        ".obj is an imported model since 6.12.0 (Mf-m378): the door accepts a Wavefront "
-        "mesh, so the engine's set must contain it via containment, not as a wider row"
-    )
-    wider = proposal_engine.MODEL_EXTS - library_scan.MODEL_SUFFIXES
-    for suffix in (".scad", ".lys"):
-        assert suffix in wider, (
-            f"{suffix} must stay in the engine's wider table: it is a real payload with no "
-            f"importer, which is the case this table is wider for"
+    assert len(proposal_engine.MODEL_EXTS) == 15
+    for suffix in (".3dm", ".obj", ".scad", ".lys", ".ctb", ".pwmx", ".pwma", ".sl1", ".sl1s"):
+        assert suffix in proposal_engine.MODEL_EXTS
+        assert suffix in library_scan.MODEL_SUFFIXES, (
+            f"{suffix} was engine-only before Mf-4yp4 and the import door accepts it now: a "
+            f"proposal must not name a model the door would refuse"
         )
+    assert ".zip" not in proposal_engine.MODEL_EXTS, "an archive is a container, never a model"
 
 
 # --- synthetic trees for the label fixtures -------------------------------

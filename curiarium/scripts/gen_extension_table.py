@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+"""Render the web's extension vocabulary from the API's one table (Mf-4yp4).
+
+`curiarium/api/extension_policy.py` is the single suffix vocabulary: one row per
+known suffix, saying what role it plays and which capabilities it has.
+`curiarium/web/src/generated/extensionTable.ts` is the web's read-only copy of those
+rows, and `lib/extensionTable.ts` derives every set this app uses from it. This
+script is the only writer of that copy, so the two trees cannot drift:
+
+    python3 curiarium/scripts/gen_extension_table.py
+
+writes the artifact (idempotent: a second run is byte-identical), and
+
+    python3 curiarium/scripts/gen_extension_table.py --check
+
+regenerates it in memory and exits 1 when the committed copy differs, naming both
+sides; `make verify-version` runs the `--check` form and refuses a stale copy. It
+never writes in that mode.
+
+Loaded with `importlib.util.spec_from_file_location`, not `import extension_policy`:
+the api package is not on this script's path, and importing it would drag a package
+`__init__` into a build step. That is safe precisely because the policy module
+imports nothing at all - it is frozen data, and a test enforces the zero imports.
+
+WHY `.ts` AND NOT `.json`: `curiarium/web/tsconfig.json` has no `resolveJsonModule`,
+and the web tree has no `@types/node` and must not gain one. A JSON artifact would
+need either of those, or a `node:fs` read at build time, to be imported. A typed ES
+module is read by TypeScript and Vite with no runtime file access at all, and it
+keeps the rows trivially machine-readable: one JSON-style object per line, which
+`check_model_table.py` can `json.loads` without interpreting TypeScript.
+
+Stdlib only, on purpose: no third-party dependency, no `node`, no api package.
+"""
+
+import importlib.util
+import json
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+POLICY = ROOT / "curiarium" / "api" / "extension_policy.py"
+ARTIFACT = ROOT / "curiarium" / "web" / "src" / "generated" / "extensionTable.ts"
+
+# The one row layout, read from the policy at load time. Kept here only as the
+# fallback name so a missing marker can be reported without guessing.
+ROW_FIELDS = (
+    "suffix",
+    "role",
+    "media_type",
+    "viewer",
+    "cover_preview",
+    "thumb",
+    "inline",
+    "importable",
+    "mime_override",
+    "wire_rank",
+)
+
+# Python field name -> the TypeScript key, in the row's declared order.
+TS_KEYS = {
+    "suffix": "suffix",
+    "role": "role",
+    "media_type": "mediaType",
+    "viewer": "viewer",
+    "cover_preview": "coverPreview",
+    "thumb": "thumb",
+    "inline": "inline",
+    "importable": "importable",
+    "mime_override": "mimeOverride",
+    "wire_rank": "wireRank",
+}
+
+HEADER = """// GENERATED FILE - do not edit by hand.
+//
+// Rendered from curiarium/api/extension_policy.py by
+// `curiarium/scripts/gen_extension_table.py`; `make verify-version` runs it with
+// `--check` and refuses a stale copy. `.ts` and not `.json` because the web
+// tsconfig has no `resolveJsonModule` and the tree has no `@types/node` - nothing
+// here reads a file at build time. The table is the single vocabulary: a role, a
+// media type and four capabilities per suffix, from which `lib/extensionTable.ts`
+// derives every set this app uses. `suffix` carries its leading dot.
+
+export type ExtensionRole = "model" | "image" | "text" | "archive" | "other";
+
+export interface ExtensionRow {
+  readonly suffix: string;
+  readonly role: ExtensionRole;
+  readonly mediaType: string | null;
+  readonly viewer: boolean;
+  readonly coverPreview: boolean;
+  readonly thumb: boolean;
+  readonly inline: boolean;
+  readonly importable: boolean;
+  readonly mimeOverride: boolean;
+  readonly wireRank: number | null;
+}
+
+export const EXTENSION_ROWS: readonly ExtensionRow[] = [
+"""
+
+
+def label(path: Path) -> str:
+    """Repository-relative name, so the output reads the same from any cwd."""
+    return str(path.relative_to(ROOT))
+
+
+def load_policy():
+    """The policy module, loaded by path so no package `__init__` is imported."""
+    if not POLICY.is_file():
+        raise SystemExit(f"{label(POLICY)}: not found - the extension vocabulary is gone")
+    spec = importlib.util.spec_from_file_location("_mv_extension_policy", POLICY)
+    if spec is None or spec.loader is None:
+        raise SystemExit(f"{label(POLICY)}: cannot be loaded by path")
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+    except Exception as exc:  # a policy that cannot load is a failed build, not a skip
+        raise SystemExit(f"{label(POLICY)}: failed to load - {exc}") from exc
+    if not hasattr(module, "ROW_FIELDS"):
+        raise SystemExit(
+            f"{label(POLICY)}: ROW_FIELDS is gone - a renamed table is not an agreement"
+        )
+    if not hasattr(module, "SUFFIX_ROWS"):
+        raise SystemExit(
+            f"{label(POLICY)}: SUFFIX_ROWS is gone - a renamed table is not an agreement"
+        )
+    return module
+
+
+def rows_of(policy) -> list[tuple]:
+    """The policy rows, validated as a table this script can render."""
+    field_names = tuple(policy.ROW_FIELDS)
+    if field_names != ROW_FIELDS:
+        raise SystemExit(
+            f"{label(POLICY)}: ROW_FIELDS is {field_names!r}, expected {ROW_FIELDS!r}"
+        )
+    rows = list(policy.SUFFIX_ROWS)
+    if not rows:
+        raise SystemExit(f"{label(POLICY)}: SUFFIX_ROWS parsed to no rows")
+    for index, row in enumerate(rows):
+        if len(row) != len(ROW_FIELDS):
+            raise SystemExit(
+                f"{label(POLICY)}: SUFFIX_ROWS[{index}] has {len(row)} fields, "
+                f"expected {len(ROW_FIELDS)}"
+            )
+        suffix = row[0]
+        if not isinstance(suffix, str) or not suffix.startswith(".") or "/" in suffix:
+            raise SystemExit(
+                f"{label(POLICY)}: SUFFIX_ROWS[{index}] has suffix {suffix!r}, "
+                "which is not a dot-prefixed suffix"
+            )
+    suffixes = [row[0] for row in rows]
+    if len(set(suffixes)) != len(suffixes):
+        duplicates = sorted({suffix for suffix in suffixes if suffixes.count(suffix) > 1})
+        raise SystemExit(f"{label(POLICY)}: SUFFIX_ROWS repeats {duplicates}")
+    return sorted(rows, key=lambda row: row[0])
+
+
+def render_row(row: tuple) -> str:
+    """One JSON-style object per line, keys in `ROW_FIELDS` order."""
+    pairs = []
+    for key, value in zip(ROW_FIELDS, row):
+        pairs.append(f'"{TS_KEYS[key]}": {json.dumps(value)}')
+    return "  { " + ", ".join(pairs) + " },"
+
+
+def render_record(pairs: Sequence[tuple[str, str]], name: str, doc: str) -> str:
+    """A suffix -> mime record, one entry per line, sorted by suffix."""
+    lines = [f"export const {name}: Readonly<Record<string, string>> = {{"]
+    for suffix, media_type in sorted(pairs):
+        lines.append(f'  "{suffix}": {json.dumps(media_type)},')
+    lines.append("};")
+    return f"{doc}\n" + "\n".join(lines)
+
+
+def render(policy, rows: Sequence[tuple]) -> str:
+    """The artifact's full text, with a trailing newline and LF endings."""
+    model_mimes = [
+        (row[0], row[2])
+        for row in rows
+        if isinstance(row[2], str) and row[2].startswith("model/")
+    ]
+    image_mimes = [(row[0], row[2]) for row in rows if row[1] == "image" and row[2]]
+
+    parts = [
+        HEADER.rstrip("\n"),
+        *[render_row(row) for row in rows],
+        "];",
+        "",
+        render_record(
+            model_mimes,
+            "MODEL_MIME_BY_SUFFIX",
+            "/** `model/*` rows, the table `zipUtils` writes into an archive. Emitted rather\n"
+            " *  than derived so `check_model_table.py` can pin the VALUES without a JS runtime. */",
+        ),
+        "",
+        render_record(
+            image_mimes,
+            "IMAGE_MIME_BY_SUFFIX",
+            "/** The image rows' media types, for the same reason. */",
+        ),
+    ]
+    return "\n".join(parts) + "\n"
+
+
+def digest(text: str) -> str:
+    """A stable short fingerprint, so a mismatch can name both sides concretely."""
+    import hashlib
+
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def mismatch(committed: str, rendered: str) -> str:
+    """Both sides of a mismatch, naming the first differing line when there is one."""
+    committed_lines = committed.splitlines()
+    rendered_lines = rendered.splitlines()
+    lines = [
+        f"committed artifact says {len(committed_lines)} lines, sha256 {digest(committed)}",
+        f"extension_policy.py says {len(rendered_lines)} lines, sha256 {digest(rendered)}",
+    ]
+    for index, (left, right) in enumerate(zip(committed_lines, rendered_lines)):
+        if left != right:
+            lines.append(f"first difference at line {index + 1}:")
+            lines.append(f"  committed artifact says: {left}")
+            lines.append(f"  extension_policy.py says: {right}")
+            break
+    else:
+        if len(committed_lines) != len(rendered_lines):
+            lines.append(
+                f"first difference at line {min(len(committed_lines), len(rendered_lines)) + 1}"
+            )
+    return "\n".join(lines)
+
+
+def main(argv: Sequence[str]) -> int:
+    if argv not in ([], ["--check"]):
+        raise SystemExit("gen_extension_table.py takes no arguments or --check")
+    policy = load_policy()
+    rendered = render(policy, rows_of(policy))
+
+    if argv == ["--check"]:
+        if not ARTIFACT.is_file():
+            raise SystemExit(
+                f"{label(ARTIFACT)}: not found - the generated copy is gone; run "
+                "python3 curiarium/scripts/gen_extension_table.py"
+            )
+        committed = ARTIFACT.read_text(encoding="utf-8")
+        if committed != rendered:
+            print(mismatch(committed, rendered), file=sys.stderr)
+            return 1
+        return 0
+
+    ARTIFACT.parent.mkdir(parents=True, exist_ok=True)
+    ARTIFACT.write_text(rendered, encoding="utf-8", newline="\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

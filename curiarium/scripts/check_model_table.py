@@ -1,45 +1,92 @@
 #!/usr/bin/env python3
-"""Fail when a copy of the model-suffix table drifts from the API's own (Mf-0ck5).
+"""Fail when the web's suffix vocabulary drifts from the API's one table (Mf-4yp4).
 
-`curiarium/api/file_utils.py` holds `MODEL_MIME_BY_SUFFIX`, the library's answer for
-the five extensions a 3D-print library is made of. Three copies live in the web app
-- two `MODEL_EXTS` sets and the mime map `zipUtils` writes into an archive - and the
-four silently rot the moment someone edits one: the gallery then calls a file a model
-the scan stored as `application/octet-stream`, or an archive is written with a mime
-the server never answers. The cover of an extract-and-create project is chosen by
-extension alone, so a drifted copy is a blank card, not a cosmetic mismatch.
+This script used to pin FOUR hand-written copies of the five-suffix model table:
+`file_utils.MODEL_MIME_BY_SUFFIX`, two `MODEL_EXTS` sets in the web tree, and the
+mime map `zipUtils` writes into an archive. Those copies were the disease, not the
+cure. Since Mf-4yp4 there is one vocabulary, `curiarium/api/extension_policy.py`,
+and everything else is a projection of it - so what this script pins now is:
+
+* the VOCABULARY: `extension_policy.MODEL_MIME_ROWS`, the `model/*` projection;
+* the absence of a second hand-written copy: `file_utils.py` must not name a
+  `model/*` value literally (it derives its table), and `zipUtils.ts` must spread
+  the generated map rather than repeat its rows;
+* the GENERATED ARTIFACT: `web/src/generated/extensionTable.ts` must carry every
+  row field for field and the exact model mapping. This is the surviving value
+  pin, and the only one a browser reads: the model mime values are pinned where
+  the web actually gets them, not in a fourth mirror;
+* the DERIVATION in the web tree: `assetKinds.ts` and `assetGridMeta.ts` must
+  derive their sets from `extensionTable` rather than hold a literal `new Set`.
 
     python3 curiarium/scripts/check_model_table.py
 
-Parses the sources with `re` rather than importing them, so it stays stdlib-only and
-cannot drag the api package (or `fastapi`) into a build step. Prints every copy it
-read, then exits 0 when all four name the same suffixes - and the same `model/*`
-values, API against `zipUtils` - and 1 with the offending path and value on stderr
-otherwise. A missing file or a renamed marker fails too, naming the path: a table
-that cannot be found must not be read as agreement. To fix a mismatch, edit the
-mirrors to match curiarium/api/file_utils.py; never bump a copy on its own.
+Stdlib only, and loads the policy by path: importing it would drag the api package
+(or `fastapi`) into a build step. Prints every copy it read, then exits 0 when they
+agree and 1 with the offending path and value on stderr otherwise. A missing file
+or a renamed marker fails too, naming the path: a table that cannot be found must
+not be read as agreement. To fix a mismatch, edit the mirrors to match
+curiarium/api/extension_policy.py - or regenerate the artifact with
+`python3 curiarium/scripts/gen_extension_table.py`; never bump a copy on its own.
+
+`proposal_engine.MODEL_EXTS` is NOT pinned here: it is derived from the same table,
+but the equality that matters lives in the test suite
+(`curiarium/docs/DEVELOPMENT.md` says so), and this script deliberately reads only
+what a build step can read without a Python runtime for the app.
 """
 
+import importlib.util
+import json
 import re
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE = ROOT / "curiarium" / "api" / "file_utils.py"
+POLICY = ROOT / "curiarium" / "api" / "extension_policy.py"
+FILE_UTILS = ROOT / "curiarium" / "api" / "file_utils.py"
+ARTIFACT = ROOT / "curiarium" / "web" / "src" / "generated" / "extensionTable.ts"
+ZIP_UTILS = ROOT / "curiarium" / "web" / "src" / "lib" / "zipUtils.ts"
 ASSET_KINDS = ROOT / "curiarium" / "web" / "src" / "lib" / "assetKinds.ts"
 GRID_META = ROOT / "curiarium" / "web" / "src" / "ui" / "asset-grid" / "assetGridMeta.ts"
-ZIP_UTILS = ROOT / "curiarium" / "web" / "src" / "lib" / "zipUtils.ts"
+
+ROW_FIELDS = (
+    "suffix",
+    "role",
+    "media_type",
+    "viewer",
+    "cover_preview",
+    "thumb",
+    "inline",
+    "importable",
+    "mime_override",
+    "wire_rank",
+)
+
+# The generated artifact's key for each row field, in the row's declared order.
+TS_KEYS = {
+    "suffix": "suffix",
+    "role": "role",
+    "media_type": "mediaType",
+    "viewer": "viewer",
+    "cover_preview": "coverPreview",
+    "thumb": "thumb",
+    "inline": "inline",
+    "importable": "importable",
+    "mime_override": "mimeOverride",
+    "wire_rank": "wireRank",
+}
 
 API_TABLE_MARKER = "MODEL_MIME_BY_SUFFIX"
-EXT_SET_MARKER = "const MODEL_EXTS = new Set(["
-GRID_EXT_SET_MARKER = f"export {EXT_SET_MARKER}"
-ZIP_MAP_MARKER = "const MIME_BY_EXT: Record<string, string> = {"
+ARTIFACT_MARKER = "EXTENSION_ROWS"
+ZIP_MAP_MARKER = "MIME_BY_EXT"
+MODEL_MIME_ROWS_MARKER = "MODEL_MIME_ROWS"
 
-DICT_BLOCK = re.compile(r"\{([^}]*)\}", re.DOTALL)
-PAIR_LINE = re.compile(r'"([^"]+)"\s*:\s*"([^"]+)"')
-SET_MEMBERS = re.compile(r"new Set\(\[([^\]]*)\]")
+# `MODEL_MIME_BY_SUFFIX` is `model/*`-only by contract. A quoted `model/...` value
+# in its body is a hand-written row; the derived table names the projection instead.
+QUOTED_MODEL = re.compile(r"""["']model/[^"']*["']""")
+SET_LITERAL = re.compile(r"new Set\(\[([^\]]*)\]")
 QUOTED = re.compile(r'"([^"]+)"')
+ROW_LINE = re.compile(r"EXTENSION_ROWS[^=]*=\s*\[")
 
 
 def label(path: Path) -> str:
@@ -50,86 +97,235 @@ def label(path: Path) -> str:
 def read_source(path: Path, marker: str) -> str:
     """The file's text, or a loud failure naming it - an absent table is drift."""
     if not path.is_file():
-        raise SystemExit(f"{label(path)}: not found - the model table copy it should hold is gone")
+        raise SystemExit(f"{label(path)}: not found - the table it should hold is gone")
     text = path.read_text(encoding="utf-8")
     if marker not in text:
-        raise SystemExit(f"{label(path)}: no `{marker}` found - a renamed table is not an agreement")
+        raise SystemExit(
+            f"{label(path)}: no `{marker}` found - a renamed table is not an agreement"
+        )
     return text
 
 
-def parse_pairs(text: str, path: Path, marker: str) -> dict[str, str]:
-    """The `"key": "value"` entries of the first brace block after `marker`."""
-    block = DICT_BLOCK.search(text, text.index(marker))
-    if block is None:
-        raise SystemExit(f"{label(path)}: `{marker}` has no parseable {{...}} body")
-    pairs = dict(PAIR_LINE.findall(block.group(1)))
-    if not pairs:
-        raise SystemExit(f"{label(path)}: `{marker}` parsed to no entries")
-    return pairs
+def marker_body(text: str, marker: str) -> str:
+    """The text from `marker` to the next blank line: one declaration, not the file.
 
-
-def read_api_table() -> dict[str, str]:
-    """The canonical suffix -> mime mapping, both keys and values."""
-    return parse_pairs(read_source(SOURCE, API_TABLE_MARKER), SOURCE, API_TABLE_MARKER)
-
-
-def read_ext_set(path: Path, marker: str) -> dict[str, str]:
-    """A web `MODEL_EXTS` set, dotted, so it compares against the API's keys."""
-    text = read_source(path, marker)
-    members = SET_MEMBERS.search(text, text.index(marker))
-    if members is None:
-        raise SystemExit(f"{label(path)}: `{marker}` has no parseable [...] body")
-    exts = {f".{ext.lstrip('.').lower()}" for ext in QUOTED.findall(members.group(1)) if ext.strip()}
-    if not exts:
-        raise SystemExit(f"{label(path)}: `{marker}` parsed to no entries")
-    return {ext: "" for ext in sorted(exts)}
-
-
-def read_zip_mimes(canonical: dict[str, str]) -> dict[str, str]:
-    """`zipUtils`' mime map, narrowed to the model suffixes the API claims.
-
-    The map also carries the image types, which are nobody else's business here; what
-    must match is one entry per model suffix, with the same value.
+    A line-start occurrence wins over a prose mention, so a comment that names the
+    table cannot make the body of the NEXT table the thing being checked.
     """
-    mimes = parse_pairs(read_source(ZIP_UTILS, ZIP_MAP_MARKER), ZIP_UTILS, ZIP_MAP_MARKER)
-    return {suffix: mimes.get(suffix, "<missing>") for suffix in canonical}
+    anchored = re.search(rf"^{re.escape(marker)}\b", text, re.MULTILINE)
+    start = anchored.start() if anchored is not None else text.index(marker)
+    rest = text[start:]
+    end = rest.find("\n\n")
+    return rest if end == -1 else rest[:end]
+
+
+def load_policy():
+    """The vocabulary module, loaded by path so no api package is imported."""
+    if not POLICY.is_file():
+        raise SystemExit(f"{label(POLICY)}: not found - the extension vocabulary is gone")
+    spec = importlib.util.spec_from_file_location("_mv_extension_policy", POLICY)
+    if spec is None or spec.loader is None:
+        raise SystemExit(f"{label(POLICY)}: cannot be loaded by path")
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+    except Exception as exc:
+        raise SystemExit(f"{label(POLICY)}: failed to load - {exc}") from exc
+    if not hasattr(module, "SUFFIX_ROWS"):
+        raise SystemExit(
+            f"{label(POLICY)}: SUFFIX_ROWS is gone - a renamed table is not an agreement"
+        )
+    if not hasattr(module, "MODEL_MIME_ROWS"):
+        raise SystemExit(
+            f"{label(POLICY)}: MODEL_MIME_ROWS is gone - a renamed table is not an agreement"
+        )
+    return module
+
+
+def canonical_model_mimes(policy) -> dict[str, str]:
+    """The `model/*` projection of the rows, both keys and values."""
+    media_index = tuple(policy.ROW_FIELDS).index("media_type")
+    suffix_index = tuple(policy.ROW_FIELDS).index("suffix")
+    mapping = {
+        row[suffix_index]: row[media_index]
+        for row in policy.SUFFIX_ROWS
+        if isinstance(row[media_index], str) and row[media_index].startswith("model/")
+    }
+    # The policy also publishes this projection; a checker that read only the
+    # cached copy could not tell when the cached copy itself had drifted.
+    declared = {suffix: media_type for suffix, media_type in policy.MODEL_MIME_ROWS}
+    if declared != mapping:
+        raise SystemExit(
+            f"{label(POLICY)}: MODEL_MIME_ROWS says {render(declared)} but the rows "
+            f"say {render(mapping)}"
+        )
+    if not mapping:
+        raise SystemExit(f"{label(POLICY)}: MODEL_MIME_ROWS parsed to no entries")
+    for suffix, media_type in mapping.items():
+        if not isinstance(media_type, str) or not media_type.startswith("model/"):
+            raise SystemExit(
+                f"{label(POLICY)}: MODEL_MIME_ROWS has {suffix}={media_type!r}, "
+                "which is not a `model/*` value"
+            )
+    return mapping
+
+
+def assert_no_literal(path: Path, text: str, marker: str, what: str) -> None:
+    """A derived table must name its projection, not restate a quoted value."""
+    body = marker_body(text, marker)
+    literal = QUOTED_MODEL.search(body)
+    if literal is not None:
+        raise SystemExit(
+            f"{label(path)}: {marker} still holds the literal {literal.group(0)} - "
+            f"{what} must derive from curiarium/api/extension_policy.py"
+        )
+    if MODEL_MIME_ROWS_MARKER not in body and "extension_policy" not in body:
+        raise SystemExit(
+            f"{label(path)}: {marker} does not name its projection "
+            f"(`{MODEL_MIME_ROWS_MARKER}` or `extension_policy`)"
+        )
+
+
+def read_artifact_rows(path: Path) -> list[tuple]:
+    """The committed artifact's rows, in `ROW_FIELDS` order, parsed as JSON lines."""
+    text = read_source(path, ARTIFACT_MARKER)
+    match = ROW_LINE.search(text)
+    if match is None:
+        raise SystemExit(f"{label(path)}: `{ARTIFACT_MARKER}` has no parseable [...] body")
+    opening = match.end() - 1
+    closing = text.find("\n];", opening)
+    if closing == -1:
+        raise SystemExit(f"{label(path)}: `{ARTIFACT_MARKER}` has no closing `];`")
+    rows = []
+    for line in text[opening + 1 : closing].splitlines():
+        entry = line.strip().rstrip(",")
+        if not entry:
+            continue
+        try:
+            row = json.loads(entry)
+        except json.JSONDecodeError:
+            raise SystemExit(f"{label(path)}: a row is not JSON: {entry}") from None
+        missing = [field for field in TS_KEYS.values() if field not in row]
+        if missing:
+            raise SystemExit(f"{label(path)}: a row is missing {missing}: {entry}")
+        rows.append(tuple(row[TS_KEYS[field]] for field in ROW_FIELDS))
+    if not rows:
+        raise SystemExit(f"{label(path)}: `{ARTIFACT_MARKER}` parsed to no rows")
+    return rows
+
+
+def read_ext_set(path: Path) -> set[str]:
+    """Every literal `new Set([...])` member in a web source, lowercased."""
+    text = read_source(path, "extensionTable")
+    members: set[str] = set()
+    for body in SET_LITERAL.findall(text):
+        members.update(ext.lstrip(".").lower() for ext in QUOTED.findall(body) if ext.strip())
+    return members
 
 
 def render(mapping: dict[str, str]) -> str:
-    return ", ".join(f"{suffix}={value or '<set>'}" for suffix, value in sorted(mapping.items()))
+    return ", ".join(f"{suffix}={value}" for suffix, value in sorted(mapping.items()))
 
 
 def main(argv: Sequence[str]) -> int:
     if argv:
         raise SystemExit("check_model_table.py takes no arguments")
-    canonical = read_api_table()
-    # A `MODEL_EXTS` set carries suffixes only, so those two copies are compared on
-    # their keys; `zipUtils` is a mime map, so it must agree on both halves.
-    copies = [
-        (f'{label(ASSET_KINDS)} MODEL_EXTS', read_ext_set(ASSET_KINDS, EXT_SET_MARKER), False),
-        (f'{label(GRID_META)} MODEL_EXTS', read_ext_set(GRID_META, GRID_EXT_SET_MARKER), False),
-        (f'{label(ZIP_UTILS)} MIME_BY_EXT (model rows)', read_zip_mimes(canonical), True),
-    ]
-    print(f"{label(SOURCE)} {API_TABLE_MARKER}: {render(canonical)}")
-    for name, values, _carries_values in copies:
-        print(f"{name}: {render(values)}")
+    policy = load_policy()
+    canonical = canonical_model_mimes(policy)
+    canonical_rows = [tuple(row) for row in policy.SUFFIX_ROWS]
+    if not canonical_rows:
+        raise SystemExit(f"{label(POLICY)}: SUFFIX_ROWS parsed to no rows")
+
+    # 1. The API's own table must be derived, not a fourth hand-written copy.
+    file_utils_text = read_source(FILE_UTILS, API_TABLE_MARKER)
+    assert_no_literal(FILE_UTILS, file_utils_text, API_TABLE_MARKER, "the API table")
+
+    # 2. The generated artifact: the full row list, then the model values.
+    artifact_rows = read_artifact_rows(ARTIFACT)
+    artifact_model = {
+        row[0]: row[2]
+        for row in artifact_rows
+        if isinstance(row[2], str) and row[2].startswith("model/")
+    }
+
+    # 3. The web's zip mime map must SPREAD the generated map, not repeat it.
+    zip_text = read_source(ZIP_UTILS, ZIP_MAP_MARKER)
+    zip_body = marker_body(zip_text, ZIP_MAP_MARKER)
+    literal = QUOTED_MODEL.search(zip_body)
+    if literal is not None:
+        raise SystemExit(
+            f"{label(ZIP_UTILS)}: {ZIP_MAP_MARKER} still holds the literal "
+            f"{literal.group(0)} - it must spread MODEL_MIME_BY_SUFFIX"
+        )
+    if "MODEL_MIME_BY_SUFFIX" not in zip_text:
+        raise SystemExit(
+            f"{label(ZIP_UTILS)}: {ZIP_MAP_MARKER} does not reference "
+            "MODEL_MIME_BY_SUFFIX - the value pin moved to the one committed copy "
+            "the browser reads"
+        )
+
+    # 4. The web role tables must derive rather than restate model suffixes.
+    for path, import_name in (
+        (ASSET_KINDS, "./extensionTable"),
+        (GRID_META, "../lib/extensionTable"),
+    ):
+        literal_members = read_ext_set(path)
+        model_members = {suffix.lstrip(".") for suffix in canonical}
+        stale = sorted(literal_members & model_members)
+        if stale:
+            raise SystemExit(
+                f"{label(path)}: a literal `new Set` still holds the model suffixes "
+                f"{stale} - it must derive from `{import_name}`"
+            )
+
+    # Report every copy read, in the neighbours' shape.
+    print(f"{label(POLICY)} MODEL_MIME_ROWS: {render(canonical)}")
+    print(f"{label(FILE_UTILS)} {API_TABLE_MARKER}: derived, no literal model/* values")
+    print(
+        f"{label(ARTIFACT)} {ARTIFACT_MARKER}: {len(artifact_rows)} rows; "
+        f"model rows {render(artifact_model)}"
+    )
+    print(f"{label(ZIP_UTILS)} {ZIP_MAP_MARKER}: spreads MODEL_MIME_BY_SUFFIX, no literal model/* values")
+    print(f"{label(ASSET_KINDS)}: no literal model-suffix `new Set`, derives from ./extensionTable")
+    print(f"{label(GRID_META)}: no literal model-suffix `new Set`, derives from ../lib/extensionTable")
 
     drifted = []
-    for name, values, carries_values in copies:
-        if set(values) != set(canonical):
-            drifted.append((name, f"suffixes {sorted(values)} != {sorted(canonical)}"))
-            continue
-        if carries_values:
-            wrong = {suffix: values[suffix] for suffix in canonical if values[suffix] != canonical[suffix]}
-            if wrong:
-                drifted.append((name, ", ".join(f"{suffix}={value}" for suffix, value in sorted(wrong.items()))))
+    # The artifact is sorted by suffix; the policy's order is documentary. Compare
+    # the rows by suffix, field for field, so a stale or reordered row still reds.
+    artifact_by_suffix = {row[0]: row for row in artifact_rows}
+    canonical_by_suffix = {row[0]: row for row in canonical_rows}
+    if artifact_by_suffix != canonical_by_suffix:
+        if set(artifact_by_suffix) != set(canonical_by_suffix):
+            detail = (
+                f"suffixes {sorted(artifact_by_suffix)} != {sorted(canonical_by_suffix)}"
+            )
+        else:
+            detail = next(
+                f"row {artifact_by_suffix[suffix]} != {canonical_by_suffix[suffix]}"
+                for suffix in sorted(canonical_by_suffix)
+                if artifact_by_suffix[suffix] != canonical_by_suffix[suffix]
+            )
+        drifted.append((f"{label(ARTIFACT)} {ARTIFACT_MARKER}", detail))
+    if artifact_model != canonical:
+        drifted.append(
+            (
+                f"{label(ARTIFACT)} {API_TABLE_MARKER}",
+                f"{render(artifact_model)} != {render(canonical)}",
+            )
+        )
 
     if drifted:
         sys.stdout.flush()  # keep the listing above the error when both are piped
-        print(f"model table drift: {label(SOURCE)} says {render(canonical)}", file=sys.stderr)
+        print(
+            f"extension vocabulary drift: {label(POLICY)} says {render(canonical)}",
+            file=sys.stderr,
+        )
         for name, detail in drifted:
             print(f"  {name} says {detail}", file=sys.stderr)
-        print(f"Edit the mirrors to match {label(SOURCE)}.", file=sys.stderr)
+        print(
+            f"Edit the mirrors to match {label(POLICY)}.",
+            file=sys.stderr,
+        )
         return 1
     return 0
 

@@ -172,8 +172,16 @@ def score_download_url(url: str) -> int:
         score += 6
     if "files" in lower:
         score += 2
+    # Each suffix earns exactly its own index term. The lookahead makes the match
+    # stop at a suffix BOUNDARY, so a suffix that is a prefix of a longer one no
+    # longer collects the longer one's points as well: with 25 ranked entries,
+    # `.sl1/.sl1s`, `.lbrn/.lbrn2` and `.tif/.tiff` each double-counted, and
+    # `.sl1s` scored 290 - beating `.3mf`'s 250 for a resin file. The lookahead
+    # can only ever REMOVE a term, never add one, and it removes exactly those
+    # three double-counts. As a SIDE EFFECT (not the goal) the pre-existing
+    # `.stp`/`.lbrn2` tie at 50 and the `.lbrn2 > .3dm` anomaly disappear too.
     for idx, ext in enumerate(IMPORT_EXT_PRIORITY):
-        if ext in lower:
+        if re.search(re.escape(ext) + r"(?![a-z0-9])", lower):
             score += (len(IMPORT_EXT_PRIORITY) - idx) * 10
     return score
 

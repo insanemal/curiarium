@@ -62,6 +62,7 @@ lint-web:
 verify-version:
 	$(PYTHON) curiarium/scripts/check_version.py
 	$(PYTHON) curiarium/scripts/check_model_table.py
+	$(PYTHON) curiarium/scripts/gen_extension_table.py --check
 
 verify-api: verify-version
 	docker build --target test -t $(API_TEST_IMAGE) curiarium/api

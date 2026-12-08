@@ -13,7 +13,9 @@ cannot disagree about what would be written:
 
 * **The kind comes from the SUFFIX and nothing else.** ``asset.mime`` is never
   read - `tests/test_thumb_regeneration.py` proves it from this module's AST. The
-  image set is ``library_scan.IMAGE_SUFFIXES`` and the model set is
+  image set is ``library_scan.THUMBNAIL_IMAGE_SUFFIXES`` - the images THIS SERVER
+  can rasterise, so ``.svg`` (PIL cannot draw it) is a reported unsupported
+  suffix instead of an image row that fails at encode time - and the model set is
   ``file_utils``'s, so this module adds no fifth mime table and
   ``scripts/check_model_table.py`` has nothing new to police. Mf-r9fe/Mf-0ck5
   measured a slim image that ships no ``/etc/mime.types``, so a ``.webp``
@@ -185,13 +187,17 @@ def suffix_of(asset: Asset) -> str:
 def classify(asset: Asset) -> str:
     """What a row needs, from its SUFFIX alone - `asset.mime` is never read.
 
-    Images are `library_scan.IMAGE_SUFFIXES`, `.3mf` is split out because its
-    preview is embedded in the file and extracted server-side, any other model is
-    a preview the browser renders, and everything else is unsupported and
-    reported by suffix so an operator can see WHY a library still has blanks.
+    Images are ``library_scan.THUMBNAIL_IMAGE_SUFFIXES`` - the ones this server can
+    rasterise itself, ``.gif``/``.tif``/``.tiff`` included and ``.svg`` excluded
+    because PIL cannot draw it. So an ``.svg`` is a reported unsupported suffix
+    (an operator can see WHY a library still has a blank), never an ``image`` row
+    whose encode is guaranteed to fail. ``.3mf`` is split out because its preview
+    is embedded in the file and extracted server-side, any other model is a
+    preview the browser renders, and everything else is unsupported and reported
+    by suffix.
     """
     suffix = suffix_of(asset)
-    if suffix in library_scan.IMAGE_SUFFIXES:
+    if suffix in library_scan.THUMBNAIL_IMAGE_SUFFIXES:
         return KIND_IMAGE
     if suffix == MODEL_3MF_SUFFIX:
         return KIND_MODEL_3MF

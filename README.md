@@ -151,7 +151,7 @@ AUTH_ACCESS_TOKEN_TTL=900
 AUTH_REFRESH_TTL_SECONDS=2592000
 MAX_UPLOAD_MB=4096
 IMPORT_MOUNT_PATH=/imports
-IMPORT_MOUNT_EXTS=stl,3mf,step,stp,3dm,obj,svg,png,jpg,jpeg,webp,bmp,lbrn,lbrn2,zip
+IMPORT_MOUNT_EXTS=3mf,stl,obj,step,stp,3dm,lbrn2,lbrn,ctb,pwmx,pwma,lys,sl1,sl1s,scad,zip,png,jpg,jpeg,webp,gif,bmp,tif,tiff,svg
 IMPORT_MOUNT_ON_STARTUP=false
 ```
 

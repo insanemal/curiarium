@@ -19,9 +19,9 @@ from sqlmodel import Session, select
 
 import asset_service
 import audit
+import extension_policy as policy
 import library_scan
 import main
-from config import IMPORT_ALLOWED_EXTS
 from db import STORAGE, engine
 from library_scan import scan_storage_root
 from migrations import run_migrations
@@ -1805,9 +1805,26 @@ CLOCKWORK_ROOT = "17_ClockworkMonster"
 
 
 def test_the_suffix_tables_are_the_shared_ones() -> None:
-    """Proves the reuse: a second private table would silently drift."""
-    assert library_scan.MODEL_SUFFIXES == frozenset(IMPORT_ALLOWED_EXTS - {".zip"})
-    assert library_scan.IMAGE_SUFFIXES == {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+    """Proves the reuse: a second private table would silently drift.
+
+    Re-pointed at ``extension_policy`` by ``Mf-4yp4``: the scan's model table is no
+    longer ``IMPORT_ALLOWED_EXTS - {".zip"}`` (that expression answers 24 now that
+    the door accepts the nine images too, so reading it as models would misclassify
+    every ``.png``) and its image table is no longer the five hand-written names. Both
+    are projections of the one vocabulary, and the counts are asserted because a
+    silently smaller set is not an error to any consumer - it just refuses a format
+    quietly.
+    """
+    assert library_scan.MODEL_SUFFIXES == policy.MODEL_SUFFIXES
+    assert len(library_scan.MODEL_SUFFIXES) == 15
+    assert library_scan.IMAGE_SUFFIXES == set(policy.IMAGE_SUFFIXES)
+    assert len(library_scan.IMAGE_SUFFIXES) == 9, (
+        "the role census answers for all nine images; only eight can be thumbnailed"
+    )
+    assert library_scan.THUMBNAIL_IMAGE_SUFFIXES == frozenset(policy.THUMBNAIL_IMAGE_SUFFIXES)
+    assert ".svg" not in library_scan.THUMBNAIL_IMAGE_SUFFIXES, (
+        "PIL cannot rasterise an SVG, so it is an image the census knows and never a thumb"
+    )
 
 
 @pytest.mark.parametrize(

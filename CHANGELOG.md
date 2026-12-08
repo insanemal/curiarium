@@ -4,6 +4,106 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.13.0] — 2026-12-08
+
+`Mf-4yp4` — one vocabulary, four doors, and the end of the by-hand suffix tables. The
+`.3dm` and `.obj` releases each repaired ONE disagreement between the tables that decide
+what a file type is; this one removes the reason there were four tables. On 6.12.0 they
+read: import door 9 suffixes, mount door 15, `IMPORT_EXT_PRIORITY` 9, URL-door deny-list
+20, `MODEL_MIME_BY_SUFFIX` 5, `proposal_engine.MODEL_EXTS` 15,
+`library_scan.MODEL_SUFFIXES` 8, `library_scan.IMAGE_SUFFIXES` 5 — disagreeing three
+different ways. **(A) door vs door:** the mount door accepted six image suffixes the URL
+door refused by name, so the same `.png` was storable by three doors and refused by a
+fourth. **(B) role vs door:** seven model suffixes (`.ctb .lys .pwma .pwmx .scad .sl1
+.sl1s`) were payload to a detection row that no door could hold, so a row's
+`model_count` counted files the library could not store and the census called them
+`other` — the `.3dm` signature, unrepaired for seven suffixes. **(C) role vs
+capability:** `MODEL_MIME_BY_SUFFIX` carried five of the nine importable model suffixes,
+and the `.3dm` omission that is *deliberate* could not be told apart from
+`.lbrn`/`.lbrn2` having been forgotten.
+
+**The fix is one leaf module, not four corrected tables.**
+`curiarium/api/extension_policy.py` declares 42 suffixes ONCE — role, media type and
+the capabilities `viewer`, `cover_preview`, `thumb`, `inline`, `importable`,
+`mime_override`, `wire_rank` — and every table elsewhere is a projection of it (the full
+mapping is ADR 0018). Importable is now 25 = 15 model + 9 image + 1 archive; the seven
+engine-only suffixes join the door by the owner's rule ("if it's supported in one place
+it should be supported everywhere") and the six mount-only images join the URL door, so
+`IMPORT_BLOCKED_EXTS` is exactly `role=other` (11) and the door and the mount walk are
+the same set by construction. `library_scan.MODEL_SUFFIXES` could no longer be
+`IMPORT_ALLOWED_EXTS - {".zip"}` — with nine images in the door that expression answers
+24 and, because `classify_entry` asks models first, would have called every `.png` a
+model. It projects `role=model` instead, and its equality with
+`proposal_engine.MODEL_EXTS` is an assertion rather than a coincidence.
+
+**The axis that is NOT flattened is rendering.** Importable says nothing about what a
+browser may draw. `viewer` is 5 (the Loaders `ModelViewer` dispatches); `cover_preview`
+is 4, because an `.obj` cover renders with a flat default material — `OBJLoader` has no
+`MTLLoader` and `.mtl` is not mount-imported (`Mf-c86d`), so there is no user fix — and
+`.obj` stays a suffix a user can OPEN and never one a cover is rendered from. `.svg`,
+`.html` and `.htm` are importable and never inline (same-origin stored XSS,
+`asset_file_service.MARKUP_MEDIA_TYPES`), and `thumb` is its own flag so an `.svg` can
+never become a cover the API refuses to serve: PIL cannot rasterise SVG, so
+`library_scan.THUMBNAIL_IMAGE_SUFFIXES` is 8 of the 9 images and **every cover and
+thumbnail leg reads that set, not `IMAGE_SUFFIXES`** (`library_scan` registration,
+`bundle_service.cover_for_registered`, `bundle_service._images`,
+`thumb_regenerate.classify`). A `role=text`/`role=other` suffix is never importable,
+which is why the folder door's accept-set is 24 and the Files picker's is 25: `.zip` is
+a container the archive door owns.
+
+**`RULE_SET_STAMP` did not move.** `proposal_engine.PREVIEW_EXTS` derives from
+`cover_preview`, which is the same four members it held literally, so
+`rule_set_tables()` and its digest are unchanged (`426f0e78…5629b`, pinned by a test) —
+the tables were reorganised, not changed. That is the detection equivalent of ADR 0002's
+immutability: a stored report row still means what it meant.
+
+**`score_download_url` now matches a suffix boundary.** With 25 ranked entries the three
+prefix pairs (`.sl1/.sl1s`, `.lbrn/.lbrn2`, `.tif/.tiff`) each double-counted and
+`.sl1s` scored 290, beating `.3mf` at 250. The match is `re.escape(ext) +
+r"(?![a-z0-9])"`, which can only ever remove a term; as a **side effect** — approved,
+but not the goal — the pre-existing `.stp`/`.lbrn2` tie at 50 and the `.lbrn2 > .3dm`
+anomaly are gone. `.png` still ranks below `.zip` (the image weights start below the
+archive) and `.ctb` above it.
+
+**The web mirror is one generated artifact.** `scripts/gen_extension_table.py` renders
+`web/src/generated/extensionTable.ts` from the policy, and `--check` regenerates in
+memory and exits 1 naming both sides; `make verify-version` runs it beside
+`check_model_table.py`. The artifact is `.ts` and not `.json` because the web tsconfig
+has no `resolveJsonModule` and the tree has no `@types/node` — nothing in the web tree
+reads a file at build time. `scripts/check_model_table.py` was **repointed, not
+deleted**: it pins the `model/*` projection, the committed artifact field for field, and
+the absence of a literal copy in `file_utils.py`, `zipUtils.ts`, `assetKinds.ts` and
+`assetGridMeta.ts` — a renamed marker still fails loudly. **`assetKinds.test.ts` lost
+its `import.meta.glob` Python parsers and its three `it.skipIf` cross-tree pins** and now
+compares against the generated module unconditionally, which flips those pins from
+skipping in-container to running there; that is the fix, so the in-container suite
+changes with it.
+
+**Web consequences, all derived now:** `MEMBER_MODEL_EXTS` 8 → 15, `MEMBER_IMAGE_EXTS`
+5 → 9 (`.gif .svg .tif .tiff` stop being `other`), `UPLOAD_ACCEPT` 16 → 25 in `wire_rank`
+order, `SCAN_EXTS` 8 → 24, `MODEL_EXTS` (the slicer affordance) still 5 and now derived
+from `viewer`, `zipUtils.MIME_BY_EXT` 11 → 14 (it spreads the generated mime maps), and
+`KIND_LABELS` names the seven new formats ("Chitubox project", "OpenSCAD model", …)
+instead of falling back to "CTB file". `UPLOAD_ACCEPT` is wire-rank ordered so it now
+starts `.3mf`; the structural picker selector moved with it.
+
+No schema change (18), no migration, no route, no audit action and no response shape.
+`MIMETYPE_OVERRIDES` stays exactly `{".3dm": "application/octet-stream"}` and
+`tests/test_migration_018.py` passes **with no edit** — the mime repair is not
+re-opened. Three thumbnail gates outside this release still hold a hand-written
+five-suffix image set (`asset_service.py`, `routers/uploads.py`, `zip_service.py`); they
+are filed separately rather than widened here, because one of them runs inside a handler
+whose `except` deletes the asset.
+
+Measured on the library copy (DB seeded with `sqlite3 … ".backup"`, a fixture holding
+`plate.ctb`, `shell.scad`, `photo.png` and a `.stl` control): the URL door answered
+`False` for `.png` and `.ctb` and answers `True`; `build_import_filename` answered 415
+for both and now renders `photo.png`; `classify_entry` answered `other` for `.ctb` and
+`.scad` and answers `model`; and the agreement chain `row.model_count ==
+Σ plan.groups[].models == plan.by_role["model"]` reads (3, 3, 3) where it read
+(3, 1, 1) — the before is the `.3dm` signature exactly, with the row counting two
+suffixes the plan called `other`.
+
 ## [6.12.0] — 2026-12-08
 
 `Mf-m378` — the mirror image of the previous release, one suffix. A Wavefront `.obj`

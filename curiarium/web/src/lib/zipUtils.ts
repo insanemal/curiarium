@@ -1,3 +1,4 @@
+import { IMAGE_MIME_BY_SUFFIX, MODEL_MIME_BY_SUFFIX } from "./extensionTable";
 import type { UploadEntry } from "./uploadTree";
 import { isJunkZipPath } from "./zipJunk";
 
@@ -7,18 +8,12 @@ export type ZipEntry = {
   junk: boolean;
 };
 
+/** The mime type an archive member is written with, from the one vocabulary.
+ *  Spreading the generated records keeps exactly one copy of these values in the
+ *  web tree: `check_model_table.py` pins that copy, not this map. */
 const MIME_BY_EXT: Record<string, string> = {
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".webp": "image/webp",
-  ".bmp": "image/bmp",
-  ".svg": "image/svg+xml",
-  ".stl": "model/stl",
-  ".3mf": "model/3mf",
-  ".step": "model/step",
-  ".stp": "model/step",
-  ".obj": "model/obj",
+  ...MODEL_MIME_BY_SUFFIX,
+  ...IMAGE_MIME_BY_SUFFIX,
 };
 
 function normalizePath(path: string) {

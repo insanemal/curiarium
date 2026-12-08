@@ -3331,7 +3331,7 @@ describe("upload bumps the counts so the denominator follows the h1", () => {
     // Upload one file through the Library's own Add files dialog.
     fireEvent.click(screen.getByRole("button", { name: "Add files" }));
     const input = document.querySelector<HTMLInputElement>(
-      'input[type="file"][accept^=".png"]',
+      'input[type="file"][accept^=".3mf"]',
     );
     if (!input) throw new Error("the files picker is not rendered");
     fireEvent.change(input, { target: { files: [new File(["x"], "new-model.stl")] } });

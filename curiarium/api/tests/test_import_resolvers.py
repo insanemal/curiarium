@@ -2,12 +2,18 @@
 
 `Mf-m378`. A suffix can be in the import door and still score nothing when a page
 offers several links: `score_download_url` is `IMPORT_EXT_PRIORITY`'s only
-consumer, and it awards `(len(list) - index) * 10` per entry found as a lowercase
-substring of the URL. An entry missing from that list scores 0, so it silently
-loses to every ranked suffix on the same page - a `import` failure with no error
-to read. These witnesses pin the list against the allow-list and pin `.obj`'s
-rank, which is where the suffix sits between the print-native `.stl` and the CAD
-interchange `.step`.
+consumer, and it awards `(len(list) - index) * 10` per entry found in the URL (as
+a lowercase suffix ending on a boundary - see below). An entry missing from that
+list scores 0, so it silently loses to every ranked suffix on the same page - an
+`import` failure with no error to read. These witnesses pin the list against the
+allow-list and pin `.obj`'s rank, which is where the suffix sits between the
+print-native `.stl` and the CAD interchange `.step`.
+
+`Mf-4yp4` widened that list from 9 entries to 25 and made the match STOP at a
+suffix boundary. The plain substring test double-counted three prefix pairs -
+`.sl1`/`.sl1s`, `.lbrn`/`.lbrn2`, `.tif`/`.tiff` - so a `.sl1s` link scored 290
+across a 25-entry list and beat a `.3mf` (250): a resin file outranking the format
+the whole import door prefers. Each suffix now earns exactly its own index term.
 """
 
 import import_resolvers
@@ -46,7 +52,7 @@ def test_the_model_group_is_strictly_ordered() -> None:
         "mesh, the Wavefront mesh, then the CAD interchange formats"
     )
     assert len(set(scores)) == len(scores), f"each model suffix has its own rank, got {scores}"
-    assert scores == [90, 80, 70, 60, 50, 40], scores
+    assert scores == [250, 240, 230, 220, 210, 200], scores
 
 
 def test_a_direct_obj_link_out_scores_a_zip() -> None:
@@ -56,12 +62,18 @@ def test_a_direct_obj_link_out_scores_a_zip() -> None:
         import_resolvers.score_download_url("https://example.test/part.zip")
     ), "an `.obj` appended last would rank below a `.zip` on the same page"
 
-    # Recorded, not fixed: `.stp` (index 4) and `.lbrn2` (index 6, which also
-    # double-counts `.lbrn` as a substring) both score 50. A pre-existing quirk of
-    # the substring rule, unchanged by Mf-m378, so nothing here asserts that no
-    # two entries can tie.
-    assert import_resolvers.score_download_url("https://example.test/part.stp") == 50
-    assert import_resolvers.score_download_url("https://example.test/part.lbrn2") == 50
+    # The tie this used to record is GONE, as a side effect rather than the goal:
+    # `.stp` (index 4) scored 50 and `.lbrn2` (index 6) also scored 50 because a
+    # plain substring test also matched `.lbrn` inside it. Mf-4yp4's suffix-boundary
+    # match removed that one extra term - the fix that was asked for - and so the
+    # tie, and the `.lbrn2 > .3dm` anomaly, fell out with it. Each suffix now scores
+    # its own index term only, in strict rank order.
+    assert import_resolvers.score_download_url("https://example.test/part.stp") == 210
+    assert import_resolvers.score_download_url("https://example.test/part.lbrn2") == 190
+    assert import_resolvers.score_download_url("https://example.test/part.lbrn") == 180, (
+        "`.lbrn2` no longer collects `.lbrn`'s term: the lookahead refuses a match that "
+        "runs into another alphanumeric character"
+    )
 
 
 def test_an_obj_is_an_allowed_download_candidate() -> None:
@@ -70,4 +82,35 @@ def test_an_obj_is_an_allowed_download_candidate() -> None:
     )
     assert import_resolvers.is_allowed_download_candidate("http://x/part.blend") is False, (
         "and the door is still an allow-list, not a loosened one"
+    )
+
+def test_a_suffix_never_collects_the_term_of_a_suffix_it_contains() -> None:
+    """The boundary, measured on all three prefix pairs (Mf-4yp4).
+
+    A plain substring test awarded `.sl1s` both its own term and `.sl1`'s, `.lbrn2`
+    both its and `.lbrn`'s, `.tiff` both its and `.tif`'s - so a longer, lower-ranked
+    format outscored a shorter, higher-ranked one. The lookahead can only REMOVE a
+    term, never add one, which is why the expected numbers here are the index terms
+    the list itself states.
+
+    Mutation: put the substring test back and every assertion below gains the
+    prefix's term.
+    """
+    def score(suffix: str) -> int:
+        return import_resolvers.score_download_url(f"https://example.test/part{suffix}")
+
+    def term(suffix: str) -> int:
+        return (len(IMPORT_EXT_PRIORITY) - IMPORT_EXT_PRIORITY.index(suffix)) * 10
+
+    for long_suffix, short_suffix in ((".sl1s", ".sl1"), (".lbrn2", ".lbrn"), (".tiff", ".tif")):
+        assert short_suffix in long_suffix, (long_suffix, short_suffix)
+        assert score(long_suffix) == term(long_suffix), (
+            f"`{long_suffix}` must score its own term ({term(long_suffix)}), not also "
+            f"`{short_suffix}`'s: {score(long_suffix)}"
+        )
+        assert score(short_suffix) == term(short_suffix), (
+            f"`{short_suffix}` is the shorter suffix and still earns its own term"
+        )
+    assert score(".sl1s") < score(".3mf"), (
+        "a resin file must not outrank the format the whole import door prefers"
     )

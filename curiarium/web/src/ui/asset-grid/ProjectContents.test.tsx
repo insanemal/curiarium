@@ -173,6 +173,18 @@ describe("ProjectContents sections", () => {
     expect(section("models")?.querySelector(`[data-asset-id="${obj.id}"]`)).toBeTruthy();
     expect(section("other")).toBeNull();
   });
+
+  it("a .ctb member is in Models and a .gif member is in Images", () => {
+    // New in 6.13.0 (`Mf-4yp4`): a Chitubox project is an importable member
+    // model (class B, newly reachable) and a `.gif` is an importable image.
+    const ctb = makeAsset("print.ctb");
+    const gif = makeAsset("loop.gif");
+    renderContents({ members: [ctb, gif] });
+
+    expect(section("models")?.querySelector(`[data-asset-id="${ctb.id}"]`)).toBeTruthy();
+    expect(section("images")?.querySelector(`[data-asset-id="${gif.id}"]`)).toBeTruthy();
+    expect(section("other")).toBeNull();
+  });
 });
 
 // The group-tree cases that used to live here - "one group renders the flat

@@ -7,6 +7,7 @@ import {
   listProjectAssets,
 } from "../../lib/api";
 import { isImageAsset } from "../../lib/assetKinds";
+import { VIEWER_EXTS, dotless } from "../../lib/extensionTable";
 import type { FolderPathSegment } from "../../lib/folderTree";
 import { colsForWidth } from "../../lib/virtualGrid";
 
@@ -71,7 +72,13 @@ export function extOf(name: string) {
   return (m?.[1] || "").toLowerCase();
 }
 
-export const MODEL_EXTS = new Set(["stl", "3mf", "step", "stp", "obj"]);
+/** The suffixes the 3D viewer can load: the vocabulary's `viewer` capability. */
+export const MODEL_EXTS = new Set(dotless(VIEWER_EXTS));
+
+/** A LightBurn PREVIEW affordance, not a vocabulary capability: `.lbrn`/`.lbrn2`
+ *  are role-`model` rows with no `viewer`/`cover_preview` flag, and this set
+ *  exists so the tile can say a render is pending. Keep it literal; deriving it
+ *  from `role === "model"` would claim a preview for `.ctb` and `.sl1` too. */
 export const LIGHTBURN_EXTS = new Set(["lbrn", "lbrn2"]);
 
 /** What `<TypeTile>` needs to say why a preview is not there. */

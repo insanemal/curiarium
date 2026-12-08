@@ -11,6 +11,13 @@
  * affordance sets here intentionally agree with it on the model extensions.
  */
 import type { Asset } from "./api";
+import {
+  MEMBER_IMAGE_EXTS as MEMBER_IMAGE_SUFFIXES,
+  MEMBER_MODEL_EXTS as MEMBER_MODEL_SUFFIXES,
+  TEXT_SUFFIXES,
+  VIEWER_EXTS,
+  dotless,
+} from "./extensionTable";
 
 /** The fields needed to classify an asset; anything shaped like an Asset works. */
 export type AssetKindSource = Pick<Asset, "filename" | "mime">;
@@ -26,7 +33,12 @@ export function extOf(name: string): string {
   return base.slice(dot + 1).toLowerCase();
 }
 
-/** Extensions browsers render as `<img>` without plugins. */
+/**
+ * Extensions browsers render as `<img>` without plugins. This is a BROWSER
+ * CAPABILITY, not an import door: `avif` paints in this browser but is not in the
+ * suffix vocabulary (no door accepts it), which is why the list stays literal
+ * instead of deriving from `IMAGE_MIME_BY_SUFFIX`.
+ */
 const IMAGE_EXTS = new Set([
   "png",
   "jpg",
@@ -40,68 +52,47 @@ const IMAGE_EXTS = new Set([
   "tiff",
 ]);
 
-/** Slicer-openable model extensions; mirrors the set in `AssetGrid`. */
-const MODEL_EXTS = new Set(["stl", "3mf", "step", "stp", "obj"]);
+/** Slicer-openable model extensions: the vocabulary's `viewer` capability, not
+ *  its `model` role. Derived so the affordance and the generated table cannot
+ *  disagree about which of the 15 member models a slicer here opens. */
+const MODEL_EXTS = new Set(dotless(VIEWER_EXTS));
 
-/** Extensions the bundle classifier calls TEXT: the PDFs, READMEs and manuals a
- *  project holds as documents. MIRRORS `bundle_detect.BUNDLE_TEXT_EXTS` - pinned
- *  by a test that reads that Python table, so the two cannot drift. */
-export const DOCUMENT_EXTS: ReadonlySet<string> = new Set([
-  "txt",
-  "md",
-  "pdf",
-  "html",
-  "htm",
-  "rtf",
-]);
+/** Extensions the role classifier calls TEXT: the PDFs, READMEs and manuals a
+ *  project holds as documents. Derived from the vocabulary's `text` role - the
+ *  same projection `library_scan`/`config` read from `extension_policy.py`. */
+export const DOCUMENT_EXTS: ReadonlySet<string> = new Set(TEXT_SUFFIXES);
 
 /**
- * The backend's member ROLES. These tables are NOT `MODEL_EXTS` / `IMAGE_EXTS`
- * above, and deliberately so: those two gate slicer and gallery AFFORDANCES
- * (what this browser can open or paint), while the tables below mirror the ROLE
- * the backend stamped on a member. The two questions have different answers -
- * `.lbrn`/`.lbrn2` and `.3dm` are `model` roles no slicer here opens, and
- * `.gif`/`.svg` paint in the gallery yet are `other` files. `.obj` is the one
- * suffix both questions now answer the same way: the import door accepts it
- * since 6.12.0 (`Mf-m378`), so it is a member `model` as well as a slicer
- * format. Do not "unify" the tables with the affordance sets: a shared table
- * would have to lie to one caller or the other.
+ * The backend's member ROLES, derived from the one vocabulary in
+ * `extensionTable`: the ROLE tables now mirror `library_scan`/`config`
+ * projections of `extension_policy.py`, not copies of their own. These are NOT
+ * `MODEL_EXTS` / `IMAGE_EXTS` above, and deliberately so: those two gate slicer
+ * and gallery AFFORDANCES (what this browser can open or paint), while the
+ * tables below mirror the ROLE the backend stamped on a member. The two
+ * questions have different answers - `.lbrn`/`.lbrn2` and `.3dm` are `model`
+ * roles no slicer here opens, and `.html`/`.htm` are `text` files the browser
+ * paints as pages. Do not "unify" the tables with the affordance sets: a
+ * shared table would have to lie to one caller or the other.
  */
 
-/** `bundle_detect.MODEL_SUFFIXES`, i.e. `config.IMPORT_ALLOWED_EXTS` minus
- *  `.zip` (a `.zip` is a container, never a model member). Pinned by value in
- *  the test: that Python name is derived, not written as a literal. `3dm` is a
- *  member model the browser cannot open: it is in the ROLE table, never in the
- *  slicer AFFORDANCE set `MODEL_EXTS` above. */
-export const MEMBER_MODEL_EXTS: ReadonlySet<string> = new Set([
-  "stl",
-  "3mf",
-  "step",
-  "stp",
-  "3dm",
-  "obj",
-  "lbrn",
-  "lbrn2",
-]);
+/** The vocabulary's `model` role (15): `config.IMPORT_ALLOWED_EXTS` minus `.zip`
+ *  plus the engine-only suffix rows. `.3dm` is still role-`model` and not
+ *  `viewer`: it is in this ROLE table, never in the slicer AFFORDANCE set
+ *  `MODEL_EXTS` above. */
+export const MEMBER_MODEL_EXTS: ReadonlySet<string> = new Set(MEMBER_MODEL_SUFFIXES);
 
-/** `library_scan.IMAGE_SUFFIXES`, suffix-only and narrower than what a browser
- *  paints: no `.gif`, no `.svg`, no `.tif`/`.tiff`. Pinned by a test that reads
- *  that Python table. */
-export const MEMBER_IMAGE_EXTS: ReadonlySet<string> = new Set([
-  "png",
-  "jpg",
-  "jpeg",
-  "webp",
-  "bmp",
-]);
+/** The vocabulary's `image` role (9): every suffix a browser may paint from the
+ *  same vocabulary, narrower than the browser AFFORDANCE set above because
+ *  `avif` is not a door-accepted suffix. */
+export const MEMBER_IMAGE_EXTS: ReadonlySet<string> = new Set(MEMBER_IMAGE_SUFFIXES);
 
-/** The role `bundle_detect.classify_entry` gives one member. */
+/** The role `library_scan.classify_entry` gives one member. */
 export type MemberRole = "model" | "image" | "text" | "other" | "archive";
 
 /**
  * The backend's role for a member, decided by extension and nothing else.
  *
- * MIRRORS `bundle_detect.classify_entry`, in its order: archive (`.zip`), model,
+ * MIRRORS `library_scan.classify_entry`, in its order: archive (`.zip`), model,
  * image, text, other. Suffix-only on purpose - never the mime type - because
  * that is how the backend decides, and a page that disagreed with the rows the
  * same project was created from would be the one lie this classification exists
@@ -158,6 +149,13 @@ const KIND_LABELS: Readonly<Record<string, string>> = {
   obj: "OBJ model",
   lbrn: "LightBurn project",
   lbrn2: "LightBurn project",
+  ctb: "Chitubox project",
+  lys: "Lychee project",
+  pwma: "Photon Workshop project",
+  pwmx: "Photon Workshop project",
+  sl1: "Prusa SL1 project",
+  sl1s: "Prusa SL1 project",
+  scad: "OpenSCAD model",
   png: "PNG image",
   jpg: "JPEG image",
   jpeg: "JPEG image",

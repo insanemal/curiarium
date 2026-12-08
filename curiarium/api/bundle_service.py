@@ -137,6 +137,7 @@ import audit
 import bundle_drift
 import bundle_enrich
 import db
+import extension_policy
 import file_utils
 import library_scan
 import project_create_service
@@ -204,10 +205,12 @@ COVER_LARGEST_IMAGE_UNREGISTERED = "largest-image-unregistered"
 COVER_NONE = "none"
 # The bundle has no image; its own model is the face instead, rendered client-side.
 COVER_MODEL_PREVIEW = "model-preview"
-# MODEL_SUFFIXES minus what the client renderer has no loader for
-# (ModelViewer.loadObjectFromAsset: stl | 3mf | step | stp). A .lbrn2 is a
-# model a cover can never be rendered from, so it is never offered as one.
-PREVIEW_SUFFIXES = frozenset({".stl", ".3mf", ".step", ".stp"})
+# The `cover_preview` capability, 4 of the 5 `viewer` suffixes: an `.obj` has a
+# viewer loader but no cover renderer, because `OBJLoader` has no `MTLLoader` and
+# `.mtl` is not mount-imported (`Mf-c86d`), so an `.obj` cover would render with
+# a flat default material and there is no user fix for it. `.obj` therefore stays
+# a suffix a user can OPEN and never one a cover is rendered from.
+PREVIEW_SUFFIXES = frozenset(extension_policy.COVER_PREVIEW_SUFFIXES)
 
 # The one band AUTO runs at. The band is the ENGINE's, never a client's word.
 AUTO_NEEDS_HIGH = "auto requires high confidence"
@@ -1748,6 +1751,11 @@ def cover_for_registered(
     ``url``/``thumb_url`` are set exactly when ``asset_id`` is: the pair is the
     served paths for those bytes, so a row with no asset has nothing to serve.
 
+    The image leg reads ``library_scan.THUMBNAIL_IMAGE_SUFFIXES``, not
+    ``IMAGE_SUFFIXES``: a cover must be an image this API will serve as a frame,
+    and an ``.svg`` is refused there (same-origin stored XSS), so it can never be
+    a cover.
+
     This function IS the one rule both doors ask: the detection create path
     through ``_cover``, and the zip-as-project door directly. ``allow_model_preview``
     is the single knob a door may use to refuse the model leg; passing an empty
@@ -1755,7 +1763,7 @@ def cover_for_registered(
     construction.
     """
     images = sorted(
-        (asset for asset in assets if _suffix(asset.path) in library_scan.IMAGE_SUFFIXES),
+        (asset for asset in assets if _suffix(asset.path) in library_scan.THUMBNAIL_IMAGE_SUFFIXES),
         key=lambda asset: (-asset.size, asset.path),
     )
     if images:
@@ -1951,9 +1959,14 @@ def _cover_candidates(facts, *, key: str, owned_assets: Sequence[RegisteredAsset
 
 
 def _images(owned_assets: Sequence[RegisteredAsset]) -> List[dict]:
-    """The row's registered images, largest first - the chooser's faces."""
+    """The row's registered images, largest first - the chooser's faces.
+
+    Reads `THUMBNAIL_IMAGE_SUFFIXES`, not `IMAGE_SUFFIXES`: a face is an image the
+    API can serve as a frame, and an `.svg` is refused there (same-origin stored
+    XSS), so offering one would be a cover with no picture behind it.
+    """
     images = sorted(
-        (asset for asset in owned_assets if _suffix(asset.path) in library_scan.IMAGE_SUFFIXES),
+        (asset for asset in owned_assets if _suffix(asset.path) in library_scan.THUMBNAIL_IMAGE_SUFFIXES),
         key=lambda asset: (-asset.size, asset.path),
     )
     return [

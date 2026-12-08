@@ -126,9 +126,10 @@ from typing import Callable, Dict, Iterable, Iterator, List, NamedTuple, Optiona
 from sqlalchemy import or_, update
 from sqlmodel import Session, select
 
+import extension_policy
 import folder_paths
 from asset_service import ensure_model_thumbnail, folder_name_index, save_thumb
-from config import DEFAULT_MOUNT_IMPORT_EXTS, IMPORT_ALLOWED_EXTS
+from config import DEFAULT_MOUNT_IMPORT_EXTS
 from db import STORAGE, engine
 from file_utils import guess_mime_from_path
 from models import Asset, Folder
@@ -144,7 +145,11 @@ IGNORED_FILENAMES = {"Thumbs.db", "desktop.ini", ".DS_Store"}
 # A name starting with this is hidden. Hidden FILE names are skipped unless the
 # caller asked for them; hidden DIRECTORIES are pruned by the walk itself.
 HIDDEN_NAME_PREFIX = "."
-IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+IMAGE_SUFFIXES = set(extension_policy.IMAGE_SUFFIXES)
+# The images THIS SERVER can rasterise itself: the nine minus `.svg`, which PIL
+# cannot draw. Every cover/thumbnail leg reads this set, never `IMAGE_SUFFIXES`,
+# or an `.svg` becomes a cover the API refuses to serve as a frame.
+THUMBNAIL_IMAGE_SUFFIXES = frozenset(extension_policy.THUMBNAIL_IMAGE_SUFFIXES)
 # Extensions whose stem is a usable display name. This is a snapshot of the
 # module constant on purpose - NOT parse_mount_import_exts(MOUNT_IMPORT_EXTS_RAW):
 # a deployment's extension override decides what mount import copies, and must
@@ -171,21 +176,24 @@ MAX_REPORTED_FAILURES = 100
 # door accepts - and because `bundle_detect` imports every name below and
 # re-exports it, so neither module keeps a second copy of a shared rule.
 
-# The model extensions the import door accepts, minus the archive: a `.zip` is a
-# container, never a bundle member. This is NOT `file_utils.MODEL_SUFFIXES`, which
-# is the five mime-backed suffixes `is_model_path` answers with: the detect side
-# also carries .lbrn/.lbrn2/.3dm, and `.obj` is the one suffix in BOTH tables since
-# 6.12.0 (`Mf-m378`), when the door started accepting it. `.3dm` is a model here
-# and NOT for `is_model_path` (Mf-56hi): the door accepts a Rhino document and the
-# census counts it a member model, while no slicer opens one, and `is_model_path`
-# gates covers and `KIND_MODEL` - the two questions have deliberately different
-# answers.
-MODEL_SUFFIXES = frozenset(IMPORT_ALLOWED_EXTS - {".zip"})
-# Prose that can carry provenance. Deliberately short: a `.pdf` is a document,
-# not a sibling README. This is the BUNDLE-MEMBER text set, narrower than any
-# document set on purpose: every extension here is one a vendor ships beside a
-# model.
-BUNDLE_TEXT_EXTS = frozenset({".txt", ".md", ".pdf", ".html", ".htm", ".rtf"})
+# The 15 model suffixes the import door accepts, minus the archive: a `.zip` is a
+# container, never a bundle member. Projected from the one vocabulary (`Mf-4yp4`),
+# so the door that stores a format and the census that counts it cannot drift:
+# this is the same 15 `proposal_engine.MODEL_EXTS` reads. The old derivation was
+# `IMPORT_ALLOWED_EXTS - {".zip"}`, which stopped meaning "the models" the moment
+# the door began accepting the nine images too (that expression now answers 24,
+# and reading it as models would misclassify every `.png`). This is NOT
+# `file_utils.MODEL_SUFFIXES`, which is the five mime-backed suffixes
+# `is_model_path` answers with: `.3dm` is a model here and NOT there (`Mf-56hi`),
+# because the door accepts a Rhino document and the census counts it a member
+# model, while no slicer opens one - the two questions have deliberately
+# different answers.
+MODEL_SUFFIXES = frozenset(extension_policy.MODEL_SUFFIXES)
+# Prose that can carry provenance, projected from `extension_policy`'s `text` role.
+# This is the BUNDLE-MEMBER text set, narrower than any document set on purpose:
+# every extension here is one a vendor ships beside a model, and no import door
+# takes one.
+BUNDLE_TEXT_EXTS = frozenset(extension_policy.TEXT_SUFFIXES)
 # The role an entry plays inside a bundle.
 MODEL, IMAGE, TEXT, ARCHIVE, OTHER = "model", "image", "text", "archive", "other"
 
@@ -1148,7 +1156,7 @@ def _save_thumbnails(root: Path, thumbnails: List[Tuple[str, str, str]]) -> None
         path = root / rel_path
         try:
             suffix = path.suffix.lower()
-            if (mime or "").lower().startswith("image/") and suffix in IMAGE_SUFFIXES:
+            if (mime or "").lower().startswith("image/") and suffix in THUMBNAIL_IMAGE_SUFFIXES:
                 save_thumb(asset_id, path)
             elif suffix == ".3mf":
                 ensure_model_thumbnail(asset_id, path)

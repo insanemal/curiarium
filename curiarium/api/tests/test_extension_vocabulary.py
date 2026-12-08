@@ -1,0 +1,287 @@
+"""One suffix vocabulary, four doors: every table is a projection (Mf-4yp4).
+
+Four hand-written tables used to decide what a file type is and they disagreed
+three ways: the import door held 9 suffixes, the mount door 15, the URL door's
+deny-list 20, the engine's model table 15 and the scan's role table 8. So a `.png`
+was storable by three doors and refused by a fourth, and seven model suffixes the
+engine called payload were models to a detection row no door could hold.
+`extension_policy.SUFFIX_ROWS` is now the only table and everything else reads
+through it, so this module asserts the PROJECTIONS, not the vocabulary again:
+
+* every projection equals its derivation AND states its count. A projection that
+  silently shrinks is the failure mode - a smaller set is not an error to any
+  consumer, it just refuses a format quietly - so `len(...) == N` is asserted
+  beside every equality;
+* the three disagreement sets are EMPTY. This is the acceptance witness for
+  AC-1: re-pin any one table by hand and at least one of these differences goes
+  non-empty, which is a red that names the drift instead of the symptom;
+* importable arithmetic is stated, not tautological: 25 == 15 model + 9 image +
+  1 archive, while the scan's accept-set is 24 because a `.zip` is the archive
+  door's container;
+* CAPABILITY is not ACCEPTANCE. The `viewer`, `cover_preview` and `inline` axes
+  are asserted as distinct on purpose: `.obj` is importable, viewable and never a
+  cover (`OBJLoader` has no `MTLLoader`, `Mf-c86d`), and `.svg` is importable and
+  never inline (same-origin stored XSS). A ticket that "unified the tables" by
+  flattening those axes would pass every equality above and red here;
+* the table is a SUFFIX table, not a NAME table. `JUNK_NAMES`,
+  `IGNORED_FILENAMES`, `JUNK_BASENAMES` and `APP_OWNED` answer "what is this
+  name", so no dotted lowercase suffix of this vocabulary may appear in them.
+
+These are pure-table tests: no fixtures, no database, no app.
+"""
+
+import asset_file_service
+import bundle_service
+import config
+import entry_policy
+import extension_policy as policy
+import file_utils
+import library_scan
+import proposal_engine
+
+# --- AC-1: every projection equals its derivation, at the right size ---------
+
+
+def test_config_projects_the_import_and_mount_doors() -> None:
+    """Mutation: re-pin `IMPORT_ALLOWED_EXTS` by hand and the door silently re-narrows.
+
+    The door set is the widest one in the tree (25), and every other door is
+    compared against it, so a shrinkage here is what makes a format "supported by
+    one door and refused by another" again.
+    """
+    assert config.IMPORT_ALLOWED_EXTS == set(policy.IMPORTABLE_SUFFIXES)
+    assert len(config.IMPORT_ALLOWED_EXTS) == 25, (
+        "the import door accepts 25 suffixes: 15 model + 9 image + 1 archive"
+    )
+    assert config.IMPORT_EXT_PRIORITY == list(policy.IMPORT_PRIORITY)
+    assert len(config.IMPORT_EXT_PRIORITY) == 25
+    # The deny-list is exactly `role=other` now: the images left it because they
+    # are importable, not because they stopped being web clutter to a page.
+    assert config.IMPORT_BLOCKED_EXTS == set(policy.BLOCKED_SUFFIXES)
+    assert len(config.IMPORT_BLOCKED_EXTS) == 11
+    assert config.DEFAULT_MOUNT_IMPORT_EXTS == set(policy.IMPORTABLE_SUFFIXES)
+    assert len(config.DEFAULT_MOUNT_IMPORT_EXTS) == 25
+
+
+def test_file_utils_projects_the_mime_tables() -> None:
+    """Mutation: add `.3dm` to `MODEL_MIME_BY_SUFFIX` and `is_model_path` starts claiming a loader.
+
+    The mime table is `model/*`-only by contract and it IS what `is_model_path`
+    answers with, so its size is a capability statement (5), not a census one.
+    """
+    assert file_utils.MODEL_MIME_BY_SUFFIX == dict(policy.MODEL_MIME_ROWS)
+    assert len(file_utils.MODEL_MIME_BY_SUFFIX) == 5
+    assert file_utils.MIMETYPE_OVERRIDES == dict(policy.MIME_OVERRIDE_ROWS)
+    assert len(file_utils.MIMETYPE_OVERRIDES) == 1
+    # The two-lifetime derivation: a mutable dict for the scan, a frozen set for
+    # the predicate. Collapsing them lets a test that empties the dict reach
+    # `is_model_path`.
+    assert file_utils.MODEL_SUFFIXES == frozenset(file_utils.MODEL_MIME_BY_SUFFIX)
+    assert len(file_utils.MODEL_SUFFIXES) == 5
+
+
+def test_library_scan_projects_the_role_tables() -> None:
+    """Mutation: restore `IMAGE_SUFFIXES` as the five hand-written names.
+
+    The scan's role census answers for every suffix the library knows, so `.gif`,
+    `.tif`, `.tiff` and `.svg` are images here even though only some of them can be
+    thumbnailed or served inline.
+    """
+    assert library_scan.MODEL_SUFFIXES == policy.MODEL_SUFFIXES
+    assert len(library_scan.MODEL_SUFFIXES) == 15
+    assert library_scan.IMAGE_SUFFIXES == set(policy.IMAGE_SUFFIXES)
+    assert len(library_scan.IMAGE_SUFFIXES) == 9
+    assert library_scan.THUMBNAIL_IMAGE_SUFFIXES == frozenset(policy.THUMBNAIL_IMAGE_SUFFIXES)
+    assert len(library_scan.THUMBNAIL_IMAGE_SUFFIXES) == 8, (
+        "the nine images minus `.svg`: PIL cannot rasterise SVG, so it is never a thumb"
+    )
+    assert library_scan.NAMING_EXTS == frozenset(config.DEFAULT_MOUNT_IMPORT_EXTS)
+    assert len(library_scan.NAMING_EXTS) == 25
+    assert library_scan.BUNDLE_TEXT_EXTS == policy.TEXT_SUFFIXES
+    assert len(library_scan.BUNDLE_TEXT_EXTS) == 6
+
+
+def test_proposal_engine_projects_its_three_tables() -> None:
+    """Mutation: give the engine its own `{.scad, .lys, ...}` literal again.
+
+    The engine's set is no longer a superset of the app's: the door accepts every
+    format this census calls a model, so the two are the same 15. What differs is
+    CAPABILITY - the cover renderer knows 4 of them - and that is the next test.
+    """
+    assert proposal_engine.MODEL_EXTS == set(policy.MODEL_SUFFIXES)
+    assert len(proposal_engine.MODEL_EXTS) == 15
+    assert proposal_engine.IMAGE_EXTS == set(policy.IMAGE_SUFFIXES)
+    assert len(proposal_engine.IMAGE_EXTS) == 9
+    assert proposal_engine.PREVIEW_EXTS == set(policy.COVER_PREVIEW_SUFFIXES)
+    assert len(proposal_engine.PREVIEW_EXTS) == 4
+    assert bundle_service.PREVIEW_SUFFIXES == frozenset(policy.COVER_PREVIEW_SUFFIXES)
+    assert len(bundle_service.PREVIEW_SUFFIXES) == 4
+
+
+# --- AC-1: the three disagreement sets are empty ----------------------------
+
+
+def test_the_doors_and_the_census_do_not_disagree() -> None:
+    """The measured bug in one assertion: any non-empty difference here is a door
+    that refuses a format another door stores, or a census that counts a payload
+    no door can hold.
+    """
+    assert proposal_engine.MODEL_EXTS - config.IMPORT_ALLOWED_EXTS == set(), (
+        "a model the engine counts and the import door refuses is a proposal it cannot enact"
+    )
+    assert library_scan.MODEL_SUFFIXES - config.IMPORT_ALLOWED_EXTS == set()
+    assert config.DEFAULT_MOUNT_IMPORT_EXTS - config.IMPORT_ALLOWED_EXTS == set(), (
+        "the mount walk must copy every suffix the URL door accepts, or one door is quietly narrower"
+    )
+    assert config.IMPORT_BLOCKED_EXTS & config.DEFAULT_MOUNT_IMPORT_EXTS == set(), (
+        "a suffix a door refuses by name must never be a mount default"
+    )
+    assert config.IMPORT_BLOCKED_EXTS & config.IMPORT_ALLOWED_EXTS == set(), (
+        "allowed and blocked are disjoint by construction; an overlap would make the answer order-dependent"
+    )
+
+
+# --- AC-2: the importable arithmetic, stated rather than assumed ------------
+
+
+def test_importable_is_the_three_payload_roles() -> None:
+    """25 = 15 model + 9 image + 1 archive, and the scan's accept-set is 24.
+
+    Mutation: mark `.zip` importable-but-unsupported, or make a text suffix
+    importable, and one of these numbers moves. The scan's 24 is not an accident:
+    a `.zip` is a container the archive door owns, so it is importable and never a
+    scan-accepted member file - which is exactly why the web's `SCAN_EXTS` is 24
+    while `UPLOAD_ACCEPT` is 25.
+    """
+    assert len(policy.IMPORTABLE_SUFFIXES) == 25 == 15 + 9 + 1, (
+        "15 model suffixes + 9 image suffixes + 1 archive suffix"
+    )
+    assert policy.IMPORTABLE_SUFFIXES == (
+        policy.MODEL_SUFFIXES | policy.IMAGE_SUFFIXES | policy.ARCHIVE_SUFFIXES
+    ), "importable is exactly model OR image OR archive; text and other are never a payload"
+    assert len(policy.MODEL_SUFFIXES) == 15
+    assert len(policy.IMAGE_SUFFIXES) == 9
+    assert len(policy.ARCHIVE_SUFFIXES) == 1
+
+    scanned = library_scan.MODEL_SUFFIXES | library_scan.IMAGE_SUFFIXES
+    assert len(scanned) == 24, "the scan's accept-set is 24: the images are members now too"
+    assert ".zip" not in scanned, "a `.zip` is the archive door's container, never a member file"
+    assert scanned < config.IMPORT_ALLOWED_EXTS
+
+
+# --- capability is not acceptance ------------------------------------------
+
+
+def test_the_viewer_and_the_cover_renderer_are_two_axes() -> None:
+    """Mutation: add `.obj` to `COVER_PREVIEW_SUFFIXES` and every cover renders flat.
+
+    `.obj` stays a suffix a user can OPEN and never one a cover is rendered from:
+    `OBJLoader` has no `MTLLoader` and `.mtl` is not mount-imported (`Mf-c86d`),
+    so an `.obj` cover would render with a flat default material and there is no
+    user fix for it. Importable, viewable, never a face.
+    """
+    assert len(policy.VIEWER_SUFFIXES) == 5
+    assert len(policy.COVER_PREVIEW_SUFFIXES) == 4
+    assert policy.COVER_PREVIEW_SUFFIXES < policy.VIEWER_SUFFIXES, (
+        "every cover is renderable by the viewer, and the cover renderer knows strictly fewer"
+    )
+    assert ".obj" in policy.VIEWER_SUFFIXES
+    assert ".obj" not in policy.COVER_PREVIEW_SUFFIXES, (
+        "`.obj` would render with a flat default material: OBJLoader has no MTLLoader and "
+        "`.mtl` is not mount-imported (Mf-c86d), so there is no user fix for it"
+    )
+    assert ".obj" in policy.IMPORTABLE_SUFFIXES
+
+
+def test_the_inline_axis_is_the_markup_policy() -> None:
+    """Mutation: add `.svg` to `INLINE_SUFFIXES` and the API serves stored XSS.
+
+    The vocabulary does not restate the XSS policy, it PINS itself to it:
+    `asset_file_service.MARKUP_MEDIA_TYPES` is the forbid-list, so a future suffix
+    declared as markup is refused inline by that one table rather than by an edit
+    here. `.svg`/`.html`/`.htm` are importable (a door may store them) and never
+    inline (a browser frame may not execute them from this origin).
+    """
+    assert ".svg" not in policy.INLINE_SUFFIXES
+    assert ".html" not in policy.INLINE_SUFFIXES
+    assert ".htm" not in policy.INLINE_SUFFIXES
+    assert ".svg" in policy.IMPORTABLE_SUFFIXES, (
+        "storing an SVG is fine; serving it inline from the API's origin is not"
+    )
+    assert ".html" not in proposal_engine.PREVIEW_EXTS
+    assert ".svg" not in proposal_engine.PREVIEW_EXTS
+
+    for suffix in policy.ALL_SUFFIXES:
+        declared = asset_file_service.declared_media_type("", f"file{suffix}")
+        if declared in asset_file_service.MARKUP_MEDIA_TYPES:
+            assert suffix not in policy.INLINE_SUFFIXES, (
+                f"{suffix} resolves to markup ({declared}), so it must never be served inline"
+            )
+    assert asset_file_service.declared_media_type("", "file.svg") in (
+        asset_file_service.MARKUP_MEDIA_TYPES
+    ), "the SVG row must stay markup, or the check above stops covering it"
+
+
+# --- a suffix table, not a name table --------------------------------------
+
+
+def test_every_suffix_is_a_suffix() -> None:
+    """Mutation: add `thumbs.db` or `readme` to the table and every consumer breaks
+    on a value that is not a suffix at all.
+
+    A suffix starts with `.`, is lowercase, carries no path separator and occurs
+    once. This is also the boundary the module docstring draws to `JUNK_NAMES` and
+    friends: those answer "what is this NAME", a different question with a
+    different owner.
+    """
+    suffixes = [row[0] for row in policy.SUFFIX_ROWS]
+    for suffix in suffixes:
+        assert suffix.startswith("."), f"{suffix!r} is a name, not a suffix"
+        assert "/" not in suffix and "\\" not in suffix, f"{suffix!r} carries a path separator"
+        assert suffix == suffix.lower(), f"{suffix!r} must be lowercase"
+    assert len(set(suffixes)) == len(suffixes), "one row per suffix, or the projections disagree"
+    assert len(suffixes) == 42
+
+    names = (
+        set(proposal_engine.JUNK_NAMES)
+        | set(library_scan.IGNORED_FILENAMES)
+        | set(entry_policy.JUNK_BASENAMES)
+        | set(proposal_engine.APP_OWNED)
+    )
+    dotted = {name.casefold() for name in names if name.casefold().startswith(".")}
+    assert dotted & policy.ALL_SUFFIXES == set(), (
+        f"{sorted(dotted & policy.ALL_SUFFIXES)} are NAMEs: they answer 'is this file junk', "
+        f"not 'what type is this' - a name is not a suffix"
+    )
+
+
+# --- the facts that must survive the merge --------------------------------
+
+
+def test_a_3dm_is_a_model_for_the_door_and_not_for_the_mime_predicate() -> None:
+    """Mutation: fold `MIMETYPE_OVERRIDES` into `MODEL_MIME_BY_SUFFIX`.
+
+    `.3dm` is a model for the import door and the role census, and NOT for
+    `is_model_path`, which gates covers and `KIND_MODEL` - no slicer in this tree
+    opens a Rhino document. The override exists because `mimetypes` answers
+    `text/vnd.in3d.3dml` (markup) or nothing at all, host-dependent; migration 18
+    pinned the honest `application/octet-stream` in storage.
+    """
+    assert file_utils.MIMETYPE_OVERRIDES == {".3dm": "application/octet-stream"}
+    assert ".3dm" not in file_utils.MODEL_MIME_BY_SUFFIX
+    assert file_utils.is_model_path("a.3dm") is False
+    assert ".3dm" in library_scan.MODEL_SUFFIXES
+    assert ".3dm" in config.IMPORT_ALLOWED_EXTS
+
+
+def test_the_rule_set_stamp_did_not_move() -> None:
+    """Mutation: any table edit moves the stamp, and every stored report row means
+    something different without saying so.
+
+    The projections changed where the tables are READ FROM, not what they contain,
+    so the digest is unchanged by construction. If this reds, a value changed and
+    the reports that recorded the old stamp are no longer comparable.
+    """
+    assert proposal_engine.RULE_SET_STAMP == (
+        "426f0e786d1ed62b972457a5b1bda28446c14bc50e78e74040504058f705629b"
+    )

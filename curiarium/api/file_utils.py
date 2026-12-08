@@ -8,45 +8,34 @@ from urllib.parse import unquote, urlparse
 from fastapi import HTTPException
 
 from config import IMPORT_ALLOWED_EXTS
+from extension_policy import MIME_OVERRIDE_ROWS, MODEL_MIME_ROWS
 
-# The library's own answer for the extensions a 3D-print library is made of.
-# `mimetypes` cannot be trusted for these, and both halves are measured, not
-# assumed: the published image is `python:3.12-slim`, which ships no
-# /etc/mime.types, so the stdlib table answers None for .stl/.3mf/.step/.stp and
-# `application/octet-stream` for .obj; and a host that DOES ship that file
-# disagrees in the same way for a different reason — it says
-# `application/vnd.ms-3mfdocument` for .3mf and `application/p21` for .step/.stp,
-# and neither says "model" to a `model/` prefix. Every value here is therefore a
-# `model/*` value, deliberately: `asset_file_service.preview_media_type` falls
-# back to guessing from the filename for `application/octet-stream` rows and
-# serves `text/*` inline, so a `text/*` value here would make a stored document
-# previewable that is refused today.
+# Every table below is a PROJECTION of `extension_policy.SUFFIX_ROWS` (Mf-4yp4);
+# this module keeps no vocabulary of its own. Two facts are load-bearing and must
+# survive any rewrite of the rows:
 #
-# These five suffixes are the same set `web/src/lib/assetKinds.ts` and
-# `web/src/ui/asset-grid/assetGridMeta.ts` call a model, and the same values
-# `web/src/lib/zipUtils.ts` writes into an archive; `scripts/check_model_table.py`
-# refuses the build when the copies drift. The set is NOT
-# `bundle_detect.MODEL_SUFFIXES`, and must not become it: detection's set also
-# carries .lbrn/.lbrn2/.3dm (`.obj` is the one suffix in both tables since
-# 6.12.0, `Mf-m378`, when the import door started accepting it), and detection
-# is the thing this whole area of the codebase refuses to consult.
-#
-# A suffix can be a model for the import door and the role census without being
-# a row here: `.3dm` is accepted (Mf-56hi) and counted a model by
-# `library_scan.classify_entry`, but no slicer in this tree opens a Rhino
-# document, so it answers through `MIMETYPE_OVERRIDES` below instead. That table
-# is `model/*`-only by contract, it is what `is_model_path` answers with, and it
-# is mirrored into the web's slicer AFFORDANCE sets, so adding `.3dm` here
-# would claim a loader that does not exist.
-MODEL_MIME_BY_SUFFIX: Dict[str, str] = {
-    ".stl": "model/stl",
-    ".3mf": "model/3mf",
-    ".step": "model/step",
-    ".stp": "model/step",
-    ".obj": "model/obj",
-}
+# 1. EVERY value in `MODEL_MIME_BY_SUFFIX` is a `model/*` value, by contract.
+#    `mimetypes` cannot be trusted for these: the published `python:3.12-slim`
+#    image ships no /etc/mime.types and answers None for .stl/.3mf/.step/.stp and
+#    `application/octet-stream` for .obj, and a host that DOES ship that file says
+#    `application/vnd.ms-3mfdocument` for .3mf and `application/p21` for
+#    .step/.stp - neither says "model" to a `model/` prefix. The values are also
+#    chosen for their readers, not for their beauty:
+#    `asset_file_service.preview_media_type` falls back to guessing from the
+#    filename for `application/octet-stream` and serves `text/*` inline, so a
+#    `text/*` value here would make a stored document previewable that is refused
+#    today. The set is mirrored by `web/src/lib/assetKinds.ts`,
+#    `web/src/ui/asset-grid/assetGridMeta.ts` and `web/src/lib/zipUtils.ts`, and
+#    `scripts/check_model_table.py` refuses the build when a copy drifts.
+# 2. `.3dm` is deliberately NOT a row here. A Rhino document is a model for the
+#    import door (`Mf-56hi`) and for `library_scan.classify_entry`, but no slicer
+#    in this tree opens one, so it answers through `MIMETYPE_OVERRIDES` below
+#    instead. That keeps `is_model_path` - which this table IS - refusing it, and
+#    keeps the web's slicer AFFORDANCE sets from claiming a loader that does not
+#    exist.
+MODEL_MIME_BY_SUFFIX: Dict[str, str] = dict(MODEL_MIME_ROWS)
 
-# The suffixes the stdlib table is WRONG about, and the honest answer for them.
+# The suffix the stdlib table is WRONG about, and the honest answer for it.
 # `mimetypes` maps `.3dm` to `text/vnd.in3d.3dml` - 3DML *markup*, a format that
 # merely shares the suffix - and that row comes from the measuring host's
 # /etc/mime.types, not from the built-in table; the published `python:3.12-slim`
@@ -54,14 +43,10 @@ MODEL_MIME_BY_SUFFIX: Dict[str, str] = {
 # `application/octet-stream` default instead. The override therefore makes the
 # answer host-INDEPENDENT, not merely "corrected". (`mimetypes.init(files=[])`
 # is NOT an isolation idiom - it still prepends `knownfiles`;
-# `mimetypes.MimeTypes()` is the idiom that reads no files.) A Rhino document
-# has no IANA media type worth inventing, so the honest answer is
+# `mimetypes.MimeTypes()` is the idiom that reads no files.) A Rhino document has
+# no IANA media type worth inventing, so the honest answer is
 # `application/octet-stream`: it previews nothing and claims nothing.
-# Deliberately NOT a row in MODEL_MIME_BY_SUFFIX: that table is `model/*`-only
-# by contract, it is what `is_model_path` answers with, and it is mirrored into
-# the web's slicer AFFORDANCE sets - a `.3dm` is a model for the import door and
-# the role census, not for that predicate.
-MIMETYPE_OVERRIDES: Dict[str, str] = {".3dm": "application/octet-stream"}
+MIMETYPE_OVERRIDES: Dict[str, str] = dict(MIME_OVERRIDE_ROWS)
 
 # Frozen at import, on purpose. A test simulates a host that knows no model mime
 # by emptying `MODEL_MIME_BY_SUFFIX`; that must stop the *scan* from knowing, and

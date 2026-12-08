@@ -40,11 +40,17 @@ import time
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 from urllib.parse import urlparse
 
+import extension_policy
+
 # --- the corpus vocabulary ------------------------------------------------
-# Model suffixes are generous on purpose: this tool is asked "what is this
-# folder", and a Rhino file or a LightBurn file is a real payload even when no
-# slicer here opens it. The app's own tables are narrower; that difference is
-# exactly the kind of thing these proposals are meant to expose.
+# Every suffix table below is a projection of `extension_policy`, which declares
+# each known suffix ONCE (`Mf-4yp4`). The engine is no longer wider than the app:
+# `MODEL_EXTS` is the same 15 suffixes `library_scan.MODEL_SUFFIXES` and the import
+# door hold, because the door accepts every format this census calls a model now.
+# What still differs is CAPABILITY, not membership: the app's viewer knows 5 of
+# the 15 and its cover renderer 4. `extension_policy` imports nothing at all, so
+# importing it here keeps this module APP-FREE (its docstring and
+# `tests/test_proposal_engine.py` enforce that).
 # OS metadata that ships inside downloaded archives. The import doors already
 # refuse these (`zip_junk.py`); a proposal must not count them as content.
 JUNK_NAMES = {"__macosx", ".ds_store", "thumbs.db", "desktop.ini", "$recycle.bin"}
@@ -57,13 +63,10 @@ def is_junk_path(name: str) -> bool:
     return os.path.basename(lowered) in JUNK_NAMES
 
 
-MODEL_EXTS = {
-    ".stl", ".3mf", ".step", ".stp", ".obj", ".scad", ".3dm", ".lys",
-    ".lbrn", ".lbrn2", ".ctb", ".pwmx", ".pwma", ".sl1", ".sl1s",
-}
-IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff", ".svg"}
+MODEL_EXTS = set(extension_policy.MODEL_SUFFIXES)
+IMAGE_EXTS = set(extension_policy.IMAGE_SUFFIXES)
 # The model suffixes a browser can render as a preview when no image exists.
-PREVIEW_EXTS = {".stl", ".3mf", ".step", ".stp"}
+PREVIEW_EXTS = set(extension_policy.COVER_PREVIEW_SUFFIXES)
 DOC_EXTS = {".pdf", ".txt", ".md", ".html", ".htm", ".rtf", ".doc", ".docx"}
 ARCHIVE_EXTS = {".zip", ".rar", ".7z", ".tar", ".gz", ".tgz"}
 

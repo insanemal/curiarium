@@ -3599,6 +3599,11 @@ def test_the_report_layer_imports_nothing_that_can_open_a_socket() -> None:
             "dataclasses",
             "datetime",
             "db",
+            # Mf-4yp4: the one suffix vocabulary. It is pure data - zero imports,
+            # no environment read - which `tests/test_extension_vocabulary.py` and
+            # `tests/test_proposal_engine.py` both assert mechanically. What this
+            # test forbids is a module that can open a SOCKET.
+            "extension_policy",
             "fastapi",
             "file_utils",
             "hashlib",
@@ -8078,12 +8083,12 @@ def test_the_member_roles_are_the_classifiers_own(
     suffix added to (or dropped from) any detector table moves this witness instead of
     silently changing what a project holds:
 
-    * model   - ``.stl .3mf .step .stp .3dm .obj .lbrn .lbrn2`` (the import allow-list
-      minus the archive);
+    * model   - ``.stl .3mf .step .stp .3dm .obj .lbrn .lbrn2 .scad`` (the 15-suffix
+      import allow-list minus the archive, of which these nine are exercised here);
     * image   - ``.png .jpg .jpeg .webp .bmp`` (``IMAGE_SUFFIXES``);
     * text    - ``.pdf .txt .md .html .htm .rtf`` (``BUNDLE_TEXT_EXTS``);
-    * other   - a backup (``.stlbak``), a slicer project (``.scad``, ``.gcode``), and
-      an extension nothing in this library knows;
+    * other   - a backup (``.stlbak``), a sliced toolpath (``.gcode``), and an
+      extension nothing in this library knows;
     * archive - ``.zip``: a MEMBER now (it was the one file a create excluded), and
       still never a model.
 
@@ -8097,6 +8102,12 @@ def test_the_member_roles_are_the_classifiers_own(
     counted it, and the door now accepts the suffix, so it is a member model. The
     two are the mirror image of each other, and ``.obj`` is the one suffix both
     ``file_utils.MODEL_MIME_BY_SUFFIX`` and ``library_scan.MODEL_SUFFIXES`` carry.
+    It moved a third time with Mf-4yp4, and for the same reason: ``.scad`` used to be
+    ``other`` because the import door refused it while the engine's own table counted
+    it a model - the exact split this witness exists to expose. The door accepts all
+    15 model suffixes now, so the scan's table IS the engine's table and ``.scad`` is
+    a member model. A file that is a model to a proposal and ``other`` to the project
+    it creates is the drift, not the format.
 
     Mutation (each run, then restored): answer ``other`` for a ``.pdf`` and the text
     tally reds; add ``.txt`` to ``IMAGE_SUFFIXES`` and both the text and image tallies
@@ -8115,6 +8126,7 @@ def test_the_member_roles_are_the_classifiers_own(
         "part.lbrn": library_scan.MODEL,
         "part.lbrn2": library_scan.MODEL,
         "part.obj": library_scan.MODEL,
+        "part.scad": library_scan.MODEL,
         "render.png": library_scan.IMAGE,
         "render.jpg": library_scan.IMAGE,
         "render.jpeg": library_scan.IMAGE,
@@ -8127,7 +8139,6 @@ def test_the_member_roles_are_the_classifiers_own(
         "page.htm": library_scan.TEXT,
         "notes.rtf": library_scan.TEXT,
         "part.stlbak": library_scan.OTHER,
-        "part.scad": library_scan.OTHER,
         "part.gcode": library_scan.OTHER,
         "mystery.qqq": library_scan.OTHER,
         "deliverable.zip": library_scan.ARCHIVE,
@@ -8151,10 +8162,10 @@ def test_the_member_roles_are_the_classifiers_own(
     for entry in member_set.entries:
         tallies[entry.role] = tallies.get(entry.role, 0) + 1
     assert tallies == {
-        library_scan.MODEL: 8,
+        library_scan.MODEL: 9,
         library_scan.IMAGE: 5,
         library_scan.TEXT: 6,
-        library_scan.OTHER: 4,
+        library_scan.OTHER: 3,
         library_scan.ARCHIVE: 1,
     }, "the role tallies of the mixed folder above - one per member, no member twice"
     for role in (library_scan.MODEL, library_scan.IMAGE, library_scan.TEXT, library_scan.OTHER, library_scan.ARCHIVE):

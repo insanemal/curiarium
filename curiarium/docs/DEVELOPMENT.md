@@ -422,12 +422,19 @@ note-free creatable row, because a git shape that only the host CLI can score is
 a shape CI cannot defend. The real library's labels stay host-CLI-only: that
 replay needs the mounted library, so it is unchanged.
 
-The engine's `MODEL_EXTS` is a DELIBERATE superset of the API's five-suffix table:
-a proposal may name a payload no importer accepts, which is exactly what these
-proposals are for. So `check_model_table.py` must not be pointed at it - that
-script pins equality for the four copies that really must agree. The containment
-(`library_scan.MODEL_SUFFIXES <= proposal_engine.MODEL_EXTS`) lives in the test
-instead.
+The engine's `MODEL_EXTS` used to be a DELIBERATE superset of the API's table: a
+proposal may name a payload no importer accepts, which is what these proposals
+are for. Since `Mf-4yp4` the app imports every suffix the engine counts, so the
+engine's set and `library_scan.MODEL_SUFFIXES` are the same fifteen and the two
+are both projections of `curiarium/api/extension_policy.py`. `check_model_table.py`
+is still not pointed at `proposal_engine.MODEL_EXTS` - that script pins the
+vocabulary, the generated web artifact and the absence of a second hand-written
+copy - so the equality lives in the test
+(`curiarium/api/tests/test_extension_vocabulary.py`) beside the sentence that a
+new format is one row in `extension_policy.py` and nothing else. `MODEL_EXTS` is
+no longer where an engine-only suffix is expressed: `viewer`, `cover_preview`,
+`thumb` and `inline` are the capability flags, and a suffix can be importable,
+counted a model and drawable by none of them.
 
 Since `Mf-1agz` the engine is also the ONLY thing that ranks the review queue:
 `bundle_detect` is deleted, `bundle_service` asks `proposal_engine.propose()` about
