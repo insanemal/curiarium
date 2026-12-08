@@ -3916,10 +3916,15 @@ otherwise one unparseable README makes a perfectly good bundle unusable.
     BOTH `file_utils.MODEL_MIME_BY_SUFFIX` and `library_scan.MODEL_SUFFIXES`: it is
     a slicer format (so it belongs in the mime table and the web AFFORDANCE sets)
     AND an imported model (so it belongs in the derived role table) - the two
-    questions agree for it and for no other suffix. The stdlib was already honest
-    about it (`mimetypes.init(files=[])` answers `('model/obj', None)`), so no
-    `MIMETYPE_OVERRIDES` row was added; that table still holds exactly one entry,
-    for `.3dm`. A sibling `.mtl` is a member with role `other` - membership has no
+    questions agree for it and for no other suffix. The stdlib answer for `.obj` was
+    measured wrongly when this was written and corrected in `Mf-2x6s`: the claim was
+    `mimetypes.init(files=[])` answers `('model/obj', None)`, but that idiom does not
+    isolate the built-in table - it still reads `/etc/mime.types` - so it measured the
+    host, and the published slim image's built-in map has no `.obj` row at all. No
+    `MIMETYPE_OVERRIDES` row was added for it, and that conclusion is unchanged for a
+    better reason: `MODEL_MIME_BY_SUFFIX` answers before the stdlib is asked, which is
+    exactly what makes `.obj` answer `model/obj` in the image. That table still holds
+    exactly one entry, for `.3dm`. A sibling `.mtl` is a member with role `other` - membership has no
     suffix table, so nothing drops it - but no loader in this tree consumes one, so
     an `.obj` is usable without it; the MOUNT door refuses `.mtl`, which is a
     separate ticket and not a reason to hold this one.

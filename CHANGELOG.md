@@ -25,11 +25,14 @@ score 10 and lose to a `.zip` that merely *contains* a model.
 loses the extension), already a row in `file_utils.MODEL_MIME_BY_SUFFIX` (so
 `scripts/check_model_table.py`'s EQUALITY pin and the web slicer AFFORDANCE sets stay
 as they are), and already in `proposal_engine.MODEL_EXTS`. No `MIMETYPE_OVERRIDES` row
-was added for it either: unlike `.3dm`, the stdlib is honest about this one —
-`mimetypes.init(files=[])` answers `('model/obj', None)` — so the model table picks the
-suffix up through the ordinary path. `.obj` is therefore the one suffix in BOTH
+was added for it either: `MODEL_MIME_BY_SUFFIX` answers for `.obj` before the stdlib is
+asked, so the model table picks the suffix up through the ordinary path. The claim that
+the stdlib is "honest about this one" was measured wrongly at the time and corrected in
+`Mf-2x6s`: `mimetypes.init(files=[])` does **not** isolate the built-in table (CPython
+prepends its `knownfiles`, so `/etc/mime.types` is still read), and the slim image's
+built-in map has no `.obj` row at all. `.obj` is therefore the one suffix in BOTH
 `file_utils.MODEL_MIME_BY_SUFFIX` and `library_scan.MODEL_SUFFIXES`: a slicer format and
-an imported model, the two questions answering the same way. No schema (17), migration,
+an imported model, the two questions answering the same way. No schema migration,
 route, audit action or rule-set digest moved.
 
 On the web the role mirror (`MEMBER_MODEL_EXTS`) gained `obj`, and `UPLOAD_ACCEPT`
