@@ -48,14 +48,19 @@ MODEL_MIME_BY_SUFFIX: Dict[str, str] = {
 
 # The suffixes the stdlib table is WRONG about, and the honest answer for them.
 # `mimetypes` maps `.3dm` to `text/vnd.in3d.3dml` - 3DML *markup*, a format that
-# merely shares the suffix - from its built-in `types_map`, so a slim image with
-# no /etc/mime.types answers the same (measured on 3.12 and 3.14 with
-# `mimetypes.init(files=[])`). A Rhino document has no IANA media type worth
-# inventing, so the honest answer is `application/octet-stream`: it previews
-# nothing and claims nothing. Deliberately NOT a row in MODEL_MIME_BY_SUFFIX:
-# that table is `model/*`-only by contract, it is what `is_model_path` answers
-# with, and it is mirrored into the web's slicer AFFORDANCE sets - a `.3dm` is a
-# model for the import door and the role census, not for that predicate.
+# merely shares the suffix - and that row comes from the measuring host's
+# /etc/mime.types, not from the built-in table; the published `python:3.12-slim`
+# image has no `.3dm` row at all, so the stdlib there falls to the
+# `application/octet-stream` default instead. The override therefore makes the
+# answer host-INDEPENDENT, not merely "corrected". (`mimetypes.init(files=[])`
+# is NOT an isolation idiom - it still prepends `knownfiles`;
+# `mimetypes.MimeTypes()` is the idiom that reads no files.) A Rhino document
+# has no IANA media type worth inventing, so the honest answer is
+# `application/octet-stream`: it previews nothing and claims nothing.
+# Deliberately NOT a row in MODEL_MIME_BY_SUFFIX: that table is `model/*`-only
+# by contract, it is what `is_model_path` answers with, and it is mirrored into
+# the web's slicer AFFORDANCE sets - a `.3dm` is a model for the import door and
+# the role census, not for that predicate.
 MIMETYPE_OVERRIDES: Dict[str, str] = {".3dm": "application/octet-stream"}
 
 # Frozen at import, on purpose. A test simulates a host that knows no model mime

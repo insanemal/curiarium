@@ -101,7 +101,14 @@ now holds the one honest answer, `application/octet-stream`, read through
 `asset_file_service.declared_media_type`. A scanned or extracted `.3dm` row therefore
 stores, downloads and serves as `application/octet-stream` instead of the 3DML lie,
 and `?inline=1` refuses it rather than downgrading the false `text/*` to `text/plain`
-in a frame.
+in a frame. **Correction (Mf-2x6s):** the provenance in the sentences above is wrong.
+That `text/vnd.in3d.3dml` answer comes from the measuring host's `/etc/mime.types`,
+not from the built-in table, and `mimetypes.init(files=[])` is not an isolation idiom
+— it prepends the built-in `knownfiles`, so it still reads `/etc/mime.types`; the
+idiom that reads no files is `mimetypes.MimeTypes()`. The published image has no
+`.3dm` mapping at all and its stdlib would fall to the `application/octet-stream`
+default. The shipped behaviour is unchanged and `MIMETYPE_OVERRIDES` is still right:
+it is what makes the answer host-independent.
 
 Two consequences a reader should know: a `.3dm` display name loses its extension
 like `.stl`, because `library_scan.NAMING_EXTS` is `DEFAULT_MOUNT_IMPORT_EXTS` and

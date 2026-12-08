@@ -64,9 +64,11 @@ def test_build_import_filename_still_refuses_a_blend_file() -> None:
 def test_guess_mime_from_path_corrects_the_stdlib_3dm_lie() -> None:
     """`mimetypes` answers `text/vnd.in3d.3dml` for `x.3dm`; the library does not.
 
-    That stdlib value comes from the built-in `types_map` (3DML markup merely
-    shares the suffix) and a slim image with no /etc/mime.types answers the same,
-    so it is corrected once in `file_utils.MIMETYPE_OVERRIDES`, not per caller.
+    That stdlib value comes from a host's /etc/mime.types (3DML markup merely
+    shares the suffix); a slim image with no /etc/mime.types has no `.3dm` mapping
+    at all and would fall through to the `application/octet-stream` default. So
+    `MIMETYPE_OVERRIDES` exists to make the answer host-independent - a stronger
+    reason than "correct the built-in table" - and is applied once, not per caller.
     """
     assert file_utils.guess_mime_from_path("x.3dm") == "application/octet-stream"
     assert file_utils.mime_from_content_type("", "x.3dm") == "application/octet-stream"
@@ -124,31 +126,66 @@ def test_build_import_filename_accepts_an_obj_model() -> None:
 def test_the_stdlib_is_honest_about_obj_and_wrong_about_3dm() -> None:
     """Two suffixes, two mime stories, and only one of them needs correcting.
 
-    Measured on Python 3.14.10 with ``mimetypes.init(files=[])``: the built-in table
-    answers ``('model/obj', None)`` for ``.obj`` and ``('text/vnd.in3d.3dml', None)``
-    for ``.3dm``. The published ``python:3.12-slim`` image answers
-    ``application/octet-stream`` for ``.obj`` (an older built-in table, no
-    /etc/mime.types), which is exactly why ``MODEL_MIME_BY_SUFFIX`` answers first: a
-    ``.obj`` stores, downloads and serves as ``model/obj`` whatever the host's mime
-    table says, and no ``MIMETYPE_OVERRIDES`` row is needed for it. ``.3dm`` is the
-    contrast - the stdlib is confidently wrong about it, so ``MIMETYPE_OVERRIDES``
-    corrects it to ``application/octet-stream``.
+    ``mimetypes.init(files=[])`` is not an isolation idiom: it prepends the built-in
+    ``knownfiles``, so it still reads /etc/mime.types and measures the host, not the
+    built-in table. The isolation idiom is ``mimetypes.MimeTypes()``, which calls
+    ``read(())`` and therefore reads no files at all - so it answers identically in
+    the published image and on this host, and needs no prior ``init()``.
 
-    ``mimetypes.init`` mutates process-global state, so the measured answers are read
-    inside a ``try`` and the host default is restored in the ``finally``; otherwise
-    every later test in this process would see a table without /etc/mime.types.
+    That built-in table answers ``application/octet-stream`` for ``.obj`` and nothing
+    at all for ``.3dm``/``.3mf``, which is why ``MODEL_MIME_BY_SUFFIX`` must answer
+    first: a ``.obj`` stores, downloads and serves as ``model/obj`` whatever the
+    host's mime table says. ``.3dm`` is the contrast - nothing built in names it, so
+    it needs an ``MIMETYPE_OVERRIDES`` row. The library's answer is host-independent;
+    only the raw stdlib's is not, and that is the point the old version of this
+    docstring got backwards.
+
+    ``.stl`` is the one case that differs by CPython VERSION rather than by
+    environment: 3.14 added ``'.stl': 'model/stl'`` to its built-in table, 3.12 and
+    3.13 have no ``.stl`` row at all. That one is pinned as an envelope for exactly
+    that reason.
     """
+    # Block 1 - the contract: host-independent, and the part with teeth. Each line
+    # is the mutation witness for one break, named above it.
+    # Witness for `.obj` leaving the model table, or the table not answering before
+    # the stdlib: `guess_mime_from_path` would fall to the built-in table's
+    # `application/octet-stream` in the image and this line would red.
     assert file_utils.guess_mime_from_path("x.obj") == "model/obj"
+    # Witness for the override being read at all.
+    assert file_utils.guess_mime_from_path("x.3dm") == "application/octet-stream"
+    # Witness for the `.obj` row itself, independent of the reader.
+    assert file_utils.MODEL_MIME_BY_SUFFIX[".obj"] == "model/obj"
+    # Witness for `.3dm` being pulled into the `model/*` table.
+    assert ".3dm" not in file_utils.MODEL_MIME_BY_SUFFIX
+    # Witness for a row gained or lost: exactly one, and it is `.3dm`.
     assert file_utils.MIMETYPE_OVERRIDES == {".3dm": "application/octet-stream"}, (
         "exactly one row: `.obj` is honest, so it must never be listed here"
     )
-    try:
-        mimetypes.init(files=[])
-        assert mimetypes.guess_type("x.obj") == ("model/obj", None), (
-            "the stdlib is honest about `.obj` on the measured interpreter"
-        )
-        assert mimetypes.guess_type("x.3dm") == ("text/vnd.in3d.3dml", None), (
-            "and confidently wrong about `.3dm` - that is what the override corrects"
-        )
-    finally:
-        mimetypes.init()
+
+    # Block 2 - CPython's built-in literal table, via the isolation idiom: `read(())`
+    # reads no files, so these answers are identical in the image and on this host.
+    builtin = mimetypes.MimeTypes()
+    assert builtin.guess_type("x.obj") == ("application/octet-stream", None)
+    assert builtin.guess_type("x.3dm") == (None, None)
+    assert builtin.guess_type("x.3mf") == (None, None)
+    # `.stl` is the ONLY row that differs by CPython VERSION: 3.14 added
+    # `'.stl': 'model/stl'` to its built-in table (mimetypes.py line 642); 3.12 and
+    # 3.13 have no `.stl` row. So this is an envelope keyed on version, not on
+    # environment - and it stays narrow: `application/octet-stream` and every
+    # `text/*` answer fail it, so a wrong new answer still reds.
+    assert builtin.guess_type("x.stl") in {(None, None), ("model/stl", None)}, (
+        "CPython 3.14 added `.stl` to its built-in table, 3.12/3.13 have none: a "
+        "VERSION difference, not an environment one, so both answers are correct"
+    )
+
+    # Block 3 - the ambient table (the lazily-inited global), which DOES read
+    # /etc/mime.types and is therefore environment-DEPENDENT. This is exactly why
+    # the pin cannot be an equality on one environment's answer. Each envelope names
+    # the two measured environments, and neither accepts a genuinely wrong answer:
+    # `text/plain` for `.obj` and `application/octet-stream` for `.3dm` are outside.
+    assert mimetypes.guess_type("x.obj") in {("model/obj", None), ("application/octet-stream", None)}, (
+        "host with /etc/mime.types (`model/obj obj`) vs python:3.12-slim, which has none"
+    )
+    assert mimetypes.guess_type("x.3dm") in {("text/vnd.in3d.3dml", None), (None, None)}, (
+        "host with /etc/mime.types (`text/vnd.in3d.3dml ... 3dm`) vs python:3.12-slim, which has no `.3dm` row at all"
+    )

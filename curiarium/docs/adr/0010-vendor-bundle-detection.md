@@ -3896,7 +3896,14 @@ otherwise one unparseable README makes a perfectly good bundle unusable.
     `text/vnd.in3d.3dml` for it, a different format sharing the extension - was
     corrected at the same time to `application/octet-stream`, so the download
     claims nothing and the preview frame refuses it instead of rendering markup
-    as `text/plain`.
+    as `text/plain`. **Correction (Mf-2x6s):** the provenance of that lie is a
+    host fact, not a built-in one - `text/vnd.in3d.3dml` comes from the
+    measuring machine's /etc/mime.types, and the published image has no `.3dm`
+    mapping at all, so its stdlib would fall to `application/octet-stream`
+    anyway. `mimetypes.init(files=[])` is not an isolation idiom (it prepends
+    the built-in `knownfiles`); `mimetypes.MimeTypes()` is. The shipped
+    behaviour is unchanged: the override is what makes the answer
+    host-independent.
 
     **Its mirror image, and the one suffix both tables carry** (`Mf-m378`,
     6.12.0). The same class of defect as `Mf-56hi`, the other way round: the ROW
