@@ -4,6 +4,57 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.11.0] — 2026-12-08
+
+`Mf-56hi` — one suffix, measured end to end. A Rhino `.3dm` had been a model to the
+detection row since the proposal engine learned its table, and `other` to the role
+census: the measured Vault tree read `model_count` 794 with a create plan of 793
+models / 793 by role / 78 other, and the one
+`Vault/Rhino models/FINAL RHINO MODELS_14.11.2027.3dm` sat in a group whose models
+count was 0. The cause was three tables disagreeing about the suffix — the import
+door refused it, `library_scan.MODEL_SUFFIXES` is derived from that allow-list so the
+role table called it `other`, and `proposal_engine.MODEL_EXTS` counted it. `.3dm` is
+now in `config.IMPORT_ALLOWED_EXTS` and `IMPORT_EXT_PRIORITY` (after `.stp`; the index
+is the score an import resolver awards), in `DEFAULT_MOUNT_IMPORT_EXTS`, and so in
+`MODEL_SUFFIXES`, `classify_entry`, a create plan's `groups[].models` and its
+`by_role` at once — one derivation, four answers, no second table. The web role
+mirror (`MEMBER_MODEL_EXTS`) gained `3dm`, `KIND_LABELS` now says "Rhino model"
+instead of falling back to "3DM file", and both pickers accept the suffix
+(`UPLOAD_ACCEPT`, and `SCAN_EXTS`, which had been silently skipping a file the
+server now takes).
+
+**The item-4 decision, and why.** `.3dm` is deliberately NOT a row in
+`file_utils.MODEL_MIME_BY_SUFFIX`. That table is `model/*`-only by contract, it is
+what `is_model_path` answers with, and it is mirrored into the web's slicer
+AFFORDANCE sets — a row there would claim a loader no slicer in this tree has
+(`ModelViewer` dispatches stl|3mf|obj|step|stp), and would pull `3dm` into
+`zipUtils` and the cover/`KIND_MODEL` gates. So a `.3dm` is a model for the import
+door and the role census, never for that predicate. The suffix does need an honest
+media type, because the stdlib is wrong about it: `mimetypes.init(files=[])` answers
+`text/vnd.in3d.3dml` on both 3.12 and 3.14 (3DML markup is a different format that
+merely shares the extension, and it comes from the built-in `types_map`, so the slim
+image with no `/etc/mime.types` answers the same). `file_utils.MIMETYPE_OVERRIDES`
+now holds the one honest answer, `application/octet-stream`, read through
+`stdlib_mime_for_path` by `guess_mime_from_path`, `mime_from_content_type` and
+`asset_file_service.declared_media_type`. A scanned or extracted `.3dm` row therefore
+stores, downloads and serves as `application/octet-stream` instead of the 3DML lie,
+and `?inline=1` refuses it rather than downgrading the false `text/*` to `text/plain`
+in a frame.
+
+Two consequences a reader should know: a `.3dm` display name loses its extension
+like `.stl`, because `library_scan.NAMING_EXTS` is `DEFAULT_MOUNT_IMPORT_EXTS` and
+follows that set; and no schema (17), migration, route, audit action or rule-set
+digest moved — reports stamped before this release stay comparable.
+
+Report-only, not fixed here: `.obj` is in `MODEL_MIME_BY_SUFFIX` and
+`DEFAULT_MOUNT_IMPORT_EXTS` but not in `IMPORT_ALLOWED_EXTS`, so the import door
+refuses a suffix the library claims to know; `proposal_engine.MODEL_EXTS` still
+carries `.obj`/`.scad`/`.lys`, which is its deliberate wider-set contract and not a
+drift to "fix"; and `archive_service.listing_groups` counts `models` with
+`is_model_path` while the create plan it previews counts roles with `classify_entry`
+— two predicates over the same files, which is the shape of disagreement this
+ticket closed for one suffix.
+
 ## [6.10.0] — 2026-12-07
 
 Batch 93 — nine measured layout defects, driven serially to closure: `Mf-i6as` (the structured project at

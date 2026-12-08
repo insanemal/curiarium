@@ -190,9 +190,12 @@ describe("classifyMemberRole", () => {
     expect(roleOf("loop.gif")).toBe("other");
     expect(roleOf("logo.svg")).toBe("other");
     expect(roleOf("scan.tif")).toBe("other");
+    // Rhino files are member models now: the import door accepts a `.3dm`
+    // (6.11.0) and no slicer here opens one, so this is the ROLE table and not
+    // the slicer affordance.
+    expect(roleOf("scene.3dm")).toBe("model");
     // Not a table entry anywhere.
     expect(roleOf("part.stlbak")).toBe("other");
-    expect(roleOf("scene.3dm")).toBe("other");
     expect(roleOf("README")).toBe("other");
   });
 

@@ -61,19 +61,23 @@ export const DOCUMENT_EXTS: ReadonlySet<string> = new Set([
  * (what this browser can open or paint), while the tables below mirror the ROLE
  * the backend stamped on a member. The two questions have different answers -
  * `.obj` opens in a slicer yet the backend calls it `other`, `.lbrn` is a
- * `model` no slicer here opens, and `.gif`/`.svg` paint in the gallery yet are
+ * `model` no slicer here opens, `.3dm` is a member model since 6.11.0 that no
+ * slicer here opens either, and `.gif`/`.svg` paint in the gallery yet are
  * `other` files. Do not "unify" them with the affordance sets: a shared table
  * would have to lie to one caller or the other.
  */
 
 /** `bundle_detect.MODEL_SUFFIXES`, i.e. `config.IMPORT_ALLOWED_EXTS` minus
  *  `.zip` (a `.zip` is a container, never a model member). Pinned by value in
- *  the test: that Python name is derived, not written as a literal. */
+ *  the test: that Python name is derived, not written as a literal. `3dm` is a
+ *  member model the browser cannot open: it is in the ROLE table, never in the
+ *  slicer AFFORDANCE set `MODEL_EXTS` above. */
 export const MEMBER_MODEL_EXTS: ReadonlySet<string> = new Set([
   "stl",
   "3mf",
   "step",
   "stp",
+  "3dm",
   "lbrn",
   "lbrn2",
 ]);
@@ -146,6 +150,7 @@ export function isDocumentAsset(asset: AssetKindSource): boolean {
 const KIND_LABELS: Readonly<Record<string, string>> = {
   stl: "STL model",
   "3mf": "3MF model",
+  "3dm": "Rhino model",
   step: "STEP model",
   stp: "STEP model",
   obj: "OBJ model",

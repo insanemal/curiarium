@@ -17,8 +17,8 @@ def env_bool(name: str, default: bool) -> bool:
     return raw.strip().lower() in {"1", "true", "yes", "y", "on"}
 
 
-IMPORT_ALLOWED_EXTS = {".stl", ".3mf", ".step", ".stp", ".lbrn", ".lbrn2", ".zip"}
-IMPORT_EXT_PRIORITY = [".3mf", ".stl", ".step", ".stp", ".lbrn2", ".lbrn", ".zip"]
+IMPORT_ALLOWED_EXTS = {".stl", ".3mf", ".step", ".stp", ".3dm", ".lbrn", ".lbrn2", ".zip"}
+IMPORT_EXT_PRIORITY = [".3mf", ".stl", ".step", ".stp", ".3dm", ".lbrn2", ".lbrn", ".zip"]
 IMPORT_BLOCKED_EXTS = {
     ".jpg",
     ".jpeg",
@@ -81,6 +81,7 @@ DEFAULT_MOUNT_IMPORT_EXTS = {
     ".3mf",
     ".step",
     ".stp",
+    ".3dm",
     ".obj",
     ".svg",
     ".png",

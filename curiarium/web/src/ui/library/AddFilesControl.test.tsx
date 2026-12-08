@@ -515,20 +515,26 @@ describe("AddFilesControl Folder… door (moved from Review)", () => {
   it("filters to supported files and names the supported extensions", async () => {
     const { container } = render(<RealUploaderHarness folderId="folder-12" label="Engineering" />);
 
-    pickFolder(container, ["Workshop/part.stl", "Workshop/readme.txt"]);
+    // `.3dm` joined the accepted set in 6.11.0 (Mf-56hi) and this hint is the
+    // by-name pin on that set: a suffix added to `SCAN_EXTS` without the door
+    // actually taking the file reds here, and so does a list that drifts from it.
+    pickFolder(container, ["Workshop/part.stl", "Workshop/lid.3dm", "Workshop/readme.txt"]);
 
-    // Only the supported file is counted and named; the unsupported one is skipped.
+    // Only the supported files are counted and named; the unsupported one is skipped.
     expect(container.querySelector("[data-add-files-staged]")?.textContent).toBe(
-      "Add 1 file to Workshop",
+      "Add 2 files to Workshop",
     );
     expect(container.querySelector("[data-folder-scan-hint]")?.textContent).toContain(
-      "stl, 3mf, step, stp, obj, lbrn, lbrn2",
+      "stl, 3mf, step, stp, 3dm, obj, lbrn, lbrn2",
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Add 1 file to Workshop" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add 2 files to Workshop" }));
 
-    await waitFor(() => expect(uploadAssetMock).toHaveBeenCalledTimes(1));
-    expect((uploadAssetMock.mock.calls[0][0] as File).name).toBe("part.stl");
+    await waitFor(() => expect(uploadAssetMock).toHaveBeenCalledTimes(2));
+    expect(uploadAssetMock.mock.calls.map(call => (call[0] as File).name)).toEqual([
+      "part.stl",
+      "lid.3dm",
+    ]);
   });
 
   it("sends the tree into the current destination when the top-level name is skipped", async () => {

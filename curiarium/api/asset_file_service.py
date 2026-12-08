@@ -1,6 +1,5 @@
 import json
 import logging
-import mimetypes
 from pathlib import Path
 from typing import List, Optional
 
@@ -12,7 +11,7 @@ from starlette.concurrency import run_in_threadpool
 import audit
 import seams
 from db import STORAGE, engine
-from file_utils import FilenameHasPath, mime_from_content_type, sanitize_filename
+from file_utils import FilenameHasPath, mime_from_content_type, sanitize_filename, stdlib_mime_for_path
 from models import Asset, AssetFile
 from multipart_stream import StreamedUpload
 from prepared_print import inspect_prepared_print, is_prepared_print_filename, prepared_print_stub
@@ -395,7 +394,7 @@ def declared_media_type(mime: str, filename: str) -> Optional[str]:
     """
     media_type = (mime or "").split(";")[0].strip().lower()
     if not media_type or media_type == "application/octet-stream":
-        guessed, _ = mimetypes.guess_type(filename or "")
+        guessed = stdlib_mime_for_path(filename or "")
         media_type = (guessed or "").split(";")[0].strip().lower()
     return media_type or None
 

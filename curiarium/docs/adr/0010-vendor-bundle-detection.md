@@ -1873,8 +1873,9 @@ otherwise one unparseable README makes a perfectly good bundle unusable.
     root entry directories, 2096 images, 607 text, and 2 files the detector
     classifies as models. The 3255 the ticket counted is `.obj` + `.blend` +
     `.stl`, and the 1626 `.obj`, 1627 `.blend` and 226 `.fbx` beside those 2
-    `.stl` are not extensions the import door accepts (only `.stl`, `.step`,
-    `.stp`, `.3mf`, `.lbrn` and `.lbrn2` are). A text file keeps R6 away and the
+    `.stl` are not extensions the import door accepts (measured on 6.10.0, the
+    door accepted only `.stl`, `.step`, `.stp`, `.3mf`, `.lbrn` and `.lbrn2`;
+    `.3dm` joined that set in 6.11.0, `Mf-56hi`). A text file keeps R6 away and the
     roots would too. `Fates End Dice Jails 5-8.zip` (8 models, 4 images, 4 roots,
     no text) is the one multi-root near-miss and stays refused: every part would
     qualify alone and the archive is still four things.
@@ -3823,11 +3824,13 @@ otherwise one unparseable README makes a perfectly good bundle unusable.
     resolved, which is the same rule by a different route. `bundle_detect` is not
     modified: its tables stay model-side, for shape inference and cover previews.
 
-    **The role table, as measured.** `model` = `.stl .3mf .step .stp .lbrn .lbrn2`;
-    `image` = `.png .jpg .jpeg .webp .bmp` (`library_scan.IMAGE_SUFFIXES`, suffix
-    only, no mime guessing); `text` = `.pdf .txt .md .html .htm .rtf`
+    **The role table, as measured.** `model` = `.stl .3mf .step .stp .3dm .lbrn
+    .lbrn2`; `image` = `.png .jpg .jpeg .webp .bmp` (`library_scan.IMAGE_SUFFIXES`,
+    suffix only, no mime guessing); `text` = `.pdf .txt .md .html .htm .rtf`
     (`BUNDLE_TEXT_EXTS`); `archive` = `.zip`; `other` = everything else, including
-    `.stlbak`, `.3dm`, `.obj`, `.scad`, `.gcode` and any unknown extension. Two
+    `.stlbak`, `.obj`, `.scad`, `.gcode` and any unknown extension. `.3dm` sits in
+    `model` again since 6.11.0 (`Mf-56hi`) - Decision 32's thesis is TRUE for it,
+    and the paragraph closing that decision records why it briefly was not. Two
     rulings inside that table are deliberate and recorded because a reader will
     otherwise read them as bugs:
 
@@ -3873,6 +3876,22 @@ otherwise one unparseable README makes a perfectly good bundle unusable.
     match; or if the web's per-kind classifier drifted from `classify_entry` (it
     mirrors `MODEL_SUFFIXES`, `IMAGE_SUFFIXES` and `BUNDLE_TEXT_EXTS`, and a test
     reads the Python tables so the two cannot part).
+
+    **The correction that outlived the check** (`Mf-56hi`, 6.11.0). The thesis
+    above - a project and the row it was created from can never disagree about
+    what a file is - was false for one suffix for two months because three tables
+    disagreed about `.3dm`: the import door refused it, the role table therefore
+    called it `other`, and the proposal engine's own table counted it a model.
+    `Mf-56hi` closed it by adding the suffix to `config.IMPORT_ALLOWED_EXTS`, the
+    one derivation every one of those answers reads, and deliberately NOT to
+    `file_utils.MODEL_MIME_BY_SUFFIX`: a `.3dm` is a model for the door and the
+    census, never for `is_model_path`, because that predicate gates covers and
+    `KIND_MODEL` and no slicer in this tree opens a Rhino document. The stdlib
+    mime lie that came with the suffix - `mimetypes` answers
+    `text/vnd.in3d.3dml` for it, a different format sharing the extension - was
+    corrected at the same time to `application/octet-stream`, so the download
+    claims nothing and the preview frame refuses it instead of rendering markup
+    as `text/plain`.
 
 33. **The detector decides what a listing IS; the proposal engine decides what a
     folder COULD become, and they are different modules with different purity

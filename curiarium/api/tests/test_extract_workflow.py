@@ -384,6 +384,25 @@ def test_the_extract_writes_the_twin_and_the_register_step_names_every_file(
     assert {asset["storage_path"] for asset in listed.json()} == asset_paths()
 
 
+def test_a_rhino_document_extracts_as_a_model_with_the_honest_mime(
+    client: TestClient, storage: Path
+) -> None:
+    """Mf-56hi, end to end: the register step stores a `.3dm` honestly and calls it a model.
+
+    `mimetypes` answers `text/vnd.in3d.3dml` for the suffix (3DML markup shares it),
+    so the ROW is the place the lie would be measured: it must carry
+    `application/octet-stream`, and the scan must read the same row as a model.
+    """
+    write_zip(storage / "Rhino.zip", {"part.stl": STL_BYTES, "lid.3dm": b"3dm"})
+
+    run_extract(client, "Rhino.zip")
+
+    with Session(engine) as session:
+        row = session.exec(select(Asset).where(Asset.storage_path == "Rhino/lid.3dm")).one()
+    assert row.mime == "application/octet-stream", "not the stdlib's text/vnd.in3d.3dml"
+    assert library_scan.classify_entry(row.storage_path or "", row.size) == library_scan.MODEL
+
+
 # --- 3: a second extract is the idempotent answer ---------------------------
 
 

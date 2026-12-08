@@ -1802,6 +1802,7 @@ def test_the_suffix_tables_are_the_shared_ones() -> None:
         ("part.stl", library_scan.MODEL),
         ("part.STL", library_scan.MODEL),
         ("part.3MF", library_scan.MODEL),
+        ("part.3dm", library_scan.MODEL),
         ("part.step", library_scan.MODEL),
         ("bundle.zip", library_scan.ARCHIVE),
         ("bundle.ZIP", library_scan.ARCHIVE),

@@ -473,6 +473,57 @@ def test_create_from_the_report_returns_one_project(
     assert created["results"][0]["assets_added"] == 10, "the step's own member count is the wire's"
 
 
+RHINO_GRIP = "import/RhinoGrip"
+
+
+def test_the_row_and_the_plan_it_previews_count_the_same_models(
+    client: TestClient, contributor: Actor, isolated_storage: Path
+) -> None:
+    """Mf-56hi: the owner's disagreement, asserted as one chain on one fixture.
+
+    The row's `model_count` is the proposal engine's `facts.models`; the create
+    plan's `groups[].models` and `by_role["model"]` are `classify_entry`'s answer.
+    Before this ticket a folder holding a `.3dm` read (2, 1, 1) - the row counted
+    a model the review of the same folder did not - which is how 794 and 793 sat
+    in the same library for months. Asserting the two sides SEPARATELY is what
+    let them drift, so this pins them equal on one fixture or nothing.
+    """
+    write_file(isolated_storage / "import" / "RhinoGrip" / "body.stl", STL_BYTES)
+    write_file(isolated_storage / "import" / "RhinoGrip" / "lid.3dm", b"3dm")
+    write_text(isolated_storage / "import" / "RhinoGrip" / "notes.txt", "print at 0.2mm\n")
+    scan()
+
+    row = row_for(report_for(client, contributor), RHINO_GRIP)
+    planned = client.post(
+        "/operations/plan",
+        json={
+            "workflow": "create-project",
+            "target": RHINO_GRIP,
+            "params": {"name": "Rhino Grip", "bundle": {"shape": "one-project"}},
+        },
+        headers=bearer(contributor.token),
+    )
+    assert planned.status_code == 200, planned.text
+    review = planned.json()["review"]
+
+    detected = row["model_count"]  # the engine's own census
+    grouped = sum(group["models"] for group in review["groups"])
+    census = review["by_role"]["model"]
+    assert (detected, grouped, census) == (2, 2, 2), (
+        "before Mf-56hi this fixture read (2, 1, 1): the row counted the .3dm a model "
+        "and the review of the same folder did not"
+    )
+    assert review["members"] == 3
+
+    with Session(engine) as session:
+        members = bundle_service.members_of(
+            RHINO_GRIP, bundle_service.registered_assets(session, RHINO_GRIP)
+        )
+    assert "lid.3dm" in [
+        entry.rel_path for entry in members.by_role(library_scan.MODEL)
+    ], "the .3dm is a MEMBER of the plan's model set, not merely a counted row"
+
+
 def test_a_viewer_can_read_the_report_but_cannot_create_or_dismiss(
     client: TestClient, viewer: Actor, isolated_storage: Path
 ) -> None:

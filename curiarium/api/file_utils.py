@@ -29,6 +29,14 @@ from config import IMPORT_ALLOWED_EXTS
 # `bundle_detect.MODEL_SUFFIXES`, and must not become it: detection's set also
 # carries .lbrn/.lbrn2 and omits .obj, and detection is the thing this whole
 # area of the codebase refuses to consult.
+#
+# A suffix can be a model for the import door and the role census without being
+# a row here: `.3dm` is accepted (Mf-56hi) and counted a model by
+# `library_scan.classify_entry`, but no slicer in this tree opens a Rhino
+# document, so it answers through `MIMETYPE_OVERRIDES` below instead. That table
+# is `model/*`-only by contract, it is what `is_model_path` answers with, and it
+# is mirrored into the web's slicer AFFORDANCE sets, so adding `.3dm` here
+# would claim a loader that does not exist.
 MODEL_MIME_BY_SUFFIX: Dict[str, str] = {
     ".stl": "model/stl",
     ".3mf": "model/3mf",
@@ -36,6 +44,18 @@ MODEL_MIME_BY_SUFFIX: Dict[str, str] = {
     ".stp": "model/step",
     ".obj": "model/obj",
 }
+
+# The suffixes the stdlib table is WRONG about, and the honest answer for them.
+# `mimetypes` maps `.3dm` to `text/vnd.in3d.3dml` - 3DML *markup*, a format that
+# merely shares the suffix - from its built-in `types_map`, so a slim image with
+# no /etc/mime.types answers the same (measured on 3.12 and 3.14 with
+# `mimetypes.init(files=[])`). A Rhino document has no IANA media type worth
+# inventing, so the honest answer is `application/octet-stream`: it previews
+# nothing and claims nothing. Deliberately NOT a row in MODEL_MIME_BY_SUFFIX:
+# that table is `model/*`-only by contract, it is what `is_model_path` answers
+# with, and it is mirrored into the web's slicer AFFORDANCE sets - a `.3dm` is a
+# model for the import door and the role census, not for that predicate.
+MIMETYPE_OVERRIDES: Dict[str, str] = {".3dm": "application/octet-stream"}
 
 # Frozen at import, on purpose. A test simulates a host that knows no model mime
 # by emptying `MODEL_MIME_BY_SUFFIX`; that must stop the *scan* from knowing, and
@@ -142,10 +162,26 @@ def build_import_filename(url: str, headers, override: Optional[str]) -> str:
     return name
 
 
+def stdlib_mime_for_path(path: "os.PathLike | str") -> Optional[str]:
+    """What the name's extension honestly declares, correcting the stdlib's wrong rows.
+
+    ``mimetypes`` first, ``MIMETYPE_OVERRIDES`` before it; ``None`` when nothing
+    knows. The three stdlib readers in this tree - ``guess_mime_from_path``,
+    ``mime_from_content_type`` and ``asset_file_service.declared_media_type`` -
+    all go through here so a wrong row is corrected in one place, not three.
+    """
+    suffix = PurePosixPath(str(path)).suffix.lower()
+    override = MIMETYPE_OVERRIDES.get(suffix)
+    if override:
+        return override
+    guessed, _ = mimetypes.guess_type(str(path))
+    return guessed
+
+
 def mime_from_content_type(content_type: str, filename: str) -> str:
     base = (content_type or "").split(";")[0].strip().lower()
     if not base or base in {"application/octet-stream", "binary/octet-stream"}:
-        guessed, _ = mimetypes.guess_type(filename)
+        guessed = stdlib_mime_for_path(filename)
         return guessed or base or "application/octet-stream"
     return base
 
@@ -184,10 +220,16 @@ def is_model_path(path: "os.PathLike | str") -> bool:
 
 
 def guess_mime_from_path(path: os.PathLike) -> str:
+    """The mime a stored path gets: the model table first, then the honest stdlib guess.
+
+    The ``model/*`` table answers first because it is the library's promise; the
+    fallback is ``stdlib_mime_for_path``, which carries ``MIMETYPE_OVERRIDES`` so
+    a suffix the stdlib table lies about (``.3dm``) is not stored as that lie.
+    """
     known = model_mime_for_path(path)
     if known:
         return known
-    guessed, _ = mimetypes.guess_type(str(path))
+    guessed = stdlib_mime_for_path(path)
     return guessed or "application/octet-stream"
 
 

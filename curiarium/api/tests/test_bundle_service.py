@@ -8072,25 +8072,34 @@ def test_the_member_roles_are_the_classifiers_own(
     suffix added to (or dropped from) any detector table moves this witness instead of
     silently changing what a project holds:
 
-    * model   - ``.stl .3mf .step .stp .lbrn .lbrn2`` (the import allow-list minus the
-      archive);
+    * model   - ``.stl .3mf .step .stp .3dm .lbrn .lbrn2`` (the import allow-list minus
+      the archive);
     * image   - ``.png .jpg .jpeg .webp .bmp`` (``IMAGE_SUFFIXES``);
     * text    - ``.pdf .txt .md .html .htm .rtf`` (``BUNDLE_TEXT_EXTS``);
-    * other   - a backup (``.stlbak``), a 3D tool file the import door refuses
-      (``.3dm``), a slicer project (``.scad``, ``.gcode``), and an extension nothing
-      in this library knows;
+    * other   - a backup (``.stlbak``), a slicer project (``.scad``, ``.gcode``), and
+      an extension nothing in this library knows;
     * archive - ``.zip``: a MEMBER now (it was the one file a create excluded), and
       still never a model.
 
+    This witness moved with Mf-56hi: ``.3dm`` used to be ``other`` here because the
+    import door refused it, while the row's own engine table already counted it a
+    model - that split is how 794 and 793 sat in the same library. As of 6.11.0 the
+    door accepts a Rhino document and the scan calls it a model; no slicer in this
+    tree opens one, but that is an AFFORDANCE question, which this table is
+    deliberately not allowed to encode.
+
     Mutation (each run, then restored): answer ``other`` for a ``.pdf`` and the text
     tally reds; add ``.txt`` to ``IMAGE_SUFFIXES`` and both the text and image tallies
-    red; drop the ``.zip`` arm from ``classify_entry`` and the archive tally reds;
-    filter ``_members_of`` by a suffix table and the member-set equality reds with the
-    ``other`` and ``archive`` files missing.
+    red; drop the ``.zip`` arm from ``classify_entry`` and the archive tally reds; drop
+    ``.3dm`` from ``IMPORT_ALLOWED_EXTS`` and the model and other tallies red together,
+    which is the drift this witness moved to stop; filter ``_members_of`` by a suffix
+    table and the member-set equality reds with the ``other`` and ``archive`` files
+    missing.
     """
     roles = {
         "part.stl": library_scan.MODEL,
         "part.3mf": library_scan.MODEL,
+        "part.3dm": library_scan.MODEL,
         "part.step": library_scan.MODEL,
         "part.stp": library_scan.MODEL,
         "part.lbrn": library_scan.MODEL,
@@ -8107,7 +8116,6 @@ def test_the_member_roles_are_the_classifiers_own(
         "page.htm": library_scan.TEXT,
         "notes.rtf": library_scan.TEXT,
         "part.stlbak": library_scan.OTHER,
-        "part.3dm": library_scan.OTHER,
         "part.scad": library_scan.OTHER,
         "part.gcode": library_scan.OTHER,
         "mystery.qqq": library_scan.OTHER,
@@ -8132,10 +8140,10 @@ def test_the_member_roles_are_the_classifiers_own(
     for entry in member_set.entries:
         tallies[entry.role] = tallies.get(entry.role, 0) + 1
     assert tallies == {
-        library_scan.MODEL: 6,
+        library_scan.MODEL: 7,
         library_scan.IMAGE: 5,
         library_scan.TEXT: 6,
-        library_scan.OTHER: 5,
+        library_scan.OTHER: 4,
         library_scan.ARCHIVE: 1,
     }, "the role tallies of the mixed folder above - one per member, no member twice"
     for role in (library_scan.MODEL, library_scan.IMAGE, library_scan.TEXT, library_scan.OTHER, library_scan.ARCHIVE):
@@ -8143,8 +8151,8 @@ def test_the_member_roles_are_the_classifiers_own(
             name for name, found in roles.items() if found == role
         ), f"`by_role({role!r})` is the only view on the set, and it keeps input order"
     assert [entry.rel_path for entry in member_set.by_role(library_scan.MODEL)][:2] == [
+        "part.3dm",
         "part.3mf",
-        "part.lbrn",
     ], "input order (path order) is preserved verbatim, so `ProjectAsset.position` cannot move"
 
     with Session(engine) as session:

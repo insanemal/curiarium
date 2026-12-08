@@ -3,7 +3,7 @@ import type { UploadEntry } from "../../lib/uploadTree";
 /** Everything the library accepts, in one place: the pickers' `accept` list
  *  used to be duplicated between the header bar and the project attacher. */
 export const UPLOAD_ACCEPT =
-  ".png,.jpg,.jpeg,.webp,.bmp,.gif,.svg,.stl,.step,.stp,.3mf,.lbrn,.lbrn2,.zip";
+  ".png,.jpg,.jpeg,.webp,.bmp,.gif,.svg,.stl,.step,.stp,.3mf,.3dm,.lbrn,.lbrn2,.zip";
 
 /** A zip-only picker: the member choice happens in the shared prompt. */
 export const ZIP_ACCEPT = ".zip";
@@ -19,7 +19,7 @@ export function applyDirectoryAttributes(input: HTMLInputElement | null): void {
 }
 
 /** The extensions the local-folder door accepts; other files are skipped. */
-export const SCAN_EXTS = ["stl", "3mf", "step", "stp", "obj", "lbrn", "lbrn2"];
+export const SCAN_EXTS = ["stl", "3mf", "step", "stp", "3dm", "obj", "lbrn", "lbrn2"];
 export const SCAN_EXT_SET = new Set(SCAN_EXTS);
 
 function normalizeRelativePath(path: string): string {
