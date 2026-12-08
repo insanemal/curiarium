@@ -23,16 +23,24 @@ toolbar's view switch.
 **The cover frame is a token, declared once.** `--mv-project-cover-aspect: 4 / 3` lives
 in the `html` token block and is consumed by one rule,
 `.project-card-cover { aspect-ratio: var(--mv-project-cover-aspect) }`, which replaces
-the fixed `h-32`. At the 260px card track that is ~195px of cover against the 128px it
-replaced — a 52% increase in cover height, a card ~295px tall, the same 4 columns at
-1440 and the same column count. `object-cover` is kept, so a cover crops rather than
-letterboxes.
+the fixed `h-32`. `object-cover` is kept, so a cover crops rather than letterboxes.
+Measured on the merged bundle at 1440, the grid's
+`repeat(auto-fill, minmax(260px, 1fr))` spreads its 1144px across 4 tracks of 272px each,
+so the cover is 204px tall (272 × 4/3) and 272 × 204px in total at 1.333:1, inside a card
+314px tall on a 330px row pitch. For whoever retunes the column width, the floor
+arithmetic is a bare 260px track: 195px of cover there, against the 204px the 272px track
+gives. Against the 128px `h-32` it replaced, the shipped cover is +76px / +59% at 1440,
+and +67px / +52% at the 260px floor.
 
-**The cost is density, stated plainly.** The 4:3 cover plus the padded card body makes a
-card ~295px tall (195 + 12px padding, a 24px name line, the 16px file count, a 26px chip
-row, 12px padding, 2px border), so 900 ÷ the ~311px row stride is roughly 2.9 card rows
-per 900px of grid - against ~4 before, when the cover was 128px. The production capture
-that confirms the figures is taken on the merged bundle.
+**The cost is density, stated plainly.** At a 900px viewport, 2 card rows are fully
+visible, not 2.9, because the page's heading and toolbar put the first card's top edge at
+y=176; the 2.9 was grid-relative arithmetic, 900 ÷ the old ~311px stride with nothing
+above the grid, and it is not what the owner sees. The three-variant capture has been
+taken on the merged bundle, so the next frame can be chosen without re-running anything:
+B, 3:4 at the same 260px floor, keeps 4 columns with a 362.66px cover in a 472.66px card
+and 1 row fully visible; C, 4:3 with the track floor raised to 300px, drops to 3 columns
+with a 276.48px cover in a 386.5px card and 1 row. Whole cards on the first screen: 8
+(A, shipped) against 3 (C) and 4 (B).
 
 **What did NOT move.** The Library's asset cards stay square - `.card .preview` still
 declares `aspect-ratio: 1 / 1`; the `ProjectsTable` row thumb stays the fixed 28px
