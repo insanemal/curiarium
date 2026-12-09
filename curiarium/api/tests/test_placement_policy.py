@@ -136,7 +136,49 @@ def test_sibling_prefix_rows_are_proposed_into_a_new_vendor_folder(tmp_path: Pat
     assert report["totals"]["bytes"] == sum(row["bytes"] for row in report["rows"])
 
 
-# --- a split container's children are the projects -------------------------
+# --- a vendor's witness count is DROPS, not entries ---------------------------
+
+def test_a_folders_own_archive_is_not_a_second_sibling_drop(tmp_path: Path) -> None:
+    """`Foo Games - Bar/` + `Foo Games - Bar.zip` + `Foo Games - Baz/` is TWO drops.
+
+    Two drops is below the floor of 3, so `Foo Games` is no vendor. The prefix is two
+    tokens on purpose: `Foo - Bar` cuts to `Foo`, which `vendor_prefix()` rejects
+    before any counting happens, so a one-token fixture would pin nothing.
+
+    Mutation: count entries instead of distinct drops (`vendor_vocabulary` counting
+    every entry `scan_levels` saw) and the twin archive becomes a third witness, so
+    `Foo Games` enters the vocabulary and both drops are proposed into a folder the
+    tree never demonstrated - one product counted twice deciding a move for two rows.
+    """
+    write_models(tmp_path / "import" / "Foo Games - Bar")
+    write_archive(tmp_path / "import" / "Foo Games - Bar.zip")
+    write_models(tmp_path / "import" / "Foo Games - Baz")
+    report = report_for(tmp_path)
+
+    assert "foo games" not in report["vendors"], "a drop's own archive is not a second drop"
+    rows = rows_by_current(report)
+    for name in ("import/Foo Games - Bar", "import/Foo Games - Baz"):
+        assert rows[name]["rule"] == "4"
+        assert rows[name]["parent"] == ""
+        assert rows[name]["moves"] == 1
+
+
+def test_a_vendor_reports_the_twins_it_did_not_count_as_drops(tmp_path: Path) -> None:
+    """`build_artisan_guild` is 3 drops plus the `.7z`/`.zip` twins of one of them.
+
+    Mutation: count entries and the vendor reports 5 witnesses for 3 drops; drop the
+    integer `twins_ignored` and a reader cannot see that the count is DROPS (and a
+    `.7z` twin, which `.zip`-only `twin_key()` cannot see, silently becomes a
+    product).
+    """
+    build_artisan_guild(tmp_path)
+    vendor = report_for(tmp_path)["vendors"]["artisan guild"]
+
+    assert vendor["count"] == 3, "3 drops, not the 5 entries on disk"
+    assert vendor["twins_ignored"] == 2
+    assert vendor["source"] == "prefix"
+
+    # --- a split container's children are the projects -------------------------
 
 def test_a_split_container_lifts_its_children_out(tmp_path: Path) -> None:
     """`import/` is a landing zone: its children are rows with a destination elsewhere.

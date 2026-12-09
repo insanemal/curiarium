@@ -3095,29 +3095,60 @@ def scan_levels(root: str, *, max_depth: int = PLACEMENT_SCAN_DEPTH) -> List[dic
     return levels
 
 
+def _twin_archive(entry: dict, directory_names: Iterable[str]) -> bool:
+    """True when this entry is a directory's own archive, not a second drop.
+
+    The predicate `Facts.twin_archives()` already uses one folder down, applied to a
+    `scan_levels()` record: an archive whose stem casefold-matches a directory BESIDE
+    it is that drop in its other container form - `Fates End - DiceJails.zip` beside
+    `Fates End - DiceJails/` is one drop seen twice, not two drops. `twin_key()` is
+    NOT this predicate: it is `.zip`-only, and Artisan Guild's twin pairs are `.7z`,
+    so a witness count leaning on it would still over-count a live container.
+    """
+    if entry["kind"] != "file" or entry["ext"] not in ARCHIVE_EXTS:
+        return False
+    return os.path.splitext(entry["name"])[0].casefold() in set(directory_names)
+
+
 def vendor_vocabulary(levels: Sequence[dict]) -> Dict[str, dict]:
     """The vendors this tree demonstrates, folded key -> what and where.
 
     A name prefix is vendor evidence only when it is shared by
-    `PLACEMENT_MIN_SIBLINGS` entries at ONE level: two folders starting alike are a
-    coincidence, three are a drop. The display spelling is the most common spelling
-    at that level (tie -> the casefold-smallest), and `VENDOR_CANONICAL` overrides it
-    so the report proposes the operator's spelling. The table is always present, at
-    count 0 and `source: "canonical"`, so a vendor the tree does not demonstrate is
-    still a known vendor - `suppressed` would be worse than `known, not seen`.
+    `PLACEMENT_MIN_SIBLINGS` DISTINCT DROPS at ONE level: two folders starting alike
+    are a coincidence, three are a drop. Distinct drops, not entries - a drop that
+    arrived as a folder AND its own `.zip`/`.7z` is one drop, so counting entries
+    would let a single product satisfy a three-drop floor on its own. The entries
+    excluded that way are counted per vendor as `twins_ignored`, so the artefact says
+    both how many witnesses a vendor had and how many entries were dropped as twins;
+    `count` is the witness total, never the entry total.
+
+    The display spelling is the most common spelling at that level (tie -> the
+    casefold-smallest), and `VENDOR_CANONICAL` overrides it so the report proposes the
+    operator's spelling. The table is always present, at count 0 and
+    `source: "canonical"`, so a vendor the tree does not demonstrate is still a known
+    vendor - `suppressed` would be worse than `known, not seen`.
     """
     derived: Dict[str, dict] = {}
+    twins_ignored: Dict[str, int] = {}
     for level in levels:
+        directory_names = {
+            entry["name"].casefold() for entry in level["entries"] if entry["kind"] == "dir"
+        }
         per_key: Dict[str, dict] = {}
         for entry in level["entries"]:
             prefix = vendor_prefix(entry["name"])
             if prefix is None:
                 continue
             key = _vendor_key(prefix)
-            slot = per_key.setdefault(key, {"count": 0, "spellings": {}})
+            slot = per_key.setdefault(key, {"count": 0, "twins": 0, "spellings": {}})
+            if _twin_archive(entry, directory_names):
+                slot["twins"] += 1
+                continue
             slot["count"] += 1
             slot["spellings"][prefix] = slot["spellings"].get(prefix, 0) + 1
         for key, slot in per_key.items():
+            if slot["twins"]:
+                twins_ignored[key] = twins_ignored.get(key, 0) + slot["twins"]
             if slot["count"] < PLACEMENT_MIN_SIBLINGS:
                 continue
             spellings = sorted(
@@ -3135,6 +3166,7 @@ def vendor_vocabulary(levels: Sequence[dict]) -> Dict[str, dict]:
             vocabulary[key] = {
                 "canonical": VENDOR_CANONICAL.get(key, derived[key]["canonical"]),
                 "count": derived[key]["count"],
+                "twins_ignored": twins_ignored.get(key, 0),
                 "where": derived[key]["where"],
                 "source": "prefix",
             }
@@ -3142,6 +3174,7 @@ def vendor_vocabulary(levels: Sequence[dict]) -> Dict[str, dict]:
             vocabulary[key] = {
                 "canonical": VENDOR_CANONICAL[key],
                 "count": 0,
+                "twins_ignored": twins_ignored.get(key, 0),
                 "where": [],
                 "source": "canonical",
             }

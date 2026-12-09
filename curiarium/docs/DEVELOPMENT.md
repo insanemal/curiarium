@@ -465,7 +465,11 @@ is `--placement`, with `--split KEY` naming a container whose children are proje
 (`import` is the default). Placement carries its OWN rule set
 (`PLACEMENT_RULE_SET_STAMP`) and adds nothing to `rule_set_tables()`, so the detect
 stamp the served `/bundles/detect` reports does not move when a placement rule
-changes. The row-level artefact is a LOCAL file: `.plans/` is gitignored.
+changes. A vendor is demonstrated by `PLACEMENT_MIN_SIBLINGS` distinct DROPS at one
+level, never by that many entries: a drop's own `.zip`/`.7z` beside its folder is
+the same drop in the other container form, so it is reported per vendor as
+`twins_ignored` and never counted as a second witness. The row-level artefact is a
+LOCAL file: `.plans/` is gitignored.
 
 ```bash
 .venv/bin/python curiarium/scripts/propose_import.py --root /mnt/ceph/3D_models --placement --split import --json > .plans/measurements/Mf-dkny/placement-$(git rev-parse --short HEAD).json
