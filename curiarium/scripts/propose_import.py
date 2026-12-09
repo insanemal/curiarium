@@ -14,6 +14,12 @@ README. That is why it is safe to point at a live CephFS mount.
     python3 curiarium/scripts/propose_import.py --root /mnt/ceph/3D_models --top 20
     python3 curiarium/scripts/propose_import.py --only Vault --only import/Stagetop
     python3 curiarium/scripts/propose_import.py --json > /tmp/proposals.json
+    python3 curiarium/scripts/propose_import.py --root /mnt/ceph/3D_models --placement --split import
+
+`--placement` is a read-only dry run that prints where each project's folder would
+live (vendor folder, site folder, or the top level) and writes nothing - the engine
+has no write path. The report is a local artefact under `.plans/measurements/`
+(gitignored), so a row-level placement report is never committed.
 
 Since Mf-1agz the app does NOT keep a second opinion: `GET /bundles/detect` asks
 this same engine about every row and serves its ranking as `matches`, so what this
@@ -290,6 +296,67 @@ def archive_facts_json(facts: proposal_engine.ArchiveFacts, rel: str) -> dict:
     }
 
 
+def render_placement(report: dict) -> str:
+    """The `--placement` text: one line per row, then the containers and the summary.
+
+    Rendering only - every number and every destination is `placement_rows`'s. A row
+    that does not move prints `0 moves -> same path`, so the report's claim and the
+    disk's state are one sentence; marking an undecided row with its class is what
+    keeps "stays put" from reading as "decided".
+    """
+    placement_set = report["placement_rule_set"]
+    detect_set = report["rule_set"]
+    detect_line = (
+        f"detect rule set {detect_set['version']} {detect_set['stamp']} "
+        f"(unchanged: placement does not consult it)"
+    )
+    out: List[str] = [
+        f"placement dry run: {report['root']}   (read-only: nothing moves, nothing is written)",
+        f"placement rule set {placement_set['version']} {placement_set['stamp']}",
+        detect_line,
+        "",
+    ]
+    for row in report["rows"]:
+        current = row["current"]
+        head = current if len(current) <= 62 else "..." + current[-(62 - 3):]
+        destination = "same path" if row["moves"] == 0 else row["proposed"]
+        line = f"{head:<62} {row['rule']:<14} {row['moves']} moves -> {destination}"
+        if row["kind"] == "undecided":
+            line += f"  [undecided: {row['undecided']}]"
+        out.append(line)
+    out.append("")
+    out.append("containers")
+    for container in report["containers"]:
+        out.append(
+            f"  {container['path']:<40} {container['role']:<17} "
+            f"{container['vendor'] or '-':<20} rows {container['rows']:>4}  "
+            f"{container['moves']:>3} moves  {container['bytes']} bytes  "
+            f"{container['models']} models"
+        )
+    if not report["containers"]:
+        out.append("  (none)")
+    out.append("")
+    out.append("summary")
+    totals = report["totals"]
+    out.append(
+        f"  rows {totals['rows']}  moves {totals['moves']}  zero_moves {totals['zero_moves']}  "
+        f"archive_only {totals['archive_only']}"
+    )
+    out.append(
+        f"  bytes {totals['bytes']}  models {totals['models']}  archives {totals['archives']}"
+    )
+    for rule, count in sorted(report["by_rule"].items()):
+        out.append(f"  rule {rule:<14} {count}")
+    for kind, count in sorted(report["by_kind"].items()):
+        out.append(f"  kind {kind:<14} {count}")
+    out.append("  undecided")
+    for item in report["undecided"]:
+        out.append(f"    {item['class']:<17} {item['count']}")
+        for member in item["members"][:8]:
+            out.append(f"      {member}")
+    return "\n".join(out) + "\n\n"
+
+
 def main(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--root", default=os.environ.get("CURIARIUM_STORAGE",
@@ -322,11 +389,35 @@ def main(argv: Sequence[str]) -> int:
     )
     parser.add_argument("--max-children", type=int, default=12,
                         help="a folder with more model-bearing children is a container")
+    parser.add_argument(
+        "--placement", action="store_true",
+        help="read-only placement dry run: where each project's folder should live. Writes nothing",
+    )
+    parser.add_argument(
+        "--split", action="append", default=None, metavar="CONTAINER",
+        help="a container whose children are projects (default: import)",
+    )
     args = parser.parse_args(list(argv))
 
     if not os.path.isdir(args.root):
         print(f"root does not exist: {args.root}", file=sys.stderr)
         return 2
+
+    if args.placement:
+        # Its own report, before every other mode: placement answers a question the
+        # validate/facts/only branches do not, and it consults no labelled keys.
+        report = proposal_engine.placement_rows(
+            args.root,
+            split_containers=(
+                tuple(args.split) if args.split else proposal_engine.PLACEMENT_SPLIT_CONTAINERS
+            ),
+        )
+        if args.json:
+            json.dump(report, sys.stdout, indent=1)
+            sys.stdout.write("\n")
+        else:
+            sys.stdout.write(render_placement(report))
+        return 0
 
     labelled = []
     if args.projects:

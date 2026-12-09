@@ -14,6 +14,14 @@ Keys are **root-relative**, so the same file works against any library root:
     --labels curiarium/scripts/fixtures/proposal-labels.json --validate
 ```
 
+The fixtures are **not** consumed by `--placement`: that report reads no labelled
+keys at all, only the tree it is pointed at. Reproduce the placement artefact (a
+local, gitignored file) with:
+
+```
+.venv/bin/python curiarium/scripts/propose_import.py --root /mnt/ceph/3D_models --placement --split import --json > .plans/measurements/Mf-dkny/placement-$(git rev-parse --short HEAD).json
+```
+
 `--facts KEY` dumps the whole fact sheet (metadata, provenance, groups, twin,
 cover, documents) with every section marked `kind: fact` or `kind: suggestion`;
 `--explain KEY` adds every option's score and confidence. Both run under the repo

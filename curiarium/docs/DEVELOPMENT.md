@@ -453,6 +453,24 @@ rather than `None`, `propose()` withholds both split shapes and recommends
 exactly "not a repo" - the image ships `git`, so that path is the exception
 rather than the normal case (`Mf-ky16`).
 
+### Placement: where a project's folder should live
+
+`proposal_engine.placement_rows()` (`Mf-dkny`) answers the owner's grouping question
+as a READ-ONLY dry run: a vendor drop belongs under a top-level vendor folder, a
+download with no vendor belongs under its site folder, and anything else belongs at
+the top level. `placement()` never renames - `proposed` is the parent joined with
+the row's own name byte for byte, so `moves == 0` exactly when the destination
+directory is the current one - and the engine has no write path at all. The CLI flag
+is `--placement`, with `--split KEY` naming a container whose children are projects
+(`import` is the default). Placement carries its OWN rule set
+(`PLACEMENT_RULE_SET_STAMP`) and adds nothing to `rule_set_tables()`, so the detect
+stamp the served `/bundles/detect` reports does not move when a placement rule
+changes. The row-level artefact is a LOCAL file: `.plans/` is gitignored.
+
+```bash
+.venv/bin/python curiarium/scripts/propose_import.py --root /mnt/ceph/3D_models --placement --split import --json > .plans/measurements/Mf-dkny/placement-$(git rev-parse --short HEAD).json
+```
+
 ## The primitives (move, adopt, create-project)
 
 Three coarse owners sit under the doors, and each is defined as much by what it

@@ -2923,3 +2923,865 @@ def validate(root: str, labelled: Sequence[dict], project_keys: Sequence[str],
         "labels": rows,
         "failures": sum(1 for row in rows if not row["ok"]),
     }
+
+
+# --- placement ------------------------------------------------------------
+#
+# Mf-dkny: WHERE a project's folder should live, as one decision per row. The
+# owner's rule is short - a vendor drop belongs under the vendor, a download with
+# no vendor belongs under its site, and anything else belongs at the top level -
+# and this section is that rule made reviewable: one read-only walk, one pure
+# function, one row per proposed project, and a report the operator can argue with
+# before anything moves.
+#
+# Read-only in the same sense as the rest of the engine: `scan_levels` walks
+# directories, `measure` reads documents, and NOTHING here renames, links, unlinks
+# or writes. `placement()` never renames either: `proposed` is the parent folder
+# joined with `facts.name` byte for byte, so a row that proposes no different
+# parent reports `moves == 0` and a row that does reports `moves == 1`.
+#
+# Every decision carries its OWN rule set (`PLACEMENT_RULE_SET_STAMP`), never folded
+# into `rule_set_tables()`: placement changes the tree's shape, not the detect
+# ranking the API serves, so the served `/bundles/detect` stamp must not move when
+# a placement rule changes. A test pins both stamps separately.
+
+PLACEMENT_VERSION = "1"
+
+# Three entries sharing a name prefix in one folder is the smallest number that is
+# evidence rather than a coincidence: the live mount has 'Archvillain Games - ...'
+# 12 times and 'Arcanum Workshop ...' 3 times, so 3 is the measured floor.
+PLACEMENT_MIN_SIBLINGS = 3
+
+# A creator is ATTRIBUTION, never a vendor, unless the library corroborates it:
+# three projects by the same creator in one folder is a body of work - a vendor
+# drop. One project by a creator is a credit line on THAT project, and filing it
+# under the creator's name would invent a vendor the library does not have.
+PLACEMENT_CREATOR_CORROBORATION = 3
+
+# Folders whose CHILDREN are the projects, not whose content is one project. `import`
+# is the live mount's landing zone; the owner called its children out by name
+# ("they should probably be moved out of that folder").
+PLACEMENT_SPLIT_CONTAINERS = ("import",)
+
+# How deep the ONE vocabulary walk goes. The vendor folders that matter are top
+# level and one level inside them, so 3 covers '.' + vendor + drop while keeping a
+# 100k-entry mount finite. `row_source` records the depth and the counts the walk
+# actually saw, so a shallow scan is auditable rather than invisible.
+PLACEMENT_SCAN_DEPTH = 3
+
+# Display spellings the operator has chosen, folded key -> display. The table WINS
+# over the spelling found on disk because a folder's casing is an accident of which
+# download tool created it: 'Dragonlock' and 'DragonLock' are one vendor with two
+# spellings, and the report names ONE canonical and lists the other, never silently
+# merging them. This table is spelling and membership for THIS section only:
+# `VENDOR_ID` answers the different question "does this name carry somebody's
+# numeric product id", and is deliberately NOT consulted here.
+VENDOR_CANONICAL = {
+    "artisan guild": "Artisan Guild",
+    "archvillain games": "Archvillain Games",
+    "cast n play": "Cast N Play",
+    "dragonlock": "Dragonlock",
+}
+
+# Vendor beats site when a row has both: a vendor drop IS the vendor's product, and
+# a site folder is for things whose only provenance is the download site. The keys
+# are the provider names `_provider_for_host` returns; the values are what the
+# report prints.
+SITE_FOLDERS = {
+    "thingiverse": "Thingiverse",
+    "printables": "Printables",
+    "myminifactory": "MyMiniFactory",
+    "makerworld": "MakerWorld",
+}
+
+# The four classes of row the rules cannot decide, in report order. Always emitted,
+# even when empty, so a report cannot make an undecided case look like no case.
+UNDECIDED_CLASSES = ("casing-variant", "ambiguous-vendor", "two-vendors", "spans-folders")
+_UNDECIDED_WHY = {
+    "casing-variant": "one vendor appears under two spellings in one folder; the canonical "
+                      "spelling is proposed and the other is listed, but nothing is merged",
+    "ambiguous-vendor": "two rules name different vendors, or the site candidates disagree; "
+                        "the row is not moved until someone decides",
+    "two-vendors": "the row's own name names two different vendors, so it belongs under neither",
+    "spans-folders": "an archive whose folder twin lives elsewhere: the project spans two "
+                     "folders, so the row does not move",
+}
+
+
+def _vendor_key(name: str) -> str:
+    """The folding every placement comparison uses: one space between words, no case.
+
+    `_vendor_key("Cast N Play") == _vendor_key("Cast 'n Pay") == "cast n play"`. This
+    is the ONLY normaliser in the section - vocabulary keys, variant comparison and
+    the split-container match all call it, so two spellings cannot disagree about
+    what they are.
+    """
+    return re.sub(r"[^a-z0-9]+", " ", (name or "").lower()).strip()
+
+
+def _token_prefix(left: str, right: str) -> bool:
+    """True when one folded name is a prefix of the other, on TOKEN boundaries.
+
+    Token boundaries, not characters: `fat dragon games` is a prefix of
+    `fat dragon games streets`, while `fat` is not a prefix of `fatty`.
+    """
+    left_tokens, right_tokens = left.split(), right.split()
+    if not left_tokens or not right_tokens:
+        return False
+    return left_tokens[: len(right_tokens)] == right_tokens or right_tokens[: len(left_tokens)] == left_tokens
+
+
+def _parent_of(rel: str) -> str:
+    """The storage-relative parent of a row path; empty at the top level."""
+    cleaned = (rel or "").strip("/")
+    if "/" not in cleaned:
+        return ""
+    return cleaned.rsplit("/", 1)[0]
+
+
+def vendor_prefix(name: str) -> Optional[str]:
+    """The leading token run of an entry name, as display text, or None.
+
+    A vendor drop names itself `<vendor> - <product>`: cut at the first separator
+    (` - `, `_` or `-`, whichever comes first) and keep what is left in its original
+    casing with whitespace collapsed. Fewer than two tokens surviving is not a
+    vendor - `01_Fates End - Wizard Tower` cuts to `01` and `2493386_Moai_statue_...`
+    to `2493386`, and neither names a vendor - so both return None.
+    """
+    text = (name or "").strip()
+    if not text:
+        return None
+    cut: Optional[int] = None
+    for separator in (" - ", "_", "-"):
+        index = text.find(separator)
+        if index != -1 and (cut is None or index < cut):
+            cut = index
+    head = text if cut is None else text[:cut]
+    head = re.sub(r"\s+", " ", head).strip(" ._-")
+    # An apostrophe inside a word stays (`Val'dor`), a standalone one separates
+    # (`Cast 'n Pay` -> Cast, n, Pay).
+    tokens = [token.strip("'") for token in re.split(r"[^A-Za-z0-9']+", head)]
+    if len([token for token in tokens if token]) < 2:
+        return None
+    return head or None
+
+
+def scan_levels(root: str, *, max_depth: int = PLACEMENT_SCAN_DEPTH) -> List[dict]:
+    """One bounded read-only walk, one record per visited directory.
+
+    The vocabulary and the casing check must see the SAME listing - deriving one of
+    them from a second walk is how the two drift apart - so there is exactly one
+    walk here and every later decision reads its records. Records are sorted by
+    path and each level's entries by `(name, name casefold)`, so two runs over one
+    tree give one report. Nothing is opened, nothing is written.
+    """
+    levels: List[dict] = []
+    stack: List[Tuple[str, str, int]] = [(".", root, 0)]
+    while stack:
+        rel, absolute, depth = stack.pop()
+        files, dirs = read_dir(absolute)
+        entries = [{"name": entry.name, "kind": "file", "ext": entry.ext} for entry in files]
+        entries.extend({"name": name, "kind": "dir", "ext": ""} for name in dirs)
+        entries.sort(key=lambda item: (item["name"].casefold(), item["name"], item["kind"]))
+        levels.append({"path": rel, "entries": entries})
+        if depth < max_depth:
+            for name in dirs:
+                stack.append((
+                    name if rel == "." else f"{rel}/{name}",
+                    os.path.join(absolute, name),
+                    depth + 1,
+                ))
+    levels.sort(key=lambda level: level["path"])
+    return levels
+
+
+def vendor_vocabulary(levels: Sequence[dict]) -> Dict[str, dict]:
+    """The vendors this tree demonstrates, folded key -> what and where.
+
+    A name prefix is vendor evidence only when it is shared by
+    `PLACEMENT_MIN_SIBLINGS` entries at ONE level: two folders starting alike are a
+    coincidence, three are a drop. The display spelling is the most common spelling
+    at that level (tie -> the casefold-smallest), and `VENDOR_CANONICAL` overrides it
+    so the report proposes the operator's spelling. The table is always present, at
+    count 0 and `source: "canonical"`, so a vendor the tree does not demonstrate is
+    still a known vendor - `suppressed` would be worse than `known, not seen`.
+    """
+    derived: Dict[str, dict] = {}
+    for level in levels:
+        per_key: Dict[str, dict] = {}
+        for entry in level["entries"]:
+            prefix = vendor_prefix(entry["name"])
+            if prefix is None:
+                continue
+            key = _vendor_key(prefix)
+            slot = per_key.setdefault(key, {"count": 0, "spellings": {}})
+            slot["count"] += 1
+            slot["spellings"][prefix] = slot["spellings"].get(prefix, 0) + 1
+        for key, slot in per_key.items():
+            if slot["count"] < PLACEMENT_MIN_SIBLINGS:
+                continue
+            spellings = sorted(
+                slot["spellings"].items(), key=lambda item: (-item[1], item[0].casefold(), item[0])
+            )
+            record = derived.setdefault(
+                key, {"canonical": spellings[0][0], "count": 0, "where": []}
+            )
+            record["count"] += slot["count"]
+            if level["path"] not in record["where"] and len(record["where"]) < 5:
+                record["where"].append(level["path"])
+    vocabulary: Dict[str, dict] = {}
+    for key in sorted(set(derived) | set(VENDOR_CANONICAL)):
+        if key in derived:
+            vocabulary[key] = {
+                "canonical": VENDOR_CANONICAL.get(key, derived[key]["canonical"]),
+                "count": derived[key]["count"],
+                "where": derived[key]["where"],
+                "source": "prefix",
+            }
+        else:
+            vocabulary[key] = {
+                "canonical": VENDOR_CANONICAL[key],
+                "count": 0,
+                "where": [],
+                "source": "canonical",
+            }
+    return vocabulary
+
+
+def _edit_distance(left: str, right: str, limit: int = 2) -> int:
+    """Bounded Levenshtein distance; `limit + 1` means "further apart than that".
+
+    Bounded because the caller asks a yes/no question ("are these two spellings of
+    one vendor?") and a full matrix over two long folder names buys nothing past the
+    limit. Any row whose best cell already exceeds the limit aborts the pass.
+    """
+    if left == right:
+        return 0
+    if abs(len(left) - len(right)) > limit:
+        return limit + 1
+    previous = list(range(len(right) + 1))
+    for row_index, left_char in enumerate(left, 1):
+        current = [row_index]
+        for column_index, right_char in enumerate(right, 1):
+            current.append(min(
+                previous[column_index] + 1,
+                current[column_index - 1] + 1,
+                previous[column_index - 1] + (left_char != right_char),
+            ))
+        if min(current) > limit:
+            return limit + 1
+        previous = current
+    return previous[-1]
+
+
+def _variant_reason(left_key: str, right_key: str) -> Optional[str]:
+    """Why two folded names are the same folder spelled twice, or None."""
+    if left_key == right_key:
+        return "the folded names are identical"
+    if _token_prefix(left_key, right_key):
+        return "one folded name is a token prefix of the other"
+    distance = _edit_distance(left_key, right_key, limit=2)
+    if distance <= 2:
+        return f"the folded names are {distance} edit(s) apart"
+    return None
+
+
+def placement_variants(levels: Sequence[dict]) -> List[dict]:
+    """Casing-variant TOP-LEVEL folder pairs, never across levels.
+
+    `Dragonlock`/`DragonLock` and `Cast 'n Pay`/`Cast N Play` are one vendor spelled
+    twice; `Fat Dragon Games`/`Fat dragon games Streets` are two trees whose names
+    overlap. All three are reported as a PAIR with one canonical spelling - the
+    report proposes, it never merges, because merging two folders is a move the
+    operator has not approved. Only DIRECTORY entries are members, so an archive
+    twin (`Thing.zip` beside `Thing/`) can never pair with the folder it extracted.
+
+    The TOP LEVEL only, because that is the only place a duplicate vendor folder can
+    appear: the row a casing variant would create is a second top-level folder for a
+    vendor the tree already has. Deeper listings are part folders, where a one-edit
+    name is the numbering (`pose_1`/`pose_2`, `Bot 1`/`Bot 2`, `Wave 2`/`Wave 3`) and
+    a token prefix is packaging (`X`/`X Supported`), not a vendor spelled twice. On
+    the live mount the top-level check finds exactly three pairs and a whole-tree
+    check finds several thousand, which is the measurement this bound exists for.
+    """
+    sizes = {level["path"]: len(level["entries"]) for level in levels}
+    pairs: List[dict] = []
+    for level in levels:
+        if level["path"] != ".":
+            continue
+        names = sorted(
+            (entry["name"] for entry in level["entries"] if entry["kind"] == "dir"),
+            key=lambda name: (name.casefold(), name),
+        )
+        for index, left in enumerate(names):
+            for right in names[index + 1:]:
+                left_key, right_key = _vendor_key(left), _vendor_key(right)
+                if not left_key or not right_key:
+                    continue
+                why = _variant_reason(left_key, right_key)
+                if why is None:
+                    continue
+                left_path = left if level["path"] == "." else f"{level['path']}/{left}"
+                right_path = right if level["path"] == "." else f"{level['path']}/{right}"
+                table_name = VENDOR_CANONICAL.get(left_key) or VENDOR_CANONICAL.get(right_key)
+                canonical_member = None
+                if table_name is not None:
+                    canonical_member = next(
+                        (name for name in (left, right) if name == table_name), None
+                    )
+                if canonical_member is None:
+                    left_size, right_size = sizes.get(left_path, 0), sizes.get(right_path, 0)
+                    if _token_prefix(left_key, right_key):
+                        # The prefix IS the vendor and the longer name is a tree that
+                        # belongs under it: `Fat Dragon Games` is the vendor,
+                        # `Fat dragon games Streets` is a product line beside it.
+                        # Mutation: canonicalise the longer name and the report proposes
+                        # filing the vendor under its own product.
+                        canonical_member = left if len(left_key) < len(right_key) else right
+                    elif left_size != right_size:
+                        canonical_member = left if left_size > right_size else right
+                    else:
+                        # Both keys fold alike here, so the raw name decides.
+                        canonical_member = min((left, right), key=lambda name: (name.casefold(), name))
+                    canonical = canonical_member
+                else:
+                    canonical = table_name
+                pairs.append({
+                    "level": level["path"],
+                    "members": [left_path, right_path],
+                    "canonical": canonical,
+                    "also": right if canonical_member == left else left,
+                    "why": why,
+                })
+    pairs.sort(key=lambda pair: (pair["level"], pair["members"][0].casefold(), pair["members"][1].casefold()))
+    return pairs
+
+
+def _variant_member(current: str, variants: Sequence[dict]) -> Tuple[Optional[dict], Optional[str]]:
+    """The variant pair (and the member path) an ancestor of this row belongs to."""
+    parts = [part for part in (current or "").split("/") if part]
+    ancestors = ["/".join(parts[:index]) for index in range(1, len(parts) + 1)]
+    for pair in variants:
+        for member in pair["members"]:
+            if member in ancestors and os.path.basename(member) != pair["canonical"]:
+                return pair, member
+    return None, None
+
+
+def _ancestor_vendor(current: str, vocabulary: Dict[str, dict]) -> Tuple[Optional[str], Optional[str]]:
+    """The nearest folder above the row whose name is a known vendor, and its canon."""
+    path = _parent_of(current)
+    while path:
+        key = _vendor_key(os.path.basename(path))
+        if key in vocabulary:
+            return path, vocabulary[key]["canonical"]
+        path = _parent_of(path)
+    return None, None
+
+
+def _sibling_prefix(
+    current: str, name: str, levels: Sequence[dict], vocabulary: Dict[str, dict]
+) -> Tuple[Optional[str], Optional[dict]]:
+    """The row's own name prefix, when >= 3 entries in its OWN parent share it.
+
+    A name prefix is corroborated by the row's siblings, not by the row itself: a
+    vendor drop arrives beside its siblings ('Archvillain Games - ...' x12). One
+    entry with a prefix is a name, not a vendor, and the count is taken from the
+    same listing `scan_levels` produced so the evidence is auditable.
+    """
+    prefix = vendor_prefix(name)
+    if prefix is None:
+        return None, None
+    key = _vendor_key(prefix)
+    if key not in vocabulary:
+        return None, None
+    parent = _parent_of(current) or "."
+    level = next((record for record in levels if record["path"] == parent), None)
+    if level is None:
+        return None, None
+    count = sum(
+        1 for entry in level["entries"]
+        if _vendor_key(vendor_prefix(entry["name"]) or "") == key
+    )
+    if count < PLACEMENT_MIN_SIBLINGS:
+        return None, None
+    return key, {"canonical": vocabulary[key]["canonical"], "count": count, "spelling": prefix}
+
+
+def _named_vendors(name: str, vocabulary: Dict[str, dict]) -> List[str]:
+    """The vocabulary vendors whose folded tokens appear in the row's own name."""
+    tokens = _vendor_key(name).split()
+    found: List[str] = []
+    for key in vocabulary:
+        key_tokens = key.split()
+        if not key_tokens or len(key_tokens) > len(tokens):
+            continue
+        for start in range(len(tokens) - len(key_tokens) + 1):
+            if tokens[start:start + len(key_tokens)] == key_tokens:
+                found.append(key)
+                break
+    return sorted(found)
+
+
+def placement(
+    facts: Facts,
+    *,
+    levels: Sequence[dict],
+    current: Optional[str] = None,
+    vocabulary: Optional[Dict[str, dict]] = None,
+    variants: Optional[List[dict]] = None,
+    creator_rows: int = 0,
+    split_containers: Sequence[str] = PLACEMENT_SPLIT_CONTAINERS,
+) -> dict:
+    """Where this row's folder should live, and why. Renames nothing, moves nothing.
+
+    `levels` is a REQUIRED keyword-only argument with no default on purpose: the
+    vocabulary and the casing check are derived from ONE `scan_levels()` walk, and a
+    caller that forgets it cannot fall back to a second, different derivation. An
+    earlier design derived the top-level names ad hoc and missed the casing pairs;
+    the fix is structural, so the failure mode cannot recur.
+
+    `current` defaults to `facts.rel` (the row's storage-relative path). The rule
+    order is fixed and first-match-wins: casing-variant, 2a ancestor vendor, 2b
+    sibling prefix, 2c corroborated creator, 3 site, 4 top level. The two-vendors
+    and ambiguous-vendor cases are decided BEFORE any of those can move the row:
+    a row the rules cannot place does not move.
+
+    `split_containers` is threaded so the report's container vocabulary reaches the
+    evidence line (it explains why an `import/` child is lifted to the top level);
+    it is never vendor evidence, because a landing zone is not a vendor.
+    """
+    rel = facts.rel if current is None else current
+    if vocabulary is None:
+        vocabulary = vendor_vocabulary(levels)
+    if variants is None:
+        variants = placement_variants(levels)
+    name = facts.name
+    parent = _parent_of(rel)
+    archive_only = os.path.isfile(facts.path) and os.path.splitext(name)[1].lower() in ARCHIVE_EXTS
+
+    def row(
+        kind: str,
+        rule: str,
+        evidence: str,
+        *,
+        parent: str,
+        vendor: Optional[str] = None,
+        site: Optional[str] = None,
+        undecided: Optional[str] = None,
+        variant: Optional[dict] = None,
+    ) -> dict:
+        proposed = _rel_join(parent, name)
+        # `moves` is a fact about two directories, never a preference: the row moves
+        # exactly when the destination directory is not the one it is in now.
+        moves = 0 if _parent_of(proposed) == _parent_of(rel) else 1
+        return {
+            "current": rel,
+            "proposed": proposed,
+            "parent": parent,
+            "kind": kind,
+            "rule": rule,
+            "evidence": evidence,
+            "vendor": vendor,
+            "site": site,
+            "undecided": undecided,
+            "variant": variant,
+            "moves": moves,
+            "name": name,
+            "bytes": facts.bytes,
+            "models": facts.models,
+            "archives": facts.archives,
+            "archive_only": archive_only,
+        }
+
+    # 1. A casing variant that is not the pair's canonical spelling does not move:
+    #    the report names the canonical and lists the other, and merging two real
+    #    folders is the operator's decision, not a dry run's.
+    pair, member = _variant_member(rel, variants)
+    if pair is not None:
+        spelling = os.path.basename(member)
+        return row(
+            "undecided",
+            "casing-variant",
+            f"'{spelling}' is a spelling of '{pair['canonical']}' (also listed as "
+            f"'{pair['also']}', {pair['why']}): proposed, never merged, so the row stays put",
+            parent=parent,
+            undecided="casing-variant",
+            variant={"member": spelling, "canonical": pair["canonical"], "also": pair["also"]},
+        )
+
+    # A name that carries two different vendors cannot be filed under either one.
+    named = _named_vendors(name, vocabulary)
+    if len(named) > 1:
+        return row(
+            "undecided",
+            "2b",
+            "the row's own name names two different vendors ("
+            + ", ".join(vocabulary[key]["canonical"] for key in named)
+            + "), so it belongs under neither",
+            parent=parent,
+            undecided="two-vendors",
+        )
+
+    ancestor_path, ancestor_vendor = _ancestor_vendor(rel, vocabulary)
+    prefix_key, prefix = _sibling_prefix(rel, name, levels, vocabulary)
+
+    if ancestor_vendor is not None and prefix is not None and _vendor_key(ancestor_vendor) != prefix_key:
+        return row(
+            "undecided",
+            "2a",
+            f"the folder above names the vendor '{ancestor_vendor}' while "
+            f"{prefix['count']} sibling entries name '{prefix['canonical']}': "
+            f"two vendors, one row, so it stays where it is",
+            parent=parent,
+            undecided="ambiguous-vendor",
+        )
+
+    # 2a. The row already sits inside a vendor folder.
+    if ancestor_vendor is not None:
+        return row(
+            "project",
+            "2a",
+            f"the nearest folder above the row, '{ancestor_path}', names the vendor "
+            f"'{ancestor_vendor}'",
+            parent=ancestor_vendor,
+            vendor=ancestor_vendor,
+        )
+
+    # 2b. The row's own name prefix is corroborated by its siblings.
+    if prefix is not None:
+        return row(
+            "project",
+            "2b",
+            f"{prefix['count']} entries beside this row share the name prefix "
+            f"'{prefix['spelling']}' (>= {PLACEMENT_MIN_SIBLINGS}), which names the vendor "
+            f"'{prefix['canonical']}'",
+            parent=prefix["canonical"],
+            vendor=prefix["canonical"],
+        )
+
+    # 2c. A creator is attribution unless the library corroborates it, or the name
+    #     already claims the creator as its prefix.
+    creator = (facts.metadata.get("creator") or {}).get("value")
+    if creator:
+        creator_key = _vendor_key(creator)
+        own_prefix = vendor_prefix(name)
+        corroborated = creator_rows >= PLACEMENT_CREATOR_CORROBORATION
+        overlaps = own_prefix is not None and _token_prefix(creator_key, _vendor_key(own_prefix))
+        if corroborated or overlaps:
+            reason = (
+                f"{creator_rows} rows under '{_parent_of(rel) or '.'}' share this creator"
+                if corroborated
+                else "the row's name prefix names this creator"
+            )
+            return row(
+                "project",
+                "2c",
+                f"the documents name the creator '{creator}' and {reason}",
+                parent=creator.strip(),
+                vendor=creator.strip(),
+            )
+
+    # 3. A site folder is for a download whose only provenance is the site.
+    candidates = facts.provenance.get("candidates") or []
+    providers = {candidate.get("provider") for candidate in candidates if candidate.get("provider")}
+    if len(providers) == 1:
+        provider = next(iter(providers))
+        site = SITE_FOLDERS.get(provider, provider)
+        return row(
+            "project",
+            "3",
+            f"every provenance candidate agrees on {site} ({len(candidates)} candidate(s))",
+            parent=site,
+            site=site,
+        )
+    if len(providers) > 1:
+        return row(
+            "undecided",
+            "3",
+            "the provenance candidates disagree across providers ("
+            + ", ".join(sorted(providers))
+            + "), so no site folder is claimed",
+            parent="",
+            undecided="ambiguous-vendor",
+        )
+
+    # 4. No evidence: the top level is where projects without provenance live.
+    notes: List[str] = []
+    if archive_only:
+        notes.append(
+            "no documents are parsed inside an archive, so the row is placed by name "
+            "and ancestor only"
+        )
+    parent_name = os.path.basename(parent) if parent else ""
+    split_keys = {_vendor_key(container_name) for container_name in split_containers if container_name}
+    if parent_name and _vendor_key(parent_name) in split_keys:
+        notes.append(f"'{parent}' is a split container, not a vendor")
+    notes.append("no vendor or site evidence: the top level is where projects without provenance live")
+    return row("project", "4", "; ".join(notes), parent="")
+
+
+def _container_children(rel: str, level: Optional[dict], root: str) -> List[str]:
+    """The rows a container expands to: child directories, plus non-twin archives.
+
+    A loose model file is never a row: a project is a folder (or a download archive),
+    and a `.stl` beside the container is content, not a project boundary. An archive
+    whose stem matches a sibling directory is that directory's extracted twin and is
+    the SAME project, so it would be a duplicate row.
+    """
+    if level is None:
+        files, dirs = read_dir(os.path.join(root, rel))
+        entries = [{"name": entry.name, "kind": "file", "ext": entry.ext} for entry in files]
+        entries.extend({"name": name, "kind": "dir", "ext": ""} for name in dirs)
+    else:
+        entries = level["entries"]
+    directory_stems = {entry["name"].casefold() for entry in entries if entry["kind"] == "dir"}
+    children = [
+        f"{rel}/{entry['name']}" for entry in entries
+        if entry["kind"] == "dir"
+        or (entry["ext"] in ARCHIVE_EXTS
+            and os.path.splitext(entry["name"])[0].casefold() not in directory_stems)
+    ]
+    return children
+
+
+def _folders_elsewhere(rel: str, level_by_path: Dict[str, dict]) -> Optional[str]:
+    """The directory elsewhere in the scan with this archive's name, if any.
+
+    `import/Thing.zip` beside a top-level `Thing/` is one project in two places. The
+    row is reported as spanning two folders instead of being moved: which of the two
+    is the project is the operator's call, not a dry run's.
+    """
+    name = os.path.basename(rel)
+    stem, ext = os.path.splitext(name)
+    if ext.lower() not in ARCHIVE_EXTS:
+        return None
+    parent = _parent_of(rel) or "."
+    here = level_by_path.get(parent)
+    if here is not None and any(
+        entry["kind"] == "dir" and entry["name"].casefold() == stem.casefold()
+        for entry in here["entries"]
+    ):
+        return None
+    for level in level_by_path.values():
+        if level["path"] == parent:
+            continue
+        for entry in level["entries"]:
+            if entry["kind"] == "dir" and entry["name"].casefold() == stem.casefold():
+                return entry["name"] if level["path"] == "." else f"{level['path']}/{entry['name']}"
+    return None
+
+
+def placement_rows(
+    root: str,
+    *,
+    split_containers: Sequence[str] = PLACEMENT_SPLIT_CONTAINERS,
+    max_depth: int = PLACEMENT_SCAN_DEPTH,
+    read_documents: bool = True,
+) -> dict:
+    """The placement artefact, in memory. One read-only walk, one row per project.
+
+    Every row carries its own evidence string, so a tree can be diffed and argued
+    over row by row: a summary count cannot show that `Artisan Guild` needs 0 moves
+    for 55 drops while the Archvillain drops each need one. `read_documents=False`
+    is the same switch `measure` has (no file content is opened), and a row measured
+    that way places by name and ancestor only - stated here because a placement that
+    read no documents must not look like one that found no evidence.
+
+    An ARCHIVE row's `bytes` is the archive's own size: `measure` counts a folder's
+    contents and a file has none, so leaving the row at 0 would understate every
+    group total a download contributes to. `archive_only` marks the row as one whose
+    inside was never read.
+
+    Nothing is written. The caller decides where the artefact goes.
+    """
+    started = time.perf_counter()
+    levels = scan_levels(root, max_depth=max_depth)
+    level_by_path = {level["path"]: level for level in levels}
+    vocabulary = vendor_vocabulary(levels)
+    variants = placement_variants(levels)
+    split_keys = {_vendor_key(name) for name in split_containers if name}
+
+    specs: List[Tuple[str, Optional[str]]] = []
+    containers: List[dict] = []
+    root_files, root_dirs = read_dir(root)
+    for name in root_dirs:
+        key = _vendor_key(name)
+        if key in vocabulary or key in split_keys:
+            role = "vendor-container" if key in vocabulary else "split-container"
+            children = _container_children(name, level_by_path.get(name), root)
+            specs.extend((child, name) for child in children)
+            containers.append({
+                "path": name,
+                "role": role,
+                "vendor": vocabulary[key]["canonical"] if key in vocabulary else None,
+                "rows": len(children),
+                "moves": 0,
+                "bytes": 0,
+                "models": 0,
+                "archives": 0,
+            })
+        else:
+            specs.append((name, None))
+    # A top-level ARCHIVE is a download's project; a loose top-level file is not.
+    specs.extend((entry.name, None) for entry in root_files if entry.ext in ARCHIVE_EXTS)
+
+    measured: List[Tuple[str, Optional[str], Facts]] = []
+    for rel, container in specs:
+        measured.append((rel, container, measure(os.path.join(root, rel), rel, read_documents=read_documents)))
+
+    creator_groups: Dict[Tuple[str, str], int] = {}
+    for rel, _container, facts in measured:
+        creator = (facts.metadata.get("creator") or {}).get("value")
+        if not creator:
+            continue
+        group_key = (_parent_of(rel) or ".", _vendor_key(creator))
+        creator_groups[group_key] = creator_groups.get(group_key, 0) + 1
+
+    rows: List[dict] = []
+    for rel, _container, facts in measured:
+        creator = (facts.metadata.get("creator") or {}).get("value")
+        creator_rows = (
+            creator_groups.get((_parent_of(rel) or ".", _vendor_key(creator)), 0) if creator else 0
+        )
+        record = placement(
+            facts,
+            levels=levels,
+            current=rel,
+            vocabulary=vocabulary,
+            variants=variants,
+            creator_rows=creator_rows,
+            split_containers=split_containers,
+        )
+        if record["archive_only"]:
+            try:
+                record["bytes"] = os.path.getsize(facts.path)
+            except OSError:
+                record["bytes"] = 0
+        elsewhere = _folders_elsewhere(rel, level_by_path)
+        if elsewhere is not None:
+            parent = _parent_of(rel)
+            proposed = _rel_join(parent, record["name"])
+            record.update({
+                "kind": "undecided",
+                "undecided": "spans-folders",
+                "parent": parent,
+                "proposed": proposed,
+                "moves": 0 if _parent_of(proposed) == _parent_of(rel) else 1,
+                "evidence": (
+                    f"the archive's folder twin lives at '{elsewhere}': the project spans two "
+                    f"folders, so the row does not move until someone decides"
+                ),
+            })
+        rows.append(record)
+
+    for container in containers:
+        facts = measure(os.path.join(root, container["path"]), container["path"],
+                        read_documents=read_documents)
+        container["bytes"] = facts.bytes
+        container["models"] = facts.models
+        container["archives"] = facts.archives
+        container["moves"] = sum(
+            1 for record in rows
+            if _parent_of(record["current"]) == container["path"] and record["moves"]
+        )
+
+    rows.sort(key=lambda record: record["current"].casefold())
+
+    totals = {
+        "rows": len(rows),
+        "moves": sum(record["moves"] for record in rows),
+        "zero_moves": sum(1 for record in rows if record["moves"] == 0),
+        "bytes": sum(record["bytes"] for record in rows),
+        "models": sum(record["models"] for record in rows),
+        "archives": sum(record["archives"] for record in rows),
+        "archive_only": sum(1 for record in rows if record["archive_only"]),
+    }
+    by_rule: Dict[str, int] = {}
+    for record in rows:
+        by_rule[record["rule"]] = by_rule.get(record["rule"], 0) + 1
+    by_kind = {
+        "project": sum(1 for record in rows if record["kind"] == "project"),
+        "undecided": sum(1 for record in rows if record["kind"] == "undecided"),
+    }
+
+    members: Dict[str, List[str]] = {name: [] for name in UNDECIDED_CLASSES}
+    # Rows carrying a class, which is NOT the same number as the paths a class names:
+    # a casing pair names two FOLDERS and every row underneath them inherits the
+    # class. Both counts are reported so `by_kind["undecided"]` is reconcilable
+    # without the reader doing arithmetic on folder paths.
+    carried: Dict[str, int] = {name: 0 for name in UNDECIDED_CLASSES}
+    for pair in variants:
+        members["casing-variant"].extend(pair["members"])
+    for record in rows:
+        if record["undecided"] in carried:
+            carried[record["undecided"]] += 1
+        if record["undecided"] in members and record["undecided"] != "casing-variant":
+            members[record["undecided"]].append(record["current"])
+
+    return {
+        "kind": "placement",
+        "version": PLACEMENT_VERSION,
+        "root": root,
+        "placement_rule_set": placement_rule_set(),
+        "rule_set": rule_set(),
+        "row_source": {
+            "scan_depth": max_depth,
+            "directories_scanned": len(levels),
+            "entries_seen": sum(len(level["entries"]) for level in levels),
+        },
+        "scan_seconds": round(time.perf_counter() - started, 3),
+        "containers": sorted(containers, key=lambda container: container["path"].casefold()),
+        "vendors": vocabulary,
+        "rows": rows,
+        "totals": totals,
+        "by_rule": by_rule,
+        "by_kind": by_kind,
+        "undecided": [
+            {"class": class_name, "count": len(members[class_name]),
+             "rows": carried[class_name],
+             "members": members[class_name], "why": _UNDECIDED_WHY[class_name]}
+            for class_name in UNDECIDED_CLASSES
+        ],
+    }
+
+
+def placement_tables() -> dict:
+    """Every constant the placement decision consults, captured BY VALUE.
+
+    Read from the module at call time, so editing a table moves the stamp a test
+    pins. `VENDOR_ID` is deliberately absent: placement never consults it, and a
+    stamp that claimed otherwise would make two different rule sets look comparable.
+    Also absent are the detect tables - placement has its own stamp precisely so the
+    served `/bundles/detect` stamp does not move when a placement rule changes.
+    """
+    return {
+        "PLACEMENT_VERSION": PLACEMENT_VERSION,
+        "PLACEMENT_MIN_SIBLINGS": PLACEMENT_MIN_SIBLINGS,
+        "PLACEMENT_CREATOR_CORROBORATION": PLACEMENT_CREATOR_CORROBORATION,
+        "PLACEMENT_SPLIT_CONTAINERS": list(PLACEMENT_SPLIT_CONTAINERS),
+        "PLACEMENT_SCAN_DEPTH": PLACEMENT_SCAN_DEPTH,
+        "VENDOR_CANONICAL": dict(VENDOR_CANONICAL),
+        "SITE_FOLDERS": dict(SITE_FOLDERS),
+    }
+
+
+def placement_rule_set_stamp() -> str:
+    """The sha256 stamp of the placement tables as they are NOW, not at import.
+
+    Read at call time on purpose: a test can change one constant and re-derive the
+    stamp, which is how the pin is proven to cover the tables it claims.
+    """
+    canonical = json.dumps(placement_tables(), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+# The stamp of the placement tables as this process imported them: what every
+# placement artefact records, so two placement reports are comparable by
+# construction or explicitly not.
+PLACEMENT_RULE_SET_STAMP = placement_rule_set_stamp()
+
+
+def placement_rule_set() -> dict:
+    """The rule set a placement artefact is taken against: version and stamp."""
+    return {"version": PLACEMENT_VERSION, "stamp": placement_rule_set_stamp()}
