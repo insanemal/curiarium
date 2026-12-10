@@ -34,6 +34,7 @@ import bulk_service
 import url_utils
 from db import engine
 from models import Asset, Project, ProjectAsset
+from systems import systems_to_json
 
 
 def _now() -> str:
@@ -123,6 +124,7 @@ def create_project(
     origin: str = "own",
     *,
     metadata: Optional[dict] = None,
+    systems: Optional[List[str]] = None,
 ) -> Project:
     """Insert one project; the caller's session commits.
 
@@ -145,7 +147,8 @@ def create_project(
         licence,
         licence_url,
         origin,
-        metadata,
+        metadata=metadata,
+        systems=systems,
     )
     return _insert(session, project, [])
 
@@ -163,6 +166,7 @@ def create_project_with_members(
     origin: str = "own",
     *,
     metadata: Optional[dict] = None,
+    systems: Optional[List[str]] = None,
 ) -> Project:
     """Insert one project **and every member in a single commit**.
 
@@ -190,7 +194,8 @@ def create_project_with_members(
         licence,
         licence_url,
         origin,
-        metadata,
+        metadata=metadata,
+        systems=systems,
     )
     return _insert(session, project, ids)
 
@@ -205,7 +210,9 @@ def _new_project(
     licence: Optional[str] = None,
     licence_url: Optional[str] = None,
     origin: str = "own",
+    *,
     metadata: Optional[dict] = None,
+    systems: Optional[List[str]] = None,
 ) -> Project:
     """Build one uncommitted project row: the column list both inserts share."""
     name = _clean_name(name)
@@ -220,6 +227,7 @@ def _new_project(
         source_url=source_url,
         licence=licence,
         licence_url=licence_url,
+        systems_json=systems_to_json(systems or ()),
         origin=origin,
         metadata_json="{}" if metadata is None else merge_project_marker(None, metadata),
         created_at=stamp,
@@ -351,6 +359,7 @@ def update_project(
     source_url: Optional[str] = None,
     licence: Optional[str] = None,
     licence_url: Optional[str] = None,
+    systems: Optional[List[str]] = None,
     *,
     audit_ctx: Optional[audit.AuditContext],
 ) -> Project:
@@ -381,6 +390,12 @@ def update_project(
         project.licence = licence
     if "licence_url" in fields:
         project.licence_url = licence_url
+    # A systems write rides the route's existing PROJECT_RENAME classification
+    # exactly as licence/creator do: the action is rename-shaped and a systems-only
+    # edit stages no event (only a real rename does, further down). `None` leaves
+    # the column alone (an absent or null field), `[]` is the clear.
+    if "systems" in fields and systems is not None:
+        project.systems_json = systems_to_json(systems)
     project.updated_at = _now()
     session.add(project)
     if next_name != previous_name:

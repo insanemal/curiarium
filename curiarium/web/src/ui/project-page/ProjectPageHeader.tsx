@@ -10,6 +10,7 @@ import { Menu } from "../primitives/Menu";
 import PageHeader from "../primitives/PageHeader";
 import LicenceChip from "../LicenceChip";
 import { PreviewThumb } from "../PreviewThumb";
+import { NO_PROJECT_SYSTEMS, projectSystems, projectSystemsLabel } from "../projects/projectsIndex";
 
 type Props = {
   project: Project;
@@ -71,6 +72,7 @@ export default function ProjectPageHeader({
   onBack,
 }: Props): ReactElement {
   const sourceLabel = project.source_url ? sourceHostLabel(project.source_url) : null;
+  const systems = projectSystems(project);
   const files = `${project.asset_count} file${project.asset_count === 1 ? "" : "s"}`;
 
   return (
@@ -129,6 +131,28 @@ export default function ProjectPageHeader({
                 edited, and a link squeezed into a meta line competes with the
                 commands on the same row. */}
             <LicenceChip licence={project.licence} licenceUrl={project.licence_url} />
+            <span className="sep" aria-hidden="true">
+              ·
+            </span>
+            {/* The systems are stated READ-ONLY here, exactly as an editor sees
+                them in the dialog: what the project is compatible with is a fact
+                of the project, and a viewer must be able to read it. Editing
+                lives in the one dialog, so nothing here widens `onEdit`. */}
+            <span
+              data-project-systems="true"
+              title={projectSystemsLabel(project)}
+              className="flex flex-wrap items-center gap-1.5"
+            >
+              {systems.length === 0 ? (
+                <span className="muted">{NO_PROJECT_SYSTEMS}</span>
+              ) : (
+                systems.map(system => (
+                  <span key={system} className="tag">
+                    {system}
+                  </span>
+                ))
+              )}
+            </span>
             <span className="sep" aria-hidden="true">
               ·
             </span>

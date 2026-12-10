@@ -747,6 +747,10 @@ def _create_project(operation_id: str, step_index: int, args: dict) -> dict:
             source_url=metadata.get("source_url"),
             licence=metadata.get("licence"),
             licence_url=metadata.get("licence_url"),
+            # The catalogue systems the review accepted (`Mf-e2ro`). A CREATE field,
+            # not metadata: the project row and its systems land in ONE commit inside
+            # `project_service._insert`, so the existing undo removes both.
+            systems=args.get("systems") or None,
         )
     if outcome.status == project_create_service.STATUS_REFUSED:
         raise RuntimeError(f"create refused: {outcome.reason}")

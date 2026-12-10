@@ -445,6 +445,14 @@
         "title": "Status",
         "type": "string"
       },
+      "systems_suggestions": {
+        "default": [],
+        "items": {
+          "$ref": "#/components/schemas/BundleSuggestionOut"
+        },
+        "title": "Systems Suggestions",
+        "type": "array"
+      },
       "text_count": {
         "default": 0,
         "title": "Text Count",

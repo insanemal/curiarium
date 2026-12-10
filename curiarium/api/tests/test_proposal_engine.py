@@ -160,10 +160,13 @@ def test_the_shim_bootstraps_the_engine_only_through_sys_path() -> None:
 # A second dependency must be an explicit edit here, not an accident.
 ALLOWED_THIRD_PARTY = {"pypdf"}
 
-# The ONE app module the engine's top level may import: `extension_policy` is the
+# The app modules the engine's top level may import. `extension_policy` is the
 # single suffix vocabulary (`Mf-4yp4`) and is pure data - zero imports, no app
 # module, no environment read - so it cannot drag the session/HTTP world in.
-ALLOWED_APP_MODULES = {"extension_policy"}
+# `systems` is the catalogue system vocabulary (`Mf-e2ro`), admitted on the same
+# terms: it imports only the stdlib `json`, and that is proved mechanically by
+# `tests/test_system_names.py` rather than taken on trust.
+ALLOWED_APP_MODULES = {"extension_policy", "systems"}
 
 
 def test_the_engine_imports_no_app_module() -> None:

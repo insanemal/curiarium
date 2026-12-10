@@ -4,6 +4,92 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.15.0] — 2026-12-09
+
+`Mf-e2ro` — a project can now say what its contents are COMPATIBLE with, which is
+a different fact from who made them and from any tag anyone typed. The library
+already held the proof: DragonLock tiles plug into each other whether they came
+from Fat Dragon Games or from a homebrew set, so "who made it" and "what it plugs
+into" cannot be one column.
+
+**The field is a list, and no existing field was renamed.** Schema 19 adds
+`project.systems_json`, `TEXT NOT NULL DEFAULT '[]'`. MAKER is `Project.creator` —
+who ships it, and literally the folder the row lives under on disk (`Fat Dragon
+Games`, `Artisan Guild`). SYSTEM is the new field — catalogue compatibility
+(`DragonLock`, `OpenForge`, `TerraTiles`). TAG is `tags_json` — the operator's own
+free-form shorthand. Three questions with three lifetimes: the maker does not
+usually change; a system is a claim about compatibility and is MULTI-VALUED,
+because one system can carry two makers. DragonLock is exactly the case tags could
+only express by an invented convention, and it is why this field could not be a
+column on the maker.
+
+**One canonicaliser, and the read and write paths are deliberately
+asymmetric.** `api/systems.py` holds the single vocabulary. It imports nothing but
+the stdlib `json`, because the read-only Curator engine imports it and an app
+import here would drag fastapi/sqlalchemy into a walk that runs on a bare host
+python; `tests/test_system_names.py` proves that import list mechanically rather
+than trusting the docstring. The WRITE path folds over DECLARED aliases only,
+case-insensitively, deduping case-insensitively and keeping the first, preserving
+the operator's order, and keeping an UNKNOWN name exactly as typed (trimmed and
+single-spaced) so a homebrew system can never be merged into a declared one. The
+READ path returns the stored spelling verbatim and reads a malformed column as
+`[]` rather than a 500: a serialiser may not rewrite the data it was asked to
+describe.
+
+**The new route, and what the matrix did not do.** `GET /systems` serves
+`{canonical, aliases}` from that same table, so the edit dialog's suggestions cannot
+drift from the table the writer folds over. The matrix moved 98 → 99 routes, read
+36 → 37, `GET` 40 → 41. `audit.ACTIONS`, `ROUTE_ACTIONS` and `EXEMPT_ROUTES` did
+NOT move: the route reads a static table, writes nothing, and is out of audit scope
+by construction. A `PATCH` that only touches systems still stages no event — it
+rides the existing `project.rename` classification exactly as `licence` and
+`creator` do, and only a real name change stages one.
+
+**The Curator proposes a system, never invents one.** `Facts.systems` is filled
+only from declared canonical names and aliases found WHOLE-TOKEN in evidence the
+walk already had: the text the reader already extracts from PDF pages, text
+documents, JSON and HTML, the document names, and the candidate's own directory
+name. A document's text or name outranks the folder's name, because a maker folder
+can carry the word without the contents being that system. A tie at the top band
+between two different systems proposes nothing and is recorded in
+`Facts.systems_unresolved` for the artefact and the CLI only — it is not on the
+wire, because a reviewer cannot act on "the documents disagree" better than on
+silence. The approval writes through the create-project step's own
+`systems` field, never through `metadata`, which is a five-string map and refuses
+anything else: guided writes exactly what was accepted, `auto` writes only
+`high`-confidence evidence, an untouched row writes nothing, and the value lands in
+the same commit as the project row so undo removes both.
+
+**The engine versions answer the bump policy's own columns.** `CURATOR_VERSION`
+moved 1 → 2, because a new fact field is the policy's third column — a change to
+how a fact is derived, which the decisions read — so the review now proposes
+something it did not propose before. `DOC_READER_VERSION` stayed 1, because
+nothing about what is read changed: no document kind, no page cap, no extractor, no
+size or character cap, since the systems evidence is mined out of text the reader
+was already extracting, and a reader bump would re-peek every archive for an
+unchanged answer. `CURATOR_SURFACE_PINS` gained its `2` entry, and
+`curator_surface()` now carries `SYSTEMS`/`SYSTEM_ALIASES` as a live decision
+input, so adding or re-spelling a system moves the digest. `PLACEMENT_VERSION`,
+`RULE_SET_STAMP`, `PLACEMENT_RULE_SET_STAMP` and `rule_set_tables()` did not move:
+placement's own `SYSTEM_NAMES` answers where a folder goes, not what a project is
+compatible with, and merging the two tables would have moved a stamp this ticket
+does not own.
+
+**The web reads the vocabulary rather than a copy of it.** The systems facet sits
+beside Licence and Source, and it offers only systems the library actually holds;
+its counts are computed by the same `filterProjects` predicate the grid renders
+with, so a count can never disagree with the rows beside it: `total = none +
+sum(named)` on a library where no project holds two systems, and a project
+holding two is counted in each option it genuinely holds.
+A project with no systems prints an en dash, not "0" and not "Unknown" — none is
+a complete answer, not a missing one. The systems show as chips on a project card,
+as a column in the table, and as chips in the project page header, and the search
+box matches system names alongside name, description and creator. The edit dialog
+keeps the stored order, offers the served names and aliases as suggestions, and
+prints "Stored as:" whenever the fold would change what was typed — so the
+normalisation is visible before it is saved, and the server still folds again on
+write because it is the authority.
+
 ## [6.14.0] — 2026-12-08
 
 `Mf-u9qa` — the projects index now opens on the grid, and a project card's cover is a

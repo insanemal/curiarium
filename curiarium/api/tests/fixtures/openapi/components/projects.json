@@ -209,6 +209,20 @@
           }
         ],
         "title": "Source Url"
+      },
+      "systems": {
+        "anyOf": [
+          {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Systems"
       }
     },
     "required": [
@@ -354,6 +368,14 @@
         ],
         "title": "Source Url"
       },
+      "systems": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "title": "Systems",
+        "type": "array"
+      },
       "total_size": {
         "default": 0,
         "title": "Total Size",
@@ -411,7 +433,7 @@
   },
   "ProjectUpdate": {
     "additionalProperties": false,
-    "description": "A partial project patch (Mf-bl86).\n\nMembership of `model_fields_set` decides what changed, not the values: an\nexplicit `null` clears `description`, `cover_asset_id` or any provenance field,\nso `{\"creator\": null}` is a real edit while `{}` is rejected instead of\nsilently doing nothing.",
+    "description": "A partial project patch (Mf-bl86).\n\nMembership of `model_fields_set` decides what changed, not the values: an\nexplicit `null` clears `description`, `cover_asset_id` or any provenance field,\nso `{\"creator\": null}` is a real edit while `{}` is rejected instead of\nsilently doing nothing.\n\n`systems` is the exception, because a list has no scalar null: an absent field\nOR an explicit `null` leaves the column ALONE (there is no \"clear it with\nnull\" here without also making \"leave it alone\" inexpressible), and `[]` is\nthe way to clear it.",
     "properties": {
       "cover_asset_id": {
         "anyOf": [
@@ -489,9 +511,46 @@
           }
         ],
         "title": "Source Url"
+      },
+      "systems": {
+        "anyOf": [
+          {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Systems"
       }
     },
     "title": "ProjectUpdate",
+    "type": "object"
+  },
+  "SystemsOut": {
+    "description": "The served system vocabulary: the edit dialog's suggestion source.\n\n`canonical` is `systems.SYSTEMS` and `aliases` is `systems.SYSTEM_ALIASES`, so\nthe client's suggestions come from the one table the write path folds over\ninstead of a hand-written copy that could drift from it.",
+    "properties": {
+      "aliases": {
+        "additionalProperties": {
+          "type": "string"
+        },
+        "default": {},
+        "title": "Aliases",
+        "type": "object"
+      },
+      "canonical": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "title": "Canonical",
+        "type": "array"
+      }
+    },
+    "title": "SystemsOut",
     "type": "object"
   }
 }

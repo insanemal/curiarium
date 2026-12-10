@@ -233,6 +233,14 @@ export type BundleDetectItem = {
   // "the server did not say" - never "the document suggested nothing".
   /** What a document CLAIMED and where, for the guided panel. */
   metadata_suggestions?: BundleSuggestion[];
+  /** The catalogue SYSTEMS the engine's evidence supports, one row per proposed
+   *  system: `field` is always `"systems"`, `value` is the canonical spelling
+   *  the writer would store, and `where` names the document, page or folder that
+   *  stated it. Optional exactly like `metadata_suggestions` above (a payload
+   *  from before this field existed omits it), and an EMPTY or absent list is
+   *  the normal answer — silence is what the evidence says when nothing named a
+   *  declared system. */
+  systems_suggestions?: BundleSuggestion[];
   /** The provider URLs the engine mined; null for a row whose facts carry none. */
   provenance?: BundleProvenance | null;
   /** Every face the walk found, registered or not. */

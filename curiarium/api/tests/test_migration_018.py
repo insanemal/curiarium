@@ -17,7 +17,8 @@ mismatch) and the four properties a later change could quietly break:
 * the repaired row serves `application/octet-stream` on the real `/file/` route,
   so the user-visible bug (a Rhino binary framed as text/plain in this origin)
   is actually gone;
-* a v16 database reaches 18 in one boot, so 018 runs after 017.
+* a v16 database reaches the end of the ledger in one boot (018 runs after
+  017, and 019 after it).
 
 Later migrations may be appended, so the version assertions scope themselves the
 way `test_migration_017.py` does - there is deliberately no
@@ -247,7 +248,7 @@ def test_a_v17_database_repairs_the_wrong_3dm_mime(tmp_path: Path) -> None:
     assert ("asset-1", "part.3dm", WRONG_MIME) in mime_rows(database_engine, "asset")
     assert ("file-1", "part.3dm", WRONG_MIME) in mime_rows(database_engine, "assetfile")
 
-    assert run_migrations(database_engine) == 18
+    assert run_migrations(database_engine) == 19
     assert migration_018().name == "repair_3dm_mime"
     # Version AND name: `(18, "repair_3dm_mime")` is the pair `run_migrations`
     # compares on a re-run.
@@ -268,16 +269,16 @@ def test_re_applying_018_is_a_no_op_at_both_layers(
     seed_mime_matrix(database_engine)
     capsys.readouterr()  # drop the output of building the v17 database
 
-    assert run_migrations(database_engine) == 18
+    assert run_migrations(database_engine) == 19
     first_asset_rows = mime_rows(database_engine, "asset")
     first_assetfile_rows = mime_rows(database_engine, "assetfile")
     assert set(first_asset_rows) == EXPECTED_ASSET_ROWS
     assert set(first_assetfile_rows) == EXPECTED_ASSETFILE_ROWS
 
-    # Layer one: `run_migrations` sees 18 recorded and applies nothing at all.
+    # Layer one: `run_migrations` sees 18 (and 19) recorded and applies nothing.
     applied_before = applied_migrations(database_engine)
-    capsys.readouterr()  # drop the output of the run that applied 18
-    assert run_migrations(database_engine) == 18
+    capsys.readouterr()  # drop the output of the run that applied 18 and 19
+    assert run_migrations(database_engine) == 19
     assert applied_migrations(database_engine) == applied_before
     assert "[migration-" not in capsys.readouterr().out
 
@@ -336,7 +337,7 @@ def test_the_repaired_row_serves_octet_stream(
     assert after_inline.headers["x-content-type-options"] == "nosniff"
 
 
-def test_a_v16_database_reaches_18_in_one_boot(tmp_path: Path) -> None:
+def test_a_v16_database_reaches_the_ledger_end_in_one_boot(tmp_path: Path) -> None:
     database_engine = sqlite_engine(tmp_path / "boot.db")
     assert run_migrations(database_engine, MIGRATIONS[:16]) == 16
 
@@ -344,7 +345,8 @@ def test_a_v16_database_reaches_18_in_one_boot(tmp_path: Path) -> None:
         insert_asset(conn, "asset-1", "part.3dm", WRONG_MIME)
         insert_assetfile(conn, "file-1", "asset-1", "part.3dm", WRONG_MIME)
 
-    # 18 runs after 17 in the same boot, and repairs what 17 left in place.
-    assert run_migrations(database_engine) == 18
+    # 18 runs after 17 in the same boot, and repairs what 17 left in place; 19
+    # then appends the project systems column after it.
+    assert run_migrations(database_engine) == 19
     assert mime_rows(database_engine, "asset") == [("asset-1", "part.3dm", HONEST_MIME)]
     assert mime_rows(database_engine, "assetfile") == [("file-1", "part.3dm", HONEST_MIME)]

@@ -62,6 +62,18 @@ function savedThingiverseCookie(): string | undefined {
 }
 
 /**
+ * The name a suggestion's field prints as.
+ *
+ * The cross-domain table in `bundleRows.ts` has no `systems` entry, and that
+ * module is not this panel's to edit, so the one field only this panel renders is
+ * named HERE. Everything else still comes from the shared table, so the two
+ * cannot disagree about the fields they both know.
+ */
+function suggestionLabel(field: string): string {
+  return field === "systems" ? "Systems" : suggestionFieldLabel(field);
+}
+
+/**
  * The guided import door: everything the engine parsed for one row, in the
  * operator's hands before anything is written. Self-contained on purpose - it
  * owns its own write, so the host supplies the row, the gate, its callbacks and
@@ -89,6 +101,14 @@ export default function GuidedImportPanel({
   const [accepted, setAccepted] = React.useState<Record<string, string>>({});
   const [acceptedFields, setAcceptedFields] = React.useState<Set<string>>(() => new Set<string>());
   const [dismissed, setDismissed] = React.useState<Set<string>>(() => new Set<string>());
+  // Systems are the panel's one MULTI-VALUED suggestion: `field` is always
+  // "systems", so several rows share it and accepting one must not replace the
+  // last - the values live in their own list and their own dismiss set, while
+  // the scalar fields keep their per-field accept/edit state above.
+  const [acceptedSystems, setAcceptedSystems] = React.useState<string[]>([]);
+  const [dismissedSystems, setDismissedSystems] = React.useState<Set<string>>(
+    () => new Set<string>(),
+  );
   const [editing, setEditing] = React.useState<string | null>(null);
   const [editingValue, setEditingValue] = React.useState("");
   const [shape, setShape] = React.useState(row.matches?.[0]?.shape ?? row.metadata_shape);
@@ -122,6 +142,7 @@ export default function GuidedImportPanel({
   }
 
   const suggestions = row.metadata_suggestions ?? [];
+  const systemsSuggestions = row.systems_suggestions ?? [];
   const matches = row.matches ?? [];
   const chosenMatch = matches.find(match => match.shape === shape);
   // The server's own verdict is the whole reason to arrange first: it refuses
@@ -219,6 +240,37 @@ export default function GuidedImportPanel({
     });
   }
 
+  /** Accepting a system APPENDS it: this is the first multi-valued suggestion,
+   *  so a second accept adds a second system instead of overwriting the first. */
+  function acceptSystem(value: string): void {
+    setAcceptedSystems(prev => (prev.includes(value) ? prev : [...prev, value]));
+    setDismissedSystems(prev => {
+      if (!prev.has(value)) return prev;
+      const next = new Set(prev);
+      next.delete(value);
+      return next;
+    });
+  }
+
+  function undoAcceptSystem(value: string): void {
+    setAcceptedSystems(prev => prev.filter(entry => entry !== value));
+  }
+
+  /** Dismissing a system takes back its accept (the two markers never disagree)
+   *  and records the value, so no later accept can smuggle it back in. */
+  function dismissSystem(value: string): void {
+    setAcceptedSystems(prev => prev.filter(entry => entry !== value));
+    setDismissedSystems(prev => new Set(prev).add(value));
+  }
+
+  function undoDismissSystem(value: string): void {
+    setDismissedSystems(prev => {
+      const next = new Set(prev);
+      next.delete(value);
+      return next;
+    });
+  }
+
   function startEdit(suggestion: BundleSuggestion): void {
     setEditing(suggestion.field);
     setEditingValue(shownValue(suggestion));
@@ -254,12 +306,14 @@ export default function GuidedImportPanel({
   const chosenCover: BundleCreateCover | null =
     cover === "engine" ? null : cover === "none" ? { mode: "none" } : { mode: "asset", asset_id: cover };
   // The ONE create body: the same door, the same shaping module, as the queue's
-  // own create. Nothing here builds a payload of its own.
+  // own create. Nothing here builds a payload of its own. `systems` is the create
+  // item's own key and is omitted entirely when nothing was accepted.
   const createParams = bundleCreateParams(row, {
     name,
     shape,
     cover: chosenCover,
     metadata,
+    systems: acceptedSystems,
   });
 
 
@@ -422,7 +476,7 @@ export default function GuidedImportPanel({
           <span className="text-muted">{coverLine(row)}</span>
         </div>
         {suggestions.map(suggestion => {
-          const label = suggestionFieldLabel(suggestion.field);
+          const label = suggestionLabel(suggestion.field);
           if (dismissed.has(suggestion.field)) {
             return (
               <div
@@ -539,6 +593,108 @@ export default function GuidedImportPanel({
                   </button>
                 </span>
               )}
+            </div>
+          );
+        })}
+        {/* Systems are MULTI-VALUED, so each row is keyed by its VALUE: several
+            rows share `field === "systems"`, and the markup is the same
+            suggestion row every scalar field uses, so a system reads like every
+            other proposal. */}
+        {systemsSuggestions.map(suggestion => {
+          const label = suggestionLabel(suggestion.field);
+          const value = suggestion.value;
+          if (dismissedSystems.has(value)) {
+            return (
+              <div
+                key={`systems-${value}`}
+                className="rounded-md border border-panel-strong px-2 py-1 flex items-center gap-2"
+                data-suggestion-dismissed="true"
+              >
+                <span className="text-muted">{`${label} ${value} - Dismissed`}</span>
+                <button
+                  type="button"
+                  className={SECONDARY_BUTTON}
+                  data-suggestion-undo="true"
+                  onClick={() => undoDismissSystem(value)}
+                >
+                  {`Undo ${value}`}
+                </button>
+              </div>
+            );
+          }
+          if (acceptedSystems.includes(value)) {
+            return (
+              <div
+                key={`systems-${value}`}
+                data-suggestion="true"
+                data-suggestion-field={suggestion.field}
+                data-suggestion-accepted="true"
+                className={SUGGESTION_BOX}
+              >
+                <span className="flex flex-wrap items-center gap-2">
+                  <Badge tone="warning" data-suggestion-tag="true">
+                    Suggested
+                  </Badge>{" "}
+                  {label}
+                  <Badge tone="success" data-suggestion-accepted-tag="true">
+                    Accepted
+                  </Badge>
+                </span>
+                <span data-suggestion-value="true">{value}</span>
+                <span data-suggestion-source="true" className="text-muted font-mono">
+                  {suggestionSourceLine(suggestion)}
+                </span>
+                <span className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    className={SECONDARY_BUTTON}
+                    data-suggestion-undo-accept="true"
+                    onClick={() => undoAcceptSystem(value)}
+                  >
+                    {`Undo accept ${value}`}
+                  </button>
+                </span>
+              </div>
+            );
+          }
+          return (
+            <div
+              key={`systems-${value}`}
+              data-suggestion="true"
+              data-suggestion-field={suggestion.field}
+              className={SUGGESTION_BOX}
+            >
+              <span>
+                <Badge tone="warning" data-suggestion-tag="true">
+                  Suggested
+                </Badge>{" "}
+                {label}
+              </span>
+              <span data-suggestion-value="true">{value}</span>
+              <span data-suggestion-source="true" className="text-muted font-mono">
+                {suggestionSourceLine(suggestion)}
+              </span>
+              <span className="flex flex-wrap items-center gap-2">
+                {/* The value is in each name because every systems row shares
+                    one label: two controls named "Accept Systems" would be two
+                    controls a reader cannot tell apart. */}
+                <button
+                  type="button"
+                  className={SECONDARY_BUTTON}
+                  data-suggestion-accept="true"
+                  onClick={() => acceptSystem(value)}
+                >
+                  {`Accept ${value}`}
+                </button>
+                <button
+                  type="button"
+                  className={SECONDARY_BUTTON}
+                  data-suggestion-dismiss="true"
+                  onClick={() => dismissSystem(value)}
+                >
+                  {`Dismiss ${value}`}
+                </button>
+              </span>
             </div>
           );
         })}

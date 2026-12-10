@@ -36,6 +36,7 @@ PROJECT_COLUMNS = {
     "cover_asset_id",
     "owner_id",
     "metadata_json",
+    "systems_json",
     "created_at",
     "updated_at",
 }

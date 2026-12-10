@@ -1264,6 +1264,7 @@ describe("AssetGrid project picker hand-off", () => {
       licence: null,
       licence_url: null,
       origin: "own",
+      systems: [],
       cover_asset_id: null,
       cover_thumb_url: "/thumbs/fresh.jpg?v=9",
       asset_count: 7,

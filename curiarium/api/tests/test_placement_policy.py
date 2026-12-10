@@ -1275,7 +1275,10 @@ def test_the_curator_and_reader_surfaces_are_classified_and_pinned(
     detect = set(proposal_engine.rule_set_tables())
     excluded = set(proposal_engine.EXCLUDED_RULE_SET_KEYS)
 
-    assert curator | reader == placement | (detect - excluded) | {"PROPOSAL_WEIGHTS"}
+    # `SYSTEMS`/`SYSTEM_ALIASES` are the catalogue vocabulary (Mf-e2ro): a decision
+    # input that is neither a placement nor a detect table, so it is named here
+    # rather than left unclassified.
+    assert curator | reader == placement | (detect - excluded) | {"PROPOSAL_WEIGHTS", "SYSTEMS", "SYSTEM_ALIASES"}
     assert not curator & reader, "a key classified twice cannot be reasoned about"
     assert placement & reader == set(proposal_engine.READER_PLACEMENT_KEYS)
     assert not set(proposal_engine.READER_PLACEMENT_KEYS) & (placement - reader)
@@ -1438,7 +1441,7 @@ def test_the_diff_reports_destination_rule_and_evidence_independently() -> None:
     """
     before = {
         "kind": "placement",
-        "versions": {"curator": 1, "doc_reader": 1},
+        "versions": {"curator": 2, "doc_reader": 1},
         "snapshot": {"taken_at": "2026-01-01T00:00:00+00:00", "root": "/mount"},
         "row_source": {"directories_scanned": 4, "entries_seen": 9},
         "placement_rule_set": {"version": "1", "stamp": "old"},
@@ -1462,7 +1465,7 @@ def test_the_diff_reports_destination_rule_and_evidence_independently() -> None:
     }
     after = {
         "kind": "placement",
-        "versions": {"curator": 1, "doc_reader": 1},
+        "versions": {"curator": 2, "doc_reader": 1},
         "snapshot": {"taken_at": "2026-01-02T00:00:00+00:00", "root": "/mount"},
         "row_source": {"directories_scanned": 5, "entries_seen": 10},
         "placement_rule_set": {"version": "2", "stamp": "new"},
@@ -1488,7 +1491,7 @@ def test_the_diff_reports_destination_rule_and_evidence_independently() -> None:
     }
     diff = proposal_engine.placement_diff(before=before, after=after)
 
-    assert diff["header"]["before"]["versions"] == {"curator": 1, "doc_reader": 1}
+    assert diff["header"]["before"]["versions"] == {"curator": 2, "doc_reader": 1}
     assert diff["header"]["after"]["placement_rule_set"] == {"version": "2", "stamp": "new"}
     assert diff["header"]["legacy_placement_rules"]
 

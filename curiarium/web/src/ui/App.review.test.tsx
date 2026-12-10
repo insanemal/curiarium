@@ -407,6 +407,7 @@ function makeProject(id: string, name: string): Project {
     licence: null,
     licence_url: null,
     origin: "own",
+    systems: [],
     cover_asset_id: null,
     cover_thumb_url: null,
     asset_count: 3,

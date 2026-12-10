@@ -4,6 +4,7 @@ import type { Project } from "../../lib/api";
 import {
   DEFAULT_PROJECT_SORT,
   NO_PROJECT_FILTERS,
+  NO_PROJECT_SYSTEMS,
   PROJECT_SORT_DEFAULT_DIRECTIONS,
   PROJECT_SORT_KEYS,
   PROJECT_SORT_LABELS,
@@ -18,8 +19,12 @@ import {
   projectHiddenCountLabel,
   projectLicenceLabel,
   projectSourceLabel,
+  projectSystems,
+  projectSystemsLabel,
   sortProjects,
   sourceFilterOptions,
+  systemFacetCounts,
+  systemFilterOptions,
   type ProjectSort,
   type ProjectSortKey,
 } from "./projectsIndex";
@@ -34,6 +39,7 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     licence: null,
     licence_url: null,
     origin: "local",
+    systems: [],
     cover_asset_id: null,
     cover_thumb_url: null,
     asset_count: 0,
@@ -293,8 +299,7 @@ describe("filter options", () => {
   });
 });
 
-describe("count and empty copy", () => {
-  it("counts projects unfiltered and reports the remainder when filtered", () => {
+describe("count and empty copy", () => {  it("counts projects unfiltered and reports the remainder when filtered", () => {
     expect(projectCountLabel(2, 2, NO_PROJECT_FILTERS)).toBe("2 projects");
     expect(projectCountLabel(1, 1, NO_PROJECT_FILTERS)).toBe("1 project");
     expect(
@@ -304,16 +309,16 @@ describe("count and empty copy", () => {
 
   it("names the filter that matched nothing", () => {
     expect(
-      projectEmptyTitle({ query: " zzz ", licence: null, source: null }),
+      projectEmptyTitle({ ...NO_PROJECT_FILTERS, query: " zzz " }),
     ).toBe("No projects match “zzz”.");
     expect(
-      projectEmptyTitle({ query: "", licence: "CC BY-SA", source: null }),
+      projectEmptyTitle({ ...NO_PROJECT_FILTERS, licence: "CC BY-SA" }),
     ).toBe("No projects have the licence “CC BY-SA”.");
     expect(
-      projectEmptyTitle({ query: "", licence: null, source: "Printables" }),
+      projectEmptyTitle({ ...NO_PROJECT_FILTERS, source: "Printables" }),
     ).toBe("No projects come from “Printables”.");
     expect(
-      projectEmptyTitle({ query: "zzz", licence: "CC BY-SA", source: null }),
+      projectEmptyTitle({ ...NO_PROJECT_FILTERS, query: "zzz", licence: "CC BY-SA" }),
     ).toBe("No projects match the current filters.");
   });
 
@@ -338,5 +343,144 @@ describe("ids", () => {
   it("keeps the key type total over the declared keys", () => {
     const keys: readonly ProjectSortKey[] = PROJECT_SORT_KEYS;
     expect(keys).toHaveLength(4);
+  });
+});
+
+// --- The systems facet ----------------------------------------------------
+
+describe("systems facet", () => {
+  it("prints the stored order, and the en dash when a project holds none", () => {
+    const workbench = makeProject({ id: "a", name: "A", systems: ["OpenForge", "DragonLock"] });
+    const bare = makeProject({ id: "b", name: "B", systems: [] });
+
+    // Never sorted: the operator's order is data.
+    expect(projectSystems(workbench)).toEqual(["OpenForge", "DragonLock"]);
+    expect(projectSystemsLabel(workbench)).toBe("OpenForge, DragonLock");
+    expect(projectSystems(bare)).toEqual([]);
+    // The ONE "holds none" string, asserted by codepoint: an empty string or a
+    // "0" would each be a different claim about a project that has no systems.
+    expect(projectSystemsLabel(bare)).toBe("\u2013");
+    expect(NO_PROJECT_SYSTEMS).toBe("\u2013");
+  });
+
+  it("offers only the systems that occur, alphabetical, with the en dash last", () => {
+    const projects = [
+      makeProject({ id: "a", name: "A", systems: ["TerraTiles", "DragonLock"] }),
+      makeProject({ id: "b", name: "B", systems: ["OpenForge"] }),
+      makeProject({ id: "c", name: "C", systems: [] }),
+    ];
+
+    expect(systemFilterOptions(projects)).toEqual([
+      "DragonLock",
+      "OpenForge",
+      "TerraTiles",
+      NO_PROJECT_SYSTEMS,
+    ]);
+    // A library where every project holds a system invents no "none" option,
+    // and a library with no systems at all offers only the absence.
+    expect(systemFilterOptions([makeProject({ systems: ["OpenForge"] })])).toEqual([
+      "OpenForge",
+    ]);
+    expect(systemFilterOptions([makeProject({ systems: [] })])).toEqual([NO_PROJECT_SYSTEMS]);
+  });
+
+  it("counts each option with the filter's own predicate, and none for the rest", () => {
+    // No project holds two systems here, so the counts partition the library
+    // exactly: the arithmetic the chips print is the arithmetic the grid holds.
+    const projects = [
+      makeProject({ id: "a", name: "A", systems: ["DragonLock"] }),
+      makeProject({ id: "b", name: "B", systems: ["DragonLock"] }),
+      makeProject({ id: "c", name: "C", systems: ["OpenForge"] }),
+      makeProject({ id: "d", name: "D", systems: [] }),
+      makeProject({ id: "e", name: "E", systems: [] }),
+    ];
+
+    const facet = systemFacetCounts(projects);
+
+    expect(facet.total).toBe(5);
+    expect(facet.none).toBe(2);
+    expect(facet.counts).toEqual({ DragonLock: 2, OpenForge: 1 });
+    for (const [value, count] of Object.entries(facet.counts)) {
+      expect(count).toBe(
+        filterProjects(projects, { ...NO_PROJECT_FILTERS, systems: value }).length,
+      );
+    }
+    expect(facet.none).toBe(
+      filterProjects(projects, { ...NO_PROJECT_FILTERS, systems: NO_PROJECT_SYSTEMS }).length,
+    );
+    expect(Object.values(facet.counts).reduce((sum, count) => sum + count, 0) + facet.none).toBe(
+      facet.total,
+    );
+  });
+
+  it("counts a project holding two systems in both, and in nothing else", () => {
+    const both = makeProject({ id: "a", name: "Both", systems: ["DragonLock", "OpenForge"] });
+    const tile = makeProject({ id: "b", name: "Tile", systems: ["TerraTiles"] });
+    const bare = makeProject({ id: "c", name: "Bare", systems: [] });
+    const projects = [both, tile, bare];
+
+    const facet = systemFacetCounts(projects);
+
+    // Multi-membership is the field's whole point: "how many hold this system"
+    // is the only count that can agree with the filter beside it.
+    expect(facet.counts).toEqual({ DragonLock: 1, OpenForge: 1, TerraTiles: 1 });
+    expect(facet.none).toBe(1);
+    expect(facet.total).toBe(3);
+    // ... so the partition over-counts by exactly the extra memberships.
+    expect(Object.values(facet.counts).reduce((sum, count) => sum + count, 0) + facet.none).toBe(
+      4,
+    );
+    // Nothing is counted in an option it does not hold.
+    for (const project of projects) {
+      for (const option of systemFilterOptions(projects)) {
+        const selected = filterProjects(projects, { ...NO_PROJECT_FILTERS, systems: option });
+        const holdsIt =
+          option === NO_PROJECT_SYSTEMS
+            ? projectSystems(project).length === 0
+            : projectSystems(project).includes(option);
+        expect(selected.includes(project)).toBe(holdsIt);
+      }
+    }
+  });
+
+  it("matches a system name in the text query, case-insensitively", () => {
+    const dragon = makeProject({ id: "a", name: "Hydra", systems: ["DragonLock"] });
+    const other = makeProject({ id: "b", name: "Solo", systems: ["OpenForge"] });
+
+    expect(filterProjects([dragon, other], { ...NO_PROJECT_FILTERS, query: "dragonlock" })).toEqual([
+      dragon,
+    ]);
+    expect(filterProjects([dragon, other], { ...NO_PROJECT_FILTERS, query: "forge" })).toEqual([
+      other,
+    ]);
+  });
+
+  it("selects exactly the projects with no systems for the en dash option", () => {
+    const bare = makeProject({ id: "a", name: "A", systems: [] });
+    const held = makeProject({ id: "b", name: "B", systems: ["DragonLock"] });
+
+    expect(
+      filterProjects([bare, held], { ...NO_PROJECT_FILTERS, systems: NO_PROJECT_SYSTEMS }),
+    ).toEqual([bare]);
+    expect(filterProjects([bare, held], { ...NO_PROJECT_FILTERS, systems: "DragonLock" })).toEqual([
+      held,
+    ]);
+    // A value nobody holds selects nobody rather than falling back to anything.
+    expect(filterProjects([bare, held], { ...NO_PROJECT_FILTERS, systems: "OpenForge" })).toEqual(
+      [],
+    );
+  });
+
+  it("is an active filter and names itself when it matches nothing", () => {
+    expect(hasActiveProjectFilters({ ...NO_PROJECT_FILTERS, systems: "DragonLock" })).toBe(true);
+    expect(hasActiveProjectFilters({ ...NO_PROJECT_FILTERS, systems: NO_PROJECT_SYSTEMS })).toBe(
+      true,
+    );
+    expect(
+      projectEmptyTitle({ ...NO_PROJECT_FILTERS, systems: "DragonLock" }),
+    ).toBe("No projects are compatible with “DragonLock”.");
+    expect(
+      projectEmptyTitle({ ...NO_PROJECT_FILTERS, systems: "DragonLock", query: "zzz" }),
+    ).toBe("No projects match the current filters.");
   });
 });

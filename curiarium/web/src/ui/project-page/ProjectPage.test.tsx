@@ -26,6 +26,15 @@ vi.mock("../../lib/download", () => ({
   saveResponseToDisk: vi.fn(),
 }));
 
+// The edit dialog's suggestion source is a READ of the vocabulary; this page
+// suite has no transport, so it is stubbed where the dialog imports it. The
+// original is spread back so the real canonicaliser still runs.
+const systemsApi = vi.hoisted(() => ({ getSystems: vi.fn() }));
+vi.mock("../../lib/api/systems", async importOriginal => ({
+  ...(await importOriginal<typeof import("../../lib/api/systems")>()),
+  getSystems: systemsApi.getSystems,
+}));
+
 // The drift read is imported from the DOMAIN module, not the barrel mocked
 // above - the same rule `useBundleDetect.ts` documents. The original module is
 // spread back so every other export keeps working.
@@ -137,6 +146,7 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     licence: null,
     licence_url: null,
     origin: "local",
+    systems: [],
     cover_asset_id: null,
     cover_thumb_url: null,
     asset_count: 3,
@@ -271,6 +281,19 @@ beforeEach(() => {
   // the network is what the guard now refuses.
   operationsApi.listOperations.mockReset();
   operationsApi.listOperations.mockResolvedValue([]);
+  // The dialog's suggestion source: served, so no case reaches the network.
+  systemsApi.getSystems.mockReset();
+  systemsApi.getSystems.mockResolvedValue({
+    canonical: ["DragonLock", "OpenForge", "TerraTiles"],
+    aliases: {
+      dragonlock: "DragonLock",
+      "dragon lock": "DragonLock",
+      openforge: "OpenForge",
+      "open forge": "OpenForge",
+      terratiles: "TerraTiles",
+      "terra tiles": "TerraTiles",
+    },
+  });
 });
 
 afterEach(() => {
@@ -558,6 +581,33 @@ describe("ProjectPage hero", () => {
     expect(screen.getByText("3 files")).toBeTruthy();
     expect(screen.getByText("5.0 KB")).toBeTruthy();
     expect(screen.getAllByText(/2026/).length).toBeGreaterThan(0);
+  });
+
+  it("shows the systems in the meta line, exactly as the server spelled them", async () => {
+    renderPage({
+      // Deliberately NOT canonical: the client never re-canonicalises a
+      // response, so an odd stored spelling must survive to the pixel.
+      project: makeProject({ systems: ["dragon lock", "OpenForge"] }),
+    });
+    await awaitMembers();
+
+    const systems = document.querySelector("[data-project-systems]");
+    if (!systems) throw new Error("no systems in the meta line");
+    expect(Array.from(systems.querySelectorAll(".tag")).map(tag => tag.textContent)).toEqual([
+      "dragon lock",
+      "OpenForge",
+    ]);
+    expect(systems.getAttribute("title")).toBe("dragon lock, OpenForge");
+  });
+
+  it("says the en dash for a project that holds no systems", async () => {
+    renderPage({ project: makeProject({ systems: [] }) });
+    await awaitMembers();
+
+    const systems = document.querySelector("[data-project-systems]");
+    // The ONE "holds none" string, by codepoint: never "", never "0".
+    expect(systems?.textContent).toBe("\u2013");
+    expect(systems?.querySelector(".tag")).toBeNull();
   });
 
   it("falls back to a generic source badge for unknown hosts", async () => {
@@ -903,6 +953,26 @@ describe("ProjectPage viewer role", () => {
     expect(document.querySelector("[data-project-description]")).toBeNull();
     expect(screen.queryByRole("button", { name: "Add description" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Edit description" })).toBeNull();
+  });
+
+  it("shows a viewer the same system chips, with no edit trigger anywhere", async () => {
+    renderPage({
+      canContribute: false,
+      canDelete: false,
+      project: makeProject({ systems: ["DragonLock", "OpenForge"] }),
+    });
+    await awaitMembers();
+
+    // Read-only by design: a viewer sees exactly what an editor sees, because
+    // the systems are a fact of the project, not an affordance.
+    const systems = document.querySelector("[data-project-systems]");
+    expect(Array.from(systems?.querySelectorAll(".tag") ?? []).map(tag => tag.textContent)).toEqual(
+      ["DragonLock", "OpenForge"],
+    );
+    // No edit trigger of any kind: "Edit details…" would be a menuitem, and the
+    // menu that holds it is still there for a viewer only as a dead end of
+    // read-only items. A button whose NAME starts "Edit" is the affordance.
+    expect(screen.queryByRole("button", { name: /^Edit/ })).toBeNull();
   });
 
   it("states no gated-import note and no import marker for a viewer", async () => {

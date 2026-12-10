@@ -198,6 +198,23 @@ describe("bundleCreateParams", () => {
     });
   });
 
+  it("carries the accepted systems on the create item's own key, never in metadata", () => {
+    const params = bundleCreateParams(makeRow(), { systems: ["DragonLock", "OpenForge"] });
+
+    // The item's OWN key: the server refuses an unknown metadata key and honours
+    // this field only at the top level.
+    expect(params.bundle.systems).toEqual(["DragonLock", "OpenForge"]);
+    expect(params.bundle.metadata ?? {}).not.toHaveProperty("systems");
+  });
+
+  it("omits systems entirely when nothing was accepted", () => {
+    // Absent, not `[]`: an empty list on the wire would claim this project holds
+    // no systems, which an untouched row never says.
+    expect(bundleCreateParams(makeRow()).bundle).not.toHaveProperty("systems");
+    expect(bundleCreateParams(makeRow(), { systems: [] }).bundle).not.toHaveProperty("systems");
+    expect(bundleCreateParams(makeRow(), { systems: null }).bundle).not.toHaveProperty("systems");
+  });
+
   it("is pure: the same row and choices build the same body every time", () => {
     const row = choosableRow();
     const first = bundleCreateParams(row, { shape: "manual", metadata: { licence: "CC BY" } });

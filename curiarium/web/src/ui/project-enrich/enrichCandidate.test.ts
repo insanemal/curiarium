@@ -14,6 +14,7 @@ function project(overrides: Partial<Project> = {}): Project {
     licence: "CC-BY-4.0",
     licence_url: "https://example.test/licence",
     origin: "local",
+    systems: [],
     cover_asset_id: null,
     cover_thumb_url: null,
     asset_count: 3,

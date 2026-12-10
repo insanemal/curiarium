@@ -31,6 +31,7 @@ import {
   projectHiddenCountLabel,
   sortProjects,
   sourceFilterOptions,
+  systemFilterOptions,
   type ProjectFilters,
   type ProjectSort,
   type ProjectSortKey,
@@ -55,6 +56,7 @@ export type ProjectsIndexState = {
   setQuery: (value: string) => void;
   setLicence: (value: string | null) => void;
   setSource: (value: string | null) => void;
+  setSystems: (value: string | null) => void;
   resetFilters: () => void;
   sort: ProjectSort;
   setSortKey: (key: ProjectSortKey) => void;
@@ -102,6 +104,10 @@ export function useProjectsIndexState({
     (value: string | null) => setFilters(current => ({ ...current, source: value })),
     [],
   );
+  const setSystems = useCallback(
+    (value: string | null) => setFilters(current => ({ ...current, systems: value })),
+    [],
+  );
 
   const setSortKey = useCallback(
     (key: ProjectSortKey) => setSort(current => nextProjectSort(current, key)),
@@ -147,6 +153,7 @@ export function useProjectsIndexState({
     setQuery,
     setLicence,
     setSource,
+    setSystems,
     resetFilters,
     sort,
     setSortKey,
@@ -264,6 +271,7 @@ export default function ProjectsIndex({
   const ordered = useMemo(() => sortProjects(visible, sort), [visible, sort]);
   const licenceOptions = useMemo(() => licenceFilterOptions(projects), [projects]);
   const sourceOptions = useMemo(() => sourceFilterOptions(projects), [projects]);
+  const systemsOptions = useMemo(() => systemFilterOptions(projects), [projects]);
   const countLabel = projectCountLabel(ordered.length, projects.length, filters);
 
   // The virtualiser is a hook, so it is called unconditionally and the window is
@@ -321,8 +329,10 @@ export default function ProjectsIndex({
         onToggleSortDir={index.toggleSortDir}
         onLicenceChange={index.setLicence}
         onSourceChange={index.setSource}
+        onSystemsChange={index.setSystems}
         licenceOptions={licenceOptions}
         sourceOptions={sourceOptions}
+        systemsOptions={systemsOptions}
         onReset={resetFilters}
         viewMode={viewMode}
         onViewModeChange={index.setViewMode}

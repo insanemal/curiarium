@@ -23,6 +23,12 @@ export type BundleCreatePayload = {
   exclude_groups?: string[];
   cover?: BundleCreateCover;
   metadata?: Record<string, string | null>;
+  /** The catalogue systems accepted for this row. It is the create item's OWN
+   *  key, NEVER a `metadata` key: the server refuses an unknown metadata key and
+   *  honours this field only at the top level, so putting it in `metadata` would
+   *  both be dropped and fail the write. Omitted when nothing was accepted, so
+   *  the server writes nothing. */
+  systems?: string[];
   auto?: true;
   name_only?: true;
 };
@@ -44,6 +50,11 @@ export type BundleCreateOptions = {
   excludeGroups?: readonly string[];
   cover?: BundleCreateCover | null;
   metadata?: Record<string, string | null> | null;
+  /** The systems the operator accepted, in the order they were accepted. An
+   *  empty or absent list writes nothing: the key is omitted entirely rather
+   *  than sent as `[]`, which the server would read as "this project holds no
+   *  systems" - a claim an untouched row never makes. */
+  systems?: readonly string[] | null;
   /** The one-step AUTO ask, high confidence only. */
   auto?: boolean;
   /** Write the project without a source URL (the name-only door). */
@@ -109,6 +120,10 @@ export function bundleCreateParams(
 
   if (options.cover) bundle.cover = options.cover;
   if (options.metadata) bundle.metadata = { ...options.metadata };
+  // The create item's own key, never inside `metadata` (see
+  // `BundleCreatePayload.systems`).
+  const systems = options.systems ?? [];
+  if (systems.length > 0) bundle.systems = [...systems];
   if (options.auto) bundle.auto = true;
   if (options.nameOnly) bundle.name_only = true;
 

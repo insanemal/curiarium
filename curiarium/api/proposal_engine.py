@@ -102,6 +102,7 @@ from typing import AbstractSet, Dict, Iterable, List, Optional, Sequence, Tuple
 from urllib.parse import urlparse
 
 import extension_policy
+import systems
 
 # --- the corpus vocabulary ------------------------------------------------
 # Every suffix table below is a projection of `extension_policy`, which declares
@@ -661,6 +662,15 @@ class Facts:
         self.cover: dict = {"reason": "none", "chosen": None, "candidates": []}
         # What was read and what was skipped, so a cap hit is visible.
         self.documents: List[dict] = []
+        # The catalogue systems the evidence STATES, one entry per resolved claim:
+        # {"value", "where", "confidence"}. Empty is the normal answer, and the
+        # only honest one when nothing named a declared system.
+        self.systems: List[dict] = []
+        # The conflict the evidence could not settle - two documents naming two
+        # different systems at the same confidence. For the artefact/CLI only:
+        # it is deliberately NOT on the wire, because a reviewer cannot act on
+        # "the documents disagree" better than on silence.
+        self.systems_unresolved: List[dict] = []
         # The PLACEMENT-ONLY archive harvest cache, or None. Never read by a
         # detect fact: `measure()` only stores the caller's own dict here so the
         # harvest reads the same seam the walk was measured through, which is what
@@ -1085,6 +1095,64 @@ def _first_provider_url(text: str) -> Optional[str]:
     return None
 
 
+def _systems_in_text(text: str) -> List[str]:
+    """Every declared system named WHOLE-TOKEN in `text`, sorted and unique.
+
+    Token matching by construction, never a substring: the text is split into
+    alphanumeric runs and a term must match a contiguous run of whole words,
+    so `DragonLocked` and `OpenForgery` name nothing. This is a lookup in a
+    declared table, never a guess at a capitalised word: an invented system is
+    worse than no system, because the operator would have to notice it.
+    """
+    words = re.findall(r"[a-z0-9]+", (text or "").lower())
+    found = set()
+    for term, canonical in SYSTEM_TERMS.items():
+        needle = term.split()
+        if not needle or len(needle) > len(words):
+            continue
+        for start in range(len(words) - len(needle) + 1):
+            if words[start:start + len(needle)] == needle:
+                found.add(canonical)
+                break
+    return sorted(found)
+
+
+def _note_systems(text: str, where: str, claims: Optional[List[dict]],
+                  *, confidence: str) -> None:
+    """Record one claim per declared system named in `text`; no sink, no work."""
+    if claims is None:
+        return
+    for canonical in _systems_in_text(text):
+        claims.append({"value": canonical, "where": where, "confidence": confidence})
+
+
+_SYSTEM_BANDS = ("high", "medium", "low")
+
+
+def _resolve_systems(claims: List[dict]) -> Tuple[List[dict], List[dict]]:
+    """The ONE system the evidence supports, or silence plus the conflict.
+
+    Only the highest confidence band counts: a document's text outranks the
+    folder's name, so a maker folder called `DragonLock` does not overrule a
+    PDF that says `OpenForge`. Ties at the top band are a conflict - two
+    documents naming two different systems is not a majority - and a
+    conflict proposes NOTHING and is reported instead, because a wrong
+    catalogue claim is invisible to the operator and an empty one is not.
+    """
+    if not claims:
+        return [], []
+    top: List[dict] = []
+    for band in _SYSTEM_BANDS:
+        top = [claim for claim in claims if claim.get("confidence") == band]
+        if top:
+            break
+    if not top:
+        return [], []
+    if len({claim.get("value") for claim in top}) > 1:
+        return [], sorted(top, key=lambda claim: (claim.get("value") or "", claim.get("where") or ""))
+    return [sorted(top, key=lambda claim: (claim.get("where") or "", claim.get("value") or ""))[0]], []
+
+
 def _parse_vendor_text(text: str, where: str, meta: dict, prov: dict) -> None:
     """The vendor markers a text document or a PDF page can state.
 
@@ -1239,7 +1307,8 @@ def _html_suggestions(text: str, where: str, meta: dict, prov: dict) -> int:
 def _pdf_suggestions(path: str, rel: str, meta: dict, prov: dict, *,
                      max_pages: Optional[int] = None,
                      stream: Optional[io.BytesIO] = None,
-                     texts: Optional[List[str]] = None) -> int:
+                     texts: Optional[List[str]] = None,
+                     system_claims: Optional[List[dict]] = None) -> int:
     """A PDF's document info, text and link annotations. Untrusted input, bounded.
 
     `PDF_MAX_PAGES` is 4 because every attribution card keeps its facts on page 1;
@@ -1256,6 +1325,12 @@ def _pdf_suggestions(path: str, rel: str, meta: dict, prov: dict, *,
     archive member must be parsed WITHOUT being extracted to disk. `texts`, when
     given, collects each page's text so the caller can look for a maker mention in
     the same pass rather than re-parsing the document.
+
+    `system_claims`, when given, collects one claim per declared catalogue system
+    the page text names (`Mf-e2ro`). It is mined from the text this reader ALREADY
+    extracts, inside the page loop that was already running (there is no second
+    parse and no extra read), which is why `DOC_READER_VERSION` does not move for
+    it: what is read is unchanged.
 
     Mutation: read `PLACEMENT_MAKER_PDF_PAGES` unconditionally and `measure()`'s
     document read widens for every row, moving the detect stamp.
@@ -1285,6 +1360,7 @@ def _pdf_suggestions(path: str, rel: str, meta: dict, prov: dict, *,
             if texts is not None:
                 texts.append(text)
             _parse_vendor_text(text, where, meta, prov)
+            _note_systems(text, where, system_claims, confidence="high")
         try:
             annotations = page.get("/Annots")
         except Exception:
@@ -1322,10 +1398,20 @@ def _document_kind(ext: str) -> Optional[str]:
 
 
 def _read_text_suggestions(abs_path: str, rel: str, kind: str,
-                           meta: dict, prov: dict) -> int:
+                           meta: dict, prov: dict,
+                           system_claims: Optional[List[dict]] = None) -> int:
+    """One text document's claims, mined from the buffer the reader already holds.
+
+    `system_claims` collects the declared catalogue systems the SAME text buffer
+    names, once, before the kind-specific parser runs (`Mf-e2ro`). It is mined here
+    rather than inside `_json_suggestions`/`_html_suggestions`/`_parse_vendor_text`
+    so all three document kinds share one sink and no reader grows a second
+    purpose; nothing new is opened, so `DOC_READER_VERSION` does not move.
+    """
     with open(abs_path, "r", encoding="utf-8", errors="replace") as handle:
         text = handle.read(TEXT_MAX_BYTES)
     text = text[:DOC_CHAR_CAP]
+    _note_systems(text, rel, system_claims, confidence="high")
     if kind == "json":
         return _json_suggestions(text, rel, meta, prov)
     if kind == "html":
@@ -1346,7 +1432,13 @@ def _collect_facts(facts: Facts, *, read_documents: bool = True) -> None:
     content is opened and ``facts.documents`` stays empty. The three builders below
     run either way, because they read the ``read_dir`` walk's own bookkeeping -
     ``model_dirs``, ``meta``, ``dir_product_docs`` - and never a document's bytes.
+
+    The systems evidence (`Mf-e2ro`) is mined from text the walk ALREADY has - the
+    page text `_pdf_suggestions` extracts, the buffer `_read_text_suggestions`
+    holds, the document names in `facts.documents` and the candidate's own folder
+    name - so nothing new is opened and `DOC_READER_VERSION` does not move.
     """
+    claims: List[dict] = []
     if read_documents:
         candidates: List[Tuple[int, str, str]] = []
         for rel_dir, names in facts.meta.items():
@@ -1382,10 +1474,14 @@ def _collect_facts(facts: Facts, *, read_documents: bool = True) -> None:
             read_so_far += 1
             try:
                 if kind == "pdf":
-                    chars = _pdf_suggestions(abs_path, rel, facts.metadata, facts.provenance)
+                    chars = _pdf_suggestions(
+                        abs_path, rel, facts.metadata, facts.provenance,
+                        system_claims=claims,
+                    )
                 else:
                     chars = _read_text_suggestions(
-                        abs_path, rel, kind, facts.metadata, facts.provenance
+                        abs_path, rel, kind, facts.metadata, facts.provenance,
+                        system_claims=claims,
                     )
             except Exception:
                 record["skipped"] = "unreadable"
@@ -1394,6 +1490,17 @@ def _collect_facts(facts: Facts, *, read_documents: bool = True) -> None:
             record["read"] = True
             record["chars"] = chars
             facts.documents.append(record)
+
+    # The document-name tier is HIGH: a file called `DragonLock Crag.pdf` states it
+    # as plainly as page text does. The candidate's own directory name is MEDIUM: a
+    # maker folder can carry the word without the contents being that system. Both
+    # run AFTER the document loop (so `read_documents=False` still mines the names it
+    # does have) and BEFORE the builders, so `facts.systems` is settled once.
+    for record in facts.documents:
+        stem = os.path.splitext(os.path.basename(record["path"]))[0]
+        _note_systems(stem, record["path"], claims, confidence="high")
+    _note_systems(facts.name, facts.name, claims, confidence="medium")
+    facts.systems, facts.systems_unresolved = _resolve_systems(claims)
 
     facts.groups = _build_groups(facts)
     facts.twin = _build_twin(facts)
@@ -3251,6 +3358,16 @@ SYSTEM_MAKER = {
     "dragonlock": "fat dragon games",
 }
 
+# EVERY declared system name and alias, folded through the section's own
+# normaliser, so `Dragon Lock` in a PDF and `DragonLock` in the table are
+# one term and nothing else is a term at all. Built from `systems` -
+# the catalogue module the API writes through - so the engine can never
+# propose a name the writer would fold somewhere else.
+SYSTEM_TERMS: Dict[str, str] = {
+    **{_vendor_key(name): name for name in systems.SYSTEMS},
+    **{_vendor_key(alias): canonical for alias, canonical in systems.SYSTEM_ALIASES.items()},
+}
+
 # Part/packaging vocabulary that can never be part of a mined maker run. A run is
 # REJECTED when any of its tokens is here, because the live mount proves these are
 # what a 3-sibling coincidence looks like: `Supported`, `Presupported`, `Bonus Set`,
@@ -3366,15 +3483,29 @@ PLACEMENT_ARCHIVE_MEMBER_MAX = 16 * 1024 * 1024
 #       when what is read moved with it.
 # An app release that touches no rule bumps neither.
 #
+# Mf-e2ro bumps `CURATOR_VERSION` to 2 and moves `DOC_READER_VERSION` by NOTHING.
+# That is bump-policy column 3: a NEW FACT FIELD (`Facts.systems`,
+# `Facts.systems_unresolved`) is a decision-surface change - the review now
+# proposes something it did not propose before - so the catalogue system the
+# evidence names is a new input to what a create would write.
+# `DOC_READER_VERSION` deliberately does NOT move because no document kind, page
+# cap, extractor, size cap or character cap changed: the systems evidence is mined
+# from text the reader was ALREADY extracting (the PDF page loop's text, the
+# `_read_text_suggestions` buffer, the document names the walk already listed), so
+# what is read is unchanged and nothing has to be re-peeked.
+#
 # The pins below are the guard. Each surface is digested with the module's own idiom
 # (`json.dumps(sort_keys=True, separators)`, then sha256) and pinned PER VERSION, so
 # the only green fix for a changed surface is a NEW KEY UNDER A NEW VERSION - which
 # IS the bump - and deleting an old pin is red too. A lone unpinned literal could not
 # tell "surface changed, version did not" from "both moved"; a checked-in JSON file
 # would be a seventh artefact to keep in step.
-CURATOR_VERSION = 1
-DOC_READER_VERSION = 1
-CURATOR_SURFACE_PINS = {1: "a26d55dd1da9bdefadd8e2bbd2fb709d93f42273fe8a53ced0a66c49ee0370b7"}
+CURATOR_VERSION = 2
+DOC_READER_VERSION = 1     # UNCHANGED: Mf-e2ro mines text the reader already read
+CURATOR_SURFACE_PINS = {
+    1: "a26d55dd1da9bdefadd8e2bbd2fb709d93f42273fe8a53ced0a66c49ee0370b7",
+    2: "946825d0cb17301c0e6dcaadba59cec4088de42a3649359caadc75f4d948036c",
+}
 DOC_READER_SURFACE_PINS = {1: "7d34e9d5baaac1aba70e3a91dc8ebade7d95db7fa1c331dbf6a44829621df09d"}
 
 # The four placement caps that decide WHAT IS READ. Everything else in
@@ -5521,6 +5652,14 @@ def curator_surface() -> dict:
     What is NOT here, deliberately: comments and formatting, dict/set iteration order
     (sorted at the boundary), `LEGACY_PLACEMENT_RULES` (presentation-only), bundle
     output shapes, `artifact_schema`, and third-party library versions.
+
+    The CATALOGUE vocabulary (`systems.SYSTEMS`/`systems.SYSTEM_ALIASES`) is a new
+    decision input in `Mf-e2ro`: a re-spelled, added or removed system changes what
+    the review PROPOSES, so it belongs to this surface. It is read from `systems.py`
+    at CALL time on purpose - the catalogue is the one module the API writes through,
+    so the engine and the writer cannot disagree about a spelling - which means
+    editing it moves this digest (and therefore needs a version) while the served
+    detect stamp does not move.
     """
     surface = {
         key: value for key, value in placement_tables().items()
@@ -5531,6 +5670,8 @@ def curator_surface() -> dict:
         if key in READER_RULE_SET_KEYS or key in EXCLUDED_RULE_SET_KEYS:
             continue
         surface[key] = value
+    surface["SYSTEMS"] = list(systems.SYSTEMS)
+    surface["SYSTEM_ALIASES"] = dict(systems.SYSTEM_ALIASES)
     return surface
 
 

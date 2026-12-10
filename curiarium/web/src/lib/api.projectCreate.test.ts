@@ -51,6 +51,7 @@ const created = {
   licence: null,
   licence_url: null,
   origin: "own",
+  systems: [],
   cover_asset_id: null,
   cover_thumb_url: null,
   asset_count: 0,
@@ -74,6 +75,23 @@ describe("createProject API client", () => {
     expect(url.endsWith("/projects")).toBe(true);
     expect(init.method).toBe("POST");
     expect(JSON.parse(String(init.body))).toEqual({ name: "Hydra" });
+  });
+
+  it("sends the create's systems and round-trips the served spelling unchanged", async () => {
+    // The server canonicalises on write, so its answer is the authority: the
+    // client hands back what it was given, spelling included.
+    const served = { ...created, systems: ["DragonLock", "OpenForge"] };
+    const fetchMock = installFetch(respond(served, { status: 201 }));
+
+    await expect(
+      createProject({ name: "Hydra", systems: ["dragon lock", "OpenForge"] }),
+    ).resolves.toEqual(served);
+
+    const { init } = onlyCall(fetchMock);
+    expect(JSON.parse(String(init.body))).toEqual({
+      name: "Hydra",
+      systems: ["dragon lock", "OpenForge"],
+    });
   });
 
   it("surfaces the server detail on a 403", async () => {

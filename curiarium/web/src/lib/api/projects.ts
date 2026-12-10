@@ -19,6 +19,18 @@ export type Project = {
   cover_asset_id: string | null;
   cover_thumb_url: string | null;
   asset_count: number;
+  /** The catalogue systems this project's contents are COMPATIBLE with, in the
+   *  order the operator stated them and in the spelling the server stored.
+   *
+   *  MULTI-VALUED, and three facts that look alike must not be merged here: this
+   *  is not the maker (`creator` — WHO the files are from, and the folder they
+   *  live under) and it is not a tag (the operator's own free-form shorthand).
+   *  One system can carry two makers (DragonLock tiles are compatible whichever
+   *  set printed them), which is exactly why "what it plugs into" cannot be a
+   *  column on the maker. The server canonicalises on write, so a value read
+   *  here is already its vocabulary spelling; the client never re-canonicalises
+   *  a response. */
+  systems: string[];
   /** Free-form per-project metadata as returned by the API (untrusted). */
   metadata_json: Record<string, unknown>;
   /** Sum of the member assets' sizes in bytes. */
@@ -36,6 +48,11 @@ export type ProjectPatch = {
   source_url?: string | null;
   licence?: string | null;
   licence_url?: string | null;
+  /** The whole system set, replacing what is stored. Deliberately never
+   *  `null`: for a list, `[]` IS the clear, and an absent key is what leaves the
+   *  stored set alone server-side — so the client omits the field rather than
+   *  sending a null it does not mean. */
+  systems?: string[];
 };
 
 /**
@@ -52,6 +69,8 @@ export type ProjectCreate = {
   licence?: string | null;
   licence_url?: string | null;
   origin?: "own" | "imported";
+  /** The initial system set; the server canonicalises it on write. */
+  systems?: string[];
 };
 
 export type ProjectMembersResult = {

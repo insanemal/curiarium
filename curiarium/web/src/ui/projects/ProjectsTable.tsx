@@ -7,9 +7,12 @@ import VirtualTable, { type VirtualTableColumn } from "../asset-grid/VirtualTabl
 import type { VirtualRowsResult } from "../useVirtualRows";
 import { ProjectCover } from "./ProjectCardGrid";
 import {
+  NO_PROJECT_SYSTEMS,
   UNKNOWN_PROJECT_LICENCE,
   projectLicenceLabel,
   projectSourceLabel,
+  projectSystems,
+  projectSystemsLabel,
   type ProjectSort,
   type ProjectSortKey,
 } from "./projectsIndex";
@@ -27,13 +30,16 @@ type Props = {
 /**
  * The index's columns, in the order the row's cells appear.
  *
- * `Licence` and `Source` are not sortable: they are facts to scan, not questions
- * ("which licence is newest?" is not a question anyone asks), and every extra
- * sortable column is another header button competing with Name.
+ * `Licence`, `Systems` and `Source` are not sortable: they are facts to scan,
+ * not questions ("which licence is newest?" is not a question anyone asks), and
+ * every extra sortable column is another header button competing with Name.
  *
- * `col-creator`, `col-source` and `col-licence` are the narrow-width hooks: the
- * stylesheet drops those columns before the page has to scroll, so the class has
- * to sit on the header AND the cell or the two disagree about which column went.
+ * `col-creator`, `col-source`, `col-systems` and `col-licence` are the
+ * narrow-width hooks: the stylesheet drops those columns before the page has to
+ * scroll, so the class has to sit on the header AND the cell or the two disagree
+ * about which column went. `col-systems` has no rule in the stylesheet yet, so
+ * the column currently keeps its width at every size - the class is the hook a
+ * later CSS change uses.
  */
 const COLUMNS: readonly VirtualTableColumn[] = [
   { key: "name", label: "Name", sortKey: "name" },
@@ -41,6 +47,7 @@ const COLUMNS: readonly VirtualTableColumn[] = [
   { key: "size", label: "Size", className: "num fit", sortKey: "size" },
   { key: "creator", label: "Creator", className: "col-creator" },
   { key: "licence", label: "Licence", className: "fit col-licence" },
+  { key: "systems", label: "Systems", className: "col-systems" },
   { key: "source", label: "Source", className: "col-source" },
   { key: "updated", label: "Updated", className: "fit", sortKey: "updated" },
 ];
@@ -95,6 +102,8 @@ export default function ProjectsTable({
       renderRow={(project, rowIndex, rowRef) => {
         const licence = projectLicenceLabel(project);
         const source = projectSourceLabel(project);
+        const systems = projectSystems(project);
+        const systemsLabel = projectSystemsLabel(project);
         const updated = formatDate(project.updated_at);
         const size = formatBytes(project.total_size);
         // Narrow widths drop Creator, Licence and Source, so each row carries its
@@ -106,6 +115,7 @@ export default function ProjectsTable({
           size,
           project.creator ?? "–",
           licence,
+          systemsLabel,
           source ?? "–",
           updated || "–",
         ].join(" · ");
@@ -144,6 +154,17 @@ export default function ProjectsTable({
                 <span className="text-subtle">{UNKNOWN_PROJECT_LICENCE}</span>
               ) : (
                 <span className="tag">{licence}</span>
+              )}
+            </td>
+            <td className="col-systems">
+              {systems.length === 0 ? (
+                <span className="text-subtle">{NO_PROJECT_SYSTEMS}</span>
+              ) : (
+                systems.map(system => (
+                  <span key={system} className="tag">
+                    {system}
+                  </span>
+                ))
               )}
             </td>
             <td className="col-source">{source ?? <span className="text-subtle">–</span>}</td>

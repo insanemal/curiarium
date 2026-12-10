@@ -259,7 +259,7 @@ are in
 
 ## The route matrix
 
-Paths are FastAPI templates exactly as declared. 98 routes: 11 public, 36 read,
+Paths are FastAPI templates exactly as declared. 99 routes: 11 public, 37 read,
 21 contribute, 12 write, 18 admin.
 
 The collection/instance templates are deliberately asymmetric: the collection is
@@ -308,6 +308,7 @@ vs `/folder/{folder_id}`. Match on the template, not on the noun.
 | GET    | `/assets/counts`                        | pure SELECT: the whole library, the library-root and the flagged-missing counts the sidebar labels show |
 | GET    | `/tags`                                 | list tags; the same `missing=true` scopes the facet to the queue's own set, so a chip cannot count a different set than the grid beside it |
 | GET    | `/creators`                             | list the distinct creator facet; the same `missing=true` scopes it to the queue's own set, so a chip cannot count a different set than the grid beside it |
+| GET    | `/systems`                              | serves the declared system vocabulary for the edit dialog's suggestions, so the client cannot drift from a hand-written copy of the table; nothing is read from the database |
 | POST   | `/download/zip`                         | POST-for-download: it builds a temp zip and streams it, nothing is stored |
 | GET    | `/folders`                              | list folders |
 | GET    | `/folder/{folder_id}/delete-preview`    | pure SELECT that counts what a delete would remove |

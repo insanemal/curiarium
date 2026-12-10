@@ -503,6 +503,7 @@ def create_project_from_members(
     project_origin: str = "own",
     licence: Optional[str] = None,
     licence_url: Optional[str] = None,
+    systems: Optional[Sequence[str]] = None,
     asset_index: Optional[Mapping[str, Tuple[str, ...]]] = None,
 ) -> CreateOutcome:
     """One dedupe pass, then one insert, in one transaction.
@@ -537,7 +538,10 @@ def create_project_from_members(
     `marker=None` writes no marker: a door with no detection payload — `POST /projects`
     — must not claim one, because a marker is what makes
     `GET /project/{id}/bundle-drift` answer `known` rather than `not_applicable`, and a
-    hand-made project has no detection to be drifted from.
+    hand-made project has no detection to be drifted from. `systems` is written
+    once, canonicalised by `project_service` through `systems.canonicalise_systems`:
+    the list arrives from the caller with the caller's intent, and the write is
+    the only place that folding happens, never here.
     """
     if origin not in ORIGINS:
         raise ValueError(f"unknown create door {origin!r}")
@@ -627,6 +631,7 @@ def create_project_from_members(
         licence_url=licence_url,
         origin=project_origin,
         metadata=stored,
+        systems=systems,
     )
     return CreateOutcome(
         status=STATUS_CREATED,

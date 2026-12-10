@@ -1011,7 +1011,7 @@ def test_audit_docs_describe_the_snapshot_actions() -> None:
     # The prose is hard-wrapped, so the sentence is pinned with its whitespace
     # normalised: the words are byte-for-byte, the wrap points are not.
     assert (
-        "The matrix has 98 routes, 40 of them `GET`; the remaining 58 split into 43 audited keys and 15 exempt keys."
+        "The matrix has 99 routes, 41 of them `GET`; the remaining 58 split into 43 audited keys and 15 exempt keys."
         in " ".join(text.split())
     )
     assert "fail-loud" in text

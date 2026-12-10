@@ -10,6 +10,7 @@ import bundle_drift
 import bundle_service
 import project_create_service
 import project_service
+import systems
 from auth import AuthContext
 from db import engine
 from models import Asset, ProjectAsset
@@ -25,6 +26,7 @@ from schemas import (
     ProjectOut,
     ProjectRemovalOut,
     ProjectUpdate,
+    SystemsOut,
 )
 
 router = APIRouter()
@@ -45,6 +47,21 @@ def list_projects(_: Optional[AuthContext] = Depends(require_read)):
     for project, count, total_size, cover_thumb_version in rows:
         projects.append(project_to_out(project, count, total_size, cover_thumb_version))
     return projects
+
+
+@router.get("/systems", response_model=SystemsOut)
+def list_systems(_: Optional[AuthContext] = Depends(require_read)):
+    """The declared system vocabulary: the edit dialog's suggestion source.
+
+    No "systems in this library" endpoint is added, because `GET /projects`
+    already carries every project's `systems`: the set in use is a read of the
+    projects, not a second query. This route answers the different question -
+    "what vocabulary may I suggest?" - from `systems.SYSTEMS`, a static table
+    with no rows read and nothing written. That is also why a viewer may read
+    it, and why the client's suggestions cannot drift from a hand-written copy
+    of the table the write path folds over.
+    """
+    return SystemsOut(canonical=list(systems.SYSTEMS), aliases=dict(systems.SYSTEM_ALIASES))
 
 
 @router.post("/projects", response_model=ProjectOut, status_code=201)
@@ -80,6 +97,7 @@ def create_project(body: ProjectIn, _: Optional[AuthContext] = Depends(require_c
             project_origin=body.origin,
             licence=body.licence,
             licence_url=body.licence_url,
+            systems=body.systems,
         )
         # A refusal is unreachable from this door (no `refuse`, and members are not
         # required of it), but a route must not read a `None` id as a project.
@@ -112,6 +130,7 @@ def update_project(
             body.source_url,
             body.licence,
             body.licence_url,
+            body.systems,
             audit_ctx=audit.context_for(request, context),
         )
         asset_count, total_size, cover_thumb_version = project_service.member_stats(s, project.id)

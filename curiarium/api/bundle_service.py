@@ -1166,6 +1166,7 @@ def create_project(
     source_url: Optional[str] = None,
     licence: Optional[str] = None,
     licence_url: Optional[str] = None,
+    systems: Optional[Sequence[str]] = None,
 ) -> project_create_service.CreateOutcome:
     """Create the project a library PATH describes, once, whatever the caller re-tries.
 
@@ -1187,6 +1188,12 @@ def create_project(
     They are keyword-only and default to None, which is exactly what a caller that
     never named them wrote before - so the detection door's metadata accept is the
     only caller that changes anything by naming them.
+
+    `systems` is the SIXTH value and deliberately NOT one of the five: the catalogue
+    systems a project is compatible with are multi-valued and live in their own
+    column (`Mf-e2ro`), so they are forwarded beside the metadata rather than through
+    it. It rides the same single commit as the project and its members, which is what
+    makes undoing the create remove the systems with the project.
 
     The order is the contract:
 
@@ -1270,6 +1277,7 @@ def create_project(
         source_url=source_url,
         licence=licence,
         licence_url=licence_url,
+        systems=systems,
     )
 
 
@@ -1920,6 +1928,27 @@ def _metadata_suggestions(facts) -> List[dict]:
     ]
 
 
+def _systems_suggestions(facts) -> List[dict]:
+    """Every catalogue SYSTEM the evidence named, one row, with its source.
+
+    The same ``{field, value, where, confidence}`` shape ``_metadata_suggestions``
+    serves, so the guided panel reads one suggestion model for both. ``field`` is the
+    constant ``"systems"`` because the value is written through the create's own
+    ``systems`` field, never through the five scalar metadata fields
+    (``METADATA_FIELDS``) - ``metadata: {"systems": ...}`` stays a refusal.
+
+    An EMPTY list is the normal answer: the engine proposes nothing unless a declared
+    system was named WHOLE-TOKEN at the top confidence band, because an invented
+    system is worse than an absent one - the operator would have to notice it.
+    """
+    return [
+        {"field": "systems", "value": str(entry.get("value")), "where": str(entry.get("where") or ""),
+         "confidence": str(entry.get("confidence") or "low")}
+        for entry in (getattr(facts, "systems", []) or [])
+        if (entry or {}).get("value")
+    ]
+
+
 def _provenance_out(facts) -> Optional[dict]:
     """The engine's provider-URL ledger, or None for a `.zip`'s facts."""
     prov = getattr(facts, "provenance", None)
@@ -2164,6 +2193,10 @@ def _report_row(
         "bundle_drift_count": drift_count,
         "dismissed": key in dismissals,
         "metadata_suggestions": _metadata_suggestions(facts),
+        # The catalogue systems the evidence named (`Mf-e2ro`), beside the metadata
+        # suggestions and produced HERE rather than bolted on at the router: the
+        # row's key set is pinned against `BundleDetectItemOut.model_fields`.
+        "systems_suggestions": _systems_suggestions(facts),
         "provenance": _provenance_out(facts),
         "cover_candidates": _cover_candidates(facts, key=key, owned_assets=owned_assets),
         "images": _images(owned_assets),
@@ -2458,6 +2491,11 @@ class BundleCreateItem:
     # The metadata the operator ACCEPTED, field -> value or None. Present means
     # nothing outside the map is written; absent means the legacy create.
     metadata: Optional[Mapping[str, Optional[str]]] = None
+    # The catalogue systems the operator ACCEPTED (`Mf-e2ro`), in their OWN field and
+    # never as a `metadata` key: `METADATA_FIELDS` is the five scalar provenance
+    # strings, so `metadata: {"systems": ...}` must stay a refusal. Present (even
+    # empty) means exactly what was accepted is written; absent lets `auto` decide.
+    systems: Optional[Tuple[str, ...]] = None
 
 
 class CreateResolution(NamedTuple):
@@ -2500,6 +2538,10 @@ class CreateResolution(NamedTuple):
     metadata: Optional[Mapping[str, Optional[str]]] = None
     dedupe: Optional[project_create_service.Dedupe] = None
     refuse: Optional[str] = None
+    # Last, so no existing positional construction of this NamedTuple shifts. The
+    # catalogue systems this create will write, already canonicalised by
+    # `_systems_write`; empty/None writes `[]`.
+    systems: Optional[Tuple[str, ...]] = None
 
 
 def _enrichment(row: Mapping, name_only: bool) -> dict:
@@ -2580,6 +2622,44 @@ def _metadata_write(
                 values[field] = entry["value"]
         return values, None
     return _enrichment(row, item.name_only), None
+
+
+def _systems_write(
+    item: BundleCreateItem, row: Mapping, candidate: Optional[BundleCandidate]
+) -> Tuple[Tuple[str, ...], Optional[str]]:
+    """The catalogue systems this create writes, and a refusal (always None today).
+
+    Three sources, in the same order `_metadata_write` uses:
+
+    * `item.systems` present - GUIDED. EXACTLY what was accepted. The folding
+      happens ONCE, in the single write (`project_service._new_project` through
+      `systems.systems_to_json`), so a `Dragonlock` the operator typed lands as the
+      vocabulary's `DragonLock` and an unknown name is kept as typed (never guessed
+      into a declared one). Deliberately NOT canonicalised again here: this module is
+      pinned as one that imports nothing able to open a socket, and one canonicaliser
+      at the one write is also what keeps the form door and this door from storing two
+      different spellings of one system.
+    * `item.auto` - AUTO. Only the claims the ENGINE calls `high` confidence; a
+      `medium` folder-name claim is the guided panel's job, so an auto create writes
+      nothing on medium evidence.
+    * neither - nothing is written, even when the detection row DID suggest one.
+      Silence is the honest default here: `()`.
+
+    This is a CREATE field, so it rides the same commit as the project row:
+    `project_create_service._insert` writes `systems_json` with the project, so
+    undo removes the project and its systems together and there is no separate
+    write to undo.
+    """
+    if item.systems is not None:
+        return tuple(item.systems), None
+    if item.auto:
+        facts = getattr(candidate, "facts", None) if candidate is not None else None
+        claims = getattr(facts, "systems", []) or []
+        return tuple(
+            entry["value"] for entry in claims
+            if entry.get("confidence") == "high" and entry.get("value")
+        ), None
+    return (), None
 
 
 def _cover_write(item: BundleCreateItem) -> Tuple[Optional[dict], Optional[str]]:
@@ -2699,6 +2779,9 @@ def resolve_create(
     metadata_values, metadata_refusal = _metadata_write(item, row, candidate)
     if metadata_refusal is not None:
         return CreateResolution(key=key, refusal=metadata_refusal)
+    systems_values, systems_refusal = _systems_write(item, row, candidate)
+    if systems_refusal is not None:
+        return CreateResolution(key=key, refusal=systems_refusal)
     cover_choice, cover_refusal = _cover_write(item)
     if cover_refusal is not None:
         return CreateResolution(key=key, refusal=cover_refusal)
@@ -2895,6 +2978,7 @@ def resolve_create(
         marker=marker,
         cover=cover,
         metadata=metadata_values,
+        systems=systems_values,
         # One dedupe, one write, one transaction. The primitive asks
         # `find_existing_project` with the identities THIS door holds - the bundle
         # key, the twin archive this row pairs with (so a project the Extract door

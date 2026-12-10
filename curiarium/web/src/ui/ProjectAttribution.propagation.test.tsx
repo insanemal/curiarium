@@ -36,6 +36,14 @@ vi.mock("../lib/download", () => ({
   saveResponseToDisk: vi.fn(),
 }));
 
+// The edit dialog reads the system vocabulary on mount; this suite has no
+// transport, so the read is stubbed where the dialog imports it (the original is
+// spread back, so the real canonicaliser still runs).
+vi.mock("../lib/api/systems", async importOriginal => ({
+  ...(await importOriginal<typeof import("../lib/api/systems")>()),
+  getSystems: vi.fn(async () => ({ canonical: [], aliases: {} })),
+}));
+
 // The member grid fetches its own listing/facets on mount and has its own
 // suite (Mf-73vb); the harness here never looks at members.
 vi.mock("./asset-grid/AssetGrid", () => ({
@@ -61,6 +69,7 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     licence: null,
     licence_url: null,
     origin: "local",
+    systems: [],
     cover_asset_id: null,
     cover_thumb_url: null,
     asset_count: 3,

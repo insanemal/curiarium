@@ -4317,6 +4317,30 @@
       "summary": "Get Storage Capabilities"
     }
   },
+  "/systems": {
+    "get": {
+      "description": "The declared system vocabulary: the edit dialog's suggestion source.\n\nNo \"systems in this library\" endpoint is added, because `GET /projects`\nalready carries every project's `systems`: the set in use is a read of the\nprojects, not a second query. This route answers the different question -\n\"what vocabulary may I suggest?\" - from `systems.SYSTEMS`, a static table\nwith no rows read and nothing written. That is also why a viewer may read\nit, and why the client's suggestions cannot drift from a hand-written copy\nof the table the write path folds over.",
+      "operationId": "list_systems_systems_get",
+      "responses": {
+        "200": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SystemsOut"
+              }
+            }
+          },
+          "description": "Successful Response"
+        }
+      },
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ],
+      "summary": "List Systems"
+    }
+  },
   "/tags": {
     "get": {
       "description": "Distinct tags under the same scope as `GET /assets`.\n\nAn unscoped facet next to a scoped listing is a lying control: the chip\ncount would describe a different set than the grid it sits beside.",

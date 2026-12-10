@@ -268,6 +268,9 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     ("GET", "/assets/counts"): READ,
     ("GET", "/tags"): READ,
     ("GET", "/creators"): READ,
+    # The declared system vocabulary: a static table in `systems.py`, no rows read
+    # and nothing written, so a viewer may read it.
+    ("GET", "/systems"): READ,
     # POST for a download: it builds a temp zip and streams it, nothing mutates.
     ("POST", "/download/zip"): READ,
     ("GET", "/folders"): READ,

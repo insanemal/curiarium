@@ -261,6 +261,13 @@ class BundleDetectItemOut(BaseModel):
   # payload still validates - and each is declared HERE or the response model
   # silently drops it, the same trap `rule_set` and `refused` fell into.
   metadata_suggestions: List[BundleSuggestionOut] = []
+  # One row per proposed catalogue SYSTEM (`Mf-e2ro`): `field == "systems"`, the
+  # value is the canonical spelling the writer would store, and `where` names the
+  # document, page or folder that stated it. An EMPTY list is the normal answer -
+  # silence is what the evidence says when nothing named a declared system - and
+  # this is ADDITIVE and defaulted for the same reason as every suggestion list
+  # above, so a pre-existing payload still validates.
+  systems_suggestions: List[BundleSuggestionOut] = []
   # None means the row is a `.zip`, whose facts carry no provenance at all.
   provenance: Optional[BundleProvenanceOut] = None
   cover_candidates: List[BundleCoverCandidateOut] = []

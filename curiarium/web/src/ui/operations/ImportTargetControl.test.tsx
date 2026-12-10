@@ -31,6 +31,7 @@ function project(overrides: Partial<Project> = {}): Project {
     licence: null,
     licence_url: null,
     origin: "own",
+    systems: [],
     cover_asset_id: null,
     cover_thumb_url: null,
     asset_count: 0,

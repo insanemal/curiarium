@@ -50,6 +50,7 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     licence: null,
     licence_url: null,
     origin: "local",
+    systems: [],
     cover_asset_id: null,
     cover_thumb_url: null,
     asset_count: 3,
@@ -102,7 +103,7 @@ function renderTable({
 afterEach(() => cleanup());
 
 describe("ProjectsTable", () => {
-  it("renders the shared table shell with the seven columns in order", () => {
+  it("renders the shared table shell with the eight columns in order", () => {
     renderTable();
 
     expect(document.querySelector("[data-projects-table]")).not.toBeNull();
@@ -115,6 +116,7 @@ describe("ProjectsTable", () => {
       "Size",
       "Creator",
       "Licence",
+      "Systems",
       "Source",
       "Updated",
     ]);
@@ -129,6 +131,7 @@ describe("ProjectsTable", () => {
     expect(screen.queryByRole("button", { name: "Sort by Licence" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Sort by Source" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Sort by Creator" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Sort by Systems" })).toBeNull();
   });
 
   it("routes a header click through the one sort callback", () => {
@@ -197,6 +200,35 @@ describe("ProjectsTable", () => {
     expect(document.querySelector("[data-project-row] .tag")).toBeNull();
   });
 
+  it("puts one tag per system in the Systems cell, or the en dash for none", () => {
+    renderTable({
+      rows: [
+        makeProject({ id: "p1", name: "Hydra", systems: ["DragonLock", "OpenForge"] }),
+        makeProject({ id: "p2", name: "Solo", systems: [] }),
+      ],
+    });
+
+    const row = document.querySelector('[data-project-row="p1"]') as HTMLElement;
+    const cells = within(row).getAllByRole("cell");
+    // Systems sits between Licence and Source, in the stored order.
+    expect(cells[5].querySelectorAll(".tag").length).toBe(2);
+    expect(Array.from(cells[5].querySelectorAll(".tag")).map(tag => tag.textContent)).toEqual([
+      "DragonLock",
+      "OpenForge",
+    ]);
+    expect(cells[6].textContent).toBe("–"); // source, absent
+    expect(row.getAttribute("title")).toContain("DragonLock, OpenForge");
+
+    const bare = document.querySelector('[data-project-row="p2"]') as HTMLElement;
+    const bareCells = within(bare).getAllByRole("cell");
+    // The ONE "holds none" string, by codepoint: never "", never "0".
+    expect(bareCells[5].textContent).toBe("\u2013");
+    expect(bareCells[5].textContent).not.toBe("");
+    expect(bareCells[5].textContent).not.toBe("0");
+    expect(bareCells[5].querySelector(".tag")).toBeNull();
+    expect(bare.getAttribute("title")).toContain("\u2013");
+  });
+
   it("states file count, size, creator, source and date in their own cells", () => {
     renderTable({
       rows: [
@@ -214,8 +246,9 @@ describe("ProjectsTable", () => {
     expect(cells[1].textContent).toBe("3");
     expect(cells[2].textContent).toBe(formatBytes(2048));
     expect(cells[3].textContent).toBe("Ada");
-    expect(cells[5].textContent).toBe("Printables");
-    expect(cells[6].textContent).toBe(formatDate("2026-01-02T00:00:00Z"));
+    expect(cells[5].textContent).toBe("\u2013");
+    expect(cells[6].textContent).toBe("Printables");
+    expect(cells[7].textContent).toBe(formatDate("2026-01-02T00:00:00Z"));
   });
 
   it("uses an en dash where a fact is absent", () => {
@@ -226,6 +259,7 @@ describe("ProjectsTable", () => {
     expect(cells[3].textContent).toBe("–");
     expect(cells[5].textContent).toBe("–");
     expect(cells[6].textContent).toBe("–");
+    expect(cells[7].textContent).toBe("–");
   });
 
   it("drops Creator and Source at 1024px and Licence at 768px", () => {

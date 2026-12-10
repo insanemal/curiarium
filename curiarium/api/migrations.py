@@ -942,6 +942,29 @@ def _migration_018_repair_3dm_mime(conn: Connection) -> None:
     print(f"[migration-018] repaired {assets} asset and {files} assetfile .3dm mime value(s)")
 
 
+def _migration_019_project_systems(conn: Connection) -> None:
+    """Add the project's SYSTEM list, a JSON array of catalogue compatibility.
+
+    `systems_json` is a `TEXT NOT NULL DEFAULT '[]'` column, not a join table
+    and not a column on the maker: a system (DragonLock, OpenForge) is catalogue
+    metadata about what a project's contents are COMPATIBLE with, it is
+    MULTI-VALUED, and one system can have two makers - so it cannot be a
+    property of `Project.creator`, which is who the files came from and the
+    folder they live under on disk.
+
+    `'[]'` is the default rather than NULL: pre-019 rows are projects with no
+    system claimed, and an empty JSON array is that fact spelled once, so a
+    reader never has to branch on NULL versus `[]`. The column is deliberately
+    separate from `metadata_json`, which documents itself as the print-settings
+    object and carries the `_bundle` marker.
+
+    The column is added through `_add_column` (guarded by `PRAGMA table_info`),
+    so re-applying 019 is a no-op at the column layer as well as the ledger's,
+    like 004-018. No literal schema number is edited: 019 is an append.
+    """
+    _add_column(conn, "project", "systems_json", "TEXT NOT NULL DEFAULT '[]'")
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "initial_schema", _migration_001_initial_schema),
     Migration(2, "nested_folders_and_mount_sources", _migration_002_nested_folders_and_mount_sources),
@@ -961,6 +984,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(16, "move_ledger", _migration_016_move_ledger),
     Migration(17, "drop_import_run_history", _migration_017_drop_import_run_history),
     Migration(18, "repair_3dm_mime", _migration_018_repair_3dm_mime),
+    Migration(19, "project_systems", _migration_019_project_systems),
 )
 
 

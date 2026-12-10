@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState, type ReactElement } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 
 import type { Asset } from "../../lib/api";
 import type { Project, ProjectPatch } from "../../lib/api/projects";
+import { EMPTY_VOCABULARY, canonicaliseSystems, getSystems, tidySystem } from "../../lib/api/systems";
+import type { SystemsVocabulary } from "../../lib/api/systems";
 import { fileUrl } from "../../lib/api";
 import Button from "../primitives/Button";
 import Dialog from "../primitives/Dialog";
@@ -33,6 +35,10 @@ type Draft = {
   licence: string;
   licence_url: string;
   source_url: string;
+  /** The systems as the operator stated them (tidied, NOT folded): the chips
+   *  print the folded spelling so nothing is normalised silently, and the server
+   *  folds again on write. */
+  systems: string[];
 };
 
 function draftFromProject(project: Project): Draft {
@@ -43,7 +49,15 @@ function draftFromProject(project: Project): Draft {
     licence: project.licence ?? "",
     licence_url: project.licence_url ?? "",
     source_url: project.source_url ?? "",
+    // A COPY: the draft is edited in place and must never mutate the row the
+    // page handed us.
+    systems: [...project.systems],
   };
+}
+
+/** Array equality by value: same length, same entries, same order. */
+function sameSystems(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((value, index) => value === b[index]);
 }
 
 function isDirty(draft: Draft, project: Project): boolean {
@@ -53,11 +67,26 @@ function isDirty(draft: Draft, project: Project): boolean {
     draft.creator !== (project.creator ?? "") ||
     draft.licence !== (project.licence ?? "") ||
     draft.licence_url !== (project.licence_url ?? "") ||
-    draft.source_url !== (project.source_url ?? "")
+    draft.source_url !== (project.source_url ?? "") ||
+    !sameSystems(draft.systems, project.systems)
   );
 }
 
 const INPUT = "field";
+
+/** The systems suggestions list: one `<datalist>` id, because the dialog owns
+ *  exactly one systems field. */
+const SYSTEMS_DATALIST_ID = "project-systems-options";
+
+/**
+ * The spelling the server will STORE for one draft entry: the declared alias
+ * fold when the vocabulary has one, otherwise the text as typed. Read-only
+ * previewing - the write sends the draft and the server folds again.
+ */
+function storedSystem(value: string, vocabulary: SystemsVocabulary): string {
+  const [canonical] = canonicaliseSystems([value], vocabulary);
+  return canonical ?? tidySystem(value);
+}
 
 /** Known `metadata_json` keys get pretty labels; everything else is shown as-is. */
 const KNOWN_METADATA_LABELS: Record<string, string> = {
@@ -128,8 +157,82 @@ export default function ProjectEditDialog({
   const [draft, setDraft] = useState<Draft>(() => draftFromProject(project));
   const [stage, setStage] = useState<"edit" | "confirm-discard">("edit");
   const [nameError, setNameError] = useState("");
+  // The served vocabulary feeds the suggestions and the "stored as" preview, and
+  // nothing else: it starts empty so the field works as a plain text box until
+  // (and unless) the read lands.
+  const [vocabulary, setVocabulary] = useState<SystemsVocabulary>(EMPTY_VOCABULARY);
+  const [systemDraft, setSystemDraft] = useState("");
   const dirty = isDirty(draft, project);
   const metaEntries = metadataEntries(project.metadata_json ?? {});
+
+  /** The names the input offers: the vocabulary's canonical names, its declared
+   *  alias spellings and the project's own current systems, sorted and deduped
+   *  case-insensitively. Never a copy of the table - it is served. */
+  const systemSuggestions = useMemo(() => {
+    const seen = new Set<string>();
+    const options: string[] = [];
+    const offered = [
+      ...vocabulary.canonical,
+      ...Object.keys(vocabulary.aliases),
+      ...project.systems,
+    ];
+    for (const option of offered) {
+      const key = option.toLowerCase();
+      if (key === "" || seen.has(key)) continue;
+      seen.add(key);
+      options.push(option);
+    }
+    return options.sort((a, b) => a.localeCompare(b));
+  }, [vocabulary, project.systems]);
+
+  // The vocabulary is read ONCE on mount and never blocks the dialog: a failed
+  // read leaves `EMPTY_VOCABULARY`, which is "no suggestions", not "no field".
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      try {
+        const served = await getSystems();
+        if (live) setVocabulary(served);
+      } catch {
+        // Keep the empty vocabulary: an edit surface must never be blocked by
+        // its own suggestion source.
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  /** The stored form of the whole draft, and whether it differs from what the
+   *  operator stated - the one condition the "Stored as" preview prints under. */
+  const storedDraft = canonicaliseSystems(draft.systems, vocabulary);
+  const storedDiffers = !sameSystems(storedDraft, draft.systems);
+
+  /** Adds the typed system to the draft. The entry is stored as TYPED (tidied
+   *  only): the chips print the fold, so the operator sees the normalisation, and
+   *  the server - the authority on the stored spelling - folds again on write. A
+   *  second spelling of a system already held is the same system, so it never
+   *  becomes a second chip. */
+  function addSystem(raw: string): void {
+    const value = tidySystem(raw);
+    setSystemDraft("");
+    if (value === "") return;
+    const folded = storedSystem(value, vocabulary).toLowerCase();
+    setDraft(current => {
+      const held = current.systems.some(
+        entry => storedSystem(entry, vocabulary).toLowerCase() === folded,
+      );
+      if (held) return current;
+      return { ...current, systems: [...current.systems, value] };
+    });
+  }
+
+  function removeSystem(index: number): void {
+    setDraft(current => ({
+      ...current,
+      systems: current.systems.filter((_, at) => at !== index),
+    }));
+  }
 
   // The cover strip paints `<img src>` per image member, so it must keep those
   // rels' grants warm for as long as it is mounted: without this the strip goes
@@ -188,6 +291,11 @@ export default function ProjectEditDialog({
     if (licenceUrl !== (project.licence_url ?? "")) patch.licence_url = licenceUrl || null;
     const sourceUrl = draft.source_url.trim();
     if (sourceUrl !== (project.source_url ?? "")) patch.source_url = sourceUrl || null;
+    // The systems go over as the operator stated them and the server folds again
+    // on write, so the stored spelling is the vocabulary's either way. An
+    // unchanged set is not sent at all, and `[]` - every chip removed - IS the
+    // clear; a list field has no `null` to send.
+    if (!sameSystems(draft.systems, project.systems)) patch.systems = [...draft.systems];
     const landed = await onSave(patch);
     if (landed) onClose();
   };
@@ -316,6 +424,57 @@ export default function ProjectEditDialog({
           onChange={event => setDraft({ ...draft, source_url: event.target.value })}
         />
       </label>
+
+      <div className="flex flex-col gap-1" data-edit-systems="true">
+        <span className="muted">Systems</span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {draft.systems.map((system, index) => {
+            const stored = storedSystem(system, vocabulary);
+            return (
+              <span key={`${system}-${index}`} className="tag gap-1" data-system-chip={stored}>
+                {stored}
+                <button
+                  type="button"
+                  className="text-[10px] leading-none opacity-70 hover:opacity-100"
+                  aria-label={`Remove ${stored}`}
+                  onClick={() => removeSystem(index)}
+                >
+                  ×
+                </button>
+              </span>
+            );
+          })}
+        </div>
+        <input
+          aria-label="Add system"
+          placeholder="e.g. DragonLock"
+          list={SYSTEMS_DATALIST_ID}
+          className={INPUT}
+          value={systemDraft}
+          onChange={event => setSystemDraft(event.target.value)}
+          onKeyDown={event => {
+            if (event.key !== "Enter") return;
+            // Enter adds the system; it must not submit the dialog's form.
+            event.preventDefault();
+            addSystem(systemDraft);
+          }}
+          onBlur={() => {
+            if (systemDraft.trim() !== "") addSystem(systemDraft);
+          }}
+        />
+        <datalist id={SYSTEMS_DATALIST_ID}>
+          {systemSuggestions.map(option => (
+            <option key={option} value={option} />
+          ))}
+        </datalist>
+        {/* No silent normalisation: the fold the server will apply is printed
+            before the save, and only when it would change something. */}
+        {storedDiffers && (
+          <span className="text-xs text-muted" data-systems-preview="true">
+            {`Stored as: ${storedDraft.join(", ")}`}
+          </span>
+        )}
+      </div>
 
       <div className="flex flex-col gap-1">
         <span className="muted">Description</span>

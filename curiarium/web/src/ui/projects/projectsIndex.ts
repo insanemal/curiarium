@@ -2,6 +2,10 @@
  * The Projects index's one set of rules: what "sort" means, what a filter
  * matches, and what the index says about the rows it is showing.
  *
+ * Three facets narrow the list — the free text query, the licence, the source
+ * host and the catalogue systems — and every surface reads its answers here, so
+ * no two of them can disagree.
+ *
  * Pure, no React and no import from `ui/`: the toolbar, the table, the card grid
  * and the index itself all read their answers from here, so two surfaces cannot
  * disagree about which project comes first or whether a licence filter is on.
@@ -51,14 +55,27 @@ export function nextProjectSort(current: ProjectSort, key: ProjectSortKey): Proj
   return { key, dir: PROJECT_SORT_DEFAULT_DIRECTIONS[key] };
 }
 
-export type ProjectFilters = { query: string; licence: string | null; source: string | null };
+export type ProjectFilters = {
+  query: string;
+  licence: string | null;
+  source: string | null;
+  systems: string | null;
+};
 
-export const NO_PROJECT_FILTERS: ProjectFilters = { query: "", licence: null, source: null };
+export const NO_PROJECT_FILTERS: ProjectFilters = {
+  query: "",
+  licence: null,
+  source: null,
+  systems: null,
+};
 
 /** Whether anything is narrowing the list. Whitespace is not a query. */
 export function hasActiveProjectFilters(filters: ProjectFilters): boolean {
   return (
-    filters.query.trim() !== "" || filters.licence !== null || filters.source !== null
+    filters.query.trim() !== "" ||
+    filters.licence !== null ||
+    filters.source !== null ||
+    filters.systems !== null
   );
 }
 
@@ -84,6 +101,31 @@ export function projectSourceLabel(project: Project): string | null {
   const url = project.source_url?.trim() ?? "";
   if (url === "") return null;
   return sourceChipLabel(url);
+}
+
+/**
+ * What a project with no systems says, everywhere one is displayed: card chip,
+ * table cell, header meta line and filter option. One constant, because those
+ * four have to agree on the exact string.
+ *
+ * It is an EN DASH (U+2013), and it is deliberately not `""`, `"0"` or
+ * `"Unknown"`: a project with no systems HAS none — that is a complete,
+ * known answer, not a missing one — so it must not borrow the licence facet's
+ * "Unknown", which means "nobody recorded this".
+ */
+export const NO_PROJECT_SYSTEMS = "–";
+
+/** The systems a project holds, in the server's stored order — never sorted,
+ *  because the operator's order is data. */
+export function projectSystems(project: Project): readonly string[] {
+  return project.systems ?? [];
+}
+
+/** The systems as one line (`DragonLock, OpenForge`), or
+ *  {@link NO_PROJECT_SYSTEMS} when there are none. */
+export function projectSystemsLabel(project: Project): string {
+  const systems = projectSystems(project);
+  return systems.length === 0 ? NO_PROJECT_SYSTEMS : systems.join(", ");
 }
 
 /**
@@ -122,6 +164,60 @@ export function sourceFilterOptions(projects: readonly Project[]): readonly stri
     if (label !== null) sources.add(label);
   }
   return [...sources].sort(COLLATOR.compare);
+}
+
+/**
+ * The system values that actually occur in `projects`, alphabetical, with
+ * {@link NO_PROJECT_SYSTEMS} last when at least one project holds none — the
+ * same shape as `licenceFilterOptions`' trailing `"Unknown"`. An absence is not
+ * a system, so it sits at the end rather than sorting between real names. Never
+ * invents an option.
+ */
+export function systemFilterOptions(projects: readonly Project[]): readonly string[] {
+  const held = new Set<string>();
+  let hasNone = false;
+  for (const project of projects) {
+    const systems = projectSystems(project);
+    if (systems.length === 0) {
+      hasNone = true;
+      continue;
+    }
+    for (const system of systems) held.add(system);
+  }
+  const options = [...held].sort(COLLATOR.compare);
+  if (hasNone) options.push(NO_PROJECT_SYSTEMS);
+  return options;
+}
+
+/**
+ * What each systems option would show if it were chosen: `counts[value]` is how
+ * many projects HOLD that system, `none` is how many hold none at all, and
+ * `total` is the whole library.
+ *
+ * Every `counts[value]` goes through the same `filterProjects` predicate the
+ * grid beside the control uses — one rule, so a chip can never count a
+ * different set than the rows it claims to describe.
+ *
+ * The numbers are "how many hold this system", which is the only count that can
+ * agree with the filter, and multi-membership is the field's whole point: a
+ * project holding both `DragonLock` and `OpenForge` is counted in BOTH. So
+ * `sum(counts) + none` equals `total` only on a library where no project holds
+ * two systems; generally it exceeds it by exactly the extra memberships, which
+ * is why the partition degenerates rather than lies.
+ */
+export function systemFacetCounts(projects: readonly Project[]): {
+  counts: Record<string, number>;
+  none: number;
+  total: number;
+} {
+  const counts: Record<string, number> = {};
+  let none = 0;
+  for (const option of systemFilterOptions(projects)) {
+    const held = filterProjects(projects, { ...NO_PROJECT_FILTERS, systems: option }).length;
+    if (option === NO_PROJECT_SYSTEMS) none = held;
+    else counts[option] = held;
+  }
+  return { counts, none, total: projects.length };
 }
 
 /** `updated_at` as a number; an unparsable date is the epoch, not NaN order. */
@@ -165,10 +261,16 @@ export function sortProjects(projects: readonly Project[], sort: ProjectSort): P
 }
 
 /**
- * The projects the filters keep. The text query matches name, description or
- * creator case-insensitively (the index's long-standing behaviour); the licence
- * and source filters compare against the labels the row prints, so the control
- * and the cell can never describe the same row differently.
+ * The projects the filters keep. The text query matches name, description,
+ * creator or any system name case-insensitively (the index's long-standing
+ * behaviour plus the systems facet); the licence, source and systems filters
+ * compare against the labels the row prints, so the control and the cell can
+ * never describe the same row differently.
+ *
+ * The systems filter compares EXACTLY (case-sensitively) against the stored
+ * spelling — the values are already canonical, so a case-insensitive match could
+ * only ever select a value the option list never offered — except for
+ * {@link NO_PROJECT_SYSTEMS}, which selects the projects that hold none.
  */
 export function filterProjects(
   projects: readonly Project[],
@@ -176,10 +278,12 @@ export function filterProjects(
 ): Project[] {
   const query = filters.query.trim().toLowerCase();
   return projects.filter(project => {
+    const systems = projectSystems(project);
     if (query !== "") {
-      const matches = [project.name, project.description, project.creator].some(value =>
-        value?.toLowerCase().includes(query),
-      );
+      const matches =
+        [project.name, project.description, project.creator].some(value =>
+          value?.toLowerCase().includes(query),
+        ) || systems.some(system => system.toLowerCase().includes(query));
       if (!matches) return false;
     }
     if (filters.licence !== null && projectLicenceLabel(project) !== filters.licence) {
@@ -187,6 +291,13 @@ export function filterProjects(
     }
     if (filters.source !== null && projectSourceLabel(project) !== filters.source) {
       return false;
+    }
+    if (filters.systems !== null) {
+      if (filters.systems === NO_PROJECT_SYSTEMS) {
+        if (systems.length !== 0) return false;
+      } else if (!systems.includes(filters.systems)) {
+        return false;
+      }
     }
     return true;
   });
@@ -207,14 +318,18 @@ export function projectEmptyTitle(filters: ProjectFilters): string {
   const hasQuery = filters.query.trim() !== "";
   const hasLicence = filters.licence !== null;
   const hasSource = filters.source !== null;
-  if (hasQuery && !hasLicence && !hasSource) {
+  const hasSystems = filters.systems !== null;
+  if (hasQuery && !hasLicence && !hasSource && !hasSystems) {
     return `No projects match “${filters.query.trim()}”.`;
   }
-  if (!hasQuery && hasLicence && !hasSource) {
+  if (!hasQuery && hasLicence && !hasSource && !hasSystems) {
     return `No projects have the licence “${filters.licence}”.`;
   }
-  if (!hasQuery && !hasLicence && hasSource) {
+  if (!hasQuery && !hasLicence && hasSource && !hasSystems) {
     return `No projects come from “${filters.source}”.`;
+  }
+  if (!hasQuery && !hasLicence && !hasSource && hasSystems) {
+    return `No projects are compatible with “${filters.systems}”.`;
   }
   return "No projects match the current filters.";
 }

@@ -1,6 +1,6 @@
 """Projects, their membership changes and removal results (Mf-avo9 split)."""
 
-from typing import List, Literal, Optional
+from typing import Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
@@ -15,6 +15,7 @@ __all__ = [
   "ProjectOut",
   "ProjectRemovalOut",
   "ProjectUpdate",
+  "SystemsOut",
 ]
 
 
@@ -33,6 +34,9 @@ class ProjectIn(BaseModel):
   source_url: Optional[str] = None
   licence: Optional[str] = None
   licence_url: Optional[str] = None
+  # Catalogue compatibility, never the maker and never a tag: a multi-valued
+  # vocabulary (`systems.SYSTEMS`) about what the contents plug into.
+  systems: Optional[List[str]] = None
   # The DB CHECK in migration 007 already refuses any other value; this keeps the
   # 422 at the edge instead of letting an invalid insert reach the constraint.
   origin: Literal["own", "imported"] = "own"
@@ -45,6 +49,11 @@ class ProjectUpdate(BaseModel):
   explicit `null` clears `description`, `cover_asset_id` or any provenance field,
   so `{"creator": null}` is a real edit while `{}` is rejected instead of
   silently doing nothing.
+
+  `systems` is the exception, because a list has no scalar null: an absent field
+  OR an explicit `null` leaves the column ALONE (there is no "clear it with
+  null" here without also making "leave it alone" inexpressible), and `[]` is
+  the way to clear it.
   """
 
   model_config = ConfigDict(extra="forbid")
@@ -55,6 +64,7 @@ class ProjectUpdate(BaseModel):
   source_url: Optional[str] = None
   licence: Optional[str] = None
   licence_url: Optional[str] = None
+  systems: Optional[List[str]] = None
 
   @model_validator(mode="after")
   def require_a_change(self) -> "ProjectUpdate":
@@ -78,6 +88,10 @@ class ProjectOut(BaseModel):
   source_url: Optional[str]
   licence: Optional[str]
   licence_url: Optional[str]
+  # Catalogue compatibility, never the maker and never a tag: a project written
+  # before migration 019 reads as an empty list, so this stays defaulted and
+  # additive.
+  systems: List[str] = []
   origin: str
   cover_asset_id: Optional[str] = None
   cover_thumb_url: Optional[str] = None
@@ -102,6 +116,18 @@ class ProjectRemovalOut(BaseModel):
   removed: List[str] = []
   skipped: List[str] = []
   failed: List[BatchFailure] = []
+
+
+class SystemsOut(BaseModel):
+  """The served system vocabulary: the edit dialog's suggestion source.
+
+  `canonical` is `systems.SYSTEMS` and `aliases` is `systems.SYSTEM_ALIASES`, so
+  the client's suggestions come from the one table the write path folds over
+  instead of a hand-written copy that could drift from it.
+  """
+
+  canonical: List[str] = []
+  aliases: Dict[str, str] = {}
 
 
 class ProjectGroupNodeOut(BaseModel):

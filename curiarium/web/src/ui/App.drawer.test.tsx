@@ -1204,6 +1204,7 @@ describe("App project picker hand-off", () => {
     licence: null,
     licence_url: null,
     origin: "own",
+    systems: [],
     cover_asset_id: "asset-9",
     cover_thumb_url: "/api/assets/asset-9/thumb?v=4",
     asset_count: 0,

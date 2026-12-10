@@ -414,6 +414,32 @@ async function pressImport(): Promise<{ name: string; bundle: Record<string, unk
   return plans[plans.length - 1].params as { name: string; bundle: Record<string, unknown> };
 }
 
+/** One systems suggestion row, found by the VALUE it proposes: several rows
+ *  share `field === "systems"`, so the field alone cannot name one. */
+function systemRow(value: string): HTMLElement {
+  const rows = Array.from(
+    document.querySelectorAll('[data-suggestion][data-suggestion-field="systems"]'),
+  );
+  const row = rows.find(
+    element => element.querySelector("[data-suggestion-value]")?.textContent === value,
+  );
+  if (!row) throw new Error(`no systems suggestion for ${value}`);
+  return row as HTMLElement;
+}
+
+/** A row whose evidence supports catalogue systems - the panel's one
+ *  MULTI-VALUED suggestion list. */
+function makeSystemsRow(values: string[]): BundleDetectItem {
+  return makeRow({
+    systems_suggestions: values.map(value => ({
+      field: "systems",
+      value,
+      where: "README.txt",
+      confidence: "high",
+    })),
+  });
+}
+
 function suggestionBox(field: string): HTMLElement {
   const box = document.querySelector(`[data-suggestion][data-suggestion-field="${field}"]`);
   expect(box).not.toBeNull();
@@ -552,6 +578,59 @@ describe("GuidedImportPanel", () => {
     });
     // Guided never claims AUTO: that band is the engine's alone.
     expect(params.bundle).not.toHaveProperty("auto");
+  });
+
+  it("shows a system suggestion as a Suggested Systems row and accepts it", async () => {
+    renderPanel(makeSystemsRow(["DragonLock"]));
+    await waitForApply();
+
+    const row = systemRow("DragonLock");
+    // The shared suggestion grammar: the badge, the value and the provenance
+    // line, exactly as a scalar field renders them.
+    expect(row.querySelector("[data-suggestion-tag]")?.textContent).toBe("Suggested");
+    expect(row.textContent).toContain("Systems");
+    expect(row.querySelector("[data-suggestion-value]")?.textContent).toBe("DragonLock");
+    expect(row.querySelector("[data-suggestion-source]")?.textContent).toContain("README.txt");
+
+    fireEvent.click(row.querySelector("[data-suggestion-accept]") as HTMLElement);
+    const params = await pressImport();
+
+    // The create item's OWN key, and never a metadata key.
+    expect(params.bundle.systems).toEqual(["DragonLock"]);
+    expect(params.bundle.metadata ?? {}).not.toHaveProperty("systems");
+  });
+
+  it("carries every accepted system, because the field is multi-valued", async () => {
+    renderPanel(makeSystemsRow(["DragonLock", "OpenForge"]));
+    await waitForApply();
+
+    // Accepting one must not replace the other: this is the first suggestion
+    // whose field may hold several values.
+    fireEvent.click(
+      systemRow("DragonLock").querySelector("[data-suggestion-accept]") as HTMLElement,
+    );
+    fireEvent.click(
+      systemRow("OpenForge").querySelector("[data-suggestion-accept]") as HTMLElement,
+    );
+    const params = await pressImport();
+
+    expect(params.bundle.systems).toEqual(["DragonLock", "OpenForge"]);
+    expect(params.bundle.metadata ?? {}).not.toHaveProperty("systems");
+  });
+
+  it("writes nothing when a system suggestion is dismissed", async () => {
+    renderPanel(makeSystemsRow(["DragonLock", "OpenForge"]));
+    await waitForApply();
+
+    fireEvent.click(systemRow("DragonLock").querySelector("[data-suggestion-dismiss]") as HTMLElement);
+    expect(document.querySelector("[data-suggestion-dismissed]")?.textContent).toContain(
+      "DragonLock",
+    );
+    const params = await pressImport();
+
+    // Nothing accepted, so the key is absent rather than an empty list.
+    expect(params.bundle).not.toHaveProperty("systems");
+    expect(params.bundle.metadata ?? {}).not.toHaveProperty("systems");
   });
 
   it("hands a split to the split door and never plans a create", async () => {

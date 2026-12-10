@@ -8,6 +8,7 @@ import asset_urls
 from models import Asset, AssetFile, Folder, Project
 from prepared_print import prepared_filename
 from schemas import AssetFileOut, AssetOut, FolderOut, ProjectOut
+from systems import systems_from_json
 
 
 def folder_to_out(f: Folder) -> "FolderOut":
@@ -114,6 +115,7 @@ def project_to_out(project: Project, asset_count: int, total_size: int, cover_th
         source_url=project.source_url,
         licence=project.licence,
         licence_url=project.licence_url,
+        systems=systems_from_json(project.systems_json),
         origin=project.origin,
         cover_asset_id=project.cover_asset_id,
         cover_thumb_url=thumb_url_for(project.cover_asset_id, cover_thumb_version),

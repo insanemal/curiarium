@@ -35,8 +35,10 @@ type Props = {
   onToggleSortDir: () => void;
   onLicenceChange: (value: string | null) => void;
   onSourceChange: (value: string | null) => void;
+  onSystemsChange: (value: string | null) => void;
   licenceOptions: readonly string[];
   sourceOptions: readonly string[];
+  systemsOptions: readonly string[];
   onReset: () => void;
   viewMode: ViewMode;
   onViewModeChange: (mode: ViewMode) => void;
@@ -64,7 +66,7 @@ function FilterMenu({
   options,
   onChange,
 }: {
-  kind: "Licence" | "Source";
+  kind: "Licence" | "Source" | "Systems";
   value: string | null;
   options: readonly string[];
   onChange: (value: string | null) => void;
@@ -98,7 +100,7 @@ function FilterMenu({
 }
 
 /**
- * The index's one sticky row: search, sort, the two provenance filters and the
+ * The index's one sticky row: search, sort, the three provenance facets and the
  * view switch. The count is the page head's, stated once, not repeated here.
  *
  * The sort SELECT and the table's column headers go through the same
@@ -113,8 +115,10 @@ export default function ProjectsToolbar({
   onToggleSortDir,
   onLicenceChange,
   onSourceChange,
+  onSystemsChange,
   licenceOptions,
   sourceOptions,
+  systemsOptions,
   onReset,
   viewMode,
   onViewModeChange,
@@ -170,6 +174,12 @@ export default function ProjectsToolbar({
           value={filters.source}
           options={sourceOptions}
           onChange={onSourceChange}
+        />
+        <FilterMenu
+          kind="Systems"
+          value={filters.systems}
+          options={systemsOptions}
+          onChange={onSystemsChange}
         />
         {hasActiveProjectFilters(filters) && (
           <button type="button" className="chip" onClick={onReset}>

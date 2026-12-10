@@ -596,6 +596,11 @@ def call_creators(client: TestClient, headers: dict[str, str], ids: Ids, monkeyp
     return client.get("/creators", headers=headers)
 
 
+def call_systems(client: TestClient, headers: dict[str, str], ids: Ids, monkeypatch: pytest.MonkeyPatch) -> Response:
+    # A static vocabulary from `systems.py`: no rows read, nothing to seed.
+    return client.get("/systems", headers=headers)
+
+
 def call_download_zip(client: TestClient, headers: dict[str, str], ids: Ids, monkeypatch: pytest.MonkeyPatch) -> Response:
     return client.post("/download/zip", json={"asset_ids": [ids.asset_id]}, headers=headers)
 
@@ -1199,6 +1204,7 @@ CALLS: dict[tuple[str, str], CallSpec] = {
     ("GET", "/assets/counts"): call_get_asset_counts,
     ("GET", "/tags"): call_tags,
     ("GET", "/creators"): call_creators,
+    ("GET", "/systems"): call_systems,
     ("POST", "/download/zip"): call_download_zip,
     ("GET", "/folders"): call_folders,
     ("GET", "/folder/{folder_id}/delete-preview"): call_folder_delete_preview,
@@ -1305,6 +1311,7 @@ EXPECTED_STATUS: dict[tuple[str, str], int] = {
     ("GET", "/assets/counts"): 200,
     ("GET", "/tags"): 200,
     ("GET", "/creators"): 200,
+    ("GET", "/systems"): 200,
     ("POST", "/download/zip"): 200,
     ("GET", "/folders"): 200,
     ("GET", "/folder/{folder_id}/delete-preview"): 200,
@@ -1510,7 +1517,7 @@ def test_a_route_declared_on_the_app_instead_of_a_router_is_caught() -> None:
 
 
 def test_the_matrix_is_the_documented_size() -> None:
-    """The matrix is pinned at 98 routes - 11 public / 36 read / 21 contribute / 12 write / 18 admin.
+    """The matrix is pinned at 99 routes - 11 public / 37 read / 21 contribute / 12 write / 18 admin.
 
     A new route means updating this pin and docs/PERMISSIONS.md together. The
     per-level counts are pinned as well as the total on purpose: a route that
@@ -1541,15 +1548,18 @@ def test_the_matrix_is_the_documented_size() -> None:
     ticket deletes POST /bundles/create (contribute) with its door, so the total
     fell 99 -> 98 and contribute 22 -> 21: a confirmed detection row is the
     `create-project` operation now, whose plan and submit are already counted.
+    Mf-e2ro adds GET /systems (read): the declared system vocabulary the edit
+    dialog suggests from, a static table with no rows read and nothing written,
+    so the total rose 98 -> 99 and read 36 -> 37.
     """
     counts = {
         level: len(keys_at(level))
         for level in (permissions.PUBLIC, permissions.READ, permissions.CONTRIBUTE, permissions.WRITE, permissions.ADMIN)
     }
-    assert len(permissions.ROUTE_PERMISSIONS) == 98, counts
+    assert len(permissions.ROUTE_PERMISSIONS) == 99, counts
     assert counts == {
         permissions.PUBLIC: 11,
-        permissions.READ: 36,
+        permissions.READ: 37,
         permissions.CONTRIBUTE: 21,
         permissions.WRITE: 12,
         permissions.ADMIN: 18,

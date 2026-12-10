@@ -595,6 +595,99 @@ header (both `taken_at`s, both stamps, both engine versions, the OLD -> NEW rule
 map) and then `added rows`, `removed rows`, `destination changed`, `rule changed` and
 `evidence changed`, each with `(none)` when it is empty.
 
+### Systems: the catalogue half of a project's identity
+
+A MAKER, a SYSTEM and a TAG are three different questions with three different
+lifetimes, and keeping them apart is the whole point of `Mf-e2ro`. The MAKER is
+`Project.creator`: who ships it, and literally the folder the row lives under on
+disk (`Fat Dragon Games`, `Artisan Guild`). One value, chosen by the operator,
+and it does not usually change - it is what the library is organised by. The
+SYSTEM is `Project.systems_json` (migration 019): what the contents are
+COMPATIBLE with, as CATALOGUE metadata (`DragonLock`, `OpenForge`,
+`TerraTiles`). It is MULTI-VALUED because it is a claim about compatibility and
+not about an owner, and it can be added to without touching who made the files.
+The TAG is `tags_json`: the operator's own free-form shorthand ("dungeon",
+"resin"), a person's vocabulary with no table behind it. DragonLock is the case
+that proves the need: one system, two makers, and the only way to say both with
+tags was an invented convention ("dragonlock:fat-dragon",
+"dragonlock:homebrew") that nothing could fold, count or validate.
+
+The storage is `project.systems_json`, `TEXT NOT NULL DEFAULT '[]'`
+(`migrations.py:965`, `models.py:152`), and it is deliberately NOT a key in
+`metadata_json`: that column documents itself as the print-settings object and
+carries the `_bundle` marker, so a multi-valued catalogue claim stored beside it
+would give one JSON blob two vocabularies and two sets of rules. `'[]'` rather
+than NULL because a pre-019 row is a project with no system claimed, and an
+empty array spells that sentence once, so no reader branches on NULL versus
+empty. `curiarium/api/systems.py` is the ONE vocabulary, and it is imported by
+the API (`project_service.py:230` and `:398` on the write, `presenters.py:118`
+on the read) AND by the engine (`proposal_engine.py` builds its `SYSTEM_TERMS`
+from it), which is why that module imports nothing but the stdlib `json` - the
+same `extension_policy` precedent - and `tests/test_system_names.py` proves the
+import list mechanically with an AST walk rather than trusting the comment.
+
+Canonicalisation happens on the WRITE path and only there. `systems_to_json`
+calls `canonicalise_systems`: fold over DECLARED aliases only, case-insensitive,
+dedupe case-insensitively keeping the first occurrence, order preserved, and an
+UNKNOWN name kept exactly as typed (trimmed and single-spaced) so a homebrew
+system can never be merged into a declared one or mangled into a name it might
+not be. The READ path, `systems_from_json`, never rewrites: it returns the
+stored spelling verbatim, and a malformed or non-list column reads as `[]`
+rather than a 500 - a reader of a project is not taken down by a row something
+else wrote. `GET /systems` (`routers/projects.py:53`, `SystemsOut`) serves that
+table as `{canonical, aliases}` so the edit dialog's suggestions cannot drift
+from the writer's fold; there is deliberately no "systems in this library"
+route, because `GET /projects` already carries every project's `systems` and a
+second query would only be able to disagree with it.
+
+The Curator PROPOSES a system and never invents one. `Facts.systems`
+(`proposal_engine.py:668`) is filled only from the declared canonical names and
+aliases, matched WHOLE-TOKEN (a split into alphanumeric runs, so `DragonLocked`
+and `OpenForgery` name nothing) in evidence the walk already had: the text the
+reader already extracts from PDF pages, text documents, JSON and HTML, the
+document names, and the candidate's own directory name. Nothing new is opened.
+The ranking is a confidence ladder, not a vote: a document's text or name is
+`high`, because a maker folder can carry the word without the contents being
+that system, and the folder's own name is `medium`, so a PDF that says
+`OpenForge` beats a directory called `DragonLock`. Only the top band counts, and
+a tie at that band between two DIFFERENT systems proposes NOTHING and is
+recorded in `Facts.systems_unresolved` for the artefact and the CLI only - it is
+NOT on the wire, because a reviewer cannot act on "the documents disagree" any
+better than on silence. The approval write rides the create-project step as its
+own `BundleCreateItem.systems` field, never a `metadata` key (that map is the
+five scalar provenance strings and refuses anything else): guided writes exactly
+what was accepted, `auto` writes only the `high`-confidence evidence, and an
+untouched row writes nothing at all. The value lands in the same commit as the
+project row, which is what makes undo remove both.
+
+The version answer is the bump policy's own column numbering, applied. A NEW
+FACT FIELD is the third column - a change to how a fact is DERIVED, which the
+decisions read - so `CURATOR_VERSION` moved 1 -> 2: the review now proposes
+something it did not propose before. `DOC_READER_VERSION` stayed 1 because
+nothing about WHAT IS READ changed - no document kind, no page cap, no
+extractor, no size or character cap - since the systems evidence is mined out of
+text the reader was already extracting (the page loop in `_pdf_suggestions`,
+the buffer `_read_text_suggestions` already holds, the names the walk already
+listed), so a reader bump would re-peek every archive for an unchanged answer.
+`CURATOR_SURFACE_PINS` (`proposal_engine.py:3505`) now holds two entries, `1` with
+the old digest and `2` with the new one,
+`946825d0cb17301c0e6dcaadba59cec4088de42a3649359caadc75f4d948036c`; contiguity
+is the guard: a moved surface with an unbumped version is red, and a bump with
+no new pin is red too, so the only green fix is the bump.
+`curator_surface()` now carries `SYSTEMS` and `SYSTEM_ALIASES` as a live
+decision input, read from `systems.py` at call time, so adding or re-spelling a
+system moves the digest and needs a version. `PLACEMENT_VERSION`,
+`RULE_SET_STAMP`, `PLACEMENT_RULE_SET_STAMP` and `rule_set_tables()` did not
+move: placement's own `SYSTEM_NAMES` (`proposal_engine.py:3348`, folded key ->
+display, one entry: `dragonlock`) is a different table answering a different
+question - where a folder goes, not what a project is compatible with - and
+merging the two here would have moved a stamp this ticket does not own. Two
+tables means adding a system is a two-table decision: `systems.SYSTEMS` decides
+what the review PROPOSES, placement's `SYSTEM_NAMES` decides what it GROUPS BY,
+and a system that should do both has to be written into both. That is the one
+maintenance cost of leaving the stamps apart, and it is cheaper than a stamp
+that moves for a reason its owner cannot see.
+
 ## The primitives (move, adopt, create-project)
 
 Three coarse owners sit under the doors, and each is defined as much by what it
@@ -843,5 +936,10 @@ still serves a stale `index.html`.
   drift between the two - and every object it creates must be `IF NOT EXISTS`, so
   a re-apply is harmless. Its test must not pin the newest version to a literal;
   `MIGRATIONS[-1].version` is the form the neighbouring tests use.
+- Migration 019 is an append through `_add_column`, so a re-apply is a no-op at the
+  column layer as well as the ledger's, and the container smoke DERIVES the
+  expected number from `migrations.py`
+  (`sed -n 's/^ *Migration(\([0-9][0-9]*\),.*/\1/p'`, which now prints 19), so no
+  second literal was edited for this release.
 - A release that changes schema must document its supported source versions and
   matched database/storage restore procedure.

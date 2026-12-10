@@ -272,6 +272,7 @@ describe("App projects index read failures", () => {
     licence: null,
     licence_url: null,
     origin: "local",
+    systems: [],
     cover_asset_id: null,
     cover_thumb_url: null,
     asset_count: 0,

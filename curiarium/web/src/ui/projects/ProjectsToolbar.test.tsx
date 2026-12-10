@@ -21,8 +21,10 @@ function toolbarProps(overrides: Partial<Props> = {}): Props {
     filters: NO_PROJECT_FILTERS,
     onLicenceChange: vi.fn(),
     onSourceChange: vi.fn(),
+    onSystemsChange: vi.fn(),
     licenceOptions: ["CC BY", "CC BY-SA", "Unknown"],
     sourceOptions: ["Printables", "Thingiverse"],
+    systemsOptions: ["DragonLock", "OpenForge"],
     onReset: vi.fn(),
     viewMode: "list",
     onViewModeChange: vi.fn(),
@@ -145,11 +147,42 @@ describe("ProjectsToolbar", () => {
     expect(onSourceChange).toHaveBeenCalledWith("Thingiverse");
   });
 
+  it("offers the same disclosure for the systems filter, and one per system", () => {
+    const onSystemsChange = vi.fn();
+    const { rerender } = render(<ProjectsToolbar {...toolbarProps({ onSystemsChange })} />);
+
+    const trigger = screen.getByRole("button", { name: "Systems" });
+    fireEvent.click(trigger);
+    const panel = screen.getByRole("group", { name: "Systems" });
+    fireEvent.click(within(panel).getByRole("button", { name: "DragonLock" }));
+    expect(onSystemsChange).toHaveBeenCalledWith("DragonLock");
+    fireEvent.click(within(panel).getByRole("button", { name: "All" }));
+    expect(onSystemsChange).toHaveBeenCalledWith(null);
+
+    // Active: the same "control: value" name the other two disclosures use.
+    rerender(
+      <ProjectsToolbar
+        {...toolbarProps({
+          onSystemsChange,
+          filters: { ...NO_PROJECT_FILTERS, systems: "OpenForge" },
+        })}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Systems: OpenForge" })).toBeTruthy();
+  });
+
   it("renders no filter disclosure when the list holds no such value", () => {
-    render(<ProjectsToolbar {...toolbarProps({ licenceOptions: [], sourceOptions: [] })} />);
+    render(
+      <ProjectsToolbar
+        {...toolbarProps({ licenceOptions: [], sourceOptions: [], systemsOptions: [] })}
+      />,
+    );
 
     expect(screen.queryByRole("button", { name: "Licence" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Source" })).toBeNull();
+    // A library where no project holds (or lacks) a system offers no Systems
+    // menu at all: the option list never invents one.
+    expect(screen.queryByRole("button", { name: "Systems" })).toBeNull();
   });
 
   it("switches views through the View segmented control", () => {

@@ -492,7 +492,7 @@ CREATE_PROJECT_PARAMS = frozenset({"name", "bundle"})
 # The bundle fields the deleted `POST /bundles/create` item used to declare, in one
 # place: the plan door is where a client's confirmation arrives now, so this is
 # where each one is checked to be the type the create reads.
-BUNDLE_ITEM_FIELDS = frozenset({"shape", "name_only", "exclude_groups", "auto", "cover", "metadata"})
+BUNDLE_ITEM_FIELDS = frozenset({"shape", "name_only", "exclude_groups", "auto", "cover", "metadata", "systems"})
 
 
 def _bundle_item_params(bundle: object) -> dict:
@@ -528,6 +528,19 @@ def _bundle_item_params(bundle: object) -> dict:
     if exclude_groups is not None and not isinstance(exclude_groups, list):
         raise HTTPException(
             status_code=400, detail="a bundle's exclude_groups must be a list of group names"
+        )
+    # `systems` is validated like `exclude_groups` and for the same reason: a bare
+    # string is iterable, so writing it through would store one system per CHARACTER.
+    # A non-list/tuple, or any non-str element, is a malformed request naming the
+    # field - never a 500 from a later `tuple(...)`. The `or` short-circuits, so a
+    # string is refused without being iterated.
+    systems = bundle.get("systems")
+    if systems is not None and (
+        not isinstance(systems, (list, tuple))
+        or any(not isinstance(value, str) for value in systems)
+    ):
+        raise HTTPException(
+            status_code=400, detail="a bundle's systems must be a list of system names"
         )
     return bundle
 
@@ -679,6 +692,9 @@ def _plan_create_project_from_bundle(session: Session, key: str, params: dict) -
         auto=bool(bundle.get("auto")),
         cover=bundle.get("cover"),
         metadata=bundle.get("metadata"),
+        # An ABSENT `systems` is not an empty one: absent lets `auto` decide, empty says
+        # the operator accepted nothing at all.
+        systems=None if bundle.get("systems") is None else tuple(bundle["systems"]),
     )
     lookup = bundle_service.bundle_lookup(key)
     if lookup is None:
@@ -773,6 +789,10 @@ def _plan_create_project_from_bundle(session: Session, key: str, params: dict) -
                 "excluded_groups": sorted(resolution.excluded_names),
                 "cover_asset_id": cover_asset_id,
                 "metadata": resolution.metadata,
+                # The catalogue systems the review accepted. Part of the reviewed step
+                # so the run writes what the operator approved, and in the SAME create
+                # step so undo takes the project and its systems together.
+                "systems": list(resolution.systems or ()),
                 # The dedupe identity, JSON-safe: the runner rebuilds the same
                 # `Dedupe` from it, so the run asks the question the review described.
                 "dedupe": {

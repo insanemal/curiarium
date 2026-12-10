@@ -6,10 +6,15 @@ import { sourceChipLabel } from "../../lib/provenance";
 import { useFileGrants } from "../../lib/useFileGrants";
 import LicenceChip from "../LicenceChip";
 import { PreviewThumb } from "../PreviewThumb";
+import { NO_PROJECT_SYSTEMS, projectSystems, projectSystemsLabel } from "./projectsIndex";
 
 /** The card's own pill: the source host as plain text (no link inside a button). */
 const SOURCE_CHIP =
   "inline-flex min-w-0 items-center rounded-full border border-panel-strong bg-panel-soft px-2.5 py-0.5 text-xs font-medium text-muted";
+
+/** The system chip's pill: the same grammar as the source pill, one per name. */
+const SYSTEM_CHIP =
+  "inline-flex min-w-0 items-center rounded-full border border-panel-strong bg-panel-soft px-2.5 py-0.5 text-xs text-muted";
 
 /**
  * A project's cover, at the size the caller's box dictates: the signed thumbnail
@@ -75,37 +80,58 @@ export default function ProjectCardGrid({ projects, onOpenProject }: Props): Rea
       className="grid gap-4"
       style={{ gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))" }}
     >
-      {projects.map(project => (
-        <button
-          key={project.id}
-          type="button"
-          data-project-card={project.id}
-          aria-label={`Open project ${project.name}`}
-          onClick={() => onOpenProject(project.id)}
-          className="flex flex-col overflow-hidden rounded-lg border border-panel bg-panel-soft text-left transition-colors hover:bg-panel-strong"
-        >
-          <ProjectCover project={project} className="project-card-cover w-full object-cover" />
-          <span className="flex min-w-0 flex-col gap-1 p-3">
-            <span className="truncate font-medium">{project.name}</span>
-            <span className="text-xs opacity-70">
-              {project.asset_count} file{project.asset_count === 1 ? "" : "s"}
-            </span>
-            {project.creator && (
-              <span className="text-xs text-muted">By {project.creator}</span>
-            )}
-            {/* Provenance row: text only, because the whole card is one
-                button and an anchor inside it would be invalid HTML. */}
-            <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
-              <LicenceChip licence={project.licence} licenceUrl={project.licence_url} />
-              {project.source_url && (
-                <span data-source-chip="true" title={project.source_url} className={SOURCE_CHIP}>
-                  <span className="truncate">{sourceChipLabel(project.source_url)}</span>
-                </span>
+      {projects.map(project => {
+        const systems = projectSystems(project);
+        return (
+          <button
+            key={project.id}
+            type="button"
+            data-project-card={project.id}
+            aria-label={`Open project ${project.name}`}
+            onClick={() => onOpenProject(project.id)}
+            className="flex flex-col overflow-hidden rounded-lg border border-panel bg-panel-soft text-left transition-colors hover:bg-panel-strong"
+          >
+            <ProjectCover project={project} className="project-card-cover w-full object-cover" />
+            <span className="flex min-w-0 flex-col gap-1 p-3">
+              <span className="truncate font-medium">{project.name}</span>
+              <span className="text-xs opacity-70">
+                {project.asset_count} file{project.asset_count === 1 ? "" : "s"}
+              </span>
+              {project.creator && (
+                <span className="text-xs text-muted">By {project.creator}</span>
               )}
+              {/* Provenance row: text only, because the whole card is one
+                  button and an anchor inside it would be invalid HTML. */}
+              <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
+                <LicenceChip licence={project.licence} licenceUrl={project.licence_url} />
+                {project.source_url && (
+                  <span data-source-chip="true" title={project.source_url} className={SOURCE_CHIP}>
+                    <span className="truncate">{sourceChipLabel(project.source_url)}</span>
+                  </span>
+                )}
+                {/* One chip per system, in the stored order, or the en dash
+                    when the project holds none - never an empty gap, never
+                    "0". Text and spans only, for the reason above. */}
+                <span
+                  data-systems-chip="true"
+                  title={projectSystemsLabel(project)}
+                  className="flex min-w-0 flex-wrap items-center gap-1.5"
+                >
+                  {systems.length === 0 ? (
+                    <span className="text-subtle">{NO_PROJECT_SYSTEMS}</span>
+                  ) : (
+                    systems.map(system => (
+                      <span key={system} className={SYSTEM_CHIP}>
+                        {system}
+                      </span>
+                    ))
+                  )}
+                </span>
+              </span>
             </span>
-          </span>
-        </button>
-      ))}
+          </button>
+        );
+      })}
     </div>
   );
 }

@@ -145,6 +145,11 @@ class Project(SQLModel, table=True):
   source_url: Optional[str] = None
   licence: Optional[str] = None
   licence_url: Optional[str] = None
+  # Migration 019. The catalogue systems a project's contents are compatible
+  # with (DragonLock, OpenForge, ...), as a JSON array TEXT column: the field is
+  # MULTI-VALUED and deliberately NOT in `metadata_json`, which documents itself
+  # as the print-settings object and carries the `_bundle` marker.
+  systems_json: str = Field(default="[]")
   origin: str = Field(default="own")
   cover_asset_id: Optional[str] = Field(default=None, foreign_key="asset.id")
   owner_id: Optional[str] = Field(default=None, foreign_key="users.id")

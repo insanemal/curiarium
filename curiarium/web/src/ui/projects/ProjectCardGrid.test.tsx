@@ -22,6 +22,7 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     licence: null,
     licence_url: null,
     origin: "local",
+    systems: [],
     cover_asset_id: null,
     cover_thumb_url: null,
     asset_count: 3,
@@ -105,6 +106,40 @@ describe("ProjectCardGrid", () => {
 
     const unlicensed = screen.getByRole("button", { name: "Open project Solo" });
     expect(within(unlicensed).getByText("Licence unknown")).toBeTruthy();
+  });
+
+  it("shows the systems as one chip per system, and the en dash for none", () => {
+    render(
+      <ProjectCardGrid
+        projects={[
+          makeProject({ id: "p1", name: "Hydra", systems: ["DragonLock", "OpenForge"] }),
+          makeProject({ id: "p2", name: "Solo", systems: [] }),
+        ]}
+        onOpenProject={vi.fn()}
+      />,
+    );
+
+    const systemed = screen.getByRole("button", { name: "Open project Hydra" });
+    const chips = systemed.querySelectorAll("[data-systems-chip]")[0].children;
+    expect(Array.from(chips).map(chip => chip.textContent)).toEqual([
+      "DragonLock",
+      "OpenForge",
+    ]);
+    // Text only: the whole card is one button, so no anchor and no nested
+    // control can appear in the systems chip row.
+    expect(systemed.querySelector("[data-systems-chip] a")).toBeNull();
+    expect(systemed.querySelector("[data-systems-chip] button")).toBeNull();
+    expect(
+      systemed.querySelector("[data-systems-chip]")?.getAttribute("title"),
+    ).toBe("DragonLock, OpenForge");
+
+    const bare = screen.getByRole("button", { name: "Open project Solo" });
+    const bareChip = bare.querySelector("[data-systems-chip]");
+    // The ONE "holds none" string, by codepoint: never "", never "0".
+    expect(bareChip?.textContent).toBe("\u2013");
+    expect(bareChip?.textContent).not.toBe("");
+    expect(bareChip?.textContent).not.toBe("0");
+    expect(bareChip?.getAttribute("title")).toBe("\u2013");
   });
 
   it("paints the cover, or the Layers3 placeholder when there is none", () => {
