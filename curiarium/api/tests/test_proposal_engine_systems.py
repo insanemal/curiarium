@@ -25,6 +25,9 @@ The cases are the honest ones, in the order they matter:
 * **the document NAME tier** - a file called `OpenForge Terrain.txt` states the
   system as plainly as page text does, so it is `high` with the document as its
   `where`;
+* **the entry-name tier** - a file or subdirectory name the walk already listed
+  (`Dragon Lock Col_01_B1.stl`) is `low`, and an archive's own filename
+  (`EC3D/OpenForge - …zip`) is `low` too, so both populations propose at all;
 * **`read_documents=False`** - still mines the folder name and opens nothing.
 
 Then the versions: the two engine versions, the four pins, the three stamps that
@@ -39,6 +42,7 @@ extracts. Plain `.txt` documents are used wherever the page extraction is not th
 point, so a reader test does not become a PDF test.
 """
 
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -191,13 +195,20 @@ def test_a_whole_token_near_miss_names_nothing(tmp_path: Path) -> None:
 
     Mutation: replace the token match with a substring test (`term in text`) and both
     of these propose a system the text does not name - the classic invented fact, made
-    by a one-line "simplification".
+    by a one-line "simplification". The conflict assertion is load-bearing: a substring
+    matcher claims two DIFFERENT systems at the same band, `_resolve_systems` calls
+    that a conflict and proposes `[]`, so `facts.systems == []` alone stays green
+    through the mutation and only an empty `systems_unresolved` proves the text named
+    nothing.
     """
     folder = tmp_path / "Kit"
     write_models(folder, 2)
     write_text(folder / "manual.txt", "DragonLocked and OpenForgery are not systems\n")
 
-    assert facts_for(folder).systems == []
+    facts = facts_for(folder)
+
+    assert facts.systems == []
+    assert facts.systems_unresolved == []
 
 
 def test_two_documents_naming_two_systems_propose_nothing_and_report_the_conflict(
@@ -261,6 +272,125 @@ def test_a_document_filename_naming_a_system_is_high_evidence(tmp_path: Path) ->
     assert facts_for(folder).systems == [claim("OpenForge", "OpenForge Terrain.txt")]
 
 
+def test_an_entry_name_that_names_a_system_is_low_evidence(tmp_path: Path) -> None:
+    """A pack's filenames can name the system even when no document does.
+
+    `Arvalon 8/Modular Building Columns` is 32 files called `Dragon Lock Col_*.stl`
+    and no document at all, so before this tier it proposed nothing. The walk had
+    already listed those names, so mining them opens nothing and costs one whole-token
+    match; the band is `low` because most files merely live inside a system's folder.
+    The resolver keeps the first by `where`, which is the alphabetically first name.
+
+    Mutation: drop `_note_systems(entry.name, rel_file, ...)` from `measure()` and
+    this folder proposes nothing again.
+    """
+    folder = tmp_path / "Modular Building Columns"
+    write_bytes(folder / "Dragon Lock Col_01_B1.stl", b"solid\n")
+    write_bytes(folder / "Dragon Lock Col_02a_A1.stl", b"solid\n")
+
+    facts = facts_for(folder)
+
+    assert facts.systems == [claim("DragonLock", "Dragon Lock Col_01_B1.stl", "low")]
+    assert facts.systems_unresolved == []
+
+
+def test_the_band_ladder_is_document_over_folder_over_entry_name(tmp_path: Path) -> None:
+    """`high` > `medium` > `low`: folder beats entry name, and document beats folder.
+
+    Both cases live in one test because the ladder only means something as an ORDER.
+    First a folder called `DragonLock` (medium) holding an `OpenForge tile.stl` entry
+    (low) - the folder outranks the file. Then the same folder name with a document
+    that says `TerraTiles` (high) - the document outranks the folder.
+
+    Mutation: read the bands out of order in `_resolve_systems` (or ignore them) and
+    the entry name or the folder name reaches the fact over the stronger band.
+    """
+    folder_wins = tmp_path / "Folder Wins" / "DragonLock"
+    write_bytes(folder_wins / "OpenForge tile.stl", b"solid\n")
+    document_wins = tmp_path / "Document Wins" / "DragonLock"
+    write_bytes(document_wins / "OpenForge tile.stl", b"solid\n")
+    write_text(document_wins / "manual.txt", "TerraTiles terrain\n")
+
+    medium = facts_for(folder_wins)
+    high = facts_for(document_wins)
+
+    assert medium.systems == [claim("DragonLock", "DragonLock", "medium")]
+    assert medium.systems[0]["confidence"] == "medium"
+    assert high.systems == [claim("TerraTiles", "manual.txt")]
+    assert high.systems[0]["confidence"] == "high"
+
+
+def test_a_whole_token_near_miss_in_an_entry_name_names_nothing(tmp_path: Path) -> None:
+    """`DragonLocked_Part.stl` and `OpenForgery.zip` are not terms, at any tier.
+
+    The entry-name tier uses the same whole-token matcher as every other band, so it
+    cannot widen the vocabulary: a file whose name merely CONTAINS a system's letters
+    still names nothing.
+
+    Mutation: match entry names as substrings and every `DragonLocked_*` file in the
+    library acquires a catalogue claim nobody stated. The `systems_unresolved`
+    assertion is load-bearing rather than decoration: a substring matcher claims TWO
+    different systems at `low`, which `_resolve_systems` reports as a CONFLICT and
+    resolves to `[]` - so `facts.systems == []` alone would stay green through that
+    mutation, and only the empty conflict proves nothing was claimed at all.
+    """
+    folder = tmp_path / "Kit"
+    write_bytes(folder / "DragonLocked_Part.stl", b"solid\n")
+    archive = folder / "OpenForgery.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("part.stl", b"solid\n")
+
+    facts = facts_for(folder)
+
+    assert facts.systems == []
+    assert facts.systems_unresolved == []
+
+
+def test_an_archive_filename_that_names_a_system_publishes_it_at_low(tmp_path: Path) -> None:
+    """An `ArchiveFacts` row has no folder and no document, so its NAME is the evidence.
+
+    `EC3D/OpenForge - Dwarven Watchtower.zip` is the archive population the library is
+    dominated by: the name states the system, and the row proposes it at `low` - the
+    same band an entry name gets, because a download is named for its product.
+
+    Mutation: drop `_note_systems(facts.stem, ...)` from `measure_archive()` and every
+    archive row in the library proposes nothing again.
+    """
+    path = tmp_path / "OpenForge - Dwarven Watchtower.zip"
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("part.stl", b"solid\n")
+    rel = "EC3D/OpenForge - Dwarven Watchtower.zip"
+
+    facts = proposal_engine.measure_archive(str(path), rel)
+
+    assert facts.systems == [claim("OpenForge", rel, "low")]
+    assert bundle_service._systems_suggestions(facts) == [
+        {"field": "systems", "value": "OpenForge", "where": rel, "confidence": "low"}
+    ]
+
+
+def test_an_archive_filename_with_no_system_publishes_nothing(tmp_path: Path) -> None:
+    """Silence and the whole-token near-miss both stay silent at the archive tier.
+
+    `Dwarven Watchtower.zip` names no system at all, and `OpenForgery.zip` only
+    contains one - both propose nothing and the row's suggestion list is empty.
+
+    Mutation: accept a substring as a term and `OpenForgery.zip` becomes `OpenForge`.
+    """
+    silent = tmp_path / "Dwarven Watchtower.zip"
+    with zipfile.ZipFile(silent, "w") as zf:
+        zf.writestr("part.stl", b"solid\n")
+    near_miss = tmp_path / "OpenForgery.zip"
+    with zipfile.ZipFile(near_miss, "w") as zf:
+        zf.writestr("part.stl", b"solid\n")
+
+    for path, rel in ((silent, "EC3D/Dwarven Watchtower.zip"),
+                      (near_miss, "EC3D/OpenForgery.zip")):
+        facts = proposal_engine.measure_archive(str(path), rel)
+        assert facts.systems == []
+        assert bundle_service._systems_suggestions(facts) == []
+
+
 def test_read_documents_false_still_mines_the_folder_name_and_opens_nothing(
     tmp_path: Path,
 ) -> None:
@@ -294,15 +424,52 @@ def test_the_versions_are_the_two_this_ticket_declares() -> None:
     `DOC_READER_VERSION` deliberately does NOT move: no document kind, page cap,
     extractor, size cap or character cap changed - the systems evidence is mined from
     text the reader was already extracting, so what is read is unchanged and nothing
-    has to be re-peeked.
+    has to be re-peeked. The fix-forward moves `CURATOR_VERSION` to 3 for the same
+    column 3 reason - a NEW TIER of evidence changes what the review PROPOSES - while
+    the reader stays 1, because the entry names come from a directory listing the walk
+    had ALREADY taken. It is a v3 rather than a re-pin of v2 because 8c0e98d8 is a
+    real commit with a real published v2 surface; rewriting pin 2 would erase the
+    history that contiguity depends on.
     """
-    assert proposal_engine._versions_block() == {"curator": 2, "doc_reader": 1}
+    assert proposal_engine._versions_block() == {"curator": 3, "doc_reader": 1}
 
 
-def test_the_curator_surface_is_pinned_under_version_two() -> None:
-    """A changed curator surface is only green under a NEW key, which IS the bump."""
-    assert set(proposal_engine.CURATOR_SURFACE_PINS) == {1, 2}
-    assert proposal_engine.CURATOR_SURFACE_PINS[2] == proposal_engine.curator_surface_digest()
+def test_the_curator_surface_is_pinned_under_version_three() -> None:
+    """A changed curator surface is only green under a NEW key, which IS the bump.
+
+    The literal pins for 1 and 2 are written out so the history is a test, not a
+    claim: a published surface is never rewritten, and the only green fix for a changed
+    surface is a new key under a new version.
+    """
+    assert set(proposal_engine.CURATOR_SURFACE_PINS) == {1, 2, 3}
+    assert proposal_engine.CURATOR_SURFACE_PINS[1] == (
+        "a26d55dd1da9bdefadd8e2bbd2fb709d93f42273fe8a53ced0a66c49ee0370b7"
+    )
+    assert proposal_engine.CURATOR_SURFACE_PINS[2] == (
+        "946825d0cb17301c0e6dcaadba59cec4088de42a3649359caadc75f4d948036c"
+    )
+    assert proposal_engine.CURATOR_SURFACE_PINS[3] == proposal_engine.curator_surface_digest()
+
+
+def test_the_band_ladder_is_the_ladder_and_is_digest_visible(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`SYSTEM_BANDS` IS the evidence ladder, and reordering it moves the digest.
+
+    The ladder is the decision - a document never loses to a folder name - so a
+    reordered ladder is a different proposal surface and must need a version, exactly
+    like a re-spelled catalogue entry.
+
+    Mutation: drop `surface["SYSTEM_BANDS"] = list(SYSTEM_BANDS)` from
+    `curator_surface()` and a reordered ladder changes what the review proposes with no
+    version and no red test.
+    """
+    assert proposal_engine.SYSTEM_BANDS == ("high", "medium", "low")
+    before = proposal_engine.curator_surface_digest()
+
+    monkeypatch.setattr(proposal_engine, "SYSTEM_BANDS", ("medium", "high", "low"))
+
+    assert proposal_engine.curator_surface_digest() != before
 
 
 def test_the_doc_reader_surface_and_pin_did_not_move() -> None:

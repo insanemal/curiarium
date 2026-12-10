@@ -645,40 +645,54 @@ The Curator PROPOSES a system and never invents one. `Facts.systems`
 aliases, matched WHOLE-TOKEN (a split into alphanumeric runs, so `DragonLocked`
 and `OpenForgery` name nothing) in evidence the walk already had: the text the
 reader already extracts from PDF pages, text documents, JSON and HTML, the
-document names, and the candidate's own directory name. Nothing new is opened.
-The ranking is a confidence ladder, not a vote: a document's text or name is
-`high`, because a maker folder can carry the word without the contents being
-that system, and the folder's own name is `medium`, so a PDF that says
-`OpenForge` beats a directory called `DragonLock`. Only the top band counts, and
-a tie at that band between two DIFFERENT systems proposes NOTHING and is
-recorded in `Facts.systems_unresolved` for the artefact and the CLI only - it is
-NOT on the wire, because a reviewer cannot act on "the documents disagree" any
-better than on silence. The approval write rides the create-project step as its
-own `BundleCreateItem.systems` field, never a `metadata` key (that map is the
-five scalar provenance strings and refuses anything else): guided writes exactly
-what was accepted, `auto` writes only the `high`-confidence evidence, and an
+document names, the candidate's own directory name, and the ENTRY names the walk
+already listed. Nothing new is opened. The ranking is a confidence ladder, not a
+vote, in three tiers: a document's text or NAME is `high`; the candidate FOLDER's
+own name is `medium`, so a PDF that says `OpenForge` beats a directory called
+`DragonLock`; and an ENTRY name is `low` - a file or subdirectory inside the
+folder, or an archive's OWN filename - mined from the listing the walk already
+took, so nothing is opened and no member is read. That lowest band is what makes
+`Arvalon 8/Modular Building Columns` (32 × `Dragon Lock Col_01_B1.stl`, and no
+document) and an `EC3D/OpenForge - …zip` archive row propose at all. Only the top
+band PRESENT counts, and a tie at that band between two DIFFERENT systems
+proposes NOTHING and is recorded in `Facts.systems_unresolved` for the artefact
+and the CLI only - it is NOT on the wire, because a reviewer cannot act on "the
+documents disagree" any better than on silence. The approval write rides the
+create-project step as its own `BundleCreateItem.systems` field, never a
+`metadata` key (that map is the five scalar provenance strings and refuses
+anything else): guided writes exactly what was accepted, `auto` writes only the
+`high`-confidence evidence (so a name-only claim is always a suggestion), and an
 untouched row writes nothing at all. The value lands in the same commit as the
 project row, which is what makes undo remove both.
 
 The version answer is the bump policy's own column numbering, applied. A NEW
 FACT FIELD is the third column - a change to how a fact is DERIVED, which the
 decisions read - so `CURATOR_VERSION` moved 1 -> 2: the review now proposes
-something it did not propose before. `DOC_READER_VERSION` stayed 1 because
-nothing about WHAT IS READ changed - no document kind, no page cap, no
-extractor, no size or character cap - since the systems evidence is mined out of
-text the reader was already extracting (the page loop in `_pdf_suggestions`,
-the buffer `_read_text_suggestions` already holds, the names the walk already
-listed), so a reader bump would re-peek every archive for an unchanged answer.
-`CURATOR_SURFACE_PINS` (`proposal_engine.py:3505`) now holds two entries, `1` with
-the old digest and `2` with the new one,
-`946825d0cb17301c0e6dcaadba59cec4088de42a3649359caadc75f4d948036c`; contiguity
+something it did not propose before. The fix-forward moved it again, 2 -> 3, on
+the same column but for a slightly different reason: it adds no new FIELD - the
+field already existed - it adds a new TIER of evidence, which changes what the
+review PROPOSES just the same, and `SYSTEM_BANDS` (the evidence ladder itself)
+enters the curator surface.
+`DOC_READER_VERSION` stayed 1 both times because nothing about WHAT IS READ
+changed - no document kind, no page cap, no extractor, no size or character cap -
+since the systems evidence is mined out of text the reader was already extracting
+(the page loop in `_pdf_suggestions`, the buffer `_read_text_suggestions` already
+holds, the names the walk already listed), and the entry names come from a
+directory listing the walk had already taken, so a reader bump would re-peek every
+archive for an unchanged answer.
+`CURATOR_SURFACE_PINS` (`proposal_engine.py:3563`) now holds three entries, `1`
+with the old digest, `2` with the v2 surface
+`946825d0cb17301c0e6dcaadba59cec4088de42a3649359caadc75f4d948036c` (unchanged: a
+published surface is never rewritten), and `3` with the new
+d189c169ac80a672306516ce14aac1a24245aa09afc865f340add42775b2203a; contiguity
 is the guard: a moved surface with an unbumped version is red, and a bump with
 no new pin is red too, so the only green fix is the bump.
-`curator_surface()` now carries `SYSTEMS` and `SYSTEM_ALIASES` as a live
-decision input, read from `systems.py` at call time, so adding or re-spelling a
-system moves the digest and needs a version. `PLACEMENT_VERSION`,
+`curator_surface()` now carries `SYSTEMS`, `SYSTEM_ALIASES` AND `SYSTEM_BANDS` as
+live decision inputs, read from `systems.py` and the module's own ladder at call
+time, so adding or re-spelling a system (or reordering the ladder) moves the
+digest and needs a version. `PLACEMENT_VERSION`,
 `RULE_SET_STAMP`, `PLACEMENT_RULE_SET_STAMP` and `rule_set_tables()` did not
-move: placement's own `SYSTEM_NAMES` (`proposal_engine.py:3348`, folded key ->
+move: placement's own `SYSTEM_NAMES` (`proposal_engine.py:3393`, folded key ->
 display, one entry: `dragonlock`) is a different table answering a different
 question - where a folder goes, not what a project is compatible with - and
 merging the two here would have moved a stamp this ticket does not own. Two

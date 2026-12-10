@@ -1938,8 +1938,13 @@ def _systems_suggestions(facts) -> List[dict]:
     (``METADATA_FIELDS``) - ``metadata: {"systems": ...}`` stays a refusal.
 
     An EMPTY list is the normal answer: the engine proposes nothing unless a declared
-    system was named WHOLE-TOKEN at the top confidence band, because an invented
-    system is worse than an absent one - the operator would have to notice it.
+    system was named WHOLE-TOKEN, and the band it reports is the highest band
+    PRESENT - document text or a document NAME ``high``, the candidate's own folder
+    name ``medium``, an entry name (a file or subdirectory inside the folder, or an
+    archive's own filename) ``low``. Because ``_systems_write`` writes AUTO only from
+    ``high``, a name-only claim is always a suggestion a reviewer accepts or dismisses
+    - an invented system is worse than an absent one, because the operator would have
+    to notice it.
     """
     return [
         {"field": "systems", "value": str(entry.get("value")), "where": str(entry.get("where") or ""),

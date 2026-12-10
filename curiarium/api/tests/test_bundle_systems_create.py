@@ -97,6 +97,15 @@ MEDIUM_KEY = "import/OpenForge Widget"
 MEDIUM_MODELS = tuple(f"{MEDIUM_KEY}/part{index}.stl" for index in range(3))
 MEDIUM_SYSTEM = "OpenForge"
 
+# A fourth product whose ONLY system evidence is a FILE NAME (`Mf-e2ro` fix-forward:
+# entry names are the LOW band). The folder is called nothing in particular and the
+# manual names no system, so the low band is the only claim - and AUTO, which writes
+# only `high`, must therefore write nothing while the row still SUGGESTS it.
+ENTRY_KEY = "import/Colonnade Widget"
+ENTRY_MODELS = tuple(f"{ENTRY_KEY}/Dragon Lock tile{index}.stl" for index in range(3))
+ENTRY_SYSTEM = "DragonLock"
+ENTRY_WHERE = ENTRY_MODELS[0].rsplit("/", 1)[-1]
+
 
 # --- harness -----------------------------------------------------------------
 
@@ -151,9 +160,11 @@ def pack(isolated_storage: Path) -> Path:
     tree = {path: b"solid\n" for path in MODELS}
     tree.update({path: b"solid\n" for path in SILENT_MODELS})
     tree.update({path: b"solid\n" for path in MEDIUM_MODELS})
+    tree.update({path: b"solid\n" for path in ENTRY_MODELS})
     tree[DOCUMENT] = MANUAL.encode("utf-8")
     tree[f"{SILENT_KEY}/manual.txt"] = SILENT_MANUAL.encode("utf-8")
     tree[f"{MEDIUM_KEY}/manual.txt"] = SILENT_MANUAL.encode("utf-8")
+    tree[f"{ENTRY_KEY}/manual.txt"] = SILENT_MANUAL.encode("utf-8")
     for relative, body in tree.items():
         path = isolated_storage / relative
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -387,6 +398,34 @@ def test_an_auto_create_writes_nothing_when_only_the_folder_name_names_a_system(
     ], "the only evidence is the folder's word, at medium"
 
     plan = reviewed(client, {"bundle": {"auto": True}}, target=MEDIUM_KEY)
+    run_plan(client, plan)
+
+    assert only_project().systems_json == "[]"
+
+
+def test_an_auto_create_writes_nothing_when_only_an_entry_name_names_a_system(
+    client: TestClient, pack: Path
+) -> None:
+    """A `low` entry-name claim alone never reaches the column through AUTO.
+
+    The folder is called `Colonnade Widget` and its manual names no system; the ONLY
+    place the system is named is the model filenames (`Dragon Lock tile*.stl`), which
+    the walk mines at `low` (a pack's filenames can name the system, but plenty of
+    files merely live inside one). The row is still HIGH (the manual documents the
+    product), so AUTO is allowed to run - and it must not write a claim the evidence
+    only states at `low`.
+
+    Mutation: drop `entry.get("confidence") == "high"` from `bundle_service._systems_write`
+    and this test reds with `['DragonLock']` where it demands `[]`.
+    """
+    row = detect_row(ENTRY_KEY)
+    assert row["confidence"] == "high", "the auto gate must actually be open here"
+    assert row["systems_suggestions"] == [
+        {"field": "systems", "value": ENTRY_SYSTEM, "where": ENTRY_WHERE,
+         "confidence": "low"}
+    ], "the only evidence is a file name, at low"
+
+    plan = reviewed(client, {"bundle": {"auto": True}}, target=ENTRY_KEY)
     run_plan(client, plan)
 
     assert only_project().systems_json == "[]"

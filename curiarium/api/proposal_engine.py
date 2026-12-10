@@ -679,6 +679,11 @@ class Facts:
         # Walk-local file records used to build `cover`; not part of the API.
         self._images: List[Tuple[str, int]] = []
         self._previews: List[Tuple[str, int]] = []
+        # Declared-system claims mined from the ENTRIES the walk already listed - each
+        # file name and each subdirectory name - at the LOW band (`Mf-e2ro`
+        # fix-forward). Walk bookkeeping like `_images`/`_previews`, not a fact of its
+        # own: `_collect_facts` folds these into the ONE `_resolve_systems` call.
+        self._entry_system_claims: List[dict] = []
 
     # -- derived -----------------------------------------------------------
     @property
@@ -831,9 +836,17 @@ def measure(
             stem = os.path.splitext(entry.name)[0]
             if stem.casefold() in {"readme", "license", "licence"} or PRODUCT_DOC.search(stem):
                 facts.dir_product_docs.setdefault(rel_dir, []).append(entry.name)
+            # An entry NAME is a declared-system tier of its own: the walk has already
+            # listed it, so this costs one whole-token match and opens nothing. LOW
+            # band - a file called `Dragon Lock Col_01_B1.stl` states the system, but
+            # most files merely live inside a system's folder, so an entry name never
+            # outranks a document (high) or the candidate's own folder (medium).
+            _note_systems(entry.name, rel_file, facts._entry_system_claims,
+                          confidence="low")
         for name in dirs:
-            stack.append((name if rel_dir == "." else os.path.join(rel_dir, name),
-                          os.path.join(absolute, name)))
+            rel_dir_name = name if rel_dir == "." else os.path.join(rel_dir, name)
+            _note_systems(name, rel_dir_name, facts._entry_system_claims, confidence="low")
+            stack.append((rel_dir_name, os.path.join(absolute, name)))
     _collect_facts(facts, read_documents=read_documents)
     return facts
 
@@ -1126,23 +1139,28 @@ def _note_systems(text: str, where: str, claims: Optional[List[dict]],
         claims.append({"value": canonical, "where": where, "confidence": confidence})
 
 
-_SYSTEM_BANDS = ("high", "medium", "low")
+# The evidence ladder for catalogue systems, highest first. The ORDER is the
+# decision - a document never loses to a folder name, and a folder name never loses
+# to an entry name - so it is part of `curator_surface()`: reordering it changes what
+# the review PROPOSES and must move the digest.
+SYSTEM_BANDS = ("high", "medium", "low")
 
 
 def _resolve_systems(claims: List[dict]) -> Tuple[List[dict], List[dict]]:
     """The ONE system the evidence supports, or silence plus the conflict.
 
-    Only the highest confidence band counts: a document's text outranks the
-    folder's name, so a maker folder called `DragonLock` does not overrule a
-    PDF that says `OpenForge`. Ties at the top band are a conflict - two
-    documents naming two different systems is not a majority - and a
-    conflict proposes NOTHING and is reported instead, because a wrong
-    catalogue claim is invisible to the operator and an empty one is not.
+    Only the highest confidence band counts, and the ladder is `SYSTEM_BANDS`
+    (three bands: document text/name `high`, folder name `medium`, entry name
+    `low`). A document's text outranks the folder's name, so a maker folder called
+    `DragonLock` does not overrule a PDF that says `OpenForge`. Ties at the top
+    band are a conflict - two documents naming two different systems is not a
+    majority - and a conflict proposes NOTHING and is reported instead, because a
+    wrong catalogue claim is invisible to the operator and an empty one is not.
     """
     if not claims:
         return [], []
     top: List[dict] = []
-    for band in _SYSTEM_BANDS:
+    for band in SYSTEM_BANDS:
         top = [claim for claim in claims if claim.get("confidence") == band]
         if top:
             break
@@ -1435,8 +1453,9 @@ def _collect_facts(facts: Facts, *, read_documents: bool = True) -> None:
 
     The systems evidence (`Mf-e2ro`) is mined from text the walk ALREADY has - the
     page text `_pdf_suggestions` extracts, the buffer `_read_text_suggestions`
-    holds, the document names in `facts.documents` and the candidate's own folder
-    name - so nothing new is opened and `DOC_READER_VERSION` does not move.
+    holds, the document names in `facts.documents`, the candidate's own folder name,
+    and the file and subdirectory names the walk already listed (at `low`, in the
+    fix-forward) - so nothing new is opened and `DOC_READER_VERSION` does not move.
     """
     claims: List[dict] = []
     if read_documents:
@@ -1491,15 +1510,22 @@ def _collect_facts(facts: Facts, *, read_documents: bool = True) -> None:
             record["chars"] = chars
             facts.documents.append(record)
 
-    # The document-name tier is HIGH: a file called `DragonLock Crag.pdf` states it
-    # as plainly as page text does. The candidate's own directory name is MEDIUM: a
-    # maker folder can carry the word without the contents being that system. Both
-    # run AFTER the document loop (so `read_documents=False` still mines the names it
-    # does have) and BEFORE the builders, so `facts.systems` is settled once.
+    # The evidence ladder is three tiers, and the band is what makes them
+    # comparable: document text or a document's own name is HIGH (a file called
+    # `DragonLock Crag.pdf` states it as plainly as page text), the candidate's own
+    # directory name is MEDIUM (a maker folder can carry the word without the
+    # contents being that system), and an ENTRY name - a file or subdirectory the walk
+    # listed, at `Mf-e2ro`'s fix-forward - is LOW (a pack's filenames can name the
+    # system, but plenty of files merely live inside one). All of it runs AFTER the
+    # document loop (so `read_documents=False` still mines the names it does have)
+    # and BEFORE the builders, so `facts.systems` is settled once.
     for record in facts.documents:
         stem = os.path.splitext(os.path.basename(record["path"]))[0]
         _note_systems(stem, record["path"], claims, confidence="high")
     _note_systems(facts.name, facts.name, claims, confidence="medium")
+    # The LOW tier is the walk's own listing; `_resolve_systems` picks the highest band
+    # PRESENT, so these can never outrank the two above.
+    claims.extend(facts._entry_system_claims)
     facts.systems, facts.systems_unresolved = _resolve_systems(claims)
 
     facts.groups = _build_groups(facts)
@@ -2917,6 +2943,18 @@ class ArchiveFacts:
         # One level down: a zip of zips (Vault arrived as an outer zip holding two)
         # must not read as "no models inside".
         self.nested: List[dict] = []
+        # The catalogue systems the archive's OWN NAME states, one entry per resolved
+        # claim: {"value", "where", "confidence"} (`Mf-e2ro` fix-forward). An archive
+        # row has no folder and no document the walk reads, so its filename is the
+        # only evidence it can have - and it is mined at the LOW band, exactly like a
+        # folder's entry name, because a download is named for its product. Nothing is
+        # opened for it and no member is read: the zip is already opened for its
+        # census, and the name comes from `os.path.basename`.
+        self.systems: List[dict] = []
+        # The conflict the evidence could not settle. Unreachable from a single name
+        # today and kept so `ArchiveFacts` answers the same two attributes `Facts`
+        # does; never on the wire.
+        self.systems_unresolved: List[dict] = []
 
     @property
     def stem(self) -> str:
@@ -2965,6 +3003,13 @@ def inspect_nested(zf, name: str, size: int) -> Optional[dict]:
 
 def measure_archive(path: str, rel: str) -> ArchiveFacts:
     facts = ArchiveFacts(os.path.basename(path), path, rel)
+    # The name is evidence whether or not the archive can be opened, so it is mined
+    # before the census and never depends on it. LOW band, whole-token, declared
+    # names only: `OpenForge - Door to Nowhere.zip` names OpenForge, `OpenForgery.zip`
+    # names nothing. No member is read and the placement harvest is untouched.
+    entry_claims: List[dict] = []
+    _note_systems(facts.stem, facts.rel or facts.name, entry_claims, confidence="low")
+    facts.systems, facts.systems_unresolved = _resolve_systems(entry_claims)
     try:
         import zipfile
         with zipfile.ZipFile(path) as zf:
@@ -3494,17 +3539,31 @@ PLACEMENT_ARCHIVE_MEMBER_MAX = 16 * 1024 * 1024
 # `_read_text_suggestions` buffer, the document names the walk already listed), so
 # what is read is unchanged and nothing has to be re-peeked.
 #
+# The Mf-e2ro FIX-FORWARD bumps `CURATOR_VERSION` again, to 3, for the SAME column
+# 3 reason and one more: a NEW TIER of evidence (`low` - the file and subdirectory
+# names the walk already listed, and an archive's own filename) changes what the
+# review PROPOSES, and `SYSTEM_BANDS` (the evidence ladder itself) enters
+# `curator_surface()`. `DOC_READER_VERSION` stays 1 for exactly the same reason it
+# did at 2: the entry names come from a directory listing the walk was ALREADY
+# taking, and no document kind, page cap, extractor, size or character cap moved.
+# The pins stay CONTIGUOUS - 1 and 2 keep their published digests (8c0e98d8 is a
+# real commit with a real v2 surface, and rewriting pin 2 would erase the history
+# contiguity depends on) and 3 is the new one.
+#
 # The pins below are the guard. Each surface is digested with the module's own idiom
 # (`json.dumps(sort_keys=True, separators)`, then sha256) and pinned PER VERSION, so
 # the only green fix for a changed surface is a NEW KEY UNDER A NEW VERSION - which
 # IS the bump - and deleting an old pin is red too. A lone unpinned literal could not
 # tell "surface changed, version did not" from "both moved"; a checked-in JSON file
 # would be a seventh artefact to keep in step.
-CURATOR_VERSION = 2
-DOC_READER_VERSION = 1     # UNCHANGED: Mf-e2ro mines text the reader already read
+CURATOR_VERSION = 3
+DOC_READER_VERSION = 1     # UNCHANGED: the fix-forward added no document kind, page cap,
+                           # extractor, size or character cap - entry names come from a
+                           # directory listing the walk had already taken
 CURATOR_SURFACE_PINS = {
     1: "a26d55dd1da9bdefadd8e2bbd2fb709d93f42273fe8a53ced0a66c49ee0370b7",
     2: "946825d0cb17301c0e6dcaadba59cec4088de42a3649359caadc75f4d948036c",
+    3: "d189c169ac80a672306516ce14aac1a24245aa09afc865f340add42775b2203a",
 }
 DOC_READER_SURFACE_PINS = {1: "7d34e9d5baaac1aba70e3a91dc8ebade7d95db7fa1c331dbf6a44829621df09d"}
 
@@ -5660,6 +5719,10 @@ def curator_surface() -> dict:
     so the engine and the writer cannot disagree about a spelling - which means
     editing it moves this digest (and therefore needs a version) while the served
     detect stamp does not move.
+
+    `SYSTEM_BANDS` is the evidence ladder the catalogue claims are resolved on, so
+    reordering or re-banding it changes what the review PROPOSES and must move this
+    digest.
     """
     surface = {
         key: value for key, value in placement_tables().items()
@@ -5672,6 +5735,7 @@ def curator_surface() -> dict:
         surface[key] = value
     surface["SYSTEMS"] = list(systems.SYSTEMS)
     surface["SYSTEM_ALIASES"] = dict(systems.SYSTEM_ALIASES)
+    surface["SYSTEM_BANDS"] = list(SYSTEM_BANDS)
     return surface
 
 

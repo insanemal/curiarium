@@ -48,28 +48,38 @@ rides the existing `project.rename` classification exactly as `licence` and
 **The Curator proposes a system, never invents one.** `Facts.systems` is filled
 only from declared canonical names and aliases found WHOLE-TOKEN in evidence the
 walk already had: the text the reader already extracts from PDF pages, text
-documents, JSON and HTML, the document names, and the candidate's own directory
-name. A document's text or name outranks the folder's name, because a maker folder
-can carry the word without the contents being that system. A tie at the top band
-between two different systems proposes nothing and is recorded in
-`Facts.systems_unresolved` for the artefact and the CLI only — it is not on the
-wire, because a reviewer cannot act on "the documents disagree" better than on
-silence. The approval writes through the create-project step's own
-`systems` field, never through `metadata`, which is a five-string map and refuses
-anything else: guided writes exactly what was accepted, `auto` writes only
-`high`-confidence evidence, an untouched row writes nothing, and the value lands in
-the same commit as the project row so undo removes both.
+documents, JSON and HTML, the document names, the candidate's own directory name,
+and the ENTRY names the walk already listed. The ranking is a confidence ladder,
+not a vote, in three tiers: a document's text or name outranks the folder's name,
+because a maker folder can carry the word without the contents being that system,
+and a folder's name outranks an entry name — a file or subdirectory inside the
+folder, or an archive's own filename, mined from the listing the walk already
+took. That lowest band is what lets `Arvalon 8/Modular Building Columns` (32
+`Dragon Lock Col_01_B1.stl` files, no document) and an `EC3D/OpenForge - …zip`
+archive row propose at all. A tie at the top band between two different systems
+proposes nothing and is recorded in `Facts.systems_unresolved` for the artefact
+and the CLI only — it is not on the wire, because a reviewer cannot act on "the
+documents disagree" better than on silence. The approval writes through the
+create-project step's own `systems` field, never through `metadata`, which is a
+five-string map and refuses anything else: guided writes exactly what was
+accepted, `auto` writes only `high`-confidence evidence (so a name-only claim is
+always a suggestion), an untouched row writes nothing, and the value lands in the
+same commit as the project row so undo removes both.
 
 **The engine versions answer the bump policy's own columns.** `CURATOR_VERSION`
-moved 1 → 2, because a new fact field is the policy's third column — a change to
-how a fact is derived, which the decisions read — so the review now proposes
-something it did not propose before. `DOC_READER_VERSION` stayed 1, because
-nothing about what is read changed: no document kind, no page cap, no extractor, no
-size or character cap, since the systems evidence is mined out of text the reader
-was already extracting, and a reader bump would re-peek every archive for an
-unchanged answer. `CURATOR_SURFACE_PINS` gained its `2` entry, and
-`curator_surface()` now carries `SYSTEMS`/`SYSTEM_ALIASES` as a live decision
-input, so adding or re-spelling a system moves the digest. `PLACEMENT_VERSION`,
+moved 1 → 2 → 3, because a new fact field — and then a new TIER of evidence — is
+the policy's third column, a change to how a fact is derived that the decisions
+read, so the review now proposes something it did not propose before. The third
+bump also brings `SYSTEM_BANDS`, the evidence ladder itself, into the surface.
+`DOC_READER_VERSION` stayed 1 both times, because nothing about what is read
+changed: no document kind, no page cap, no extractor, no size or character cap,
+since the systems evidence is mined out of text the reader was already extracting
+and the entry names come from a directory listing the walk had already taken — a
+reader bump would re-peek every archive for an unchanged answer.
+`CURATOR_SURFACE_PINS` gained its `2` then its `3` entry, keeping `1` and `2`
+exactly (a published surface is never rewritten), and `curator_surface()` now
+carries `SYSTEMS`/`SYSTEM_ALIASES`/`SYSTEM_BANDS` as a live decision input, so
+adding or re-spelling a system moves the digest. `PLACEMENT_VERSION`,
 `RULE_SET_STAMP`, `PLACEMENT_RULE_SET_STAMP` and `rule_set_tables()` did not move:
 placement's own `SYSTEM_NAMES` answers where a folder goes, not what a project is
 compatible with, and merging the two tables would have moved a stamp this ticket
