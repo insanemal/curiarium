@@ -455,25 +455,145 @@ rather than the normal case (`Mf-ky16`).
 
 ### Placement: where a project's folder should live
 
-`proposal_engine.placement_rows()` (`Mf-dkny`) answers the owner's grouping question
-as a READ-ONLY dry run: a vendor drop belongs under a top-level vendor folder, a
-download with no vendor belongs under its site folder, and anything else belongs at
-the top level. `placement()` never renames - `proposed` is the parent joined with
-the row's own name byte for byte, so `moves == 0` exactly when the destination
-directory is the current one - and the engine has no write path at all. The CLI flag
-is `--placement`, with `--split KEY` naming a container whose children are projects
-(`import` is the default). Placement carries its OWN rule set
-(`PLACEMENT_RULE_SET_STAMP`) and adds nothing to `rule_set_tables()`, so the detect
-stamp the served `/bundles/detect` reports does not move when a placement rule
-changes. A vendor is demonstrated by `PLACEMENT_MIN_SIBLINGS` distinct DROPS at one
-level, never by that many entries: a drop's own `.zip`/`.7z` beside its folder is
-the same drop in the other container form, so it is reported per vendor as
-`twins_ignored` and never counted as a second witness. The row-level artefact is a
-LOCAL file: `.plans/` is gitignored.
+`proposal_engine.placement_rows()` (`Mf-dkny`, extended by `Mf-sfid`) answers the
+owner's grouping question as a READ-ONLY dry run: a maker drop belongs under a
+top-level MAKER folder, a download whose only provenance is one provider belongs
+under that provider's SITE folder, and anything with no evidence belongs at the top
+level. `placement()` renames nothing - `proposed` is the parent joined with the row's
+own name byte for byte, so `moves == 0` exactly when the destination directory is the
+one the row is already in - and the engine has no write path at all. The CLI flags
+are `--placement`, with `--split KEY` naming a container whose children are projects
+(`import` is the default), and `--diff PATH` loading a previous artefact to report
+what changed. Placement carries its OWN rule set (`PLACEMENT_RULE_SET_STAMP`) and
+adds nothing to `rule_set_tables()`, so the detect stamp that the served
+`/bundles/detect` reports does not move when a placement rule changes.
+
+A MAKER is a folder; a SYSTEM is catalogue metadata and is NEVER a folder. That
+distinction is the whole reason `Mf-sfid` exists: `DragonLock` is a product LINE Fat
+Dragon Games publishes, so making it a maker proposed a `Dragonlock/` directory for a
+line of products that are somebody else's. Three declared tables state the
+vocabulary, and nothing else in the section invents a name: `MAKER_CANONICAL` is
+SPELLING and MEMBERSHIP only (the folded key -> the operator's display spelling), so
+`FAT DRAGON GAMES` and `Fat Dragon Games` are one maker with two spellings and the
+report names one and lists the other without merging; `SYSTEM_NAMES` is the folded
+system key -> its display name; `SYSTEM_MAKER` is the maker a system DEFAULTS to, and
+a default is always outranked by any document, because a third-party drop inside a
+Fat Dragon Games line is somebody else's; `MAKER_STOPWORDS` is the packaging
+vocabulary (`Supported`, `Bonus Set`, `Pack 1`, `Crew Base`, `Updated Files`) that can
+never be part of a mined maker run. `dragonlock` is not in `MAKER_CANONICAL`.
+
+The evidence for a maker is ranked, strongest first: the folder the row already sits
+in (`ancestor`), a document inside the row (`document`, including a provider HANDLE),
+the row's own name spelling a declared maker (`name-declared`), a name run the
+siblings corroborate (`name-token`), a creator (`creator`), and finally a system
+default that FILLS A GAP and never places a folder. The cascade over that evidence is
+an ORDERED table of ids - `PLACEMENT_RULES`, first match wins - and the order is part
+of the decision, which is why it enters the stamp as a LIST: `casing-variant`,
+`ambiguous-vendor`, `ancestor-maker`, `two-makers`, `document-maker`, `name-evidence`,
+`creator`, `site`, `system-hold`, `top-level`. The numeric labels the rules used to
+carry (`1`, `2a`, `2b`, `2c`, `2d`, `2s`, `3`, `4`) COLLIDED - `2a` named both the
+ancestor rule and the ambiguous-vendor guard, `2b` both the prefix rule and the
+two-makers guard - and a cascade whose ids collide cannot be diffed or versioned
+honestly. `two-makers` deliberately sits AFTER `ancestor-maker`: moving a
+collaboration drop out of its own maker's folder because its name mentions two makers
+would break the Artisan Guild proof row (55 rows, 0 moves), and the folder a row
+already sits in is the stronger fact. `system-hold` comes after the evidence rules
+for the mirror-image reason: a document that names a maker lifts a DragonLock row out
+of the holding pattern.
+
+A NAME is a token run at ANY offset - prefix, middle or suffix. `23_Fates End -
+Centuar` keeps its maker in the MIDDLE and a prefix-only reader missed the whole live
+Fates End family. A run is a witness only as DISTINCT DROPS: a drop that arrived as a
+folder AND its own `.zip`/`.7z` is one drop, so the twin archive beside its extracted
+folder is counted as `twins_ignored` rather than as a second sibling. Mining is hard
+on purpose (risk list): a run that is not declared must also be DOCUMENTED - named by
+a document inside the row's archives - and must reach `PLACEMENT_MIN_SIBLINGS` (3)
+distinct drops at ONE position class before it may name a folder. An unlisted studio
+that a document attributes and that the tree demonstrates that way is promoted to a
+`mined` maker and MAY name a folder; an unlisted name with no such run is reported in
+`unlisted_makers` and names nothing. Every run a level demonstrated but that failed
+promotion lives in `candidates`, which no rule ever reads, because promoting on the
+sibling count alone is how `Orkaz Boss Rider` (3 siblings, no maker) becomes a
+top-level folder.
+
+Archive work is TWO mechanisms, deliberately separate. The CONTENT CENSUS is cheap
+and total: it opens every `.zip` at the row's or container's own level and reads the
+CENTRAL DIRECTORY only - no member is decompressed, nothing is parsed - so the report
+can say what a container actually holds. `.7z`, `.rar`, `.tar`, `.gz` and `.tgz` are
+never opened (there is no stdlib reader and no new dependency is allowed) and are
+recorded `format-unread` per archive with their count, so a container whose `models`
+is 0 can print `unread` right beside the zero: a measurement gap must never read as
+measured emptiness. The census must NOT feed `facts.models` or the detect stamp. The
+RECORDED DOCUMENT HARVEST is expensive and lazy: one level only, filename-ranked
+(`instr`/`readme`/`licen`/`manual` first, then PDFs, then short names), at most 12
+documents per row and 24 candidates per archive, 48 pages per PDF
+(`PLACEMENT_MAKER_PDF_PAGES`, INDEPENDENT of and not alongside `PDF_MAX_PAGES == 4`),
+16 MiB per member, `io.BytesIO` only and nothing extracted to disk. Every member read
+is recorded with what it cost, and a skipped member says why. The measured yield of a
+`.7z` is zero and the live `.7z` containers are already `ancestor-maker` with 0
+moves, which is why that format is reported and never opened.
+
+The policy is TWO PASSES. Pass 1 walks once, builds one vocabulary, measures every
+row and decides with NO archive evidence. Pass 2 harvests only the rows that landed
+on `site`, `top-level` or `system-hold` AND own a `.zip`; rows already placed by an
+ancestor, a document, a name or a creator pay NOTHING for evidence they do not need.
+The makers those documents named become `documented`, the vocabulary is rebuilt with
+it, and every row is re-decided when that changes anything (or only the harvested
+rows when it does not). One cache dict per run, keyed
+`(absolute path, size, mtime_ns)`, is the same dict `measure()` was handed through
+`facts.archive_cache`, so "one cache per placement run" is a fact about the seam
+rather than a promise, and a second peek is a hit that re-decides without re-reading.
+
+The report is a ROW-LEVEL artefact: `snapshot` (`taken_at`, `root`, the live-mount
+caveat), `versions`, `row_source` (`directories_scanned`/`entries_seen`), the two rule
+sets, `makers` (with `vendors` kept as an alias for one release), `systems`,
+`candidates`, `unlisted_makers`, `system_unresolved`, `archive_reads`, `handle_claims`
+and one row per project carrying its own evidence sentence, `decision_pass`, `content`
+census, `documents` and `harvest` record. A summary count cannot show that one maker
+needs 0 moves for 55 drops while another's drops each need one. `--diff PATH` loads a
+previous artefact and reports the three INDEPENDENT deltas per row - destination, rule
+and evidence - plus added and removed rows, and its header repeats both runs'
+`taken_at`, `root`, `row_source`, `versions` and stamps. Two runs over a LIVE mount
+are two observations, not a frozen snapshot: a difference can be the library changing,
+which is exactly why the header states it and why the legacy rule ids are printed as
+an OLD -> NEW map - a rule change in the body means a DIFFERENT DECISION, not a
+renamed id. Artefacts are LOCAL files under `.plans/` (gitignored), so a row-level
+report naming the owner's library is never committed.
+
+`CURATOR_VERSION` and `DOC_READER_VERSION` are two small integers, and the bump policy
+has THREE columns: a change to a DECISION (a rule, a threshold, a scoring weight, the
+option set, the ordering) bumps `CURATOR_VERSION`; a change to WHAT IS READ (which
+document kinds, PDF text extraction, the `info.json`/HTML card keys, any cap that
+changes what is read) bumps `DOC_READER_VERSION`; a change to HOW A FACT IS DERIVED
+(`measure()`, twin verification, dominance, provenance classification, a new fact
+field) bumps `CURATOR_VERSION` because the decisions read that fact, and ALSO
+`DOC_READER_VERSION` when what is read moved with it. An app release that touches no
+rule bumps neither. FOUR CACHE TRIGGERS, with dominance made explicit: a cached result
+is valid under `{path fingerprint, DOC_READER_VERSION, CURATOR_VERSION,
+RULE_SET_STAMP}`, and the most severe move decides what is redone - a path fingerprint
+or a reader move means re-peek + re-decide (the bytes, or what would be extracted from
+them, changed), a curator or rule-set move means re-decide only (the cached facts are
+still true, so a re-decision never re-reads a 160 GB `.7z`). A reader-cap edit moves
+`PLACEMENT_RULE_SET_STAMP` and `DOC_READER_VERSION` and not `CURATOR_VERSION`, which
+is the safe direction: a moved stamp can force more recomputation, never less.
+`RULE_SET_STAMP` is, and remains, an INCOMPLETE digest of the detect decision surface
+- it is NOT "the tables half of `CURATOR_VERSION`", because `rule_set_tables()` also
+holds the reader caps (`DOC_EXTS`, `PDF_MAX_PAGES`, `DOCS_MAX_PER_FOLDER`,
+`TEXT_MAX_BYTES`...), so it straddles both halves. Neither version is in any
+API-served payload: not in `rule_set()`, which keeps exactly `{version, stamp}`, not
+in `rule_set_tables()`, not in any `Bundle*Out`. They live in the artefact's `versions`
+block and in the CLI header (`computed by Curator N / reader M`), so a report can say
+which engine decided it and a cache row can carry all three.
 
 ```bash
-.venv/bin/python curiarium/scripts/propose_import.py --root /mnt/ceph/3D_models --placement --split import --json > .plans/measurements/Mf-dkny/placement-$(git rev-parse --short HEAD).json
+.venv/bin/python curiarium/scripts/propose_import.py --root /mnt/ceph/3D_models --placement --split import --json > .plans/measurements/Mf-sfid/placement-$(git rev-parse --short HEAD).json
+.venv/bin/python curiarium/scripts/propose_import.py --root /mnt/ceph/3D_models --placement --split import --diff .plans/measurements/Mf-dkny/placement-4efb2a1.json
 ```
+
+The second command reads the earlier artefact and writes nothing: it prints the
+header (both `taken_at`s, both stamps, both engine versions, the OLD -> NEW rule-id
+map) and then `added rows`, `removed rows`, `destination changed`, `rule changed` and
+`evidence changed`, each with `(none)` when it is empty.
 
 ## The primitives (move, adopt, create-project)
 

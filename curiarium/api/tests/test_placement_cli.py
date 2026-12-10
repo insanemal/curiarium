@@ -1,10 +1,12 @@
-"""The `--placement` mode of the CLI shim: argv, rendering, and the read-only proof.
+"""The `--placement` and `--diff` modes of the CLI shim: argv, rendering, read-only proof.
 
 `curiarium/scripts/propose_import.py` is argv plus rendering (Mf-yitm), so the
-placement mode adds a flag, one renderer and nothing else: the rules live in
-`proposal_engine.placement_rows()`. This module pins what the shim must NOT own,
-and it proves the promise the flag makes - a full run leaves the tree exactly as it
-found it, and neither module contains a call that could change it.
+placement mode adds flags, two renderers and nothing else: the rules live in
+`proposal_engine.placement_rows()` and the row-level diff in
+`proposal_engine.placement_diff()`. This module pins what the shim must NOT own, and
+it proves the promise the flags make - a full run leaves the tree exactly as it
+found it, `--diff` only READS a previous artefact, and neither module contains a call
+that could change the tree.
 
 Host-only, like `test_proposal_engine.py`: the API image builds from
 `curiarium/api`, so `curiarium/scripts/` is absent in-container and this module
@@ -16,6 +18,7 @@ import hashlib
 import importlib.util
 import json
 import sys
+import zipfile
 from pathlib import Path
 from types import ModuleType
 
@@ -51,6 +54,13 @@ def write_models(folder: Path, count: int = 1, suffix: str = ".stl") -> None:
     for index in range(count):
         folder.mkdir(parents=True, exist_ok=True)
         (folder / f"model{index}{suffix}").write_bytes(b"solid\n")
+
+
+def write_zip(path: Path, members) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, text in members:
+            archive.writestr(name, text)
 
 
 def tree_digest(root: Path) -> str:
@@ -111,12 +121,19 @@ def shim() -> ModuleType:
 
 
 def build_tree(root: Path) -> None:
-    """One tree with an in-place row, a moving row and a vendor container."""
+    """One tree with an in-place row, a moving row and a maker container."""
     write_models(root / "Plain Product")
     write_models(root / "import" / "Stagetop")
     write_models(root / "Artisan Guild" / "Artisan Guild - Sunken Kingdom")
     write_models(root / "Artisan Guild" / "Artisan Guild - Bloodright")
     write_models(root / "Artisan Guild" / "Artisan Guild - Scarlet Scourge")
+
+
+def build_ambiguous(root: Path) -> None:
+    """A maker container whose children name a DIFFERENT maker: `ambiguous-vendor`."""
+    for name in ("Archvillain Games - Blue", "Archvillain Games - Red",
+                 "Archvillain Games - Green"):
+        write_models(root / "Artisan Guild" / name)
 
 
 # --- argv ------------------------------------------------------------------
@@ -125,20 +142,31 @@ def test_placement_json_is_one_report_object(shim: ModuleType, tmp_path: Path, c
     """`--placement --json` dumps the artefact, not a list of per-folder proposals.
 
     Mutation: route `--placement` through the ordinary per-candidate loop and the
-    report loses its `placement_rule_set`, `undecided` classes and per-row `moves` -
-    the four keys the operator is being asked to review.
+    report loses its `placement_rule_set`, `versions`, `snapshot` and per-row `moves` -
+    the keys the operator is being asked to review.
     """
     build_tree(tmp_path)
     assert shim.main(["--root", str(tmp_path), "--placement", "--json"]) == 0
     report = json.loads(capsys.readouterr().out)
     for key in ("rows", "totals", "by_rule", "undecided", "placement_rule_set",
-                "rule_set", "scan_seconds", "containers"):
+                "rule_set", "scan_seconds", "containers", "versions", "snapshot",
+                "makers", "vendors", "systems", "candidates", "unlisted_makers",
+                "system_unresolved", "archive_reads", "handle_claims"):
         assert key in report, key
     assert report["kind"] == "placement"
+    assert report["versions"] == {
+        "curator": proposal_engine.CURATOR_VERSION,
+        "doc_reader": proposal_engine.DOC_READER_VERSION,
+    }
     assert report["placement_rule_set"]["stamp"] == proposal_engine.PLACEMENT_RULE_SET_STAMP
     assert report["rule_set"]["stamp"] == proposal_engine.RULE_SET_STAMP
+    assert set(report["rule_set"]) == {"version", "stamp"}, (
+        "the served payload keeps exactly version+stamp: the engine versions live in "
+        "the artefact, never in the rule set"
+    )
     assert [item["class"] for item in report["undecided"]] == [
         "casing-variant", "ambiguous-vendor", "two-vendors", "spans-folders",
+        "system-unresolved",
     ]
 
 
@@ -152,7 +180,7 @@ def test_text_mode_prints_zero_moves_and_the_destination(shim: ModuleType, tmp_p
     build_tree(tmp_path)
     assert shim.main(["--root", str(tmp_path), "--placement"]) == 0
     output = capsys.readouterr().out
-    assert "placement rule set 1 " in output
+    assert f"placement rule set {proposal_engine.PLACEMENT_VERSION} " in output
     assert "detect rule set 2 " in output
     assert "(unchanged: placement does not consult it)" in output
     assert "0 moves -> same path" in output
@@ -160,6 +188,112 @@ def test_text_mode_prints_zero_moves_and_the_destination(shim: ModuleType, tmp_p
     assert "Artisan Guild/Artisan Guild - Sunken Kingdom" in output
     assert output.endswith("\n\n"), "the report ends with a blank line"
     assert "summary" in output and "undecided" in output
+
+
+def test_text_mode_prints_the_versions_and_the_widened_rule_id(
+    shim: ModuleType, tmp_path: Path, capsys
+) -> None:
+    """The header names BOTH engine versions and a row carries maker, system and docs.
+
+    `ambiguous-vendor` is the longest rule id (16), which is why the column is 16
+    wide: a 14-wide column would run the maker into the rule.
+
+    Mutation: drop the `computed by` line and two reports from two engines look
+    comparable; narrow the column and `ambiguous-vendor` collides with the maker.
+    """
+    build_ambiguous(tmp_path)
+    assert shim.main(["--root", str(tmp_path), "--placement"]) == 0
+    output = capsys.readouterr().out
+
+    assert (
+        f"computed by Curator {proposal_engine.CURATOR_VERSION} / "
+        f"reader {proposal_engine.DOC_READER_VERSION}"
+    ) in output
+    row_lines = [
+        line for line in output.splitlines()
+        if line.startswith("Artisan Guild/Archvillain Games - Blue")
+    ]
+    assert row_lines, output
+    line = row_lines[0]
+    assert "ambiguous-vendor" in line
+    assert "Archvillain Games" in line
+    assert line.index("ambiguous-vendor") > line.index("Artisan Guild/Archvillain Games - Blue")
+    assert " docs " in line
+    assert f"rule {'ambiguous-vendor':<16}" in output, "the summary column is widened too"
+
+
+def test_a_seven_zip_container_prints_unread(shim: ModuleType, tmp_path: Path,
+                                             capsys) -> None:
+    """A `.7z` container says `unread` beside its `0 models`, never just `0 models`.
+
+    Mutation: print the container census without the unread clause and a 160 GB
+    container reads as measured emptiness.
+    """
+    (tmp_path / "Artisan Guild").mkdir(parents=True)
+    (tmp_path / "Artisan Guild" / "Artisan Guild - One.7z").write_bytes(b"")
+    (tmp_path / "Artisan Guild" / "Artisan Guild - Two.7z").write_bytes(b"")
+    assert shim.main(["--root", str(tmp_path), "--placement"]) == 0
+    output = capsys.readouterr().out
+
+    container_lines = [
+        line for line in output.splitlines()
+        if line.strip().startswith("Artisan Guild ") and "vendor-container" in line
+    ]
+    assert container_lines, output
+    assert "0 models" in container_lines[0]
+    assert "unread" in container_lines[0], "a zero beside an unread archive is not emptiness"
+    assert ".7z format-unread" in output
+    assert "read [.zip]" not in output, "no zip was read, so none is claimed"
+
+
+# --- --diff ---------------------------------------------------------------
+
+def test_diff_requires_placement(shim: ModuleType, tmp_path: Path, capsys) -> None:
+    """`--diff` without `--placement` is an argv error; with it, a READ of a file.
+
+    The header states the live-mount caveat, both runs' `taken_at` and stamps, and the
+    OLD -> NEW rule-id map, because a rule change in the body is a DIFFERENT DECISION
+    and not a renamed id.
+
+    Mutation: let `--diff` run alone and it compares a report against nothing; print
+    the bodies without the header and two live runs look like a frozen snapshot.
+    """
+    build_tree(tmp_path)
+    with pytest.raises(SystemExit) as escaped:
+        shim.main(["--root", str(tmp_path), "--diff", str(tmp_path / "previous.json")])
+    assert escaped.value.code != 0
+    assert "requires --placement" in capsys.readouterr().err
+
+    previous_path = tmp_path / "previous.json"
+    assert shim.main(["--root", str(tmp_path), "--placement", "--json"]) == 0
+    previous = json.loads(capsys.readouterr().out)
+    # Written by the TEST, never by the shim: `--diff` only reads this file.
+    previous_path.write_text(json.dumps(previous), encoding="utf-8")
+
+    assert shim.main(
+        ["--root", str(tmp_path), "--placement", "--diff", str(previous_path)]
+    ) == 0
+    output = capsys.readouterr().out
+    assert proposal_engine.LIVE_MOUNT_NOTE in output, "the caveat is the point of the header"
+    assert previous["snapshot"]["taken_at"] in output
+    assert output.count("taken_at") >= 2, "both runs are stated"
+    assert previous["placement_rule_set"]["stamp"] in output
+    assert proposal_engine.PLACEMENT_RULE_SET_STAMP in output
+    assert proposal_engine.RULE_SET_STAMP in output
+    for (old, _kind), new in proposal_engine.LEGACY_PLACEMENT_RULES.items():
+        assert f"{old:<16}" in output and f"-> {new}" in output
+    for section in ("added rows", "removed rows", "destination changed",
+                    "rule changed", "evidence changed"):
+        assert section in output, section
+    assert output.count("(none)") >= 5, "same tree, same run: every section is empty"
+
+    assert shim.main(
+        ["--root", str(tmp_path), "--placement", "--diff", str(previous_path), "--json"]
+    ) == 0
+    diff = json.loads(capsys.readouterr().out)
+    for key in ("header", "added", "removed", "changed"):
+        assert key in diff, key
+    assert diff["header"]["before"]["versions"] == previous["versions"]
 
 
 # --- the read-only proof ---------------------------------------------------
@@ -173,6 +307,7 @@ def test_a_placement_run_leaves_the_tree_byte_identical(shim: ModuleType, tmp_pa
     dry run over the live mount cannot damage it.
     """
     build_tree(tmp_path)
+    write_zip(tmp_path / "Doc Drop.zip", [("README.txt", "Made by Fat Dragon Games\n")])
     before = tree_digest(tmp_path)
     assert shim.main(["--root", str(tmp_path), "--placement", "--json"]) == 0
     assert shim.main(["--root", str(tmp_path), "--placement"]) == 0
@@ -195,20 +330,32 @@ def test_neither_module_contains_a_write_call() -> None:
 
 
 def test_the_shim_defines_no_placement_rule_of_its_own(shim: ModuleType) -> None:
-    """Placement lives in the engine; a rule in the shim would be the fork starting.
+    """Placement and its diff live in the engine; a rule here would be a fork starting.
 
-    Mutation: hand a `VENDOR_CANONICAL` copy (or a local `placement_rows`) to the
-    shim and the CLI keeps printing plausible placements while the API can never
-    answer the same question.
+    `render_placement_diff()` invents no rule either: it does not keep a copy of the
+    legacy id map, it reads `proposal_engine.LEGACY_PLACEMENT_RULES`.
+
+    Mutation: hand a `MAKER_CANONICAL` copy (or a local `placement_rows`) to the shim
+    and the CLI keeps printing plausible placements while the API can never answer
+    the same question.
     """
-    for name in ("placement_rows", "placement", "VENDOR_CANONICAL"):
+    for name in ("placement_rows", "placement", "MAKER_CANONICAL", "VENDOR_CANONICAL",
+                 "LEGACY_PLACEMENT_RULES"):
         assert not hasattr(shim, name), name
     assert shim.proposal_engine is sys.modules["proposal_engine"]
     assert Path(shim.proposal_engine.__file__).resolve() == ENGINE
     tree = ast.parse(SHIM_PATH.read_text(encoding="utf-8"))
     defined = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
-    assert "render_placement" in defined
-    assert not defined & {"placement_rows", "placement", "vendor_vocabulary", "scan_levels"}
+    assert {"render_placement", "render_placement_diff"} <= defined
+    assert not defined & {"placement_rows", "placement", "maker_vocabulary", "scan_levels"}
+    # The diff renderer reads the engine's map; it does not spell one out.
+    source = next(
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "render_placement_diff"
+    )
+    assert "proposal_engine.LEGACY_PLACEMENT_RULES" in ast.get_source_segment(
+        SHIM_PATH.read_text(encoding="utf-8"), source
+    )
 
 
 # --- --split ---------------------------------------------------------------
