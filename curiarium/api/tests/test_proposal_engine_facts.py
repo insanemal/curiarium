@@ -11,6 +11,7 @@ stream, real document info and real `/Annots` link actions, so the PDF path is
 exercised without a network or a fixture file outside `tmp_path`.
 """
 
+import inspect
 import json
 import sys
 import zipfile
@@ -798,3 +799,108 @@ def test_a_groups_only_walk_reads_no_file_content_and_answers_the_same_groups(
     assert groups_only.truncated == full.truncated
     assert groups_only.twin == full.twin
     assert groups_only.cover == full.cover
+
+
+# --- the placement seam never widens the served fact sheet (Mf-sfid) -------
+
+def test_a_refused_provider_profile_url_is_kept_as_a_maker_handle(tmp_path: Path) -> None:
+    """A creator/collection page is a MAKER witness, recorded as unresolved.
+
+    `_classify_url` refuses that path as a site (correctly: a creator page is not a
+    model), and the handle it carries is kept under `provenance["unresolved"]` so
+    `maker_from_handle()` can claim it. The served key set does not grow.
+
+    Mutation: treat the profile URL as a provenance CANDIDATE and the row gets a
+    `MyMiniFactory/` site folder invented from a creator page.
+    """
+    product = tmp_path / "Dice Towers"
+    write_models(product, 1)
+    url = "https://www.myminifactory.com/users/FatesEnd/collection/fates-end-dice-towers"
+    write(product / "README.txt", f"{url}\n")
+
+    facts = proposal_engine.measure(str(product), "Dice Towers")
+
+    assert facts.provenance["candidates"] == [], "a creator page is not a download site"
+    unresolved = facts.provenance["unresolved"]
+    assert [item["text"] for item in unresolved] == [url]
+    assert "maker handle" in unresolved[0]["reason"]
+    assert unresolved[0]["where"] == "README.txt"
+    claim = proposal_engine.maker_from_handle(facts)
+    assert claim is not None
+    assert claim["maker"] == "Fates End"
+    assert claim["handle"] == "FatesEnd"
+
+
+def test_the_unresolved_key_set_the_api_serves_did_not_grow(tmp_path: Path) -> None:
+    """The handle recording added NO new provenance key: the payload did not change.
+
+    `bundle_service._provenance_out()` copies exactly `candidates`, `unresolved` and
+    `confidence`, so a fourth key would be dropped on the floor (or crash the copy).
+
+    Mutation: record the handle under a new key (`maker_handles`, say) and the served
+    `/bundles/detect` payload either loses it silently or gains one no schema declares.
+    """
+    product = tmp_path / "Dice Towers"
+    write_models(product, 1)
+    write(product / "README.txt",
+          "https://www.myminifactory.com/users/FatesEnd/collection/fates-end-dice-towers\n")
+
+    facts = proposal_engine.measure(str(product), "Dice Towers")
+
+    assert set(facts.provenance) == {"candidates", "unresolved", "confidence"}
+
+
+def test_a_harvest_never_writes_the_served_facts(tmp_path: Path) -> None:
+    """The archive harvest parses into THROWAWAY dicts and only `placement_rows()` sees it.
+
+    A maker line inside a `.zip` is placement evidence, not a fact: writing it into
+    `facts.metadata` would change what `/bundles/detect` serves from a read the served
+    path never paid for.
+
+    Mutation: let `harvest_documents()` write into the facts it was handed and the
+    detect stamp moves for a placement question.
+    """
+    product = tmp_path / "Doc Drop"
+    product.mkdir()
+    with zipfile.ZipFile(product / "bundle.zip", "w") as archive:
+        archive.writestr("README.txt", "Made by Fat Dragon Games\n")
+        archive.writestr("model.stl", "solid\n")
+
+    facts = proposal_engine.measure(str(product), "Doc Drop")
+
+    assert facts.metadata == {}, "the detect walk never opens an archive member"
+    assert facts.provenance["candidates"] == []
+    assert facts.provenance["unresolved"] == []
+
+    harvest = proposal_engine.harvest_documents(str(product), {})
+    assert [item["maker"] for item in harvest["makers"]["declared"]] == ["Fat Dragon Games"]
+    assert facts.metadata == {} and facts.provenance["candidates"] == [], (
+        "the harvest ran and wrote nothing into the served facts"
+    )
+
+
+def test_measure_archive_cache_defaults_to_none_and_changes_nothing(
+    tmp_path: Path,
+) -> None:
+    """`archive_cache` is a placement-only seam: `None` is the default and a no-op.
+
+    Mutation: give the parameter a dict default (one cache shared across every
+    `measure()` call in a process) or let the census feed `facts.models` and the
+    detect stamp moves for a placement read.
+    """
+    signature = inspect.signature(proposal_engine.measure)
+    assert signature.parameters["archive_cache"].default is None
+
+    product = tmp_path / "Plain Product"
+    write_models(product, 2)
+    plain = proposal_engine.measure(str(product), "Plain Product")
+    shared: dict = {}
+    cached = proposal_engine.measure(str(product), "Plain Product", archive_cache=shared)
+
+    assert plain.archive_cache is None
+    assert cached.archive_cache is shared
+    assert (plain.models, plain.docs, plain.archives, plain.bytes) == (
+        cached.models, cached.docs, cached.archives, cached.bytes,
+    )
+    assert plain.metadata == cached.metadata
+    assert plain.provenance == cached.provenance

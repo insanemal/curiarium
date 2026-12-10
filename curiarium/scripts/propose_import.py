@@ -17,9 +17,15 @@ README. That is why it is safe to point at a live CephFS mount.
     python3 curiarium/scripts/propose_import.py --root /mnt/ceph/3D_models --placement --split import
 
 `--placement` is a read-only dry run that prints where each project's folder would
-live (vendor folder, site folder, or the top level) and writes nothing - the engine
+live (maker folder, site folder, or the top level) and writes nothing - the engine
 has no write path. The report is a local artefact under `.plans/measurements/`
 (gitignored), so a row-level placement report is never committed.
+
+`--diff PATH` LOADS a previous placement JSON artefact and prints the row-level diff
+between it and this run; it is invalid without `--placement` and reads the file, it
+never writes one. Every rule, every threshold and every destination lives in the
+engine: this module is argv and rendering, and `render_placement_diff()` renders the
+engine's diff rather than re-deriving one, so it invents no rule either.
 
 Since Mf-1agz the app does NOT keep a second opinion: `GET /bundles/detect` asks
 this same engine about every row and serves its ranking as `matches`, so what this
@@ -296,6 +302,23 @@ def archive_facts_json(facts: proposal_engine.ArchiveFacts, rel: str) -> dict:
     }
 
 
+def _bracket(items: Sequence[str]) -> str:
+    """A census format list as `[.zip]` / `[.7z format-unread]` / `[]`."""
+    return "[" + ", ".join(items) + "]"
+
+
+def _unread_items(census: Optional[dict]) -> List[str]:
+    """A census's unread formats as `[".7z format-unread"]`-shaped items."""
+    if not census:
+        return []
+    return [f"{item['format']} {item['reason']}" for item in census["unread"]]
+
+
+def _unread_note(census: Optional[dict]) -> str:
+    """What a census could NOT read, as one clause; empty when it read everything."""
+    return ", ".join(_unread_items(census))
+
+
 def render_placement(report: dict) -> str:
     """The `--placement` text: one line per row, then the containers and the summary.
 
@@ -303,7 +326,14 @@ def render_placement(report: dict) -> str:
     that does not move prints `0 moves -> same path`, so the report's claim and the
     disk's state are one sentence; marking an undecided row with its class is what
     keeps "stays put" from reading as "decided".
+
+    The rule column is 16 wide because the longest id the ordered cascade emits is
+    `ambiguous-vendor`; the maker, the system and the document count sit beside it so
+    a row's evidence and its destination are read in one line. The header names BOTH
+    engine versions, because a placement report is only comparable to another one
+    taken by the same Curator and the same reader.
     """
+    versions = report["versions"]
     placement_set = report["placement_rule_set"]
     detect_set = report["rule_set"]
     detect_line = (
@@ -313,6 +343,7 @@ def render_placement(report: dict) -> str:
     out: List[str] = [
         f"placement dry run: {report['root']}   (read-only: nothing moves, nothing is written)",
         f"placement rule set {placement_set['version']} {placement_set['stamp']}",
+        f"computed by Curator {versions['curator']} / reader {versions['doc_reader']}",
         detect_line,
         "",
     ]
@@ -320,18 +351,39 @@ def render_placement(report: dict) -> str:
         current = row["current"]
         head = current if len(current) <= 62 else "..." + current[-(62 - 3):]
         destination = "same path" if row["moves"] == 0 else row["proposed"]
-        line = f"{head:<62} {row['rule']:<14} {row['moves']} moves -> {destination}"
+        line = (
+            f"{head:<62} {row['rule']:<16} {row['maker'] or '-':<22} "
+            f"{row['system'] or '-':<13} docs {len(row['documents']):>2}  "
+            f"{row['moves']} moves -> {destination}"
+        )
         if row["kind"] == "undecided":
             line += f"  [undecided: {row['undecided']}]"
         out.append(line)
     out.append("")
     out.append("containers")
     for container in report["containers"]:
+        note = ""
+        census = container.get("content")
+        unread = _unread_note(census)
+        if container["models"] == 0 and unread:
+            # A zero beside an unread container is a MEASUREMENT GAP, never emptiness.
+            note = f"  (0 models is unread: {unread}; not measured emptiness)"
         out.append(
             f"  {container['path']:<40} {container['role']:<17} "
             f"{container['vendor'] or '-':<20} rows {container['rows']:>4}  "
             f"{container['moves']:>3} moves  {container['bytes']} bytes  "
-            f"{container['models']} models"
+            f"{container['models']} models{note}"
+        )
+        if census is None:
+            out.append(
+                f"  {'':<40} content   (no archive at this level: nothing to census)"
+            )
+            continue
+        members = census["members"]
+        out.append(
+            f"  {'':<40} content   models {members['models']} · docs {members['docs']} · "
+            f"images {members['images']} · others {members['others']}   "
+            f"read {_bracket(census['read'])}   unread {_bracket(_unread_items(census))}"
         )
     if not report["containers"]:
         out.append("  (none)")
@@ -340,21 +392,139 @@ def render_placement(report: dict) -> str:
     totals = report["totals"]
     out.append(
         f"  rows {totals['rows']}  moves {totals['moves']}  zero_moves {totals['zero_moves']}  "
-        f"archive_only {totals['archive_only']}"
+        f"archive_only {totals['archive_only']}  harvested {totals['harvested']}  "
+        f"cache_hits {totals['cache_hits']}"
     )
     out.append(
         f"  bytes {totals['bytes']}  models {totals['models']}  archives {totals['archives']}"
     )
+    reads = report["archive_reads"]
+    skipped = ", ".join(f"{fmt} {count}" for fmt, count in sorted(reads["skipped"].items()))
+    out.append(
+        f"  archive_reads cached {reads['cached']}  read {reads['read']}  "
+        f"skipped {_bracket([skipped] if skipped else [])}"
+    )
+    out.append(f"  versions curator {versions['curator']}  doc_reader {versions['doc_reader']}")
     for rule, count in sorted(report["by_rule"].items()):
-        out.append(f"  rule {rule:<14} {count}")
+        out.append(f"  rule {rule:<16} {count}")
     for kind, count in sorted(report["by_kind"].items()):
-        out.append(f"  kind {kind:<14} {count}")
+        out.append(f"  kind {kind:<16} {count}")
+    makers = report["makers"]
+    names = ", ".join(
+        makers[key]["canonical"] for key in sorted(makers, key=lambda item: makers[item]["canonical"])
+    )
+    out.append(f"  makers {len(makers)}: {names}")
+    out.append(f"  candidates {len(report['candidates'])}")
+    if report["unlisted_makers"]:
+        out.append(
+            "  unlisted_makers "
+            + ", ".join(item["name"] for item in report["unlisted_makers"])
+        )
+    else:
+        out.append("  unlisted_makers (none)")
+    out.append("  system_unresolved")
+    for path in report["system_unresolved"]:
+        out.append(f"    {path}")
+    if not report["system_unresolved"]:
+        out.append("    (none)")
     out.append("  undecided")
     for item in report["undecided"]:
         out.append(f"    {item['class']:<17} {item['count']}")
         for member in item["members"][:8]:
             out.append(f"      {member}")
     return "\n".join(out) + "\n\n"
+
+
+def _recorded(value) -> str:
+    """A header field, or the honest note that this run did not record it."""
+    return "(not recorded by that run)" if value is None else str(value)
+
+
+def render_placement_diff(diff: dict) -> str:
+    """The `--diff` text: a header that makes two runs comparable, then five sections.
+
+    Rendering only - every bucket is `placement_diff()`'s. The header repeats each
+    run's `snapshot`, `row_source`, `versions` and BOTH stamps and states the live-
+    mount caveat, because two runs over a live mount are two observations and a
+    difference can be the library moving rather than a rule moving. It then prints
+    the OLD -> NEW rule-id map from the engine's `LEGACY_PLACEMENT_RULES`, so a rule
+    change in the body means a DIFFERENT DECISION and not a renamed id.
+    """
+    header = diff["header"]
+    out: List[str] = [
+        "placement diff",
+        f"  {header['snapshot_note']}",
+    ]
+    for label, run in (("before", header["before"]), ("after", header["after"])):
+        snapshot = run.get("snapshot") or {}
+        source = run.get("row_source") or {}
+        placement_set = run.get("placement_rule_set") or {}
+        detect_set = run.get("rule_set") or {}
+        versions = run.get("versions") or {}
+        # An artefact taken before this ticket records no `snapshot` and no
+        # `versions` at all, so the honest header says so instead of printing
+        # `None`: a field that run did not record cannot be compared with one
+        # this run did, and a bare `None` would read as "known to be empty".
+        out.append(
+            f"  {label:<6} taken_at {_recorded(snapshot.get('taken_at'))}  "
+            f"root {_recorded(snapshot.get('root'))}"
+        )
+        out.append(
+            f"         directories_scanned {_recorded(source.get('directories_scanned'))}  "
+            f"entries_seen {_recorded(source.get('entries_seen'))}"
+        )
+        out.append(
+            f"         versions curator {_recorded(versions.get('curator'))} / "
+            f"reader {_recorded(versions.get('doc_reader'))}"
+        )
+        out.append(
+            f"         placement rule set {_recorded(placement_set.get('version'))} "
+            f"{_recorded(placement_set.get('stamp'))}"
+        )
+        out.append(
+            f"         detect rule set {detect_set.get('version')} {detect_set.get('stamp')}"
+        )
+    out.append("  old -> new rule id map (a rule change in the body is a DIFFERENT")
+    out.append("  DECISION, not a renamed id):")
+    for (old, kind), new in sorted(proposal_engine.LEGACY_PLACEMENT_RULES.items()):
+        out.append(f"    {old:<16} ({kind:<9}) -> {new}")
+    out.append("")
+    out.append("added rows")
+    for current in diff["added"]:
+        out.append(f"  {current}")
+    if not diff["added"]:
+        out.append("  (none)")
+    out.append("")
+    out.append("removed rows")
+    for current in diff["removed"]:
+        out.append(f"  {current}")
+    if not diff["removed"]:
+        out.append("  (none)")
+    sections = (
+        ("destination changed", "destination"),
+        ("rule changed", "rule"),
+        ("evidence changed", "evidence"),
+    )
+    for title, key in sections:
+        out.append("")
+        out.append(title)
+        printed = False
+        for change in diff["changed"]:
+            detail = change.get(key)
+            if detail is None:
+                continue
+            printed = True
+            if key == "evidence":
+                out.append(f"  {change['current']}")
+                for item in detail["gained"]:
+                    out.append(f"    + {item}")
+                for item in detail["lost"]:
+                    out.append(f"    - {item}")
+                continue
+            out.append(f"  {change['current']}  {detail['from']} -> {detail['to']}")
+        if not printed:
+            out.append("  (none)")
+    return "\n".join(out) + "\n"
 
 
 def main(argv: Sequence[str]) -> int:
@@ -394,10 +564,20 @@ def main(argv: Sequence[str]) -> int:
         help="read-only placement dry run: where each project's folder should live. Writes nothing",
     )
     parser.add_argument(
+        "--diff", metavar="PATH",
+        help="compare this placement run with a previous placement JSON artefact: row-level "
+             "added/removed/destination/rule/evidence. Requires --placement; reads, never writes",
+    )
+    parser.add_argument(
         "--split", action="append", default=None, metavar="CONTAINER",
         help="a container whose children are projects (default: import)",
     )
     args = parser.parse_args(list(argv))
+
+    if args.diff and not args.placement:
+        # A diff is BETWEEN placement runs: without --placement there is no run to compare.
+        parser.error("--diff requires --placement (it compares a previous placement artefact "
+                     "with this run)")
 
     if not os.path.isdir(args.root):
         print(f"root does not exist: {args.root}", file=sys.stderr)
@@ -412,11 +592,19 @@ def main(argv: Sequence[str]) -> int:
                 tuple(args.split) if args.split else proposal_engine.PLACEMENT_SPLIT_CONTAINERS
             ),
         )
+        previous = None
+        if args.diff:
+            with open(args.diff, encoding="utf-8") as handle:
+                previous = json.load(handle)
+            diff = proposal_engine.placement_diff(before=previous, after=report)
         if args.json:
-            json.dump(report, sys.stdout, indent=1)
+            # One JSON object per run: with --diff the object IS the diff.
+            json.dump(diff if args.diff else report, sys.stdout, indent=1)
             sys.stdout.write("\n")
         else:
             sys.stdout.write(render_placement(report))
+            if args.diff:
+                sys.stdout.write(render_placement_diff(diff))
         return 0
 
     labelled = []
