@@ -67,11 +67,20 @@ ORPHAN_ALLOWLIST = {
         "expect from the checked-in fixture files, not the product; linking it from the "
         "product docs would advertise test data as documentation"
     ),
+    "curiarium/api/tests/fixtures/archives/README.md": (
+        "fixture-internal: it records the provenance of the checked-in RAR5 bytes the "
+        "archive reader tests expect (our own synthesis, proven with bsdtar 3.8.11, "
+        "unrar never invoked), not the product; linking it from the product docs would "
+        "advertise test data as documentation"
+    ),
 }
 
-# The only allowlist entry this module accepts; a second one is a decision to make
+# Every allowlist entry this module accepts; growing it is a decision to make
 # deliberately, not a diff to slip past review.
-EXPECTED_ALLOWLIST = {"curiarium/api/tests/fixtures/prepared/README.md"}
+EXPECTED_ALLOWLIST = {
+    "curiarium/api/tests/fixtures/prepared/README.md",
+    "curiarium/api/tests/fixtures/archives/README.md",
+}
 MINIMUM_REASON_LENGTH = 40
 
 # The document roots the root README's map has to name, one link each. A directory
