@@ -114,6 +114,7 @@ from urllib.parse import urlparse
 
 import extension_policy
 import maker_signposts
+import name_similarity
 
 # --- library vocabulary and tunables: the engine's two ARGUMENTS -------------
 #
@@ -148,6 +149,12 @@ import maker_signposts
 #   ranks and annotates only - never confirms, never invents a folder - and
 #   `maker_vocabulary()` re-exports thin wrappers so the engine stays the one place
 #   app code reads a maker rule from.
+# * `name_similarity` - Jaro-Winkler, token overlap and the blocked pair walk, a
+#   second zero-import sibling of `extension_policy`. It is ARITHMETIC over strings
+#   `vocab_key` has already folded, so it carries no rule: the threshold test, the
+#   prefix branch and the part-word veto stay here, beside the signpost lexicon that
+#   supplies the veto's words. The engine re-exports thin wrappers for the same
+#   reason it does for signposts - app code reads a rule from one module.
 
 
 @dataclass(frozen=True)
@@ -3867,6 +3874,52 @@ def fold_name(name: str) -> str:
     return _vendor_key(name)
 
 
+# The leet fold: a digit a person typed IN PLACE OF a letter. It only ever fires
+# inside a token that also contains a letter, so `v3llm00r` becomes `vellmoor`
+# while `bot 1`, `wave 5` and `set 0` stay exactly what they are. Mutation: fold
+# digits unconditionally and a part number, a wave number and a set number all
+# become words, which is the collision this table's letter test exists to prevent.
+_LEET_FOLD = str.maketrans({
+    "3": "e", "0": "o", "1": "l", "5": "s", "7": "t", "4": "a", "8": "b", "9": "g",
+})
+
+
+def vocab_key(name: str) -> str:
+    """The SUGGESTION key: `_vendor_key` plus the leet fold, and nothing else.
+
+    This is NOT `fold_name` and must never become it. `_vendor_key` keys PLACEMENT -
+    `LibraryVocabulary.makers`/`systems`/`rejected`/`aliases`, `_key_in`,
+    `_token_prefix`, `_variant_reason`, `placement_variants` and `placement()` - and a
+    `1 -> l` in that fold would collide `Bot 1` with `Bot L`, and `Wave 5` with
+    `Wave S`, inside product and part names, across every placement rule. A digit is a
+    typo for a letter in the name of a COMPANY; it is a number in the name of a
+    release.
+
+    Three things use this key and no more: the `maker_vocabulary` suggestions
+    collapse, the suggestion-row identity in `vocabulary_service` (which is where the
+    rename/add duplicate checks and a refused pair's key live, all of them suggestion
+    facts), and the similarity keys. Everything that decides WHERE a row goes keeps
+    reading `fold_name`.
+
+    Idempotent and lossless: `vocab_key(vocab_key(x)) == vocab_key(x)` because the
+    fold only ever produces letters, and the original spelling is never discarded -
+    the key is a comparison, and the spelling the tree used rides beside it.
+
+    Mutation: apply the fold to placement and a `Wave 5` folder is filed as `wave s`
+    one release after it worked; apply it to a pure numeric token and `Bot 1` becomes
+    `bot l`, which is a different maker's name rather than a mistyping of this one.
+    """
+    key = _vendor_key(name)
+    if not key:
+        return key
+    folded: List[str] = []
+    for token in key.split():
+        if any("a" <= char <= "z" for char in token):
+            token = token.translate(_LEET_FOLD)
+        folded.append(token)
+    return " ".join(folded)
+
+
 def vendor_prefix(name: str) -> Optional[str]:
     """The leading token run of an entry name, as display text, or None.
 
@@ -3979,6 +4032,67 @@ def signpost_best_run(runs, signposts=None) -> Optional[dict]:
     return maker_signposts.best_run(runs, signposts)
 
 
+def similarity_score(left: str, right: str) -> float:
+    """Jaro-Winkler over two ALREADY-FOLDED keys; the engine's one door onto it.
+
+    `name_similarity` holds the arithmetic and this holds the policy, so app code that
+    wants a score asks the engine and cannot accidentally compare raw spellings: the
+    keys are `vocab_key` output by contract.
+    """
+    return name_similarity.jaro_winkler(left, right)
+
+
+def similar_name_pairs(keys: Sequence[str]) -> List[Tuple[str, str]]:
+    """Every pair of folded keys the similarity walk compares, blocked and capped.
+
+    Re-exported for the same reason the signpost wrappers are: a router must not have
+    to know that a sibling module owns the blocking rule.
+    """
+    return name_similarity.blocked_pairs(list(keys))
+
+
+def name_pair_proposals(keys, signposts=None) -> List[dict]:
+    """The pairs worth showing a PERSON, with why. Never applied, only proposed.
+
+    A pair survives when it is STRUCTURALLY one name grown by a word (`prefix`), or
+    when it is spelled almost the same AND shares a token. The two branches exist
+    because neither alone is enough: `grimhollow` / `grim hollow forge` scores 0.9176,
+    under `THRESHOLD`, and `moth studios` / `moth studio` clears the score but is only
+    a prefix pair by accident of the suffix - a person must be shown both.
+
+    The veto is the part-word rule: when the pair is a prefix pair whose ONLY added
+    tokens are signpost NEGATIVES, the longer name is one name plus a piece of scenery
+    (`grimhollow` / `grimhollow terrain`), which is a product, not a second spelling.
+    The lexicon lives here rather than in `name_similarity` because a part word is
+    language knowledge, and the engine is the one place this module's rules are read.
+
+    Ordered as `similar_name_pairs` produced it, so two runs over one key set give one
+    list. Mutation: apply a proposal instead of returning it and a machine renames a
+    library on a score; drop the veto and every maker's terrain folder becomes a
+    duplicate-name question.
+    """
+    signposts = maker_signposts.DEFAULT_SIGNPOSTS if signposts is None else signposts
+    proposals: List[dict] = []
+    for left, right in similar_name_pairs(sorted(keys)):
+        prefix = name_similarity.is_prefix_pair(left, right)
+        score = name_similarity.jaro_winkler(left, right)
+        overlap = name_similarity.token_overlap(left, right)
+        if not prefix and not (score >= name_similarity.THRESHOLD and overlap >= name_similarity.OVERLAP_FLOOR):
+            continue
+        extras = name_similarity.extra_tokens(left, right)
+        if extras and all(token in signposts.negative for token in extras):
+            continue
+        proposals.append({
+            "left": left,
+            "right": right,
+            "score": round(score, 4),
+            "overlap": round(overlap, 4),
+            "prefix": prefix,
+            "extra_tokens": extras,
+        })
+    return proposals
+
+
 def scan_levels(root: str, *, max_depth: int = PLACEMENT_SCAN_DEPTH) -> List[dict]:
     """One bounded read-only walk, one record per visited directory.
 
@@ -4037,6 +4151,39 @@ def _twin_archive(entry: dict, directory_names: AbstractSet[str]) -> bool:
 _SUGGESTION_TIER = {"documented": 0, "tree": 1}
 
 
+def _suggested_canonical(spellings: Dict[str, int]) -> str:
+    """The spelling to show as the name of one collapsed suggestion.
+
+    Most witnesses wins; a tie goes to the spelling that is NOT all caps; a remaining
+    tie goes to the FIRST SEEN, because only a strict improvement replaces the current
+    best. That order is the operator's ranking, not a machine's: the spelling the tree
+    used most often is the name, and when two spellings were used equally the shouty
+    one is a formatting accident rather than evidence - `MOTH STUDIOS` three times and
+    `moth studios` three times is one name typed two ways, and the lowercase one is
+    what a person wrote deliberately.
+
+    Insertion order IS first seen: `spellings` is built by adding each level's
+    spellings in walk order, so the earliest spelling of the first level that used it
+    is at the front. Mutation: sort by casefold and the first-seen tie-break disappears
+    into alphabetical order, which puts `Wave 5` before `wave 5` for no reason at all;
+    prefer all caps and every collapsed name is shouted.
+    """
+    best = ""
+    best_count = -1
+    for spelling, count in spellings.items():
+        if count > best_count:
+            best, best_count = spelling, count
+            continue
+        if count == best_count and _is_all_caps(best) and not _is_all_caps(spelling):
+            best, best_count = spelling, count
+    return best
+
+
+def _is_all_caps(spelling: str) -> bool:
+    """True when a spelling has at least one letter and is written entirely in caps."""
+    return any(char.isalpha() for char in spelling) and spelling == spelling.upper()
+
+
 def _suggestion_order(item: Tuple[str, dict]) -> tuple:
     key, record = item
     signpost = record["signpost"]
@@ -4092,20 +4239,27 @@ def maker_vocabulary(
 
     `suggestions` is the COLLAPSED, signpost-ranked view of what is worth proposing:
     one record per NAME rather than per overlapping token run, which is what turns
-    eleven runs into five names. It never replaces `candidates`, which still lists
+    eleven runs into five names - and a NAME here is `vocab_key`'s idea of one, so the
+    leet spelling `v3llm00r forge` and the plain `vellmoor forge` are ONE record whose
+    witness counts add. That collapse is OUTPUT-ONLY: `makers` and `candidates` are
+    built above, in FOLD space, and never read this list, so `placement()` cannot move
+    one row because of it. `suggestions` never replaces `candidates`, which still lists
     every honest run; the ranking lives here and only here, a category run is dropped
     from THIS list and nowhere else, and the order is tier, then signpost points, then
     witnesses, then fewest tokens, then name. `suggest()` writes from this list while
     `placement()` keeps reading `makers`/`candidates` only, so the ranking can never
     move a file. Mutation: rank `candidates` itself and the queue collapses but
-    `_container_half`/`placement()` start reading a scored list.
+    `_container_half`/`placement()` start reading a scored list; collapse in FOLD space
+    and a placement key gains a `1 -> l` fold the folder tree does not have.
 
     Every suggestion is a run this tree SHOWED, under the spelling the tree used.
     Record fields are `canonical`, `count`, `twins_ignored`, `where`, `tier`
-    (`documented`/`tree`), `signpost` (the annotation PARTS, never a sentence) and
-    `evidence`. A run the caller's `documented` set names is kept below the floor -
-    one of the two things a document buys here, the other being its tier - because
-    the floor keeps a COINCIDENCE out and a document is not one.
+    (`documented`/`tree`), `signpost` (the annotation PARTS, never a sentence),
+    `evidence`, `vendor_keys` (the fold-space keys this record collapsed) and
+    `spellings` (spelling -> witness count, summed across the group). A run the
+    caller's `documented` set names is kept below the floor - one of the two things a
+    document buys here, the other being its tier - because the floor keeps a
+    COINCIDENCE out and a document is not one.
     """
     tunables = tunables.effective()
     floor = tunables.min_siblings
@@ -4226,13 +4380,20 @@ def maker_vocabulary(
         )
         candidates[key] = record
 
-    suggestions: Dict[str, dict] = {}
-    # ONLY a run the tree actually showed, never a bare key from `documented`. A
-    # documented name that no run here matched has no spelling, no witness count and
-    # no place, so emitting it would put a folded lowercase key in front of the
-    # operator as a name ("grimhollow") with nothing behind it. What `documented`
-    # buys instead is the FLOOR BYPASS above: when the document names the run this
-    # tree showed two of, that run is proposed under the spelling the tree used.
+    # TWO steps, and the split is the invariant: the first keeps every filter in the
+    # FOLD space (`library.rejected` keys placement and `suggest()` writes rows from
+    # this list), and only the second collapses into the SUGGESTION space. Nothing
+    # here can move a file - `makers`/`candidates` above were built already and are
+    # not read again.
+    #
+    # Step 1: one candidate record per vendor key, exactly as before. ONLY a run the
+    # tree actually showed, never a bare key from `documented`: a documented name that
+    # no run here matched has no spelling, no witness count and no place, so emitting
+    # it would put a folded lowercase key in front of the operator as a name
+    # ("grimhollow") with nothing behind it. What `documented` buys instead is the
+    # FLOOR BYPASS above: when the document names the run this tree showed two of,
+    # that run is proposed under the spelling the tree used.
+    suggested_records: Dict[str, dict] = {}
     for key in sorted(suggested_groups):
         if key in library.rejected:
             continue
@@ -4240,18 +4401,65 @@ def maker_vocabulary(
         annotation = signpost_annotation(key.split(), signposts)
         if annotation["category"]:
             continue
-        spellings = sorted(record["spellings"].items(), key=lambda item: (-item[1], item[0].casefold(), item[0]))
-        suggestions[key] = {
-            "canonical": library.maker_display(key) or (spellings[0][0] if spellings else key),
-            "count": record["count"],
-            "twins_ignored": record["twins"],
-            "where": suggested_places.get(key, []),
+        suggested_records[key] = {
+            "record": record,
+            "annotation": annotation,
             "tier": "documented" if key in documented else "tree",
-            "signpost": annotation,
-            "evidence": (
-                f"{record['count']} distinct drop(s) share this run; the signpost score is "
+        }
+    # Step 2: collapse those by `vocab_key`, ONE output record per name a person would
+    # call one name. `v3llm00r forge` and `vellmoor forge` are two vendor keys and one
+    # suggestion, and the witness counts ADD (6 + 3 -> 9): the operator is being told
+    # how many drops stand behind the name, not behind one of its spellings.
+    grouped: Dict[str, List[str]] = {}
+    for key in sorted(suggested_records):
+        grouped.setdefault(vocab_key(key), []).append(key)
+    suggestions: Dict[str, dict] = {}
+    for name_key, members in grouped.items():
+        spellings: Dict[str, int] = {}
+        count = 0
+        twins = 0
+        where: List[str] = []
+        documented_member = False
+        for key in members:
+            item = suggested_records[key]
+            count += item["record"]["count"]
+            twins += item["record"]["twins"]
+            documented_member = documented_member or item["tier"] == "documented"
+            for spelling, seen in item["record"]["spellings"].items():
+                spellings[spelling] = spellings.get(spelling, 0) + seen
+            for path in suggested_places.get(key, []):
+                if path not in where and len(where) < 5:
+                    where.append(path)
+        annotation = signpost_annotation(name_key.split(), signposts)
+        # The display name is the FIRST member that resolves: `maker_display` reads the
+        # alias map in FOLD space, and a collapsed group's vocab key need not be one of
+        # its vendor keys at all, so asking it about `name_key` could resolve nothing
+        # while a member resolves fine.
+        display = None
+        for key in members:
+            display = library.maker_display(key)
+            if display:
+                break
+        evidence = (
+            f"{count} distinct drop(s) share this run; the signpost score is "
+            f"{annotation['points']}"
+        )
+        if len(members) > 1:
+            evidence = (
+                f"{count} distinct drop(s) across {len(spellings)} spellings "
+                f"({', '.join(name for name, _ in spellings.items())}); the signpost score is "
                 f"{annotation['points']}"
-            ),
+            )
+        suggestions[name_key] = {
+            "canonical": display or _suggested_canonical(spellings) or name_key,
+            "count": count,
+            "twins_ignored": twins,
+            "where": where,
+            "tier": "documented" if documented_member else "tree",
+            "signpost": annotation,
+            "evidence": evidence,
+            "vendor_keys": list(members),
+            "spellings": dict(spellings),
         }
     ordered = dict(sorted(suggestions.items(), key=_suggestion_order))
     return {"makers": makers, "candidates": candidates, "suggestions": ordered}

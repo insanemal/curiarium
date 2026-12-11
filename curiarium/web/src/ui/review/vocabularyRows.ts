@@ -95,6 +95,27 @@ export function impactSentence(row: VocabularyRow): string {
   return `Confirming ${row.name} would propose ${rows} ${rowWord} and move ${moves} (${formatBytes(bytes)}).`;
 }
 
+/** How many spellings one name already covers: the canonical spelling plus
+ *  every alias stored beside it. */
+export function spellingCount(row: VocabularyRow): number {
+  return 1 + row.aliases.length;
+}
+
+/**
+ * The Name cell's label: the canonical spelling, with its spelling count beside
+ * it when the row covers more than one.
+ *
+ * A row is ONE name with two spellings, not two rows. The server never sends the
+ * label; it is derived here from `canonical_name` and `aliases`, so the wire
+ * carries facts and the sentence has exactly one home. A row with a single
+ * spelling shows only its name - "(1 spelling)" would be noise on every row.
+ */
+export function spellingSentence(row: VocabularyRow): string {
+  const count = spellingCount(row);
+  if (count === 1) return row.canonical_name;
+  return `${row.canonical_name} (${count} spellings)`;
+}
+
 /** Why the server ranked a name where it did, in the operator's words.
  *
  * The number is the server's; the sentence is this module's. Nothing here re-derives

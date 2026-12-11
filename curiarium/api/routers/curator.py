@@ -41,6 +41,7 @@ from schemas import (
     VocabularyDecisionOut,
     VocabularyImpactOut,
     VocabularyListOut,
+    VocabularyProposalsOut,
     VocabularySuggestIn,
     VocabularySuggestOut,
     VocabularyUndoIn,
@@ -161,6 +162,56 @@ def vocabulary_queue(
         return rows
 
 
+@router.get("/curator/vocabulary/proposals", response_model=VocabularyProposalsOut)
+def vocabulary_proposals(_: Optional[AuthContext] = Depends(require_read)):
+    """Pairs of suggested names that look like the same name, and what a merge would move.
+
+    It reads this library's rows and ONE settings list, and walks nothing: opening the
+    panel costs one query per kind plus one BATCHED impact per kind, on any size of
+    library, because `impact_map` decides the library once and previews every name
+    against it.
+
+    A pair is a QUESTION. Accepting it posts a `merge`; refusing it posts
+    `reject_pair`; neither happens here, and this route writes nothing.
+
+    The answer is never a placement change either. A proposal that is accepted merges
+    the two ROWS, and that merge is undoable with `POST /curator/vocabulary/undo`. The
+    two move counts are the ones a CONFIRM of each name would produce, computed from
+    cached facts - `would_move` for the files, `would_move_rows` for the catalogue rows
+    - so the panel can say "would move N rows" before anyone clicks.
+
+    A refused pair is stored in `curator.rejected_name_pairs`, which is capped at 1000
+    and FIFO-PRUNED: on a library that accumulates more than a thousand refusals the
+    very oldest ones can be proposed again. That is the documented cost of keeping the
+    list in a bounded settings blob, and it is the one place "never proposed again"
+    does not hold absolutely.
+    """
+    with Session(engine) as session:
+        answer = vocabulary_service.proposals(session)
+        # The impact seam lives HERE, not in the service: `placement_service` imports
+        # `vocabulary_service`, so asking for an impact from inside it would be an
+        # import cycle. One batch call per kind, because `impact_map` decides the
+        # library once and previews each name against it.
+        names_by_kind: dict = {}
+        for pair in answer["pairs"]:
+            names = names_by_kind.setdefault(pair["kind"], [])
+            for name in pair["names"]:
+                if name not in names:
+                    names.append(name)
+        impacts = {
+            kind: placement_service.impact_map(session, kind=kind, names=names)
+            for kind, names in names_by_kind.items()
+        }
+        for pair in answer["pairs"]:
+            measured = impacts.get(pair["kind"], {})
+            entries = [
+                measured.get(proposal_engine.fold_name(name)) or {} for name in pair["names"]
+            ]
+            pair["would_move"] = sum(int(entry.get("moves") or 0) for entry in entries)
+            pair["would_move_rows"] = sum(int(entry.get("rows") or 0) for entry in entries)
+        return answer
+
+
 @router.get("/curator/vocabulary/impact", response_model=VocabularyImpactOut)
 def vocabulary_impact(
     kind: str = Query("maker"),
@@ -213,11 +264,13 @@ def vocabulary_decision(
     request: Request,
     context: Optional[AuthContext] = Depends(require_contribute),
 ):
-    """Apply one of the six decisions as an audited batch.
+    """Apply one of the seven decisions as an audited batch.
 
     The batch id is the undo handle: every row the decision touched is recorded with
     its `before` and `after`, so `POST /curator/vocabulary/undo` replays a record
-    instead of guessing what the operator meant.
+    instead of guessing what the operator meant. `reject_pair` is the seventh and the
+    only one that moves no row: it records that two names are NOT the same name, in
+    the one settings row the proposals panel listens to.
     """
     try:
         with Session(engine) as session:

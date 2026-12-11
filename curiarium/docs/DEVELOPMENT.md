@@ -496,10 +496,12 @@ and never what is THERE:
 
 The rows live in `maker` and `system` (migration 22, seeded with NOTHING) and are
 owned by `curiarium/api/vocabulary_service.py`: `load`, `revision`, `suggest`, and the
-six decisions `confirm`/`rename`/`merge`/`split`/`reject`/`add`, each one audited
-batch with a `before`/`after` per row so `undo` is a replay. The review queue is
-`GET /curator/vocabulary` + `.../impact` (a preview computed from CACHED facts, marked
-`hypothetical`, never handed to a pass) + the three mutating doors.
+seven decisions `confirm`/`rename`/`merge`/`split`/`reject`/`add`/`reject_pair`, each
+one an audited batch with a `before`/`after` per row so `undo` is a replay. The review
+queue is `GET /curator/vocabulary` + `.../impact` (a preview computed from CACHED facts,
+marked `hypothetical`, never handed to a pass) + `.../proposals` (pairs of suggested
+names that look like one name, each a QUESTION with both spellings and both witness
+counts) + the three mutating doors.
 
 What stays in the engine, because it is generic LANGUAGE knowledge rather than a
 library's contents: `MAKER_STOPWORDS` (packaging words like `Supported`, `Bonus Set`,
@@ -515,11 +517,20 @@ the words a particular library adds are that library's data (`curator.signpost_w
 and `curator.signpost_anti_words`, edited on the Curator settings screen). The module imports
 nothing on purpose: `tests/test_proposal_engine.py` proves both halves - that the
 lexicon imports nothing and that the engine's only app imports are `extension_policy`,
-`maker_signposts` and `systems`. It ranks and annotates ONLY: `maker_vocabulary()`
+`maker_signposts`, `name_similarity` and `systems`. It ranks and annotates ONLY: `maker_vocabulary()`
 emits a third accumulator, `suggestions`, beside `makers` and `candidates`, and
 `placement()` never reads it. `suggest()` writes from the collapsed list and is
 upsert-only, so a name it stops proposing keeps its `suggested` row until the operator
 rejects it.
+
+The similarity arithmetic is the second zero-import sibling, `curiarium/api/name_similarity.py`:
+Jaro-Winkler, token overlap, the structural prefix test and the blocked pair walk are
+arithmetic and shape, not policy, so they live beside `maker_signposts` and import
+nothing at all (proven mechanically in `tests/test_name_similarity.py`). The engine owns
+every RULE that reads it - which pairs are proposed, the part-word veto, the operator's
+spelling - because a threshold is a decision about this application's names. And the
+fold it compares is `vocab_key`, the SUGGESTION key, never `fold_name`: the leet fold
+would collide `Bot 1` with `Bot L` inside every placement rule.
 
 A confirmed name outranks the packaging filter: `_sibling_run` reads a confirmed key
 as a run even when `maker_tokens` would refuse it (a maker whose name carries `the` or

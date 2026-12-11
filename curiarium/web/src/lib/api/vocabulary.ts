@@ -76,14 +76,46 @@ export type VocabularyList = {
   counts: { suggested: number; confirmed: number; rejected: number };
 };
 
+/** One pair of suggested names that look like the same name, and what merging
+ *  them would move.
+ *
+ * It is a QUESTION, not an applied decision: `names` are the two spellings a
+ *  person is deciding about, `ids` the rows behind them (so accepting the pair
+ *  can name the merge without a second read), and `why` is the server's own
+ *  sentence. Every number here came from rows already stored; nothing was
+ *  measured for the question. */
+export type VocabularyProposal = {
+  kind: VocabularyKind;
+  ids: number[];
+  names: string[];
+  keys: string[];
+  witnesses: number[];
+  score: number;
+  prefix: boolean;
+  extra_tokens: string[];
+  both_witnessed_disjoint: boolean;
+  would_move: number;
+  would_move_rows: number;
+  why: string;
+};
+
+/** Every pair the panel has to ask about, and the revision it read. */
+export type VocabularyProposals = {
+  revision: string;
+  pairs: VocabularyProposal[];
+};
+
 /** The decision the queue posts. Each variant names the kind it acts on, so the
- *  server never has to infer one from the ids. */
+ *  server never has to infer one from the ids. `reject_pair` is the one decision
+ *  that moves no row: it records that two spellings are different names, so the
+ *  pair is not offered again until that list is undone. */
 export type VocabularyDecision =
   | { action: "confirm"; kind: VocabularyKind; ids: number[] }
   | { action: "reject"; kind: VocabularyKind; ids: number[] }
   | { action: "rename"; kind: VocabularyKind; id: number; canonical_name: string }
   | { action: "merge"; kind: VocabularyKind; ids: number[]; canonical_name: string }
   | { action: "split"; kind: VocabularyKind; id: number; names: string[] }
+  | { action: "reject_pair"; kind: VocabularyKind; names: string[] }
   | {
       action: "add";
       kind: VocabularyKind;
@@ -117,6 +149,16 @@ export type VocabularyUndoResult = {
 export async function fetchVocabulary(): Promise<VocabularyList> {
   const res = await fetch(`${apiBase()}/curator/vocabulary`, { headers: authHeaders() });
   assertOk(res, "Failed to load the vocabulary queue");
+  return res.json();
+}
+
+/** The pairs the panel asks a person about: two spellings of one name, both
+ *  witness counts, and what a merge would move. */
+export async function fetchVocabularyProposals(): Promise<VocabularyProposals> {
+  const res = await fetch(`${apiBase()}/curator/vocabulary/proposals`, {
+    headers: authHeaders(),
+  });
+  assertOk(res, "Failed to load the name pairs");
   return res.json();
 }
 

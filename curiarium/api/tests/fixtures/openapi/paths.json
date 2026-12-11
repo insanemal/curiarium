@@ -2068,7 +2068,7 @@
   },
   "/curator/vocabulary/decision": {
     "post": {
-      "description": "Apply one of the six decisions as an audited batch.\n\nThe batch id is the undo handle: every row the decision touched is recorded with\nits `before` and `after`, so `POST /curator/vocabulary/undo` replays a record\ninstead of guessing what the operator meant.",
+      "description": "Apply one of the seven decisions as an audited batch.\n\nThe batch id is the undo handle: every row the decision touched is recorded with\nits `before` and `after`, so `POST /curator/vocabulary/undo` replays a record\ninstead of guessing what the operator meant. `reject_pair` is the seventh and the\nonly one that moves no row: it records that two names are NOT the same name, in\nthe one settings row the proposals panel listens to.",
       "operationId": "vocabulary_decision_curator_vocabulary_decision_post",
       "requestBody": {
         "content": {
@@ -2177,6 +2177,30 @@
         }
       ],
       "summary": "Vocabulary Impact"
+    }
+  },
+  "/curator/vocabulary/proposals": {
+    "get": {
+      "description": "Pairs of suggested names that look like the same name, and what a merge would move.\n\nIt reads this library's rows and ONE settings list, and walks nothing: opening the\npanel costs one query per kind plus one BATCHED impact per kind, on any size of\nlibrary, because `impact_map` decides the library once and previews every name\nagainst it.\n\nA pair is a QUESTION. Accepting it posts a `merge`; refusing it posts\n`reject_pair`; neither happens here, and this route writes nothing.\n\nThe answer is never a placement change either. A proposal that is accepted merges\nthe two ROWS, and that merge is undoable with `POST /curator/vocabulary/undo`. The\ntwo move counts are the ones a CONFIRM of each name would produce, computed from\ncached facts - `would_move` for the files, `would_move_rows` for the catalogue rows\n- so the panel can say \"would move N rows\" before anyone clicks.\n\nA refused pair is stored in `curator.rejected_name_pairs`, which is capped at 1000\nand FIFO-PRUNED: on a library that accumulates more than a thousand refusals the\nvery oldest ones can be proposed again. That is the documented cost of keeping the\nlist in a bounded settings blob, and it is the one place \"never proposed again\"\ndoes not hold absolutely.",
+      "operationId": "vocabulary_proposals_curator_vocabulary_proposals_get",
+      "responses": {
+        "200": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VocabularyProposalsOut"
+              }
+            }
+          },
+          "description": "Successful Response"
+        }
+      },
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ],
+      "summary": "Vocabulary Proposals"
     }
   },
   "/curator/vocabulary/suggest": {

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 
 import type {
@@ -114,6 +114,25 @@ function actionsCell(name: string): HTMLElement {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
+});
+
+/**
+ * The suggested tab mounts the possible-duplicates panel, which owns its own
+ * read. Answering it here keeps the suite off the network guard; this file cares
+ * about the QUEUE, so an empty pair list is the whole answer it needs.
+ */
+beforeEach(() => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ revision: "r1", pairs: [] }),
+      text: async () => "",
+      headers: new Headers(),
+    })),
+  );
 });
 
 describe("VocabularyReviewView", () => {
@@ -316,6 +335,35 @@ describe("VocabularyReviewView", () => {
     ).toBeNull();
     // The names, their evidence and their impact are still read.
     expect(screen.getByText("Grimhollow Forge")).toBeTruthy();
+  });
+
+  it("shows how many spellings a name already covers in the Name cell", () => {
+    const list: VocabularyList = {
+      revision: "r1",
+      makers: [
+        makeRow({
+          id: 7,
+          name: "Moth Studio",
+          canonical_name: "Moth Studio",
+          aliases: ["MOTH Studios"],
+        }),
+      ],
+      systems: [],
+      counts: { suggested: 1, confirmed: 0, rejected: 0 },
+    };
+    renderView(makeState({ list }));
+
+    expect(within(row("Moth Studio (2 spellings)")).getByText("Moth Studio (2 spellings)")).toBeTruthy();
+  });
+
+  it("mounts the possible-duplicates panel on the suggested tab only", () => {
+    renderView();
+
+    expect(screen.getByRole("region", { name: "Possible duplicate names" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("radio", { name: "Confirmed" }));
+
+    expect(screen.queryByRole("region", { name: "Possible duplicate names" })).toBeNull();
   });
 
   it("says a failed decision out loud without blaming the rows", () => {

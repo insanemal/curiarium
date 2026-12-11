@@ -23,6 +23,8 @@ __all__ = [
   "VocabularyImpactEntryOut",
   "VocabularyImpactOut",
   "VocabularyListOut",
+  "VocabularyProposalOut",
+  "VocabularyProposalsOut",
   "VocabularyRowOut",
   "VocabularySignpostOut",
   "VocabularySuggestIn",
@@ -110,6 +112,35 @@ class VocabularyImpactOut(BaseModel):
   impact: List[VocabularyImpactEntryOut] = []
 
 
+class VocabularyProposalOut(BaseModel):
+  """One pair of suggested names that look like the same name, and what it would move.
+
+  Nothing here is applied. It is the question the panel asks a person, and every
+  number on it was computed from rows already stored. `ids` are the ROWS behind the
+  two names, so accepting the pair can name them without a second read; `names` are
+  the spellings a person is deciding about, and `why` is the sentence that says what
+  the two have in common.
+  """
+
+  kind: str
+  ids: List[int] = []
+  names: List[str] = []
+  keys: List[str] = []
+  witnesses: List[int] = []
+  score: float = 0.0
+  prefix: bool = False
+  extra_tokens: List[str] = []
+  both_witnessed_disjoint: bool = False
+  would_move: int = 0
+  would_move_rows: int = 0
+  why: str = ""
+
+
+class VocabularyProposalsOut(BaseModel):
+  revision: str
+  pairs: List[VocabularyProposalOut] = []
+
+
 class VocabularySuggestIn(BaseModel):
   """A suggestion run may be scoped to a subtree; empty means the whole library."""
 
@@ -122,11 +153,12 @@ class VocabularySuggestOut(BaseModel):
 
 
 class VocabularyDecisionIn(BaseModel):
-  """One of the six decisions. The unused fields are ignored per action.
+  """One of the seven decisions. The unused fields are ignored per action.
 
   `confirm`/`reject` take `ids`; `rename` takes `id` + `canonical_name`; `merge`
   takes `ids` + `canonical_name`; `split` takes `id` + `names`; `add` takes
-  `canonical_name` (+ `aliases`, and `maker` for a system).
+  `canonical_name` (+ `aliases`, and `maker` for a system); `reject_pair` takes the
+  two SPELLINGS in `names` and nothing else.
   """
 
   action: str

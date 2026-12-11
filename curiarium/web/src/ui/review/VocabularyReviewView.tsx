@@ -15,6 +15,7 @@ import Panel from "../primitives/Panel";
 import Segmented from "../primitives/Segmented";
 import ReviewQueueView from "./ReviewQueueView";
 import VocabularyBulkBar from "./VocabularyBulkBar";
+import VocabularyProposals from "./VocabularyProposals";
 import { describeQueueCount } from "./useReviewCounts";
 import { useVocabulary, type VocabularyState } from "./useVocabulary";
 import {
@@ -25,6 +26,7 @@ import {
   sortByHint,
   sortByImpact,
   sortByName,
+  spellingSentence,
   toggle,
   visibleRows,
 } from "./vocabularyRows";
@@ -105,7 +107,13 @@ function SelfLoadingVocabularyView({
   onUnauthorized,
 }: Omit<Props, "state">): React.ReactElement {
   const state = useVocabulary({ enabled: true, onUnauthorized });
-  return <VocabularyQueueBody state={state} canContribute={canContribute} />;
+  return (
+    <VocabularyQueueBody
+      state={state}
+      canContribute={canContribute}
+      onUnauthorized={onUnauthorized}
+    />
+  );
 }
 
 /**
@@ -123,7 +131,13 @@ export default function VocabularyReviewView({
   onUnauthorized,
 }: Props): React.ReactElement {
   if (state !== undefined) {
-    return <VocabularyQueueBody state={state} canContribute={canContribute} />;
+    return (
+      <VocabularyQueueBody
+        state={state}
+        canContribute={canContribute}
+        onUnauthorized={onUnauthorized}
+      />
+    );
   }
   return (
     <SelfLoadingVocabularyView
@@ -136,9 +150,11 @@ export default function VocabularyReviewView({
 function VocabularyQueueBody({
   state,
   canContribute,
+  onUnauthorized,
 }: {
   state: VocabularyState;
   canContribute: boolean;
+  onUnauthorized?: () => void;
 }): React.ReactElement {
   const [kind, setKind] = React.useState<VocabularyKind>("maker");
   const [status, setStatus] = React.useState<VocabularyStatus>("suggested");
@@ -329,9 +345,9 @@ function VocabularyQueueBody({
                 <td className="is-name">
                   <div className="flex flex-col gap-0.5">
                     <span className="n" title={row.canonical_name}>
-                      {row.name}
+                      {spellingSentence(row)}
                       {row.canonical_name !== row.name && (
-                        <span className="opacity-70"> → {row.canonical_name}</span>
+                        <span className="opacity-70"> (suggested as {row.name})</span>
                       )}
                     </span>
                     <span className="text-2xs" style={{ color: "var(--mv-text-subtle)" }}>
@@ -506,6 +522,15 @@ function VocabularyQueueBody({
             </Button>
           </div>
         </Panel>
+      )}
+
+      {status === "suggested" && (
+        <VocabularyProposals
+          enabled
+          canContribute={canContribute}
+          onUnauthorized={onUnauthorized}
+          onDecided={() => void state.refresh()}
+        />
       )}
 
       {canContribute && (

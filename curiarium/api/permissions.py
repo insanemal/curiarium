@@ -284,6 +284,9 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     # The vocabulary review queue is a read of this library's own rows, and an
     # impact preview is a pure computation over cached facts. Neither moves a byte.
     ("GET", "/curator/vocabulary"): READ,
+    # Pairs of suggested names that look like the same name: rows and one settings
+    # list read, nothing written and nothing walked.
+    ("GET", "/curator/vocabulary/proposals"): READ,
     ("GET", "/curator/vocabulary/impact"): READ,
     ("GET", "/project/{project_id}/assets"): READ,
     # A drift read: one prefix query over rows already registered, writing nothing.

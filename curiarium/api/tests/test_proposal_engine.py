@@ -171,7 +171,10 @@ ALLOWED_THIRD_PARTY = {"pypdf", "py7zr"}
 # `systems` is the catalogue system vocabulary (`Mf-e2ro`), admitted on the same
 # terms: it imports only the stdlib `json`, and that is proved mechanically by
 # `tests/test_system_names.py` rather than taken on trust.
-ALLOWED_APP_MODULES = {"extension_policy", "maker_signposts", "systems"}
+# `name_similarity` is the third zero-import sibling (`Mf-qkkg`): Jaro-Winkler and the
+# blocked pair walk, admitted on exactly the same terms as `maker_signposts`, and
+# proved mechanically by `test_name_similarity.py::test_the_sibling_imports_nothing`.
+ALLOWED_APP_MODULES = {"extension_policy", "maker_signposts", "name_similarity", "systems"}
 
 
 def test_the_engine_imports_no_app_module() -> None:

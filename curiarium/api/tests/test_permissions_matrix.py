@@ -606,6 +606,13 @@ def call_vocabulary(client: TestClient, headers: dict[str, str], ids: Ids, monke
     return client.get("/curator/vocabulary", headers=headers)
 
 
+def call_vocabulary_proposals(client: TestClient, headers: dict[str, str], ids: Ids, monkeypatch: pytest.MonkeyPatch) -> Response:
+    # Pairs of suggested names that look like one name: rows read and one settings list
+    # read, nothing written and nothing walked (a fresh install has no rows, so the
+    # sweep answers an empty pair list, which is the truth).
+    return client.get("/curator/vocabulary/proposals", headers=headers)
+
+
 def call_vocabulary_impact(client: TestClient, headers: dict[str, str], ids: Ids, monkeypatch: pytest.MonkeyPatch) -> Response:
     return client.get("/curator/vocabulary/impact?kind=maker&name=Kestrel+Works", headers=headers)
 
@@ -1262,6 +1269,7 @@ CALLS: dict[tuple[str, str], CallSpec] = {
     ("GET", "/creators"): call_creators,
     ("GET", "/systems"): call_systems,
     ("GET", "/curator/vocabulary"): call_vocabulary,
+    ("GET", "/curator/vocabulary/proposals"): call_vocabulary_proposals,
     ("GET", "/curator/vocabulary/impact"): call_vocabulary_impact,
     ("POST", "/curator/vocabulary/suggest"): call_vocabulary_suggest,
     ("POST", "/curator/vocabulary/decision"): call_vocabulary_decision,
@@ -1377,11 +1385,12 @@ EXPECTED_STATUS: dict[tuple[str, str], int] = {
     ("GET", "/tags"): 200,
     ("GET", "/creators"): 200,
     ("GET", "/systems"): 200,
-    # The vocabulary queue: two reads, three CONTRIBUTE decisions and the ADMIN
+    # The vocabulary queue: three reads, three CONTRIBUTE decisions and the ADMIN
     # tunables. The decision and the undo answer 422/404 for a permitted caller and
     # a row that does not exist, which is the point: the sweep asks "may this role
     # reach it", and the answer is a permission fact, not a data fact.
     ("GET", "/curator/vocabulary"): 200,
+    ("GET", "/curator/vocabulary/proposals"): 200,
     ("GET", "/curator/vocabulary/impact"): 200,
     ("POST", "/curator/vocabulary/suggest"): 200,
     ("POST", "/curator/vocabulary/decision"): 422,
@@ -1595,7 +1604,7 @@ def test_a_route_declared_on_the_app_instead_of_a_router_is_caught() -> None:
 
 
 def test_the_matrix_is_the_documented_size() -> None:
-    """The matrix is pinned at 108 routes - 11 public / 40 read / 25 contribute / 12 write / 20 admin.
+    """The matrix is pinned at 109 routes - 11 public / 41 read / 25 contribute / 12 write / 20 admin.
 
     A new route means updating this pin and docs/PERMISSIONS.md together. The
     per-level counts are pinned as well as the total on purpose: a route that
@@ -1636,19 +1645,20 @@ def test_the_matrix_is_the_documented_size() -> None:
     so it sits below WRITE) and two ADMIN tunables routes (GET and POST
     /settings/curator, because an operator's thresholds are settings like every
     other). So the total rose 101 -> 108, read 38 -> 40, contribute 22 -> 25 and
-    admin 18 -> 20.
+    admin 18 -> 20. Mf-qkkg adds one read, GET /curator/vocabulary/proposals, so
+    108 -> 109 and read 40 -> 41: the panel asks what the two names are and what a
+    merge would move, and it writes nothing.
     """
     counts = {
         level: len(keys_at(level))
         for level in (permissions.PUBLIC, permissions.READ, permissions.CONTRIBUTE, permissions.WRITE, permissions.ADMIN)
     }
-    # Mf-im8f adds the vocabulary queue and the tunables: five reads (the two queue
-    # reads plus the tunables GET ... ), so the split is spelled out below rather
-    # than guessed at.
-    assert len(permissions.ROUTE_PERMISSIONS) == 108, counts
+    # Mf-im8f adds the vocabulary queue and the tunables, and Mf-qkkg its proposals
+    # read: the split is spelled out below rather than guessed at.
+    assert len(permissions.ROUTE_PERMISSIONS) == 109, counts
     assert counts == {
         permissions.PUBLIC: 11,
-        permissions.READ: 40,
+        permissions.READ: 41,
         permissions.CONTRIBUTE: 25,
         permissions.WRITE: 12,
         permissions.ADMIN: 20,

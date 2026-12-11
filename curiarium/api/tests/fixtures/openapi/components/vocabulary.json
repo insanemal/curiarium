@@ -169,7 +169,7 @@
     "type": "object"
   },
   "VocabularyDecisionIn": {
-    "description": "One of the six decisions. The unused fields are ignored per action.\n\n`confirm`/`reject` take `ids`; `rename` takes `id` + `canonical_name`; `merge`\ntakes `ids` + `canonical_name`; `split` takes `id` + `names`; `add` takes\n`canonical_name` (+ `aliases`, and `maker` for a system).",
+    "description": "One of the seven decisions. The unused fields are ignored per action.\n\n`confirm`/`reject` take `ids`; `rename` takes `id` + `canonical_name`; `merge`\ntakes `ids` + `canonical_name`; `split` takes `id` + `names`; `add` takes\n`canonical_name` (+ `aliases`, and `maker` for a system); `reject_pair` takes the\ntwo SPELLINGS in `names` and nothing else.",
     "properties": {
       "action": {
         "title": "Action",
@@ -378,6 +378,111 @@
       "counts"
     ],
     "title": "VocabularyListOut",
+    "type": "object"
+  },
+  "VocabularyProposalOut": {
+    "description": "One pair of suggested names that look like the same name, and what it would move.\n\nNothing here is applied. It is the question the panel asks a person, and every\nnumber on it was computed from rows already stored. `ids` are the ROWS behind the\ntwo names, so accepting the pair can name them without a second read; `names` are\nthe spellings a person is deciding about, and `why` is the sentence that says what\nthe two have in common.",
+    "properties": {
+      "both_witnessed_disjoint": {
+        "default": false,
+        "title": "Both Witnessed Disjoint",
+        "type": "boolean"
+      },
+      "extra_tokens": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "title": "Extra Tokens",
+        "type": "array"
+      },
+      "ids": {
+        "default": [],
+        "items": {
+          "type": "integer"
+        },
+        "title": "Ids",
+        "type": "array"
+      },
+      "keys": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "title": "Keys",
+        "type": "array"
+      },
+      "kind": {
+        "title": "Kind",
+        "type": "string"
+      },
+      "names": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "title": "Names",
+        "type": "array"
+      },
+      "prefix": {
+        "default": false,
+        "title": "Prefix",
+        "type": "boolean"
+      },
+      "score": {
+        "default": 0.0,
+        "title": "Score",
+        "type": "number"
+      },
+      "why": {
+        "default": "",
+        "title": "Why",
+        "type": "string"
+      },
+      "witnesses": {
+        "default": [],
+        "items": {
+          "type": "integer"
+        },
+        "title": "Witnesses",
+        "type": "array"
+      },
+      "would_move": {
+        "default": 0,
+        "title": "Would Move",
+        "type": "integer"
+      },
+      "would_move_rows": {
+        "default": 0,
+        "title": "Would Move Rows",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "kind"
+    ],
+    "title": "VocabularyProposalOut",
+    "type": "object"
+  },
+  "VocabularyProposalsOut": {
+    "properties": {
+      "pairs": {
+        "default": [],
+        "items": {
+          "$ref": "#/components/schemas/VocabularyProposalOut"
+        },
+        "title": "Pairs",
+        "type": "array"
+      },
+      "revision": {
+        "title": "Revision",
+        "type": "string"
+      }
+    },
+    "required": [
+      "revision"
+    ],
+    "title": "VocabularyProposalsOut",
     "type": "object"
   },
   "VocabularyRowOut": {

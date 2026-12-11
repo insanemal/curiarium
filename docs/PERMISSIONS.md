@@ -259,7 +259,7 @@ are in
 
 ## The route matrix
 
-Paths are FastAPI templates exactly as declared. 108 routes: 11 public, 40 read,
+Paths are FastAPI templates exactly as declared. 109 routes: 11 public, 41 read,
 25 contribute, 12 write, 20 admin.
 
 The collection/instance templates are deliberately asymmetric: the collection is
@@ -321,6 +321,7 @@ vs `/folder/{folder_id}`. Match on the template, not on the noun.
 | GET    | `/curator/status`                       | the running engine triple, the pass budgets, and the last pass's cost and coverage; a pure local read |
 | GET    | `/curator/vocabulary`                   | this library's maker and system rows plus the queue's counts; rows read, nothing written |
 | GET    | `/curator/vocabulary/impact`            | what confirming a candidate would change, computed from cached facts only: no document is read and no archive opened |
+| GET    | `/curator/vocabulary/proposals`         | pairs of suggested names that look like the same name, with both spellings, both witness counts and what a merge would move; rows and one settings list read, nothing written |
 | GET    | `/bundles/detect`                       | the detection report, served from the Curator cache; writes nothing, resolves nothing, heals nothing: which directories are vendor bundles and what a create would make of each; writes nothing, resolves nothing, heals nothing |
 | GET    | `/snapshots`                           | lists the snapshots this volume has; reads the provider view, creates nothing |
 | GET    | `/snapshots/{name}/browse`             | browses one snapshot read-only; creates nothing |

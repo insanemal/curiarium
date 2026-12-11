@@ -11,17 +11,29 @@ confirms, and this module is where that data lives:
   a re-DECIDE (`STALE_VOCAB`) that opens no archive and re-reads no document;
 * `suggest()` proposes names the tree demonstrates and the operator has not decided,
   with the evidence and the witness count beside each one;
-* `confirm`/`rename`/`merge`/`split`/`reject`/`add` are the six decisions, each one
-  session, its rows, and an `audit.stage(...)` event carrying a `batch` id and the
-  `before`/`after` state so `undo()` can replay it.
+* `proposals()` shows the operator the pairs of SUGGESTED names that look like one
+  name, and what a merge would move - computed from rows only, applied by nobody;
+* `confirm`/`rename`/`merge`/`split`/`reject`/`add` are the six row decisions, and
+  `reject_pair` is the seventh: it records that two NAMES are not one name, in one
+  settings row, and changes no row at all. Each one session, its rows, and an
+  `audit.stage(...)` event carrying a `batch` id and the `before`/`after` state so
+  `undo()` can replay it.
 
-Two invariants that the tests pin, and that a change here must not break:
+Three invariants that the tests pin, and that a change here must not break:
 
 1. a REJECTED name is never proposed again - it is filtered at the SOURCE
    (`proposal_engine.maker_vocabulary` drops it), so it cannot appear in `suggest()`,
    in a placement candidate, or in an impact list;
 2. a SUGGESTED name is never in `load().makers`, so nothing the operator has not
-   agreed to can move a file.
+   agreed to can move a file;
+3. TWO KEY SPACES, and neither is allowed to grow into the other. `fold()` is the
+   PLACEMENT key (`LibraryVocabulary.makers`/`systems`/`rejected`/`aliases`,
+   `placement()`, every rule that decides where a file goes) and a leet fold in it
+   would collide `Bot 1` with `Bot L` inside product and part names. `vocab_key()` is
+   the SUGGESTION key - the fold plus the leet fold - and it is used by exactly three
+   things: the engine's suggestions collapse, suggestion-row identity here (the
+   duplicate checks and a refused pair's key included), and the similarity keys. A
+   row is keyed by the second; a decision is made in the first.
 
 A fresh database has zero makers and zero systems. Nothing here seeds one: the
 operator's own names are ordinary rows, added by them.
@@ -49,6 +61,20 @@ import settings_service
 
 KINDS: Tuple[str, ...] = ("maker", "system")
 STATUSES: Tuple[str, ...] = ("suggested", "confirmed", "rejected")
+
+# The pairs an operator has said are NOT the same name. ONE settings row, a JSON list
+# of "kind|key_a|key_b" with the two vocab keys sorted, oldest first. It is a settings
+# blob rather than a table because a refused pair changes no ROW: nothing about the
+# library's makers moved, only what the queue is allowed to ask again.
+#
+# Capped rather than unbounded: a cap the operator can read beats a blob that grows for
+# the life of the install. The cap is REAL TRUTH that contradicts "never proposed
+# again" for its oldest entries - the list is FIFO-pruned, so on a library that
+# accumulates more than a thousand refusals the very first ones can be asked about
+# once more. Stated here, in the route's docstring and in the CHANGELOG, because the
+# alternative is a promise this design cannot keep.
+REJECTED_PAIRS_KEY = "curator.rejected_name_pairs"
+REJECTED_PAIRS_MAX = 1000
 
 _MODEL = {"maker": models.VocabularyMaker, "system": models.VocabularySystem}
 
@@ -89,8 +115,37 @@ def _evidence(row) -> List[dict]:
 
 
 def fold(name: str) -> str:
-    """The engine's ONE normaliser, so a key here and a key there cannot disagree."""
+    """The engine's ONE normaliser, so a key here and a key there cannot disagree.
+
+    This is the PLACEMENT key and it stays exactly what it is: `LibraryVocabulary`
+    (makers, systems, rejected, aliases) is built from it, `placement()` decides on
+    it, and widening it here would move files. Mutation: fold a digit here and a
+    `Bot 1` folder is filed under `bot l`, which is a different maker entirely.
+    """
     return proposal_engine.fold_name(name)
+
+
+def vocab_key(name: str) -> str:
+    """The SUGGESTION key: the fold plus the leet fold, for suggestion rows only.
+
+    Two key spaces live in this module and they are not interchangeable. `fold()`
+    keys PLACEMENT; this keys the thing a person is asked to confirm. A row's
+    identity is a suggestion question - the operator typing `V3LLM00R Forge` beside a
+    row already called `Vellmoor Forge` is typing the same maker, and the fold alone
+    would answer "two makers" and recreate the duplicate the queue is there to
+    collapse.
+
+    It is a thin re-export rather than a second implementation so the engine and the
+    rows can never disagree about what one name is. Mutation: key rows on `fold()`
+    again and a leet twin inserts a second `suggested` row for a name the operator
+    has already been shown.
+    """
+    return proposal_engine.vocab_key(name)
+
+
+def _spellings(row) -> List[str]:
+    """Every spelling this row already covers: its canonical name and its aliases."""
+    return [row.canonical_name, *_aliases(row)]
 
 
 def load(session: Session, *, with_suggestions: bool = False) -> proposal_engine.LibraryVocabulary:
@@ -403,47 +458,89 @@ def _witness_places(record: dict) -> List[str]:
 
 
 def _upsert_suggestion(session: Session, kind: str, name: str, *, evidence: List[dict],
-                       witness_rows: int) -> bool:
-    """Create or refresh one `suggested` row; a decided row is never touched.
+                       witness_rows: int, aliases: Optional[List[str]] = None) -> bool:
+    """Create or refresh the ONE `suggested` row this name owns; never touch a decision.
 
-    Returns True when a NEW suggestion was added. A row the operator confirmed or
-    rejected keeps its decision: re-suggesting a confirmed name would reset it to
-    "unreviewed" on every pass, and re-suggesting a rejected one is exactly what the
-    ticket forbids.
+    The identity is `vocab_key`, not `fold()` and not the exact spelling. A leet twin
+    (`V3LLM00R Forge` beside `Vellmoor Forge`) is one name typed two ways, and the
+    whole point of the collapse is that the operator is asked once; keying rows on
+    the fold would insert a second row for a name already in the queue. Every spelling
+    the existing rows cover - canonical names AND aliases - is compared, so an alias
+    an earlier merge recorded cannot be asked about again either.
+
+    Matching is deliberately EXHAUSTIVE rather than two queries: the old code looked
+    the exact name up first and then scanned by fold, and those two paths disagree
+    about a row whose spelling is in its `aliases_json`. One scan answers both.
+
+    Absorbing: when the scan finds more than one row, the lowest id survives and the
+    rest are folded into it - their spellings become aliases, their witness counts a
+    `max`, their evidence merged by equality - and the absorbed rows are deleted. That
+    is the Mf-1j77 duplicate path: those rows were created before the collapse
+    existed, they are all `suggested`, and the pass is the only place that can retire
+    them. Mutation: keep them and the queue shows the same name twice for the life of
+    the install.
+
+    A row whose status is not `suggested` is NEVER absorbed, renamed, reset or
+    deleted. That is not politeness: re-suggesting a confirmed name would flip a
+    decision the operator made back to "unreviewed" on every pass, and re-suggesting
+    a rejected one is the one thing the rejection list exists to prevent. If any match
+    is decided, the whole upsert declines and touches nothing.
+
+    `witness_rows` stays a MAX here. The SUM the operator sees on a collapsed row
+    comes from the engine, which has already added the group's drops together
+    (6 + 3 -> 9) and hands that number over; summing again in this loop would count
+    each drop twice on the second pass.
+
+    Returns True when a NEW suggestion was added.
     """
-    key = fold(name)
+    key = vocab_key(name)
     if not key:
         return False
-    existing = session.exec(
-        select(_MODEL[kind]).where(_MODEL[kind].canonical_name == name)  # type: ignore[attr-defined]
-    ).first()
-    if existing is None:
-        # The unique index is NOCASE, so a second casing of the same name is the same
-        # row; look it up by fold before inserting.
-        for row in session.exec(select(_MODEL[kind])).all():  # type: ignore[attr-defined]
-            if fold(row.canonical_name) == key:
-                existing = row
-                break
-    if existing is not None:
-        if existing.status != "suggested":
-            return False
-        merged = _evidence(existing)
-        for entry in evidence:
+    matches = [
+        row
+        for row in session.exec(select(_MODEL[kind])).all()  # type: ignore[attr-defined]
+        if any(vocab_key(spelling) == key for spelling in _spellings(row))
+    ]
+    if any(row.status != "suggested" for row in matches):
+        return False
+    matches.sort(key=lambda row: int(row.id or 0))
+    if not matches:
+        session.add(_MODEL[kind](
+            name=name,
+            canonical_name=name,
+            aliases_json=json.dumps(sorted(set(aliases or [])), sort_keys=True),
+            status="suggested",
+            evidence_json=json.dumps(evidence, sort_keys=True),
+            witness_rows=witness_rows,
+        ))
+        return True
+    survivor = matches[0]
+    spellings = set(aliases or [])
+    highest = int(witness_rows or 0)
+    merged = _evidence(survivor)
+    for row in matches:
+        spellings.update(_spellings(row))
+        highest = max(highest, int(row.witness_rows or 0))
+        for entry in _evidence(row):
             if entry not in merged:
                 merged.append(entry)
-        existing.evidence_json = json.dumps(merged, sort_keys=True)
-        existing.witness_rows = max(int(existing.witness_rows or 0), witness_rows)
-        session.add(existing)
-        return False
-    session.add(_MODEL[kind](
-        name=name,
-        canonical_name=name,
-        aliases_json="[]",
-        status="suggested",
-        evidence_json=json.dumps(evidence, sort_keys=True),
-        witness_rows=witness_rows,
-    ))
-    return True
+    for entry in evidence:
+        if entry not in merged:
+            merged.append(entry)
+    # The absorbed rows go FIRST and are flushed: `canonical_name` carries a NOCASE
+    # unique index, and the survivor is about to take the incoming spelling, which one
+    # of the duplicates may still be holding. Flushing the deletes first is what keeps
+    # that from being an IntegrityError on the update.
+    for row in matches[1:]:
+        session.delete(row)
+    session.flush()
+    survivor.name = name
+    survivor.canonical_name = name
+    survivor.aliases_json = json.dumps(sorted(spellings - {name}), sort_keys=True)
+    survivor.evidence_json = json.dumps(merged, sort_keys=True)
+    survivor.witness_rows = highest
+    session.add(survivor)
+    return False
 
 
 def suggest(
@@ -470,19 +567,39 @@ def suggest(
     existing `suggested` row until the operator rejects it, so an upgrade never
     silently shrinks the queue - and that is why this door is safe to run on every
     pass.
+
+    Two rejection spaces meet here and they are deliberately different:
+
+    * `LibraryVocabulary.rejected` is FOLD space and stays that way. It filters the
+      engine's per-vendor-key records at the source, and widening it to the leet fold
+      would let a rejected `Vell 5` drop a confirmed `Vell S` out of PLACEMENT - a
+      rejection is a name question, and placement is where a wrong answer moves files;
+    * the set built below is VOCAB space and lives only on this suggestion surface.
+      The engine's `suggestions` are keyed by `vocab_key`, so comparing a vocab key
+      against fold-space rejections would never match; re-reading the rejected ROWS
+      and folding their spellings is what makes "a rejected spelling suppresses its
+      folded twin" true without touching the placement key.
     """
     library = load(session)
     walk = proposal_engine.scan_levels(str(_storage_root(scope)))
     vocabulary = proposal_engine.maker_vocabulary(
         walk, library=library, tunables=tunables(session), signposts=effective_signposts()
     )
+    rejected_names = set()
+    for row in session.exec(select(models.VocabularyMaker)).all():
+        if row.status != "rejected":
+            continue
+        for spelling in _spellings(row):
+            folded = vocab_key(spelling)
+            if folded:
+                rejected_names.add(folded)
     added = 0
     # `suggestions`, not `candidates`: the collapsed, signpost-ranked list. `candidates`
     # still reports every honest run, but proposing all of them is the noise this
     # ticket exists to remove, and a name whose every run is generic vocabulary is a
     # CATEGORY (`Studio Miniatures`) and is not proposed at all.
     for key, record in vocabulary.get("suggestions", {}).items():
-        if key in library.rejected:
+        if vocab_key(key) in rejected_names:
             continue
         detail = record.get("evidence") or (
             f"{record.get('count', 0)} distinct drop(s) share this name"
@@ -491,9 +608,19 @@ def suggest(
             {"kind": "folder", "where": place, "detail": detail}
             for place in _witness_places(record)
         ]
+        canonical = record.get("canonical") or key
+        # The OTHER spellings the collapse found ride the row as aliases, so the queue
+        # can say "(N spellings)" without a column and without a second read. The
+        # canonical spelling is not an alias of itself.
+        spellings = [
+            spelling
+            for spelling in (record.get("spellings") or {})
+            if spelling != canonical
+        ]
         if _upsert_suggestion(
-            session, "maker", record.get("canonical") or key,
+            session, "maker", canonical,
             evidence=evidence, witness_rows=int(record.get("count") or 0),
+            aliases=spellings,
         ):
             added += 1
 
@@ -542,7 +669,7 @@ def suggest(
 
 # --- decisions ---------------------------------------------------------------
 
-_DECISIONS = ("confirm", "rename", "merge", "split", "reject", "add")
+_DECISIONS = ("confirm", "rename", "merge", "split", "reject", "add", "reject_pair")
 
 
 def _now() -> str:
@@ -585,14 +712,202 @@ def _apply_snapshot(session: Session, snapshot: dict) -> None:
     session.add(row)
 
 
-def _canonical_taken(session: Session, kind: str, canonical: str, *, ignore: Iterable[int]) -> bool:
+def _canonical_taken(
+    session: Session,
+    kind: str,
+    canonical: str,
+    *,
+    ignore: Iterable[int],
+    with_aliases: bool = False,
+) -> bool:
+    """Whether this spelling is already a row of this kind; `ignore` names the caller's own.
+
+    The comparison is in VOCAB space, always. Two spellings of one name are one name
+    on this screen, so an operator retyping `V3LLM00R Forge` beside `Vellmoor Forge`
+    is refused and pointed at the row that already exists - refusing in fold space
+    would accept the twin and create exactly the duplicate the collapse removed.
+
+    `with_aliases` widens the question by one row: a spelling that only appears in
+    somebody's `aliases_json` is taken too, so `rename` and `add` cannot mint a row
+    whose name is another row's recorded spelling.
+
+    `undo()` MUST keep the default. Restoring a merged-away loser while the winner
+    still carries that spelling as an alias is precisely the state an undo is there to
+    create; an alias-aware check would refuse every merge undo and report the loser as
+    "taken" by the row it was merged into. Mutation: pass `with_aliases=True` from
+    `undo()` and merge becomes the one decision this app cannot take back.
+    """
     skip = set(ignore)
+    wanted = vocab_key(canonical)
     for row in session.exec(select(_MODEL[kind])).all():  # type: ignore[attr-defined]
         if int(row.id or 0) in skip:
             continue
-        if fold(row.canonical_name) == fold(canonical):
+        if vocab_key(row.canonical_name) == wanted:
+            return True
+        if with_aliases and any(vocab_key(alias) == wanted for alias in _aliases(row)):
             return True
     return False
+
+
+def _pair_id(kind: str, left: str, right: str) -> str:
+    """One refused pair, in the ONE spelling the settings row stores.
+
+    The two keys are sorted, so the pair reads the same whichever order the operator
+    clicked them in and the list cannot hold both orderings of one refusal. The keys
+    are VOCAB keys: a refusal is a statement about the names a person was shown.
+    """
+    first, second = sorted((vocab_key(left), vocab_key(right)))
+    return f"{kind}|{first}|{second}"
+
+
+def rejected_pairs() -> List[str]:
+    """The stored pair ids, oldest first; a malformed row reads as none.
+
+    A settings value nobody can parse is not an error worth a 500 on a read: the
+    questions come back, which is a smaller problem than a queue that will not open.
+    Entries are filtered by shape so a hand-edited blob cannot smuggle a comparison
+    this module does not understand into the filter.
+    """
+    raw = settings_service.get_setting(REJECTED_PAIRS_KEY)
+    try:
+        parsed = json.loads(raw or "[]")
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(parsed, list):
+        return []
+    return [entry for entry in parsed if isinstance(entry, str) and entry.count("|") == 2]
+
+
+def _write_rejected_pairs(session: Session, pairs: Sequence[str]) -> List[str]:
+    """Store the list, FIFO-pruning the oldest past the cap; returns what was stored.
+
+    The write joins the CALLER's transaction on purpose: the settings change and the
+    audit row that records it must land together, or an undo has a journal entry for a
+    list nobody wrote.
+    """
+    kept = list(dict.fromkeys(pairs))[-REJECTED_PAIRS_MAX:]
+    settings_service.set_setting(REJECTED_PAIRS_KEY, json.dumps(kept), session=session)
+    return kept
+
+
+# --- proposals ---------------------------------------------------------------
+
+
+def _shared_word(left: str, right: str) -> str:
+    """The first token two vocab keys have in common, for the operator-voice sentence.
+
+    Evidence order, not alphabetical: the sentence exists to name the part a person
+    would point at (`grimhollow` / `grim hollow forge` share nothing, but
+    `vellmoor studio` / `vellmoor studios` share `vellmoor`).
+    """
+    for token in left.split():
+        if token in set(right.split()):
+            return token
+    return ""
+
+
+def _why(verdict: dict, left_name: str, right_name: str) -> str:
+    """One sentence a person would say to a colleague, with no mechanism in it.
+
+    Two shapes because the two branches reach a pair for different reasons: a prefix
+    pair is one name plus words, and a near-score pair is the same words spelled
+    differently. Wording that names a rule (`the distance is 0.98`) would answer a
+    question nobody asked; the operator wants to know whether these are one company.
+    """
+    extras = verdict.get("extra_tokens") or []
+    if verdict.get("prefix") and extras:
+        return f"{left_name} is the same name as {right_name} with {' and '.join(extras)} added."
+    shared = _shared_word(verdict["left"], verdict["right"])
+    if shared:
+        return f"{left_name} and {right_name} are spelled almost the same and share {shared}."
+    return f"{left_name} and {right_name} are spelled almost the same."
+
+
+def _witnesses_disjoint(left_row, right_row) -> bool:
+    """True when each side was witnessed in its own places and nowhere in common.
+
+    This is the guard rail's flag, and the pair it flags is the one that must be
+    PROPOSED and never applied on its own: two spellings each carrying their own
+    folders are two names a person should look at, not a machine's merge. A row with
+    no witnesses at all does not clear the bar - "one side has nothing" is not
+    evidence of two names.
+    """
+    if int(left_row.witness_rows or 0) <= 0 or int(right_row.witness_rows or 0) <= 0:
+        return False
+    left_places = {entry.get("where") for entry in _evidence(left_row)}
+    right_places = {entry.get("where") for entry in _evidence(right_row)}
+    return not (left_places & right_places)
+
+
+def proposals(session: Session) -> dict:
+    """The pairs of SUGGESTED names a person should be shown, and why.
+
+    Computed from ROWS ONLY: one read per kind, one pure pair walk over the keys the
+    rows carry, one settings list. Nothing here reads a document, opens an archive or
+    walks the library, so opening the panel costs the same on a library of ten drops
+    and one of a hundred thousand.
+
+    Both kinds are asked SEPARATELY, so a maker is never proposed against a system:
+    what a name IS has to be decided before two names can be asked whether they are
+    one, and a merge across kinds is not a decision this app offers.
+
+    Only `suggested` rows take part. A confirmed or rejected row is a decision the
+    operator already made, and asking again is the behaviour the review queue exists
+    to avoid. A row whose key is empty is skipped rather than proposed as the empty
+    name.
+
+    `would_move`/`would_move_rows` are returned as zeros and left for the ROUTER to
+    fill: `placement_service` imports this module, so importing it back to compute an
+    impact here would be an import cycle. Do not "tidy" that into a local import; the
+    seam is the point, and it is what keeps this function a pure read of rows.
+
+    A proposal is a QUESTION. Accepting one posts a `merge`, refusing one posts
+    `reject_pair`, and neither happens here.
+    """
+    hints = effective_signposts()
+    rejected = set(rejected_pairs())
+    pairs: List[dict] = []
+    for kind in KINDS:
+        rows = session.exec(
+            select(_MODEL[kind]).order_by(_MODEL[kind].id)  # type: ignore[attr-defined]
+        ).all()
+        by_key: Dict[str, object] = {}
+        for row in rows:
+            if row.status != "suggested":
+                continue
+            key = vocab_key(row.canonical_name)
+            if not key:
+                continue
+            # Defensive `setdefault` on the lowest id: the fold means two rows cannot
+            # share a key any more, but a library written before it did is not an
+            # error worth a 500 on a read.
+            by_key.setdefault(key, row)
+        for verdict in proposal_engine.name_pair_proposals(sorted(by_key), hints):
+            left, right = verdict["left"], verdict["right"]
+            if _pair_id(kind, left, right) in rejected:
+                continue
+            left_row = by_key[left]
+            right_row = by_key[right]
+            pairs.append({
+                "kind": kind,
+                "ids": [int(left_row.id or 0), int(right_row.id or 0)],
+                "names": [left_row.canonical_name, right_row.canonical_name],
+                "keys": [left, right],
+                "witnesses": [int(left_row.witness_rows or 0), int(right_row.witness_rows or 0)],
+                "score": verdict["score"],
+                "prefix": bool(verdict["prefix"]),
+                "extra_tokens": list(verdict.get("extra_tokens") or []),
+                "both_witnessed_disjoint": _witnesses_disjoint(left_row, right_row),
+                "would_move": 0,
+                "would_move_rows": 0,
+                "why": _why(verdict, left_row.canonical_name, right_row.canonical_name),
+            })
+    # Witnesses before names: the pair standing on the most evidence is the one worth
+    # reading first, and the router does not re-sort - it only fills the two numbers it
+    # can measure, so the order a caller sees is the order computed here.
+    pairs.sort(key=lambda pair: (pair["kind"], -sum(pair["witnesses"]),
+                                 pair["names"][0].casefold()))
+    return {"revision": revision(session), "pairs": pairs}
 
 
 def apply_decision(
@@ -604,9 +919,19 @@ def apply_decision(
 ) -> dict:
     """Apply one decision, in the caller's transaction, as an audited batch.
 
+    Seven decisions now. Six of them move ROWS - `confirm`, `rename`, `merge`,
+    `split`, `reject` and `add` - and each one journals every row it touched so undo
+    can replay it. The seventh, `reject_pair`, moves no row at all: it records that
+    two names are NOT the same name, which is a fact about a QUESTION, and it is
+    stored in the one settings row `REJECTED_PAIRS_KEY` names. That list is capped and
+    FIFO-pruned, so the oldest refusals can be asked about again; the CHANGELOG and
+    the proposals route say so rather than promising "never".
+
     Returns `{"batch", "changed"}`. The caller stages nothing else: every row this
     touches is emitted as one `vocabulary.decision` event carrying the batch id and
     the row's `before`/`after`, which is both the audit trail and the undo journal.
+    `changed` is empty for `reject_pair`: a pair is not a row, and rendering a
+    settings list as one would be a lie on the wire.
     """
     action = str(decision.get("action") or "")
     if action not in _DECISIONS:
@@ -639,7 +964,8 @@ def apply_decision(
         canonical = str(decision.get("canonical_name") or "").strip()
         if not canonical:
             raise VocabularyError("canonical_name is required", "canonical_name")
-        if _canonical_taken(session, kind, canonical, ignore=[int(row.id or 0)]):
+        if _canonical_taken(session, kind, canonical, ignore=[int(row.id or 0)],
+                            with_aliases=True):
             raise VocabularyError(f"'{canonical}' is already a {kind} in this library",
                                   "canonical_name")
         take(kind, row)
@@ -672,6 +998,40 @@ def apply_decision(
             aliases.extend(_aliases(row))
             if row.canonical_name != canonical:
                 aliases.append(row.canonical_name)
+        for row in rows:
+            if row is target:
+                continue
+            if kind == "maker":
+                # `system.maker_id REFERENCES maker(id)` carries NO `ON DELETE` and the
+                # connection runs with `PRAGMA foreign_keys=ON`, so deleting a maker
+                # that a confirmed system points at fails the whole batch with
+                # `FOREIGN KEY constraint failed` - measured, on this tree. Re-point
+                # every such system at the winner first, one journal entry each, INSIDE
+                # this batch: an undo then puts the association back exactly where it
+                # was instead of leaving it pointing at a maker the undo re-created.
+                #
+                # These entries are NOT added to `changed`: the response answers the
+                # decision that was asked for, and a system rendered as a maker row
+                # would be a lie on the wire.
+                for system in session.exec(
+                    select(models.VocabularySystem).where(
+                        models.VocabularySystem.maker_id == int(row.id or 0)
+                    )
+                ).all():
+                    before.append({"action": "update", "before": _snapshot("system", system)})
+                    system.maker_id = int(target.id or 0)
+                    session.add(system)
+            before.append({"action": "delete", "before": _snapshot(kind, row)})
+            session.delete(row)
+        # The winner takes its new spelling only AFTER the rows that still hold it are
+        # deleted, and the flush pins that order. `canonical_name` carries a UNIQUE
+        # index, so an operator who chooses the LOSER's spelling as the surviving name
+        # (`merge ids=[1, 2] canonical_name="MOTH Studios"` where row 2 owns it) would
+        # otherwise get `UNIQUE constraint failed: maker.canonical_name`: the target's
+        # UPDATE and the loser's DELETE land in one flush, and SQLAlchemy emits every
+        # UPDATE before every DELETE. Measured on this tree, and reachable from the
+        # queue's own merge dialog; the delete-then-assign order costs nothing.
+        session.flush()
         target.aliases_json = json.dumps(sorted(set(aliases)), sort_keys=True)
         target.canonical_name = canonical
         target.status = "confirmed"
@@ -679,11 +1039,26 @@ def apply_decision(
         target.decided_at = stamp
         session.add(target)
         changed.append(target)
-        for row in rows:
-            if row is target:
-                continue
-            before.append({"action": "delete", "before": _snapshot(kind, row)})
-            session.delete(row)
+
+    elif action == "reject_pair":
+        # A pair is a SETTINGS fact, not a row: nothing about this library's names
+        # changed, so there is nothing to create, rename or delete. It is stored beside
+        # the undo retention window's own setting and pruned FIFO at the cap.
+        names = [str(name).strip() for name in decision.get("names") or []
+                 if str(name).strip()]
+        if len(names) != 2:
+            raise VocabularyError("reject_pair needs exactly two names", "names")
+        pair = _pair_id(kind, names[0], names[1])
+        stored = rejected_pairs()
+        # A COPY, not the live list: the append below mutates `stored`, and the journal
+        # has to hold the list as it was BEFORE this decision or undo would "restore"
+        # the very refusal it is undoing.
+        before.append({"action": "rejected_pair", "before": {"pairs": list(stored)}})
+        if pair not in stored:
+            stored.append(pair)
+        _write_rejected_pairs(session, stored)
+        # `changed` stays empty: what moved is the settings list, recorded in `before`
+        # and in the audit entry staged below.
 
     elif action == "split":
         row = get_row(session, kind, int(decision.get("id") or 0))
@@ -714,7 +1089,7 @@ def apply_decision(
         canonical = str(decision.get("canonical_name") or "").strip()
         if not canonical:
             raise VocabularyError("canonical_name is required", "canonical_name")
-        if _canonical_taken(session, kind, canonical, ignore=[]):
+        if _canonical_taken(session, kind, canonical, ignore=[], with_aliases=True):
             raise VocabularyError(f"'{canonical}' is already a {kind} in this library",
                                   "canonical_name")
         aliases = [str(alias).strip() for alias in decision.get("aliases") or []
@@ -789,6 +1164,12 @@ def undo(session: Session, ctx: Optional[audit.AuditContext], batch: str, *,
     the route's docstring and in the CHANGELOG rather than discovered. A row is
     skipped, never guessed at: a name that another decision has since taken, or a
     batch whose events have been pruned, is reported with the reason.
+
+    Two things replay here that are not row edits. A `rejected_pair` entry restores
+    the whole stored pair list, so the refused question is asked again on the next
+    read. And a maker merge journals the SYSTEMS it re-pointed in the same batch, so
+    one batch id undoes both the merge and the associations it moved - which is why
+    each entry is restored under ITS OWN kind rather than the event's.
     """
     events = session.execute(
         text(
@@ -811,13 +1192,29 @@ def undo(session: Session, ctx: Optional[audit.AuditContext], batch: str, *,
             continue
         kind = detail.get("kind") or "maker"
         for entry in reversed(detail.get("rows") or []):
+            if entry.get("action") == "rejected_pair":
+                # A pair has no row to replay: what it moved was a settings list, and
+                # putting the whole previous list back is the only faithful undo. This
+                # is checked before the `snapshot is None` guard because a pair entry
+                # deliberately carries no snapshot of a row.
+                previous = (entry.get("before") or {}).get("pairs") or []
+                _write_rejected_pairs(session, previous)
+                restored += 1
+                continue
             if entry.get("action") == "create":
                 # A row this batch CREATED is undone by removing it again. There is
                 # no `before` state to replay, so the created snapshot is what names
                 # the row - and a row that has since been edited by another decision
                 # is left alone and reported.
+                #
+                # The kind comes from the SNAPSHOT when it carries one: a maker merge
+                # now journals system rows in the same batch, and the event's kind
+                # would address the wrong table. Every historical snapshot already
+                # carries `kind`, so the fallback only serves a journalled entry from
+                # before that was true.
                 created = entry.get("after") or {}
-                row = session.get(_model(kind), created.get("id")) if created else None
+                created_kind = created.get("kind") or kind
+                row = session.get(_model(created_kind), created.get("id")) if created else None
                 if row is None:
                     continue
                 if row.status == created.get("status") and _aliases(row) == list(
@@ -834,14 +1231,21 @@ def undo(session: Session, ctx: Optional[audit.AuditContext], batch: str, *,
             snapshot = entry.get("before")
             if snapshot is None:
                 continue
-            snapshot = dict(snapshot, kind=kind)
+            # Per-ENTRY kind, for the same reason: a merge batch holds maker and system
+            # snapshots side by side, and forcing the event's kind would restore a
+            # system's state onto a maker row (or fail to find one).
+            entry_kind = snapshot.get("kind") or kind
+            snapshot = dict(snapshot, kind=entry_kind)
             try:
-                if _canonical_taken(session, kind, snapshot["canonical_name"],
+                # No `with_aliases` here, deliberately: restoring a merged-away loser
+                # while the winner still carries its spelling as an alias is the state
+                # undo exists to create. See `_canonical_taken`.
+                if _canonical_taken(session, entry_kind, snapshot["canonical_name"],
                                     ignore=[snapshot["id"]]):
                     skipped.append({
                         "id": snapshot["id"],
                         "reason": (
-                            f"'{snapshot['canonical_name']}' now belongs to another {kind}, "
+                            f"'{snapshot['canonical_name']}' now belongs to another {entry_kind}, "
                             "so the old row cannot be restored"
                         ),
                     })

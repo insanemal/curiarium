@@ -71,6 +71,107 @@ SEEN, and a hint is not a sighting. The web client composes the English
 (the same control offers `Impact` and `Name`); the operator's explicit choice then
 sticks. Each row shows its hint under the impact sentence.
 
+`Mf-qkkg` — **two spellings of one name are one suggestion, and two names that look
+alike are a question, never an action.** `V3LLM00R Forge` and `Vellmoor Forge` are
+one maker; `Grimhollow` and `Grim Hollow Forge` are two names a person should be
+shown side by side before anyone decides. Those are two DIFFERENT mechanisms and this
+release keeps them apart: a fold may apply at write time, similarity may never apply
+at all.
+
+**TWO KEY SPACES, and the leet fold lives in exactly one of them.**
+`proposal_engine.vocab_key()` is `_vendor_key` plus a digit fold (`3→e`, `0→o`,
+`1→l`, `5→s`, `7→t`, `4→a`, `8→b`, `9→g`) applied ONLY inside a token that also
+contains a letter, so `v3llm00r` becomes `vellmoor` while `Bot 1`, `Wave 5` and
+`Set 0` keep their numbers. `_vendor_key`, `fold_name`,
+`vocabulary_service.fold()` and `maker_signposts.fold_word()` are unchanged byte for
+byte. That is deliberate: `_vendor_key` keys placement — `LibraryVocabulary.makers`
+/`systems`/`rejected`/`aliases`, `_variant_reason`, `placement_variants`,
+`placement()` — and a `1→l` there would collide `Bot 1` with `Bot L` and `Wave 5`
+with `Wave S` inside product and part names, across every placement rule. The fold
+is used by exactly three things, all of them on the suggestion surface: the
+`suggestions` collapse, the suggestion ROW identity (which is also where the
+duplicate checks and a refused pair's key come from), and the similarity keys. `makers` and `candidates` are built in fold space
+and are byte-identical to before, so `placement()` cannot move a row because of this
+release.
+
+**The ticket's own example was measured, and the measurement wins.** It claimed
+three spellings of one name produce three candidates. They do not: case and
+whitespace already fold in `_vendor_key`, so `V3LLM00R Forge` / `Vellmoor Forge` /
+`vellmoor  forge` are TWO suggestion keys today and the only missing piece was the
+digit substitution. After this release they are ONE, and the witness counts ADD (6 + 3 → 9)
+rather than one spelling winning — the operator is told how many drops stand behind
+the name, not behind one of its spellings. The winner's spelling is the one with the
+most witnesses, ties going to the spelling that is not all caps and then to the first
+one seen; the other spellings are kept as ALIASES on the same row (no column, no
+migration, schema stays 22), which is what lets `GET /curator/vocabulary` say
+`Moth Studio (2 spellings)` while still serving one row.
+
+**A name an operator typed as a leet twin cannot recreate the duplicate.** The
+rename and add duplicate checks now compare in `vocab_key` space against the
+canonical name AND the aliases, because an alias already means "this spelling
+resolves to that row". Existing `suggested` rows that the old upsert-only path left
+as twins are ABSORBED by the same key on the next suggestion run — but only when
+every one of them is still `suggested`: a row somebody already confirmed or rejected
+is never absorbed, renamed or reset, and the candidate is skipped instead. A rejected
+spelling suppresses its folded twin too, in a parallel vocab-key set that lives only
+on the suggestion surface: `LibraryVocabulary.rejected` stays in fold space so a
+rejected `Vell 5` can never drop a confirmed `Vell S` from placement.
+
+**Similarity is advisory and it is a SEPARATE sibling.**
+`curiarium/api/name_similarity.py` is a second zero-import module beside
+`maker_signposts` (Jaro-Winkler, token overlap, a structural prefix test and a
+blocked pair walk) and the engine owns every rule that reads it. A pair is proposed
+when it is structurally one name grown by words (a whole-token or spaceless prefix)
+or when the score is at least **0.93** AND the token overlap is at least **0.5**;
+the overlap is `|A ∩ B| / max(|A|, |B|)` — deliberately not Jaccard, which scores
+`moth studios` / `moth studio` at 1/3 and would suppress a pair a person must see.
+The part-word veto drops a pair whose only extra tokens are signpost negatives, so
+`Grimhollow` / `Grimhollow Terrain` is not a question. The numbers are measured:
+`kestrel works` / `kestrel forge` is 0.9077 and must NOT be proposed,
+`grimhollow` / `grim hollow forge` is 0.9176 and is caught by the prefix branch, and
+`moth studios` / `moth studio` is 0.9833 — which is why 0.93 sits where it does. No
+single score separates the first two, so the structural branch is load-bearing rather
+than decoration. The blocking is a stated ceiling, not a claim: pairs are only
+compared inside a bucket keyed on the first four characters of the spaceless key
+(200 keys per bucket, 5000 pairs in total), so two names that differ inside their
+first four characters are never proposed at all. A proposal always shows BOTH
+spellings, BOTH witness counts and what confirming them would move, and it is
+accepted by a person or not at all.
+
+**One new read route, `GET /curator/vocabulary/proposals`.** It computes from stored
+rows and one settings list and walks nothing, so opening the panel costs one query per
+kind plus one batched impact per kind on a library of any size. The matrix moves 108 → 109
+routes and read 40 → 41, with `docs/PERMISSIONS.md` updated in the same commit.
+
+**A refused pair is remembered, with a stated cap.** `reject_pair` is the seventh
+decision on the existing `POST /curator/vocabulary/decision`, and it moves no row: it
+appends `kind|key_a|key_b` (both keys sorted) to one appconfig row,
+`curator.rejected_name_pairs`. That list is capped at **1000** and **FIFO-pruned**, so
+on a library that accumulates more than a thousand refusals the very oldest ones can
+be proposed again — the one place "never proposed again" does not hold absolutely, and
+it is written here and in the route docstring rather than promised away. Undo restores
+the whole previous list from the batch journal, so a refusal is reversible like every
+other decision.
+
+**A maker merge no longer 500s on an associated system.** `system.maker_id
+REFERENCES maker(id)` carries no `ON DELETE` and the connection runs with
+`PRAGMA foreign_keys=ON`, so deleting a maker that a confirmed system pointed at
+failed the whole batch with `FOREIGN KEY constraint failed` — measured, not
+theorised: Accept was a 500 for any library that had associated a system with a
+publisher. The merge now re-points every such system at the winner and journals each
+one INSIDE the same batch, so "a merge records which rows it re-pointed" is literally
+true and undo puts the association back where it was. The same branch now also deletes
+the rows holding a spelling before the winner takes it, because choosing the loser's
+spelling as the surviving name used to collide on the unique `canonical_name` index in
+one flush.
+
+**The review screen states both.** The Name cell reads `Moth Studio (2 spellings)`,
+and the Suggested tab carries a "Possible duplicate names" panel with both spellings,
+both witness counts, the server's reason, what a confirm would propose, and `Accept`
+(one merge, undoable) / `Never` (a refusal). A pair where each spelling has its own
+folders behind it says so, because that is precisely why the panel asks instead of
+merging on its own.
+
 ## [6.19.0] — 2026-12-11
 
 `Mf-znzp` — **no write transaction spans filesystem I/O, and a busy database is a

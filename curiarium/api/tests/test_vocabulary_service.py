@@ -38,6 +38,14 @@ GRIMHOLLOW = "Grimhollow Forge"
 MOTH = "MOTH Studios"
 KESTREL = "Kestrel Works"
 GRID = "Kestrel Grid"
+# One company typed three ways, the same table `test_vocabulary_folding.py` measures:
+# two spellings that differ only by case/whitespace already fold together, and the
+# leet one is the spelling only the SUGGESTION key collapses. The row identity here
+# is `vocab_key`, so all three are one `suggested` row and the other two ride it as
+# aliases - the queue asks the operator once.
+LEET = "V3LLM00R Forge"
+PLAIN = "Vellmoor Forge"
+LOWERED = "vellmoor  forge"
 
 _TABLES = ("system", "maker")
 
@@ -62,6 +70,13 @@ def _truncate() -> None:
     with Session(engine) as session:
         for table in _TABLES:
             session.execute(text(f"DELETE FROM {table}"))
+        # A refused PAIR is a settings fact, not a row, so it outlives the vocabulary
+        # tables it was decided against and has to be cleared beside them: a refusal
+        # left behind by one test would silently filter the next one's proposals.
+        session.execute(
+            text("DELETE FROM appconfig WHERE key = :key"),
+            {"key": vocabulary_service.REJECTED_PAIRS_KEY},
+        )
         session.commit()
 
 
@@ -393,8 +408,17 @@ def test_undo_reports_a_row_it_could_not_restore() -> None:
         "id": _row_id("maker", MOTH), "canonical_name": GRIMHOLLOW,
     })
     # A second row now owns the name the rename moved off, so the old spelling
-    # cannot be restored onto row 1 without colliding.
-    _decide({"action": "add", "kind": "maker", "canonical_name": MOTH})
+    # cannot be restored onto row 1 without colliding. That collision is built with
+    # `split`, not `add`: `add` refuses a canonical that shares a vocab key with ANY
+    # existing row's canonical OR alias, and the rename left `MOTH Studios` in row 1's
+    # aliases. The rule is right - an alias already means "this spelling resolves to
+    # that row", so adding it as a second row is exactly the ambiguity the check exists
+    # to prevent - and `split` legitimately reuses a spelling without consulting it.
+    _decide({"action": "add", "kind": "maker", "canonical_name": KESTREL})
+    _decide({
+        "action": "split", "kind": "maker", "id": _row_id("maker", KESTREL),
+        "names": [KESTREL, MOTH],
+    })
 
     with Session(engine) as session:
         result = vocabulary_service.undo(session, _ctx(), renamed["batch"], actor="operator")
@@ -502,3 +526,356 @@ def test_a_signpost_edit_does_not_move_the_vocab_revision() -> None:
         with Session(engine) as session:
             session.execute(text("DELETE FROM appconfig WHERE key LIKE 'curator.%'"))
             session.commit()
+
+
+# --- the suggestion key, the rejected pairs and the merge journal -------------
+
+
+def _drop(root: Path, maker: str, product: str) -> None:
+    folder = root / f"{maker} - {product}"
+    folder.mkdir(parents=True)
+    (folder / "model.stl").write_text("solid\n", encoding="utf-8")
+
+
+def _suggest() -> dict:
+    with Session(engine) as session:
+        return vocabulary_service.suggest(session, _ctx(), scope="", actor="operator")
+
+
+def _maker_names() -> list[str]:
+    with Session(engine) as session:
+        return [row["canonical_name"] for row in vocabulary_service.list_rows(session)["makers"]]
+
+
+def _placement_makers(root: Path) -> dict:
+    """`placement_rows` reduced to what a row says about its MAKER, per physical path.
+
+    One key per row, `(maker, proposed, moves)`: the maker display a row reports (or
+    None), where the row is proposed to live, and whether that is a move. The walk is
+    handed the CONFIRMED vocabulary, because a suggestion that reached `placement()`
+    would be the one thing the whole design forbids.
+    """
+    with Session(engine) as session:
+        library = vocabulary_service.load(session)
+    report = proposal_engine.placement_rows(str(root), library=library)
+    return {
+        row["current"]: (row["maker"], row["proposed"], row["moves"])
+        for row in report["rows"]
+    }
+
+
+def test_two_spellings_of_one_folded_name_become_one_row_with_the_other_as_an_alias() -> None:
+    """AZ-6: the ROW identity is `vocab_key`, so a leet twin refreshes one row, never two.
+
+    Nine drops, three spellings, one company: six typed `V3LLM00R Forge`, two typed
+    `Vellmoor Forge` and one typed `vellmoor  forge`. The engine's collapse already
+    returns ONE suggestion key (`vellmoor forge`) with nine witnesses; this pins what
+    `suggest()` writes from it - one `suggested` row, the most-witnessed spelling as
+    the name, and the other two in `aliases_json` so the queue can say "3 spellings".
+
+    Mutation: key the rows on `fold()` instead of `vocab_key()` and the leet twin opens
+    a second row for a company the queue has already asked about.
+    """
+    root = Path(db.STORAGE)
+    for spelling, products in (
+        (LEET, ("Ruins", "Bridge", "Tower", "Gate", "Well", "Keep")),
+        (PLAIN, ("Shrine", "Altar")),
+        (LOWERED, ("Crypt",)),
+    ):
+        for product in products:
+            _drop(root, spelling, product)
+
+    _suggest()
+
+    with Session(engine) as session:
+        rows = vocabulary_service.list_rows(session)["makers"]
+    assert len(rows) == 1, "one name is one row, however many ways it was typed"
+    assert rows[0]["canonical_name"] == LEET, "the most-witnessed spelling is the name"
+    assert rows[0]["aliases"] == [PLAIN, PLAIN.casefold()], (
+        "the other spellings ride the row they belong to"
+    )
+    assert rows[0]["witness_rows"] == 9, "6 + 2 + 1 drops, summed by the engine"
+    assert rows[0]["status"] == "suggested"
+
+
+def test_a_confirmed_row_is_never_absorbed_by_its_folded_twin() -> None:
+    """AC-7: a DECIDED row is not a suggestion's to rewrite - the upsert declines whole.
+
+    `Vellmoor Forge` is confirmed, and the tree spells the same company with digits.
+    The two keys are one `vocab_key`, so the scan finds the confirmed row; because it
+    is not `suggested`, nothing happens: no second row, no rename, no alias, no
+    evidence refresh. That is what stops a nightly `suggest()` from flipping an
+    operator's decision back to "unreviewed".
+
+    Mutation: absorb (or merely refresh) a match whose status is not `suggested` and
+    every pass silently re-opens a name the operator already answered.
+    """
+    _decide({"action": "add", "kind": "maker", "canonical_name": PLAIN})
+    root = Path(db.STORAGE)
+    for product in ("Ruins", "Bridge", "Tower"):
+        _drop(root, LEET, product)
+
+    # The engine still demonstrates the leet spelling - the walk has no idea it is the
+    # same company - so `suggest()` reaches `_upsert_suggestion` and is refused THERE.
+    with Session(engine) as session:
+        assert vocabulary_service._upsert_suggestion(
+            session, "maker", LEET, evidence=[], witness_rows=3,
+        ) is False
+        session.rollback()
+
+    _suggest()
+    with Session(engine) as session:
+        rows = vocabulary_service.list_rows(session)["makers"]
+    assert len(rows) == 1, "the confirmed row is the only row; no twin was created"
+    assert rows[0]["canonical_name"] == PLAIN
+    assert rows[0]["status"] == "confirmed"
+    assert rows[0]["aliases"] == [], "a decision is never annotated by a later pass"
+
+
+def test_a_rejected_spelling_suppresses_its_folded_twin() -> None:
+    """AC-8: a rejection is recorded in VOCAB space, so it covers every spelling.
+
+    Rejecting `V3LLM00R Forge` answers the question "is this company in my library".
+    The next run spells it both ways and the fold-space filter removes only the digit
+    spelling, exactly as it should - the placement key must not learn the leet fold -
+    so the SECOND filter (the rejected ROWS, folded through `vocab_key`) is what stops
+    `Vellmoor Forge` from being asked about again.
+
+    Mutation: drop the row-based set from `suggest()` and the twin comes back one
+    spelling later, which is the behaviour the rejection list exists to prevent.
+    """
+    root = Path(db.STORAGE)
+    for product in ("Ruins", "Bridge", "Tower"):
+        _drop(root, LEET, product)
+    _suggest()
+
+    _decide({"action": "reject", "kind": "maker", "ids": [_row_id("maker", LEET)]})
+    assert _maker_names() == [LEET]
+
+    both = Path(db.STORAGE) / "both"
+    for spelling in (LEET, PLAIN):
+        for product in ("Crypt", "Vault", "Shrine"):
+            _drop(both, spelling, product)
+
+    _suggest()
+    with Session(engine) as session:
+        rows = vocabulary_service.list_rows(session)["makers"]
+    assert [row["status"] for row in rows] == ["rejected"], (
+        "the twin is not a new question, so no suggested MAKER row is written for it"
+    )
+
+
+def test_the_rejected_pair_list_is_capped_and_prunes_the_oldest() -> None:
+    """AC-14: a settings blob is BOUNDED, and the oldest refusal is what FIFO spends.
+
+    One call with one id past the cap stores exactly `REJECTED_PAIRS_MAX` entries: the
+    oldest is gone, the newest is present, and the whole thing is ONE `AppConfig` row
+    whose value parses as a list. That last part is why the cap exists at all - a
+    settings value is read whole on every proposal read, so it is capped where it is
+    written rather than growing for the life of the install.
+
+    Mutation: keep the list unbounded and "never proposed again" becomes a promise
+    whose cost grows with the library; append without pruning the front and the cap
+    silently stores the NEWEST thousand and forgets the rest one write at a time.
+    """
+    pairs = [
+        vocabulary_service._pair_id("maker", f"Vellmoor Studio {index}", f"Vellmoor Studios {index}")
+        for index in range(vocabulary_service.REJECTED_PAIRS_MAX + 1)
+    ]
+    with Session(engine) as session:
+        kept = vocabulary_service._write_rejected_pairs(session, pairs)
+        session.commit()
+
+    assert len(kept) == vocabulary_service.REJECTED_PAIRS_MAX == 1000
+    assert pairs[0] not in kept, "the oldest refusal is the one the cap prunes"
+    assert kept[-1] == pairs[-1], "the newest refusal is kept"
+
+    stored = vocabulary_service.rejected_pairs()
+    assert len(stored) == 1000
+    assert stored[0] == pairs[1], "oldest FIRST: the list is a FIFO, not a set"
+    assert pairs[0] not in stored
+    assert pairs[-1] in stored
+
+    with Session(engine) as session:
+        rows = session.exec(
+            select(models.AppConfig).where(
+                models.AppConfig.key == vocabulary_service.REJECTED_PAIRS_KEY
+            )
+        ).all()
+    assert len(rows) == 1, "one settings row, never one row per refusal"
+    assert isinstance(json.loads(rows[0].value), list)
+
+
+def test_accepting_a_proposal_merges_and_undo_restores_the_prior_vocabulary_and_placement() -> None:
+    """AC-16: Accept is a MERGE, and the batch puts back the vocabulary AND the placement.
+
+    The panel names the pair, the operator accepts it, and what that posts is a
+    `merge` of two ROWS: nothing here moves a file. "One folder family" is measured as
+    the MAKER each placement row reports: with both names confirmed the six drops name
+    two makers - `Grimhollow` and `Grim Hollow Forge` - and after the merge every row
+    that names a maker at all names `Grimhollow`, while `load()` resolves BOTH
+    spellings to it (the loser is an alias). Measured, and worth stating because it
+    surprises on first read: the merged-away spelling stops being a maker for
+    placement's NAME RUNS, so its own three drops are claimed by nobody afterwards and
+    stay exactly where they are (0 moves). A merge changes no file and re-decides the
+    library; undo then restores the rows, the aliases and the report byte for byte.
+
+    Mutation: `undo` a merge by deleting the winner instead of replaying its `before`
+    state and the operator loses the spelling they chose to keep.
+    """
+    root = Path(db.STORAGE)
+    drops = {"Grimhollow": ("Ruins", "Bridge", "Gate"),
+             "Grim Hollow Forge": ("Crypt", "Vault", "Shrine")}
+    for maker, products in drops.items():
+        for product in products:
+            _drop(root, maker, product)
+
+    with Session(engine) as session:
+        for maker in drops:
+            session.add(models.VocabularyMaker(
+                name=maker, canonical_name=maker, status="suggested",
+                evidence_json="[]", witness_rows=len(drops[maker]),
+            ))
+        session.commit()
+
+    with Session(engine) as session:
+        pairs = vocabulary_service.proposals(session)["pairs"]
+    assert len(pairs) == 1
+    assert pairs[0]["names"] == ["Grim Hollow Forge", "Grimhollow"]
+    assert pairs[0]["would_move"] == 0, "the service leaves the impact numbers to the router"
+
+    _decide({"action": "confirm", "kind": "maker", "ids": list(pairs[0]["ids"])})
+    before = _placement_makers(root)
+    assert {maker for maker, _proposed, _moves in before.values() if maker} == {
+        "Grimhollow", "Grim Hollow Forge",
+    }, "two names, two folder families, before anyone says they are one"
+
+    # Accepting posts a merge, and the merge's TARGET is the first confirmed row in
+    # `ids`: the spelling with the most witnesses is the one passed first, so the
+    # winning name is the one the tree used most often.
+    merged = _decide({"action": "merge", "kind": "maker", "ids": [
+        _row_id("maker", "Grimhollow"), _row_id("maker", "Grim Hollow Forge"),
+    ]})
+    assert merged["batch"]
+
+    with Session(engine) as session:
+        rows = vocabulary_service.list_rows(session)["makers"]
+        library = vocabulary_service.load(session)
+    assert len(rows) == 1, "one row survived: the merge answers with one maker"
+    assert rows[0]["canonical_name"] == "Grimhollow"
+    assert rows[0]["aliases"] == ["Grim Hollow Forge"]
+    assert library.maker_display("grim hollow forge") == "Grimhollow", "both spellings name it"
+
+    after = _placement_makers(root)
+    assert {maker for maker, _proposed, _moves in after.values() if maker} == {"Grimhollow"}
+    for maker, products in drops.items():
+        for product in products:
+            if maker == "Grimhollow":
+                assert after[f"Grimhollow - {product}"] == before[f"Grimhollow - {product}"]
+            else:
+                _maker, proposed, moves = after[f"{maker} - {product}"]
+                assert proposed == f"{maker} - {product}" and moves == 0, (
+                    "the merged-away spelling claims no folder any more, so its drops stay put"
+                )
+
+    with Session(engine) as session:
+        restored = vocabulary_service.undo(session, _ctx(), merged["batch"], actor="operator")
+    assert restored["skipped"] == []
+    assert restored["restored"] == 3, "the loser re-created, and both rows' before-states replayed"
+    with Session(engine) as session:
+        rows = vocabulary_service.list_rows(session)["makers"]
+    assert sorted(row["canonical_name"] for row in rows) == ["Grim Hollow Forge", "Grimhollow"]
+    assert [row["status"] for row in rows] == ["confirmed", "confirmed"]
+    assert [row["aliases"] for row in rows] == [[], []]
+    assert _placement_makers(root) == before, "the placement came back with the vocabulary"
+
+
+def test_a_maker_merge_re_points_the_systems_that_pointed_at_the_loser() -> None:
+    """AC-17: the merge re-points the systems FIRST, or Accept 500s on the delete.
+
+    `system.maker_id REFERENCES maker(id)` carries no `ON DELETE` and the connection
+    runs `PRAGMA foreign_keys=ON`, so deleting a maker a confirmed system points at
+    fails the whole batch. That was MEASURED on this tree, not theorised:
+    `sqlite3.IntegrityError: FOREIGN KEY constraint failed` on `DELETE FROM maker`.
+    Accept therefore re-points every such system at the winner, one journal entry
+    each INSIDE the same batch, so `undo` puts the association back exactly where it
+    was - and the re-point is journalled rather than ANSWERED, because the decision's
+    own kind is `maker` and a system rendered as a maker row would be a lie on the
+    wire.
+
+    Mutation: delete the maker without re-pointing and every library that associates a
+    system with a publisher cannot merge that publisher away at all.
+    """
+    _decide({"action": "add", "kind": "maker", "canonical_name": "Vellmoor Forge"})
+    _decide({"action": "add", "kind": "maker", "canonical_name": "Vellmoor Studio"})
+    _decide({
+        "action": "add", "kind": "system", "canonical_name": GRID, "maker": "Vellmoor Studio",
+    })
+    winner_id = _row_id("maker", "Vellmoor Forge")
+    loser_id = _row_id("maker", "Vellmoor Studio")
+    with Session(engine) as session:
+        system = session.exec(select(models.VocabularySystem)).one()
+        assert system.maker_id == loser_id, "the system is aimed at the row about to go"
+        system_id = int(system.id or 0)
+
+    merged = _decide({"action": "merge", "kind": "maker", "ids": [winner_id, loser_id]})
+    assert merged["batch"]
+
+    with Session(engine) as session:
+        events = session.execute(
+            text(
+                "SELECT detail_json FROM audit_events WHERE action = :action "
+                "AND json_extract(detail_json, '$.batch') = :batch"
+            ),
+            {"action": audit.VOCABULARY_DECISION, "batch": merged["batch"]},
+        ).fetchall()
+        library = vocabulary_service.load(session)
+        system = session.get(models.VocabularySystem, system_id)
+    journalled = json.loads(events[0][0])["rows"]
+    repointed = [
+        entry for entry in journalled
+        if entry["action"] == "update" and (entry.get("before") or {}).get("kind") == "system"
+    ]
+    assert repointed, "the system it moved is in the batch, or undo cannot put it back"
+    assert repointed[0]["before"]["maker_id"] == loser_id
+    assert system.maker_id == winner_id, "the system now belongs to the maker that survived"
+    assert library.system_makers[GRID.casefold()] == "vellmoor forge"
+
+    with Session(engine) as session:
+        restored = vocabulary_service.undo(session, _ctx(), merged["batch"], actor="operator")
+    assert restored["skipped"] == []
+    with Session(engine) as session:
+        assert session.get(models.VocabularySystem, system_id).maker_id == loser_id
+        assert session.get(models.VocabularyMaker, loser_id).canonical_name == "Vellmoor Studio"
+        library = vocabulary_service.load(session)
+    assert library.system_makers[GRID.casefold()] == "vellmoor studio"
+
+
+def test_merging_onto_a_spelling_the_loser_holds_does_not_collide() -> None:
+    """The surviving row takes its new spelling only AFTER the loser is deleted.
+
+    `canonical_name` carries a UNIQUE (NOCASE) index, and the loser still owns the
+    spelling the operator chose as the surviving name - the merge dialog offers the
+    other row's spelling as a perfectly ordinary choice. Both statements used to land
+    in ONE flush, and SQLAlchemy emits every UPDATE before every DELETE, so the batch
+    died with `UNIQUE constraint failed: maker.canonical_name` and Accept answered 500.
+    Deleting first and assigning second costs nothing and makes the order explicit.
+
+    Mutation: assign the winner's canonical name before the delete loop and this test
+    raises `IntegrityError` again - measured on this tree, not theorised.
+    """
+    _decide({"action": "add", "kind": "maker", "canonical_name": "Moth Studio"})
+    _decide({"action": "add", "kind": "maker", "canonical_name": MOTH})
+    target_id = _row_id("maker", "Moth Studio")
+    loser_id = _row_id("maker", MOTH)
+
+    merged = _decide({
+        "action": "merge", "kind": "maker", "ids": [target_id, loser_id],
+        "canonical_name": MOTH,
+    })
+    assert merged["batch"]
+    with Session(engine) as session:
+        rows = vocabulary_service.list_rows(session)["makers"]
+    assert len(rows) == 1
+    assert rows[0]["canonical_name"] == MOTH, "the operator's chosen spelling survived"
+    assert rows[0]["aliases"] == ["Moth Studio"], "and the old spelling still names it"

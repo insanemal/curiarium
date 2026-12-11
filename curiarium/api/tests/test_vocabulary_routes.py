@@ -20,15 +20,28 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlmodel import Session
 
+import curator_cache
 import db
 import library_scan
 import main
+import proposal_engine
+import vocabulary_service
 from db import engine
 from migrations import run_migrations
 
 GRIMHOLLOW = "Grimhollow Forge"
 MOTH = "MOTH Studios"
 KESTREL = "Kestrel Works"
+
+# One company typed two ways: `moth studio` / `moth studios` is the pair the panel
+# must SHOW (`Mf-qkkg`), and the two spellings are two drop families on disk, which is
+# what makes a merge worth asking about.
+STUDIO = "Moth Studio"
+STUDIOS = "MOTH Studios"
+STUDIO_DROPS = {
+    STUDIO: ("Crypt", "Vault", "Shrine"),
+    STUDIOS: ("Ruins", "Bridge", "Gate"),
+}
 
 
 @pytest.fixture()
@@ -48,8 +61,18 @@ def _clean() -> None:
     with Session(engine) as session:
         # `system` BEFORE `maker`: `system.maker_id` references it, so the child
         # rows have to go first and a fixture that forgets breaks the teardown.
-        for table in ("system", "maker"):
+        # `curator_measure` goes too: a cached row one test seeded is a fact the next
+        # test's impact answer would be computed against, and this file's proposal
+        # tests are exactly what reads it.
+        for table in ("system", "maker", "curator_measure"):
             session.execute(text(f"DELETE FROM {table}"))
+        # A refused PAIR is a settings fact rather than a row, so it is not covered by
+        # the tables above: a refusal left behind by one test would silently filter the
+        # next one's proposals.
+        session.execute(
+            text("DELETE FROM appconfig WHERE key = :key"),
+            {"key": vocabulary_service.REJECTED_PAIRS_KEY},
+        )
         session.commit()
 
 
@@ -219,3 +242,149 @@ def test_an_impact_preview_is_hypothetical_and_stores_nothing(client: TestClient
 def test_an_unknown_status_filter_is_refused(client: TestClient) -> None:
     response = client.get("/curator/vocabulary?status=maybe", headers=headers(client))
     assert response.status_code == 422
+
+
+# --- the proposals panel -----------------------------------------------------
+
+
+def _cached_drops() -> None:
+    """Six drops on disk, each also cached as a measured row, as a pass would leave it.
+
+    The impact seam reads `curator_measure` and nothing else, so a proposal can only
+    say what a confirm would MOVE when the rows it would move are already cached. Each
+    drop is its own folder under `import/`, three per spelling, so each spelling is a
+    demonstrated run and each row is a one-level move.
+    """
+    storage = Path(db.STORAGE)
+    with Session(engine) as session:
+        for spelling, products in STUDIO_DROPS.items():
+            for product in products:
+                rel = f"import/{spelling} - {product}"
+                folder = storage / rel
+                folder.mkdir(parents=True)
+                (folder / "model.stl").write_text("solid\n", encoding="utf-8")
+                facts = proposal_engine.measure(str(folder), rel)
+                decision = {
+                    "kind": "facts",
+                    "reading": "bundle",
+                    "facts": curator_cache.facts_to_json(facts),
+                    "options": [],
+                }
+                curator_cache.upsert_measure(
+                    session,
+                    path=rel,
+                    decision_json=json.dumps(decision, sort_keys=True, separators=(",", ":")),
+                )
+        session.commit()
+
+
+def _suggest(client: TestClient) -> None:
+    """Let the queue propose the two spellings, the way a pass would."""
+    response = client.post("/curator/vocabulary/suggest", json={}, headers=headers(client))
+    assert response.status_code == 200, response.text
+
+
+def _proposals(client: TestClient) -> list[dict]:
+    response = client.get("/curator/vocabulary/proposals", headers=headers(client))
+    assert response.status_code == 200, response.text
+    return response.json()["pairs"]
+
+
+def test_the_proposals_show_both_spellings_and_what_a_merge_would_move(client: TestClient) -> None:
+    """AC-12: the panel shows BOTH spellings, both witness counts, and a real number.
+
+    Six cached drops, three per spelling. `would_move` is the files a CONFIRM of each
+    name would move, summed for the pair: three drops under `Moth Studio` and three
+    under `MOTH Studios`, each one level, so 6 files and 6 rows - genuinely non-zero
+    because the tree it is computed from is genuinely there. A zero here would mean
+    the panel was asking the operator to accept a change it could not describe.
+
+    Mutation: compute the answer from the walk instead of the cache and this test's
+    monkeypatched-walk sibling fails; return only the surviving spelling and the
+    operator is asked to merge two names they were never shown.
+    """
+    _cached_drops()
+    _suggest(client)
+
+    pairs = _proposals(client)
+    assert len(pairs) == 1, "one pair, because the queue found one name typed two ways"
+    pair = pairs[0]
+    assert pair["kind"] == "maker"
+    assert set(pair["names"]) == {STUDIO, STUDIOS}
+    assert sorted(pair["witnesses"]) == [3, 3], "both witness counts, not just the winner's"
+    assert pair["why"] and pair["why"].endswith("."), "the sentence is what a person reads first"
+    assert pair["would_move"] == 6, "three cached drops per spelling, one level each"
+    assert pair["would_move_rows"] == 6
+    assert pair["both_witnessed_disjoint"] is False, (
+        "both spellings were witnessed in the same folder, so each side is not its own"
+    )
+
+
+def test_a_rejected_pair_is_never_proposed_again(client: TestClient) -> None:
+    """AC-13: refusing a pair is a SETTINGS fact, and its batch is the undo.
+
+    The refusal is stored in `curator.rejected_name_pairs` rather than on a row,
+    because nothing about the library's names changed - only what the queue may ask
+    again. Undoing the batch puts the whole previous list back, and the question
+    returns on the next read.
+
+    Mutation: store the refusal on the two rows and the next `suggest()` pass either
+    resurrects it (a refresh) or deletes a name the operator kept (a reject).
+    """
+    _cached_drops()
+    _suggest(client)
+    names = _proposals(client)[0]["names"]
+
+    refused = decide(client, {
+        "action": "reject_pair", "kind": "maker", "names": names,
+    })
+    assert refused["batch"]
+    assert refused["changed"] == [], "a pair is not a row, so no row is answered"
+    assert _proposals(client) == []
+
+    with Session(engine) as session:
+        stored = session.execute(
+            text("SELECT value FROM appconfig WHERE key = :key"),
+            {"key": vocabulary_service.REJECTED_PAIRS_KEY},
+        ).fetchall()
+    assert len(stored) == 1
+    assert json.loads(stored[0][0]) == [
+        vocabulary_service._pair_id("maker", names[0], names[1])
+    ]
+
+    undone = client.post(
+        "/curator/vocabulary/undo", json={"batch": refused["batch"]}, headers=headers(client)
+    )
+    assert undone.status_code == 200, undone.text
+    assert undone.json()["restored"] == 1
+    assert [pair["names"] for pair in _proposals(client)] == [names]
+
+
+def test_the_proposals_are_computed_without_walking_the_library(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC-15: opening the panel reads ROWS, so it cannot walk - and here it cannot.
+
+    Both walks are made to raise: the engine's bounded name walk (`scan_levels`, which
+    a suggestion run uses) and the library scan's own directory iterator, which is how
+    a route would reach the disk if someone ever "improved" this answer by re-deciding
+    the tree. The panel still answers 200 with its pair, because every number on it was
+    computed from rows that were already stored.
+
+    Mutation: walk the library in this route and it 500s here - and on a real mount it
+    costs a full scan to open a panel.
+    """
+    _cached_drops()
+    _suggest(client)
+    assert len(_proposals(client)) == 1
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("the proposals panel walked the library")
+
+    monkeypatch.setattr(proposal_engine, "scan_levels", refuse)
+    monkeypatch.setattr(library_scan, "iter_directories", refuse)
+    monkeypatch.setattr(library_scan, "scan_storage_root", refuse)
+
+    pairs = _proposals(client)
+    assert [pair["kind"] for pair in pairs] == ["maker"]
+    assert pairs[0]["would_move"] == 6, "the impact seam reads cached facts only"

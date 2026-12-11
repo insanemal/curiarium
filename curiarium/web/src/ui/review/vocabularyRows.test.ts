@@ -17,6 +17,8 @@ import {
   sortByHint,
   sortByImpact,
   sortByName,
+  spellingCount,
+  spellingSentence,
   toggle,
   visibleRows,
 } from "./vocabularyRows";
@@ -196,6 +198,35 @@ describe("impactSentence", () => {
 
   it("says a name that would change nothing changes nothing", () => {
     expect(impactSentence(makeRow())).toBe("Confirming Grimhollow Forge would change nothing.");
+  });
+});
+
+describe("spellingCount", () => {
+  it("counts the canonical spelling and every alias beside it", () => {
+    expect(spellingCount(makeRow())).toBe(1);
+    expect(spellingCount(makeRow({ aliases: ["Moth Studio"] }))).toBe(2);
+    expect(spellingCount(makeRow({ aliases: ["Moth Studio", "moth studio"] }))).toBe(3);
+  });
+});
+
+describe("spellingSentence", () => {
+  it("shows the bare canonical name when the row covers one spelling", () => {
+    expect(spellingSentence(makeRow({ canonical_name: "Moth Studio" }))).toBe("Moth Studio");
+  });
+
+  it("names the count when the row covers two spellings", () => {
+    const row = makeRow({ name: "Moth Studio", canonical_name: "Moth Studio", aliases: ["MOTH Studios"] });
+
+    expect(spellingSentence(row)).toBe("Moth Studio (2 spellings)");
+  });
+
+  it("derives the label from the canonical name, not a folded twin", () => {
+    // The alias is the canonical's case twin: it is still a second SPELLING,
+    // and the label says so in the operator's words.
+    const row = makeRow({ canonical_name: "MOTH Studios", aliases: ["Moth Studio"] });
+
+    expect(spellingCount(row)).toBe(2);
+    expect(spellingSentence(row)).toBe("MOTH Studios (2 spellings)");
   });
 });
 
