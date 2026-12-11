@@ -987,6 +987,22 @@ document request; it cannot invalidate old hashed chunks (harmless — nothing
 references them any more), and no client-side action helps if the server itself
 still serves a stale `index.html`.
 
+## Write transactions and filesystem I/O
+
+- Never hold a write transaction across filesystem I/O. Commit at the boundary,
+  before the stat, the zip central directory, the archive open or the document
+  harvest, and never after it. The Curator pass (`api/curator_pass.py`) does this
+  in `_Pass._checkpoint`, one call per I/O site, and it is the model.
+- Wrap a writer that can be locked in `db_retry.retry(profile, unit)` around the
+  WHOLE unit of work, not around a bare `commit()`: a failed commit has already
+  discarded its rows, so a retried bare commit persists nothing and reports
+  success. Two profiles exist - `REQUEST` (2 attempts, 0.25 s) and `BACKGROUND`
+  (7 attempts, 3.15 s) - and `db_retry.sleep` is a module attribute so tests
+  replace it and never wait. An exhausted budget is a `503` with
+  `Retry-After: 2`, never a 500. `db_retry.is_locked` is deliberately narrow: an
+  `OperationalError` carrying a locked marker and nothing else, so a
+  `RuntimeError("database is locked")` is a bug that must stay a 500.
+
 ## Schema migration rules
 
 - Add the next immutable `Migration` entry in `api/migrations.py`.

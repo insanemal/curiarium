@@ -5,15 +5,18 @@ throttle cleared, so nothing here can leak a user or a lockout into the smoke
 test's break-glass login.
 """
 
+import sqlite3
 import time
 
 import jwt
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, delete, select
 
 import auth
 import config
+import db_retry
 import login_throttle as login_throttle_module
 import main
 import sessions
@@ -56,6 +59,11 @@ def client():
 
 def bearer(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
+
+
+def locked_error() -> OperationalError:
+    """What SQLite hands SQLAlchemy when another connection holds the write lock."""
+    return OperationalError("INSERT", {}, sqlite3.OperationalError("database is locked"))
 
 
 def break_glass_login(client: TestClient) -> dict:
@@ -158,6 +166,57 @@ def test_rejected_break_glass_still_feeds_the_login_throttle(
     assert first.json()["detail"] == "Invalid username or password"
     assert second.status_code == 429
     assert int(second.headers["Retry-After"]) > 0
+
+
+def test_a_login_locked_once_ends_logged_in_not_expired(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC-6: one write lock at the session INSERT is retried, not turned into a 401."""
+    bootstrap_admin(client)
+    original_create = sessions.create
+    calls = {"count": 0}
+
+    def locked_once(*args, **kwargs):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            raise locked_error()
+        return original_create(*args, **kwargs)
+
+    sleeps: list[float] = []
+    monkeypatch.setattr(db_retry, "sleep", sleeps.append)
+    monkeypatch.setattr(auth.sessions, "create", locked_once)
+
+    response = client.post("/login", json={"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD})
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["token"]
+    assert "expired" not in response.text.lower()
+    assert calls["count"] == 2, "the first attempt must really have hit the lock"
+    assert sleeps == [0.25]
+
+
+def test_a_busy_database_at_login_is_a_503_and_never_a_401(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC-7: a spent lock budget is a retryable 503, never a credential answer."""
+    bootstrap_admin(client)
+
+    def always_locked(*_args, **_kwargs):
+        raise locked_error()
+
+    sleeps: list[float] = []
+    monkeypatch.setattr(db_retry, "sleep", sleeps.append)
+    monkeypatch.setattr(auth.sessions, "create", always_locked)
+
+    response = client.post("/login", json={"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD})
+
+    assert response.status_code == 503, response.text
+    assert response.status_code != 401 and response.status_code != 500
+    body = response.json()
+    assert "busy" in body["detail"].lower()
+    assert response.headers["Retry-After"] == "2"
+    assert sleeps == [0.25]
 
 
 def test_admin_creates_a_user_without_leaking_the_hash(client: TestClient) -> None:

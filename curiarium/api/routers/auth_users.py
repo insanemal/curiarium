@@ -10,6 +10,7 @@ from sqlmodel import Session
 import accounts
 import audit
 import auth
+import db_retry
 import login_throttle as login_throttle_module
 import oidc
 import sessions
@@ -49,46 +50,60 @@ def login(body: LoginRequest, request: Request, response: Response):
             detail="Too many failed login attempts. Try again later.",
             headers={"Retry-After": str(retry_after)},
         )
-    with Session(engine) as s:
-        # A stored second factor turns one credential check into a two-step
-        # login: this route decides, so `auth.login` keeps its single job of
-        # opening a session. Nothing is written on the challenge path - no
-        # session exists yet, and `mfa.verify.succeeded` is the row that records
-        # the completed login, so `login.succeeded` stays "a login finished".
-        user = accounts.get_user_by_username(s, body.username)
-        if (
-            user is not None
-            and not user.disabled
-            and auth.mfa_required(user)
-            and accounts.verify_password(user.password_hash, body.password)
-        ):
-            challenge = auth.create_mfa_challenge(user, username=user.username)
-            login_throttle_module.limiter.record_success(username)
-            # The *full* `LoginResponse` shape, with only `mfa_required` and
-            # `mfa_token` set: one model for both outcomes means the OpenAPI
-            # document and the runtime body cannot disagree, and a client never
-            # has to guess which body it got. The header is set through the
-            # injected `Response`, the idiom every `/mfa*` handler uses.
-            response.headers["Cache-Control"] = "no-store"
-            return LoginResponse(mfa_required=True, mfa_token=challenge)
-        result = auth.login(
-            s,
-            body.username,
-            body.password,
-            user_agent=request.headers.get("user-agent"),
-            client_ip=client_host,
-        )
-        if result is not None:
-            # The login route has no AuthContext (it creates the principal), so
-            # the actor comes from the session row `auth.login` just wrote. No
-            # password, token or refresh token ever reaches the row.
-            actor = audit.Actor(result.username, result.role, result.kind, result.user_id)
-            audit.stage(
+
+    def attempt_login() -> tuple[Optional[str], Optional[auth.LoginResult]]:
+        """The database unit: identify the user, open a session, stage the row.
+
+        Re-run whole on a write lock: `sessions.create`'s INSERT is flushed
+        before this closure commits, so wrapping only the commit could not land
+        it. The throttle and the response header stay outside: they are not
+        database work.
+        """
+        with Session(engine) as s:
+            # A stored second factor turns one credential check into a two-step
+            # login: this route decides, so `auth.login` keeps its single job of
+            # opening a session. Nothing is written on the challenge path - no
+            # session exists yet, and `mfa.verify.succeeded` is the row that
+            # records the completed login, so `login.succeeded` stays "a login
+            # finished".
+            user = accounts.get_user_by_username(s, body.username)
+            if (
+                user is not None
+                and not user.disabled
+                and auth.mfa_required(user)
+                and accounts.verify_password(user.password_hash, body.password)
+            ):
+                return auth.create_mfa_challenge(user, username=user.username), None
+            result = auth.login(
                 s,
-                audit.context_for_actor(request, actor),
-                audit.Event(audit.LOGIN_SUCCEEDED, result.username, {"kind": result.kind, "client_ip": client_host}),
+                body.username,
+                body.password,
+                user_agent=request.headers.get("user-agent"),
+                client_ip=client_host,
             )
-        s.commit()
+            if result is not None:
+                # The login route has no AuthContext (it creates the principal),
+                # so the actor comes from the session row `auth.login` just
+                # wrote. No password, token or refresh token ever reaches the row.
+                actor = audit.Actor(result.username, result.role, result.kind, result.user_id)
+                audit.stage(
+                    s,
+                    audit.context_for_actor(request, actor),
+                    audit.Event(audit.LOGIN_SUCCEEDED, result.username, {"kind": result.kind, "client_ip": client_host}),
+                )
+            s.commit()
+            return None, result
+
+    challenge, result = db_retry.retry(db_retry.REQUEST, attempt_login)
+    if challenge is not None:
+        login_throttle_module.limiter.record_success(username)
+        # The *full* `LoginResponse` shape, with only `mfa_required` and
+        # `mfa_token` set: one model for both outcomes means the OpenAPI
+        # document and the runtime body cannot disagree, and a client never has
+        # to guess which body it got. The header is set through the injected
+        # `Response`, the idiom every `/mfa*` handler uses.
+        response.headers["Cache-Control"] = "no-store"
+        return LoginResponse(mfa_required=True, mfa_token=challenge)
     if result is None:
         lockout_seconds = login_throttle_module.limiter.record_failure(username)
         log.warning("Failed login attempt for username %r from %s", username, client_host)

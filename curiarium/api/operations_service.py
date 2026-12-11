@@ -97,6 +97,7 @@ import audit
 import bundle_drift
 import bundle_enrich
 import bundle_service
+import db_retry
 import folder_service
 import import_policy
 import library_scan
@@ -2750,55 +2751,69 @@ def insert_operation(
     here re-reads the disk.
 
     FAIL-CLOSED: the audit row is staged in the same transaction as the
-    operation row, so an audit insert failure rolls the operation back too.
+    operation row, so an audit insert failure rolls the operation back too. A
+    write lock retries the WHOLE insert once under the `REQUEST` budget; only a
+    lock that survives that retry becomes a 503, and it still leaves no row.
     """
-    operation = Operation(
-        workflow=plan.intent["workflow"],
-        target=plan.intent["target"],
-        plan_json=json.dumps(
-            {
-                "intent": plan.intent,
-                "paths": plan.declared_paths,
-                "steps": plan.steps,
-                "review": plan.review,
-            },
-            sort_keys=True,
-        ),
-        plan_digest=plan.digest,
-        idempotency_key=key,
-        status=STATUS_QUEUED,
-        submitted_by=submitted_by,
-        submitted_by_id=submitted_by_id,
-        request_id=ctx.request_id if ctx is not None else "-",
-        created_at=now(),
-    )
-    session.add(operation)
-    for step in plan.steps:
-        session.add(
-            OperationStep(
-                operation_id=operation.id,
-                step_index=step["index"],
-                op=step["op"],
-                args_json=_canonical(step["args"]).decode(),
-                status=STEP_PENDING,
-            )
+
+    def insert_unit() -> Operation:
+        """Rebuild and commit the whole insert; the retry re-runs this from scratch.
+
+        The operation and its steps are reconstructed on every attempt because
+        the failed transaction's pending rows are already gone. `operation.id` is
+        a Python-side `uuid4`, so a retried attempt is a new row - nothing from
+        the failed attempt has committed.
+        """
+        operation = Operation(
+            workflow=plan.intent["workflow"],
+            target=plan.intent["target"],
+            plan_json=json.dumps(
+                {
+                    "intent": plan.intent,
+                    "paths": plan.declared_paths,
+                    "steps": plan.steps,
+                    "review": plan.review,
+                },
+                sort_keys=True,
+            ),
+            plan_digest=plan.digest,
+            idempotency_key=key,
+            status=STATUS_QUEUED,
+            submitted_by=submitted_by,
+            submitted_by_id=submitted_by_id,
+            request_id=ctx.request_id if ctx is not None else "-",
+            created_at=now(),
         )
-    audit.stage(
-        session,
-        ctx,
-        audit.Event(
-            audit.OPERATION_SUBMIT,
-            operation.id,
-            {
-                "workflow": operation.workflow,
-                "target": operation.target,
-                "steps": len(plan.steps),
-                "idempotency_key": key,
-            },
-        ),
-    )
-    try:
+        session.add(operation)
+        for step in plan.steps:
+            session.add(
+                OperationStep(
+                    operation_id=operation.id,
+                    step_index=step["index"],
+                    op=step["op"],
+                    args_json=_canonical(step["args"]).decode(),
+                    status=STEP_PENDING,
+                )
+            )
+        audit.stage(
+            session,
+            ctx,
+            audit.Event(
+                audit.OPERATION_SUBMIT,
+                operation.id,
+                {
+                    "workflow": operation.workflow,
+                    "target": operation.target,
+                    "steps": len(plan.steps),
+                    "idempotency_key": key,
+                },
+            ),
+        )
         session.commit()
+        return operation
+
+    try:
+        operation = db_retry.retry(db_retry.REQUEST, insert_unit, session=session)
     except IntegrityError:
         # A concurrent racer won the unique idempotency index; answer like the
         # "existing" case, or the 409 when the digest differs.
@@ -3124,31 +3139,51 @@ def cancel(session: Session, operation_id: str, ctx: Optional[audit.AuditContext
     if operation.status == STATUS_CANCELLING:
         raise HTTPException(status_code=409, detail="the operation is already being cancelled")
     if operation.status == STATUS_QUEUED:
-        operation.status = STATUS_CANCELLED
-        operation.finished_at = now()
-        operation.undo_state = UNDO_NONE
-        session.exec(delete(OperationLock).where(OperationLock.operation_id == operation.id))
-        audit.stage(
-            session,
-            ctx,
-            audit.Event(
-                audit.OPERATION_CANCEL, operation.id, _cancel_detail("queued", "cancelled")
-            ),
-        )
-        session.add(operation)
-        session.commit()
+
+        def cancel_queued() -> None:
+            """Re-apply the whole queued cancel; a rollback would otherwise lose it."""
+            if operation.status != STATUS_QUEUED:
+                # The decision that sent us here is stale: the runner promoted the
+                # row while this attempt held (or lost) the lock. Write nothing
+                # rather than cancel a row that is now running - the caller gets
+                # the row back and the response tells the truth about its status.
+                return
+            operation.status = STATUS_CANCELLED
+            operation.finished_at = now()
+            operation.undo_state = UNDO_NONE
+            session.exec(delete(OperationLock).where(OperationLock.operation_id == operation.id))
+            audit.stage(
+                session,
+                ctx,
+                audit.Event(
+                    audit.OPERATION_CANCEL, operation.id, _cancel_detail("queued", "cancelled")
+                ),
+            )
+            session.add(operation)
+            session.commit()
+
+        db_retry.retry(db_retry.REQUEST, cancel_queued, session=session)
     elif operation.status == STATUS_RUNNING:
         # The runner finishes the running step and skips the rest.
-        operation.status = STATUS_CANCELLING
-        audit.stage(
-            session,
-            ctx,
-            audit.Event(
-                audit.OPERATION_CANCEL, operation.id, _cancel_detail("running", "cancelling")
-            ),
-        )
-        session.add(operation)
-        session.commit()
+
+        def cancel_running() -> None:
+            """Re-apply the whole running cancel; a rollback would otherwise lose it."""
+            if operation.status != STATUS_RUNNING:
+                # Same staleness guard as `cancel_queued`: a retried attempt must
+                # not overwrite a status the runner moved on to.
+                return
+            operation.status = STATUS_CANCELLING
+            audit.stage(
+                session,
+                ctx,
+                audit.Event(
+                    audit.OPERATION_CANCEL, operation.id, _cancel_detail("running", "cancelling")
+                ),
+            )
+            session.add(operation)
+            session.commit()
+
+        db_retry.retry(db_retry.REQUEST, cancel_running, session=session)
     return operation
 
 

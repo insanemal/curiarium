@@ -7,6 +7,7 @@ the next run continues without re-measuring what the first one committed.
 """
 
 import json
+import sqlite3
 import zipfile
 from pathlib import Path
 
@@ -55,6 +56,9 @@ def isolated_storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         for table in ("curator_measure", "curator_archive", "curator_assessment",
                       "curator_pass_state", "system", "maker"):
             session.execute(text(f"DELETE FROM {table}"))
+        # The write-lock probe's own table is scratch: drop it so the run's shared
+        # database is left exactly as the pass found it.
+        session.execute(text("DROP TABLE IF EXISTS probe_writer"))
         session.commit()
     curator_cache.invalidate_vocab_revision()
     vocabulary_service.invalidate_current()
@@ -590,3 +594,246 @@ def test_a_scoped_redecide_of_an_unchanged_archive_writes_a_byte_identical_decis
     assert count("curator_assessment") == assessments_before, (
         "an unchanged decision appends no history"
     )
+
+
+# --- the write-lock proof (Mf-znzp) ----------------------------------------
+#
+# The P0: the pass opened a write transaction with its first cache write and held
+# it across the archive reads, so every other writer in the process sat out its
+# `busy_timeout=10000` and failed with `database is locked`. The signal below is
+# binary, not timing: a second connection that writes with `busy_timeout=0`
+# succeeds instantly when no write transaction is open and fails instantly when
+# one is.
+
+
+def _create_probe_table() -> None:
+    """One table the probe can INSERT into, on its own connection, before the pass."""
+    conn = sqlite3.connect(db.engine.url.database, isolation_level=None, timeout=0)
+    try:
+        conn.execute("CREATE TABLE IF NOT EXISTS probe_writer (note TEXT)")
+    finally:
+        conn.close()
+
+
+def _probe() -> None:
+    """Try to WRITE from a second connection with busy_timeout=0.
+
+    This is the binary signal: ~0.02 ms when no write transaction is open,
+    `database is locked` in ~0.01 ms when one is. Not a timing assertion.
+    """
+    path = db.engine.url.database
+    conn = sqlite3.connect(path, isolation_level=None, timeout=0)
+    try:
+        conn.execute("PRAGMA busy_timeout=0")
+        conn.execute("INSERT INTO probe_writer (note) VALUES ('probe')")
+    finally:
+        conn.close()
+
+
+def test_no_write_transaction_is_open_while_the_pass_harvests(
+    isolated_storage: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC-1: a second writer may write at the exact moment the pass harvests.
+
+    Two directory rows, each with an archive, so the harvest is called per row.
+    The probe runs BEFORE the real harvest: the pass must have committed its cache
+    writes before it reads a single archive member.
+    """
+    for name in ("Maker One", "Maker Two"):
+        root = bundle(isolated_storage, name)
+        zip_with_doc(root / "instructions.zip")
+    _create_probe_table()
+    real_harvest = proposal_engine.harvest_documents
+    harvests = 0
+
+    def probe_then_harvest(*args, **kwargs):
+        nonlocal harvests
+        _probe()
+        harvests += 1
+        return real_harvest(*args, **kwargs)
+
+    monkeypatch.setattr(proposal_engine, "harvest_documents", probe_then_harvest)
+
+    result = curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+
+    assert result["archives_opened"] >= 2, result
+    assert harvests >= 2, harvests
+    assert result["repeeked"] >= 2, result
+
+
+def test_the_same_probe_fails_when_a_write_is_left_open(isolated_storage: Path) -> None:
+    """AC-2: the AC-1 probe is not vacuous - an open writer makes it fail.
+
+    Without this, a probe that always succeeded would pin nothing. This is what a
+    write transaction left open across the survey looks like from the outside.
+    """
+    _create_probe_table()
+    with Session(engine) as session:
+        curator_cache.upsert_measure(session, path="locked", fingerprint="f")
+        with pytest.raises(sqlite3.OperationalError, match="database is locked"):
+            _probe()
+        session.rollback()
+
+
+def _wrap_probing(monkeypatch: pytest.MonkeyPatch, module, name: str, calls: dict, probes: dict) -> None:
+    real = getattr(module, name)
+
+    def probing(*args, **kwargs):
+        calls[name] = calls.get(name, 0) + 1
+        _probe()
+        probes[name] = probes.get(name, 0) + 1
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(module, name, probing)
+
+
+def test_a_second_connection_can_write_at_every_io_boundary_of_a_pass(
+    isolated_storage: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC-9: each of the eight blocking engine/service reads is preceded by a commit.
+
+    The tree reaches all eight: two directory rows with an archive each
+    (`measure`/`harvest_documents`/`read_dir`), an archive row of its own
+    (`open_archive`/`measure_archive`), a same-stem sibling zip whose entry names
+    match (`twin_verified`) and one whose payload does not (`_stem_pair_verified`),
+    and a renamed zip whose single common entry root is a sibling row's name
+    (`entry_root_verified`).
+    """
+    for name in ("Maker One", "Maker Two"):
+        root = bundle(isolated_storage, name)
+        zip_with_doc(root / "instructions.zip")
+
+    with zipfile.ZipFile(isolated_storage / "models-only.zip", "w") as archive:
+        archive.writestr("README.txt", "Created by Grimhollow Forge.\n")
+        archive.writestr("a.stl", "solid a\n")
+
+    twin = bundle(isolated_storage, "Twin Bundle")
+    with zipfile.ZipFile(isolated_storage / "Twin Bundle.zip", "w") as archive:
+        for entry in sorted(twin.iterdir()):
+            archive.writestr(entry.name, entry.read_bytes())
+
+    write(isolated_storage / "Stem Only" / "notes.txt", b"print at 0.2mm")
+    with zipfile.ZipFile(isolated_storage / "Stem Only.zip", "w") as archive:
+        archive.writestr("something-else.stl", STL)
+
+    clockwork_dir = isolated_storage / "import" / "17_ClockworkMonster"
+    entries = {f"17_ClockworkMonster/part{index:02d}.stl": STL for index in range(12)}
+    entries["17_ClockworkMonster/render0.png"] = b"p" * 60
+    entries["17_ClockworkMonster/render1.png"] = b"p" * 80
+    for rel, payload in entries.items():
+        write(clockwork_dir.parent / rel, payload)
+    with zipfile.ZipFile(isolated_storage / "import" / "17_Hollow Reach - ClockworkMonster Tower.zip", "w") as archive:
+        for rel, payload in entries.items():
+            archive.writestr(rel, payload)
+
+    _create_probe_table()
+    calls: dict = {}
+    probes: dict = {}
+    for name in (
+        "measure",
+        "measure_archive",
+        "open_archive",
+        "harvest_documents",
+        "read_dir",
+    ):
+        _wrap_probing(monkeypatch, proposal_engine, name, calls, probes)
+    for name in ("twin_verified", "_stem_pair_verified", "entry_root_verified"):
+        _wrap_probing(monkeypatch, bundle_service, name, calls, probes)
+
+    curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+
+    assert probes == calls, f"every probe succeeded: {probes!r} vs {calls!r}"
+    assert set(calls) == {
+        "measure", "measure_archive", "open_archive", "harvest_documents", "read_dir",
+        "twin_verified", "_stem_pair_verified", "entry_root_verified",
+    }, calls
+    assert all(count >= 1 for count in calls.values()), calls
+
+
+def test_prune_vanished_stats_every_path_before_it_deletes_any(
+    isolated_storage: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC-10: the prune's survey does the filesystem I/O before the first DELETE.
+
+    A vanished archive owns a row in BOTH tables (its decision and its evidence), so
+    the survey stats `gone.zip` once per table - and the observer row below pins the
+    order: at every stat, nothing had been deleted yet.
+    """
+    with zipfile.ZipFile(isolated_storage / "gone.zip", "w") as archive:
+        archive.writestr("README.txt", "Created by Grimhollow Forge.\n")
+        archive.writestr("a.stl", "solid a\n")
+    curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+    with Session(engine) as session:
+        assert curator_cache.get_archive(session, "gone.zip") is not None
+    (isolated_storage / "gone.zip").unlink()
+
+    _create_probe_table()
+    gone = isolated_storage / "gone.zip"
+    real_exists = Path.exists
+    surveyed: list[tuple[bool, bool]] = []
+
+    def probing_exists(self):
+        if self == gone:
+            _probe()
+            with Session(engine) as observer:
+                surveyed.append((
+                    curator_cache.get_measure(observer, "gone.zip") is not None,
+                    curator_cache.get_archive(observer, "gone.zip") is not None,
+                ))
+        return real_exists(self)
+
+    monkeypatch.setattr(Path, "exists", probing_exists)
+
+    result = curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+
+    assert surveyed == [(True, True), (True, True)], (
+        "both tables were surveyed while both rows were still there - no probe ran "
+        "after the first DELETE"
+    )
+    assert result["exhausted"] is False, result
+    with Session(engine) as session:
+        assert curator_cache.get_archive(session, "gone.zip") is None, "the row was pruned"
+        assert curator_cache.get_measure(session, "gone.zip") is None, "and its decision row"
+
+
+def test_a_checkpoint_between_two_upserts_leaves_one_row(isolated_storage: Path) -> None:
+    """AC-11: the stamp lands as an UPDATE on the row the previous batch INSERTed.
+
+    Driven through the real methods. Removing the checkpoint between the two
+    halves leaves one batch, so `stats.batches` pins the commit; making the second
+    upsert INSERT again hits the `path` PRIMARY KEY instead of updating.
+    """
+    zip_with_doc(isolated_storage / "tree.zip")
+    stat = curator_cache.TreeStat(isolated_storage)
+    current = int(proposal_engine.DOC_READER_VERSION)
+    passed = curator_pass._Pass(
+        "",
+        budget=curator_pass.Budget.unbounded(),
+        run_id="checkpoint",
+        max_entries=None,
+        now="2026-01-01T00:00:00",
+    )
+    with Session(engine) as session:
+        passed._pass_session = session
+        passed._load_cache(session)
+        passed._prepare_archives(session, stat)
+        passed._checkpoint(session)
+        assert passed.stats.batches == 1
+        # As if a previous pass peeked it under an older reader: only the two
+        # archive halves, which is exactly what `_stamp_archive_versions` writes.
+        passed._archives["tree.zip"] = {
+            **passed._archive_rows["tree.zip"],
+            "path": "tree.zip",
+            "read_at": "2025-01-01T00:00:00",
+            "doc_reader_version": current - 1,
+            "reader_stamp": passed.reader_stamp,
+        }
+        passed._stamp_archive_versions(session)
+        passed._checkpoint(session)
+        assert passed.stats.batches == 2, "the stamp was committed as its own batch"
+        row = session.execute(
+            text("SELECT COUNT(*) AS total, MAX(doc_reader_version) AS version "
+                 "FROM curator_archive WHERE path = 'tree.zip'")
+        ).one()
+    assert row[0] == 1, "one row, updated - not a second INSERT"
+    assert row[1] == current, "and it carries the new doc_reader_version"

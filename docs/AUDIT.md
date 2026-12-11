@@ -436,23 +436,41 @@ failure:
 | `main.py` rename / `POST /asset/{asset_id}/meta` | `asset_service.restore_moved_file` puts the renamed bytes back |
 | `asset_service.move_asset_to_folder_by_id` | `restore_moved_file` undoes the cross-folder move |
 | `folder_service.move_folder` | `os.rename(target, source)` undoes the directory move |
-| `trash_service.trash_folder` | `_undo_moves` reverses every move into `.trash`, then 500 |
-| `trash_service.trash_asset` | `_undo_moves` reverses the primary-file and sidecar moves, `_prune_empty_entry` removes the emptied entry, then 500 |
+| `trash_service.trash_folder` | `_undo_moves` reverses every move into `.trash`, then the error status (500, or 503 when the write lock stayed busy) |
+| `trash_service.trash_asset` | `_undo_moves` reverses the primary-file and sidecar moves, `_prune_empty_entry` removes the emptied entry, then the error status (500, or 503 when the write lock stayed busy) |
 
 Batch delete is fail-closed per asset: the failed item lands in the response's
 `failed` list, its row and its bytes survive, so one broken item does not
 silently vanish and its neighbours are not rolled back.
 
+**Busy is not broken: a 503, not a 500.** A commit that fails because SQLite
+could not grant the write lock is retried first, and the thing retried is the
+whole unit of work rather than the bare `commit()` - a failed commit has already
+discarded its pending rows, so retrying only the commit would persist nothing
+(`curiarium/api/db_retry.py`). When the budget is spent the transaction has still
+rolled back, so the fail-closed guarantee above is unchanged: the mutation did not
+happen. What changes is the answer - a `503` with `Retry-After: 2` and a sentence
+saying the database is busy, never a 500 with a traceback. "Please retry" and
+"this request is broken" are different instructions and the operator must not be
+given the wrong one. The retry filter is deliberately narrow: an
+`OperationalError` carrying a locked marker is retried, a `RuntimeError` or a
+non-lock `OperationalError` is not, so a genuine failure still answers 500.
+
 **Fail-loud: `POST /trash/purge`.** It destroys something that carries no
 database row, so there is nothing to roll back. `audit.record` writes immediately
 after the action and raises on failure, after `log.exception`; the caller gets a
-500 and the log line names the action that could not be recorded. The bytes are
+500 (a 503 with `Retry-After` when the failure was an exhausted write-lock retry)
+and the log line names the action that could not be recorded. The bytes are
 already gone at that point - see the residual window below.
 
 `tests/test_audit_log.py` injects a failure at the single insert seam
 (`audit._add`) and asserts each of these: the asset row still exists after a
 failed delete, the batch response reports the failure per asset, purge returns
 500 and logs, and a failed login leaves no session row behind.
+`tests/test_operations.py` injects a *locked* `OperationalError` at the same seam
+and asserts the other half of the contract: a lock that survives the retry budget
+is a 503 with a sentence and `Retry-After`, a lock that clears is a 202, and the
+operation row is absent either way.
 
 ### Residual windows
 
@@ -489,8 +507,8 @@ it. They are listed so nobody assumes more atomicity than there is.
   happen.
 * **The purge window.** For `POST /trash/purge` the bytes are removed before the
   audit row is written. If the audit write then fails, the action happened and is
-  not in the log. The response is a 500 and the failure is logged, so the gap is
-  visible rather than silent.
+  not in the log. The response is a 500 (a 503 when the write lock stayed busy)
+  and the failure is logged, so the gap is visible rather than silent.
 
 ## The `IntegrityError` -> 409 caveat
 

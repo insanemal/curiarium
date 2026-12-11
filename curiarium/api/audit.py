@@ -34,6 +34,7 @@ from fastapi import Request
 from sqlalchemy import func
 from sqlmodel import Session, select
 
+import db_retry
 import request_id
 from auth import AuthContext
 from db import engine
@@ -301,17 +302,33 @@ def system_context() -> AuditContext:
     )
 
 
+def _write(events: tuple[Event, ...], ctx: AuditContext) -> None:
+    """One audit unit of work: open a session, stage the rows, commit.
+
+    `db_retry.retry` re-runs this whole call on a write lock, so the rows are
+    rebuilt from scratch instead of relying on a failed transaction that
+    SQLAlchemy has already discarded.
+    """
+    with Session(engine) as session:
+        stage(session, ctx, *events)
+        session.commit()
+
+
 def record_system(action: str, target: str, detail: Optional[dict] = None) -> None:
     """One ACTIONS-only row from a background thread: log a failure, never raise.
 
     Unlike `record()`, this must not raise: the operation has already committed
     its terminal status, and a raised exception here would be a lie about the
-    operation's outcome.
+    operation's outcome. A write lock retries the whole row under the
+    `BACKGROUND` budget; when that budget is spent, the `DatabaseBusy` failure is
+    logged and swallowed like any other, because the operation's outcome is not
+    allowed to turn into the audit row's problem.
     """
     try:
-        with Session(engine) as session:
-            stage(session, runner_context(), Event(action, target, detail))
-            session.commit()
+        db_retry.retry(
+            db_retry.BACKGROUND,
+            lambda: _write((Event(action, target, detail),), runner_context()),
+        )
     except Exception:
         log.exception("Audit write failed for %s (target %s)", action, target)
 
@@ -365,11 +382,14 @@ def record(*events: Event, ctx: AuditContext) -> None:
     window is the action itself, and a dismissal's own write is a setting that
     has already committed before this call. The failure must still be visible,
     never swallowed.
+
+    A write lock re-runs the whole row under the `REQUEST` budget. When the
+    budget is spent, `DatabaseBusy` is raised exactly like any other failure - it
+    is logged here and re-raised, so `main.py` can answer it with a 503 instead
+    of a 500. Errors that are not a lock are never retried.
     """
     try:
-        with Session(engine) as session:
-            stage(session, ctx, *events)
-            session.commit()
+        db_retry.retry(db_retry.REQUEST, lambda: _write(events, ctx))
     except Exception:
         log.exception("Audit write failed for %s", ", ".join(event.action for event in events))
         raise

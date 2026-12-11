@@ -30,6 +30,7 @@ from sqlmodel import Session
 import accounts
 import audit
 import auth
+import db_retry
 import first_run
 import login_throttle as login_throttle_module
 import sessions
@@ -110,10 +111,11 @@ def first_run_setup(body: FirstRunSetupRequest, request: Request, response: Resp
     be used to lock a live one.
     """
     client_ip = _client_ip(request)
+    # The pre-checks are reads and throttle bookkeeping, not the unit of work:
+    # they stay outside the retry. `first_run.claim_first_admin` must be the first
+    # write on its session, and a SELECT does not open a transaction in pysqlite's
+    # legacy mode - the guard at the claim site enforces that.
     with Session(engine) as s:
-        # The pre-check runs SELECTs only. `first_run.claim_first_admin` must be the
-        # first write on this session, and a SELECT does not open a transaction in
-        # pysqlite's legacy mode - the guard at the claim site enforces that.
         refusal = first_run.setup_refusal(s)
         if refusal is not None:
             raise _refuse(refusal)
@@ -128,62 +130,75 @@ def first_run_setup(body: FirstRunSetupRequest, request: Request, response: Resp
             # reach a log line, a traceback or an error report.
             log.warning("First-run setup refused for username %r from %s: policy", body.username.strip(), client_ip)
             raise HTTPException(status_code=422, detail=_policy_detail(violations))
-        try:
-            user = first_run.claim_first_admin(s, body.username, body.password)
-        except first_run.WindowClosed:
-            login_throttle_module.first_run_limiter.record_failure(first_run.FIRST_RUN_THROTTLE_KEY)
-            log.warning("First-run setup lost the claim from %s", client_ip)
-            raise HTTPException(status_code=409, detail=LOST_CLAIM_DETAIL) from None
-        except accounts.AccountError as exc:
-            # Nothing else may touch `s` here: `create_user` rolled the claimed
-            # transaction back, so anything staged now would commit WITHOUT the
-            # admin row - and revoke_break_glass would then shut the only door.
-            login_throttle_module.first_run_limiter.record_failure(first_run.FIRST_RUN_THROTTLE_KEY)
-            log.warning("First-run setup refused for username %r from %s: %s", body.username.strip(), client_ip, exc)
-            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
 
-        session_row, refresh_token = sessions.create(
-            s,
-            username=user.username,
-            user_id=user.id,
-            kind=sessions.PASSWORD_KIND,
-            access_ttl=auth.AUTH_ACCESS_TOKEN_TTL,
-            refresh_ttl=auth.AUTH_REFRESH_TTL_SECONDS,
-            user_agent=request.headers.get("user-agent"),
-            client_ip=client_ip,
-        )
-        role = sessions.role_for(session_row, user)
-        token = auth.create_access_token(session_row, role)
-        # The break-glass sessions die with the door that made them, and the count
-        # goes into the row so an operator can see what the setup shut. Before the
-        # `audit.stage` call because the detail names the count.
-        revoked = sessions.revoke_break_glass(s)
-        # The actor is a sentinel, never a user: nobody authenticated to do this.
-        # `target` is the chosen username, so `GET /audit?target=<name>` finds the
-        # row that created the account.
-        actor = audit.Actor(audit.ACTOR_FIRST_RUN, audit.ACTOR_FIRST_RUN_ROLE, audit.ACTOR_FIRST_RUN_KIND, None)
-        audit.stage(
-            s,
-            audit.context_for_actor(request, actor),
-            audit.Event(
-                audit.FIRST_RUN_SETUP,
-                user.username,
-                {
-                    "user_id": user.id,
-                    "username": user.username,
-                    "role": user.role,
-                    "source": "first_run_setup",
-                    "break_glass_sessions_revoked": revoked,
-                    "flag": "AUTH_FIRST_RUN_SETUP",
-                },
-            ),
-        )
-        s.commit()
+    def create_admin() -> FirstRunSetupResponse:
+        """Claim the window, mint the administrator and sign them in - one unit.
+
+        Re-run whole on a write lock: the claim, the session row, the break-glass
+        revoke and the audit row are one transaction, and a failed attempt has
+        nothing left to commit. The window exceptions are not locks, so they
+        translate to their HTTP statuses on the first attempt.
+        """
+        with Session(engine) as s:
+            try:
+                user = first_run.claim_first_admin(s, body.username, body.password)
+            except first_run.WindowClosed:
+                login_throttle_module.first_run_limiter.record_failure(first_run.FIRST_RUN_THROTTLE_KEY)
+                log.warning("First-run setup lost the claim from %s", client_ip)
+                raise HTTPException(status_code=409, detail=LOST_CLAIM_DETAIL) from None
+            except accounts.AccountError as exc:
+                # Nothing else may touch `s` here: `create_user` rolled the claimed
+                # transaction back, so anything staged now would commit WITHOUT the
+                # admin row - and revoke_break_glass would then shut the only door.
+                login_throttle_module.first_run_limiter.record_failure(first_run.FIRST_RUN_THROTTLE_KEY)
+                log.warning("First-run setup refused for username %r from %s: %s", body.username.strip(), client_ip, exc)
+                raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
+
+            session_row, refresh_token = sessions.create(
+                s,
+                username=user.username,
+                user_id=user.id,
+                kind=sessions.PASSWORD_KIND,
+                access_ttl=auth.AUTH_ACCESS_TOKEN_TTL,
+                refresh_ttl=auth.AUTH_REFRESH_TTL_SECONDS,
+                user_agent=request.headers.get("user-agent"),
+                client_ip=client_ip,
+            )
+            role = sessions.role_for(session_row, user)
+            token = auth.create_access_token(session_row, role)
+            # The break-glass sessions die with the door that made them, and the
+            # count goes into the row so an operator can see what the setup shut.
+            # Before the `audit.stage` call because the detail names the count.
+            revoked = sessions.revoke_break_glass(s)
+            # The actor is a sentinel, never a user: nobody authenticated to do
+            # this. `target` is the chosen username, so `GET /audit?target=<name>`
+            # finds the row that created the account.
+            actor = audit.Actor(audit.ACTOR_FIRST_RUN, audit.ACTOR_FIRST_RUN_ROLE, audit.ACTOR_FIRST_RUN_KIND, None)
+            audit.stage(
+                s,
+                audit.context_for_actor(request, actor),
+                audit.Event(
+                    audit.FIRST_RUN_SETUP,
+                    user.username,
+                    {
+                        "user_id": user.id,
+                        "username": user.username,
+                        "role": user.role,
+                        "source": "first_run_setup",
+                        "break_glass_sessions_revoked": revoked,
+                        "flag": "AUTH_FIRST_RUN_SETUP",
+                    },
+                ),
+            )
+            s.commit()
+            return FirstRunSetupResponse(
+                token=token,
+                expires_in=auth.AUTH_ACCESS_TOKEN_TTL,
+                refresh_token=refresh_token,
+                notice=NOTICE,
+            )
+
+    setup = db_retry.retry(db_retry.REQUEST, create_admin)
     login_throttle_module.first_run_limiter.record_success(first_run.FIRST_RUN_THROTTLE_KEY)
     response.headers["Cache-Control"] = "no-store"
-    return FirstRunSetupResponse(
-        token=token,
-        expires_in=auth.AUTH_ACCESS_TOKEN_TTL,
-        refresh_token=refresh_token,
-        notice=NOTICE,
-    )
+    return setup
