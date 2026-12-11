@@ -10,6 +10,8 @@ What is authoritative, what is historical, and what to read when.
 | [architecture/CONFIGURATION.md](architecture/CONFIGURATION.md) | Every environment variable: default, owner, effect |
 | [architecture/REVERSE_PROXY.md](architecture/REVERSE_PROXY.md) | Exposing one hostname, header and body-size requirements |
 | [DEVELOPMENT.md](DEVELOPMENT.md) | Local toolchains, the gates, migration rules |
+| [THE_CURATOR.md](THE_CURATOR.md) | The feature page: the two shelves, the structure we aim for, the evidence it ranks, and what it refuses to do |
+| [STAFF.md](STAFF.md) | The roster: six staff members, each mapped to the code that already does the job, and the one thing it will not do |
 | [guides/truenas.md](guides/truenas.md) | Installing on TrueNAS as a Docker Compose custom app: datasets, permissions, `.env`, ZFS snapshots |
 | [guides/cosmos.md](guides/cosmos.md) | Installing on Cosmos Cloud: template, env, route to web:5173, OIDC client, first admin |
 | [adr/](adr/) | Decisions with their rationale — read these before changing a design |

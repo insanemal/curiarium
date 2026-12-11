@@ -125,6 +125,8 @@ Artifacts the loop writes are gitignored: `.tickets/`, `.plans/`, `.lanes/`.
 | What does every setting do? | [curiarium/docs/architecture/CONFIGURATION.md](curiarium/docs/architecture/CONFIGURATION.md) |
 | How is it put together, and how do I recover it? | [curiarium/docs/ARCHITECTURE_RUNBOOK.md](curiarium/docs/ARCHITECTURE_RUNBOOK.md) |
 | Why is it like this? | [curiarium/docs/adr/](curiarium/docs/adr/) |
+| How does a folder of loose files become a library? | [curiarium/docs/THE_CURATOR.md](curiarium/docs/THE_CURATOR.md) |
+| Which part of the product does what? | [curiarium/docs/STAFF.md](curiarium/docs/STAFF.md) |
 | Who may do what? | [docs/PERMISSIONS.md](docs/PERMISSIONS.md) |
 | What gets audited? | [docs/AUDIT.md](docs/AUDIT.md) |
 | How do batches run? | [docs/TICKET_WORKFLOW.md](docs/TICKET_WORKFLOW.md) |

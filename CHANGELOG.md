@@ -4,6 +4,48 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.22.0] — 2026-12-12
+
+`Mf-e0gt` — **the place is now documented, and its staff have names.** Three
+reader-facing artefacts. `curiarium/docs/THE_CURATOR.md` is the canonical feature
+page, and `curiarium/docs/STAFF.md` is the roster: The Curator, The Registrar, The
+Porter, The Archivist, The Conservator and The Auditor, each mapped to code that
+already existed and each given the one thing it will not do. This is documentation
+only — no module, route, `data-*` attribute or test was renamed for the metaphor,
+and the engine still answers to `curiarium/api/proposal_engine.py`.
+
+**The feature page is written as the argument for the feature, because discovery
+does not exist without it.** A collection has two shelves. The disk is where bytes
+live and stays boring on purpose — maker, drop, group, browsable by any file
+manager, with no meaning smuggled into a folder name — and the catalogue is where
+meaning lives: the project carries the maker, the system or series, the licence and
+the source, which is what makes search and facets possible. Folder names are a
+terrible metadata store, and nobody hand-types metadata for 100,000 files, so the
+Curator is the metadata step that makes discovery possible at all.
+
+**The structure section names the case that decides the design: `Fat Dragon Games/`
+is the folder, but `DragonLock` is a system in the catalogue, never a folder.**
+DragonLock ships from two makers, so no folder name could be right even spelled
+correctly. Disk gets the maker, the catalogue gets the system, the series and the
+licence, and a folder never moves merely to tidy the tree. The evidence section
+writes the engine's own ladder — `_MAKER_RANK`, ancestor then document then
+name-declared then name-token then creator then system-default — in a reader's
+language, and the cost section carries the measured `Mf-nogz` warm/cold pair and
+the `Mf-sfid` corpus figures with the 1.8 GB sample size stated in the same
+paragraph as the arithmetic derived from it.
+
+**The top-level README now opens with the place and its staff, above the product
+paragraph rather than buried under Features**, and its version badge says 6.22.0
+where it had been left at 6.2.0. Both pages are rows in the README's documentation
+map, in `curiarium/docs/README.md`'s authoritative table, and in the "Where to read
+next" tables in `AGENTS.md` and `CONTRIBUTING.md`. The README has no such table —
+its map is the guard-pinned documentation map — so that is where its rows went.
+
+The product version moves to 6.22.0 in `curiarium/api/version.py`, its three npm
+mirrors (`curiarium/web/package.json` and both `version` fields of
+`curiarium/web/package-lock.json`), and `info.version` in the OpenAPI fixture,
+which is regenerated rather than hand-edited.
+
 ## [6.21.0] — 2026-12-12
 
 `Mf-94h6` — **filing a project folder under the maker or site folder placement

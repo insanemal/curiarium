@@ -118,6 +118,8 @@ hand-editing files in `docs/brand/`.
 | [curiarium/docs/README.md](curiarium/docs/README.md) | The documentation index: what is current, what is historical |
 | [curiarium/docs/DEVELOPMENT.md](curiarium/docs/DEVELOPMENT.md) | Toolchains, local workflow, migration rules |
 | [curiarium/docs/ARCHITECTURE_RUNBOOK.md](curiarium/docs/ARCHITECTURE_RUNBOOK.md) | How the system fits together, failure modes, recovery |
+| [curiarium/docs/THE_CURATOR.md](curiarium/docs/THE_CURATOR.md) | The feature page: how a loose vault becomes a catalogue, and the evidence behind every proposal |
+| [curiarium/docs/STAFF.md](curiarium/docs/STAFF.md) | The six staff members, each mapped to the code that already does the job |
 | [docs/PERMISSIONS.md](docs/PERMISSIONS.md) · [docs/AUDIT.md](docs/AUDIT.md) | The role matrix and the audit ledger |
 
 ## Licence

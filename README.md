@@ -8,12 +8,18 @@
 
 <p align="center">
   <img alt="status" src="https://img.shields.io/badge/status-pre--release-orange" />
-  <img alt="version" src="https://img.shields.io/badge/version-6.2.0-blue" />
+  <img alt="version" src="https://img.shields.io/badge/version-6.22.0-blue" />
   <img alt="licence" src="https://img.shields.io/badge/licence-MIT-green" />
   <img alt="images" src="https://img.shields.io/badge/images-ghcr.io%2Finsanemal-2496ed" />
 </p>
 
 ---
+
+Curiarium is written as a place, and a place is staffed. The most important of its staff
+is **The Curator**: it reads what is on your shelf, works out which files belong together,
+and offers to make that structure real, so a folder of odd names becomes a library you can
+search. Read [what The Curator does](curiarium/docs/THE_CURATOR.md) and
+[who else works here](curiarium/docs/STAFF.md).
 
 Curiarium is a private, self-hosted home for a 3D-printing library: browse STLs, STEP and
 3MF in the browser, organise them in folders that are real directories, group anything
@@ -230,6 +236,10 @@ file.
   — one public hostname in front, plus the header and body-size requirements.
 - [curiarium/docs/DEVELOPMENT.md](curiarium/docs/DEVELOPMENT.md) — local toolchains, the
   verification gates and the migration rules.
+- [curiarium/docs/THE_CURATOR.md](curiarium/docs/THE_CURATOR.md) — the feature page: the two
+  shelves, the structure we aim for, the evidence it ranks, and what it refuses to do.
+- [curiarium/docs/STAFF.md](curiarium/docs/STAFF.md) — the roster: six staff members, each
+  mapped to the code that already does the job, with the one thing it will not do.
 - [curiarium/docs/adr/](curiarium/docs/adr/) — architecture decision records, one file per
   decision, with the reasoning behind it.
 - [curiarium/docs/guides/truenas.md](curiarium/docs/guides/truenas.md) — installing on
