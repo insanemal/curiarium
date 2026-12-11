@@ -475,7 +475,8 @@ function expectRail(role: Role | null, context: string, activeQueue?: ReviewQueu
     `${context}: each entry names its own address`,
   ).toEqual(expected.map(row => row.href));
   // No top-level destination is entered from the bar; the bar's one work
-  // control is a button, and the queue door lives inside the panel it opens.
+  // control is a link straight to the queue, and there is no panel - so no
+  // second door either.
   const banner = screen.getByRole("banner");
   expect(
     within(banner).queryByRole("link", {
@@ -483,20 +484,22 @@ function expectRail(role: Role | null, context: string, activeQueue?: ReviewQueu
     }),
     `${context}: no top-level destination is entered from the status bar`,
   ).toBeNull();
-  const chips = within(banner).queryAllByRole("button", { name: "No work running" });
+  const chips = within(banner).queryAllByRole("link", { name: "No work running" });
   if (role === null) {
     // Fail-closed: no resolved queue means no work cluster while idle.
     expect(chips, `${context}: an unknown role gets no idle work chip`).toHaveLength(0);
   } else {
     expect(chips, `${context}: exactly one idle work chip`).toHaveLength(1);
-    // The Operations door is reachable: open the chip, then follow the link.
-    fireEvent.click(chips[0]);
-    const operations = within(banner).getByRole("link", { name: "Open Operations queue" });
+    // The chip IS the Operations door: one click from any destination, and
+    // nothing is disclosed on the way there.
     expect(
-      operations.getAttribute("href"),
-      `${context}: the Operations door reaches a Review tab`,
+      chips[0].getAttribute("href"),
+      `${context}: the work chip is the Operations door and reaches a Review tab`,
     ).toBe("/review/operations");
-    fireEvent.click(chips[0]);
+    expect(
+      document.querySelector("#active-work-panel, .active-work-panel"),
+      `${context}: the chip opens no panel`,
+    ).toBeNull();
   }
 }
 
@@ -682,15 +685,18 @@ describe("App destination reachability matrix (AC-2)", () => {
   it("opens Operations from a destination that is not Review, as a viewer", async () => {
     // Catches the queue reachable only through Review: the chip is one click
     // from any destination, and a viewer - who reads `GET /operations` - is the
-    // strongest case.
+    // strongest case. ONE click, no disclosure in between.
     await renderApp("/projects", "viewer");
 
     const banner = screen.getByRole("banner");
-    fireEvent.click(within(banner).getByRole("button", { name: "No work running" }));
-    fireEvent.click(within(banner).getByRole("link", { name: "Open Operations queue" }));
+    fireEvent.click(within(banner).getByRole("link", { name: "No work running" }));
 
     await waitFor(() => expect(window.location.pathname).toBe("/review/operations"));
     expect(await screen.findByTestId("operations-review-view")).toBeTruthy();
+    expect(
+      document.querySelector("#active-work-panel, .active-work-panel"),
+      "the chip lands on the queue and opens no panel",
+    ).toBeNull();
   });
 });
 

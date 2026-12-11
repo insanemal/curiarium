@@ -75,8 +75,6 @@ function renderBar(overrides: Partial<StatusBarProps> = {}) {
     onThemeChange: () => undefined,
     apiUp: true,
     activeWork: makeWorkState(),
-    workOpen: false,
-    onToggleWork: () => undefined,
     narrow: false,
     drawerOpen: false,
     onToggleDrawer: () => undefined,
@@ -221,16 +219,17 @@ describe("StatusBar", () => {
 
   it("carries one work control, idle and named `No work running`", () => {
     // Catches the cluster mounted only when the chip has something to report,
-    // and a chip that renders as a link instead of the one button that opens
-    // the queue door.
+    // and a chip that is not the queue's door: the chip IS the link now, which
+    // is the point - one click, no panel in between.
     renderBar();
 
     const cluster = bar().querySelector(".status-bar-work");
     expect(cluster).not.toBeNull();
-    const controls = within(cluster as HTMLElement).getAllByRole("button");
+    const controls = within(cluster as HTMLElement).getAllByRole("link");
     expect(controls).toHaveLength(1);
     expect(controls[0].textContent).toBe("No work running");
     expect(controls[0].className).toBe("work-chip");
+    expect(controls[0].getAttribute("href")).toBe("/review/operations");
   });
 
   it("carries the chip's label when work is active", () => {
@@ -238,15 +237,17 @@ describe("StatusBar", () => {
     renderBar({ activeWork: makeWorkState({ active: [extracting()] }) });
 
     const cluster = bar().querySelector(".status-bar-work");
-    const chip = within(cluster as HTMLElement).getByRole("button", { name: "Extracting · 2 of 4" });
+    const chip = within(cluster as HTMLElement).getByRole("link", { name: "Extracting · 2 of 4" });
     expect(chip.className).toBe("work-chip is-running");
   });
 
   it("carries no separate Operations link anywhere in the bar", () => {
-    // The chip IS the door now: the bar carries no second link to the queue.
+    // The chip IS the door, so the bar carries no second link and no "open"
+    // affordance: reaching the queue costs one click, not two and a dismissal.
     renderBar();
     expect(within(bar()).queryByRole("link", { name: "Operations" })).toBeNull();
     expect(within(bar()).queryByRole("link", { name: "Operations queue" })).toBeNull();
+    expect(within(bar()).queryByRole("link", { name: "Open Operations queue" })).toBeNull();
   });
 
   it("mounts no work cluster for an unknown role while idle", () => {
@@ -265,7 +266,7 @@ describe("StatusBar", () => {
 
     const cluster = bar().querySelector(".status-bar-work");
     expect(cluster).not.toBeNull();
-    expect(within(cluster as HTMLElement).getByRole("button", { name: "Extracting · 2 of 4" })).toBeTruthy();
+    expect(within(cluster as HTMLElement).getByRole("link", { name: "Extracting · 2 of 4" })).toBeTruthy();
   });
 
   it("carries exactly one account control, named after the account", () => {
@@ -371,7 +372,11 @@ describe("StatusBar", () => {
   it("carries no location at all", () => {
     // The bar is global chrome only now: a destination renders its own trail, so
     // the bar cannot disagree with the page about where the operator is. The
-    // panel is CLOSED here, so it legitimately holds no "Theme"/"Log out" text.
+    // ACCOUNT panel is CLOSED here, so it legitimately holds no "Theme"/"Log out"
+    // text. The WORK panel is gone (Mf-ciwr), so the id below is absent by
+    // construction; the assertion stays as the local statement of that, and
+    // `lib/noWorkPanelOverlay.test.ts` is what keeps a revived one from coming
+    // back silently - this case renders the bar closed and could not tell.
     renderBar();
 
     expect(within(bar()).queryByRole("navigation")).toBeNull();

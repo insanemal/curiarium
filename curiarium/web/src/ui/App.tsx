@@ -252,10 +252,6 @@ export default function App() {
   const [drawerOpen, setDrawerOpen] = React.useState(false);
   const [settings, setSettings] = React.useState<AppSettings>(() => loadSettings());
   const [confirmingLogout, setConfirmingLogout] = React.useState(false);
-  // The work chip's disclosure. App owns it because the panel is appended after
-  // `<main>` (see the children-order comment in the returned tree) while the
-  // trigger lives in the bar.
-  const [workOpen, setWorkOpen] = React.useState(false);
   // Scroll container for the asset grid's virtualization (see useVirtualRows).
   const mainScrollRef = React.useRef<HTMLElement | null>(null);
   // The rail's open state mirrored into a ref for the route-change effect: the
@@ -428,9 +424,10 @@ export default function App() {
     setFolderVersion(v => v + 1);
   }, []);
 
-  // The shell's active-work status read. Three narrow `state=` reads, polled
-  // only while something is moving; `refresh` lets the shell re-read the moment
-  // it starts work itself rather than waiting for the next tick.
+  // The shell's active-work status read. Four narrow `state=` reads, polled fast
+  // while a row is active and slowly while settled, plus on window focus and on
+  // a tab becoming visible; `refresh` forces a read the moment the shell starts
+  // work itself rather than waiting for the next tick.
   const activeWork = useActiveWork({ onUnauthorized: handleUnauthorized });
   // Held in a local so the callbacks below depend on the hook's stable
   // `refresh` rather than on a member expression of a fresh object each render.
@@ -439,8 +436,9 @@ export default function App() {
   const handleAssetsChanged = React.useCallback(() => {
     setAssetsVersion(n => n + 1);
     // A mutation is exactly the moment the chip's answer can be stale, and the
-    // poll only runs while something is already active - so a mutation that
-    // STARTS a long operation would otherwise leave the chip empty.
+    // settle cadence is slow (12s) - so a mutation that STARTS a long operation
+    // would leave the chip empty for up to an idle interval. `refresh` forces the
+    // read past the ambient dedupe.
     refreshActiveWork();
   }, [refreshActiveWork]);
 
@@ -900,8 +898,6 @@ export default function App() {
         onThemeChange={handleThemeChange}
         apiUp={apiUp}
         activeWork={activeWork}
-        workOpen={workOpen}
-        onToggleWork={() => setWorkOpen(current => !current)}
         narrow={narrow}
         drawerOpen={drawerOpen}
         onToggleDrawer={handleToggleDrawer}

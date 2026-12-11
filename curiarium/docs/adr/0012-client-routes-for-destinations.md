@@ -154,6 +154,19 @@ Three constraints shaped the answer:
    trail (`ui/Breadcrumbs.tsx`) - and its one path beyond the brand's home is
    still the Operations queue, which is a Review tab, not a destination.
 
+   **Amended (Mf-ciwr, 2026-12-11).** The active-work chip IS the Operations
+   door. It was a button that opened a non-modal `fixed` panel whose first row
+   was the link to `/review/operations`, so reaching the queue from the chip cost
+   two clicks and a dismissal; the owner reported it as counter-intuitive. The
+   chip is now a `Link` to `reviewHref("operations")` with no disclosure, no
+   `aria-expanded`/`aria-controls`, no panel id and no panel CSS; its visible text
+   remains its accessible name, it remains read-only (no Cancel, no Undo, no ETA,
+   no finished-work narration) and it still renders nothing on a failed read.
+   Decision 5's link inventory is unchanged in shape - the brand's home and the
+   chip's queue entry are still the two, and `Mf-2f6f`'s "queue entry, not a
+   destination entry" reading still holds - but the second is now ONE link rather
+   than a disclosure holding a link, so the bar is back to two links.
+
 6. **Canonical spellings replace; unknown paths are a page.** `/` and a
    non-canonical spelling (`/library/`, `/library//`) are rewritten with
    `replace`, so a redirect never costs a Back press; a path the map does not

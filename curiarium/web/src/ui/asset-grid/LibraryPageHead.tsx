@@ -49,11 +49,12 @@ type Props = {
  * down the page with two buttons they long since decided about.
  *
  * This row states the COMMANDS only. The scan's own counters and coverage
- * sentences, and the popup a finished run leaves behind, are the work chip's news
- * now (the shell marks that row `data-work-finished`); printed here as well they
- * were three tenants in one slot with no room to wrap, and the head overflowed.
- * The cost is recorded rather than hidden: a VIEWER now loses the last-scan read
- * line on this row, and keeps it in Review > Missing and in the chip.
+ * sentences are the Operations queue's news alone now, and the popup a finished
+ * run once left behind here is gone with the chip's disclosure (Mf-ciwr): the
+ * shell's chip states that a run is happening without narrating it. Printed here
+ * as well they were three tenants in one slot with no room to wrap, and the head
+ * overflowed. The cost is recorded rather than hidden: a VIEWER now loses the
+ * last-scan read line on this row, and keeps it in Review > Missing.
  */
 export default function LibraryPageHead({
   scope,

@@ -278,8 +278,9 @@ function scanRow(overrides: Partial<Operation> = {}): Operation {
 }
 
 /** The `state=done` row the ledger keeps once the run has ended, carrying the
- *  census the scan reported. The chip narrates these four counts now; the
- *  Library title row no longer does (Mf-hhg7). */
+ *  census the scan reported. Nothing reads `state=done` any more (Mf-ciwr deleted
+ *  the chip's fifth read), so this fixture now feeds only `getOperation`; it is
+ *  kept as the row the scan-status read and a door's own lookup answer with. */
 function doneScanRow(): Operation {
   return scanRow({
     status: "done",
@@ -299,10 +300,10 @@ function doneScanRow(): Operation {
 }
 
 /** Answers each `state=` query from `byState`, and answers nothing to a query
- *  with no `state` (a door's in-flight lookup on mount). Needed because the chip
- *  now reads `state=done` as well (Mf-hhg7): one row returned for EVERY query
- *  would hand that read a RUNNING row and let the chip narrate a live run as
- *  finished. `useActiveWork.test.ts`'s `answerByState` is the model. */
+ *  with no `state` (a door's in-flight lookup on mount). Needed because the
+ *  chip's read set issues one query per active state: one row returned for EVERY
+ *  query would answer all three of them, which is not a ledger any real server
+ *  would produce. `useActiveWork.test.ts`'s `answerByState` is the model. */
 function answerByState(byState: Partial<Record<string, Operation[]>>): void {
   operationsApi.listOperations.mockImplementation(
     async input => byState[input?.state ?? ""] ?? [],
@@ -668,10 +669,10 @@ describe("App storage scan from the cold Library toolbar (Mf-7mio)", () => {
     expect(screen.getByRole("button", { name: "Scan library" })).toBeTruthy();
   });
 
-  it("prints a finished scan's counters once, in the work chip (Mf-hhg7)", async () => {
-    // Catches the same four numbers printed twice: the census the scan reported
-    // used to run off the title row while the chip also narrated the run. It is
-    // now ONE sentence, in the chip, and the title row states no scan at all.
+  it("prints a finished scan's counters nowhere on Library", async () => {
+    // The census belongs to the Operations queue and nowhere else (Mf-ciwr). The
+    // chip states that a run is happening; it does not narrate the finish, so
+    // none of the four numbers is printed on Library at all.
     getMeMock.mockResolvedValue(me("editor"));
     getScanStatusMock
       .mockResolvedValueOnce(makeStatus({ running: true, finished_at: null }))
@@ -691,9 +692,9 @@ describe("App storage scan from the cold Library toolbar (Mf-7mio)", () => {
         await vi.advanceTimersByTimeAsync(1700);
       });
       await flush();
-      // The run has ended: the ledger keeps the finished row now and answers
-      // nothing active, so the next read set is what the chip narrates.
-      answerByState({ done: [doneScanRow()] });
+      // The run has ended, so the ledger answers nothing active. Nothing reads
+      // `state=done` any more: the chip has no finish to narrate.
+      answerByState({});
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1700);
       });
@@ -706,16 +707,13 @@ describe("App storage scan from the cold Library toolbar (Mf-7mio)", () => {
     expect(screen.queryByText(/Last scan:/)).toBeNull();
     expect(document.querySelector("[data-scan-scope]")).toBeNull();
 
-    // The chip is the door: one click opens the disclosure that narrates it.
-    fireEvent.click(screen.getByRole("button", { name: "No work running" }));
-    await flush();
+    // The counters are printed NOWHERE on Library: not in the title row, not in
+    // the bar, and there is no panel to open and find them in.
+    expect((document.body.textContent ?? "").match(/known/gi) ?? []).toHaveLength(0);
+    expect(document.getElementById("active-work-panel")).toBeNull();
 
-    const panel = document.getElementById("active-work-panel");
-    expect(panel).not.toBeNull();
-    expect(panel?.querySelector("[data-work-finished]")).not.toBeNull();
-    expect(panel?.textContent).toContain("3 new \u00b7 1 known \u00b7 1 missing \u00b7 0 ignored");
-    // Exactly once on the whole page: the counters are not printed twice.
-    expect((document.body.textContent ?? "").match(/known/gi) ?? []).toHaveLength(1);
-    expect(document.body.textContent).not.toContain("Last scan:");
+    // The chip is the door, and it states rather than narrates.
+    const chip = screen.getByRole("link", { name: "No work running" });
+    expect(chip.getAttribute("href")).toBe("/review/operations");
   });
 });

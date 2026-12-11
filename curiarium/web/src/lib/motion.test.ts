@@ -306,9 +306,9 @@ describe("§7 the seven transitions", () => {
   });
 
   it("2. a menu opens over 160ms: opacity plus a 4px slide from the side it opened on", () => {
-    for (const selector of [".menu", ".active-work-panel"]) {
-      expectOneMotion(selector, "animation", "menu-in var(--mv-dur-med) var(--mv-ease)");
-    }
+    // `.menu` is the sole remaining consumer: the work panel it once shared this
+    // with is gone (Mf-ciwr).
+    expectOneMotion(".menu", "animation", "menu-in var(--mv-dur-med) var(--mv-ease)");
 
     expect(keyframeDeclarations("menu-in", "from")).toEqual([
       { property: "opacity", value: "0" },
@@ -319,19 +319,15 @@ describe("§7 the seven transitions", () => {
       { property: "transform", value: "none" },
     ]);
 
-    // The side is the markup's (`data-side` on `MenuSurface`/`Menu`/the work
-    // panel), and it is what signs the 4px: a box that opens upward starts low
-    // and rises into place, so its offset is POSITIVE.
-    for (const selector of [".menu", ".active-work-panel"]) {
-      expect(
-        declarationsOf(`${selector}[data-side="above"]`).filter(d => d.property === "--mv-menu-enter-y"),
-        selector,
-      ).toEqual([{ property: "--mv-menu-enter-y", value: "4px" }]);
-      expect(
-        declarationsOf(`${selector}[data-side="below"]`).filter(d => d.property === "--mv-menu-enter-y"),
-        selector,
-      ).toEqual([{ property: "--mv-menu-enter-y", value: "-4px" }]);
-    }
+    // The side is the markup's (`data-side` on `MenuSurface`/`Menu`), and it is
+    // what signs the 4px: a box that opens upward starts low and rises into
+    // place, so its offset is POSITIVE.
+    expect(
+      declarationsOf('.menu[data-side="above"]').filter(d => d.property === "--mv-menu-enter-y"),
+    ).toEqual([{ property: "--mv-menu-enter-y", value: "4px" }]);
+    expect(
+      declarationsOf('.menu[data-side="below"]').filter(d => d.property === "--mv-menu-enter-y"),
+    ).toEqual([{ property: "--mv-menu-enter-y", value: "-4px" }]);
 
     expectReducedToZero("--mv-dur-med");
   });
@@ -430,7 +426,6 @@ describe("nothing else gets motion", () => {
     const pinned = [
       ...HOVER_COLOUR,
       ".menu",
-      ".active-work-panel",
       ".subfolder-row-chevron",
       ".rail-tree-chevron svg",
       ".scrim",

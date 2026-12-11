@@ -14,7 +14,12 @@ vi.mock("../../lib/api/operations", async importOriginal => ({
 
 import { listOperations, type Operation } from "../../lib/api/operations";
 import { UnauthorizedError } from "../../lib/api/http";
-import { ACTIVE_WORK_POLL_MS, FAILED_WORK_LIMIT, useActiveWork } from "./useActiveWork";
+import {
+  ACTIVE_WORK_IDLE_POLL_MS,
+  ACTIVE_WORK_POLL_MS,
+  FAILED_WORK_LIMIT,
+  useActiveWork,
+} from "./useActiveWork";
 
 const listOperationsMock = vi.mocked(listOperations);
 
@@ -39,9 +44,25 @@ function makeOperation(overrides: Partial<Operation> = {}): Operation {
 /** The three states the hook is expected to ask for, in the order it asks. */
 const ACTIVE_STATES = ["queued", "running", "cancelling"] as const;
 
+/** One read set is three `state=` queries plus the failed count. */
+const READ_SET = ACTIVE_STATES.length + 1;
+
 /** Answers each `state=` query from `byState`, and nothing for the rest. */
 function answerByState(byState: Partial<Record<string, Operation[]>>): void {
   listOperationsMock.mockImplementation(async input => byState[input?.state ?? ""] ?? []);
+}
+
+/** Holds every read open until the returned resolvers are called, so "in
+ *  flight" is a fact rather than a race against the microtask queue. */
+function holdReadsOpen(): Array<() => void> {
+  const held: Array<() => void> = [];
+  listOperationsMock.mockImplementation(
+    () =>
+      new Promise<Operation[]>(resolve => {
+        held.push(() => resolve([]));
+      }),
+  );
+  return held;
 }
 
 /** Lets every resolved mock's promise chain settle without moving the clock. */
@@ -68,68 +89,33 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  // jsdom keeps `visibilityState` on the prototype; the ambient-trigger cases
+  // install an own property to dictate it, so the next case must not inherit it.
+  Reflect.deleteProperty(document, "visibilityState");
 });
 
 describe("useActiveWork reads", () => {
-  it("issues a five-read set: one `state=` read per active state, the failed read, and the done read", async () => {
+  it("issues a four-read set: one `state=` read per active state and the failed read", async () => {
     // Catches a hook that reads the whole ledger (and misses a long-running row
-    // outside the page window), one that forgets a state, the failed count or
-    // the finished run, and one that adds a query parameter the endpoint does
-    // not have. The ORDER is load-bearing: the source issues one `Promise.all`,
-    // so these five calls are one read set and never five separate rounds.
+    // outside the page window), one that forgets a state or the failed count,
+    // and one that adds a query parameter the endpoint does not have. The ORDER
+    // is load-bearing: the source issues one `Promise.all`, so these four calls
+    // are one read set and never four separate rounds. Also catches a `state=
+    // done` read creeping back: the chip narrates no finish, so nothing reads it.
     const { result } = renderHook(() => useActiveWork({ onUnauthorized: () => undefined }));
     await settle();
 
-    expect(listOperationsMock).toHaveBeenCalledTimes(ACTIVE_STATES.length + 2);
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET);
     expect(listOperationsMock.mock.calls.map(([input]) => input)).toEqual([
       ...ACTIVE_STATES.map(state => ({ state, limit: 1 })),
       { state: "failed", limit: FAILED_WORK_LIMIT },
-      { state: "done", limit: 1 },
     ]);
     expect(result.current.active).toEqual([]);
     expect(result.current.failedCount).toBe(0);
-    // Nothing has finished yet: an empty ledger has no row to narrate.
-    expect(result.current.lastDone).toBeNull();
+    // The finish narration went with the panel; nothing else may grow it back.
+    expect(result.current).not.toHaveProperty("lastDone");
     expect(result.current.error).toBeNull();
     expect(result.current.busy).toBe(false);
-  });
-
-  it("narrates the newest finished row from the done read", async () => {
-    // Catches a chip that blanks its finished line on a transient read failure
-    // (a failed read is not news that the finish did not happen - the same rule
-    // the active rows follow), and one that shows a row the server did not call
-    // `done`.
-    answerByState({
-      // A live row keeps the poll chain armed; the finished row is what the
-      // panel narrates beside it.
-      running: [makeOperation({ id: "op-run", status: "running" })],
-      done: [
-        makeOperation({
-          id: "op-scan-done",
-          status: "done",
-          finished_at: "2026-01-01T00:01:00Z",
-        }),
-      ],
-    });
-    const { result } = renderHook(() => useActiveWork({ onUnauthorized: () => undefined }));
-    await settle();
-
-    expect(result.current.lastDone?.id).toBe("op-scan-done");
-
-    listOperationsMock.mockRejectedValueOnce(new Error("the ledger is unavailable right now"));
-    await tick();
-
-    // The failure is not news about the finish: the row the chip already knew
-    // survives it, exactly as the active rows do.
-    expect(result.current.error).toBe("the ledger is unavailable right now");
-    expect(result.current.lastDone?.id).toBe("op-scan-done");
-
-    // The one-shot rejection is spent, so the next read is a success again: the
-    // finished row is still narrated after the read recovers.
-    await tick();
-
-    expect(result.current.error).toBeNull();
-    expect(result.current.lastDone?.id).toBe("op-scan-done");
   });
 
   it("counts only `status === \"failed\"` rows, and clears the count after a failed read", async () => {
@@ -209,30 +195,169 @@ describe("useActiveWork reads", () => {
 });
 
 describe("useActiveWork polling", () => {
-  it("polls only while a row is active, and stops once every row is terminal", async () => {
-    // Catches a chip that hammers a settled ledger from every route, and one
-    // that freezes while an operation is still moving.
-    let byState: Partial<Record<string, Operation[]>> = {
-      running: [makeOperation({ id: "op-1", status: "running" })],
-    };
-    listOperationsMock.mockImplementation(async input => byState[input?.state ?? ""] ?? []);
+  it("picks up work started elsewhere within one idle interval", async () => {
+    // The owner's defect: a settled ledger was read once and never again, so a
+    // scan started on another route, a post-scan Curator pass or a nightly pass
+    // was invisible until a reload. Catches the `if (!activePresent) return;`
+    // that silenced the timer.
     const { result } = renderHook(() => useActiveWork({ onUnauthorized: () => undefined }));
     await settle();
 
-    expect(listOperationsMock).toHaveBeenCalledTimes(5);
-    expect(result.current.active.map(row => row.id)).toEqual(["op-1"]);
-
-    await tick(ACTIVE_WORK_POLL_MS - 1);
-    expect(listOperationsMock).toHaveBeenCalledTimes(5);
-
-    // The runner finished the row: the next read set answers nothing active.
-    byState = {};
-    await tick(1);
-    expect(listOperationsMock).toHaveBeenCalledTimes(10);
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET);
     expect(result.current.active).toEqual([]);
 
+    // One millisecond short of the idle interval: still silent, so the cadence
+    // is a cadence and not a busy loop.
+    await tick(ACTIVE_WORK_IDLE_POLL_MS - 1);
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET);
+
+    // Work began while nobody was looking at this shell.
+    answerByState({ running: [makeOperation({ id: "op-1", status: "running" })] });
+    await tick(1);
+
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET * 2);
+    expect(result.current.active.map(row => row.id)).toEqual(["op-1"]);
+  });
+
+  it("re-reads a known active row at the fast cadence", async () => {
+    // Catches an idle cadence applied to moving work: the chip would lag the
+    // queue it is summarising by up to eight times the queue's own interval.
+    answerByState({ running: [makeOperation({ id: "op-1", status: "running" })] });
+    const { result } = renderHook(() => useActiveWork({ onUnauthorized: () => undefined }));
+    await settle();
+
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET);
+
+    await tick(ACTIVE_WORK_POLL_MS - 1);
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET);
+
+    await tick(1);
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET * 2);
+    expect(result.current.active.map(row => row.id)).toEqual(["op-1"]);
+  });
+
+  it("reads a settled ledger slowly, never at the fast cadence", async () => {
+    // Catches the opposite mistake - hammering every route's chip at the queue's
+    // cadence - which is why the pre-ticket code chose silence instead. Four fast
+    // intervals pass with nothing read at all.
+    const { result } = renderHook(() => useActiveWork({ onUnauthorized: () => undefined }));
+    await settle();
+
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET);
+
     await tick(ACTIVE_WORK_POLL_MS * 4);
-    expect(listOperationsMock).toHaveBeenCalledTimes(10);
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET);
+
+    await tick(ACTIVE_WORK_IDLE_POLL_MS - ACTIVE_WORK_POLL_MS * 4);
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET * 2);
+    expect(result.current.active).toEqual([]);
+  });
+
+  it("one gesture costs one read set, and a background tab is what needs it", async () => {
+    // AC-4. Catches two triggers stacking two read sets from one tab switch, and
+    // - the reason the trigger exists - catches a hidden tab relying on the idle
+    // timer, whose interval a throttled background tab can miss for minutes.
+    renderHook(() => useActiveWork({ onUnauthorized: () => undefined }));
+    await settle();
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET);
+
+    // Hold the focus-triggered read open: the dedupe is about a read that is
+    // actually in flight, not about a race the microtask queue happens to win.
+    const held = holdReadsOpen();
+
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET * 2);
+
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    // A tab switch fires both; the ambient dedupe dropped the second.
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET * 2);
+
+    await settle();
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET * 2);
+
+    // Let the held read finish so the next assertion is about the hidden tab and
+    // not about the still-held dedupe.
+    listOperationsMock.mockResolvedValue([]);
+    await act(async () => {
+      for (const resolve of held) resolve();
+      await Promise.resolve();
+    });
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET * 2);
+
+    // A hidden tab has nothing new to show and is not worth a read.
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET * 2);
+  });
+
+  it("never swallows the shell's own nudge while an ambient read is in flight", async () => {
+    // AC-5, the gate's correction. A blanket `inFlight` drop would make
+    // `refresh()` a no-op whenever the poll's read happened to be in flight,
+    // restoring the owner's defect for up to one idle interval. And because a
+    // forced read takes a new sequence, the earlier read's `finally` must NOT
+    // clear the flag - that guard is load-bearing, not decorative.
+    const { result } = renderHook(() => useActiveWork({ onUnauthorized: () => undefined }));
+    await settle();
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET);
+
+    const held = holdReadsOpen();
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET * 2);
+
+    // The shell just started a scan; its nudge must not be dropped.
+    act(() => {
+      result.current.refresh();
+    });
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET * 3);
+
+    // Let the AMBIENT read set finish while the forced one is still in flight.
+    // It has already lost the sequence, so its `finally` must not clear the flag
+    // the forced read now owns - an unconditional clear would let the focus
+    // below through and stack a second read set on top of the forced one.
+    await act(async () => {
+      for (const resolve of held.slice(0, READ_SET)) resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET * 3);
+
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET * 3);
+
+    await act(async () => {
+      for (const resolve of held.slice(READ_SET)) resolve();
+      await Promise.resolve();
+    });
+  });
+
+  it("recovers on the next idle tick after a failed first read", async () => {
+    // AC-15. Catches a settled ledger whose chain died on the first failure: the
+    // chip would stay empty (and keep its sentence) until a reload.
+    listOperationsMock.mockRejectedValueOnce(new Error("the ledger is unavailable right now"));
+    const { result } = renderHook(() => useActiveWork({ onUnauthorized: () => undefined }));
+    await settle();
+
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET);
+    expect(result.current.error).toBe("the ledger is unavailable right now");
+    expect(result.current.active).toEqual([]);
+
+    answerByState({ running: [makeOperation({ id: "op-1", status: "running" })] });
+    await tick(ACTIVE_WORK_IDLE_POLL_MS);
+
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET * 2);
+    expect(result.current.error).toBeNull();
+    expect(result.current.active.map(row => row.id)).toEqual(["op-1"]);
   });
 
   it("re-arms after a failed poll and clears the sentence on the next success", async () => {
@@ -242,7 +367,7 @@ describe("useActiveWork polling", () => {
     answerByState({ running });
     const { result } = renderHook(() => useActiveWork({ onUnauthorized: () => undefined }));
     await settle();
-    expect(listOperationsMock).toHaveBeenCalledTimes(5);
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET);
 
     listOperationsMock.mockRejectedValueOnce(new Error("the ledger is unavailable right now"));
     await tick();
@@ -252,14 +377,15 @@ describe("useActiveWork polling", () => {
 
     await tick();
     expect(result.current.error).toBeNull();
-    expect(listOperationsMock).toHaveBeenCalledTimes(15);
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET * 3);
   });
 });
 
 describe("useActiveWork failures", () => {
   it("hands a 401 to the host, writes no sentence and stops polling", async () => {
     // Catches a revoked session shown as an active-work failure - the operator
-    // would retry a read that can only succeed after signing in again.
+    // would retry a read that can only succeed after signing in again. The chain
+    // must stay dead across an idle interval too, not only a fast one.
     const onUnauthorized = vi.fn();
     listOperationsMock.mockRejectedValue(new UnauthorizedError());
     const { result } = renderHook(() => useActiveWork({ onUnauthorized }));
@@ -270,8 +396,8 @@ describe("useActiveWork failures", () => {
     expect(result.current.active).toEqual([]);
     expect(result.current.busy).toBe(false);
 
-    await tick(ACTIVE_WORK_POLL_MS * 4);
-    expect(listOperationsMock).toHaveBeenCalledTimes(5);
+    await tick(ACTIVE_WORK_IDLE_POLL_MS * 2);
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET);
   });
 
   it("surfaces a failed read as a sentence instead of throwing", async () => {
@@ -307,7 +433,7 @@ describe("useActiveWork under StrictMode", () => {
     });
     await settle();
 
-    expect(listOperationsMock).toHaveBeenCalledTimes(5);
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET);
     expect(result.current.active).toEqual([]);
   });
 });
