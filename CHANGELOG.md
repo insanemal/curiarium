@@ -4,6 +4,139 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.21.0] — 2026-12-12
+
+`Mf-94h6` — **filing a project folder under the maker or site folder placement
+already proposed is an approved operation.** `relocate` was a `WORKFLOW_LEVELS` row
+with no planner, documented as something a client could not start; it is a workflow
+now, with one door and three targets: `""` files the whole library, a directory files
+what sits below it, and `params={"paths": [...]}` names an explicit selection. The
+destination is the Curator's own `proposed`, whether a row moves is the engine's own
+`moves`/`in_place`, and every question about a PAIR is `move_service.preflight_refusals`'
+answer, so this module owns no second copy of a rule another module already holds.
+
+**The selection is a FILTER over the library-wide answer, never a re-scope.** A
+destination is a top-level folder, so deciding a row inside a scope would propose
+`import/Pool/Artisan Guild/x` rather than `Artisan Guild/Pool`. `_plan_relocate`
+therefore asks `placement_service.decisions` at scope `""` and filters the returned
+paths, and an explicitly named path that no pass has measured is still selected — then
+refused by name, because the operator asked about that path and silence would be a lie.
+
+**The review carries ONE sentence, so its counts and its reasons cannot disagree.**
+`_relocate_sentence` builds it: with moves it reads `"{moves} project(s) move, {stays}
+stay, {refused} refused - each refusal names the path and the reason it cannot move"`,
+with the noun singular at one; zero moves with refusals reads `"nothing can be filed:
+{refused} row(s) are refused, each with its reason below"`; and zero of both reads
+`"nothing to file: {stays} row(s) are already where placement wants them"`. The two
+zeros are two different facts, and the sentence is the server's — the web client
+renders it verbatim rather than composing a paraphrase.
+
+**A row already where placement wants it plans zero moves and says why in the
+engine's own words.** The `answer.in_place` branch puts the decision's `evidence` into
+the review's `stay` reason verbatim, because "no evidence" is never a silent move. A
+zero-move plan is served `200` WITH its review: the review is what the operator needs
+to read, and a `409` could not carry it. On the web side `operationView.planOutcome`
+returns `{kind: "nothing", reason: placementNothingReason(review)}` when
+`review.moves === 0`, and that reason is the SERVER's — a client that invented one
+could disagree with the plan it describes.
+
+**A maker who is only a SUGGESTION does not get to name a folder.** The refusal reads
+`"{path}" would be filed under "{maker}" if "{maker}" were confirmed, but it is only a
+suggestion, so nothing moves - confirm the maker first at /review/vocabulary`, and it
+carries `{"path", "name", "href"}` with `href: "/review/vocabulary"`, so the review
+renders the server's own door to the queue instead of inventing one. The same boundary
+holds in `_bundle_filing` for the import path. This refusal is load-bearing rather
+than belt-and-braces, for the reason the next paragraph records.
+
+**The engine's consent boundary turned out not to be structural, and the round-1
+oracle refuted the assumption that it was.** `ancestor-maker` reads an existing folder
+as container evidence and returns that folder's OWN spelling for an unconfirmed
+container, so a row nested under an unconfirmed folder gets `proposed` naming that
+container with `moves == 1` — while the same decision's evidence line says the name is
+demonstrated by the drops "but is not a declared maker, so no new folder is named".
+Trusting that answer would have made the planner create a folder named after an
+unconfirmed name. The planner's refusal in `_plan_relocate` (and `_bundle_filing`) is
+what actually holds the boundary, and the test asserts the engine really does answer
+`moves == 1` before it asserts the planner refuses it — so the boundary is pinned at
+the point of action, where it really lives.
+
+**Placement never renames an existing folder.** The `ancestor-maker` branch proposes
+`os.path.basename(ancestor_path)` — the existing folder's own spelling — so a confirmed
+spelling never silently re-cases a folder on disk; `maker` still carries the canonical
+display, and the paired-spelling case is `casing-variant`, which runs before this
+branch.
+
+**Every pair question is `move_service.preflight_refusals`' answer, asked one pair at
+a time so each refusal keeps its own path and its own sentence.** New in this release
+is `case_only_collision`: two folders whose paths differ only by case cannot both exist
+on a case-insensitive filesystem, so it is refused at plan time, and it deliberately
+does not shadow the existing `destination_exists` verdict, which keeps its precedence
+and its status. Beside it are a destination already taken (`destination_exists`), the
+`MAX_RELOCATE_MOVES = 400` cap (a `409` naming the count and telling the operator to
+narrow the scope), and `_project_root_above`'s refusal, which names the project the
+destination would land inside and states that "a project is never filed inside another
+project". Every exclusion also lands in `review.excluded` with the same reason, so the
+list the operator reads and the sentence the review states cannot drift.
+
+**A bundle create files at import time, before the operator approves.**
+`_plan_create_project_from_bundle` gained an import-time move step: a bundle that knows
+its destination says `will be filed under <Maker>/` BEFORE the click, via
+`_bundle_filing`, and prepends a `move` step whose shifted indices every later step
+reads. When it does not file it states why in the same block — already exists, not
+measured, stored facts it cannot decide from, archive-only, undecided, a suggested
+maker, or already filed — because a review that shows no move step and no reason is the
+false state this shape exists to prevent. `_move_path`'s `dir` branch was extended so
+`path == source` reads sanely.
+
+**Undo folds the run back through the move ledger, in an order that is load-bearing.**
+`_undo_relocate` restores the folder rows the move step retired FIRST — the row rewrite
+takes `parent_id` from the row at the old parent path, so restoring later would leave
+children pointing at the grandparent — then folds the landed pairs back through
+`move_service.undo_ledger`, staging the `operation.undo` audit row INTO that
+transaction; then it retires the folder rows for the directories the move created (only
+ones gone or empty, via `retire_gone_folders`), and stamps `undo_state = undone` LAST.
+It is resumable, not atomic, and `AlreadyUndone` is tolerated so a run that folded and
+died leaves a retry to finish the rest.
+
+**A plan opens no archive and reads no bytes.** It answers from the `curator_measure`
+facts a Curator pass already stored, and `review.placement.archive_reads` is `{"read":
+0, "cached": N}` on the wire, so "this plan opened nothing" is a fact the operator can
+check rather than a promise in a comment. The `cached` count is deliberately not read
+off the decision's own `harvest` key: `proposal_engine.placement()` declares that key
+as `None` and only `placement_rows` fills it, so reading it would be a counter that is
+structurally always zero.
+
+**The web surface opens one panel and no second render path.** `ProjectsToolbar`
+carries the "File projects into their folders…" control, `ProjectsIndex` and
+`ProjectPageHeader` mount `PlaceDialog`, and the dialog hosts `OperationPanel
+workflow="relocate"` — so the panel decides the outcome and there is no second plan
+over one intent. `relocate` was added to `OPERATION_WORKFLOWS` (the twelve workflows
+the ledger carries), `actionLabel`, `planOutcome`, `workflowLabel` and `WORD_SHAPES`,
+and the panel's coverage test runs in both directions, so a workflow added without a
+case fails.
+
+**No schema change (22 stays 22), no migration, no new route.** The `placement` block
+rides the existing `POST /operations/plan` review and is `Optional` on
+`OperationReviewOut`, so every workflow that does not answer from the cache has a
+byte-identical review and an unmoved plan digest; a bundle create gains the block, and
+its digest moves — which is stated here rather than left to surprise anyone.
+
+**Undoing a batch that CREATED a pointed-at maker is a skip, not a 500.** The mirror
+of the merge case: when a later batch adds a system naming a maker an earlier batch
+created, undoing that earlier batch deletes the maker under a row that still
+references it. `system.maker_id` carries no `ON DELETE`, and the failure lands at the
+undo's own commit — outside every per-entry guard — so the whole report was lost to
+`sqlalchemy.exc.IntegrityError (sqlite3.IntegrityError) FOREIGN KEY constraint failed`
+on `DELETE FROM maker`, and `POST /curator/vocabulary/undo` answered 500 instead of
+the documented skip. The undo now asks which systems point at a maker before removing
+it, and reports exactly one skipped entry instead: the maker stays, `restored` is 0,
+and that entry's reason names the systems holding it — `the system 'Kestrel Grid'
+still points at it, so the maker cannot be removed` — because `VocabularyUndoSkipOut`
+carries only `id` and `reason` and a field of its own would be dropped on the wire.
+The block is a fact about the library at that moment, not a permanent one: undoing the
+system's batch first lets the maker's batch undo cleanly afterwards. A created SYSTEM
+row stays unguarded, because nothing in the schema references `system.id`.
+
 ## [6.20.0] — 2026-12-11
 
 `Mf-1j77` — **a signpost lexicon: the engine knows what an English company name
@@ -174,22 +307,6 @@ pointing at the winner that still exists. The same branch now also deletes
 the rows holding a spelling before the winner takes it, because choosing the loser's
 spelling as the surviving name used to collide on the unique `canonical_name` index in
 one flush.
-
-**Undoing a batch that CREATED a pointed-at maker is a skip, not a 500.** The mirror
-of the merge case: when a later batch adds a system naming a maker an earlier batch
-created, undoing that earlier batch deletes the maker under a row that still
-references it. `system.maker_id` carries no `ON DELETE`, and the failure lands at the
-undo's own commit — outside every per-entry guard — so the whole report was lost to
-`sqlalchemy.exc.IntegrityError (sqlite3.IntegrityError) FOREIGN KEY constraint failed`
-on `DELETE FROM maker`, and `POST /curator/vocabulary/undo` answered 500 instead of
-the documented skip. The undo now asks which systems point at a maker before removing
-it, and reports exactly one skipped entry instead: the maker stays, `restored` is 0,
-and that entry's reason names the systems holding it — `the system 'Kestrel Grid'
-still points at it, so the maker cannot be removed` — because `VocabularyUndoSkipOut`
-carries only `id` and `reason` and a field of its own would be dropped on the wire.
-The block is a fact about the library at that moment, not a permanent one: undoing the
-system's batch first lets the maker's batch undo cleanly afterwards. A created SYSTEM
-row stays unguarded, because nothing in the schema references `system.id`.
 
 **The review screen states both.** The Name cell reads `Moth Studio (2 spellings)`,
 and the Suggested tab carries a "Possible duplicate names" panel with both spellings,

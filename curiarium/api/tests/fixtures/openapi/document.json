@@ -56,7 +56,7 @@
   },
   "info": {
     "title": "Curiarium API",
-    "version": "6.20.0"
+    "version": "6.21.0"
   },
   "openapi": "3.1.0",
   "security_schemes": {
