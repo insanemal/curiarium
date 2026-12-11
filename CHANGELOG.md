@@ -4,6 +4,46 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.16.0] — 2026-12-10
+
+`Mf-nogz` — the Curator becomes a resident: a measurement cache in the database, a
+budgeted and resumable pass scheduled through the operations ledger, and a scoped
+Refresh. Detection stops asking the engine about every row on every ask.
+
+**The cache is four tables (migration 20).** `curator_measure` (one row per visited
+path, with its fingerprint and all five freshness keys), `curator_archive` (one row
+per archive peeked), `curator_assessment` (append-only history, one row per decision
+that CHANGED, per-path newest-20-or-30-days) and `curator_pass_state` (resume point,
+backlog and coverage for a scope). A stat-walk stub is a row with no decision, which
+is how a never-measured scope says so instead of rendering as "no projects here".
+
+**Five freshness keys, each with its own work.** A fingerprint change re-measures and
+re-peeks; `CURATOR_VERSION` re-decides only (zero archive reads); a
+`DOC_READER_VERSION` change re-peeks and re-decides; `RULE_SET_STAMP` re-decides only;
+`VOCAB_REVISION` (the fifth key, `vocab_revision() == 0` today) re-decides every row
+because a decision is a pure function over cached facts; a `MAX_ENTRIES` change
+re-measures only and reuses the peeks; nothing changed is a stat.
+
+**The pass is the job system.** `curator-measure` is a workflow on the operations
+ledger: `POST /operations` runs it, `GET /curator/status` reports its cost, and
+`POST /curator/measure` is a scoped Refresh. It runs after a DONE `library-scan` and
+on a nightly due check. It stops at a ROW boundary when `CURATOR_PASS_SECONDS`,
+`CURATOR_PASS_ARCHIVES` or `CURATOR_PASS_PEEK_BYTES` is spent, commits each batch as a
+crash checkpoint, and continues as a new operation on a deterministic resume key. A
+root pass adopts a sub-scope Refresh; a root request while a sub-scope runs queues
+behind the path lock.
+
+**`GET /bundles/detect` reads the cache and calls the engine zero times.** Rows carry
+`as_of`, `freshness` and the changed-since-last-pass flag, and the report carries four
+honest coverage buckets (opened / skipped by budget / not yet visited / unpeekable -
+only `.zip` is readable) plus an in-flight sentence. `bundle_lookup` rebuilds its
+one-owner map from cached rows and live re-measures only its target row, structurally
+and with no document or archive read.
+
+The product version moves to 6.16.0 in its three copies and the OpenAPI fixture.
+Deeper file invalidation, the killed-and-resumed pass, the coverage buckets, the
+never-measured banner and the cache-bypass mutation guard are all pinned in tests.
+
 ## [6.15.0] — 2026-12-09
 
 `Mf-e2ro` — a project can now say what its contents are COMPATIBLE with, which is

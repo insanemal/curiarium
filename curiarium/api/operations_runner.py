@@ -37,6 +37,9 @@ import archive_service
 import asset_service
 import audit
 import bundle_service
+import config
+import curator_cache
+import curator_pass
 import folder_service
 import import_policy
 import library_scan
@@ -118,8 +121,34 @@ def wait_idle(timeout: float = 10.0) -> None:
         wait(pending, timeout=remaining)
 
 
+_next_nightly_check = 0.0
+
+
+def _maybe_submit_nightly_curator() -> None:
+    """At most one cheap due-check per minute; never in the test suite."""
+    global _next_nightly_check
+    if not should_run():
+        return
+    interval = config.CURATOR_NIGHTLY_INTERVAL_SECONDS
+    if interval <= 0:
+        return
+    now_monotonic = time.monotonic()
+    if now_monotonic < _next_nightly_check:
+        return
+    _next_nightly_check = now_monotonic + 60
+    try:
+        if not operations_service.curator_measure_due(interval):
+            return
+        scopes = config.CURATOR_PASS_SCOPES or ("",)
+        for scope in scopes:
+            operations_service.submit_curator_measure(scope, reason="nightly")
+    except Exception:
+        log.exception("nightly curator pass was not submitted")
+
+
 def dispatch_once() -> int:
     """One dispatcher pass: lock, promote and submit what can run now."""
+    _maybe_submit_nightly_curator()
     winners: List[str] = []
     with _dispatcher_lock:
         with Session(engine) as session:
@@ -288,6 +317,55 @@ def _count_steps(session: Session, operation_id: str, *, status: Optional[str] =
     return int(session.exec(select(func.count()).select_from(OperationStep).where(*filters)).one())
 
 
+def _step_result(operation_id: str, step_index: int = 0) -> dict:
+    with Session(engine) as session:
+        step = session.exec(
+            select(OperationStep).where(
+                OperationStep.operation_id == operation_id,
+                OperationStep.step_index == step_index,
+            )
+        ).first()
+    if step is None or not step.result_json:
+        return {}
+    try:
+        parsed = json.loads(step.result_json)
+    except (TypeError, ValueError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _curator_after_finish(operation_id: str, workflow: str, target: str, status: str) -> None:
+    """The two server-side triggers: after a scan, and a continuation.
+
+    Failures are LOGGED, never raised: the operation that just finished is the
+    record, and a curator trigger failing must not turn a DONE scan into a FAILED
+    one. A new Session is opened so this never holds the finishing transaction.
+    """
+    if status != operations_service.STATUS_DONE:
+        return
+    if not should_run():
+        return
+    if workflow == "library-scan" and config.CURATOR_POST_SCAN_ENABLED:
+        try:
+            operations_service.submit_curator_measure(target or "", reason="post-scan")
+        except Exception:
+            log.exception("curator pass after library-scan %s was not submitted", operation_id)
+        return
+    if workflow == "curator-measure":
+        result = _step_result(operation_id)
+        if not result.get("exhausted"):
+            return
+        try:
+            with Session(engine) as session:
+                state = curator_cache.get_pass_state(session, target or "")
+            token = (state or {}).get("resume_token")
+            operations_service.submit_curator_measure(
+                target or "", reason="continue", resume_token=token or f"op-{operation_id}"
+            )
+        except Exception:
+            log.exception("curator continuation after %s was not submitted", operation_id)
+
+
 def _finish(session: Session, operation: Operation, status: str) -> None:
     """Mark one operation terminal, release its locks and (for `done`) audit+prune."""
     operation_id = operation.id
@@ -303,6 +381,7 @@ def _finish(session: Session, operation: Operation, status: str) -> None:
         operations_service.supersede_overlapping(session, operation)
     session.add(operation)
     session.commit()
+    _curator_after_finish(operation_id, workflow, target, status)
     if status == operations_service.STATUS_DONE:
         audit.record_system(
             audit.OPERATION_DONE,
@@ -952,6 +1031,21 @@ def _scan(operation_id: str, step_index: int, args: dict) -> dict:
     return state.as_dict()
 
 
+def _curator_measure(operation_id: str, step_index: int, args: dict) -> dict:
+    """The `curator-measure` step body: one budgeted, resumable cache pass.
+
+    The pass is this workflow's whole write. Its result is the cost report VERBATIM
+    (`paths_walked`, `cache_hits`, `measured`, `redecided`, `archives_opened`,
+    `bytes_read`, `seconds`, `batches`, `exhausted`, `skipped_budget`, ...). A pass
+    that spent its budget is still a DONE step carrying `exhausted: true`: it did
+    what it was asked and stopped cleanly at a row boundary, and the continuation
+    is a new operation. The resume point and backlog live in `curator_pass_state`,
+    never only here.
+    """
+    scope = args.get("scope") or ""
+    return curator_pass.run_scope(scope, run_id=operation_id)
+
+
 def _regenerate_thumbs(operation_id: str, step_index: int, args: dict) -> dict:
     """The `regenerate-thumbs` step body: `thumb_regenerate.run`, the fill.
 
@@ -1351,6 +1445,8 @@ _STEP_BODIES = {
     # `enrich` is the `enrich` workflow's whole write: one call to the unchanged
     # `bundle_service.enrich_bundles`.
     "enrich": _enrich,
+    # A Curator pass is the `curator-measure` workflow's whole write.
+    "curator-measure": _curator_measure,
 }
 
 

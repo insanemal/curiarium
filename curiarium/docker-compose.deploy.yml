@@ -95,6 +95,15 @@ services:
       - SNAPSHOT_SCHEDULE_HOURS=${SNAPSHOT_SCHEDULE_HOURS:-24}
       - SNAPSHOT_SCHEDULE_CHECK_SECONDS=${SNAPSHOT_SCHEDULE_CHECK_SECONDS:-300}
       - SNAPSHOT_SCHEDULE_START_DELAY_SECONDS=${SNAPSHOT_SCHEDULE_START_DELAY_SECONDS:-60}
+      # Curator measurement passes (Mf-nogz): budgeted, resumable, and scheduled
+      # through the operations ledger. The cache is what makes detect cheap; the
+      # budgets are what make a first pass survive a restart.
+      - CURATOR_PASS_SECONDS=${CURATOR_PASS_SECONDS:-300}
+      - CURATOR_PASS_ARCHIVES=${CURATOR_PASS_ARCHIVES:-200}
+      - CURATOR_PASS_PEEK_BYTES=${CURATOR_PASS_PEEK_BYTES:-1073741824}
+      - CURATOR_PASS_SCOPES=${CURATOR_PASS_SCOPES:-}
+      - CURATOR_NIGHTLY_INTERVAL_SECONDS=${CURATOR_NIGHTLY_INTERVAL_SECONDS:-86400}
+      - CURATOR_POST_SCAN_ENABLED=${CURATOR_POST_SCAN_ENABLED:-true}
     volumes:
       - curiarium_storage:/app/storage
       - curiarium_db:/app/data

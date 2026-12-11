@@ -1159,3 +1159,35 @@ name fails the name check and the extra `path` key is refused before the name is
 looked at. Record the run in the deployment notes; it is operator evidence, not
 CI evidence, and it is not a substitute for
 `curiarium/api/tests/test_snapshot_sidecar_guard.py`.
+
+## Curator measurement passes (Mf-nogz)
+
+The Curator answers from a measurement cache (`curator_measure`,
+`curator_archive`, `curator_assessment`, `curator_pass_state`, migration 20).
+A pass is the only writer and `GET /bundles/detect` is the only reader. Passes run
+after a DONE `library-scan` and on a nightly due check, both through the
+operations ledger as the `curator-measure` workflow; `POST /curator/measure` is
+the scoped Refresh.
+
+A pass is budgeted and resumable. It stops at a ROW boundary when any budget is
+spent, commits each batch as a crash checkpoint, and writes its resume point,
+backlog and coverage sentence to `curator_pass_state`. The next trigger continues
+from there. Freshness is per row and stored on the row: a fingerprint change
+re-measures and re-peeks; a `CURATOR_VERSION` change re-decides only; a
+`DOC_READER_VERSION` change re-peeks and re-decides; a `RULE_SET_STAMP` change
+re-decides only; a `VOCAB_REVISION` change re-decides only (zero archive peeks);
+a `MAX_ENTRIES` change re-measures only (peeks reused).
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `CURATOR_PASS_SECONDS` | `300` | Seconds one pass may spend measuring before it stops at a row boundary. |
+| `CURATOR_PASS_ARCHIVES` | `200` | Archives one pass may open while peeking. |
+| `CURATOR_PASS_PEEK_BYTES` | `1073741824` | Member bytes one pass may read while peeking (1 GiB). |
+| `CURATOR_PASS_SCOPES` | *(empty)* | Comma-separated storage-relative subtrees the nightly pass covers; empty is the whole library. |
+| `CURATOR_NIGHTLY_INTERVAL_SECONDS` | `86400` | A nightly pass is due when the newest DONE pass finished longer ago than this. |
+| `CURATOR_POST_SCAN_ENABLED` | `true` | Submit a pass after a DONE `library-scan`. |
+
+Operators can read the cost of the last pass and the four honest coverage buckets
+(opened / skipped by budget / not yet visited / unpeekable) from
+`GET /curator/status`; the engine triple there is separate from the product
+version on purpose.

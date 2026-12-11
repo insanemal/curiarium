@@ -1,5 +1,7 @@
 import { ChevronRight } from "lucide-react";
-import type { MouseEvent, ReactElement } from "react";
+import React, { type MouseEvent, type ReactElement } from "react";
+
+import { engineTriple, getCuratorStatus } from "../../lib/api/curator";
 
 import type { Role } from "../../lib/auth";
 import { useDensityMode } from "../../lib/density";
@@ -64,6 +66,23 @@ export default function SettingsRootMenu({
 }: Props): ReactElement {
   const density = useDensityMode();
   const values = settingsValues({ settings, density, authRequired });
+  // The Curator's versions are separate facts, so they are read from their own
+  // route rather than folded into `/health`. A failure renders nothing extra:
+  // an unread engine triple must not look like a version claim.
+  const [engine, setEngine] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    let live = true;
+    void getCuratorStatus()
+      .then(status => {
+        if (live) setEngine(engineTriple(status));
+      })
+      .catch(() => {
+        /* an unread engine triple is absent, never fabricated */
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
 
   function handleRowClick(event: MouseEvent<HTMLAnchorElement>, section: Section): void {
     if (!isPlainLeftClick(event)) return;
@@ -139,7 +158,12 @@ export default function SettingsRootMenu({
         })}
       </nav>
 
-      <SettingsFooter apiUp={apiUp} authRequired={authRequired} className="settings-index" />
+      <SettingsFooter
+        apiUp={apiUp}
+        authRequired={authRequired}
+        engine={engine}
+        className="settings-index"
+      />
     </div>
   );
 }

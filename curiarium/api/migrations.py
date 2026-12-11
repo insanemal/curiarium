@@ -965,6 +965,139 @@ def _migration_019_project_systems(conn: Connection) -> None:
     _add_column(conn, "project", "systems_json", "TEXT NOT NULL DEFAULT '[]'")
 
 
+def _migration_020_curator_cache(conn: Connection) -> None:
+    """Create the Curator's measurement cache, history and pass checkpoint.
+
+    Four tables, one ledger entry, because they are one mechanism: the cache the
+    report reads, the archives it peeked, the append-only history of decisions that
+    CHANGED, and the checkpoint a budgeted pass resumes from.
+
+    ``curator_measure`` is keyed by the STORAGE-RELATIVE PATH. Every row carries the
+    fingerprint it was measured against and all FIVE freshness keys beside it -
+    ``curator_version``, ``doc_reader_version``, ``rule_set_stamp``,
+    ``vocab_revision`` and the walk's ``options_json`` (which holds ``max_entries``) -
+    so "why is this stale" is answerable from the row itself and never from a log.
+    ``decision_json`` is NULL for a stat-walk stub: that is a path the pass saw but
+    has not decided yet, which is why a never-measured scope renders as
+    "not measured yet" rather than "no projects here". ``changed_from_json`` is
+    materialised on the row when a decision flips (predecessor summary plus the
+    version four-tuple) and is never joined from history, so it survives the
+    history's own pruning. ``changed_since_last_pass`` is the boolean the queue
+    renders at that moment.
+
+    ``curator_archive`` is one row per archive a pass peeked, split after the ROW's
+    atomic harvest by each document's own ``archive``/``member`` fields; a row is
+    never stopped mid-harvest. ``central_directory_digest`` is stored for duplicate
+    identity (exact copies share it) and NEVER gates freshness - size + mtime_ns is
+    the fingerprint, because a 4.7 GB archive cannot be re-hashed every pass. The
+    accepted residual: a rewrite that preserves size and mtime is missed until the
+    next real fingerprint change; that is stated, not discovered.
+    ``peekable`` is 1 only for ``.zip`` of the six ``ARCHIVE_EXTS`` this build can
+    read, which is what makes the coverage bucket honest.
+
+    ``curator_assessment`` is APPEND-ONLY history, one row per decision that
+    differed from its predecessor. The baseline is the cache row's OWN canonical
+    decision digest (sorted keys), never a history lookup. Retention is per path
+    newest-20 OR 30 days, whichever keeps MORE: 20 is the ledger's own
+    ``PRUNE_KEEP_NEWEST`` style and 30 days is ``PRUNE_MAX_AGE_DAYS``; union rather
+    than intersection so a quiet row keeps a month of history and a busy row keeps
+    its last twenty flips. Dead rows are pruned in the same pass that prunes cache
+    rows for vanished paths.
+
+    ``curator_pass_state`` is the resume point, backlog and coverage for one scope.
+    It is a TABLE, not a step result, because operation rows prune at 200 rows /
+    30 days and a first full pass over a reference library may take several nights.
+
+    Every statement is ``IF NOT EXISTS``, so re-applying 020 is a no-op like 004-019.
+    """
+    conn.exec_driver_sql(
+        """
+        CREATE TABLE IF NOT EXISTS curator_measure (
+            path TEXT NOT NULL PRIMARY KEY,
+            facts_json TEXT,
+            options_json TEXT NOT NULL DEFAULT '{}',
+            curator_version INTEGER NOT NULL DEFAULT 0,
+            doc_reader_version INTEGER NOT NULL DEFAULT 0,
+            rule_set_stamp TEXT NOT NULL DEFAULT '',
+            vocab_revision INTEGER NOT NULL DEFAULT 0,
+            fingerprint TEXT NOT NULL DEFAULT '',
+            mtime_ns INTEGER NOT NULL DEFAULT 0,
+            entries INTEGER NOT NULL DEFAULT 0,
+            measured_at TEXT,
+            seconds REAL NOT NULL DEFAULT 0,
+            source TEXT NOT NULL DEFAULT '',
+            decision_json TEXT,
+            decision_digest TEXT,
+            decided_at TEXT,
+            changed_from_json TEXT,
+            changed_since_last_pass INTEGER NOT NULL DEFAULT 0
+        )
+        """
+    )
+    conn.exec_driver_sql(
+        "CREATE INDEX IF NOT EXISTS idx_curator_measure_stamps "
+        "ON curator_measure(curator_version, doc_reader_version, rule_set_stamp, vocab_revision)"
+    )
+    conn.exec_driver_sql(
+        "CREATE INDEX IF NOT EXISTS idx_curator_measure_fingerprint ON curator_measure(fingerprint)"
+    )
+    conn.exec_driver_sql(
+        """
+        CREATE TABLE IF NOT EXISTS curator_archive (
+            path TEXT NOT NULL PRIMARY KEY,
+            row_path TEXT NOT NULL DEFAULT '',
+            ext TEXT NOT NULL DEFAULT '',
+            size INTEGER NOT NULL DEFAULT 0,
+            mtime_ns INTEGER NOT NULL DEFAULT 0,
+            central_directory_digest TEXT NOT NULL DEFAULT '',
+            docs_json TEXT NOT NULL DEFAULT '[]',
+            skipped_json TEXT NOT NULL DEFAULT '{}',
+            read_at TEXT,
+            seconds REAL NOT NULL DEFAULT 0,
+            peekable INTEGER NOT NULL DEFAULT 0
+        )
+        """
+    )
+    conn.exec_driver_sql(
+        "CREATE INDEX IF NOT EXISTS idx_curator_archive_row_path ON curator_archive(row_path)"
+    )
+    conn.exec_driver_sql(
+        """
+        CREATE TABLE IF NOT EXISTS curator_assessment (
+            id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+            path TEXT NOT NULL,
+            curator_version INTEGER NOT NULL DEFAULT 0,
+            doc_reader_version INTEGER NOT NULL DEFAULT 0,
+            rule_set_stamp TEXT NOT NULL DEFAULT '',
+            vocab_revision INTEGER NOT NULL DEFAULT 0,
+            fingerprint TEXT NOT NULL DEFAULT '',
+            decision_json TEXT NOT NULL,
+            decision_digest TEXT NOT NULL,
+            decided_at TEXT NOT NULL,
+            run_id TEXT NOT NULL DEFAULT ''
+        )
+        """
+    )
+    conn.exec_driver_sql(
+        "CREATE INDEX IF NOT EXISTS idx_curator_assessment_path "
+        "ON curator_assessment(path, decided_at)"
+    )
+    conn.exec_driver_sql(
+        """
+        CREATE TABLE IF NOT EXISTS curator_pass_state (
+            scope TEXT NOT NULL PRIMARY KEY,
+            resume_token TEXT,
+            backlog_json TEXT NOT NULL DEFAULT '[]',
+            coverage_json TEXT NOT NULL DEFAULT '{}',
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.exec_driver_sql(
+        "CREATE INDEX IF NOT EXISTS idx_curator_pass_state_updated ON curator_pass_state(updated_at)"
+    )
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "initial_schema", _migration_001_initial_schema),
     Migration(2, "nested_folders_and_mount_sources", _migration_002_nested_folders_and_mount_sources),
@@ -985,6 +1118,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(17, "drop_import_run_history", _migration_017_drop_import_run_history),
     Migration(18, "repair_3dm_mime", _migration_018_repair_3dm_mime),
     Migration(19, "project_systems", _migration_019_project_systems),
+    Migration(20, "curator_cache", _migration_020_curator_cache),
 )
 
 

@@ -277,6 +277,9 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     ("GET", "/projects"): READ,
     # A report computed from disk on demand; it writes nothing, so a viewer reads it.
     ("GET", "/bundles/detect"): READ,
+    # The Curator's engine triple, its budgets and its last pass cost/coverage: a
+    # pure read of local state, so a viewer may read it.
+    ("GET", "/curator/status"): READ,
     ("GET", "/project/{project_id}/assets"): READ,
     # A drift read: one prefix query over rows already registered, writing nothing.
     ("GET", "/project/{project_id}/bundle-drift"): READ,
@@ -316,6 +319,9 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     ("POST", "/projects"): CONTRIBUTE,
     # A dismissal is a reversible report filter, not a library edit.
     ("POST", "/bundles/dismiss"): CONTRIBUTE,
+    # A scoped Refresh writes only the Curator's own cache rows; it removes and
+    # renames nothing, so it is contribute.
+    ("POST", "/curator/measure"): CONTRIBUTE,
     ("PATCH", "/project/{project_id}"): CONTRIBUTE,
     ("POST", "/project/{project_id}/assets"): CONTRIBUTE,
     # Removes membership, not the asset: the join row goes, the bytes stay.

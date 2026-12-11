@@ -6,6 +6,14 @@ import SettingsRootMenu from "./SettingsRootMenu";
 import type { Section } from "./types";
 import type { AppSettings } from "../../lib/settings";
 
+// The index reads the Curator engine triple from its own route (Mf-nogz). These
+// tests are about the settings rows, so the read is mocked; an unmocked fetch
+// would (rightly) trip the suite's no-network guard.
+vi.mock("../../lib/api/curator", () => ({
+  getCuratorStatus: vi.fn().mockResolvedValue(null),
+  engineTriple: () => null,
+}));
+
 /**
  * `DEFAULT_SETTINGS` is not exported (see `useBundleDetect.test.tsx`), so the
  * fresh-install settings are spelled out here. Each value assertion copies this

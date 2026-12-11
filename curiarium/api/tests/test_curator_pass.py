@@ -1,0 +1,287 @@
+"""The Curator pass: cache reuse, invalidation, budget and the honest coverage.
+
+The expensive reads are counted, not assumed: the re-decide-only rows monkeypatch
+`proposal_engine.measure`, `measure_archive` and `harvest_documents` to raise, so a
+single accidental open fails the test. A budgeted run stops at a row boundary and
+the next run continues without re-measuring what the first one committed.
+"""
+
+import json
+import zipfile
+from pathlib import Path
+
+import pytest
+from sqlalchemy import text
+from sqlmodel import Session
+
+import bundle_service
+import curator_cache
+import curator_pass
+import db
+import main
+import proposal_engine
+from db import engine
+from migrations import run_migrations
+
+STL = b"solid part\nendsolid part\n"
+
+
+@pytest.fixture(autouse=True)
+def isolated_storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    storage = tmp_path / "storage"
+    (storage / "thumbs").mkdir(parents=True)
+    monkeypatch.setattr(db, "STORAGE", storage)
+    monkeypatch.setattr(db, "THUMBS", storage / "thumbs")
+    monkeypatch.setattr(main, "THUMBS", storage / "thumbs")
+    monkeypatch.setattr(bundle_service, "STORAGE", storage)
+    run_migrations(engine)
+    with Session(engine) as session:
+        for table in ("curator_measure", "curator_archive", "curator_assessment", "curator_pass_state"):
+            session.execute(text(f"DELETE FROM {table}"))
+        session.commit()
+    yield storage
+    with Session(engine) as session:
+        for table in ("curator_measure", "curator_archive", "curator_assessment", "curator_pass_state"):
+            session.execute(text(f"DELETE FROM {table}"))
+        session.commit()
+
+
+def write(path: Path, payload: bytes = STL) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(payload)
+
+
+def bundle(root: Path, name: str = "Maker Bundle", models: int = 3) -> Path:
+    folder = root / name
+    for index in range(models):
+        write(folder / f"part-{index}.stl")
+    write(folder / "preview.jpg", b"j" * 20)
+    return folder
+
+
+def zip_with_doc(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("Instructions.txt", "Created by Fat Dragon Games.\n")
+
+
+def count(table: str) -> int:
+    with Session(engine) as session:
+        return int(session.execute(text(f"SELECT count(*) FROM {table}")).one()[0])
+
+
+def test_a_second_pass_reuses_every_fresh_row(isolated_storage: Path) -> None:
+    bundle(isolated_storage, "Maker Bundle")
+    first = curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+    assert first["measured"] >= 1
+
+    second = curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+    assert second["measured"] == 0
+    assert second["cache_hits"] == first["measured"]
+    assert second["archives_opened"] == 0
+
+
+def test_a_curator_version_bump_redecides_with_zero_file_or_archive_reads(
+    isolated_storage: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = bundle(isolated_storage, "Maker Bundle")
+    zip_with_doc(root / "instructions.zip")
+    curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+    measured_before = count("curator_measure")
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("a re-decide-only pass opened the engine or an archive")
+
+    monkeypatch.setattr(proposal_engine, "measure", refuse)
+    monkeypatch.setattr(proposal_engine, "measure_archive", refuse)
+    monkeypatch.setattr(proposal_engine, "harvest_documents", refuse)
+    monkeypatch.setattr(proposal_engine, "CURATOR_VERSION", int(proposal_engine.CURATOR_VERSION) + 1)
+
+    result = curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+
+    assert result["redecided"] >= 1
+    assert result["measured"] == 0
+    assert result["archives_opened"] == 0
+    assert result["bytes_read"] == 0
+    assert count("curator_measure") == measured_before, "no new rows, only re-decided ones"
+
+
+def test_a_vocabulary_bump_redecides_every_row_with_no_archive_peek(
+    isolated_storage: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = bundle(isolated_storage, "Maker Bundle")
+    zip_with_doc(root / "instructions.zip")
+    curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+    history_before = count("curator_assessment")
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("a vocabulary bump is a pure re-decide; it read something")
+
+    monkeypatch.setattr(proposal_engine, "measure", refuse)
+    monkeypatch.setattr(proposal_engine, "measure_archive", refuse)
+    monkeypatch.setattr(proposal_engine, "harvest_documents", refuse)
+    monkeypatch.setattr(curator_cache, "_VOCAB_REVISION", 1)
+
+    result = curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+
+    assert result["redecided"] >= 1
+    assert result["archives_opened"] == 0
+    assert result["bytes_read"] == 0
+    assert count("curator_assessment") == history_before, (
+        "a vocab bump appends history only for decisions that actually changed"
+    )
+
+
+def test_a_deep_file_change_re_measures_only_the_affected_row(isolated_storage: Path) -> None:
+    """The fingerprint proof lives in test_curator_cache; this is the pass's cost.
+
+    The engine reads a folder holding models as ONE row, so a deep change inside it
+    re-measures that row and nothing else. The sibling bundle is a cache hit.
+    """
+    write(isolated_storage / "row" / "deep" / "nested" / "part.stl")
+    bundle(isolated_storage, "Sibling")
+    curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+
+    write(isolated_storage / "row" / "deep" / "nested" / "new.stl")
+    result = curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+
+    assert result["measured"] == 1, result
+    assert result["cache_hits"] == 1, result
+
+
+def test_a_warm_pass_does_not_clobber_a_leave_directory(isolated_storage: Path) -> None:
+    """A fresh "leave" dir keeps its facts; it is not rewritten as `truncated`.
+
+    Mutation: forget to carry the cached reading into `_reconcile` and every warm
+    pass rewrites the row as a fake truncated refusal, loses its facts, and appends
+    a history row that never happened.
+    """
+    write(isolated_storage / "photos" / "one.jpg", b"j" * 20)
+    write(isolated_storage / "photos" / "two.jpg", b"j" * 20)
+    bundle(isolated_storage, "Maker Bundle")
+    curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+
+    curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+
+    with Session(engine) as session:
+        row = curator_cache.get_measure(session, "photos")
+        decision = json.loads(row["decision_json"])
+    assert decision["reading"] == "leave", decision
+    assert decision["facts"] is not None, "a warm pass must not destroy the measured facts"
+    assert row["changed_since_last_pass"] == 0
+    assert count("curator_assessment") == 0
+
+
+def test_a_deleted_duplicate_head_promotes_its_twin(isolated_storage: Path) -> None:
+    """Suppression is recomputed from the fresh tree, not replayed from the cache."""
+    with zipfile.ZipFile(isolated_storage / "a.zip", "w") as archive:
+        archive.writestr("part.stl", "solid a\n")
+    (isolated_storage / "bbbb.zip").write_bytes((isolated_storage / "a.zip").read_bytes())
+    curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+
+    (isolated_storage / "a.zip").unlink()
+    curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+
+    report = bundle_service.build_report(limit=100)
+    keys = {row["key"] for row in report["bundles"]}
+    assert "bbbb.zip" in keys, keys
+    assert report["duplicates"] == [], report["duplicates"]
+
+
+def test_the_byte_budget_stops_peeking(isolated_storage: Path) -> None:
+    root = bundle(isolated_storage, "Maker Bundle")
+    zip_with_doc(root / "instructions.zip")
+    curator_pass.run_scope(
+        "", budget=curator_pass.Budget(seconds=None, archives=None, peek_bytes=0)
+    )
+    with Session(engine) as session:
+        coverage = json.loads(curator_cache.get_pass_state(session, "")["coverage_json"])
+    assert coverage["opened"] == 0
+    assert coverage["skipped_budget"] == 1
+
+
+def test_a_budget_stop_leaves_never_measured_stubs(isolated_storage: Path) -> None:
+    """Amendment 7: the stat walk writes stubs before it measures anything."""
+    bundle(isolated_storage, "One")
+    bundle(isolated_storage, "Two")
+    curator_pass.run_scope(
+        "", budget=curator_pass.Budget(seconds=None, archives=None, peek_bytes=None, max_rows=0)
+    )
+    with Session(engine) as session:
+        rows = list(curator_cache.iter_measures(session, ""))
+    stubs = [row for row in rows if not row.get("decision_json")]
+    assert stubs, "a stopped pass must leave the unvisited paths as stubs"
+    assert all(row["fingerprint"] for row in stubs)
+
+
+def test_a_budgeted_run_resumes_without_duplicated_measurement(isolated_storage: Path) -> None:
+    for index in range(4):
+        bundle(isolated_storage, f"Bundle {index}")
+
+    first = curator_pass.run_scope("", budget=curator_pass.Budget(seconds=None, archives=None, peek_bytes=None, max_rows=1))
+    assert first["exhausted"] is True
+    assert first["measured"] == 1
+    with Session(engine) as session:
+        state = curator_cache.get_pass_state(session, "")
+    assert state is not None
+    assert json.loads(state["backlog_json"])
+
+    second = curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+    assert second["exhausted"] is False
+    assert second["measured"] == 3, "the first run's row is fresh, so it is not measured again"
+    assert first["measured"] + second["measured"] == 4
+
+
+def test_an_archive_row_is_peeked_for_its_own_evidence(isolated_storage: Path) -> None:
+    """The dominant row type in the real library is a `.zip`; it must be peeked.
+
+    Mutation: make `_row_archive_files` treat an archive row like a directory and
+    the harvest reads nothing, so 60 EC3D archive rows opened 0 archives.
+    """
+    with zipfile.ZipFile(isolated_storage / "models-only.zip", "w") as archive:
+        archive.writestr("README.txt", "Created by Fat Dragon Games.\n")
+        archive.writestr("a.stl", "solid a\n")
+    result = curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+
+    assert result["archives_opened"] == 1, result
+    assert result["bytes_read"] > 0, result
+    with Session(engine) as session:
+        state = curator_cache.get_pass_state(session, "")
+    assert json.loads(state["coverage_json"])["opened"] == 1
+
+
+def test_coverage_has_four_honest_buckets(isolated_storage: Path) -> None:
+    root = bundle(isolated_storage, "Maker Bundle")
+    zip_with_doc(root / "instructions.zip")
+    write(root / "payload.7z", b"7z")
+    curator_pass.run_scope(
+        "", budget=curator_pass.Budget(seconds=None, archives=0, peek_bytes=None)
+    )
+
+    with Session(engine) as session:
+        state = curator_cache.get_pass_state(session, "")
+    coverage = json.loads(state["coverage_json"])
+
+    assert set(coverage) >= {
+        "opened", "skipped_budget", "not_yet_visited", "unpeekable",
+        "archives_total", "in_flight", "message",
+    }
+    assert coverage["unpeekable"] == 1, "a .7z is counted as unreadable, not silently ignored"
+    assert coverage["opened"] == 0
+    assert coverage["skipped_budget"] == 1, "the .zip was held back by the archive budget"
+    assert coverage["in_flight"] is True
+    assert "of" in coverage["message"]
+
+
+def test_history_appends_only_when_the_decision_changes(isolated_storage: Path) -> None:
+    bundle(isolated_storage, "Maker Bundle")
+    curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+    assert count("curator_assessment") == 0, "the first decision has no predecessor to differ from"
+
+    # A version-only pass re-decides to the same decision; no history noise.
+    import operations_service
+
+    curator_pass.run_scope(
+        "", budget=curator_pass.Budget.unbounded(), now=operations_service.now()
+    )
+    assert count("curator_assessment") == 0

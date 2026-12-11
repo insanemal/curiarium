@@ -117,7 +117,7 @@ def test_re_applying_019_is_a_no_op_at_both_layers(tmp_path: Path) -> None:
 
     # Layer one: the ledger sees 19 recorded and applies nothing.
     ledger_before = applied_migrations(database_engine)
-    assert run_migrations(database_engine) == 19
+    assert run_migrations(database_engine) == MIGRATIONS[-1].version
     assert table_info(database_engine, "project") == first
     assert applied_migrations(database_engine) == ledger_before
 
@@ -139,8 +139,8 @@ def test_the_ledger_carries_019_exactly_once(tmp_path: Path) -> None:
     assert ledger[19] == "project_systems"
 
 
-def test_the_ledger_is_contiguous_and_019_is_the_last_entry() -> None:
+def test_the_ledger_is_contiguous_and_019_is_in_it() -> None:
     versions = [migration.version for migration in MIGRATIONS]
-    assert max(versions) == 19
-    assert versions == list(range(1, 20))
+    assert max(versions) == MIGRATIONS[-1].version
+    assert versions == list(range(1, MIGRATIONS[-1].version + 1))
     assert next(migration for migration in MIGRATIONS if migration.version == 19).name == "project_systems"

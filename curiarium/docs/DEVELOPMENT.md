@@ -568,12 +568,17 @@ changes what is read) bumps `DOC_READER_VERSION`; a change to HOW A FACT IS DERI
 (`measure()`, twin verification, dominance, provenance classification, a new fact
 field) bumps `CURATOR_VERSION` because the decisions read that fact, and ALSO
 `DOC_READER_VERSION` when what is read moved with it. An app release that touches no
-rule bumps neither. FOUR CACHE TRIGGERS, with dominance made explicit: a cached result
+rule bumps neither. FIVE CACHE TRIGGERS, with dominance made explicit: a cached result
 is valid under `{path fingerprint, DOC_READER_VERSION, CURATOR_VERSION,
-RULE_SET_STAMP}`, and the most severe move decides what is redone - a path fingerprint
-or a reader move means re-peek + re-decide (the bytes, or what would be extracted from
-them, changed), a curator or rule-set move means re-decide only (the cached facts are
-still true, so a re-decision never re-reads a 160 GB `.7z`). A reader-cap edit moves
+RULE_SET_STAMP, VOCAB_REVISION}` (plus the walk's `max_entries`), and the most severe
+move decides what is redone - a path fingerprint or a reader move means re-peek +
+re-decide (the bytes, or what would be extracted from them, changed), a curator,
+rule-set or vocabulary move means re-decide only (the cached facts are still true, so
+a re-decision never re-reads a 160 GB `.7z`), and a `max_entries` move re-measures
+while reusing the peeks. `VOCAB_REVISION` is the vocabulary seam
+(`curator_cache.vocab_revision()`, 0 until vocabulary tables land): a bump re-decides
+EVERY row, because a decision is a pure function over `facts_json`, and the test
+proves `archives_peeked == 0` and `bytes_read == 0`. A reader-cap edit moves
 `PLACEMENT_RULE_SET_STAMP` and `DOC_READER_VERSION` and not `CURATOR_VERSION`, which
 is the safe direction: a moved stamp can force more recomputation, never less.
 `RULE_SET_STAMP` is, and remains, an INCOMPLETE digest of the detect decision surface
@@ -583,7 +588,15 @@ holds the reader caps (`DOC_EXTS`, `PDF_MAX_PAGES`, `DOCS_MAX_PER_FOLDER`,
 API-served payload: not in `rule_set()`, which keeps exactly `{version, stamp}`, not
 in `rule_set_tables()`, not in any `Bundle*Out`. They live in the artefact's `versions`
 block and in the CLI header (`computed by Curator N / reader M`), so a report can say
-which engine decided it and a cache row can carry all three.
+which engine decided it and a cache row can carry all of them.
+
+Those rows live in the measurement cache (`curiarium/api/curator_cache.py`,
+migration 20) and are written by the pass (`curiarium/api/curator_pass.py`), never by
+the report. `GET /bundles/detect` reads `curator_measure` and calls the engine zero
+times; the pass is the `curator-measure` operations workflow, budgeted and resumable,
+and `POST /curator/measure` is a scoped Refresh. A scope no pass has covered renders
+as NOT MEASURED with a banner, never as an empty library; the read door never walks,
+and the suite's mutation guard proves it still answers with `measure()` disabled.
 
 ```bash
 .venv/bin/python curiarium/scripts/propose_import.py --root /mnt/ceph/3D_models --placement --split import --json > .plans/measurements/Mf-sfid/placement-$(git rev-parse --short HEAD).json

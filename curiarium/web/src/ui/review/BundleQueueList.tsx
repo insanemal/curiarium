@@ -34,7 +34,7 @@ import {
   countsLine,
   isArchiveOnly,
 } from "./bundleRows";
-import { rowsLine } from "./bundleQueueCopy";
+import { changedSinceLastPassLine, freshnessLine, rowsLine } from "./bundleQueueCopy";
 import { rowState, rowStatusLine, rowStatusWords, type RowState } from "./bundleSegments";
 import { CoverThumb } from "./BundleQueueChrome";
 
@@ -78,7 +78,11 @@ function bundleRowTitle(row: BundleDetectItem): string {
     countsLine(row),
     confidenceLabel(row.confidence),
     rowStatusLine(row),
-  ].join(" \u00b7 ");
+    freshnessLine(row),
+    changedSinceLastPassLine(row),
+  ]
+    .filter((part): part is string => Boolean(part))
+    .join(" \u00b7 ");
 }
 
 /** The archive door's two faces. A live door carries the underline and pointer;
@@ -277,6 +281,8 @@ export default function BundleQueueList({
         aria-keyshortcuts={canContribute && archiveDoorLive ? "Enter" : undefined}
         aria-rowindex={rowIndex + 2}
         data-bundle-row={row.key}
+        data-freshness={row.freshness ?? "fresh"}
+        data-changed-since-last-pass={row.changed_since_last_pass ? "true" : undefined}
         data-row-index={rowIndex}
         tabIndex={isActive ? 0 : -1}
         className={

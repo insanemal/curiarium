@@ -136,6 +136,7 @@ import asset_urls
 import audit
 import bundle_drift
 import bundle_enrich
+import curator_cache
 import db
 import extension_policy
 import file_utils
@@ -316,6 +317,9 @@ class BundleCandidate:
     files: Tuple[Tuple[str, int], ...] = ()
     archive_path: Optional[str] = None
     entry_root: Optional[str] = None
+    # The pass's own twin-verification answer, cached so the report never re-opens
+    # the archive. None means "no cache/legacy caller", and the live check runs.
+    twin_verified: Optional[bool] = None
 
     @property
     def option(self) -> proposal_engine.Option:
@@ -2205,6 +2209,13 @@ def _report_row(
         "provenance": _provenance_out(facts),
         "cover_candidates": _cover_candidates(facts, key=key, owned_assets=owned_assets),
         "images": _images(owned_assets),
+        # Cache-era defaults (Mf-nogz). The cached door overwrites all four; the
+        # cold bootstrap has no pass to name, so it says never-measured rather
+        # than claiming a freshness it cannot know.
+        "as_of": None,
+        "freshness": curator_cache.Freshness.NEVER_MEASURED.value,
+        "changed_since_last_pass": False,
+        "changed_from": None,
     }
 
 
@@ -2225,11 +2236,18 @@ def _archive_twin_verified(root: Path, candidate: BundleCandidate) -> bool:
 
     Which answer is honest depends on who paired the two. The entry-root route had
     to prove containment before it paired at all, so its archive is
-    **re-verified at report time**: a ``False`` there means the bytes on disk
-    changed since the scan, never that the pairing was never checked. The stem
-    route keeps the names-only answer: there the operator paired them, and a
-    mismatch is information for the operator rather than an assertion to raise.
+    **re-verified at report time** when no cache answer exists: a ``False`` there
+    means the bytes on disk changed since the scan, never that the pairing was
+    never checked. The stem route keeps the names-only answer: there the operator
+    paired them, and a mismatch is information for the operator rather than an
+    assertion to raise.
+
+    A cached candidate carries the pass's answer in ``twin_verified`` (Mf-nogz), so
+    the cached report door opens no archive at all. ``None`` is the live-scan
+    caller and keeps the old read.
     """
+    if candidate.twin_verified is not None:
+        return bool(candidate.twin_verified)
     archive_path = candidate.archive_path or ""
     if candidate.entry_root:
         return entry_root_verified(root / archive_path, candidate.entry_root, candidate.files)
@@ -2262,26 +2280,86 @@ class BundleLookup(NamedTuple):
 
 
 def bundle_lookup(key: str) -> Optional[BundleLookup]:
-    """Everything one key's create needs from disk, from ONE walk. None if unknown.
+    """Everything one key's create needs, from the cache, plus one live row read.
 
-    The planner's read and the create's read are this one function: a plan needs
-    the row's own verdict about the folder it is about to act on - ``detector``,
-    ``confidence``, the ``matches`` a shape's ``rule`` comes from, the ``archive``
-    twin, and ``blocked_reason`` - and it must be the SAME row
-    ``GET /bundles/detect`` shows, or the plan would act on a folder the operator
-    was told something else about. The exclusion set is derived exactly as
-    ``build_report`` derives it, and the one-owner map is built from this walk's
-    own candidates, so a key a report offered is a key a create resolves and a
-    container never attaches a child's models.
+    A plan needs the row's own verdict about the folder it is about to act on, and
+    it must be the SAME row ``GET /bundles/detect`` shows. The one-owner map is
+    rebuilt from the cached candidates, so it agrees with the cached report.
 
-    A key the walk offered no row for answers None: a duplicate archive is
-    suppressed from the row set and from the candidate lookup alike, so it is
-    ``unknown bundle`` by construction rather than by a second opinion.
-
-    The arrange service used to own the row read as a private ``_report_rows``; it
-    is a public read here because the operations planners have to ask it and a
-    private name reached across a module boundary is the drift this ends.
+    The target row is re-measured LIVE - structurally only (``read_documents=False``,
+    no archive opened) - and the cached document evidence is laid over it, so a
+    create cannot act on a directory that has since gained or lost files. A
+    completely cold cache keeps the pre-cache live scan as its one bootstrap.
     """
+    key = (key or "").strip().strip("/")
+    with Session(engine) as session:
+        covering = curator_cache.covering_scope(session, "")
+        if covering is None:
+            return _live_bundle_lookup(key)
+        measures = list(curator_cache.iter_measures(session, covering))
+    candidates: List[BundleCandidate] = []
+    cached_by_key: Dict[str, BundleCandidate] = {}
+    extra: Dict[str, dict] = {}
+    for row in measures:
+        if not row.get("decision_json"):
+            continue
+        try:
+            decision = json.loads(row["decision_json"])
+        except (TypeError, ValueError):
+            continue
+        candidate = _candidate_from_decision(decision)
+        if candidate is None:
+            continue
+        candidate = replace(candidate, key=str(row["path"]), rel=str(row["path"]))
+        candidates.append(candidate)
+        cached_by_key[candidate.key] = candidate
+        extra[candidate.key] = {
+            "as_of": row.get("measured_at") or row.get("decided_at"),
+            "freshness": _cached_freshness(row, decision),
+            "changed_since_last_pass": bool(row.get("changed_since_last_pass")),
+        }
+    target = cached_by_key.get(key)
+    if target is None:
+        # A create for a row no pass has cached yet: the one bootstrap is the
+        # existing live read, exactly as a cold cache has always answered.
+        return _live_bundle_lookup(key)
+    if not target.is_archive:
+        target = _live_target_candidate(key, target)
+        candidates = [target if item.key == key else item for item in candidates]
+    claims = _claim_owners(candidates, scope="")
+    row = _render_candidates([target], root=STORAGE, scope="", extra=extra)[0]
+    return BundleLookup(row=row, candidate=target, claims=claims)
+
+
+def _live_target_candidate(key: str, cached: BundleCandidate) -> BundleCandidate:
+    """One live structural walk, with the cached document evidence laid over it."""
+    facts = proposal_engine.measure(
+        str(STORAGE / key), key, max_entries=MAX_SCAN_ENTRIES, read_documents=False
+    )
+    cached_facts = cached.facts
+    for attribute in (
+        "metadata", "provenance", "systems", "systems_unresolved",
+        "documents", "_entry_system_claims",
+    ):
+        if hasattr(cached_facts, attribute):
+            setattr(facts, attribute, getattr(cached_facts, attribute))
+    options, _reasons, _repo = proposal_engine.propose(
+        facts, frozenset(_marker_keys()), git_timeout=GIT_PROBE_TIMEOUT
+    )
+    return replace(cached, facts=facts, options=tuple(options), files=_folded_files(key))
+
+
+def _folded_files(key: str) -> Tuple[Tuple[str, int], ...]:
+    """The row's own subtree listing, from one bounded walk of its directory."""
+    root = STORAGE / key
+    files_by_dir: Dict[str, List[Tuple[str, int]]] = {}
+    for rel_dir, entries, _ignored in library_scan.iter_directories(root):
+        files_by_dir[rel_dir] = [(entry.name, _entry_size(entry)) for entry in entries]
+    return tuple(_subtree(files_by_dir).get("", ()))
+
+
+def _live_bundle_lookup(key: str) -> Optional[BundleLookup]:
+    """The pre-cache read, kept only as the cold-cache bootstrap."""
     known = _marker_keys()
     scan = scan_bundles(
         Path(STORAGE),
@@ -2301,8 +2379,6 @@ def bundle_lookup(key: str) -> Optional[BundleLookup]:
     return BundleLookup(
         row=row,
         candidate=scan.by_key.get(key),
-        # The same report-wide one-owner map the report rows were stamped with,
-        # built from the SAME scan.
         claims=_claim_owners(scan.candidates, scope=""),
     )
 
@@ -2320,19 +2396,37 @@ def row_for_key(key: str) -> Optional[dict]:
 
 
 def build_report(*, path: str = "", limit: int = DEFAULT_LIMIT, include_dismissed: bool = False) -> dict:
-    """The whole detection report, read from disk now. Writes nothing.
+    """The whole detection report, served from the Curator cache. ZERO walks.
 
-    ``path`` scopes the walk (``""`` is the whole storage root) and only changes
-    what is scanned: every key stays storage-root-relative, so a scoped read and
-    a whole-storage read name the same bundle, and a create pass can find a row
-    a scoped report showed. Duplicate archives are reported scoped the same way
-    but are never capped by ``limit``: the walk is already bounded by
-    ``MAX_SCAN_ENTRIES``, and a reclaimable-bytes total that stopped at a page
-    boundary would be a number the operator could not act on.
+    The pass (`curator_pass`) is the only writer and this door is the only reader.
+    The engine is not called and no file is opened: a row is rendered from the
+    decision the pass cached, resolved against the live database so a create, a
+    dismissal or a new project shows immediately.
 
-    This door and ``bundle_lookup`` are the only two that derive
-    ``excluded_keys``: every other scan keeps the default, so no other caller
-    silently changes what it offers.
+    A scope no pass has covered - or one measured only as stat-walk stubs - is
+    reported as NOT MEASURED, with an honest coverage sentence, never as an empty
+    library. There is deliberately no live fallback: a detect request must not be
+    able to start a multi-hour walk. The one bootstrap is the operator's `POST
+    /curator/measure` (or the automatic pass after a scan), which fills the cache
+    through the ledger.
+    """
+    scope = _scope(path)
+    root = STORAGE / scope if scope else STORAGE
+    if not _is_inside_storage(root):
+        raise HTTPException(status_code=400, detail="path must stay inside the storage root")
+    cached = _cached_report(scope, root=root, limit=limit, include_dismissed=include_dismissed)
+    if cached is not None:
+        return cached
+    return _never_measured_report(scope, root=root, limit=limit, include_dismissed=include_dismissed)
+
+
+def build_report_live(*, path: str = "", limit: int = DEFAULT_LIMIT, include_dismissed: bool = False) -> dict:
+    """The pre-cache live scan, for the measurement CLI/artifact generator only.
+
+    `GET /bundles/detect` never calls this: the served report is the cache. The
+    dev-only serializer (`bundle_serialize`) must measure the tree it is pointed at
+    even when no pass has run and even when a rule table was patched in-process, so
+    it asks for the walk explicitly rather than warming production's cache.
     """
     scope = _scope(path)
     root = STORAGE / scope if scope else STORAGE
@@ -2346,56 +2440,236 @@ def build_report(*, path: str = "", limit: int = DEFAULT_LIMIT, include_dismisse
         scope=scope,
     )
     return _report_from_scan(
-        scan,
+        scan, root=root, scope=scope, limit=limit, include_dismissed=include_dismissed
+    )
+
+
+def _never_measured_report(
+    scope: str, *, root: Path, limit: int, include_dismissed: bool
+) -> dict:
+    """An empty page that says it is empty because nothing measured it yet."""
+    return _assemble_report(
+        [],
         root=root,
         scope=scope,
         limit=limit,
         include_dismissed=include_dismissed,
+        coverage={
+            "archives_total": 0,
+            "opened": 0,
+            "skipped_budget": 0,
+            "not_yet_visited": 0,
+            "unpeekable": 0,
+            "paths_total": 0,
+            "paths_measured": 0,
+            "as_of": None,
+            "in_flight": False,
+            "message": (
+                "This scope has not been measured yet. A Curator pass is pending; "
+                "the queue fills in as it runs."
+            ),
+        },
+        never_measured=True,
+        as_of=None,
+        message="This scope has not been measured yet. A Curator pass is pending.",
     )
 
 
-def _report_from_scan(
-    scan: BundleScan,
+
+
+def _in_scope(key: str, scope: str) -> bool:
+    return not scope or key == scope or key.startswith(scope + "/")
+
+
+def _cached_report(
+    scope: str, *, root: Path, limit: int, include_dismissed: bool
+) -> Optional[dict]:
+    """The cached report for ``scope``, or None when no pass has ever run."""
+    with Session(engine) as session:
+        covering = curator_cache.covering_scope(session, scope)
+        if covering is None:
+            return None
+        measures = list(curator_cache.iter_measures(session, covering))
+        state = curator_cache.get_pass_state(session, covering) or {}
+    try:
+        coverage = json.loads(state.get("coverage_json") or "{}")
+    except (TypeError, ValueError):
+        coverage = {}
+    if coverage.get("owned_scope"):
+        return _assemble_report(
+            [],
+            root=root,
+            scope=scope,
+            limit=limit,
+            include_dismissed=include_dismissed,
+            coverage=coverage,
+            never_measured=False,
+            as_of=state.get("updated_at"),
+            message=coverage.get("message"),
+        )
+
+    candidates: List[BundleCandidate] = []
+    extra: Dict[str, dict] = {}
+    refusals: List[dict] = []
+    archive_decisions: List[dict] = []
+    for row in measures:
+        storage_path = str(row.get("path") or "")
+        if not _in_scope(storage_path, scope):
+            continue
+        decision: dict = {}
+        if row.get("decision_json"):
+            try:
+                decision = json.loads(row["decision_json"])
+            except (TypeError, ValueError):
+                decision = {}
+        freshness = _cached_freshness(row, decision)
+        if decision.get("kind") == "archive":
+            archive_decisions.append({"path": storage_path, **decision})
+        candidate = _candidate_from_decision(decision)
+        if candidate is not None:
+            candidate = replace(candidate, key=storage_path, rel=storage_path)
+            candidates.append(candidate)
+            changed_from = None
+            if row.get("changed_from_json"):
+                try:
+                    changed_from = json.loads(row["changed_from_json"])
+                except (TypeError, ValueError):
+                    changed_from = None
+            extra[storage_path] = {
+                "as_of": row.get("measured_at") or row.get("decided_at"),
+                "freshness": freshness,
+                "changed_since_last_pass": bool(row.get("changed_since_last_pass")),
+                "changed_from": changed_from,
+            }
+        elif decision.get("reading") in REFUSAL_RULES:
+            refusals.append(
+                {
+                    "rel_path": storage_path,
+                    "rule": decision["reading"],
+                    "kind": "archive" if decision.get("kind") == "archive" else "directory",
+                }
+            )
+
+    if not candidates and scope != covering:
+        # A scoped read INTO an existing project key is a different walk: the
+        # whole-root pass sees the project root as one row and stops descending.
+        # If this exact sub-scope has decisions it was measured (and is simply
+        # rowless); otherwise say NOT MEASURED. The read door never walks.
+        measured_here = any(
+            _in_scope(str(row.get("path") or ""), scope) and row.get("decision_json")
+            for row in measures
+        )
+        if measured_here:
+            return _assemble_report(
+                [],
+                root=root,
+                scope=scope,
+                limit=limit,
+                include_dismissed=include_dismissed,
+                coverage=coverage,
+                never_measured=False,
+                as_of=state.get("updated_at"),
+                message=coverage.get("message"),
+            )
+        return _never_measured_report(
+            scope, root=root, limit=limit, include_dismissed=include_dismissed
+        )
+    duplicates = _cached_duplicates(archive_decisions, scope)
+    rows = _render_candidates(candidates, root=root, scope="", extra=extra)
+    message = coverage.get("message")
+    if covering != scope:
+        message = f"{message or ''} (coverage from {covering or 'the whole library'})".strip()
+    return _assemble_report(
+        rows,
+        root=root,
+        scope=scope,
+        limit=limit,
+        include_dismissed=include_dismissed,
+        duplicates=duplicates,
+        refusals=refusals,
+        truncated=False,
+        coverage=coverage,
+        never_measured=not candidates and not refusals,
+        as_of=state.get("updated_at"),
+        message=message,
+    )
+
+
+def _cached_freshness(row: Mapping, decision: Mapping) -> str:
+    """Version-key freshness from the row itself; filesystem staleness needs a pass."""
+    if not decision:
+        return curator_cache.Freshness.NEVER_MEASURED.value
+    current = {
+        "curator_version": int(proposal_engine.CURATOR_VERSION),
+        "doc_reader_version": int(proposal_engine.DOC_READER_VERSION),
+        "rule_set_stamp": str(proposal_engine.RULE_SET_STAMP),
+        "vocab_revision": int(curator_cache.vocab_revision()),
+    }
+    if int(row.get("doc_reader_version") or 0) != current["doc_reader_version"]:
+        return curator_cache.Freshness.STALE_READER.value
+    if int(row.get("curator_version") or 0) != current["curator_version"]:
+        return curator_cache.Freshness.STALE_CURATOR.value
+    if str(row.get("rule_set_stamp") or "") != current["rule_set_stamp"]:
+        return curator_cache.Freshness.STALE_RULES.value
+    if int(row.get("vocab_revision") or 0) != current["vocab_revision"]:
+        return curator_cache.Freshness.STALE_VOCAB.value
+    return curator_cache.Freshness.FRESH.value
+
+
+def _candidate_from_decision(decision: Mapping) -> Optional[BundleCandidate]:
+    from curator_pass import candidate_from_decision
+
+    return candidate_from_decision(dict(decision))
+
+
+def _cached_duplicates(decisions: Sequence[Mapping], scope: str) -> Tuple[library_scan.DuplicateGroup, ...]:
+    """Content groups from the cache's own central-directory digests."""
+    buckets: Dict[Tuple[int, str], List[str]] = {}
+    for decision in decisions:
+        path = str(decision.get("path") or "")
+        if not _in_scope(path, scope):
+            continue
+        if decision.get("reading") == REFUSAL_NESTED_MEMBER:
+            # A member of a live bundle is never offered for deletion; the live
+            # scan drops it from the group and the cached report must agree.
+            continue
+        digest = decision.get("central_directory_digest")
+        size = int(decision.get("size") or 0)
+        if digest:
+            buckets.setdefault((size, digest), []).append(path)
+    groups: List[library_scan.DuplicateGroup] = []
+    for (size, digest), paths in sorted(buckets.items()):
+        if len(paths) < 2:
+            continue
+        paths.sort(key=lambda item: (len(item), item.casefold(), item))
+        groups.append(library_scan.DuplicateGroup(digest=digest, size=size, paths=tuple(paths)))
+    return tuple(groups)
+
+
+def _render_candidates(
+    candidates: Sequence[BundleCandidate],
     *,
     root: Path,
     scope: str,
-    limit: int,
-    include_dismissed: bool,
-    enrichments: Optional[Mapping[str, dict]] = None,
-) -> dict:
-    """Turn one walk into the wire report; the disk walk has already happened.
+    extra: Optional[Mapping[str, Mapping]] = None,
+) -> List[dict]:
+    """Render every candidate against the live database, ONCE per report.
 
-    Duplicate archives are scoped like every other key and rendered as one group
-    per content hash plus a copyable text block naming the same paths. They are
-    not capped by ``limit``: the walk is already bounded by ``MAX_SCAN_ENTRIES``.
-
-    The enrich map is read ONCE per report unless the caller already holds it: a
-    read per row would be one Session and one query per bundle.
-
-    ``counts.offered`` is how many rows the report HAS and ``counts.withheld`` is
-    how many of them ``limit`` kept off the wire (Mf-1agz): a bounded report that
-    said only ``truncated: true`` made the operator guess whether the row they were
-    looking for was one of the ones dropped, and Vault was exactly that row.
+    The cached report and the live scan call this same function, so a row the queue
+    shows and a row a create reads cannot be two different readings. ``extra`` is
+    the per-key cache metadata (as-of, freshness, changed flag) the cached door
+    adds; the live door passes none.
     """
     dismissals = get_dismissals()
-    if enrichments is None:
-        enrichments = get_enrichments()
-    # ONE rule set for the whole report, so every row's stamp and the report's own
-    # are the same value even if a table is edited mid-run.
+    enrichments = get_enrichments()
     rule_set = proposal_engine.rule_set()
     rows: List[dict] = []
     with Session(engine) as session:
         folders = _folder_index(session)
-        # One query for ALL rows: containment is a dict lookup per row.
         asset_index = project_create_service.project_assets_index(session)
-        # One registered set for the whole report too: drift is a string prefix
-        # and a dict lookup per row, never a per-row read.
         registered = registered_index(session)
-        # ONE ownership map, built once from the walk's own row set, so every row
-        # answers ownership against one settled answer rather than re-deriving it
-        # from its own prefix (see ``_claim_owners``).
-        claims = _claim_owners(scan.candidates, scope=scope)
-        for candidate in scan.candidates:
+        claims = _claim_owners(candidates, scope=scope)
+        for candidate in candidates:
             row = _report_row(
                 session,
                 root=root,
@@ -2409,10 +2683,38 @@ def _report_from_scan(
                 claims=claims,
             )
             row["rule_set"] = rule_set["stamp"]
+            if extra:
+                row.update(extra.get(row["key"], {}))
             rows.append(row)
+    return rows
 
-    rows.sort(key=lambda row: (row["key"].casefold(), row["key"]))
-    visible = rows if include_dismissed else [row for row in rows if not row["dismissed"]]
+
+def _assemble_report(
+    rows: Sequence[dict],
+    *,
+    root: Path,
+    scope: str,
+    limit: int,
+    include_dismissed: bool,
+    duplicates: Sequence = (),
+    refusals: Sequence[Mapping] = (),
+    truncated: bool = False,
+    coverage: Optional[Mapping] = None,
+    never_measured: bool = False,
+    as_of: Optional[str] = None,
+    message: Optional[str] = None,
+) -> dict:
+    """The wire report from already-rendered rows; no disk and no engine.
+
+    ``counts.offered`` is how many rows the report HAS and ``counts.withheld`` is
+    how many of them ``limit`` kept off the wire (Mf-1agz): a bounded report that
+    said only ``truncated: true`` made the operator guess whether the row they were
+    looking for was one of the ones dropped, and Vault was exactly that row.
+    """
+    dismissals = get_dismissals()
+    rule_set = proposal_engine.rule_set()
+    ordered = sorted(rows, key=lambda row: (row["key"].casefold(), row["key"]))
+    visible = ordered if include_dismissed else [row for row in ordered if not row["dismissed"]]
     bound = max(0, int(limit))
     counts = {
         "total": len(visible),
@@ -2421,26 +2723,16 @@ def _report_from_scan(
         "low": sum(1 for row in visible if row["confidence"] == "low"),
         "ready": sum(1 for row in visible if row["status"] == READY),
         "blocked": sum(1 for row in visible if row["status"] == BLOCKED),
-        "dismissed": sum(1 for row in rows if row["dismissed"]),
+        "dismissed": sum(1 for row in ordered if row["dismissed"]),
         "already_created": sum(1 for row in visible if row["existing_project_id"]),
-        # What the wire actually carried, and what the bound kept back. `total`
-        # keeps its old meaning (the rows this report has); these two say what the
-        # client is and is not looking at.
         "offered": len(visible),
         "withheld": max(0, len(visible) - bound),
     }
-    live_keys = {_qualify(scope, candidate.key) for candidate in scan.candidates}
-    scoped_duplicates = tuple(
-        library_scan.DuplicateGroup(
-            digest=group.digest,
-            size=group.size,
-            paths=tuple(_qualify(scope, path) for path in group.paths),
-        )
-        for group in scan.duplicates
-    )
+    live_keys = {row["key"] for row in ordered}
+    scoped_duplicates = tuple(duplicates)
     return {
         "root": root.name,
-        "truncated": scan.truncated or len(visible) > bound,
+        "truncated": truncated or len(visible) > bound,
         "counts": counts,
         "bundles": visible[:bound],
         "duplicates": [
@@ -2459,13 +2751,52 @@ def _report_from_scan(
         ),
         "rule_set": rule_set,
         "refused": sorted(
-            (
-                {"rel_path": _qualify(scope, refusal.rel_path), "rule": refusal.rule, "kind": refusal.kind}
-                for refusal in scan.refusals
-            ),
+            (dict(item) for item in refusals),
             key=lambda item: item["rel_path"],
         ),
+        "coverage": dict(coverage or {}),
+        "never_measured": never_measured,
+        "as_of": as_of,
+        "message": message,
     }
+
+
+def _report_from_scan(
+    scan: BundleScan,
+    *,
+    root: Path,
+    scope: str,
+    limit: int,
+    include_dismissed: bool,
+    enrichments: Optional[Mapping[str, dict]] = None,
+) -> dict:
+    """Turn one walk into the wire report; the disk walk has already happened."""
+    rows = _render_candidates(scan.candidates, root=root, scope=scope)
+    scoped_duplicates = tuple(
+        library_scan.DuplicateGroup(
+            digest=group.digest,
+            size=group.size,
+            paths=tuple(_qualify(scope, path) for path in group.paths),
+        )
+        for group in scan.duplicates
+    )
+    refusals = [
+        {"rel_path": _qualify(scope, refusal.rel_path), "rule": refusal.rule, "kind": refusal.kind}
+        for refusal in scan.refusals
+    ]
+    return _assemble_report(
+        rows,
+        root=root,
+        scope=scope,
+        limit=limit,
+        include_dismissed=include_dismissed,
+        duplicates=scoped_duplicates,
+        refusals=refusals,
+        truncated=scan.truncated,
+        coverage={"message": "measured on demand; no cache pass has covered this scope", "in_flight": False},
+        never_measured=True,
+        as_of=None,
+    )
 
 
 @dataclass(frozen=True)

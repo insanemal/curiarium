@@ -52,6 +52,7 @@ from routers import (
     audit_log,
     auth_users,
     bundles,
+    curator,
     folders,
     imports,
     mfa,
@@ -97,6 +98,9 @@ API_ROUTERS = (
     # Immediately after the project surface it creates into: a bundle create is a
     # bulk `POST /projects`, so the two routers sit together in the served order.
     bundles.router,
+    # Immediately after the bundle report it serves from the cache: a Refresh is
+    # the small control beside the queue it refreshes.
+    curator.router,
     trash.router,
     # Last: an operation can touch the whole library, so it is served after
     # everything it reads.

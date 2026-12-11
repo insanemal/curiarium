@@ -946,6 +946,14 @@ def call_dismiss_bundles(client: TestClient, headers: dict[str, str], ids: Ids, 
     return client.post("/bundles/dismiss", json={"keys": ["no/such/bundle"], "dismissed": True}, headers=headers)
 
 
+def call_curator_status(client: TestClient, headers: dict[str, str], ids: Ids, monkeypatch: pytest.MonkeyPatch) -> Response:
+    return client.get("/curator/status", headers=headers)
+
+
+def call_curator_measure(client: TestClient, headers: dict[str, str], ids: Ids, monkeypatch: pytest.MonkeyPatch) -> Response:
+    return client.post("/curator/measure", json={"path": ""}, headers=headers)
+
+
 
 
 # SSO is off in this module (the matrix tests never configure a provider), so
@@ -1263,6 +1271,8 @@ CALLS: dict[tuple[str, str], CallSpec] = {
     ("DELETE", "/project/{project_id}/assets"): call_remove_project_assets,
     ("GET", "/bundles/detect"): call_bundle_report,
     ("POST", "/bundles/dismiss"): call_dismiss_bundles,
+    ("GET", "/curator/status"): call_curator_status,
+    ("POST", "/curator/measure"): call_curator_measure,
     ("POST", "/operations/plan"): call_plan_operation,
     ("POST", "/operations"): call_submit_operation,
     ("GET", "/operations"): call_list_operations,
@@ -1383,6 +1393,8 @@ EXPECTED_STATUS: dict[tuple[str, str], int] = {
     ("DELETE", "/project/{project_id}/assets"): 200,
     ("GET", "/bundles/detect"): 200,
     ("POST", "/bundles/dismiss"): 200,
+    ("GET", "/curator/status"): 200,
+    ("POST", "/curator/measure"): 202,
     # Mf-5t30: the plan is computed for the seeded library's own directory key and
     # writes nothing; the submit queues it (202) and the three id-routes answer the
     # honest 404 for an id no operation has.
@@ -1517,7 +1529,7 @@ def test_a_route_declared_on_the_app_instead_of_a_router_is_caught() -> None:
 
 
 def test_the_matrix_is_the_documented_size() -> None:
-    """The matrix is pinned at 99 routes - 11 public / 37 read / 21 contribute / 12 write / 18 admin.
+    """The matrix is pinned at 101 routes - 11 public / 38 read / 22 contribute / 12 write / 18 admin.
 
     A new route means updating this pin and docs/PERMISSIONS.md together. The
     per-level counts are pinned as well as the total on purpose: a route that
@@ -1550,17 +1562,19 @@ def test_the_matrix_is_the_documented_size() -> None:
     `create-project` operation now, whose plan and submit are already counted.
     Mf-e2ro adds GET /systems (read): the declared system vocabulary the edit
     dialog suggests from, a static table with no rows read and nothing written,
-    so the total rose 98 -> 99 and read 36 -> 37.
+    so the total rose 98 -> 99 and read 36 -> 37. Mf-nogz adds the Curator's two
+    controls - GET /curator/status (read) and POST /curator/measure (contribute) -
+    so the total rose 99 -> 101, read 37 -> 38 and contribute 21 -> 22.
     """
     counts = {
         level: len(keys_at(level))
         for level in (permissions.PUBLIC, permissions.READ, permissions.CONTRIBUTE, permissions.WRITE, permissions.ADMIN)
     }
-    assert len(permissions.ROUTE_PERMISSIONS) == 99, counts
+    assert len(permissions.ROUTE_PERMISSIONS) == 101, counts
     assert counts == {
         permissions.PUBLIC: 11,
-        permissions.READ: 37,
-        permissions.CONTRIBUTE: 21,
+        permissions.READ: 38,
+        permissions.CONTRIBUTE: 22,
         permissions.WRITE: 12,
         permissions.ADMIN: 18,
     }, counts

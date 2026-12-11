@@ -35,6 +35,7 @@ import asset_file_service
 import asset_service
 import audit
 import bundle_service
+import curator_pass
 import db
 import import_resolvers
 import library_scan
@@ -94,6 +95,30 @@ def clean_accounts():
     yield
     truncate_accounts()
     login_throttle_module.limiter.reset()
+
+
+_UNCACHED_BUILD_REPORT = bundle_service.build_report
+
+
+@pytest.fixture(autouse=True)
+def warm_curator_cache(monkeypatch: pytest.MonkeyPatch):
+    """The detect route is a CACHE read (Mf-nogz); measure the test tree first."""
+
+    def warm_build_report(**kwargs):
+        try:
+            curator_pass.run_scope(kwargs.get("path", "") or "", budget=curator_pass.Budget.unbounded())
+        except (ValueError, FileNotFoundError, OSError):
+            pass
+        return _UNCACHED_BUILD_REPORT(**kwargs)
+
+    monkeypatch.setattr(bundle_service, "build_report", warm_build_report)
+    from sqlalchemy import text as _text
+
+    with Session(engine) as session:
+        for table in ("curator_measure", "curator_archive", "curator_assessment", "curator_pass_state"):
+            session.execute(_text(f"DELETE FROM {table}"))
+        session.commit()
+    yield
 
 
 @pytest.fixture(autouse=True)

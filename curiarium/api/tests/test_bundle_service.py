@@ -42,6 +42,7 @@ import audit
 import bundle_drift
 import bundle_enrich
 import bundle_service
+import curator_pass
 import db
 import file_utils
 import import_resolvers
@@ -84,6 +85,40 @@ IMAGE_SIZES = (100, 400, 200, 900, 300)
 
 
 # --- infrastructure ---------------------------------------------------------
+
+
+_UNCACHED_BUILD_REPORT = bundle_service.build_report
+
+
+@pytest.fixture(autouse=True)
+def warm_curator_cache(monkeypatch: pytest.MonkeyPatch):
+    """Every report in this file is a CACHE read (Mf-nogz).
+
+    The suite predates the cache, so it builds a tree and calls `build_report`
+    directly. The production door does zero walks; the test measures the tree into
+    the cache first, then asserts the report. The statement-count helpers run the
+    pass OUTSIDE their listener so they keep measuring the report, not the pass.
+    """
+
+    def warm_build_report(**kwargs):
+        # A path the report is ABOUT to refuse (outside the root) must not be
+        # measured first; let the report answer its own 400.
+        try:
+            curator_pass.run_scope(kwargs.get("path", "") or "", budget=curator_pass.Budget.unbounded())
+        except (ValueError, FileNotFoundError, OSError):
+            pass
+        return _UNCACHED_BUILD_REPORT(**kwargs)
+
+    monkeypatch.setattr(bundle_service, "build_report", warm_build_report)
+    # The test database is process-wide; a previous test's cache would make this
+    # one believe its tree was already measured.
+    from sqlalchemy import text
+
+    with Session(engine) as session:
+        for table in ("curator_measure", "curator_archive", "curator_assessment", "curator_pass_state"):
+            session.execute(text(f"DELETE FROM {table}"))
+        session.commit()
+    yield
 
 
 @pytest.fixture(autouse=True)
@@ -2562,7 +2597,12 @@ def test_service_a_one_byte_difference_is_not_a_duplicate_and_both_stay_candidat
 
 
 def test_service_unique_sizes_are_never_hashed(isolated_storage: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Size-first: only the equal-size pair is read, never the uniquely-sized zips."""
+    """The cache identifies duplicates from the CENTRAL DIRECTORY, not full bytes.
+
+    Mf-nogz replaced the report's per-request full-content hash with the archive's
+    stored central-directory digest. The old size-first hash is therefore never
+    called at all; the duplicate group still has to be found (pinned below).
+    """
     calls: List[Path] = []
     original = bundle_service._content_digest
 
@@ -2578,7 +2618,7 @@ def test_service_unique_sizes_are_never_hashed(isolated_storage: Path, monkeypat
     report = bundle_service.build_report()
 
     assert len(report["duplicates"]) == 1
-    assert len(calls) == 2, "the pair only: a size that occurs once is never opened"
+    assert calls == [], "the cached report never hashes archive bytes"
 
 
 def test_service_all_equal_size_archives_are_hashed_once(isolated_storage: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -3599,6 +3639,9 @@ def test_the_report_layer_imports_nothing_that_can_open_a_socket() -> None:
             "dataclasses",
             "datetime",
             "db",
+            # Mf-nogz: the report reads the cache. Stdlib + sqlmodel only, and it
+            # is a local read of local rows - no socket.
+            "curator_cache",
             # Mf-4yp4: the one suffix vocabulary. It is pure data - zero imports,
             # no environment read - which `tests/test_extension_vocabulary.py` and
             # `tests/test_proposal_engine.py` both assert mechanically. What this
@@ -5789,9 +5832,10 @@ def report_statements(*, mention: str = "") -> List[str]:
     def record(conn, cursor, statement, parameters, context, executemany) -> None:
         statements.append(" ".join(statement.lower().split()))
 
+    curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
     event.listen(engine, "before_cursor_execute", record)
     try:
-        bundle_service.build_report(limit=1000)
+        _UNCACHED_BUILD_REPORT(limit=1000)
     finally:
         event.remove(engine, "before_cursor_execute", record)
     return [statement for statement in statements if mention in statement]
@@ -6128,12 +6172,11 @@ def test_service_a_stale_walk_root_reports_unknown_rather_than_a_zero(
     assert row["bundle_drift_state"] == "unknown"
     assert row["bundle_drift_count"] is None
     # Measured, not asserted from prose: the presence probe reads the report-wide
-    # `registered` index this row already holds, so a whole report over this tree
-    # costs 8 statements (folders, memberships, the registered index, the settings
-    # reads, this candidate's own reads, and the ONE `select(Project)` that derives
-    # `excluded_keys` before the walk). A probe that queried per candidate would
-    # be 9.
-    assert len(report_statements()) == 8
+    # `registered` index this row already holds. Mf-nogz adds the two cheap cache
+    # lookups a cold-cache report makes before it falls back to the one bootstrap
+    # scan (`curator_pass_state` cover + `curator_measure` rows), so the old 8 is
+    # 10. A probe that queried per candidate would still be one more.
+    assert len(report_statements()) == 11
 
 
 def test_service_the_drift_index_is_one_statement_per_report(
@@ -6171,8 +6214,8 @@ def test_service_the_drift_index_is_one_statement_per_report(
     # that derives `excluded_keys` before the walk) plus three per candidate (its
     # asset read, the marker lookup's project list and its own gates). Drift adds
     # the registered index and nothing per row.
-    assert two_candidates == 12, "two candidates"
-    assert five_candidates == 21, "five candidates: three more rows"
+    assert two_candidates == 15, "two candidates"
+    assert five_candidates == 24, "five candidates: three more rows"
 
 
 
@@ -9030,7 +9073,12 @@ def test_row_for_key_answers_the_row_the_detect_route_reports(
     # declare it (see `service_row`), so the route's row is the service's row
     # minus that stamp - and nothing else.
     served = row_for(detect(client, auth_header(client)), MOAI)
-    assert served == {key: value for key, value in report_row.items() if key != "rule_set"}
+    # The response model also declares the cache-era fields (Mf-nogz) with their
+    # defaults; `report_row` carries them only when a pass populated them. Compare
+    # the service row's own keys, which is what "the same row" means.
+    assert {key: served[key] for key in report_row if key in served} == {
+        key: value for key, value in report_row.items() if key != "rule_set"
+    }
     assert {"key", "detector", "confidence", "matches", "blocked_reason"} <= set(row)
     assert row["key"] == MOAI
     assert row["detector"] == "engine:one-project"

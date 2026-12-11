@@ -1,0 +1,1128 @@
+"""The Curator's budgeted, resumable measurement pass.
+
+A pass walks a scope with STAT ONLY, reuses every fresh cached row, measures the
+rows whose facts moved, re-decides the rows only a version key moved, and peeks the
+archives the report has not seen yet. It stops cleanly at a row boundary when its
+budget is spent, committing each batch as a crash checkpoint and writing the
+resume point, backlog and coverage sentence into ``curator_pass_state``.
+
+The unit of archive work is the ROW's atomic ``harvest_documents`` call, never a
+single archive: a row is either peeked or not, so a crash cannot leave half a row's
+evidence behind. The harvest is then split into per-archive ``curator_archive``
+rows by each document's own ``archive``/``member`` fields.
+
+This module is the only writer of the cache. The report is the only reader.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import time
+import zipfile
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import AbstractSet, Dict, List, Optional, Sequence, Tuple
+
+from sqlmodel import Session
+
+import bundle_service
+import curator_cache
+import library_scan
+import proposal_engine
+from config import (
+    CURATOR_PASS_ARCHIVES,
+    CURATOR_PASS_PEEK_BYTES,
+    CURATOR_PASS_SECONDS,
+)
+from db import engine
+
+BATCH_SIZE = 25
+
+
+@dataclass
+class Budget:
+    """What one pass may spend. ``None`` means "unbounded" for tests and the CLI."""
+
+    seconds: Optional[float] = CURATOR_PASS_SECONDS
+    archives: Optional[int] = CURATOR_PASS_ARCHIVES
+    peek_bytes: Optional[int] = CURATOR_PASS_PEEK_BYTES
+    # A test/CLI seam for a deterministic "stop after N measured rows". The
+    # operator-facing budgets are the three above; this one makes a killed-and-
+    # resumed run reproducible without sleep-based races.
+    max_rows: Optional[int] = None
+
+    @classmethod
+    def unbounded(cls) -> "Budget":
+        return cls(seconds=None, archives=None, peek_bytes=None, max_rows=None)
+
+    def spent_rows(self, measured: int) -> bool:
+        return self.max_rows is not None and measured >= self.max_rows
+
+    def spent_seconds(self, started: float) -> bool:
+        return self.seconds is not None and (time.monotonic() - started) >= self.seconds
+
+    def spent_archives(self, opened: int) -> bool:
+        return self.archives is not None and opened >= self.archives
+
+    def spent_bytes(self, read: int) -> bool:
+        return self.peek_bytes is not None and read >= self.peek_bytes
+
+
+@dataclass
+class PassStats:
+    """What the pass cost, and how far it got. The coverage sentence reads this."""
+
+    scope: str = ""
+    paths_walked: int = 0
+    cache_hits: int = 0
+    measured: int = 0
+    redecided: int = 0
+    archives_total: int = 0
+    archives_opened: int = 0
+    bytes_read: int = 0
+    seconds: float = 0.0
+    batches: int = 0
+    exhausted: bool = False
+    entries_seen: int = 0
+    skipped_budget: int = 0
+    not_yet_visited: int = 0
+    unpeekable: int = 0
+    resumed_from: Optional[str] = None
+    start_ns: int = field(default_factory=time.monotonic_ns)
+
+    def as_dict(self) -> dict:
+        return {
+            "scope": self.scope,
+            "paths_walked": self.paths_walked,
+            "cache_hits": self.cache_hits,
+            "measured": self.measured,
+            "redecided": self.redecided,
+            "archives_total": self.archives_total,
+            "archives_opened": self.archives_opened,
+            "bytes_read": self.bytes_read,
+            "seconds": round(self.seconds, 3),
+            "batches": self.batches,
+            "exhausted": self.exhausted,
+            "entries_seen": self.entries_seen,
+            "skipped_budget": self.skipped_budget,
+            "not_yet_visited": self.not_yet_visited,
+            "unpeekable": self.unpeekable,
+            "resumed_from": self.resumed_from,
+        }
+
+
+def _qualify(scope: str, rel: str) -> str:
+    return f"{scope}/{rel}" if scope else rel
+
+
+def _unqualify(scope: str, storage: str) -> str:
+    if not scope:
+        return storage
+    if storage == scope:
+        return ""
+    if storage.startswith(scope + "/"):
+        return storage[len(scope) + 1 :]
+    return storage
+
+
+def _zip_identity(path: Path) -> Tuple[int, int, str]:
+    """(size, mtime_ns, central-directory digest) for one archive, or ("",0,"").
+
+    The digest is over the archive's OWN central directory (name, declared size and
+    CRC), which is exactly what two byte-identical copies share. It is stored for
+    duplicate identity and NEVER gates freshness: size + mtime_ns is the
+    fingerprint, because re-hashing a 4.7 GB archive every pass is not affordable.
+    """
+    try:
+        stat = path.stat()
+    except OSError:
+        return 0, 0, ""
+    digest = ""
+    if path.suffix.lower() == ".zip":
+        try:
+            with zipfile.ZipFile(path) as archive:
+                central = [
+                    [info.filename, int(info.file_size), int(info.CRC)]
+                    for info in archive.infolist()
+                ]
+            digest = hashlib.sha256(
+                json.dumps(central, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            ).hexdigest()
+        except (OSError, zipfile.BadZipFile):
+            digest = ""
+    return int(stat.st_size), int(stat.st_mtime_ns), digest
+
+
+def _archive_fingerprint(identity: dict) -> str:
+    """The archive fingerprint: size + mtime_ns + central-directory digest.
+
+    size and mtime_ns are the gate the ticket chose; the CD digest is folded in
+    because it is already computed and makes an exact copy stable. It never causes
+    a re-read on its own.
+    """
+    canonical = json.dumps(
+        [identity.get("size", 0), identity.get("mtime_ns", 0), identity.get("central_directory_digest", "")],
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _previous_summary(row: Optional[dict]) -> Optional[dict]:
+    if not row or not row.get("decision_json"):
+        return None
+    try:
+        decision = json.loads(row["decision_json"])
+    except (TypeError, ValueError):
+        return None
+    return {
+        "decision_digest": row.get("decision_digest"),
+        "reading": decision.get("reading"),
+        "curator_version": row.get("curator_version"),
+        "doc_reader_version": row.get("doc_reader_version"),
+        "rule_set_stamp": row.get("rule_set_stamp"),
+        "vocab_revision": row.get("vocab_revision"),
+        "decided_at": row.get("decided_at"),
+        "options": [
+            {"shape": option.get("shape"), "confidence": option.get("confidence")}
+            for option in decision.get("options") or []
+        ],
+    }
+
+
+def _candidate_payload(candidate: bundle_service.BundleCandidate, *, twin_verified: Optional[bool]) -> dict:
+    return {
+        "key": candidate.key,
+        "rel": candidate.rel,
+        "is_archive": bool(candidate.is_archive),
+        "files": [list(item) for item in candidate.files],
+        "archive_path": candidate.archive_path,
+        "entry_root": candidate.entry_root,
+        "twin_verified": twin_verified,
+    }
+
+
+def candidate_from_decision(decision: dict) -> Optional[bundle_service.BundleCandidate]:
+    """The report's read half: a candidate from a cached decision, never the disk."""
+    payload = (decision or {}).get("candidate")
+    if not payload:
+        return None
+    facts = curator_cache.facts_from_json(decision.get("facts"))
+    if facts is None:
+        return None
+    options = tuple(curator_cache.option_from_json(item) for item in decision.get("options") or [])
+    return bundle_service.BundleCandidate(
+        key=str(payload.get("key") or ""),
+        rel=str(payload.get("rel") or ""),
+        facts=facts,
+        options=options,
+        is_archive=bool(payload.get("is_archive")),
+        files=tuple(tuple(item) for item in payload.get("files") or ()),
+        archive_path=payload.get("archive_path"),
+        entry_root=payload.get("entry_root"),
+        twin_verified=payload.get("twin_verified"),
+    )
+
+
+class _Pass:
+    def __init__(
+        self,
+        scope: str,
+        *,
+        budget: Budget,
+        run_id: Optional[str],
+        max_entries: Optional[int],
+        now: str,
+    ):
+        self.scope = scope
+        self.budget = budget
+        self.run_id = run_id
+        self.max_entries = max_entries
+        self.now = now
+        self.stats = PassStats(scope=scope)
+        self.stamps = {
+            "curator_version": int(proposal_engine.CURATOR_VERSION),
+            "doc_reader_version": int(proposal_engine.DOC_READER_VERSION),
+            "rule_set_stamp": str(proposal_engine.RULE_SET_STAMP),
+            "vocab_revision": int(curator_cache.vocab_revision()),
+        }
+        self._pending = 0
+        self._cache: Dict[str, dict] = {}
+        self._archives: Dict[str, dict] = {}
+        self._started = time.monotonic()
+        self._rows: List[bundle_service.BundleCandidate] = []
+        self._readings: Dict[str, str] = {}
+        self._refusals: Dict[str, str] = {}
+        self._archive_rows: Dict[str, dict] = {}
+        self._suppressed: set = set()
+        self._row_by_key: Dict[str, bundle_service.BundleCandidate] = {}
+        self._harvest_cache: dict = {}
+        # Rows whose peeks must be redone: a moved fingerprint or a new reader.
+        # A MAX_ENTRIES change re-measures but REUSES the peeks, exactly the
+        # invalidation matrix's re-measure-only row.
+        self._peek_required: set = set()
+        # Archive paths whose identity or reader moved, so their pairing/decision
+        # cannot be reused. Empty is the normal nightly case.
+        self._archive_changed: set = set()
+
+    # -- cache helpers -----------------------------------------------------
+    def _load_cache(self, session: Session) -> None:
+        for row in curator_cache.iter_measures(session, self.scope):
+            self._cache[row["path"]] = row
+        for row in curator_cache.iter_archives(session, self.scope):
+            self._archives[row["path"]] = row
+
+    def _freshness(self, storage_path: str, fp: str) -> curator_cache.Freshness:
+        return curator_cache.freshness(
+            self._cache.get(storage_path),
+            fingerprint_value=fp,
+            max_entries=self.max_entries,
+            stamps=self.stamps,
+        )
+
+    def _commit(self, session: Session) -> None:
+        session.commit()
+        self.stats.batches += 1
+
+    # -- directory decisions ----------------------------------------------
+    def _decide_directory(
+        self, session: Session, *, rel: str, absolute: Path, stat: curator_cache.TreeStat
+    ) -> Tuple[str, Optional[bundle_service.BundleCandidate]]:
+        storage_path = _qualify(self.scope, rel)
+        fp = stat.fingerprint(rel)
+        row = self._cache.get(storage_path)
+        status = self._freshness(storage_path, fp)
+        self.stats.paths_walked += 1
+
+        if status is curator_cache.Freshness.FRESH:
+            self.stats.cache_hits += 1
+            decision = json.loads(row["decision_json"])
+            reading = decision.get("reading") or "leave"
+            # `_reconcile` reads this ledger; a fresh leave/refusal row must be
+            # present here or it gets mistaken for an UNVISITED directory and
+            # rewritten as `truncated` (destroying its facts on every warm pass).
+            self._readings[rel] = reading
+            self._store_stub(session, storage_path, rel, fp, stat, row, changed=False)
+            candidate = candidate_from_decision(decision)
+            if candidate is not None:
+                candidate = replace(candidate, key=rel, rel=_qualify(self.scope, rel))
+                # A cached decision may have been written by a pass at another
+                # scope; its key is walk-relative to THIS walk.
+                candidate = replace(candidate, key=rel, rel=_qualify(self.scope, rel))
+            return reading, candidate
+
+        if status.needs_decide:
+            # Re-decide ONLY: the facts are cached, so this costs one JSON load and
+            # one in-memory decision. Zero file reads, zero archive opens.
+            self.stats.redecided += 1
+            try:
+                decision = json.loads(row["decision_json"])
+            except (TypeError, ValueError):
+                decision = {}
+            facts = curator_cache.facts_from_json(decision.get("facts"))
+            options = tuple(curator_cache.option_from_json(item) for item in decision.get("options") or [])
+            if facts is not None and decision.get("kind") == "archive":
+                options, _ = proposal_engine.propose_archive(facts)
+            elif facts is not None:
+                options, _reasons, _repo = proposal_engine.propose(
+                    facts,
+                    self._project_keys,
+                    git_timeout=bundle_service.GIT_PROBE_TIMEOUT,
+                )
+            candidate = self._candidate_from_facts(decision, facts, options)
+            if candidate is not None:
+                candidate = replace(candidate, key=rel, rel=_qualify(self.scope, rel))
+            reading = self._reading_of(options) if options or decision.get("candidate") else decision.get("reading") or "leave"
+            written = dict(decision)
+            written["reading"] = reading
+            written["options"] = [curator_cache.option_to_json(option) for option in options]
+            self._readings[rel] = reading
+            self._record_decision(
+                session, storage_path=storage_path, rel=rel, fp=fp, stat=stat,
+                decision=written, seconds=0.0,
+            )
+            return reading, candidate
+
+        # Measure: a new path, a moved fingerprint, a new reader or a new
+        # options_json. This is the ONLY path that reads the filesystem.
+        if self.budget.spent_seconds(self._started) or self.budget.spent_rows(self.stats.measured):
+            self.stats.exhausted = True
+            self.stats.not_yet_visited += 1
+            return "__budget__", None
+        if status in {curator_cache.Freshness.NEVER_MEASURED, curator_cache.Freshness.STALE_FINGERPRINT, curator_cache.Freshness.STALE_READER}:
+            self._peek_required.add(rel)
+        started = time.monotonic()
+        facts = proposal_engine.measure(
+            str(absolute), _qualify(self.scope, rel), max_entries=self.max_entries
+        )
+        elapsed = time.monotonic() - started
+        self.stats.measured += 1
+        self.stats.entries_seen += int(getattr(facts, "entries", 0) or 0)
+        if facts.truncated:
+            self._refusals[rel] = bundle_service.REFUSAL_TRUNCATED
+            self._readings[rel] = bundle_service.REFUSAL_TRUNCATED
+            self._write_stub(session, storage_path, rel, fp, stat, facts=None, reading=bundle_service.REFUSAL_TRUNCATED, seconds=elapsed)
+            return bundle_service.REFUSAL_TRUNCATED, None
+        options, _reasons, _repo = proposal_engine.propose(
+            facts, self._project_keys, git_timeout=bundle_service.GIT_PROBE_TIMEOUT
+        )
+        reading = self._reading_of(options)
+        self._readings[rel] = reading
+        if reading in bundle_service.DESCEND_SHAPES:
+            self._write_stub(session, storage_path, rel, fp, stat, facts=facts, reading=reading, options=options, seconds=elapsed)
+            return reading, None
+        if not options:
+            self._refusals[rel] = bundle_service.REFUSAL_LEAVE
+            self._write_stub(session, storage_path, rel, fp, stat, facts=facts, reading=bundle_service.REFUSAL_LEAVE, seconds=elapsed)
+            return bundle_service.REFUSAL_LEAVE, None
+        candidate = bundle_service.BundleCandidate(
+            key=rel, rel=rel, facts=facts, options=tuple(options), is_archive=False,
+            files=tuple(self._folded.get(rel, ())),
+        )
+        self._write_stub(
+            session, storage_path, rel, fp, stat, facts=facts, reading=reading,
+            options=options, candidate=candidate, seconds=elapsed,
+        )
+        return reading, candidate
+
+    def _reading_of(self, options: Sequence) -> str:
+        top = options[0] if options else None
+        return top.shape if top is not None else bundle_service.REFUSAL_LEAVE
+
+    def _candidate_from_facts(self, decision: dict, facts, options) -> Optional[bundle_service.BundleCandidate]:
+        if facts is None or not decision.get("candidate"):
+            return None
+        payload = decision["candidate"]
+        return bundle_service.BundleCandidate(
+            key=payload["key"],
+            rel=payload["rel"],
+            facts=facts,
+            options=tuple(options),
+            is_archive=bool(payload.get("is_archive")),
+            files=tuple(tuple(item) for item in payload.get("files") or ()),
+            archive_path=payload.get("archive_path"),
+            entry_root=payload.get("entry_root"),
+            twin_verified=payload.get("twin_verified"),
+        )
+
+    def _write_stub(
+        self,
+        session: Session,
+        storage_path: str,
+        rel: str,
+        fp: str,
+        stat: curator_cache.TreeStat,
+        *,
+        facts,
+        reading: str,
+        options: Sequence = (),
+        candidate: Optional[bundle_service.BundleCandidate] = None,
+        seconds: float = 0.0,
+    ) -> None:
+        decision = {
+            "kind": "directory",
+            "reading": reading,
+            "facts": curator_cache.facts_to_json(facts) if facts is not None else None,
+            "options": [curator_cache.option_to_json(option) for option in options],
+            "candidate": _candidate_payload(candidate, twin_verified=None) if candidate is not None else None,
+        }
+        self._record_decision(
+            session,
+            storage_path=storage_path,
+            rel=rel,
+            fp=fp,
+            stat=stat,
+            decision=decision,
+            seconds=seconds,
+        )
+
+    def _store_stub(self, session, storage_path, rel, fp, stat, row, *, changed: bool) -> None:
+        # A FRESH row's metadata is already right; only the pass bookkeeping moves.
+        curator_cache.upsert_measure(
+            session,
+            path=storage_path,
+            fingerprint=fp,
+            mtime_ns=stat.mtime_ns.get(rel, 0),
+            entries=stat.entries.get(rel, 0),
+        )
+
+    def _record_decision(
+        self,
+        session: Session,
+        *,
+        storage_path: str,
+        rel: str,
+        fp: str,
+        stat: curator_cache.TreeStat,
+        decision: dict,
+        seconds: float,
+        candidate: Optional[bundle_service.BundleCandidate] = None,
+        archive_fields: Optional[dict] = None,
+    ) -> None:
+        previous = self._cache.get(storage_path)
+        digest = curator_cache.decision_digest(decision)
+        changed = bool(previous and previous.get("decision_digest") and previous["decision_digest"] != digest)
+        changed_from = json.dumps(_previous_summary(previous), sort_keys=True) if changed else None
+        fields = dict(
+            facts_json=json.dumps(decision.get("facts"), sort_keys=True) if decision.get("facts") is not None else None,
+            options_json=curator_cache.options_json(self.max_entries),
+            curator_version=self.stamps["curator_version"],
+            doc_reader_version=self.stamps["doc_reader_version"],
+            rule_set_stamp=self.stamps["rule_set_stamp"],
+            vocab_revision=self.stamps["vocab_revision"],
+            fingerprint=fp,
+            mtime_ns=stat.mtime_ns.get(rel, 0),
+            entries=stat.entries.get(rel, 0),
+            measured_at=self.now,
+            seconds=round(seconds, 4),
+            source="measure" if self.stats.measured else "redecide",
+            decision_json=json.dumps(decision, sort_keys=True, separators=(",", ":")),
+            decision_digest=digest,
+            decided_at=self.now,
+            changed_from_json=changed_from if changed else (previous or {}).get("changed_from_json"),
+            changed_since_last_pass=1 if changed else 0,
+        )
+        if archive_fields:
+            fields.update(archive_fields)
+        curator_cache.upsert_measure(session, path=storage_path, **fields)
+        if changed:
+            curator_cache.append_assessment(
+                session,
+                path=storage_path,
+                stamps=self.stamps,
+                fingerprint_value=fp,
+                decision=decision,
+                digest=digest,
+                decided_at=self.now,
+                run_id=self.run_id,
+            )
+        self._cache[storage_path] = {**fields, "path": storage_path}
+        self._pending += 1
+        if self._pending >= BATCH_SIZE:
+            self._pending = 0
+            self._commit(session)
+
+    # -- archives ----------------------------------------------------------
+    def _prepare_archives(self, session: Session, stat: curator_cache.TreeStat) -> None:
+        """One row per archive file seen, with its cheap identity and peekability."""
+        for rel_dir, files in stat.files.items():
+            for name, size in files:
+                ext = os.path.splitext(name)[1].lower()
+                if ext not in proposal_engine.ARCHIVE_EXTS:
+                    continue
+                rel = f"{rel_dir}/{name}" if rel_dir else name
+                if bundle_service._strictly_inside_any(rel, getattr(self, "_excluded", frozenset())):
+                    continue
+                storage_path = _qualify(self.scope, rel)
+                absolute = Path(bundle_service.STORAGE) / storage_path
+                cached_archive = self._archives.get(storage_path) or {}
+                try:
+                    stat_now = absolute.stat()
+                    current_size = int(stat_now.st_size)
+                    current_mtime = int(stat_now.st_mtime_ns)
+                except OSError:
+                    current_size, current_mtime = int(size), 0
+                if (
+                    cached_archive
+                    and int(cached_archive.get("size") or 0) == current_size
+                    and int(cached_archive.get("mtime_ns") or 0) == current_mtime
+                ):
+                    digest = str(cached_archive.get("central_directory_digest") or "")
+                else:
+                    _size, _mtime, digest = _zip_identity(absolute)
+                identity = {
+                    "row_path": _qualify(self.scope, rel_dir),
+                    "ext": ext,
+                    "size": current_size or int(size),
+                    "mtime_ns": current_mtime,
+                    "central_directory_digest": digest,
+                    "peekable": 1 if ext == ".zip" else 0,
+                }
+                self._archive_rows[storage_path] = identity
+                cached = self._cache.get(storage_path)
+                if (
+                    not cached
+                    or not cached.get("decision_json")
+                    or cached.get("fingerprint") != _archive_fingerprint(identity)
+                    or int(cached.get("doc_reader_version") or 0) != self.stamps["doc_reader_version"]
+                ):
+                    self._archive_changed.add(storage_path)
+                self.stats.archives_total += 1
+                if ext != ".zip":
+                    self.stats.unpeekable += 1
+                curator_cache.upsert_archive(session, path=storage_path, **self._archive_rows[storage_path])
+
+    def _duplicate_groups(self, nested: AbstractSet[str] = frozenset()) -> Tuple[Dict[str, str], List[dict]]:
+        """Group archives by (size, central-directory digest), head is the shortest name.
+
+        A member of a live bundle is excluded BEFORE the head is chosen: a member is
+        never offered for deletion, and letting it be the head would make the
+        group's surviving copy depend on a name it must not compete for.
+        """
+        buckets: Dict[Tuple[int, str], List[str]] = {}
+        for path, payload in self._archive_rows.items():
+            rel = _unqualify(self.scope, path)
+            if rel in nested:
+                continue
+            if payload["ext"] != ".zip" or not payload["central_directory_digest"]:
+                continue
+            buckets.setdefault((payload["size"], payload["central_directory_digest"]), []).append(path)
+        suppressed: Dict[str, str] = {}
+        groups: List[dict] = []
+        for (size, digest), paths in sorted(buckets.items()):
+            if len(paths) < 2:
+                continue
+            paths.sort(key=lambda item: (len(item), item.casefold(), item))
+            head = paths[0]
+            for path in paths[1:]:
+                suppressed[path] = head
+            groups.append(
+                {
+                    "sha256": digest,
+                    "size": size,
+                    "paths": paths,
+                    "reclaimable_bytes": size * (len(paths) - 1),
+                }
+            )
+        return suppressed, groups
+
+    def _archive_decision(self, session, *, rel: str, stat, reading: str, candidate=None,
+                          facts=None, options=(), twin_verified=None) -> None:
+        storage_path = _qualify(self.scope, rel)
+        identity = self._archive_rows.get(storage_path, {})
+        fp = _archive_fingerprint(identity)
+        decision = {
+            "kind": "archive",
+            "reading": reading,
+            "facts": curator_cache.facts_to_json(facts) if facts is not None else None,
+            "options": [curator_cache.option_to_json(option) for option in options],
+            "candidate": _candidate_payload(candidate, twin_verified=twin_verified) if candidate is not None else None,
+            "size": identity.get("size", 0),
+            "central_directory_digest": identity.get("central_directory_digest", ""),
+        }
+        self._record_decision(
+            session,
+            storage_path=storage_path,
+            rel=rel,
+            fp=fp,
+            stat=stat,
+            decision=decision,
+            seconds=0.0,
+            archive_fields={
+                "fingerprint": fp,
+                "mtime_ns": identity.get("mtime_ns", 0),
+                "entries": 0,
+            },
+        )
+
+    # -- project keys ------------------------------------------------------
+    @property
+    def _project_keys(self):
+        if not hasattr(self, "__project_keys"):
+            with Session(engine):
+                self.__project_keys = bundle_service._marker_keys()
+        return self.__project_keys
+
+    # -- the pass ----------------------------------------------------------
+    def run(self) -> PassStats:
+        root = Path(bundle_service.STORAGE)
+        absolute_root = root / self.scope if self.scope else root
+        if not absolute_root.is_dir():
+            raise FileNotFoundError(f"curator scope {self.scope!r} is not a directory")
+        stat = curator_cache.TreeStat(absolute_root, rel_root="")
+        self._folded = bundle_service._subtree(stat.files)
+
+        with Session(engine) as session:
+            self._load_cache(session)
+            # Existing project keys own their subtree: nothing inside one is a
+            # row or a refusal. The KEY itself stays (its own row can report
+            # `already-created`); only strict descendants are pruned. A scoped
+            # pass INTO a project key has no exclusion, exactly like a scoped
+            # live scan.
+            self._excluded = bundle_service._excluded_keys(
+                self.scope, known=bundle_service._marker_keys()
+            )
+            if "" in self._excluded:
+                # The scope IS a project key: everything in it is owned, exactly
+                # like the live scan's `_without_owned_subtrees` empty walk.
+                self.stats.seconds = time.monotonic() - self._started
+                coverage = self._coverage(exhausted=False)
+                coverage["owned_scope"] = True
+                coverage["message"] = (
+                    "This scope is an existing project key; everything inside it is owned, "
+                    "so the report offers no rows here."
+                )
+                curator_cache.set_pass_state(
+                    session, self.scope, resume_token=None, backlog=[],
+                    coverage=coverage, updated_at=self.now,
+                )
+                session.commit()
+                return self.stats
+            # Amendment 7: every directory the stat walk saw gets a STUB row
+            # (path + fingerprint, no decision) before any measuring. A first pass
+            # that stops on budget therefore leaves honest NEVER_MEASURED rows
+            # behind, and a never-measured scope renders as a banner rather than
+            # as "no projects here".
+            for rel, fp in stat.fingerprints.items():
+                storage_path = _qualify(self.scope, rel)
+                if rel and bundle_service._strictly_inside_any(rel, self._excluded):
+                    continue
+                if storage_path in self._cache:
+                    continue
+                curator_cache.upsert_measure(
+                    session,
+                    path=storage_path,
+                    fingerprint=fp,
+                    mtime_ns=stat.mtime_ns.get(rel, 0),
+                    entries=stat.entries.get(rel, 0),
+                    options_json=curator_cache.options_json(self.max_entries),
+                    curator_version=self.stamps["curator_version"],
+                    doc_reader_version=self.stamps["doc_reader_version"],
+                    rule_set_stamp=self.stamps["rule_set_stamp"],
+                    vocab_revision=self.stamps["vocab_revision"],
+                    source="stat",
+                )
+            state = curator_cache.get_pass_state(session, self.scope)
+            self.stats.resumed_from = (state or {}).get("resume_token")
+
+            # 1. the directory walk, top-down, exactly the engine's own rule:
+            #    a claiming/split reading is a row and descent stops; a leave or
+            #    archive-only reading descends.
+            stack: List[str] = [""]
+            while stack:
+                parent = stack.pop()
+                for name in sorted(stat.dirs.get(parent, ()), key=lambda item: (item.casefold(), item)):
+                    rel = f"{parent}/{name}" if parent else name
+                    if name.startswith(".") or name in proposal_engine.APP_OWNED:
+                        continue
+                    if bundle_service._strictly_inside_any(rel, self._excluded):
+                        continue
+                    if rel in bundle_service.TRANSPARENT_DIRS:
+                        self._readings[rel] = bundle_service.REFUSAL_IMPORT_AREA
+                        stack.append(rel)
+                        continue
+                    reading, candidate = self._decide_directory(
+                        session, rel=rel, absolute=absolute_root / rel, stat=stat
+                    )
+                    if reading == "__budget__":
+                        self.stats.exhausted = True
+                        break
+                    if reading in bundle_service.DESCEND_SHAPES:
+                        stack.append(rel)
+                        continue
+                    if candidate is not None:
+                        self._rows.append(candidate)
+                        self._row_by_key[rel] = candidate
+                if self.stats.exhausted:
+                    break
+
+            if not self.stats.exhausted:
+                self._prepare_archives(session, stat)
+                self._finish_archives(session, stat)
+            self._reconcile(session, stat, complete=not self.stats.exhausted)
+            self._peek(session, stat)
+            session.commit()
+
+            coverage = self._coverage(exhausted=self.stats.exhausted)
+            curator_cache.set_pass_state(
+                session,
+                self.scope,
+                resume_token=self.stats.resumed_from if self.stats.exhausted else None,
+                backlog=self._backlog(stat) if self.stats.exhausted else [],
+                coverage=coverage,
+                updated_at=self.now,
+            )
+            curator_cache.prune_vanished(session, root)
+            curator_cache.prune_assessments(session, now=self.now)
+            session.commit()
+
+        self.stats.seconds = time.monotonic() - self._started
+        return self.stats
+
+    def _reuse_archives(self, session: Session, stat: curator_cache.TreeStat) -> bool:
+        """Reuse every archive decision when nothing about an archive moved.
+
+        This is what makes a nightly pass cheap: an unchanged `.zip` is one stat,
+        no open, and the cached pairing/candidate/refusal is reused. A version-only
+        change re-decides an archive ROW from its cached facts (no bytes read).
+        """
+        vanished = set()
+        for path, row in self._cache.items():
+            if not row.get("decision_json"):
+                continue
+            try:
+                kind = json.loads(row["decision_json"]).get("kind")
+            except (TypeError, ValueError):
+                kind = None
+            if kind == "archive" and path not in self._archive_rows:
+                vanished.add(path)
+        if vanished:
+            # An archive disappeared. Even when the parent directory is not a row
+            # (so `measured` stays 0), the suppression groups must be recomputed:
+            # the deleted head may have been the only reason its twin was refused.
+            return False
+        if self._archive_changed or self.stats.measured:
+            # A measured directory means the tree moved (a new/removed twin,
+            # duplicate head or project boundary), and this pass's own duplicate
+            # groups are the authority. Reusing a cached refusal there is how a
+            # deleted duplicate head left its twin refused forever.
+            return False
+        offered_dirs = frozenset(self._row_by_key)
+        nested = {
+            _unqualify(self.scope, path)
+            for path in self._archive_rows
+            if bundle_service.file_utils.is_bundle_member(_unqualify(self.scope, path), offered_dirs)
+        }
+        suppressed, _groups = self._duplicate_groups(nested)
+        self._suppressed = set(suppressed)
+        for storage_path in self._archive_rows:
+            rel = _unqualify(self.scope, storage_path)
+            if rel in nested:
+                self._refusals[rel] = bundle_service.REFUSAL_NESTED_MEMBER
+                continue
+            row = self._cache.get(storage_path)
+            if not row or not row.get("decision_json"):
+                return False
+            rel = _unqualify(self.scope, storage_path)
+            try:
+                decision = json.loads(row["decision_json"])
+            except (TypeError, ValueError):
+                return False
+            candidate = candidate_from_decision(decision)
+            if candidate is not None:
+                candidate = replace(candidate, key=rel, rel=_qualify(self.scope, rel))
+                # A curator/rule/vocab change re-decides the archive's options from
+                # its cached facts; it still opens nothing.
+                if curator_cache.freshness(
+                    row,
+                    fingerprint_value=row.get("fingerprint"),
+                    max_entries=self.max_entries,
+                    stamps=self.stamps,
+                ).needs_decide:
+                    facts = curator_cache.facts_from_json(decision.get("facts"))
+                    if facts is not None:
+                        options, _ = proposal_engine.propose_archive(facts)
+                        self.stats.redecided += 1
+                        decision = dict(decision)
+                        decision["options"] = [curator_cache.option_to_json(item) for item in options]
+                        if options:
+                            decision["reading"] = options[0].shape
+                        self._archive_decision(
+                            session, rel=rel, stat=stat, reading=decision.get("reading") or "archive-leave",
+                            candidate=candidate, facts=facts, options=options,
+                        )
+                self._rows.append(candidate)
+                self._row_by_key[rel] = candidate
+            elif decision.get("reading"):
+                self._refusals[rel] = decision["reading"]
+        return True
+
+    def _finish_archives(self, session: Session, stat: curator_cache.TreeStat) -> None:
+        if self._reuse_archives(session, stat):
+            return
+        offered_dirs = frozenset(self._row_by_key)
+        # A zip strictly below a row is a member, never a second row.
+        nested = {
+            _unqualify(self.scope, path) for path in self._archive_rows
+            if bundle_service.file_utils.is_bundle_member(_unqualify(self.scope, path), offered_dirs)
+        }
+        suppressed, groups = self._duplicate_groups(nested)
+        self._suppressed = set(suppressed)
+        for storage_path in sorted(self._archive_rows, key=lambda item: (item.casefold(), item)):
+            rel = _unqualify(self.scope, storage_path)
+            if bundle_service._strictly_inside_any(rel, self._excluded):
+                continue
+            if rel in nested:
+                self._refusals[rel] = bundle_service.REFUSAL_NESTED_MEMBER
+                self._archive_decision(session, rel=rel, stat=stat, reading=bundle_service.REFUSAL_NESTED_MEMBER)
+                continue
+            if storage_path in suppressed:
+                self._refusals[rel] = bundle_service.REFUSAL_DUPLICATE
+                self._archive_decision(session, rel=rel, stat=stat, reading=bundle_service.REFUSAL_DUPLICATE)
+                continue
+            twin = bundle_service._twin_directory(rel, stat.dirs)
+            if twin is not None and twin in self._row_by_key:
+                folder_rel = twin
+                candidate = self._row_by_key[folder_rel]
+                # The twin check opens the archive, so it runs in the pass and its
+                # answer is cached; the report never re-opens it.
+                verified = bundle_service.twin_verified(
+                    Path(bundle_service.STORAGE) / storage_path, candidate.files
+                )
+                updated = bundle_service._attach_archive(candidate, rel, entry_root=None)
+                self._row_by_key[folder_rel] = updated
+                self._rows = [updated if item.key == folder_rel else item for item in self._rows]
+                self._refusals[rel] = bundle_service.REFUSAL_TWIN_CONSUMED
+                self._archive_decision(session, rel=rel, stat=stat, reading=bundle_service.REFUSAL_TWIN_CONSUMED)
+                self._rewrite_candidate(session, stat, folder_rel, updated, verified)
+                continue
+            if twin is not None and not bundle_service._stem_pair_verified(
+                Path(bundle_service.STORAGE) / storage_path, self._folded.get(twin, ())
+            ):
+                self._refusals[rel] = bundle_service.REFUSAL_TWIN_UNVERIFIED
+                self._archive_decision(session, rel=rel, stat=stat, reading=bundle_service.REFUSAL_TWIN_UNVERIFIED)
+                continue
+            paired = bundle_service._entry_root_pair(
+                Path(bundle_service.STORAGE) / self.scope if self.scope else Path(bundle_service.STORAGE),
+                rel, stat.dirs, self._row_by_key,
+            )
+            if paired is not None:
+                folder_rel, entry_root = paired
+                candidate = self._row_by_key[folder_rel]
+                updated = bundle_service._attach_archive(candidate, rel, entry_root=entry_root)
+                verified = bundle_service.entry_root_verified(
+                    Path(bundle_service.STORAGE) / storage_path, entry_root, candidate.files
+                )
+                self._row_by_key[folder_rel] = updated
+                self._rows = [updated if item.key == folder_rel else item for item in self._rows]
+                self._refusals[rel] = bundle_service.REFUSAL_TWIN_CONSUMED
+                self._archive_decision(session, rel=rel, stat=stat, reading=bundle_service.REFUSAL_TWIN_CONSUMED)
+                self._rewrite_candidate(session, stat, folder_rel, updated, verified)
+                continue
+            absolute = Path(bundle_service.STORAGE) / storage_path
+            try:
+                bundle_service.zip_service.list_zip_entries(absolute)
+            except Exception:
+                self._refusals[rel] = bundle_service.REFUSAL_UNREADABLE_ARCHIVE
+                self._archive_decision(session, rel=rel, stat=stat, reading=bundle_service.REFUSAL_UNREADABLE_ARCHIVE)
+                continue
+            facts = proposal_engine.measure_archive(str(absolute), _qualify(self.scope, rel))
+            options, _reasons = proposal_engine.propose_archive(facts)
+            top = options[0] if options else None
+            if top is None or top.shape not in bundle_service.ARCHIVE_CREATABLE_SHAPES:
+                self._refusals[rel] = bundle_service.REFUSAL_ARCHIVE_LEAVE
+                self._archive_decision(
+                    session, rel=rel, stat=stat, reading=bundle_service.REFUSAL_ARCHIVE_LEAVE,
+                    facts=facts, options=options,
+                )
+                continue
+            candidate = bundle_service.BundleCandidate(
+                key=rel, rel=rel, facts=facts, options=tuple(options), is_archive=True
+            )
+            self._rows.append(candidate)
+            self._row_by_key[rel] = candidate
+            self._archive_decision(
+                session, rel=rel, stat=stat, reading=top.shape, candidate=candidate,
+                facts=facts, options=options,
+            )
+
+    def _rewrite_candidate(self, session, stat, rel: str, candidate, verified: Optional[bool]) -> None:
+        storage_path = _qualify(self.scope, rel)
+        row = self._cache.get(storage_path)
+        if not row or not row.get("decision_json"):
+            return
+        decision = json.loads(row["decision_json"])
+        decision["candidate"] = _candidate_payload(candidate, twin_verified=verified)
+        self._record_decision(
+            session, storage_path=storage_path, rel=rel, fp=stat.fingerprints.get(rel, ""),
+            stat=stat, decision=decision, seconds=0.0,
+        )
+
+    def _reconcile(self, session: Session, stat: curator_cache.TreeStat, *, complete: bool) -> None:
+        """One reason per path the pass saw, settled from the final row set."""
+        offered = {candidate.key for candidate in self._rows}
+        offered_dirs = {candidate.key for candidate in self._rows if not candidate.is_archive}
+        attached = {candidate.archive_path for candidate in self._rows if candidate.archive_path}
+        all_zips = {
+            _unqualify(self.scope, path)
+            for path, payload in self._archive_rows.items()
+            if payload["ext"] == ".zip"
+        }
+        ancestors: set = set()
+        for key in offered:
+            parent = bundle_service._parent(key)
+            while parent:
+                ancestors.add(parent)
+                parent = bundle_service._parent(parent)
+        for rel in all_zips:
+            if rel in offered:
+                self._refusals.pop(rel, None)
+            elif rel in self._suppressed:
+                self._refusals[rel] = bundle_service.REFUSAL_DUPLICATE
+            elif rel in attached:
+                self._refusals[rel] = bundle_service.REFUSAL_TWIN_CONSUMED
+        for rel in sorted(stat.files, key=lambda item: (item.casefold(), item)):
+            if not rel or rel in all_zips:
+                continue
+            if bundle_service._strictly_inside_any(rel, self._excluded):
+                continue
+            if rel in offered:
+                self._refusals.pop(rel, None)
+            elif bundle_service._strictly_inside_any(rel, offered_dirs):
+                self._refusals[rel] = bundle_service.REFUSAL_MEMBER_OF_BUNDLE
+            elif rel in ancestors:
+                self._refusals[rel] = bundle_service.REFUSAL_CONTAINER
+            elif rel in self._readings:
+                self._refusals[rel] = self._readings[rel]
+            elif complete:
+                self._refusals.setdefault(rel, bundle_service.REFUSAL_TRUNCATED)
+            else:
+                # A budget stop leaves the rest of the tree UNVISITED, never
+                # "truncated": the next pass must measure it, not serve a refusal.
+                continue
+        for rel, rule in self._refusals.items():
+            storage_path = _qualify(self.scope, rel)
+            row = self._cache.get(storage_path)
+            if row and row.get("decision_json"):
+                try:
+                    existing = json.loads(row["decision_json"])
+                except (TypeError, ValueError):
+                    existing = {}
+                if existing.get("reading") == rule:
+                    # Same reading means the cached decision is already the right
+                    # refusal; rewriting it would drop facts. A candidate that
+                    # failed to deserialise is the one case where re-measuring is
+                    # kinder than clobbering, so leave it for the next pass.
+                    continue
+            if storage_path in self._archive_rows:
+                self._archive_decision(session, rel=rel, stat=stat, reading=rule)
+            else:
+                self._write_stub(
+                    session, storage_path, rel, stat.fingerprints.get(rel, ""), stat,
+                    facts=None, reading=rule,
+                )
+
+    # -- peeking -----------------------------------------------------------
+    def _row_archive_files(self, candidate: bundle_service.BundleCandidate) -> List[str]:
+        storage_key = candidate.key if not self.scope else _qualify(self.scope, candidate.key)
+        if candidate.is_archive:
+            # An archive ROW's own evidence is the archive itself; `read_dir` on a
+            # file answers nothing, and a peek that skipped it would leave the
+            # dominant row type in this library unpeeked.
+            return [storage_key]
+        folder = Path(bundle_service.STORAGE) / storage_key
+        try:
+            files, _dirs = proposal_engine.read_dir(str(folder))
+        except OSError:
+            return []
+        return [f"{storage_key}/{entry.name}" if storage_key else entry.name
+                for entry in files if entry.ext in proposal_engine.ARCHIVE_EXTS]
+
+    def _peek(self, session: Session, stat: curator_cache.TreeStat) -> None:
+        """Peek every archive the rows meet, eagerly, one row at a time."""
+        for candidate in self._rows:
+            archives = self._row_archive_files(candidate)
+            if not archives:
+                continue
+            pending = [
+                path for path in archives
+                if os.path.splitext(path)[1].lower() == ".zip"
+                and (not self._is_peeked(path) or candidate.key in self._peek_required)
+            ]
+            if not pending:
+                continue
+            if (
+                self.budget.spent_seconds(self._started)
+                or self.budget.spent_archives(self.stats.archives_opened)
+                or self.budget.spent_bytes(self.stats.bytes_read)
+            ):
+                self.stats.exhausted = True
+                self.stats.skipped_budget += len(pending)
+                continue
+            storage_key = candidate.key if not self.scope else _qualify(self.scope, candidate.key)
+            target = str(Path(bundle_service.STORAGE) / storage_key)
+            started = time.monotonic()
+            harvest = proposal_engine.harvest_documents(target, self._harvest_cache)
+            elapsed = time.monotonic() - started
+            self.stats.archives_opened += int(harvest.get("opened") or 0)
+            read_bytes = sum(int(doc.get("bytes") or 0) for doc in harvest.get("documents") or [] if doc.get("read"))
+            self.stats.bytes_read += read_bytes
+            by_archive: Dict[str, List[dict]] = {}
+            for doc in harvest.get("documents") or []:
+                by_archive.setdefault(str(doc.get("archive") or ""), []).append(doc)
+            for archive_path in archives:
+                name = os.path.basename(archive_path)
+                docs = by_archive.get(name, [])
+                payload = {
+                    "row_path": storage_key,
+                    "docs_json": json.dumps(docs, sort_keys=True),
+                    "skipped_json": json.dumps(harvest.get("skipped") or {}, sort_keys=True),
+                    "read_at": self.now,
+                    "seconds": round(elapsed, 4),
+                }
+                curator_cache.upsert_archive(session, path=archive_path, **payload)
+                self._archives[archive_path] = {**self._archive_rows.get(archive_path, {}), **payload, "path": archive_path}
+            self._pending += 1
+            if self._pending >= BATCH_SIZE:
+                self._pending = 0
+                session.commit()
+                self.stats.batches += 1
+        session.commit()
+
+    def _is_peeked(self, path: str) -> bool:
+        row = self._archives.get(path)
+        return bool(row and row.get("read_at"))
+
+    def _backlog(self, stat: curator_cache.TreeStat) -> List[str]:
+        decided = {candidate.key for candidate in self._rows}
+        return [rel for rel in stat.files if rel not in decided][:500]
+
+    def _coverage(self, *, exhausted: bool) -> dict:
+        opened = 0
+        not_yet = 0
+        unpeekable = 0
+        # Only archives a ROW owns count: its own level, or a zip that is a row
+        # itself. An archive deeper inside a row's subtree is payload, not the
+        # row's evidence, and `harvest_documents` deliberately never reads it.
+        row_keys = {candidate.key if not self.scope else _qualify(self.scope, candidate.key)
+                    for candidate in self._rows}
+        considered = {
+            path: payload for path, payload in self._archive_rows.items()
+            if path in row_keys or os.path.dirname(path) in row_keys
+        }
+        for path, payload in considered.items():
+            row = self._archives.get(path) or {}
+            if payload["ext"] != ".zip":
+                unpeekable += 1
+            elif row.get("read_at"):
+                opened += 1
+            else:
+                not_yet += 1
+        total = len(considered)
+        have = sum(1 for candidate in self._rows)
+        sentence = (
+            f"{opened} of {total} archive(s) peeked"
+            + (f", {not_yet} not yet visited" if not_yet else "")
+            + (f", {unpeekable} unpeekable (only .zip is readable)" if unpeekable else "")
+            + ("; a pass is still working through the backlog" if exhausted else "")
+        )
+        return {
+            "archives_total": total,
+            "opened": opened,
+            "skipped_budget": self.stats.skipped_budget,
+            "not_yet_visited": not_yet,
+            "unpeekable": unpeekable,
+            "paths_total": len(self._rows) + len(self._refusals),
+            "paths_measured": have,
+            "as_of": self.now,
+            "in_flight": bool(exhausted),
+            "message": sentence,
+        }
+
+
+def run_scope(
+    scope: str = "",
+    *,
+    budget: Optional[Budget] = None,
+    run_id: Optional[str] = None,
+    max_entries: Optional[int] = None,
+    now: Optional[str] = None,
+) -> dict:
+    """Run one pass over ``scope`` and return its cost report."""
+    try:
+        scope = library_scan.normalise_scope(scope or "")
+    except library_scan.ScanScopeError as error:
+        raise ValueError(str(error)) from error
+    if now is None:
+        from operations_service import now as operation_now
+
+        now = operation_now()
+    stats = _Pass(
+        scope,
+        budget=budget or Budget(),
+        run_id=run_id,
+        max_entries=max_entries if max_entries is not None else bundle_service.MAX_SCAN_ENTRIES,
+        now=now,
+    ).run()
+    return stats.as_dict()

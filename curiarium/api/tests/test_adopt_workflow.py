@@ -489,6 +489,7 @@ def test_adopt_is_a_registry_workflow_whose_steps_a_client_cannot_author(
         "import-zip",
         "enrich",
         "regenerate-thumbs",
+        "curator-measure",
     }
 
     plan = plan_adopt(client, project_id)

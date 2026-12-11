@@ -34,6 +34,14 @@ vi.mock("../lib/api/settings", async importOriginal => {
 // a Settings regression that reached for trash would fire these spies. The
 // barrel mock below deliberately has no `getTrash`/`purgeTrash`: nothing may
 // reach them through the barrel any more.
+// The settings index reads the Curator engine triple from its own route
+// (Mf-nogz). These suites are about the settings screen, so the read is mocked;
+// an unmocked fetch would trip the no-network guard.
+vi.mock("../lib/api/curator", () => ({
+  getCuratorStatus: vi.fn().mockResolvedValue(null),
+  engineTriple: () => null,
+}));
+
 vi.mock("../lib/api/trash", () => ({
   getTrash: vi.fn(),
   purgeTrash: vi.fn(),

@@ -516,6 +516,10 @@ EXEMPT_ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/download/zip"): "streams a temp zip; stores nothing",
     ("POST", "/file-grants"): "mints a short-lived read-only file grant; mutates nothing",
     ("POST", "/operations/plan"): "computes and returns a plan; writes nothing",
+    # A scoped Refresh submits a `curator-measure` operation; that submission is
+    # audited as `operation.submit` by the ledger insert itself, and the pass's own
+    # lifecycle rows are the runner's. A second action here would double-record it.
+    ("POST", "/curator/measure"): "submits a curator-measure operation; operation.submit audits it",
 }
 
 

@@ -1231,15 +1231,15 @@ def test_the_deleted_route_is_reconciled_in_every_count() -> None:
     ROUTE_ACTIONS 44, EXEMPT 15, WORKFLOWS 10: a GET is never audited, so only
     one permission row and one path entry moved.
     """
-    assert len(permissions.ROUTE_PERMISSIONS) == 99
+    assert len(permissions.ROUTE_PERMISSIONS) == 101
     by_level: dict[str, int] = {}
     for level in permissions.ROUTE_PERMISSIONS.values():
         by_level[level] = by_level.get(level, 0) + 1
-    assert by_level == {"public": 11, "read": 37, "contribute": 21, "write": 12, "admin": 18}
-    assert sum(1 for method, _path in permissions.ROUTE_PERMISSIONS if method == "GET") == 41
+    assert by_level == {"public": 11, "read": 38, "contribute": 22, "write": 12, "admin": 18}
+    assert sum(1 for method, _path in permissions.ROUTE_PERMISSIONS if method == "GET") == 42
     assert len(audit.ACTIONS) == 57
     assert len(audit.ROUTE_ACTIONS) == 43
-    assert len(audit.EXEMPT_ROUTES) == 15
+    assert len(audit.EXEMPT_ROUTES) == 16
     assert operations_service.WORKFLOWS == (
         "create-project",
         "split-and-create",
@@ -1251,6 +1251,7 @@ def test_the_deleted_route_is_reconciled_in_every_count() -> None:
         "import-zip",
         "enrich",
         "regenerate-thumbs",
+        "curator-measure",
     )
     assert operations_service.WORKFLOW_LEVELS["extract-and-create"] == permissions.CONTRIBUTE
 

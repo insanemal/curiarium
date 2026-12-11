@@ -130,3 +130,54 @@ export function stateSentence(row: BundleDetectItem): string | null {
   }
   return null;
 }
+
+/** The scope-level banner a never-measured scope MUST show (Mf-nogz). Rendering
+ *  an empty list here would say "no projects", which the cache cannot know. */
+export const NEVER_MEASURED_LINE =
+  "This scope has not been measured yet. A Curator pass is pending; the queue fills in as it runs.";
+
+/** The pass's honest coverage sentence, with the four buckets and the in-flight
+ *  qualifier the server already wrote. `message` is the server's own wording, so
+ *  two formatters cannot disagree. */
+export function coverageLine(coverage?: {
+  message?: string;
+  in_flight?: boolean;
+  opened?: number;
+  archives_total?: number;
+  not_yet_visited?: number;
+  unpeekable?: number;
+}): string | null {
+  if (!coverage) return null;
+  if (coverage.message) return coverage.message;
+  if (typeof coverage.opened !== "number" || typeof coverage.archives_total !== "number") return null;
+  return `${coverage.opened} of ${coverage.archives_total} archive(s) peeked`;
+}
+
+/** One row's freshness, in the words a reviewer needs: a stale row shows the
+ *  cached answer MARKED stale, never silently as the current truth. */
+export function freshnessLine(row: BundleDetectItem): string | null {
+  switch (row.freshness) {
+    case "stale-fingerprint":
+      return "This row changed on disk since it was measured.";
+    case "stale-reader":
+      return "A document reader changed; this row's archives will be peeked again.";
+    case "stale-curator":
+      return "A decision rule changed; this row will be re-decided.";
+    case "stale-rules":
+      return "The rule tables changed; this row will be re-decided.";
+    case "stale-vocab":
+      return "The catalogue vocabulary changed; this row will be re-decided.";
+    case "stale-options":
+      return "The measurement budget changed; this row will be re-measured.";
+    case "never-measured":
+      return "This row has not been measured yet.";
+    default:
+      return null;
+  }
+}
+
+/** The moment a decision flipped is the moment a person wants to look. */
+export function changedSinceLastPassLine(row: BundleDetectItem): string | null {
+  if (!row.changed_since_last_pass) return null;
+  return "This decision changed since the last pass.";
+}

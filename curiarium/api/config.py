@@ -169,3 +169,23 @@ OIDC_ADMIN_GROUPS = os.getenv("OIDC_ADMIN_GROUPS", "").strip()
 # earn it. The value is applied once, at provisioning: a stored role is never
 # rewritten by a later sign-in.
 OIDC_DEFAULT_ROLE = os.getenv("OIDC_DEFAULT_ROLE", "viewer").strip()
+
+# Curator measurement passes (Mf-nogz). These budget WORK, never a decision, so
+# they are operator-tunable. A pass stops cleanly at a row boundary when any one
+# budget is spent and records its resume point and backlog in the database.
+# `CURATOR_PASS_SCOPES` is a comma-separated list of storage-relative subtrees a
+# nightly pass covers (empty means the whole library); the post-scan flag turns
+# the automatic pass after a DONE `library-scan` on or off.
+CURATOR_PASS_SECONDS = env_int("CURATOR_PASS_SECONDS", 300)
+CURATOR_PASS_ARCHIVES = env_int("CURATOR_PASS_ARCHIVES", 200)
+CURATOR_PASS_PEEK_BYTES = env_int("CURATOR_PASS_PEEK_BYTES", 1073741824)
+CURATOR_PASS_SCOPES = tuple(
+    scope.strip().strip("/")
+    for scope in os.getenv("CURATOR_PASS_SCOPES", "").split(",")
+    if scope.strip().strip("/")
+)
+CURATOR_NIGHTLY_INTERVAL_SECONDS = env_int("CURATOR_NIGHTLY_INTERVAL_SECONDS", 86400)
+CURATOR_POST_SCAN_ENABLED = env_bool("CURATOR_POST_SCAN_ENABLED", True)
+# The automatic pass runs after a library scan and on the nightly interval. It is
+# NOT unbounded: it uses the three budgets above. The flag exists so a deployment
+# that has not opted into archive peeking can still build the cache by hand.

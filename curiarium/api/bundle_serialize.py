@@ -171,7 +171,9 @@ def serialise_report(root, *, limit=None, command=None, database_path=None) -> d
     previous = bundle_service.STORAGE
     bundle_service.STORAGE = root
     try:
-        report = bundle_service.build_report(limit=limit or bundle_service.MAX_SCAN_ENTRIES)
+        # The artifact is a MEASUREMENT, not a cache read: it must reflect the
+        # tree and the rule tables as they are at this instant (Mf-nogz).
+        report = bundle_service.build_report_live(limit=limit or bundle_service.MAX_SCAN_ENTRIES)
     finally:
         bundle_service.STORAGE = previous
 

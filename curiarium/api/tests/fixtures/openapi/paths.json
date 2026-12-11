@@ -1692,7 +1692,7 @@
   },
   "/bundles/detect": {
     "get": {
-      "description": "The whole detection report, recomputed from disk now. Writes nothing.\n\nA READ: no folder healing, no rows, no commits. `path` scopes the walk and\n`limit` bounds the rows; the counts still describe everything found and\n`truncated` says rows were withheld.",
+      "description": "The whole detection report, served from the Curator cache. Writes nothing.\n\nA READ: no walk, no engine call, no rows, no commits. A scope no pass has\nmeasured renders as NOT MEASURED with a banner, never as an empty library;\n`path` scopes the cached rows and `limit` bounds them.",
       "operationId": "detect_bundles_bundles_detect_get",
       "parameters": [
         {
@@ -1944,6 +1944,74 @@
         }
       ],
       "summary": "List Creators"
+    }
+  },
+  "/curator/measure": {
+    "post": {
+      "description": "Enqueue a scoped pass, or adopt the covering one already in flight.",
+      "operationId": "curator_measure_curator_measure_post",
+      "requestBody": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/CuratorMeasureRequest"
+            }
+          }
+        },
+        "required": true
+      },
+      "responses": {
+        "202": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CuratorMeasureResponse"
+              }
+            }
+          },
+          "description": "Successful Response"
+        },
+        "422": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          },
+          "description": "Validation Error"
+        }
+      },
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ],
+      "summary": "Curator Measure"
+    }
+  },
+  "/curator/status": {
+    "get": {
+      "description": "The running engine's triple and the resident pass's last cost and coverage.\n\nReads the database only. The Settings footer shows these beside the product\nversion as SEPARATE facts, which is why the engine triple is served here and\nnot from `/health`.",
+      "operationId": "curator_status_curator_status_get",
+      "responses": {
+        "200": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CuratorStatusOut"
+              }
+            }
+          },
+          "description": "Successful Response"
+        }
+      },
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ],
+      "summary": "Curator Status"
     }
   },
   "/download/zip": {

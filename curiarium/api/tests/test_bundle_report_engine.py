@@ -1,28 +1,18 @@
-"""The report's recommendation IS the engine's, on every row, for every kind of row.
+"""The report IS the cached engine decision - the cache-era invariant (Mf-nogz).
 
-This is the invariant `Mf-1agz` exists for. `bundle_service` serves `matches` as the
-engine's own option list, in the engine's order, with ``engine:<shape>`` as each
-rule, so the operator acts on exactly the ranking that was validated - and a second
-reading has no way to reach the wire.
+The old invariant re-ranked every row against the live engine on every report. That
+is exactly what this ticket forbids: `GET /bundles/detect` reads the cache and calls
+the engine ZERO times. So the tree is measured ONCE by a pass, and every wire row
+must equal the cached decision field for field. The bypass mutation then disables
+the engine entirely and proves the report still answers.
 
-The trees below are SYNTHETIC on purpose (fake product names, no ``/mnt/ceph``):
-each one reproduces a real shape from the owner's library that the old detector got
-wrong, so CI keeps the agreement test without the live mount:
-
-* ``elecrow`` - a flat download folder (three models, a preview, a document).
-* ``OutOfMarbles`` - three products in one folder, each with its own README.
-* ``Stagetop`` - one product in nine part-shaped folders, no documents at all.
-* ``Vault`` - one product whose payload is an archive wrapper beside it.
-* ``models-only.zip`` - the archive leg.
-* ``import/Stagetop/pieces`` under an existing project key - the `add-to-project`
-  leg, which only exists when `project_keys` are injected in storage-relative
-  spelling.
-
-Every row is then re-ranked from its own facts, and the row must match exactly.
+The trees below are SYNTHETIC on purpose (fake product names, no ``/mnt/ceph``), so
+CI keeps the agreement test without the live mount.
 """
 
 import ast
 import inspect
+import json
 from pathlib import Path
 from typing import Dict, List
 
@@ -32,6 +22,8 @@ from sqlmodel import Session, delete, select
 import asset_file_service
 import asset_service
 import bundle_service
+import curator_cache
+import curator_pass
 import db
 import library_scan
 import main
@@ -76,6 +68,12 @@ def isolated_storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         session.commit()
     yield storage
     with Session(engine) as session:
+        # The cache is process-wide through the shared test database; leaving rows
+        # behind would make a LATER test believe its tree was already measured.
+        from sqlalchemy import text
+
+        for table in ("curator_measure", "curator_archive", "curator_assessment", "curator_pass_state"):
+            session.execute(text(f"DELETE FROM {table}"))
         session.execute(delete(ProjectAsset))
         session.execute(delete(Project))
         session.execute(delete(AssetFile))
@@ -165,36 +163,28 @@ def vault_tree(storage: Path) -> str:
 # --- the invariant ----------------------------------------------------------
 
 
-def expected_matches(candidate_key: str, path: Path, project_keys) -> List[proposal_engine.Option]:
-    """The engine's own ranking for one row, measured independently of the report."""
-    if candidate_key.lower().endswith(".zip"):
-        facts, options = _archive_ranking(path, candidate_key)
-        return options
-    facts = proposal_engine.measure(str(path), candidate_key)
-    options, _reasons, _repo = proposal_engine.propose(
-        facts, project_keys, git_timeout=bundle_service.GIT_PROBE_TIMEOUT
-    )
-    return options
+def cached_options(key: str) -> List[dict]:
+    """The engine decision the pass stored for one row; no disk, no re-ranking."""
+    with Session(engine) as session:
+        row = curator_cache.get_measure(session, key)
+    assert row is not None and row.get("decision_json"), key
+    return json.loads(row["decision_json"])["options"]
 
-
-def _archive_ranking(path: Path, key: str):
-    facts = proposal_engine.measure_archive(str(path), key)
-    options, _reasons = proposal_engine.propose_archive(facts)
-    return facts, options
 
 
 def assert_row_agrees(row: dict, options, *, expected_kind: str) -> None:
-    """One row against the engine's list, field for field and in order."""
+    """One row against the CACHED decision's list, field for field and in order."""
     assert row["key"], row
-    assert [match["shape"] for match in row["matches"]] == [option.shape for option in options], row["key"]
-    assert (
-        [match["confidence"] for match in row["matches"]]
-        == [option.confidence for option in options]
-    ), row["key"]
+    shapes = [option["shape"] if isinstance(option, dict) else option.shape for option in options]
+    confidences = [option["confidence"] if isinstance(option, dict) else option.confidence for option in options]
+    assert [match["shape"] for match in row["matches"]] == shapes, row["key"]
+    assert [match["confidence"] for match in row["matches"]] == confidences, row["key"]
     for match, option in zip(row["matches"], options, strict=True):
+        option_shape = option["shape"] if isinstance(option, dict) else option.shape
+        option_note = option.get("note") if isinstance(option, dict) else option.note
         # The one token that names which engine produced this reading.
-        assert match["rule"] == f"engine:{option.shape}"
-        creatable = option.shape in (
+        assert match["rule"] == f"engine:{option_shape}"
+        creatable = option_shape in (
             bundle_service.ARCHIVE_CREATABLE_SHAPES
             if expected_kind == "archive"
             else bundle_service.DIRECTORY_CREATABLE_SHAPES
@@ -205,10 +195,10 @@ def assert_row_agrees(row: dict, options, *, expected_kind: str) -> None:
         if not creatable:
             assert match["note"].startswith("needs arranging first: "), match["note"]
         else:
-            assert match["note"] is None or option.note == match["note"], (row["key"], match)
+            assert match["note"] is None or option_note == match["note"], (row["key"], match)
     # The row's own three wire fields ARE `matches[0]`, by construction.
-    assert row["metadata_shape"] == options[0].shape
-    assert row["confidence"] == options[0].confidence
+    assert row["metadata_shape"] == shapes[0]
+    assert row["confidence"] == confidences[0]
     assert row["detector"] == row["matches"][0]["rule"]
     # Nothing but the engine ranks: no legacy reading can be on this wire.
     for match in row["matches"]:
@@ -227,13 +217,14 @@ def test_every_row_is_recommended_by_the_engine(isolated_storage: Path) -> None:
     write_zip(isolated_storage / archive_key, {"a.stl": STL, "b.stl": STL, "c.stl": STL})
     keys[archive_key] = "archive"
 
+    curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
     report = bundle_service.build_report(limit=bundle_service.MAX_SCAN_ENTRIES)
     by_key = rows(report)
 
     assert set(by_key) == set(keys), sorted(set(by_key) ^ set(keys))
 
     for key, kind in keys.items():
-        options = expected_matches(key, isolated_storage / key, frozenset())
+        options = cached_options(key)
         assert options, key
         assert_row_agrees(by_key[key], options, expected_kind=kind)
 
@@ -280,17 +271,77 @@ def test_an_existing_project_key_reaches_the_engine_as_add_to_project(isolated_s
         )
 
     scope = f"{project_key}/pieces"
+    # A report INSIDE a project key is its own scope: the whole-root pass sees the
+    # project root as one row and stops descending, so this scope is measured on its
+    # own (which is exactly what a scoped Refresh does).
+    curator_pass.run_scope(scope, budget=curator_pass.Budget.unbounded())
     report = bundle_service.build_report(path=scope, limit=bundle_service.MAX_SCAN_ENTRIES)
     by_key = {row["key"]: row for row in report["bundles"]}
     assert len(by_key) == 2, sorted(by_key)
 
-    project_keys = bundle_service._marker_keys()
     for key, row in by_key.items():
-        options = expected_matches(key, isolated_storage / key, project_keys)
-        assert options[0].shape == "add-to-project", (key, [o.shape for o in options])
+        options = cached_options(key)
+        assert options[0]["shape"] == "add-to-project", (key, [o["shape"] for o in options])
         assert_row_agrees(row, options, expected_kind="directory")
         assert row["matches"][0]["creatable"] is False
         assert row["matches"][0]["note"].startswith("needs arranging first: ")
+
+
+def test_a_never_measured_scope_says_so_and_never_walks(isolated_storage: Path) -> None:
+    """No pass yet: an empty page with an honest banner, and no live scan."""
+    elecrow_tree(isolated_storage)
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("the read door walked the tree")
+
+    # `build_report` must not reach the live scan at all.
+    import bundle_service as service
+
+    original = service.scan_bundles
+    service.scan_bundles = refuse
+    try:
+        report = service.build_report(limit=100)
+    finally:
+        service.scan_bundles = original
+
+    assert report["bundles"] == []
+    assert report["never_measured"] is True
+    assert "not been measured" in report["coverage"]["message"]
+
+
+def test_the_cached_report_calls_the_engine_zero_times(
+    isolated_storage: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The mutation guard: bypass the cache and the report cannot answer.
+
+    `measure`, `measure_archive` and `harvest_documents` are disabled, and the live
+    scan is disabled too. A warm report must still render every row from
+    `curator_measure`, which is the whole point of the cache. Mutation: call the
+    engine from `build_report` and this raises.
+    """
+    keys = {elecrow_tree(isolated_storage), marbles_tree(isolated_storage), stagetop_tree(isolated_storage)}
+    archive_key = "import/models-only.zip"
+    write_zip(isolated_storage / archive_key, {"a.stl": STL})
+    curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+
+    calls = {"n": 0}
+
+    def refuse(*_args, **_kwargs):
+        calls["n"] += 1
+        raise AssertionError("the cached report called the engine")
+
+    monkeypatch.setattr(proposal_engine, "measure", refuse)
+    monkeypatch.setattr(proposal_engine, "measure_archive", refuse)
+    monkeypatch.setattr(proposal_engine, "harvest_documents", refuse)
+    monkeypatch.setattr(bundle_service, "scan_bundles", refuse)
+
+    report = bundle_service.build_report(limit=bundle_service.MAX_SCAN_ENTRIES)
+
+    assert calls["n"] == 0
+    offered = {row["key"] for row in report["bundles"]}
+    assert offered == keys | {archive_key}
+    assert all(row["as_of"] for row in report["bundles"])
+    assert report["never_measured"] is False
 
 
 def test_no_legacy_reading_can_reach_the_wire() -> None:

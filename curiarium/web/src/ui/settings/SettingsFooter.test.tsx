@@ -66,4 +66,16 @@ describe("SettingsFooter", () => {
 
     expect((footerText().match(/ \u00b7 /g) ?? []).length).toBe(2);
   });
+
+  it("shows the Curator's engine triple as separate facts, and omits it when unread", () => {
+    render(
+      <SettingsFooter apiUp={true} authRequired={true} engine="Curator 3 / reader 1 / rules 426f0e78" />,
+    );
+    expect(screen.getByTestId("curator-engine").textContent).toContain("Curator 3 / reader 1");
+    expect((footerText().match(/ \u00b7 /g) ?? []).length).toBe(3);
+
+    cleanup();
+    render(<SettingsFooter apiUp={true} authRequired={true} />);
+    expect(screen.queryByTestId("curator-engine")).toBeNull();
+  });
 });

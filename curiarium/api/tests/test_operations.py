@@ -1684,6 +1684,7 @@ def test_a_client_cannot_plan_the_mount_import(client: TestClient) -> None:
         "import-zip",
         "enrich",
         "regenerate-thumbs",
+        "curator-measure",
     }
 
 
@@ -1947,6 +1948,8 @@ def test_the_workflow_level_table_is_the_owner_rubric() -> None:
         # an existing row, so a contributor may stop a walk exactly as they may
         # stop a scan, and undo is `none` (`NO_UNDO_WORKFLOWS`).
         "mount-import": permissions.CONTRIBUTE,
+        # Mf-nogz: the resident pass removes nothing; it writes only its own cache.
+        "curator-measure": permissions.CONTRIBUTE,
     }
 
 
@@ -1994,6 +1997,7 @@ def test_a_declared_workflow_without_a_planner_yet_resolves_to_contribute() -> N
         "import-zip",
         "enrich",
         "regenerate-thumbs",
+        "curator-measure",
     }
     for workflow in ("relocate", "import-folder"):
         assert workflow not in operations_service.WORKFLOWS, (

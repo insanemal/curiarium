@@ -248,7 +248,7 @@ def test_a_v17_database_repairs_the_wrong_3dm_mime(tmp_path: Path) -> None:
     assert ("asset-1", "part.3dm", WRONG_MIME) in mime_rows(database_engine, "asset")
     assert ("file-1", "part.3dm", WRONG_MIME) in mime_rows(database_engine, "assetfile")
 
-    assert run_migrations(database_engine) == 19
+    assert run_migrations(database_engine) == MIGRATIONS[-1].version
     assert migration_018().name == "repair_3dm_mime"
     # Version AND name: `(18, "repair_3dm_mime")` is the pair `run_migrations`
     # compares on a re-run.
@@ -269,7 +269,7 @@ def test_re_applying_018_is_a_no_op_at_both_layers(
     seed_mime_matrix(database_engine)
     capsys.readouterr()  # drop the output of building the v17 database
 
-    assert run_migrations(database_engine) == 19
+    assert run_migrations(database_engine) == MIGRATIONS[-1].version
     first_asset_rows = mime_rows(database_engine, "asset")
     first_assetfile_rows = mime_rows(database_engine, "assetfile")
     assert set(first_asset_rows) == EXPECTED_ASSET_ROWS
@@ -278,7 +278,7 @@ def test_re_applying_018_is_a_no_op_at_both_layers(
     # Layer one: `run_migrations` sees 18 (and 19) recorded and applies nothing.
     applied_before = applied_migrations(database_engine)
     capsys.readouterr()  # drop the output of the run that applied 18 and 19
-    assert run_migrations(database_engine) == 19
+    assert run_migrations(database_engine) == MIGRATIONS[-1].version
     assert applied_migrations(database_engine) == applied_before
     assert "[migration-" not in capsys.readouterr().out
 
@@ -347,6 +347,6 @@ def test_a_v16_database_reaches_the_ledger_end_in_one_boot(tmp_path: Path) -> No
 
     # 18 runs after 17 in the same boot, and repairs what 17 left in place; 19
     # then appends the project systems column after it.
-    assert run_migrations(database_engine) == 19
+    assert run_migrations(database_engine) == MIGRATIONS[-1].version
     assert mime_rows(database_engine, "asset") == [("asset-1", "part.3dm", HONEST_MIME)]
     assert mime_rows(database_engine, "assetfile") == [("file-1", "part.3dm", HONEST_MIME)]

@@ -259,8 +259,8 @@ are in
 
 ## The route matrix
 
-Paths are FastAPI templates exactly as declared. 99 routes: 11 public, 37 read,
-21 contribute, 12 write, 18 admin.
+Paths are FastAPI templates exactly as declared. 101 routes: 11 public, 38 read,
+22 contribute, 12 write, 18 admin.
 
 The collection/instance templates are deliberately asymmetric: the collection is
 `/projects` while one project is `/project/{project_id}`, exactly like `/folders`
@@ -318,7 +318,8 @@ vs `/folder/{folder_id}`. Match on the template, not on the noun.
 | GET    | `/project/{project_id}/bundle-drift`    | asks whether a bundle project's folder has grown; one prefix SELECT over registered rows, writes nothing |
 | GET    | `/trash`                                | list the trash |
 | GET    | `/storage/capabilities`                 | read-only filesystem capability report; creates nothing |
-| GET    | `/bundles/detect`                       | dry-run report computed from disk on every read: which directories are vendor bundles and what a create would make of each; writes nothing, resolves nothing, heals nothing |
+| GET    | `/curator/status`                       | the running engine triple, the pass budgets, and the last pass's cost and coverage; a pure local read |
+| GET    | `/bundles/detect`                       | the detection report, served from the Curator cache; writes nothing, resolves nothing, heals nothing: which directories are vendor bundles and what a create would make of each; writes nothing, resolves nothing, heals nothing |
 | GET    | `/snapshots`                           | lists the snapshots this volume has; reads the provider view, creates nothing |
 | GET    | `/snapshots/{name}/browse`             | browses one snapshot read-only; creates nothing |
 | GET    | `/operations`                          | the queue, newest first, with each operation's steps, status and undo state; the server-side filters are `state`, `workflow`, `target` and `submitted_by` (plus a `limit`/`offset` page), so "the running operation for THIS archive" is one query rather than a client scan. A viewer may read what is running |
@@ -353,6 +354,7 @@ data; an operation row is not library content.
 | POST   | `/project/{project_id}/assets`              | add project memberships |
 | DELETE | `/project/{project_id}/assets`              | removes a membership row, not an asset; the bytes stay (the one DELETE with a JSON body) |
 | POST   | `/bundles/dismiss`                          | hides bundles from the report, or undoes a dismissal: one appconfig value, and it removes nothing from the library |
+| POST   | `/curator/measure`                          | enqueues a scoped Curator pass, or adopts the covering one already in flight: it writes only the Curator's own cache rows and removes nothing |
 | POST   | `/operations/plan`                          | computes a plan and writes nothing: the step list, the counts and every exclusion with its reason. The `plan_id` it returns is the only thing a submit may name |
 | POST   | `/operations`                               | queues a plan this server issued, under an idempotency key; writes a row and answers 202, the in-process runner does the work. The request body has no steps field, so a client cannot invent a step list, and the plan is recomputed at submit so a stale one is a 409. Contributing is enough because the handler refuses a data-removing workflow to a contributor (`operations_service.WORKFLOW_LEVELS`) |
 | POST   | `/operations/{operation_id}/cancel`         | a queued operation stops now; a running one is asked to stop after the step it is in completes, and its remaining steps are skipped. Cancelling removes nothing, so the row's workflow decides the level and the handler enforces it |
@@ -428,6 +430,7 @@ and undo handlers enforce.
 | `library-scan`       | contribute | no: it walks the library, registers the files it finds and stamps the ones it cannot as `missing_since`; it removes nothing, and the whole-library walk is bounded below |
 | `regenerate-thumbs`  | contribute | no: it writes only a `thumbs/*.jpg` the library was missing (`fill-gaps`, which never re-encodes one that exists) or re-encodes one stored below the current preview ceiling (`regenerate-stale`, which never fills a gap); no library file is touched, and a model's preview stays the browser's |
 | `mount-import`       | contribute | no: the boot walk registers what the mounted folder holds, copying into storage or referencing in place; it removes nothing, and no client can plan or submit it |
+| `curator-measure`    | contribute | no: it walks the tree, reads documents and archives, and writes only `curator_*` cache, history and checkpoint rows; no library file or row is touched |
 
 **Undo keeps the level of the operation it acts on (Mf-d588, 2026-11-27).**
 Not the level of the effect it turns out to have: `create-project`'s undo

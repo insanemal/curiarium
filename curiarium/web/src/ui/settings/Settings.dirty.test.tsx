@@ -6,6 +6,14 @@ import Settings from "./Settings";
 import type { AppSettings } from "../../lib/settings";
 import type { Section } from "./types";
 
+// The settings index reads the Curator engine triple from its own route
+// (Mf-nogz); this suite is about the draft guard, so the read is mocked rather
+// than allowed to escape the no-network test environment.
+vi.mock("../../lib/api/curator", () => ({
+  getCuratorStatus: vi.fn().mockResolvedValue(null),
+  engineTriple: () => null,
+}));
+
 /**
  * The draft guard.
  *

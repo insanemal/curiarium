@@ -56,11 +56,11 @@ def detect_bundles(
     include_dismissed: bool = False,
     _: Optional[AuthContext] = Depends(require_read),
 ):
-    """The whole detection report, recomputed from disk now. Writes nothing.
+    """The whole detection report, served from the Curator cache. Writes nothing.
 
-    A READ: no folder healing, no rows, no commits. `path` scopes the walk and
-    `limit` bounds the rows; the counts still describe everything found and
-    `truncated` says rows were withheld.
+    A READ: no walk, no engine call, no rows, no commits. A scope no pass has
+    measured renders as NOT MEASURED with a banner, never as an empty library;
+    `path` scopes the cached rows and `limit` bounds them.
     """
     return bundle_service.build_report(path=path, limit=limit, include_dismissed=include_dismissed)
 

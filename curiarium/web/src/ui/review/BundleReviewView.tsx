@@ -26,6 +26,8 @@ import {
   enrichActionLabel,
   selectionCountLine,
   settlingLine,
+  coverageLine,
+  NEVER_MEASURED_LINE,
   staleDismissalsLine,
   truncationLine,
 } from "./bundleQueueCopy";
@@ -471,6 +473,19 @@ export default function BundleReviewView({
         </p>
       )}
       {stale.length > 0 && <p className="review-notice">{staleDismissalsLine(stale.length)}</p>}
+      {report?.never_measured && (
+        <p className="review-notice review-never-measured" role="status">{NEVER_MEASURED_LINE}</p>
+      )}
+      {coverageLine(report?.coverage) && (
+        <p className="review-notice review-coverage">{coverageLine(report?.coverage)}</p>
+      )}
+      {canContribute && (report?.never_measured || (report?.coverage?.not_yet_visited ?? 0) > 0) && (
+        <p className="review-notice">
+          <button type="button" className="review-refresh" onClick={() => void state.measure?.()}>
+            Measure this scope
+          </button>
+        </p>
+      )}
     </>
   );
 

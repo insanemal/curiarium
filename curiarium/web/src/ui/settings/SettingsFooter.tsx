@@ -7,6 +7,9 @@ type Props = {
   apiUp?: boolean | null;
   /** `/health`'s `auth_required`; App assumes `true` until `/health` answers. */
   authRequired?: boolean;
+  /** The Curator's engine triple (`Curator 3 / reader 1 / rules 426f0e78`), a
+   *  SEPARATE fact from the product version: a rule can move without a release. */
+  engine?: string | null;
   className?: string;
 };
 
@@ -34,12 +37,14 @@ function signInFact(authRequired: boolean): string {
 export default function SettingsFooter({
   apiUp = null,
   authRequired = true,
+  engine = null,
   className,
 }: Props): ReactElement {
   return (
     <p className={cn("settings-footer", className)} data-testid="settings-footer">
       <span data-testid="app-version">{`Curiarium ${__APP_VERSION__}`}</span>
       {` \u00b7 ${apiFact(apiUp)} \u00b7 ${signInFact(authRequired)}`}
+      {engine !== null && <span data-testid="curator-engine">{` \u00b7 ${engine}`}</span>}
     </p>
   );
 }

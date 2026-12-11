@@ -133,6 +133,69 @@
     "title": "BundleCoverOut",
     "type": "object"
   },
+  "BundleCoverageOut": {
+    "description": "The honest cost/coverage sentence for the scope this report served.\n\nFour buckets, never a single \"412 of 391\" claim: `opened` (peeked), the archives\nthe pass's budget kept back, the ones the backlog has not reached, and the ones\nthis build cannot read at all (only `.zip` of the six `ARCHIVE_EXTS` is\nreadable). `message` is the sentence the queue renders, in-flight included.",
+    "properties": {
+      "archives_total": {
+        "default": 0,
+        "title": "Archives Total",
+        "type": "integer"
+      },
+      "as_of": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "As Of"
+      },
+      "in_flight": {
+        "default": false,
+        "title": "In Flight",
+        "type": "boolean"
+      },
+      "message": {
+        "default": "",
+        "title": "Message",
+        "type": "string"
+      },
+      "not_yet_visited": {
+        "default": 0,
+        "title": "Not Yet Visited",
+        "type": "integer"
+      },
+      "opened": {
+        "default": 0,
+        "title": "Opened",
+        "type": "integer"
+      },
+      "paths_measured": {
+        "default": 0,
+        "title": "Paths Measured",
+        "type": "integer"
+      },
+      "paths_total": {
+        "default": 0,
+        "title": "Paths Total",
+        "type": "integer"
+      },
+      "skipped_budget": {
+        "default": 0,
+        "title": "Skipped Budget",
+        "type": "integer"
+      },
+      "unpeekable": {
+        "default": 0,
+        "title": "Unpeekable",
+        "type": "integer"
+      }
+    },
+    "title": "BundleCoverageOut",
+    "type": "object"
+  },
   "BundleDetectCountsOut": {
     "description": "The headline numbers, computed over the rows the report actually shows.",
     "properties": {
@@ -214,6 +277,17 @@
         ],
         "title": "Archive Count"
       },
+      "as_of": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "As Of"
+      },
       "assets_total": {
         "default": 0,
         "title": "Assets Total",
@@ -245,6 +319,23 @@
         "default": "not_applicable",
         "title": "Bundle Drift State",
         "type": "string"
+      },
+      "changed_from": {
+        "anyOf": [
+          {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Changed From"
+      },
+      "changed_since_last_pass": {
+        "default": false,
+        "title": "Changed Since Last Pass",
+        "type": "boolean"
       },
       "confidence": {
         "title": "Confidence",
@@ -334,6 +425,11 @@
           }
         ],
         "title": "Existing Project Name"
+      },
+      "freshness": {
+        "default": "fresh",
+        "title": "Freshness",
+        "type": "string"
       },
       "groups": {
         "default": [],
@@ -868,6 +964,17 @@
   "BundleReportOut": {
     "description": "A dry-run view of the storage root. Reading it writes nothing.",
     "properties": {
+      "as_of": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "As Of"
+      },
       "bundles": {
         "default": [],
         "items": {
@@ -878,6 +985,20 @@
       },
       "counts": {
         "$ref": "#/components/schemas/BundleDetectCountsOut"
+      },
+      "coverage": {
+        "$ref": "#/components/schemas/BundleCoverageOut",
+        "default": {
+          "archives_total": 0,
+          "in_flight": false,
+          "message": "",
+          "not_yet_visited": 0,
+          "opened": 0,
+          "paths_measured": 0,
+          "paths_total": 0,
+          "skipped_budget": 0,
+          "unpeekable": 0
+        }
       },
       "duplicates": {
         "default": [],
@@ -896,6 +1017,22 @@
         "default": 0,
         "title": "Duplicates Total Bytes",
         "type": "integer"
+      },
+      "message": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Message"
+      },
+      "never_measured": {
+        "default": false,
+        "title": "Never Measured",
+        "type": "boolean"
       },
       "refused": {
         "default": [],
@@ -980,6 +1117,153 @@
       "confidence"
     ],
     "title": "BundleSuggestionOut",
+    "type": "object"
+  },
+  "CuratorMeasureRequest": {
+    "additionalProperties": false,
+    "description": "A scoped Refresh: enqueue (or adopt) one budgeted Curator pass.",
+    "properties": {
+      "path": {
+        "default": "",
+        "title": "Path",
+        "type": "string"
+      }
+    },
+    "title": "CuratorMeasureRequest",
+    "type": "object"
+  },
+  "CuratorMeasureResponse": {
+    "description": "The operation a Refresh resolved to, and whether it was adopted.",
+    "properties": {
+      "adopted": {
+        "title": "Adopted",
+        "type": "boolean"
+      },
+      "operation_id": {
+        "title": "Operation Id",
+        "type": "string"
+      },
+      "scope": {
+        "title": "Scope",
+        "type": "string"
+      }
+    },
+    "required": [
+      "operation_id",
+      "adopted",
+      "scope"
+    ],
+    "title": "CuratorMeasureResponse",
+    "type": "object"
+  },
+  "CuratorStatusOut": {
+    "description": "The resident Curator's own status: the engine triple, cost and coverage.\n\nThe engine's versions are separate facts from the product version: a decision\nrule can move without an app release, and an app release can move without\ninvalidating anything.",
+    "properties": {
+      "coverage": {
+        "$ref": "#/components/schemas/BundleCoverageOut",
+        "default": {
+          "archives_total": 0,
+          "in_flight": false,
+          "message": "",
+          "not_yet_visited": 0,
+          "opened": 0,
+          "paths_measured": 0,
+          "paths_total": 0,
+          "skipped_budget": 0,
+          "unpeekable": 0
+        }
+      },
+      "curator_version": {
+        "title": "Curator Version",
+        "type": "integer"
+      },
+      "doc_reader_version": {
+        "title": "Doc Reader Version",
+        "type": "integer"
+      },
+      "last_cost": {
+        "anyOf": [
+          {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Last Cost"
+      },
+      "last_finished_at": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Last Finished At"
+      },
+      "last_operation_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Last Operation Id"
+      },
+      "nightly_interval_seconds": {
+        "title": "Nightly Interval Seconds",
+        "type": "integer"
+      },
+      "pass_archives": {
+        "title": "Pass Archives",
+        "type": "integer"
+      },
+      "pass_peek_bytes": {
+        "title": "Pass Peek Bytes",
+        "type": "integer"
+      },
+      "pass_seconds": {
+        "title": "Pass Seconds",
+        "type": "integer"
+      },
+      "post_scan_enabled": {
+        "title": "Post Scan Enabled",
+        "type": "boolean"
+      },
+      "rule_set_stamp": {
+        "title": "Rule Set Stamp",
+        "type": "string"
+      },
+      "scopes": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "title": "Scopes",
+        "type": "array"
+      },
+      "vocab_revision": {
+        "title": "Vocab Revision",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "curator_version",
+      "doc_reader_version",
+      "rule_set_stamp",
+      "vocab_revision",
+      "pass_seconds",
+      "pass_archives",
+      "pass_peek_bytes",
+      "nightly_interval_seconds",
+      "post_scan_enabled"
+    ],
+    "title": "CuratorStatusOut",
     "type": "object"
   }
 }

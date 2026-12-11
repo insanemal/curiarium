@@ -34,6 +34,7 @@ import asset_file_service
 import asset_service
 import audit
 import bundle_service
+import curator_pass
 import db
 import entry_policy
 import library_scan
@@ -52,6 +53,35 @@ STL_BYTES = b"solid cube\nendsolid cube\n"
 
 
 # --- infrastructure ---------------------------------------------------------
+
+
+_UNCACHED_BUILD_REPORT = bundle_service.build_report
+
+
+@pytest.fixture(autouse=True)
+def _warm_curator_cache(monkeypatch: pytest.MonkeyPatch):
+    """The detect route is a cache read (Mf-nogz); measure the tree first."""
+
+    def warm_build_report(**kwargs):
+        try:
+            curator_pass.run_scope(kwargs.get("path", "") or "", budget=curator_pass.Budget.unbounded())
+        except (ValueError, FileNotFoundError, OSError):
+            pass
+        return _UNCACHED_BUILD_REPORT(**kwargs)
+
+    monkeypatch.setattr(bundle_service, "build_report", warm_build_report)
+    from sqlalchemy import text as _text
+
+    try:
+        with Session(engine) as session:
+            for table in ("curator_measure", "curator_archive", "curator_assessment", "curator_pass_state"):
+                session.execute(_text(f"DELETE FROM {table}"))
+            session.commit()
+    except Exception:
+        # This file's own fixture migrates after ours; nothing to clean yet.
+        pass
+    yield
+
 
 
 def truncate_accounts() -> None:

@@ -27,6 +27,7 @@ from sqlmodel import Session, select
 import asset_file_service
 import asset_service
 import bundle_service
+import curator_pass
 import db
 import folder_paths
 import library_scan
@@ -186,6 +187,8 @@ def backfill() -> Dict[str, str]:
 def scan() -> library_scan.ScanState:
     state = library_scan.scan_storage_root()
     assert state.failed == 0, state.errors
+    # The report is a cache read now (Mf-nogz); measure what the scan registered.
+    curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
     return state
 
 

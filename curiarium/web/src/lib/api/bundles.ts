@@ -168,6 +168,35 @@ export type BundleImage = {
   thumb_url: string | null;
 };
 
+/** Why a cached row is or is not current. The cache-era vocabulary (Mf-nogz):
+ *  `fresh` is the normal answer; the `stale-*` values name the one thing that
+ *  moved; `never-measured` means no pass has decided this path yet. */
+export type BundleFreshness =
+  | "fresh"
+  | "stale-fingerprint"
+  | "stale-reader"
+  | "stale-options"
+  | "stale-curator"
+  | "stale-rules"
+  | "stale-vocab"
+  | "never-measured";
+
+/** The price and coverage of the pass that filled the cache. Four buckets, never
+ *  a single completeness claim: opened / skipped by budget / not yet visited /
+ *  unpeekable (only `.zip` is readable). `message` is the server's sentence. */
+export type BundleCoverage = {
+  archives_total: number;
+  opened: number;
+  skipped_budget: number;
+  not_yet_visited: number;
+  unpeekable: number;
+  paths_total: number;
+  paths_measured: number;
+  as_of: string | null;
+  in_flight: boolean;
+  message: string;
+};
+
 /** One detected bundle. `status` and `confidence` are orthogonal. */
 export type BundleDetectItem = {
   key: string;
@@ -260,6 +289,14 @@ export type BundleDetectItem = {
   bundle_drift_state?: string;
   bundle_drift_count?: number | null;
   dismissed: boolean;
+  // --- Curator cache metadata (Mf-nogz) --------------------------------------
+  // Optional because a payload from before the cache omits them. `as_of` is the
+  // pass instant; `freshness` is why it may be stale; the changed pair is the
+  // moment a person wants to look. Absent means "the server did not say".
+  as_of?: string | null;
+  freshness?: BundleFreshness;
+  changed_since_last_pass?: boolean;
+  changed_from?: Record<string, unknown> | null;
 };
 
 export type BundleDetectCounts = {
@@ -315,6 +352,13 @@ export type BundleReport = {
   rule_set?: BundleRuleSet;
   /** Every path the walk refused to offer, or omitted when the server did not say. */
   refused?: BundleRefusal[];
+  /** The cache pass's own coverage and cost. Optional for old payloads. */
+  coverage?: BundleCoverage;
+  /** True when no pass has covered this scope: the queue must say so, never
+   *  render "no projects here". */
+  never_measured?: boolean;
+  as_of?: string | null;
+  message?: string | null;
 };
 
 export type BundleReportQuery = {

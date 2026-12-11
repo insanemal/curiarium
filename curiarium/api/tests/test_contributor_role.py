@@ -487,4 +487,4 @@ def test_a_contributor_action_is_audited_with_the_contributor_role(client: TestC
     assert audit.ROUTE_ACTIONS[("POST", "/upload")] == (audit.ASSET_CREATE,)
     assert audit.assert_audit_coverage() is audit.ROUTE_ACTIONS
     assert len(audit.ROUTE_ACTIONS) == 43
-    assert len(audit.EXEMPT_ROUTES) == 15
+    assert len(audit.EXEMPT_ROUTES) == 16

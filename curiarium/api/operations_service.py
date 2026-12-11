@@ -129,6 +129,7 @@ WORKFLOWS = (
     "import-zip",
     "enrich",
     "regenerate-thumbs",
+    "curator-measure",
 )
 
 # The two shapes a split can enact, and the one it defaults to.
@@ -173,6 +174,9 @@ WORKFLOW_LEVELS: dict[str, str] = {
     # whole-library case is bounded by the folder scope, not a cooldown: a fill is
     # idempotent, so a second one is a zero-step plan.
     "regenerate-thumbs": permissions.CONTRIBUTE,
+    # The Curator pass removes nothing: it walks, reads, and writes only its own
+    # cache/history rows. CONTRIBUTE by the owner's rubric (Mf-nogz).
+    "curator-measure": permissions.CONTRIBUTE,
     # The mount import is submitted by the SERVER at boot, never by a client: it is
     # deliberately absent from `WORKFLOWS` so `build_plan`/`decode_plan_id` refuse
     # it, and "can the server walk an arbitrary path" stays unanswerable. The row
@@ -238,7 +242,7 @@ UNDO_SUPERSEDED = "superseded"
 # gets. A thumbnail fill's undo would have to delete the `thumbs/*.jpg` files it
 # wrote, which is derived data nobody wants an undo to remove. The set is the seam
 # a later ticket adds a workflow to.
-NO_UNDO_WORKFLOWS = frozenset({"mount-import", "regenerate-thumbs"})
+NO_UNDO_WORKFLOWS = frozenset({"mount-import", "regenerate-thumbs", "curator-measure"})
 
 
 def undo_state_after(workflow: str, done_count: int) -> str:
@@ -369,6 +373,8 @@ def build_plan(session: Session, workflow: str, target: str, params: Optional[di
         steps, review, declared = _plan_enrich(session, normalized, params or {})
     elif workflow == "regenerate-thumbs":
         steps, review, declared = _plan_regenerate_thumbs(session, normalized, params or {})
+    elif workflow == "curator-measure":
+        steps, review, declared = _plan_curator_measure(session, normalized, params or {})
     else:  # pragma: no cover - decode/`WORKFLOWS` refuse this before it can be built
         raise HTTPException(status_code=400, detail=f"unknown workflow {workflow!r}")
     digest = plan_digest(intent, steps, review)
@@ -2652,6 +2658,64 @@ def _plan_enrich(session: Session, target: str, params: dict) -> Tuple[list, dic
     return steps, review, keys
 
 
+def _plan_curator_measure(session: Session, target: str, params: dict) -> Tuple[list, dict, List[str]]:
+    """The `curator-measure` planner: one budgeted pass over a scope.
+
+    The target is the scope, normalised by the scan's own ``normalise_scope`` so
+    ``''`` is the whole library and a folder names exactly what a folder scan
+    would walk. The plan never walks and never measures: the pass IS the operation
+    and a second walk at plan time would double the cost and make the digest depend
+    on the disk.
+
+    ``resume_token`` is the only param, and it is the previous pass's checkpoint.
+    A continuation is a NEW operation with a deterministic idempotency key derived
+    from this token, so two triggers for the same resume point are one row.
+    """
+    unknown = set(params) - {"resume_token"}
+    if unknown:
+        raise HTTPException(
+            status_code=400,
+            detail=f"a curator pass takes only a `resume_token` param: {sorted(unknown)} are not part of this workflow",
+        )
+    try:
+        scope = library_scan.normalise_scope(target or "")
+    except library_scan.ScanScopeError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    if scope and not (Path(library_scan.STORAGE) / scope).is_dir():
+        raise HTTPException(
+            status_code=409,
+            detail=f"no folder {scope!r} in the library: nothing was planned",
+        )
+    steps = [
+        {
+            "index": 0,
+            "op": "curator-measure",
+            "summary": (
+                f"measure {scope or 'the whole library'}: reuse fresh rows, re-measure only "
+                "what moved, and peek the archives the queue has not seen"
+            ),
+            "args": {"scope": scope},
+        }
+    ]
+    review = {
+        "workflow": "curator-measure",
+        "target": scope,
+        "moves": 0,
+        "creates": 0,
+        "adopts": 0,
+        "deletes": 0,
+        "members": 0,
+        "groups": [],
+        "cover": None,
+        "excluded": [],
+        "existing_project_id": None,
+        "existing_project_name": None,
+        "move_list": [],
+        "projects": [],
+    }
+    return steps, review, [scope]
+
+
 # Submit -----------------------------------------------------------------------
 
 
@@ -2793,6 +2857,95 @@ def submit(
         submitted_by=submitted_by,
         submitted_by_id=submitted_by_id,
     )
+
+
+def _scope_covers(running: str, requested: str) -> bool:
+    """Whether an in-flight pass at ``running`` already covers ``requested``.
+
+    The empty scope is the whole library and covers everything. A sub-scope does
+    NOT cover its root or a sibling, which is the amendment's second direction: a
+    root request while a sub-scope runs queues behind the path lock instead of
+    adopting a pass that will not measure the rest of the tree.
+    """
+    return running == "" or running == requested or requested.startswith(running + "/")
+
+
+def submit_curator_measure(
+    scope: str,
+    *,
+    reason: str,
+    resume_token: Optional[str] = None,
+) -> Tuple[Operation, bool]:
+    """Submit (or adopt) one Curator pass, from the server rather than a client.
+
+    Adoption is one-directional and that direction is the point: an in-flight ROOT
+    pass adopts a sub-scope Refresh; a root request while a SUB-SCOPE runs does not
+    adopt and is queued, where the prefix path lock serialises it. The idempotency
+    key is deterministic for a resume point, so a retriggered continuation is the
+    same row; a fresh trigger names its reason and the day so a nightly pass is a
+    new row every night rather than an answer forever.
+    """
+    with Session(engine) as session:
+        in_flight = list(
+            session.exec(
+                select(Operation)
+                .where(Operation.workflow == "curator-measure")
+                .where(Operation.status.in_((STATUS_QUEUED, STATUS_RUNNING, STATUS_CANCELLING)))
+                .order_by(Operation.created_at.desc(), Operation.id.desc())
+            )
+        )
+        for operation in in_flight:
+            if _scope_covers(operation.target or "", scope):
+                return operation, False
+        plan = build_plan(session, "curator-measure", scope, {"resume_token": resume_token} if resume_token else {})
+        if resume_token:
+            bucket = resume_token
+        else:
+            # A trigger is deterministic for the PASS IT FOLLOWS, not forever: the
+            # newest finished pass for this scope anchors the key, so a retry of
+            # the same trigger is one row and the next night's/post-scan's pass is
+            # genuinely a new one. A reason-only key made the first nightly pass
+            # the last one ever queued.
+            latest = session.exec(
+                select(Operation)
+                .where(Operation.workflow == "curator-measure")
+                .where(Operation.target == scope)
+                .where(Operation.status.in_((STATUS_DONE, STATUS_FAILED, STATUS_CANCELLED)))
+                .order_by(Operation.finished_at.desc(), Operation.id.desc())
+            ).first()
+            anchor = (latest.finished_at if latest is not None and latest.finished_at else "initial")
+            bucket = f"{reason}-{anchor.replace(':', '').replace('+', '')}"
+        key = f"curator-measure:{scope}:{bucket}"
+        existing = session.exec(select(Operation).where(Operation.idempotency_key == key)).first()
+        if existing is not None:
+            return existing, False
+        return insert_operation(
+            session,
+            plan,
+            key,
+            ctx=audit.system_context(),
+            submitted_by="system",
+            submitted_by_id=None,
+        )
+
+
+def curator_measure_due(interval_seconds: int) -> bool:
+    """One cheap query: has a DONE pass finished inside the nightly interval?"""
+    with Session(engine) as session:
+        latest = session.exec(
+            select(Operation)
+            .where(Operation.workflow == "curator-measure")
+            .where(Operation.status == STATUS_DONE)
+            .order_by(Operation.finished_at.desc(), Operation.id.desc())
+        ).first()
+    if latest is None or not latest.finished_at:
+        return True
+    try:
+        finished = datetime.fromisoformat(latest.finished_at)
+        current = datetime.fromisoformat(now())
+    except ValueError:
+        return True
+    return (current - finished).total_seconds() >= interval_seconds
 
 
 def submit_mount_import() -> Tuple[Operation, bool]:

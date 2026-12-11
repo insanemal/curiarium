@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict
 __all__ = [
   "BundleArchiveOut",
   "BundleCoverCandidateOut",
+  "BundleCoverageOut",
   "BundleCoverOut",
   "BundleDetectCountsOut",
   "BundleDetectItemOut",
@@ -31,6 +32,9 @@ __all__ = [
   "BundleReportOut",
   "BundleRuleSetOut",
   "BundleSuggestionOut",
+  "CuratorMeasureRequest",
+  "CuratorMeasureResponse",
+  "CuratorStatusOut",
 ]
 
 
@@ -272,6 +276,37 @@ class BundleDetectItemOut(BaseModel):
   provenance: Optional[BundleProvenanceOut] = None
   cover_candidates: List[BundleCoverCandidateOut] = []
   images: List[BundleImageOut] = []
+  # --- Curator cache metadata (Mf-nogz) --------------------------------------
+  # ADDITIVE and defaulted, so a pre-existing payload still validates. `as_of` is
+  # the pass instant the cached decision was taken; `freshness` says why it is or
+  # is not current (`fresh`, `stale-curator`, ..., `never-measured`); the two
+  # changed fields are the moment a person wants to look - the decision flipped
+  # since the previous pass and this row says what it changed from.
+  as_of: Optional[str] = None
+  freshness: str = "fresh"
+  changed_since_last_pass: bool = False
+  changed_from: Optional[dict] = None
+
+
+class BundleCoverageOut(BaseModel):
+  """The honest cost/coverage sentence for the scope this report served.
+
+  Four buckets, never a single "412 of 391" claim: `opened` (peeked), the archives
+  the pass's budget kept back, the ones the backlog has not reached, and the ones
+  this build cannot read at all (only `.zip` of the six `ARCHIVE_EXTS` is
+  readable). `message` is the sentence the queue renders, in-flight included.
+  """
+
+  archives_total: int = 0
+  opened: int = 0
+  skipped_budget: int = 0
+  not_yet_visited: int = 0
+  unpeekable: int = 0
+  paths_total: int = 0
+  paths_measured: int = 0
+  as_of: Optional[str] = None
+  in_flight: bool = False
+  message: str = ""
 
 
 class BundleDetectCountsOut(BaseModel):
@@ -332,6 +367,15 @@ class BundleReportOut(BaseModel):
   # Every path the walk refused to offer, one reason each. An empty list is a
   # legitimate answer ("nothing was refused"), never an omission.
   refused: List[BundleRefusalOut] = []
+  # --- Curator cache metadata (Mf-nogz) --------------------------------------
+  # The coverage the pass recorded for this scope. Defaulted so a pre-existing
+  # payload still validates; the cached door always emits it.
+  coverage: BundleCoverageOut = BundleCoverageOut()
+  # True when no pass has covered the scope (or the cold bootstrap ran). The client
+  # must render the banner, never "no projects here".
+  never_measured: bool = False
+  as_of: Optional[str] = None
+  message: Optional[str] = None
 
 
 class BundleDismissRequest(BaseModel):
@@ -347,3 +391,42 @@ class BundleDismissResponse(BaseModel):
 
   dismissed: List[str] = []
   stale_dismissals: List[str] = []
+
+
+class CuratorMeasureRequest(BaseModel):
+  """A scoped Refresh: enqueue (or adopt) one budgeted Curator pass."""
+
+  model_config = ConfigDict(extra="forbid")
+  path: str = ""
+
+
+class CuratorMeasureResponse(BaseModel):
+  """The operation a Refresh resolved to, and whether it was adopted."""
+
+  operation_id: str
+  adopted: bool
+  scope: str
+
+
+class CuratorStatusOut(BaseModel):
+  """The resident Curator's own status: the engine triple, cost and coverage.
+
+  The engine's versions are separate facts from the product version: a decision
+  rule can move without an app release, and an app release can move without
+  invalidating anything.
+  """
+
+  curator_version: int
+  doc_reader_version: int
+  rule_set_stamp: str
+  vocab_revision: int
+  pass_seconds: int
+  pass_archives: int
+  pass_peek_bytes: int
+  scopes: List[str] = []
+  nightly_interval_seconds: int
+  post_scan_enabled: bool
+  coverage: BundleCoverageOut = BundleCoverageOut()
+  last_operation_id: Optional[str] = None
+  last_finished_at: Optional[str] = None
+  last_cost: Optional[dict] = None

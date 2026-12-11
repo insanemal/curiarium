@@ -10,6 +10,7 @@ import {
   type BundleEnrichItemResult,
   type BundleReport,
 } from "../../lib/api/bundles";
+import { measureScope as enqueueCuratorMeasure } from "../../lib/api/curator";
 import { UnauthorizedError } from "../../lib/api/http";
 import type { ArchiveExtractResult } from "../../lib/api/imports";
 import { settleAfterExtract, type SettleOutcome } from "../../lib/scanSettle";
@@ -30,6 +31,10 @@ export type BundleDetectState = {
   refresh: () => Promise<void>;
   dismiss: (keys: string[], dismissed: boolean) => Promise<void>;
   enrich: (keys: string[], options?: { refresh?: boolean }) => Promise<void>;
+  /** Enqueue a scoped Curator pass (or adopt the covering one). This is the
+   *  cache Refresh, not a report refetch: the pass runs through the ledger and
+   *  the next report read sees what it committed. */
+  measure?: (path?: string) => Promise<void>;
   /** A line about the last enrichment that is news rather than a failure. */
   notice: string | null;
   afterExtract: (results: ArchiveExtractResult[]) => Promise<SettleOutcome>;
@@ -282,6 +287,24 @@ export function useBundleDetect({ enabled, onUnauthorized }: Props): BundleDetec
     [waitAfterExtract, refresh],
   );
 
+  const measure = React.useCallback(
+    async (path = "") => {
+      if (!enabled) return;
+      setBusy(true);
+      try {
+        await enqueueCuratorMeasure(path);
+        setError(null);
+        setNotice("A Curator pass is queued. The queue updates as it commits.");
+      } catch (err) {
+        if (err instanceof UnauthorizedError) onUnauthorized?.();
+        setError("The Curator pass could not be queued.");
+      } finally {
+        setBusy(false);
+      }
+    },
+    [enabled, onUnauthorized],
+  );
+
   return {
     report,
     // Before the first report arrives there is nothing to show yet, so report
@@ -293,6 +316,7 @@ export function useBundleDetect({ enabled, onUnauthorized }: Props): BundleDetec
     refresh,
     dismiss,
     enrich,
+    measure,
     notice,
     afterExtract,
     waitAfterExtract,

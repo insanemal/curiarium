@@ -4,7 +4,11 @@ import type { BundleDetectItem, BundleMatch } from "../../lib/api/bundles";
 import type { ArchiveExtractResult } from "../../lib/api/imports";
 import { createdProjectLine } from "./bundleRows";
 import {
+  NEVER_MEASURED_LINE,
   PRIMARY_LABELS,
+  changedSinceLastPassLine,
+  coverageLine,
+  freshnessLine,
   SETTLE_TIMEOUT_LINE,
   detectedLine,
   enrichActionLabel,
@@ -275,5 +279,36 @@ describe("the queue's plain lines", () => {
     expect(selectionCountLine(0)).toBe("No bundles selected");
     expect(selectionCountLine(1)).toBe("1 bundle selected");
     expect(selectionCountLine(3)).toBe("3 bundles selected");
+  });
+});
+
+describe("the cache-era lines (Mf-nogz)", () => {
+  it("says a never-measured scope is pending, never that it is empty", () => {
+    expect(NEVER_MEASURED_LINE).toContain("has not been measured");
+    expect(NEVER_MEASURED_LINE).toContain("queue fills in");
+  });
+
+  it("reports the pass's own coverage sentence and its four buckets", () => {
+    expect(
+      coverageLine({
+        message: "3 of 5 archive(s) peeked, 1 not yet visited, 1 unpeekable (only .zip is readable)",
+        in_flight: true,
+      }),
+    ).toContain("3 of 5");
+    expect(coverageLine(undefined)).toBeNull();
+  });
+
+  it("marks each stale reason in words, and says nothing for a fresh row", () => {
+    expect(freshnessLine(makeRow())).toBeNull();
+    expect(freshnessLine(makeRow({ freshness: "stale-fingerprint" }))).toContain("changed on disk");
+    expect(freshnessLine(makeRow({ freshness: "stale-vocab" }))).toContain("vocabulary");
+    expect(freshnessLine(makeRow({ freshness: "never-measured" }))).toContain("not been measured");
+  });
+
+  it("flags a decision that flipped since the last pass", () => {
+    expect(changedSinceLastPassLine(makeRow())).toBeNull();
+    expect(changedSinceLastPassLine(makeRow({ changed_since_last_pass: true }))).toContain(
+      "changed since the last pass",
+    );
   });
 });

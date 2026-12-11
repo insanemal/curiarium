@@ -31,6 +31,7 @@ import pytest
 
 import bundle_serialize
 import bundle_service
+import curator_pass
 import main
 import proposal_engine
 import routers
@@ -152,6 +153,9 @@ def storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
     monkeypatch.setattr(bundle_service, "STORAGE", root)
     run_migrations(engine)
+    # The service report is a cache read now (Mf-nogz); the corpus is measured
+    # once here. A test that changes the tree measures it again where it matters.
+    curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
     return root
 
 
