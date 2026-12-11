@@ -399,10 +399,24 @@ describe("the shell's keyboard pass (AC-4)", () => {
     // Brand, the work chip, and the account trigger: three stops in the bar's
     // own order, and no dead control among them. The account panel is closed,
     // so its theme/density/Log out controls add no stops here.
-    expect(stops.map(element => element.tagName)).toEqual(["A", "BUTTON", "BUTTON"]);
+    //
+    // The chip is an anchor now, so its tab stop AND its Enter activation come
+    // from the router: `@testing-library/user-event` is NOT a dependency here
+    // and jsdom does not synthesise a click from Enter on an anchor, so
+    // `fireEvent.keyDown(anchor, { key: "Enter" })` would pass while asserting
+    // nothing. The honest assertion is that this stop IS
+    // `<a href="/review/operations">`; activation is covered by
+    // `Router.test.tsx`'s existing "renders a real href" / "navigates on a
+    // plain left click" cases.
+    expect(stops.map(element => element.tagName)).toEqual(["A", "A", "BUTTON"]);
     expect(stops[0].getAttribute("href")).toBe("/library");
     expect(stops[1].className).toBe("work-chip");
+    expect(stops[1].getAttribute("href")).toBe("/review/operations");
     expect(stops[1].textContent).toBe("No work running");
+    // No button wears the chip's name any more: the disclosure is gone.
+    expect(within(statusBar()).queryAllByRole("button", { name: "No work running" })).toHaveLength(
+      0,
+    );
     expect(stops[2].getAttribute("aria-label")).toBe("Account: admin");
     expect(stops[2].className).toBe("account-btn");
 

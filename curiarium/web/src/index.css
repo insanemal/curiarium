@@ -379,18 +379,16 @@ html[data-density="compact"] {
 }
 
 /* §7 row 2's one variable: how far a popover starts from its final place,
-   SIGNED by the side it opened on (`data-side`, emitted by `MenuSurface`, `Menu`
-   and the work panel from markup - the sheet cannot know which way a
-   `position: fixed` box was placed). A box that opens UPWARD starts 4px low and
-   rises into place, so its value is positive; one that opens downward starts 4px
-   high. These two rules live outside `@layer components` on purpose: Tailwind
-   re-emits a components-layer rule that holds only custom properties as a
-   utilities-layer duplicate, and a second copy of this value is one more thing to
-   keep in step. */
-.menu[data-side="above"],
-.active-work-panel[data-side="above"] { --mv-menu-enter-y: 4px; }
-.menu[data-side="below"],
-.active-work-panel[data-side="below"] { --mv-menu-enter-y: -4px; }
+   SIGNED by the side it opened on (`data-side`, emitted by `MenuSurface` and
+   `Menu` from markup - the sheet cannot know which way a `position: fixed` box
+   was placed). A box that opens UPWARD starts 4px low and rises into place, so
+   its value is positive; one that opens downward starts 4px high. These two
+   rules live outside `@layer components` on purpose: Tailwind re-emits a
+   components-layer rule that holds only custom properties as a utilities-layer
+   duplicate, and a second copy of this value is one more thing to keep in
+   step. */
+.menu[data-side="above"] { --mv-menu-enter-y: 4px; }
+.menu[data-side="below"] { --mv-menu-enter-y: -4px; }
 
 body {
   background: var(--mv-surface-0);
@@ -1030,7 +1028,6 @@ html, body, #root { height: 100%; }
   }
 
   .status-bar-work { @apply flex shrink-0 items-center gap-1.5; }
-  .work-cluster { @apply relative flex shrink-0 items-center; }
 
   /* The work chip: one control that says what is happening now. The dot is
      decoration, the text is the state, and the tone is a class (idle, running,
@@ -1051,9 +1048,6 @@ html, body, #root { height: 100%; }
   .work-chip.is-running .dot { background: var(--mv-accent); box-shadow: 0 0 0 3px var(--mv-accent-soft); }
   .work-chip.is-failed { color: var(--mv-danger); border-color: var(--mv-danger); background: var(--mv-danger-soft); }
   .work-chip.is-failed .dot { background: var(--mv-danger); }
-
-  /* The one door to the queue: the first row of the panel the chip opens. */
-  .work-panel-link { @apply inline-flex items-center; height: 26px; font-size: 12px; font-weight: 500; color: var(--mv-accent); }
 
   .status-bar-account {
     @apply relative shrink-0;
@@ -1320,19 +1314,6 @@ html, body, #root { height: 100%; }
   .status-bar-identity {
     @apply inline-flex min-w-0 items-center gap-1.5 text-[12px] font-medium;
     color: var(--mv-text-muted);
-  }
-
-  /* The non-modal active-work panel the chip opens. Fixed, so it takes no space
-     in the bar and cannot reflow the shell when it appears; z-index 20 stays
-     under the rail sheet (50) and its scrim (40). */
-  .active-work-panel {
-    @apply fixed z-20 flex flex-col gap-2 rounded-lg border p-3 shadow-xl;
-    inset-block-end: 1rem;
-    inset-inline-end: 1rem;
-    max-width: min(22rem, calc(100vw - 2rem));
-    color: var(--mv-text);
-    border-color: var(--mv-border-strong);
-    background: var(--mv-panel-strong);
   }
 
   /* The Review destination's queue selector. The row is a tablist, so the
@@ -2656,14 +2637,8 @@ html, body, #root { height: 100%; }
      IT OPENS ON, so a menu that hangs below its trigger arrives downward and one
      that flips above arrives upward. The side is the markup's (`data-side`), and
      `--mv-menu-enter-y` - the start offset, signed by that side - is declared
-     with the motion tokens at the top of this file.
-
-     `.active-work-panel` is the same shape of surface - a non-modal panel that
-     appears from its chip - so it joins the rule rather than animating at a
-     second speed. It is anchored to the bottom of the viewport, so its honest
-     side is "above". */
-  .menu,
-  .active-work-panel { animation: menu-in var(--mv-dur-med) var(--mv-ease); }
+     with the motion tokens at the top of this file. */
+  .menu { animation: menu-in var(--mv-dur-med) var(--mv-ease); }
   @keyframes menu-in {
     from { opacity: 0; transform: translateY(var(--mv-menu-enter-y)); }
     to { opacity: 1; transform: none; }

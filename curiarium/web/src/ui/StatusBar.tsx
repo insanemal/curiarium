@@ -17,8 +17,6 @@ type Props = {
   /** `null` until `/health` answers; `false` renders "API unreachable". */
   apiUp: boolean | null;
   activeWork: ActiveWorkState;
-  workOpen: boolean;
-  onToggleWork: () => void;
   narrow: boolean;
   drawerOpen: boolean;
   onToggleDrawer: () => void;
@@ -40,8 +38,7 @@ function showsWorkCluster(role: Role | null, activeWork: ActiveWorkState): boole
 /**
  * The shell's single header landmark. Three controls, in this order: the
  * wordmark on the left, the work chip in the middle (the chip IS the Operations
- * door - opening it reveals "Open Operations queue"), and ONE account control on
- * the right.
+ * door - one click lands on the queue), and ONE account control on the right.
  *
  * The rule behind that shape: a bar is for STATE and WORK, not for commands.
  * Commands live where their object is, so "Scan library" sits in the Library
@@ -56,11 +53,12 @@ function showsWorkCluster(role: Role | null, activeWork: ActiveWorkState): boole
  * say. A destination renders its own location through `ui/Breadcrumbs.tsx`, so
  * the trail sits with the page it describes and cannot disagree with it.
  *
- * The work chip is a button, not a link: it opens a non-modal panel whose first
- * row is the one door to `/review/operations` (a Review tab - decision 7). The
- * cluster mounts only when the resolved role may see Operations or work is
- * active, using the same `resolveQueue` step the route takes, so an unknown
- * (`null`) role sees no phantom gap.
+ * The work chip is a link, not a button: it lands on `/review/operations` (a
+ * Review tab - decision 7) in one click, and opens no panel, so there is no
+ * second door and no `aria-expanded` anywhere in the bar. The cluster mounts
+ * only when the resolved role may see Operations or work is active, using the
+ * same `resolveQueue` step the route takes, so an unknown (`null`) role sees no
+ * phantom gap.
  *
  * Role gates, stated once: identity, theme, density and Log out are SESSION
  * surfaces - they are not writes, so a viewer keeps them behind the account
@@ -86,8 +84,6 @@ export default function StatusBar(props: Props): ReactElement {
     onThemeChange,
     apiUp,
     activeWork,
-    workOpen,
-    onToggleWork,
     narrow,
     drawerOpen,
     onToggleDrawer,
@@ -117,7 +113,7 @@ export default function StatusBar(props: Props): ReactElement {
       <span className="topbar-spacer" aria-hidden="true" />
       {showWorkCluster && (
         <div className="status-bar-work">
-          <ActiveWorkChip state={activeWork} open={workOpen} onToggle={onToggleWork} />
+          <ActiveWorkChip state={activeWork} />
         </div>
       )}
       <AccountControl
