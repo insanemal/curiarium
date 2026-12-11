@@ -160,7 +160,12 @@ failed the whole batch with `FOREIGN KEY constraint failed` — measured, not
 theorised: Accept was a 500 for any library that had associated a system with a
 publisher. The merge now re-points every such system at the winner and journals each
 one INSIDE the same batch, so "a merge records which rows it re-pointed" is literally
-true and undo puts the association back where it was. The same branch now also deletes
+true and undo puts the association back where it was. Those two halves meet in one
+case: a merge that keeps the LOSER's spelling leaves undo unable to re-create the row
+it was aimed at, and an undo that re-pointed the system anyway would sail past its own
+skip report and die on the foreign key at the commit. So an association whose maker
+this undo could not restore is skipped and reported beside it, and the system keeps
+pointing at the winner that still exists. The same branch now also deletes
 the rows holding a spelling before the winner takes it, because choosing the loser's
 spelling as the surviving name used to collide on the unique `canonical_name` index in
 one flush.

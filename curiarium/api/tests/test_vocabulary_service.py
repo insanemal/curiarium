@@ -851,6 +851,65 @@ def test_a_maker_merge_re_points_the_systems_that_pointed_at_the_loser() -> None
     assert library.system_makers[GRID.casefold()] == "vellmoor studio"
 
 
+def test_an_undo_that_cannot_restore_the_loser_leaves_the_system_where_the_merge_put_it() -> None:
+    """A re-pointed system may only name a maker the same undo actually put back.
+
+    The two halves of this batch meet here: the merge re-points `system.maker_id` and
+    journals it, and the same batch lets the operator choose the LOSER's spelling as
+    the surviving name. Undoing that merge cannot re-create the loser - its spelling is
+    now the winner's - so `undo` reports it and moves on. It must ALSO decline to aim
+    the system back at a maker that no longer exists: `system.maker_id` is a FOREIGN
+    KEY with `PRAGMA foreign_keys=ON`, so the restore used to reach the commit and die
+    with `IntegrityError: FOREIGN KEY constraint failed`, answering the operator's undo
+    with a 500 and leaving the batch half-answered.
+
+    Mutation: restore the association unconditionally and this test raises instead of
+    reporting, which is exactly the 500 the journal's own promise ("a row is skipped,
+    never guessed at") forbids.
+    """
+    _decide({"action": "add", "kind": "maker", "canonical_name": "Vellmoor Forge"})
+    _decide({"action": "add", "kind": "maker", "canonical_name": "Vellmoor Studio"})
+    _decide({
+        "action": "add", "kind": "system", "canonical_name": GRID, "maker": "Vellmoor Studio",
+    })
+    winner_id = _row_id("maker", "Vellmoor Forge")
+    loser_id = _row_id("maker", "Vellmoor Studio")
+    with Session(engine) as session:
+        system_id = int(session.exec(select(models.VocabularySystem)).one().id or 0)
+
+    # The operator keeps the LOSER's spelling, so the winner takes the name the loser
+    # still holds and an undo can no longer re-create it.
+    merged = _decide({
+        "action": "merge", "kind": "maker", "ids": [winner_id, loser_id],
+        "canonical_name": "Vellmoor Studio",
+    })
+
+    with Session(engine) as session:
+        restored = vocabulary_service.undo(session, _ctx(), merged["batch"], actor="operator")
+    assert restored["restored"] == 1, "only the winner's before-state was replayed"
+    assert {entry["id"] for entry in restored["skipped"]} == {loser_id, system_id}, (
+        "the loser (reported twice: the batch journals its update AND its delete) and the "
+        "association that depended on it"
+    )
+    assert sum(1 for entry in restored["skipped"] if entry["id"] == loser_id) == 2, (
+        "the batch journals the loser TWICE - its update and its delete - and neither "
+        "can be replayed"
+    )
+    association = [
+        entry for entry in restored["skipped"] if entry["id"] == system_id
+    ]
+    assert len(association) == 1
+    assert "association is left where the batch put it" in association[0]["reason"]
+    assert all(entry["reason"] for entry in restored["skipped"]), "every skip says why"
+    with Session(engine) as session:
+        assert session.get(models.VocabularyMaker, loser_id) is None
+        still_there = session.get(models.VocabularySystem, system_id)
+        assert still_there is not None
+        assert still_there.maker_id == winner_id, (
+            "the system keeps pointing at the maker that exists, not at a dangling id"
+        )
+
+
 def test_merging_onto_a_spelling_the_loser_holds_does_not_collide() -> None:
     """The surviving row takes its new spelling only AFTER the loser is deleted.
 

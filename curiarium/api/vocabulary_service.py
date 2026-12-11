@@ -1170,6 +1170,15 @@ def undo(session: Session, ctx: Optional[audit.AuditContext], batch: str, *,
     read. And a maker merge journals the SYSTEMS it re-pointed in the same batch, so
     one batch id undoes both the merge and the associations it moved - which is why
     each entry is restored under ITS OWN kind rather than the event's.
+
+    A re-pointed system is the one entry that DEPENDS on another: it may only name a
+    maker this undo actually put back. Restoring a merged-away loser is refused when
+    its spelling has since become another row's name, and a system aimed back at the
+    maker that was never re-created would be a dangling `maker_id` - `PRAGMA
+    foreign_keys=ON` then fails the whole undo at the commit, outside this loop's
+    guard, and the operator gets a 500 instead of an answer. So an association whose
+    maker is missing is SKIPPED AND REPORTED like every other unrestorable entry, and
+    the system keeps pointing at the winner that still exists.
     """
     events = session.execute(
         text(
@@ -1236,6 +1245,18 @@ def undo(session: Session, ctx: Optional[audit.AuditContext], batch: str, *,
             # system's state onto a maker row (or fail to find one).
             entry_kind = snapshot.get("kind") or kind
             snapshot = dict(snapshot, kind=entry_kind)
+            maker_ref = snapshot.get("maker_id") if entry_kind == "system" else None
+            if maker_ref is not None and session.get(
+                models.VocabularyMaker, int(maker_ref)
+            ) is None:
+                skipped.append({
+                    "id": snapshot["id"],
+                    "reason": (
+                        f"the maker this {entry_kind} belonged to ({int(maker_ref)}) could "
+                        "not be restored, so the association is left where the batch put it"
+                    ),
+                })
+                continue
             try:
                 # No `with_aliases` here, deliberately: restoring a merged-away loser
                 # while the winner still carries its spelling as an alias is the state
