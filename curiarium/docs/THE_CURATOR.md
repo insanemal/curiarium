@@ -115,7 +115,8 @@ project yet"** for more, and it is silent when there is nothing new.
 ## Evidence
 
 This is the part worth reading twice. The engine collects evidence and ranks
-interpretations; it does not score, and it does not guess. The ladder is
+interpretations; it does not score your files, only the interpretations against
+each other, from evidence it can name — and it does not guess. The ladder is
 `_MAKER_RANK` in `proposal_engine.py`, and in the reader's language it says:
 
 - `ancestor` (0) — the folder a drop already sits in is the strongest evidence
@@ -127,9 +128,15 @@ interpretations; it does not score, and it does not guess. The ladder is
 - `system-default` (5) — a system's default maker is a gap-filler, and a document
   always outranks it.
 
-**A document-named maker outranks any signpost.** The suggestion order sorts by
-tier first (`documented` before `tree`), then by signpost points, then witnesses,
-then fewest tokens, then name.
+**In the decision, a document-named maker outranks any signpost, and a signpost
+confirms nothing.** That is a placement claim: `_MAKER_RANK` puts `document` above
+`name-token`, and a signpost is only ever a hint. The queue asks a different
+question, and the suggestion order there sorts by signpost points, then witnesses,
+then fewest tokens, then name. The ordering key does carry a tier
+(`_SUGGESTION_TIER = {"documented": 0, "tree": 1}`, `documented` before `tree`),
+but that tier is dormant in the queue: `suggest()` passes no `documented=` set, so
+every suggestion is tier `tree`, and a documented name is `placement()`'s
+business, not the queue's.
 
 **A name that is only signposts is a category, not a maker, and is not proposed.**
 `Miniatures` and `Studio Miniatures` are the examples: they are English words doing
