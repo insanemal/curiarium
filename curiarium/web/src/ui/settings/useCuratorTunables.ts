@@ -5,6 +5,7 @@ import {
   updateCuratorTunables,
   type CuratorTunables,
 } from "../../lib/api";
+import type { CuratorSignposts } from "../../lib/api/settings";
 import type { Section } from "./types";
 import { useSettingsSave, useSettingsSection } from "./useSettingsSection";
 
@@ -29,8 +30,22 @@ const FIELDS: readonly (keyof CuratorTunables)[] = [
   "placement_maker_pdf_pages",
 ];
 
+/** Nothing typed in either list: the shape a fresh load starts from. */
+const EMPTY_SIGNPOSTS: CuratorSignposts = { words: [], anti_words: [] };
+
 function same(a: CuratorTunables, b: CuratorTunables): boolean {
   return FIELDS.every(field => a[field] === b[field]);
+}
+
+/** Element-wise, in order, because the operator typed the words in an order and
+ *  a reordering is a change the save should carry. */
+function sameSignposts(a: CuratorSignposts, b: CuratorSignposts): boolean {
+  if (a.words.length !== b.words.length) return false;
+  if (a.anti_words.length !== b.anti_words.length) return false;
+  return (
+    a.words.every((word, index) => word === b.words[index]) &&
+    a.anti_words.every((word, index) => word === b.anti_words[index])
+  );
 }
 
 /** The four values off a wire answer, dropping `defaults` and `evidence`. */
@@ -56,6 +71,11 @@ export type CuratorTunablesState = {
   /** A field differs from the last saved (or loaded) value. */
   dirty: boolean;
   setField: (field: keyof CuratorTunables, value: number) => void;
+  /** The operator's own signpost words, as a draft a save will carry. */
+  signposts: CuratorSignposts;
+  /** The words the build ships, read-only, so the screen can list them. */
+  signpostDefaults: CuratorSignposts;
+  setSignposts: (next: CuratorSignposts) => void;
   save: () => Promise<void>;
   /** Put every field back to the loaded value, for the discard guard. */
   reset: () => void;
@@ -76,6 +96,11 @@ export function useCuratorTunables({
   const [initial, setInitial] = React.useState<CuratorTunables>(UNSET);
   const [draft, setDraft] = React.useState<CuratorTunables>(UNSET);
   const [defaults, setDefaults] = React.useState<CuratorTunables>(UNSET);
+  const [signposts, setSignpostsState] = React.useState<CuratorSignposts>(EMPTY_SIGNPOSTS);
+  const [signpostsInitial, setSignpostsInitial] =
+    React.useState<CuratorSignposts>(EMPTY_SIGNPOSTS);
+  const [signpostDefaults, setSignpostDefaults] =
+    React.useState<CuratorSignposts>(EMPTY_SIGNPOSTS);
   const [evidence, setEvidence] = React.useState<Record<keyof CuratorTunables, string>>({
     placement_min_siblings: "",
     placement_creator_corroboration: "",
@@ -97,6 +122,9 @@ export function useCuratorTunables({
       setDraft(values);
       setDefaults(data.defaults);
       setEvidence(data.evidence);
+      setSignpostsState(data.signposts);
+      setSignpostsInitial(data.signposts);
+      setSignpostDefaults(data.signpost_defaults);
     },
     onUnauthorized,
     onError: () => setStatus("Failed to load the Curator's tunables."),
@@ -113,20 +141,29 @@ export function useCuratorTunables({
     setStatus(null);
   }, []);
 
+  const setSignposts = React.useCallback((next: CuratorSignposts): void => {
+    setSignpostsState(next);
+    setStatus(null);
+  }, []);
+
   const reset = React.useCallback((): void => {
     setDraft(initial);
+    setSignpostsState(signpostsInitial);
     setStatus(null);
-  }, [initial]);
+  }, [initial, signpostsInitial]);
 
   const save = async (): Promise<void> => {
     setStatus(null);
-    const data = await runSave(() => updateCuratorTunables(draft));
+    const data = await runSave(() => updateCuratorTunables(draft, signposts));
     if (!data) return;
     const values = valuesOf(data);
     setInitial(values);
     setDraft(values);
     setDefaults(data.defaults);
     setEvidence(data.evidence);
+    setSignpostsState(data.signposts);
+    setSignpostsInitial(data.signposts);
+    setSignpostDefaults(data.signpost_defaults);
     setStatus("Curator tunables saved.");
   };
 
@@ -138,8 +175,11 @@ export function useCuratorTunables({
     status,
     loading,
     saving,
-    dirty: !same(draft, initial),
+    dirty: !same(draft, initial) || !sameSignposts(signposts, signpostsInitial),
     setField,
+    signposts,
+    signpostDefaults,
+    setSignposts,
     save,
     reset,
   };

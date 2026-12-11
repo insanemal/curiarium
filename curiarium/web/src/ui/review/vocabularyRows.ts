@@ -55,6 +55,33 @@ export function sortByName(rows: readonly VocabularyRow[]): VocabularyRow[] {
   });
 }
 
+/** The words in a name, so the rank order can prefer the shorter one. */
+function wordCount(name: string): number {
+  const trimmed = name.trim();
+  return trimmed === "" ? 0 : trimmed.split(/\s+/).length;
+}
+
+/** Rank order: what the server scored, then what a decision would touch.
+ *
+ * The signpost score comes first because the queue's whole complaint was that the
+ * best names sat below the noise. Witnesses break a tie, then fewest words - a
+ * shorter name is the more likely maker when the vocabulary is equal - then the name,
+ * then the id, so the order is total and a refetch cannot shuffle it.
+ */
+export function sortByHint(rows: readonly VocabularyRow[]): VocabularyRow[] {
+  return [...rows].sort((a, b) => {
+    const byPoints = b.signpost.points - a.signpost.points;
+    if (byPoints !== 0) return byPoints;
+    const byWitnesses = b.witness_rows - a.witness_rows;
+    if (byWitnesses !== 0) return byWitnesses;
+    const byWords = wordCount(a.name) - wordCount(b.name);
+    if (byWords !== 0) return byWords;
+    const byName = casefold(a.name).localeCompare(casefold(b.name));
+    if (byName !== 0) return byName;
+    return a.id - b.id;
+  });
+}
+
 /**
  * What confirming this name would do, in one sentence. A name that would move
  * nothing says so rather than printing a row of zeroes.
@@ -66,6 +93,36 @@ export function impactSentence(row: VocabularyRow): string {
   }
   const rowWord = rows === 1 ? "row" : "rows";
   return `Confirming ${row.name} would propose ${rows} ${rowWord} and move ${moves} (${formatBytes(bytes)}).`;
+}
+
+/** Why the server ranked a name where it did, in the operator's words.
+ *
+ * The number is the server's; the sentence is this module's. Nothing here re-derives
+ * a score: a client that recomputed one would be a second implementation of a rule
+ * that decides what the operator sees first, and the two would drift.
+ *
+ * This is a hint, never a decision: the operator still confirms the name, and a
+ * negative score only explains the order rather than hiding a row.
+ */
+export function signpostHint(row: VocabularyRow): string {
+  const { signpost } = row;
+  const parts: string[] = [];
+  if (signpost.category) {
+    parts.push("only signpost words, so this names a category, not a company");
+  }
+  if (signpost.part_words.length > 0) {
+    parts.push(`contains a part word (${signpost.part_words.join(", ")})`);
+  } else if (signpost.ends_with !== null) {
+    parts.push(`ends in "${signpost.ends_with}"`);
+  } else if (signpost.starts_with !== null) {
+    parts.push(`starts with "${signpost.starts_with}"`);
+  }
+  if (signpost.operator_words.length > 0) {
+    parts.push(`uses your own word (${signpost.operator_words.join(", ")})`);
+  }
+  if (parts.length === 0) return "No signpost either way.";
+  const points = signpost.points > 0 ? `+${signpost.points}` : `${signpost.points}`;
+  return `${parts.join("; ")} (${points}).`;
 }
 
 /** Where a witness came from, in the operator's words. The service says

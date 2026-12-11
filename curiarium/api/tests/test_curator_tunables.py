@@ -128,6 +128,73 @@ def test_a_bad_number_is_refused(client: TestClient, payload: dict, field: str) 
     assert field in response.text
 
 
+def test_signpost_words_round_trip_and_a_contradiction_is_refused(
+    client: TestClient,
+) -> None:
+    """The vocabulary is one setting per list, folded on write and never cleared by omission.
+
+    A word list is JSON-encoded because a comma string cannot survive a word with a
+    comma and cannot tell an empty list from one blank; it is folded and deduped once
+    by the service, so `Werkstatt`, `werkstatt` and ` Werkstatt ` are one word. A word
+    in BOTH lists is refused: a token scored both ways is a coin toss, not a ranking.
+    Omitting `signposts` from a later save must LEAVE the stored list alone, not clear
+    it - the four numbers are a required set, the vocabulary is an optional half.
+    """
+    headers = admin_headers(client)
+
+    fresh = client.get("/settings/curator", headers=headers)
+    assert fresh.status_code == 200, fresh.text
+    body = fresh.json()
+    assert body["signposts"] == {"words": [], "anti_words": []}
+    assert "studio" in body["signpost_defaults"]["words"]
+    assert "terrain" in body["signpost_defaults"]["anti_words"]
+
+    saved = client.post(
+        "/settings/curator",
+        json={
+            **DEFAULTS,
+            "signposts": {
+                "words": ["Werkstatt", "werkstatt", " Werkstatt "],
+                "anti_words": [],
+            },
+        },
+        headers=headers,
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["signposts"]["words"] == ["werkstatt"]
+
+    contradiction = client.post(
+        "/settings/curator",
+        json={
+            **DEFAULTS,
+            "signposts": {"words": ["werkstatt"], "anti_words": ["Werkstatt"]},
+        },
+        headers=headers,
+    )
+    assert contradiction.status_code == 422, contradiction.text
+    assert "werkstatt" in contradiction.text
+
+    comma_string = client.post(
+        "/settings/curator",
+        json={
+            **DEFAULTS,
+            "signposts": {"words": "werkstatt,studio", "anti_words": []},
+        },
+        headers=headers,
+    )
+    assert comma_string.status_code == 422, comma_string.text
+
+    omitted = client.post("/settings/curator", json=DEFAULTS, headers=headers)
+    assert omitted.status_code == 200, omitted.text
+    stored = client.get("/settings/curator", headers=headers).json()
+    assert stored["signposts"]["words"] == ["werkstatt"], "omission does not clear"
+
+    with pytest.raises(ValueError):
+        settings_service.set_curator_signposts(
+            {"words": ["werkstatt"], "anti_words": ["Werkstatt"]}
+        )
+
+
 def test_the_service_also_refuses_a_bad_number() -> None:
     """Validation lives in the service as well as the door: the last guard."""
     run_migrations(engine)

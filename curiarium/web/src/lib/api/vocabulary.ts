@@ -31,6 +31,28 @@ export type VocabularyImpact = {
   hypothetical?: boolean;
 };
 
+/** Why the server ranked a name where it did.
+ *
+ * The hint is a FIELD on the row, not a sixth `VocabularyEvidenceKind`: evidence
+ * says why a name is believed, while a signpost says how much its shape helps
+ * or hurts the proposal. The score belongs to the server; the web only composes
+ * the sentence around it.
+ */
+export type VocabularySignpost = {
+  /** +2 for a name ending in "works", -3 for one ending in "terrain". */
+  points: number;
+  /** The positive signpost word that ends the name, folded, or null. */
+  ends_with: string | null;
+  /** The positive signpost word that starts the name, or null. */
+  starts_with: string | null;
+  /** Negative signpost words present, folded, in name order. */
+  part_words: string[];
+  /** Words that came from THIS library's operator. */
+  operator_words: string[];
+  /** A name made only of signpost words names a category, not a company. */
+  category: boolean;
+};
+
 export type VocabularyRow = {
   id: number;
   kind: VocabularyKind;
@@ -44,6 +66,7 @@ export type VocabularyRow = {
   decided_by: string | null;
   decided_at: string | null;
   impact: VocabularyImpact;
+  signpost: VocabularySignpost;
 };
 
 export type VocabularyList = {

@@ -149,6 +149,10 @@ def get_curator_settings(_: Optional[AuthContext] = Depends(require_admin)):
     the maker page cap were measured on one operator's mount, so every library may
     move them. The evidence sentence is served rather than written in the component so
     a change to what the number DOES changes the sentence in the same place.
+
+    The body also carries the operator's two signpost word lists under `signposts`, and
+    the built-ins this build ships under `signpost_defaults`, so the screen can show
+    which words are this library's additions and which came with the build.
     """
     return curator_tunables_out()
 
@@ -159,12 +163,16 @@ def update_curator_settings(
     request: Request,
     context: Optional[AuthContext] = Depends(require_admin),
 ):
-    """Store the four tunables and invalidate the cache's vocabulary revision.
+    """Store the four tunables, and optionally the signpost vocabulary, then invalidate.
 
     The three decide-time numbers ride `vocab_revision`, so saving one re-decides
     every cached row and opens no archive. The page cap is evidence-time: raising it
     re-PEEKS (budgeted, resumable), because a reading cap that only re-decided would
     silently do nothing.
+
+    A signpost save re-ranks and re-annotates the queue, but it re-decides NOTHING: it
+    is deliberately not a `vocab_revision` reason, moves no row and opens no archive.
+    `signposts` is optional, so a save that omits it leaves the stored lists alone.
     """
     import curator_cache
 

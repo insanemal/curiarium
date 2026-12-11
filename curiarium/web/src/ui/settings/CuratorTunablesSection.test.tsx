@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 import CuratorTunablesSection from "./CuratorTunablesSection";
+import type { CuratorSignposts } from "../../lib/api/settings";
 import type { CuratorTunablesState } from "./useCuratorTunables";
 
 const DEFAULTS = {
@@ -19,17 +20,30 @@ const EVIDENCE: CuratorTunablesState["evidence"] = {
   placement_maker_pdf_pages: "How many PDF pages are read looking for a maker line.",
 };
 
+const SIGNPOSTS: CuratorSignposts = { words: ["Grimhollow"], anti_words: ["terrain"] };
+
+const SIGNPOST_DEFAULTS: CuratorSignposts = {
+  words: ["works", "forge", "studio"],
+  anti_words: ["terrain", "part"],
+};
+
 function makeState(overrides: Partial<CuratorTunablesState> = {}): CuratorTunablesState {
   return {
     draft: { ...DEFAULTS },
     initial: { ...DEFAULTS },
     defaults: { ...DEFAULTS },
     evidence: { ...EVIDENCE },
+    signposts: { words: [...SIGNPOSTS.words], anti_words: [...SIGNPOSTS.anti_words] },
+    signpostDefaults: {
+      words: [...SIGNPOST_DEFAULTS.words],
+      anti_words: [...SIGNPOST_DEFAULTS.anti_words],
+    },
     status: null,
     loading: false,
     saving: false,
     dirty: false,
     setField: vi.fn(),
+    setSignposts: vi.fn(),
     save: vi.fn(async () => {}),
     reset: vi.fn(),
     ...overrides,
@@ -119,5 +133,50 @@ describe("CuratorTunablesSection", () => {
     renderSection(makeState({ status: "Curator tunables saved." }));
 
     expect(screen.getByText("Curator tunables saved.")).toBeTruthy();
+  });
+
+  it("renders the operator's own signpost words in their textareas", () => {
+    renderSection();
+
+    expect((screen.getByLabelText("Your signpost words") as HTMLTextAreaElement).value).toBe(
+      "Grimhollow",
+    );
+    expect((screen.getByLabelText("Your anti-signpost words") as HTMLTextAreaElement).value).toBe(
+      "terrain",
+    );
+  });
+
+  it("reports typed signpost words as a trimmed line-per-word list", () => {
+    const state = makeState({ signposts: { words: [], anti_words: [] } });
+    renderSection(state);
+
+    fireEvent.change(screen.getByLabelText("Your signpost words"), {
+      target: { value: "Werkstatt\nStudio\n" },
+    });
+
+    expect(state.setSignposts).toHaveBeenCalledWith({
+      words: ["Werkstatt", "Studio"],
+      anti_words: [],
+    });
+  });
+
+  it("lists the words the build ships as built in", () => {
+    renderSection();
+
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("Built in: 3 signpost words and 2 anti-signpost words.");
+    expect(text).toContain("Signpost words: works, forge, studio");
+    expect(text).toContain("Anti-signpost words: terrain, part");
+  });
+
+  it("locks the signpost textareas with the same gate as the numbers", () => {
+    renderSection(makeState({ loading: true }));
+
+    expect((screen.getByLabelText("Your signpost words") as HTMLTextAreaElement).disabled).toBe(
+      true,
+    );
+    expect(
+      (screen.getByLabelText("Your anti-signpost words") as HTMLTextAreaElement).disabled,
+    ).toBe(true);
   });
 });

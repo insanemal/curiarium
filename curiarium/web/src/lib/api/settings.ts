@@ -39,11 +39,19 @@ export type CuratorTunables = {
   placement_maker_pdf_pages: number;
 };
 
+/** The signpost vocabulary this library's operator added, kept separate from
+ *  the four numbers because a `string[]` inside `CuratorTunables` would make
+ *  `drafts.ts` compare arrays with `!==` and read perpetually dirty. */
+export type CuratorSignposts = { words: string[]; anti_words: string[] };
+
 /** The tunables plus what the Settings screen prints beside each field: the
- *  shipped default and the one sentence saying what the number decides. */
+ *  shipped default and the one sentence saying what the number decides. The
+ *  signposts carry the operator's additions and the build's own lists. */
 export type CuratorTunablesOut = CuratorTunables & {
   defaults: CuratorTunables;
   evidence: Record<keyof CuratorTunables, string>;
+  signposts: CuratorSignposts;
+  signpost_defaults: CuratorSignposts;
 };
 
 export async function getCuratorTunables(): Promise<CuratorTunablesOut> {
@@ -52,13 +60,17 @@ export async function getCuratorTunables(): Promise<CuratorTunablesOut> {
   return res.json();
 }
 
+/** Save the four numbers and the operator's signpost words together. The whole
+ *  object goes every time, so a save replaces the set just as the numbers do;
+ *  the server folds the words it stores. */
 export async function updateCuratorTunables(
   tunables: CuratorTunables,
+  signposts: CuratorSignposts,
 ): Promise<CuratorTunablesOut> {
   const res = await fetch(`${apiBase()}/settings/curator`, {
     method: "POST",
     headers: authHeaders({ "Content-Type": "application/json" }),
-    body: JSON.stringify(tunables),
+    body: JSON.stringify({ ...tunables, signposts }),
   });
   if (res.status === 401) throw new UnauthorizedError();
   if (!res.ok) {

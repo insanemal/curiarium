@@ -4,6 +4,7 @@ import type {
   VocabularyEvidence,
   VocabularyList,
   VocabularyRow,
+  VocabularySignpost,
 } from "../../lib/api/vocabulary";
 import {
   bulkSummary,
@@ -12,11 +13,25 @@ import {
   groupByStatus,
   impactSentence,
   selectAll,
+  signpostHint,
+  sortByHint,
   sortByImpact,
   sortByName,
   toggle,
   visibleRows,
 } from "./vocabularyRows";
+
+function makeSignpost(overrides: Partial<VocabularySignpost> = {}): VocabularySignpost {
+  return {
+    points: 0,
+    ends_with: null,
+    starts_with: null,
+    part_words: [],
+    operator_words: [],
+    category: false,
+    ...overrides,
+  };
+}
 
 function makeRow(overrides: Partial<VocabularyRow> = {}): VocabularyRow {
   const name = overrides.name ?? "Grimhollow Forge";
@@ -33,6 +48,7 @@ function makeRow(overrides: Partial<VocabularyRow> = {}): VocabularyRow {
     decided_by: null,
     decided_at: null,
     impact: { kind: "maker", name, rows: 0, moves: 0, bytes: 0 },
+    signpost: makeSignpost(),
     ...overrides,
   };
 }
@@ -95,6 +111,72 @@ describe("sortByName", () => {
   });
 });
 
+describe("sortByHint", () => {
+  it("puts the higher server score first, whatever the name looks like", () => {
+    const rows = [
+      makeRow({ id: 1, name: "Grimhollow Terrain", signpost: makeSignpost({ points: -3 }) }),
+      makeRow({ id: 2, name: "Grimhollow Forge", signpost: makeSignpost({ points: 0 }) }),
+      makeRow({ id: 3, name: "Kestrel Works", signpost: makeSignpost({ points: 2 }) }),
+    ];
+
+    expect(sortByHint(rows).map(row => row.name)).toEqual([
+      "Kestrel Works",
+      "Grimhollow Forge",
+      "Grimhollow Terrain",
+    ]);
+  });
+
+  it("breaks a points tie on the witness count", () => {
+    const rows = [
+      makeRow({ id: 1, name: "Grimhollow", witness_rows: 1 }),
+      makeRow({ id: 2, name: "Kestrel Works", witness_rows: 9 }),
+      makeRow({ id: 3, name: "MOTH Studios", witness_rows: 4 }),
+    ];
+
+    expect(sortByHint(rows).map(row => row.name)).toEqual([
+      "Kestrel Works",
+      "MOTH Studios",
+      "Grimhollow",
+    ]);
+  });
+
+  it("breaks the next tie on the fewest words, because the shorter name is the likelier maker", () => {
+    const rows = [
+      makeRow({ id: 1, name: "Grimhollow Terrain Works", witness_rows: 2 }),
+      makeRow({ id: 2, name: "Kestrel Works", witness_rows: 2 }),
+      makeRow({ id: 3, name: "Grimhollow", witness_rows: 2 }),
+    ];
+
+    expect(sortByHint(rows).map(row => row.name)).toEqual([
+      "Grimhollow",
+      "Kestrel Works",
+      "Grimhollow Terrain Works",
+    ]);
+  });
+
+  it("ends on the casefolded name, then the id, so the order is total", () => {
+    const rows = [
+      makeRow({ id: 4, name: "Quiet Name" }),
+      makeRow({ id: 2, name: "Quiet Name" }),
+      makeRow({ id: 3, name: "Kestrel Works" }),
+      makeRow({ id: 1, name: "Grimhollow Forge" }),
+    ];
+
+    expect(sortByHint(rows).map(row => row.id)).toEqual([1, 3, 2, 4]);
+  });
+
+  it("does not reorder the caller's array", () => {
+    const rows = [
+      makeRow({ id: 1, signpost: makeSignpost({ points: -3 }) }),
+      makeRow({ id: 2, signpost: makeSignpost({ points: 2 }) }),
+    ];
+
+    sortByHint(rows);
+
+    expect(rows.map(row => row.id)).toEqual([1, 2]);
+  });
+});
+
 describe("impactSentence", () => {
   it("states what confirming the name would propose and move", () => {
     const row = makeRow({ impact: withImpact(1, 3, 13_000_000) });
@@ -114,6 +196,76 @@ describe("impactSentence", () => {
 
   it("says a name that would change nothing changes nothing", () => {
     expect(impactSentence(makeRow())).toBe("Confirming Grimhollow Forge would change nothing.");
+  });
+});
+
+describe("signpostHint", () => {
+  it("names the positive word a name ends in, with the server's points", () => {
+    const row = makeRow({
+      name: "Kestrel Works",
+      signpost: makeSignpost({ points: 2, ends_with: "works" }),
+    });
+
+    expect(signpostHint(row)).toBe('ends in "works" (+2).');
+  });
+
+  it("names the part word that cost the name points, and never also claims an ending", () => {
+    const row = makeRow({
+      name: "Grimhollow Terrain",
+      signpost: makeSignpost({
+        points: -3,
+        ends_with: "terrain",
+        part_words: ["terrain"],
+      }),
+    });
+
+    expect(signpostHint(row)).toBe("contains a part word (terrain) (-3).");
+  });
+
+  it("names a word the operator added to this library", () => {
+    const row = makeRow({
+      name: "Werkstatt",
+      signpost: makeSignpost({ points: 2, operator_words: ["werkstatt"] }),
+    });
+
+    expect(signpostHint(row)).toBe("uses your own word (werkstatt) (+2).");
+  });
+
+  it("says a name made only of signpost words is a category, not a company", () => {
+    const row = makeRow({
+      name: "MOTH Studios",
+      signpost: makeSignpost({ category: true }),
+    });
+
+    expect(signpostHint(row)).toBe(
+      "only signpost words, so this names a category, not a company (0).",
+    );
+  });
+
+  it("names the positive word a name starts with when it does not end in one", () => {
+    const row = makeRow({
+      name: "Grimhollow Forge",
+      signpost: makeSignpost({ points: 2, starts_with: "grimhollow" }),
+    });
+
+    expect(signpostHint(row)).toBe('starts with "grimhollow" (+2).');
+  });
+
+  it("joins more than one reason with semicolons", () => {
+    const row = makeRow({
+      name: "Grimhollow Forge",
+      signpost: makeSignpost({
+        points: 2,
+        ends_with: "works",
+        operator_words: ["werkstatt"],
+      }),
+    });
+
+    expect(signpostHint(row)).toBe('ends in "works"; uses your own word (werkstatt) (+2).');
+  });
+
+  it("says a row the server saw no signpost in has none", () => {
+    expect(signpostHint(makeRow())).toBe("No signpost either way.");
   });
 });
 

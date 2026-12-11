@@ -24,6 +24,7 @@ from pathlib import Path
 
 import pytest
 
+import maker_signposts
 import proposal_engine
 import systems
 
@@ -743,7 +744,7 @@ def _banned_compact_spellings() -> list[str]:
 
 
 def test_the_code_names_no_library_vocabulary() -> None:
-    """ACCEPTANCE: no library's names appear in `proposal_engine` or `systems`.
+    """ACCEPTANCE: no library's names appear in `proposal_engine`, `systems` or the lexicon.
 
     This is the ticket's "none of the owner's names appear anywhere in source"
     criterion, and it is checked on the WHOLE file - prose included - because a
@@ -751,16 +752,22 @@ def test_the_code_names_no_library_vocabulary() -> None:
     the fixture's `names`, case-insensitively, plus its `compact_spellings` - the
     folded keys a reworded display spelling would still leave behind.
 
-    Mutation: add any maker or system of the owner's back to either module - as a
-    literal, a table or a sentence - and this reds. The one place those names may
-    appear in `.py` at all is the acceptance fixture that inserts them as ROWS
-    (`test_placement_vocabulary.py`), because that test proves the library reproduces
-    its answers THROUGH DATA rather than through code.
+    `maker_signposts` is scanned because it is the one module a signpost ticket is
+    most likely to put an EXAMPLE in: the rule "this word is both a maker's name and a
+    part name, so it only shifts the ranking" reads like documentation and is a
+    library's name in source. Leaving the lexicon out of the tuple would let a whole
+    new module escape this audit.
+
+    Mutation: add any maker or system of the owner's back to any of the three
+    modules - as a literal, a table or a sentence - and this reds. The one place
+    those names may appear in `.py` at all is the acceptance fixture that inserts
+    them as ROWS (`test_placement_vocabulary.py`), because that test proves the
+    library reproduces its answers THROUGH DATA rather than through code.
     """
     banned = _banned_library_names()
     banned += _banned_compact_spellings()
     problems: list[str] = []
-    for module in (proposal_engine, systems):
+    for module in (proposal_engine, systems, maker_signposts):
         source = Path(module.__file__).read_text(encoding="utf-8").casefold()
         found = sorted({word for word in banned if word in source})
         if found:

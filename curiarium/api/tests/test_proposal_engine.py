@@ -166,10 +166,12 @@ ALLOWED_THIRD_PARTY = {"pypdf", "py7zr"}
 # The app modules the engine's top level may import. `extension_policy` is the
 # single suffix vocabulary (`Mf-4yp4`) and is pure data - zero imports, no app
 # module, no environment read - so it cannot drag the session/HTTP world in.
+# `maker_signposts` is the second zero-import sibling (`Mf-1j77`): the English
+# signpost lexicon, admitted on exactly the same terms.
 # `systems` is the catalogue system vocabulary (`Mf-e2ro`), admitted on the same
 # terms: it imports only the stdlib `json`, and that is proved mechanically by
 # `tests/test_system_names.py` rather than taken on trust.
-ALLOWED_APP_MODULES = {"extension_policy", "systems"}
+ALLOWED_APP_MODULES = {"extension_policy", "maker_signposts", "systems"}
 
 
 def test_the_engine_imports_no_app_module() -> None:
@@ -288,6 +290,43 @@ def test_the_vocabulary_sibling_imports_nothing() -> None:
     for fragment in ("getenv(", "os.environ"):
         assert fragment not in source, (
             f"the vocabulary's source contains {fragment!r}: a default read from the "
+            f"environment makes its rows depend on the host, not on the table"
+        )
+
+
+def test_the_signpost_sibling_imports_nothing() -> None:
+    """`maker_signposts` is admitted to the engine only because it is pure data.
+
+    The lexicon must stay importable with no application and no stdlib, or the
+    engine's app-free claim becomes a claim about a module that now drags `re` in
+    behind it: the host tight loop breaks on a machine that has neither the settings
+    module nor the environment that module reads. This is the same airtight half as
+    the vocabulary sibling - zero imports at all and no environment read anywhere.
+    Mutation: `import re` here to reuse the fold, or an `os.getenv` default, and the
+    engine alone still passes while the lexicon it imports does not.
+    """
+    signposts = ENGINE.parent / "maker_signposts.py"
+    assert signposts.is_file(), f"the lexicon must live beside the engine, not at {signposts}"
+    source = signposts.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+
+    collected = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            collected.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            collected.add((node.module or "").split(".")[0])
+    assert collected <= set(sys.stdlib_module_names), (
+        f"the lexicon imports {sorted(collected - set(sys.stdlib_module_names))}, which is "
+        f"not stdlib: an app module there reaches the engine through it"
+    )
+    assert collected == set(), (
+        f"the lexicon imports {sorted(collected)}; it must import NOTHING at all - not even "
+        f"`os` - so it can never read the environment or grow an app dependency"
+    )
+    for fragment in ("getenv(", "os.environ"):
+        assert fragment not in source, (
+            f"the lexicon's source contains {fragment!r}: a default read from the "
             f"environment makes its rows depend on the host, not on the table"
         )
 

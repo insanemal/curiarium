@@ -1,4 +1,50 @@
 {
+  "CuratorSignpostsIn": {
+    "description": "The operator's own signpost vocabulary. Folded and deduped by the service.",
+    "properties": {
+      "anti_words": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "title": "Anti Words",
+        "type": "array"
+      },
+      "words": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "title": "Words",
+        "type": "array"
+      }
+    },
+    "title": "CuratorSignpostsIn",
+    "type": "object"
+  },
+  "CuratorSignpostsOut": {
+    "description": "The same two lists as stored: both already folded.",
+    "properties": {
+      "anti_words": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "title": "Anti Words",
+        "type": "array"
+      },
+      "words": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "title": "Words",
+        "type": "array"
+      }
+    },
+    "title": "CuratorSignpostsOut",
+    "type": "object"
+  },
   "CuratorTunablesIn": {
     "description": "The four placement tunables, all required: a save replaces the whole set.",
     "properties": {
@@ -22,6 +68,16 @@
         "exclusiveMinimum": 0.0,
         "title": "Proposal Dominance Threshold",
         "type": "number"
+      },
+      "signposts": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/CuratorSignpostsIn"
+          },
+          {
+            "type": "null"
+          }
+        ]
       }
     },
     "required": [
@@ -72,13 +128,21 @@
         "exclusiveMinimum": 0.0,
         "title": "Proposal Dominance Threshold",
         "type": "number"
+      },
+      "signpost_defaults": {
+        "$ref": "#/components/schemas/CuratorSignpostsOut"
+      },
+      "signposts": {
+        "$ref": "#/components/schemas/CuratorSignpostsOut"
       }
     },
     "required": [
       "placement_min_siblings",
       "placement_creator_corroboration",
       "proposal_dominance_threshold",
-      "placement_maker_pdf_pages"
+      "placement_maker_pdf_pages",
+      "signposts",
+      "signpost_defaults"
     ],
     "title": "CuratorTunablesOut",
     "type": "object"
@@ -386,6 +450,9 @@
         "title": "Name",
         "type": "string"
       },
+      "signpost": {
+        "$ref": "#/components/schemas/VocabularySignpostOut"
+      },
       "status": {
         "title": "Status",
         "type": "string"
@@ -402,9 +469,65 @@
       "name",
       "canonical_name",
       "status",
-      "impact"
+      "impact",
+      "signpost"
     ],
     "title": "VocabularyRowOut",
+    "type": "object"
+  },
+  "VocabularySignpostOut": {
+    "description": "The signpost annotation a review row carries: PARTS, never a sentence.\n\n`points` is the server's ranking number and the only field a client may sort on;\n`ends_with`/`starts_with` name the positive word that makes a name look like a\ncompany, `part_words` the negative ones that make it look like a piece of a set, and\n`operator_words` the ones THIS library's operator added - so the screen can say\nwhose word it is. It is a row FIELD and not a sixth evidence `kind`: the closed\nevidence enum describes where a name was SEEN, and a hint is not a sighting.",
+    "properties": {
+      "category": {
+        "default": false,
+        "title": "Category",
+        "type": "boolean"
+      },
+      "ends_with": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Ends With"
+      },
+      "operator_words": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "title": "Operator Words",
+        "type": "array"
+      },
+      "part_words": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "title": "Part Words",
+        "type": "array"
+      },
+      "points": {
+        "default": 0,
+        "title": "Points",
+        "type": "integer"
+      },
+      "starts_with": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Starts With"
+      }
+    },
+    "title": "VocabularySignpostOut",
     "type": "object"
   },
   "VocabularySuggestIn": {

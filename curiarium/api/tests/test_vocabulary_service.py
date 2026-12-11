@@ -29,6 +29,7 @@ import db
 import library_scan
 import models
 import proposal_engine
+import settings_service
 import vocabulary_service
 from db import engine
 from migrations import run_migrations
@@ -259,24 +260,27 @@ def test_a_name_witnessed_in_two_places_says_both() -> None:
 def test_the_evidence_caps_the_folder_names_it_lists() -> None:
     """One name in a dozen folders is one row, not a wall of paths.
 
+    The name ends in a signpost (`Kestrel Works`) so the collapsing ranking keeps it
+    as the suggested name; a name with no signpost at all is a different test.
+
     Mutation: append every level path and a name seen across a wide library turns its
     own review row into a directory listing.
     """
     storage = Path(db.STORAGE)
     for index in range(3):
-        root_drop = storage / f"{GRID} - Root Drop {index}"
+        root_drop = storage / f"{KESTREL} - Root Drop {index}"
         root_drop.mkdir(parents=True)
         (root_drop / "model.stl").write_text("solid\n", encoding="utf-8")
     for place in range(5):
         for index in range(3):
-            drop = storage / f"loc{place}" / f"{GRID} - Drop {index}"
+            drop = storage / f"loc{place}" / f"{KESTREL} - Drop {index}"
             drop.mkdir(parents=True)
             (drop / "model.stl").write_text("solid\n", encoding="utf-8")
 
     with Session(engine) as session:
         vocabulary_service.suggest(session, scope="")
 
-    assert _evidence_places(GRID) == [
+    assert _evidence_places(KESTREL) == [
         "the library root", "loc0", "loc1", "loc2",
     ]
 
@@ -463,3 +467,38 @@ def test_the_two_revisions_are_independent_axes() -> None:
 def _system_number() -> int:
     with Session(engine) as session:
         return vocabulary_service.system_revision_number(session)
+
+
+def test_a_signpost_edit_does_not_move_the_vocab_revision() -> None:
+    """A signpost edit re-ranks and re-annotates; it decides nothing.
+
+    Throwing away every cached decision for it would be a re-read of every archive for
+    a cosmetic change, so the word lists are deliberately not in `_revision_payload`.
+    The contrast is a DECIDE-time number, which must move it.
+
+    Mutation: add the word lists to `_revision_payload` and this reds.
+    """
+    try:
+        with Session(engine) as session:
+            before = vocabulary_service.revision(session)
+            maker_before = vocabulary_service.maker_revision_number(session)
+
+        with Session(engine) as session:
+            settings_service.set_curator_signposts(
+                {"words": ["werkstatt"], "anti_words": []}, session=session
+            )
+            session.commit()
+
+        with Session(engine) as session:
+            assert vocabulary_service.revision(session) == before
+            assert vocabulary_service.maker_revision_number(session) == maker_before
+
+        settings_service.set_curator_tunables(
+            {**settings_service.get_curator_tunables(), "placement_min_siblings": 4}
+        )
+        with Session(engine) as session:
+            assert vocabulary_service.revision(session) != before
+    finally:
+        with Session(engine) as session:
+            session.execute(text("DELETE FROM appconfig WHERE key LIKE 'curator.%'"))
+            session.commit()

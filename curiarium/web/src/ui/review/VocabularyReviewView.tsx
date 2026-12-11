@@ -21,7 +21,10 @@ import {
   evidenceKindSentence,
   impactSentence,
   selectAll,
+  signpostHint,
+  sortByHint,
   sortByImpact,
+  sortByName,
   toggle,
   visibleRows,
 } from "./vocabularyRows";
@@ -43,6 +46,8 @@ type Editing = {
   mode: "rename" | "merge" | "split";
 };
 
+type Order = "rank" | "impact" | "name";
+
 const KIND_OPTIONS = [
   { id: "maker", label: "Makers" },
   { id: "system", label: "Systems" },
@@ -52,6 +57,12 @@ const STATUS_OPTIONS = [
   { id: "suggested", label: "Suggested" },
   { id: "confirmed", label: "Confirmed" },
   { id: "rejected", label: "Rejected" },
+] as const;
+
+const ORDER_OPTIONS = [
+  { id: "rank", label: "Rank" },
+  { id: "impact", label: "Impact" },
+  { id: "name", label: "Name" },
 ] as const;
 
 function selectionCountLine(count: number): string {
@@ -131,6 +142,7 @@ function VocabularyQueueBody({
 }): React.ReactElement {
   const [kind, setKind] = React.useState<VocabularyKind>("maker");
   const [status, setStatus] = React.useState<VocabularyStatus>("suggested");
+  const [order, setOrder] = React.useState<Order | null>(null);
   const [selected, setSelected] = React.useState<number[]>([]);
   const [editing, setEditing] = React.useState<Editing | null>(null);
   const [renameValue, setRenameValue] = React.useState("");
@@ -140,10 +152,17 @@ function VocabularyQueueBody({
   const [addName, setAddName] = React.useState("");
   const [addMaker, setAddMaker] = React.useState("");
 
-  const rows = React.useMemo(
-    () => (state.list === null ? [] : sortByImpact(visibleRows(state.list, kind, status))),
-    [state.list, kind, status],
-  );
+  // Rank is the SUGGESTED tab's default because that is the tab where the noise
+  // lives; once the operator picks an order explicitly, that choice sticks.
+  const activeOrder: Order = order ?? (status === "suggested" ? "rank" : "impact");
+
+  const rows = React.useMemo(() => {
+    if (state.list === null) return [];
+    const shown = visibleRows(state.list, kind, status);
+    if (activeOrder === "rank") return sortByHint(shown);
+    if (activeOrder === "name") return sortByName(shown);
+    return sortByImpact(shown);
+  }, [state.list, kind, status, activeOrder]);
   const kindRows = React.useMemo(() => allRowsOf(state.list, kind), [state.list, kind]);
   const selectedRows = kindRows.filter(row => selected.includes(row.id));
   const allSelected = rows.length > 0 && rows.every(row => selected.includes(row.id));
@@ -160,6 +179,10 @@ function VocabularyQueueBody({
     setStatus(next === "confirmed" || next === "rejected" ? next : "suggested");
     setSelected([]);
     setEditing(null);
+  };
+  const chooseOrder = (next: string): void => {
+    const picked = ORDER_OPTIONS.find(option => option.id === next);
+    if (picked !== undefined) setOrder(picked.id);
   };
 
   const startEditing = (row: VocabularyRow, mode: Editing["mode"]): void => {
@@ -328,7 +351,16 @@ function VocabularyQueueBody({
                     ))}
                   </ul>
                 </td>
-                <td className="is-wrap">{impactSentence(row)}</td>
+                <td className="is-wrap">
+                  <div className="flex flex-col gap-0.5">
+                    <span>{impactSentence(row)}</span>
+                    {/* The hint is secondary to the impact sentence, so it uses
+                        the same muted 2xs voice as the witness count above. */}
+                    <span className="text-2xs text-subtle" data-vocabulary-hint>
+                      {signpostHint(row)}
+                    </span>
+                  </div>
+                </td>
                 <td className="fit">
                   <span className="chip is-on">{row.status}</span>
                 </td>
@@ -432,6 +464,12 @@ function VocabularyQueueBody({
           value={status}
           onChange={chooseStatus}
           options={STATUS_OPTIONS}
+        />
+        <Segmented
+          aria-label="Order"
+          value={activeOrder}
+          onChange={chooseOrder}
+          options={ORDER_OPTIONS}
         />
         {canContribute && (
           <Button

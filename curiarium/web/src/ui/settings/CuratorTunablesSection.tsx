@@ -5,6 +5,7 @@ import Button from "../primitives/Button";
 import { disabledWithReason } from "../primitives/disabled";
 import Field from "../primitives/Field";
 import Panel from "../primitives/Panel";
+import TextArea from "../primitives/TextArea";
 import type { CuratorTunablesState } from "./useCuratorTunables";
 
 type Props = {
@@ -55,8 +56,18 @@ const SPECS: readonly FieldSpec[] = [
   },
 ];
 
+/** One textarea's words: a line each, trimmed, with blank lines dropped so a
+ *  trailing newline is not a word the save would carry. */
+function splitWords(value: string): string[] {
+  return value
+    .split("\n")
+    .map(word => word.trim())
+    .filter(word => word !== "");
+}
+
 export default function CuratorTunablesSection({ state }: Props): ReactElement {
-  const { draft, defaults, evidence, status, loading, saving, dirty } = state;
+  const { draft, defaults, evidence, signposts, signpostDefaults, status, loading, saving, dirty } =
+    state;
   const locked = loading || saving;
   let saveReason: string | null = null;
   if (locked) saveReason = "The tunables are loading or saving";
@@ -106,6 +117,41 @@ export default function CuratorTunablesSection({ state }: Props): ReactElement {
             Reset
           </Button>
           {status !== null && <span className="text-xs opacity-80">{status}</span>}
+        </div>
+      </Panel>
+      <Panel gap={4}>
+        <div>
+          <div className="text-lg font-semibold">Signpost words</div>
+          <p className="text-sm opacity-70">
+            The built-in English words ship with this build; these are this library's own.
+            Additions extend the built-ins and never replace them, and a change applies to the
+            next suggestion run.
+          </p>
+        </div>
+        <TextArea
+          label="Your signpost words"
+          hint="One word per line. These raise a name's rank."
+          value={signposts.words.join("\n")}
+          disabled={locked}
+          onChange={event =>
+            state.setSignposts({ ...signposts, words: splitWords(event.target.value) })
+          }
+        />
+        <TextArea
+          label="Your anti-signpost words"
+          hint="One word per line. These lower a name's rank."
+          value={signposts.anti_words.join("\n")}
+          disabled={locked}
+          onChange={event =>
+            state.setSignposts({ ...signposts, anti_words: splitWords(event.target.value) })
+          }
+        />
+        <div className="text-sm opacity-70">
+          <p>
+            {`Built in: ${signpostDefaults.words.length} signpost words and ${signpostDefaults.anti_words.length} anti-signpost words.`}
+          </p>
+          <p>{`Signpost words: ${signpostDefaults.words.slice(0, 12).join(", ")}`}</p>
+          <p>{`Anti-signpost words: ${signpostDefaults.anti_words.slice(0, 12).join(", ")}`}</p>
         </div>
       </Panel>
     </div>

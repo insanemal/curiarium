@@ -2,9 +2,25 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 
-import type { VocabularyList, VocabularyRow } from "../../lib/api/vocabulary";
+import type {
+  VocabularyList,
+  VocabularyRow,
+  VocabularySignpost,
+} from "../../lib/api/vocabulary";
 import VocabularyReviewView from "./VocabularyReviewView";
 import type { VocabularyState } from "./useVocabulary";
+
+function makeSignpost(overrides: Partial<VocabularySignpost> = {}): VocabularySignpost {
+  return {
+    points: 0,
+    ends_with: null,
+    starts_with: null,
+    part_words: [],
+    operator_words: [],
+    category: false,
+    ...overrides,
+  };
+}
 
 function makeRow(overrides: Partial<VocabularyRow> = {}): VocabularyRow {
   const name = overrides.name ?? "Grimhollow Forge";
@@ -21,13 +37,19 @@ function makeRow(overrides: Partial<VocabularyRow> = {}): VocabularyRow {
     decided_by: null,
     decided_at: null,
     impact: { kind: "maker", name, rows: 2, moves: 3, bytes: 2048 },
+    signpost: makeSignpost(),
     ...overrides,
   };
 }
 
 const MAKERS = [
   makeRow({ id: 1, name: "Grimhollow Forge" }),
-  makeRow({ id: 2, name: "Quiet Name", impact: { kind: "maker", name: "Quiet Name", rows: 0, moves: 0, bytes: 0 } }),
+  makeRow({
+    id: 2,
+    name: "Kestrel Works",
+    impact: { kind: "maker", name: "Kestrel Works", rows: 0, moves: 0, bytes: 0 },
+    signpost: makeSignpost({ points: 2, ends_with: "works" }),
+  }),
 ];
 
 const LIST: VocabularyList = {
@@ -102,13 +124,31 @@ describe("VocabularyReviewView", () => {
     expect(container.querySelector(".review-queue-count")?.textContent).toBe("3 awaiting");
   });
 
-  it("orders rows by the impact a decision would have, not alphabetically", () => {
+  it("defaults a suggested row's order to Rank and shows its hint", () => {
     renderView();
+
+    // Rank is the SUGGESTED tab's default: its score, not impact, decides which
+    // name the operator reads first, and the hint says why in English.
+    const order = screen.getByRole("radiogroup", { name: "Order" });
+    expect(within(order).getByRole("radio", { name: "Rank" }).getAttribute("aria-checked")).toBe(
+      "true",
+    );
+    const names = Array.from(document.querySelectorAll("[data-vocabulary-row] .n")).map(
+      node => node.textContent,
+    );
+    expect(names).toEqual(["Kestrel Works", "Grimhollow Forge"]);
+    expect(within(row("Kestrel Works")).getByText('ends in "works" (+2).')).toBeTruthy();
+  });
+
+  it("orders rows by the impact a decision would have once Impact is chosen", () => {
+    renderView();
+
+    fireEvent.click(screen.getByRole("radio", { name: "Impact" }));
 
     const names = Array.from(document.querySelectorAll("[data-vocabulary-row] .n")).map(
       node => node.textContent,
     );
-    expect(names).toEqual(["Grimhollow Forge", "Quiet Name"]);
+    expect(names).toEqual(["Grimhollow Forge", "Kestrel Works"]);
   });
 
   it("shows the evidence and impact sentences on each row", () => {
@@ -244,7 +284,7 @@ describe("VocabularyReviewView", () => {
     renderView(state);
 
     fireEvent.click(screen.getByRole("button", { name: "Add a name" }));
-    fireEvent.change(screen.getByLabelText("Name"), {
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
       target: { value: "Grimhollow Forge MK3" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Add name" }));

@@ -4156,7 +4156,7 @@
   },
   "/settings/curator": {
     "get": {
-      "description": "The four placement tunables, each with its DEFAULT and the evidence beside it.\n\nDefaults, not laws: the sibling floor, the creator floor, the dominance ratio and\nthe maker page cap were measured on one operator's mount, so every library may\nmove them. The evidence sentence is served rather than written in the component so\na change to what the number DOES changes the sentence in the same place.",
+      "description": "The four placement tunables, each with its DEFAULT and the evidence beside it.\n\nDefaults, not laws: the sibling floor, the creator floor, the dominance ratio and\nthe maker page cap were measured on one operator's mount, so every library may\nmove them. The evidence sentence is served rather than written in the component so\na change to what the number DOES changes the sentence in the same place.\n\nThe body also carries the operator's two signpost word lists under `signposts`, and\nthe built-ins this build ships under `signpost_defaults`, so the screen can show\nwhich words are this library's additions and which came with the build.",
       "operationId": "get_curator_settings_settings_curator_get",
       "responses": {
         "200": {
@@ -4178,7 +4178,7 @@
       "summary": "Get Curator Settings"
     },
     "post": {
-      "description": "Store the four tunables and invalidate the cache's vocabulary revision.\n\nThe three decide-time numbers ride `vocab_revision`, so saving one re-decides\nevery cached row and opens no archive. The page cap is evidence-time: raising it\nre-PEEKS (budgeted, resumable), because a reading cap that only re-decided would\nsilently do nothing.",
+      "description": "Store the four tunables, and optionally the signpost vocabulary, then invalidate.\n\nThe three decide-time numbers ride `vocab_revision`, so saving one re-decides\nevery cached row and opens no archive. The page cap is evidence-time: raising it\nre-PEEKS (budgeted, resumable), because a reading cap that only re-decided would\nsilently do nothing.\n\nA signpost save re-ranks and re-annotates the queue, but it re-decides NOTHING: it\nis deliberately not a `vocab_revision` reason, moves no row and opens no archive.\n`signposts` is optional, so a save that omits it leaves the stored lists alone.",
       "operationId": "update_curator_settings_settings_curator_post",
       "requestBody": {
         "content": {

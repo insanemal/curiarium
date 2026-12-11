@@ -12,6 +12,8 @@ from typing import Dict, List, Optional
 from pydantic import BaseModel, Field
 
 __all__ = [
+  "CuratorSignpostsIn",
+  "CuratorSignpostsOut",
   "CuratorTunablesIn",
   "CuratorTunablesOut",
   "VocabularyCountsOut",
@@ -22,6 +24,7 @@ __all__ = [
   "VocabularyImpactOut",
   "VocabularyListOut",
   "VocabularyRowOut",
+  "VocabularySignpostOut",
   "VocabularySuggestIn",
   "VocabularySuggestOut",
   "VocabularyUndoIn",
@@ -52,6 +55,25 @@ class VocabularyImpactEntryOut(BaseModel):
   hypothetical: bool = False
 
 
+class VocabularySignpostOut(BaseModel):
+  """The signpost annotation a review row carries: PARTS, never a sentence.
+
+  `points` is the server's ranking number and the only field a client may sort on;
+  `ends_with`/`starts_with` name the positive word that makes a name look like a
+  company, `part_words` the negative ones that make it look like a piece of a set, and
+  `operator_words` the ones THIS library's operator added - so the screen can say
+  whose word it is. It is a row FIELD and not a sixth evidence `kind`: the closed
+  evidence enum describes where a name was SEEN, and a hint is not a sighting.
+  """
+
+  points: int = 0
+  ends_with: Optional[str] = None
+  starts_with: Optional[str] = None
+  part_words: List[str] = []
+  operator_words: List[str] = []
+  category: bool = False
+
+
 class VocabularyRowOut(BaseModel):
   id: int
   kind: str
@@ -65,6 +87,9 @@ class VocabularyRowOut(BaseModel):
   decided_by: Optional[str] = None
   decided_at: Optional[str] = None
   impact: VocabularyImpactEntryOut
+  # Required: every row carries one. The hint is computed on read from the canonical
+  # name and the EFFECTIVE lexicon, never stored.
+  signpost: VocabularySignpostOut
 
 
 class VocabularyCountsOut(BaseModel):
@@ -135,6 +160,17 @@ class VocabularyUndoOut(BaseModel):
   skipped: List[VocabularyUndoSkipOut] = []
 
 
+class CuratorSignpostsIn(BaseModel):
+  """The operator's own signpost vocabulary. Folded and deduped by the service."""
+
+  words: List[str] = []
+  anti_words: List[str] = []
+
+
+class CuratorSignpostsOut(CuratorSignpostsIn):
+  """The same two lists as stored: both already folded."""
+
+
 class CuratorTunablesIn(BaseModel):
   """The four placement tunables, all required: a save replaces the whole set."""
 
@@ -142,6 +178,7 @@ class CuratorTunablesIn(BaseModel):
   placement_creator_corroboration: int = Field(ge=1)
   proposal_dominance_threshold: float = Field(gt=0, lt=1)
   placement_maker_pdf_pages: int = Field(ge=1)
+  signposts: Optional[CuratorSignpostsIn] = None
 
 
 class CuratorTunablesOut(CuratorTunablesIn):
@@ -149,3 +186,5 @@ class CuratorTunablesOut(CuratorTunablesIn):
 
   defaults: Dict[str, float] = {}
   evidence: Dict[str, str] = {}
+  signposts: CuratorSignpostsOut
+  signpost_defaults: CuratorSignpostsOut

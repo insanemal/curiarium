@@ -1,3 +1,4 @@
+import json
 import logging
 from dataclasses import dataclass
 from typing import Optional
@@ -5,6 +6,7 @@ from typing import Optional
 from sqlmodel import Session
 
 import config
+import maker_signposts
 from db import engine
 
 # `mfa` imports `auth` only, and `auth` imports neither this module nor `db`, so
@@ -179,6 +181,13 @@ CURATOR_MIN_SIBLINGS_KEY = "curator.placement_min_siblings"
 CURATOR_CREATOR_CORROBORATION_KEY = "curator.placement_creator_corroboration"
 CURATOR_DOMINANCE_THRESHOLD_KEY = "curator.proposal_dominance_threshold"
 CURATOR_MAKER_PDF_PAGES_KEY = "curator.placement_maker_pdf_pages"
+# The operator's own signpost vocabulary. TWO keys rather than one per word because a
+# list is one setting; JSON-encoded rather than comma-joined because a comma string
+# cannot survive a word containing a comma and gives no way to tell an empty list from
+# a list holding one blank. The "one key each, so a settings row is a row" rule above
+# is about NUMBERS an operator tunes; a vocabulary is a single value.
+CURATOR_SIGNPOST_WORDS_KEY = "curator.signpost_words"
+CURATOR_SIGNPOST_ANTI_WORDS_KEY = "curator.signpost_anti_words"
 
 
 @dataclass(frozen=True)
@@ -307,7 +316,67 @@ def curator_tunables_out() -> dict:
         **values,
         "defaults": {spec.field: spec.default for spec in CURATOR_TUNABLES},
         "evidence": {spec.field: spec.evidence for spec in CURATOR_TUNABLES},
+        "signposts": get_curator_signposts(),
+        "signpost_defaults": {
+            "words": sorted(maker_signposts.MAKER_POSITIVE_SIGNPOSTS),
+            "anti_words": sorted(maker_signposts.MAKER_NEGATIVE_SIGNPOSTS),
+        },
     }
+
+
+def _read_signpost_list(key: str) -> list[str]:
+    """One stored word list, folded and cleaned; a bad row is dropped, never fatal.
+
+    A list somebody edited straight into the database must not break a list request -
+    the same reason the numeric tunables fall back to their default. The TOLERANT mode
+    drops the offending entry and keeps the rest, so one bad word costs one word rather
+    than the whole vocabulary.
+    """
+    raw = get_setting(key)
+    try:
+        parsed = json.loads(raw) if raw is not None else []
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(parsed, list):
+        return []
+    return list(maker_signposts.normalise_words(parsed, strict=False))
+
+
+def get_curator_signposts() -> dict:
+    """The operator's own signpost and anti-signpost words: `{"words", "anti_words"}`.
+
+    Both lists are folded already.
+
+    Mutation: return the anti list with a word that is also in the words list and the
+    reader that ranks resolves one token against one set, so the word scores both
+    ways. A stored CONTRADICTION therefore cannot survive a read: the anti list is
+    filtered of anything the words list holds.
+    """
+    words = _read_signpost_list(CURATOR_SIGNPOST_WORDS_KEY)
+    anti = _read_signpost_list(CURATOR_SIGNPOST_ANTI_WORDS_KEY)
+    excluded = set(words)
+    return {"words": words, "anti_words": [word for word in anti if word not in excluded]}
+
+
+def set_curator_signposts(values: dict, *, session: Optional[Session] = None) -> dict:
+    """Validate and store both lists; the caller commits. Raises ValueError on a bad one.
+
+    Validation lives here as well as in the schema because a service is the last place
+    a bad list can be stopped before it ranks what the operator is shown. Refusing a
+    word that is in BOTH lists is the whole of the cross-list rule: two lists that
+    disagree about one word would score it both ways, which is not a ranking but a
+    coin toss.
+    """
+    words = maker_signposts.normalise_words(values.get("words") or (), label="signpost")
+    anti = maker_signposts.normalise_words(
+        values.get("anti_words") or (), label="anti-signpost"
+    )
+    clash = sorted(set(words) & set(anti))
+    if clash:
+        raise ValueError(f"'{clash[0]}' is in both the signpost and the anti-signpost list")
+    set_setting(CURATOR_SIGNPOST_WORDS_KEY, json.dumps(list(words)), session=session)
+    set_setting(CURATOR_SIGNPOST_ANTI_WORDS_KEY, json.dumps(list(anti)), session=session)
+    return {"words": list(words), "anti_words": list(anti)}
 
 
 def set_curator_tunables(values: dict, *, session: Optional[Session] = None) -> dict:
@@ -317,6 +386,10 @@ def set_curator_tunables(values: dict, *, session: Optional[Session] = None) -> 
     route can turn it into a 422 naming the control the operator touched. Validation
     lives HERE as well as in the route because a service is the last place a bad
     number can be stopped before it decides where a library's files go.
+
+    A signpost save is NOT a decision change: it re-ranks and re-annotates, it never
+    moves a row or invalidates a cached decision, which is why it is not part of
+    `vocabulary_service.revision()`.
     """
     validated: dict = {}
     for spec in CURATOR_TUNABLES:
@@ -331,4 +404,9 @@ def set_curator_tunables(values: dict, *, session: Optional[Session] = None) -> 
         validated[spec.field] = value
     for spec in CURATOR_TUNABLES:
         set_setting(spec.key, str(validated[spec.field]), session=session)
+    # `signposts` is OPTIONAL: the four numbers stay a required set so a save replaces
+    # the whole numeric set, and a caller that does not touch the vocabulary does not
+    # have to send it. Omitting it must LEAVE IT ALONE, not clear it.
+    if values.get("signposts") is not None:
+        set_curator_signposts(values["signposts"], session=session)
     return validated

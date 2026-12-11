@@ -507,9 +507,19 @@ library's contents: `MAKER_STOPWORDS` (packaging words like `Supported`, `Bonus 
 evidence ladder), `_MAKER_RANK` (the fixed strength of each claim kind),
 `PROVIDER_HOSTS`, `_MENTION_ANCHOR`/`_MENTION_NOISE`/`_UNLISTED_GENERIC` (English
 attribution phrasing and legal boilerplate) and `LICENCE_TABLE` (licence spellings).
-`Mf-1j77`'s signpost lexicon will sit beside `MAKER_STOPWORDS` for the same reason -
-`forge`/`studios`/`works` are English words about what companies are called - plus a
-per-library list of additions for a library that is not in English.
+
+The SIGNPOST lexicon is the newest member of that group and lives in its own
+zero-import sibling, `curiarium/api/maker_signposts.py`: `forge`/`studios`/`works` are
+English words about what companies are called, so the DEFAULTS belong in source, while
+the words a particular library adds are that library's data (`curator.signpost_words`
+and `curator.signpost_anti_words`, edited on the Curator settings screen). The module imports
+nothing on purpose: `tests/test_proposal_engine.py` proves both halves - that the
+lexicon imports nothing and that the engine's only app imports are `extension_policy`,
+`maker_signposts` and `systems`. It ranks and annotates ONLY: `maker_vocabulary()`
+emits a third accumulator, `suggestions`, beside `makers` and `candidates`, and
+`placement()` never reads it. `suggest()` writes from the collapsed list and is
+upsert-only, so a name it stops proposing keeps its `suggested` row until the operator
+rejects it.
 
 A confirmed name outranks the packaging filter: `_sibling_run` reads a confirmed key
 as a run even when `maker_tokens` would refuse it (a maker whose name carries `the` or

@@ -20,6 +20,15 @@ function makeRow(overrides: Partial<VocabularyRow> = {}): VocabularyRow {
     decided_by: null,
     decided_at: null,
     impact: { kind: "maker", name, rows: 1, moves: 2, bytes: 1024 },
+    // This suite never reads the signpost, but the wire shape requires one.
+    signpost: {
+      points: 0,
+      ends_with: null,
+      starts_with: null,
+      part_words: [],
+      operator_words: [],
+      category: false,
+    },
     ...overrides,
   };
 }

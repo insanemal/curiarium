@@ -1,5 +1,5 @@
 {
-  "_comment": "Names that must NEVER appear in curiarium/**/*.py outside this fixture and test_placement_vocabulary.py: the twelve one operator declared, the six a former MAKER_CANONICAL asserted, and the three systems a former alias table folded. A library's vocabulary is its operator's data; test_the_code_names_no_library_vocabulary greps the engine and the catalogue module for every one of them, and the compact spellings below too, because a folded key would carry them even after a reword.",
+  "_comment": "Names that must NEVER appear in curiarium/**/*.py outside this fixture and test_placement_vocabulary.py: the twelve one operator declared, the six a former MAKER_CANONICAL asserted, and the three systems a former alias table folded. `Aether Studio` and `H3LLS Designer` were added with Mf-1j77 because the ticket's own prose used them as signpost EXAMPLES, and an example in a docstring is how a name gets re-adopted. A library's vocabulary is its operator's data; test_the_code_names_no_library_vocabulary greps the engine, the catalogue module AND the signpost lexicon for every one of them, and the compact spellings below too, because a folded key would carry them even after a reword.",
   "names": [
     "CA3d Studios",
     "Epic Miniatures",
@@ -13,12 +13,14 @@
     "DM Stash",
     "Station Forge",
     "H3LL Creator",
+    "H3LLS Designer",
     "Artisan Guild",
     "Archvillain Games",
     "Cast N Play",
     "Fates End",
     "Fat Dragon Games",
     "Aether Studios",
+    "Aether Studio",
     "DragonLock",
     "OpenForge",
     "TerraTiles"

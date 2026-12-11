@@ -42,6 +42,7 @@ from sqlmodel import Session, select
 
 import audit
 import curator_cache
+import maker_signposts
 import models
 import proposal_engine
 import settings_service
@@ -183,6 +184,22 @@ def current() -> tuple:
     return library, tunables_value
 
 
+def effective_signposts() -> maker_signposts.Signposts:
+    """The built-in lexicon plus THIS operator's words, as the engine's argument.
+
+    Read on every list rather than memoised with `current()`: a word list is two small
+    settings rows, and the annotation is recomputed per row anyway (it is a pure
+    function of the name), so caching it would buy nothing and add a fifth thing to
+    invalidate. It is deliberately NOT part of `revision()`: a signpost edit re-ranks
+    and re-annotates, it never re-DECIDES a row, and putting it in the revision would
+    make a cosmetic change throw away every cached decision.
+    """
+    values = settings_service.get_curator_signposts()
+    return maker_signposts.Signposts(
+        extra_positive=values["words"], extra_negative=values["anti_words"]
+    )
+
+
 def tunables(session: Optional[Session] = None) -> proposal_engine.PlacementTunables:
     """The operator's four numbers as the engine's argument; reads settings only."""
     values = settings_service.get_curator_tunables()
@@ -266,6 +283,7 @@ def row_out(
     impact: Optional[dict] = None,
     *,
     makers_by_id: Optional[Dict[int, str]] = None,
+    signposts: Optional[maker_signposts.Signposts] = None,
 ) -> dict:
     """One review row, as the UI reads it.
 
@@ -274,7 +292,12 @@ def row_out(
     back: a write-only field would let them record "this line belongs to that maker"
     and never see it again. `makers_by_id` is passed in by `list_rows` (one query per
     list) and omitted by the decision path, which re-reads nothing.
+
+    The `signpost` annotation is computed ON READ from the canonical name and the
+    EFFECTIVE lexicon, so there is no column, no migration and no walk; a word list
+    change is visible on the next GET without touching a row.
     """
+    hints = effective_signposts() if signposts is None else signposts
     maker_name: Optional[str] = None
     if kind == "system" and row.maker_id and makers_by_id:
         maker_name = makers_by_id.get(int(row.maker_id))
@@ -292,6 +315,9 @@ def row_out(
         "decided_at": row.decided_at,
         "impact": impact or {"kind": kind, "name": row.canonical_name,
                              "rows": 0, "moves": 0, "bytes": 0},
+        "signpost": proposal_engine.signpost_annotation(
+            fold(row.canonical_name).split(), hints
+        ),
     }
     if kind == "system" and row.maker_id:
         payload["maker_id"] = int(row.maker_id)
@@ -305,13 +331,15 @@ def list_rows(session: Session, *, status: Optional[str] = None) -> dict:
     counts = {state: sum(1 for row in (*makers, *systems) if row.status == state)
               for state in STATUSES}
     makers_by_id = {int(row.id or 0): row.canonical_name for row in makers}
+    # Resolved ONCE for the list: the annotation is per row, the lexicon is not.
+    hints = effective_signposts()
     return {
         "revision": revision(session),
         "counts": counts,
-        "makers": [row_out("maker", row) for row in makers
+        "makers": [row_out("maker", row, signposts=hints) for row in makers
                    if status is None or row.status == status],
-        "systems": [row_out("system", row, makers_by_id=makers_by_id) for row in systems
-                    if status is None or row.status == status],
+        "systems": [row_out("system", row, makers_by_id=makers_by_id, signposts=hints)
+                    for row in systems if status is None or row.status == status],
     }
 
 
@@ -437,14 +465,23 @@ def suggest(
     this library has not confirmed is real evidence ("a project already says this"),
     and it is the only place a system name can come from without guessing at
     capitalised words. Everything else is the operator's own `add`.
+
+    `suggest()` is UPSERT-ONLY: a name the collapsed list stops proposing keeps its
+    existing `suggested` row until the operator rejects it, so an upgrade never
+    silently shrinks the queue - and that is why this door is safe to run on every
+    pass.
     """
     library = load(session)
     walk = proposal_engine.scan_levels(str(_storage_root(scope)))
     vocabulary = proposal_engine.maker_vocabulary(
-        walk, library=library, tunables=tunables(session)
+        walk, library=library, tunables=tunables(session), signposts=effective_signposts()
     )
     added = 0
-    for key, record in sorted(vocabulary.get("candidates", {}).items()):
+    # `suggestions`, not `candidates`: the collapsed, signpost-ranked list. `candidates`
+    # still reports every honest run, but proposing all of them is the noise this
+    # ticket exists to remove, and a name whose every run is generic vocabulary is a
+    # CATEGORY (`Studio Miniatures`) and is not proposed at all.
+    for key, record in vocabulary.get("suggestions", {}).items():
         if key in library.rejected:
             continue
         detail = record.get("evidence") or (

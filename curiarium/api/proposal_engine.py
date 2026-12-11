@@ -113,6 +113,7 @@ from typing import AbstractSet, Dict, Iterable, List, Mapping, Optional, Sequenc
 from urllib.parse import urlparse
 
 import extension_policy
+import maker_signposts
 
 # --- library vocabulary and tunables: the engine's two ARGUMENTS -------------
 #
@@ -139,14 +140,14 @@ import extension_policy
 # * `_MENTION_ANCHOR` / `_MENTION_NOISE` / `_UNLISTED_GENERIC` - English attribution
 #   phrasing and legal boilerplate (`made by`, `all rights reserved`).
 # * `LICENCE_TABLE` - licence spellings, which are a fact about licences.
-#
-# Where `Mf-1j77`'s signpost lexicon will sit (do NOT implement it here): a new
-# `MAKER_SIGNPOSTS`/`MAKER_ANTI_SIGNPOSTS` pair of module constants beside
-# `MAKER_STOPWORDS`, because 'forge'/'studios'/'works' are English words about what
-# companies are called, plus a per-library `extra_signposts` field on
-# `LibraryVocabulary` for the operator's own language. It must rank and annotate
-# only - never confirm, never invent a folder - which is why it is not on this
-# object yet: the ranking hook does not exist.
+# * `maker_signposts` - the English SIGNPOST lexicon (`Mf-1j77`), a zero-import
+#   sibling beside `extension_policy`: 'forge'/'studios'/'works' are English words
+#   about what companies are called, not a claim about any library. The engine
+#   imports it, and `maker_vocabulary()` takes it as a `signposts=` argument so a
+#   library can add its own words (`Werkstatt`) without replacing the defaults. It
+#   ranks and annotates only - never confirms, never invents a folder - and
+#   `maker_vocabulary()` re-exports thin wrappers so the engine stays the one place
+#   app code reads a maker rule from.
 
 
 @dataclass(frozen=True)
@@ -3951,6 +3952,33 @@ def maker_tokens(name: str) -> List[dict]:
     return found
 
 
+def signpost_points(tokens, signposts=None) -> int:
+    """The engine's ONE door onto the signpost lexicon; `tokens` are FOLDED already.
+
+    These wrappers exist so app code reads every maker rule from THIS module and not
+    from a sibling it has to know about, and `None` means the built-in English
+    defaults. Mutation: let a router import `maker_signposts` directly and the engine
+    stops being the one place a ranking rule can be changed or audited.
+    """
+    signposts = maker_signposts.DEFAULT_SIGNPOSTS if signposts is None else signposts
+    return maker_signposts.points(tokens, signposts)
+
+
+def signpost_category(tokens, signposts=None) -> bool:
+    signposts = maker_signposts.DEFAULT_SIGNPOSTS if signposts is None else signposts
+    return maker_signposts.category(tokens, signposts)
+
+
+def signpost_annotation(tokens, signposts=None) -> dict:
+    signposts = maker_signposts.DEFAULT_SIGNPOSTS if signposts is None else signposts
+    return maker_signposts.annotation(tokens, signposts)
+
+
+def signpost_best_run(runs, signposts=None) -> Optional[dict]:
+    signposts = maker_signposts.DEFAULT_SIGNPOSTS if signposts is None else signposts
+    return maker_signposts.best_run(runs, signposts)
+
+
 def scan_levels(root: str, *, max_depth: int = PLACEMENT_SCAN_DEPTH) -> List[dict]:
     """One bounded read-only walk, one record per visited directory.
 
@@ -3999,14 +4027,37 @@ def _twin_archive(entry: dict, directory_names: AbstractSet[str]) -> bool:
     return os.path.splitext(entry["name"])[0].casefold() in directory_names
 
 
+# `documented` before `tree`: a name a document states is a real maker even when the
+# tree demonstrates it only weakly, so it is proposed first.  NOTE the tier only
+# fires when the CALLER passed `documented=`; `suggest()` does not, so in the queue
+# this tier is dormant and the order is points-then-witnesses.  That is deliberate -
+# `suggest()` proposes, `placement()` decides, and a documented name is `placement()`'s
+# business.  `tests/test_maker_signposts.py::
+# test_a_documented_name_outranks_a_signposted_one` is what keeps the tier honest.
+_SUGGESTION_TIER = {"documented": 0, "tree": 1}
+
+
+def _suggestion_order(item: Tuple[str, dict]) -> tuple:
+    key, record = item
+    signpost = record["signpost"]
+    return (
+        _SUGGESTION_TIER[record["tier"]],
+        -signpost["points"],
+        -record["count"],
+        len(key.split()),
+        key,
+    )
+
+
 def maker_vocabulary(
     levels: Sequence[dict],
     *,
     documented: frozenset = frozenset(),
     library: LibraryVocabulary = EMPTY_VOCABULARY,
     tunables: PlacementTunables = DEFAULT_TUNABLES,
+    signposts: Optional[maker_signposts.Signposts] = None,
 ) -> Dict[str, dict]:
-    """The makers this tree demonstrates, as `{"makers": ..., "candidates": ...}`.
+    """The makers this tree demonstrates, as `{"makers", "candidates", "suggestions"}`.
 
     A token run is maker evidence only when it is shared by `tunables.min_siblings`
     DISTINCT DROPS AT ONE POSITION CLASS, or when the operator CONFIRMED it
@@ -4038,22 +4089,57 @@ def maker_vocabulary(
     common spelling (tie -> the casefold-smallest). Records carry `canonical`, `count`,
     `twins_ignored`, `where` (up to 5 level paths), `source` and `positions` (position
     class -> distinct drops there, which is the per-class count promotion reads).
+
+    `suggestions` is the COLLAPSED, signpost-ranked view of what is worth proposing:
+    one record per NAME rather than per overlapping token run, which is what turns
+    eleven runs into five names. It never replaces `candidates`, which still lists
+    every honest run; the ranking lives here and only here, a category run is dropped
+    from THIS list and nowhere else, and the order is tier, then signpost points, then
+    witnesses, then fewest tokens, then name. `suggest()` writes from this list while
+    `placement()` keeps reading `makers`/`candidates` only, so the ranking can never
+    move a file. Mutation: rank `candidates` itself and the queue collapses but
+    `_container_half`/`placement()` start reading a scored list.
+
+    Every suggestion is a run this tree SHOWED, under the spelling the tree used.
+    Record fields are `canonical`, `count`, `twins_ignored`, `where`, `tier`
+    (`documented`/`tree`), `signpost` (the annotation PARTS, never a sentence) and
+    `evidence`. A run the caller's `documented` set names is kept below the floor -
+    one of the two things a document buys here, the other being its tier - because
+    the floor keeps a COINCIDENCE out and a document is not one.
     """
     tunables = tunables.effective()
     floor = tunables.min_siblings
+    signposts = maker_signposts.DEFAULT_SIGNPOSTS if signposts is None else signposts
     groups: Dict[str, Dict[str, dict]] = {}
     twins_ignored: Dict[str, int] = {}
     places: Dict[str, List[str]] = {}
+    suggested_groups: Dict[str, dict] = {}
+    suggested_places: Dict[str, List[str]] = {}
     for level in levels:
         directory_names = {
             entry["name"].casefold() for entry in level["entries"] if entry["kind"] == "dir"
         }
         per_level: Dict[Tuple[str, str], dict] = {}
+        best_runs: Dict[str, dict] = {}
         for entry in level["entries"]:
             # One twin query per ENTRY, not per token: a name can carry several runs
             # and the answer does not depend on the run.
             twin = _twin_archive(entry, directory_names)
-            for token in maker_tokens(entry["name"]):
+            runs = maker_tokens(entry["name"])
+            best = signpost_best_run(runs, signposts)
+            if best is not None:
+                slot = best_runs.setdefault(
+                    best["key"],
+                    {"count": 0, "twins": 0, "spellings": {}, "best": best},
+                )
+                if twin:
+                    slot["twins"] += 1
+                else:
+                    slot["count"] += 1
+                    slot["spellings"][best["display"]] = (
+                        slot["spellings"].get(best["display"], 0) + 1
+                    )
+            for token in runs:
                 slot = per_level.setdefault(
                     (token["key"], token["position"]),
                     {"count": 0, "twins": 0, "spellings": {}},
@@ -4078,6 +4164,27 @@ def maker_vocabulary(
             for spelling, seen in slot["spellings"].items():
                 record["spellings"][spelling] = record["spellings"].get(spelling, 0) + seen
             seen_levels = places.setdefault(key, [])
+            if level["path"] not in seen_levels and len(seen_levels) < 5:
+                seen_levels.append(level["path"])
+        # The SAME floor and twin accounting for the collapsed view, in a separate loop
+        # so the two accumulators cannot touch: `makers`/`candidates` must stay
+        # byte-identical or `placement()` moves a file. A DOCUMENTED run keeps its
+        # witnesses below the floor, because the floor exists to keep a COINCIDENCE
+        # out and a document is not a coincidence - this is the one tier a ranking can
+        # state that a witness count cannot. It fires only when the caller passed
+        # `documented=`, and `suggest()` does not; the queue therefore never proposes
+        # below the floor, which is what `suggest()` passing no `documented` MEANS.
+        for key, slot in best_runs.items():
+            if slot["count"] < floor and key not in documented:
+                continue
+            record = suggested_groups.setdefault(
+                key, {"count": 0, "twins": 0, "spellings": {}, "best": slot["best"]}
+            )
+            record["count"] += slot["count"]
+            record["twins"] += slot["twins"]
+            for spelling, seen in slot["spellings"].items():
+                record["spellings"][spelling] = record["spellings"].get(spelling, 0) + seen
+            seen_levels = suggested_places.setdefault(key, [])
             if level["path"] not in seen_levels and len(seen_levels) < 5:
                 seen_levels.append(level["path"])
 
@@ -4118,7 +4225,36 @@ def maker_vocabulary(
             f"it, so this one names nothing"
         )
         candidates[key] = record
-    return {"makers": makers, "candidates": candidates}
+
+    suggestions: Dict[str, dict] = {}
+    # ONLY a run the tree actually showed, never a bare key from `documented`. A
+    # documented name that no run here matched has no spelling, no witness count and
+    # no place, so emitting it would put a folded lowercase key in front of the
+    # operator as a name ("grimhollow") with nothing behind it. What `documented`
+    # buys instead is the FLOOR BYPASS above: when the document names the run this
+    # tree showed two of, that run is proposed under the spelling the tree used.
+    for key in sorted(suggested_groups):
+        if key in library.rejected:
+            continue
+        record = suggested_groups[key]
+        annotation = signpost_annotation(key.split(), signposts)
+        if annotation["category"]:
+            continue
+        spellings = sorted(record["spellings"].items(), key=lambda item: (-item[1], item[0].casefold(), item[0]))
+        suggestions[key] = {
+            "canonical": library.maker_display(key) or (spellings[0][0] if spellings else key),
+            "count": record["count"],
+            "twins_ignored": record["twins"],
+            "where": suggested_places.get(key, []),
+            "tier": "documented" if key in documented else "tree",
+            "signpost": annotation,
+            "evidence": (
+                f"{record['count']} distinct drop(s) share this run; the signpost score is "
+                f"{annotation['points']}"
+            ),
+        }
+    ordered = dict(sorted(suggestions.items(), key=_suggestion_order))
+    return {"makers": makers, "candidates": candidates, "suggestions": ordered}
 
 
 def _edit_distance(left: str, right: str, limit: int = 2) -> int:

@@ -4,6 +4,73 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.20.0] — 2026-12-11
+
+`Mf-1j77` — **a signpost lexicon: the engine knows what an English company name
+looks like, and that is only ever a HINT.** The review queue proposed every token run
+the tree demonstrated, so one three-drop family arrived as six overlapping rows and
+the name worth confirming sat below four that were substrings of it. A new
+zero-import sibling, `curiarium/api/maker_signposts.py`, carries two generic English
+word lists and three pure functions over an already-folded token list — `points`,
+`category`, `annotation` — and `maker_vocabulary()` now emits a third accumulator,
+`suggestions`, beside `makers` and `candidates`.
+
+**What the ranking is.** A positive word scores `+1`, and `+2` when it ENDS the run
+(`… Forge`, `… Studios`): a company suffix is the strongest signpost English has. A
+negative word scores `-2`, and `-3` when it ends the run (`… Rider`, `… Terrain`),
+because a part word at the end says the whole name is a piece of a set. Only one end
+bonus can ever apply, so a longer run cannot buy rank. `suggestions` is ordered by
+tier (`documented` before `tree`), then points, then witness count, then fewest
+tokens, then name — the collapsed list is one record per NAME, which is what turns
+eleven runs into five. `candidates` is unchanged and still reports every honest run.
+
+**`suggest()` writes from `suggestions` and is UPSERT-ONLY.** A name the collapsed
+list stops proposing keeps the `suggested` row it already had until the operator
+REJECTS it, so an upgrade does not silently shrink the queue. If a name you expected
+to see is now ranked below the fold rather than absent, it is still there; if a noise
+row persists after this release, reject it once and it stays gone.
+
+**The negative list's job is not a filter, and this release does not claim it is.**
+The ticket assumed `supported rider` and `crew 1..9` were being proposed because no
+negative list existed. Measured: `maker_tokens()` already returns `[]` for every one
+of them — `MAKER_STOPWORDS` refuses any run containing `supported`, `crew`, `base`,
+`pack`, `set`, `model`, `vol` or `bundle`, and a one-token run is never mined at all.
+The two jobs the negatives really do are (1) **winner-steering** — a
+`Grimhollow Forge - Dragon Rider` drop also mines `dragon rider` and
+`forge dragon rider`, and the negative words send those to the bottom — and (2)
+**annotation**, which tells the operator *why* a name looks like a part.
+`MAKER_STOPWORDS` is untouched.
+
+**A name of nothing but vocabulary is a category, not a maker.** `Miniatures`,
+`Models` and `Studio Miniatures` are dropped from `suggestions` and nowhere else: they
+remain candidates and containers, so no placement decision changed. `placement()`
+still reads `makers`/`candidates` only, and a document that NAMES a maker still
+outranks any signpost.
+
+**Per-library additions are settings, not source.** `GET`/`POST /settings/curator`
+sit beside the four numbers, they are JSON-encoded lists on two appconfig keys
+(`curator.signpost_words`, `curator.signpost_anti_words`), and they are folded,
+stripped, deduped and capped (200 words, 40 characters each) on the way in. A word in
+BOTH lists is a `422`, not a stored contradiction; a comma-joined string is refused
+because a comma string cannot survive a word containing a comma. Additions EXTEND the
+built-ins — they never replace them — and the API serves the built-ins under
+`signpost_defaults` so the screen can say whose word is whose. A signpost save
+re-ranks and re-annotates but re-decides nothing: it is deliberately not a
+`vocab_revision` reason, so it does not throw away a cached decision or open an
+archive.
+
+**The annotation is a row FIELD, not a sixth evidence kind.** Every `GET
+/curator/vocabulary` row now carries `signpost` — `points`, `ends_with`,
+`starts_with`, `part_words`, `operator_words`, `category` — computed on READ from the
+canonical name and the effective lexicon, so there is no column, no migration (schema
+stays 22) and no walk. The closed evidence enum stays closed: it says where a name was
+SEEN, and a hint is not a sighting. The web client composes the English
+(`signpostHint`), so the API and the screen cannot disagree about wording.
+
+**The queue ranks by hint by default.** The Suggested tab opens in a new `Rank` order
+(the same control offers `Impact` and `Name`); the operator's explicit choice then
+sticks. Each row shows its hint under the impact sentence.
+
 ## [6.19.0] — 2026-12-11
 
 `Mf-znzp` — **no write transaction spans filesystem I/O, and a busy database is a
