@@ -766,16 +766,24 @@ def prune_assessments(session: Session, now: Optional[str] = None) -> int:
 
 
 def prune_vanished(session: Session, root: Path) -> int:
-    """Drop cache/archive rows whose path no longer exists, in the same pass."""
-    removed = 0
-    for row in list(iter_measures(session)):
-        path = row["path"]
-        if not (Path(root) / path).exists():
-            session.execute(text("DELETE FROM curator_measure WHERE path = :path"), {"path": path})
-            removed += 1
-    for row in list(iter_archives(session)):
-        path = row["path"]
-        if not (Path(root) / path).exists():
-            session.execute(text("DELETE FROM curator_archive WHERE path = :path"), {"path": path})
-            removed += 1
-    return removed
+    """Drop cache/archive rows whose path no longer exists, in the same pass.
+
+    SURVEY first, delete second: `exists()` is filesystem I/O, so every path is
+    checked before the first DELETE opens a write transaction. `removed` is what it
+    always was - the number of rows dropped, measures and archives together.
+    """
+    vanished_measures = [
+        str(row["path"])
+        for row in list(iter_measures(session))
+        if not (Path(root) / row["path"]).exists()
+    ]
+    vanished_archives = [
+        str(row["path"])
+        for row in list(iter_archives(session))
+        if not (Path(root) / row["path"]).exists()
+    ]
+    for path in vanished_measures:
+        session.execute(text("DELETE FROM curator_measure WHERE path = :path"), {"path": path})
+    for path in vanished_archives:
+        session.execute(text("DELETE FROM curator_archive WHERE path = :path"), {"path": path})
+    return len(vanished_measures) + len(vanished_archives)

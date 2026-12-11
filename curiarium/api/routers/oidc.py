@@ -16,6 +16,7 @@ from sqlmodel import Session
 import accounts
 import audit
 import auth
+import db_retry
 import oidc
 import sessions
 from db import engine
@@ -185,50 +186,62 @@ def oidc_exchange(body: OidcExchangeRequest, request: Request):
     except oidc.HandoffRejected:
         log.warning("OIDC exchange rejected for %s: the handoff code is not valid", client_ip)
         raise HTTPException(status_code=401, detail="Invalid or expired sign-in") from None
-    with Session(engine) as s:
-        try:
-            user = oidc.provision_or_link(s, handoff)
-        except oidc.NoAdminBootstrap:
-            s.rollback()
-            log.warning("OIDC provisioning refused for %s: no enabled administrator exists", client_ip)
-            raise HTTPException(
-                status_code=409,
-                detail="An administrator must sign in locally before SSO can create accounts",
-            ) from None
-        except oidc.HandoffRejected:
-            s.rollback()
-            raise HTTPException(status_code=401, detail="Invalid or expired sign-in") from None
-        except accounts.AccountError:
-            s.rollback()
-            log.warning("OIDC provisioning failed for %s: the account could not be created", client_ip)
-            raise HTTPException(status_code=409, detail="The account could not be created") from None
-        session_row, refresh_token = sessions.create(
-            s,
-            username=user.username,
-            user_id=user.id,
-            kind=sessions.OIDC_KIND,
-            access_ttl=auth.AUTH_ACCESS_TOKEN_TTL,
-            refresh_ttl=auth.AUTH_REFRESH_TTL_SECONDS,
-            user_agent=request.headers.get("user-agent"),
-            client_ip=client_ip,
-        )
-        role = sessions.role_for(session_row, user)
-        token = auth.create_access_token(session_row, role)
-        # Same actor-from-the-session-row shape as POST /login: no token, no
-        # secret and no provider text ever reaches the row.
-        actor = audit.Actor(user.username, role, sessions.OIDC_KIND, user.id)
-        audit.stage(
-            s,
-            audit.context_for_actor(request, actor),
-            audit.Event(
-                audit.LOGIN_OIDC_SUCCEEDED,
-                user.username,
-                {"kind": sessions.OIDC_KIND, "client_ip": client_ip, "issuer": handoff.issuer},
-            ),
-        )
-        s.commit()
-    return LoginResponse(
-        token=token,
-        expires_in=auth.AUTH_ACCESS_TOKEN_TTL,
-        refresh_token=refresh_token,
-    )
+
+    def exchange_unit() -> LoginResponse:
+        """Provision/link, open a session, stage the row and commit - one unit.
+
+        Re-run whole on a write lock: the provisioning INSERT and the session
+        row's flush both precede the commit, and the response is built from the
+        rows this attempt created. The narrow exceptions below are not locks, so
+        `db_retry` re-raises them on the first attempt and they still translate
+        to their HTTP statuses.
+        """
+        with Session(engine) as s:
+            try:
+                user = oidc.provision_or_link(s, handoff)
+            except oidc.NoAdminBootstrap:
+                s.rollback()
+                log.warning("OIDC provisioning refused for %s: no enabled administrator exists", client_ip)
+                raise HTTPException(
+                    status_code=409,
+                    detail="An administrator must sign in locally before SSO can create accounts",
+                ) from None
+            except oidc.HandoffRejected:
+                s.rollback()
+                raise HTTPException(status_code=401, detail="Invalid or expired sign-in") from None
+            except accounts.AccountError:
+                s.rollback()
+                log.warning("OIDC provisioning failed for %s: the account could not be created", client_ip)
+                raise HTTPException(status_code=409, detail="The account could not be created") from None
+            session_row, refresh_token = sessions.create(
+                s,
+                username=user.username,
+                user_id=user.id,
+                kind=sessions.OIDC_KIND,
+                access_ttl=auth.AUTH_ACCESS_TOKEN_TTL,
+                refresh_ttl=auth.AUTH_REFRESH_TTL_SECONDS,
+                user_agent=request.headers.get("user-agent"),
+                client_ip=client_ip,
+            )
+            role = sessions.role_for(session_row, user)
+            token = auth.create_access_token(session_row, role)
+            # Same actor-from-the-session-row shape as POST /login: no token, no
+            # secret and no provider text ever reaches the row.
+            actor = audit.Actor(user.username, role, sessions.OIDC_KIND, user.id)
+            audit.stage(
+                s,
+                audit.context_for_actor(request, actor),
+                audit.Event(
+                    audit.LOGIN_OIDC_SUCCEEDED,
+                    user.username,
+                    {"kind": sessions.OIDC_KIND, "client_ip": client_ip, "issuer": handoff.issuer},
+                ),
+            )
+            s.commit()
+            return LoginResponse(
+                token=token,
+                expires_in=auth.AUTH_ACCESS_TOKEN_TTL,
+                refresh_token=refresh_token,
+            )
+
+    return db_retry.retry(db_retry.REQUEST, exchange_unit)

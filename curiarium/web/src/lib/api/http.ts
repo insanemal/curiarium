@@ -1,5 +1,7 @@
 // Shared HTTP plumbing: the status checks (`assertOk`, `readErrorMessage`) and
-// `UnauthorizedError`, the one definition of that class in the client.
+// the two error types the client matches on - `UnauthorizedError` (a dead
+// session) and `ServerBusyError` (an exhausted SQLite write lock, which the API
+// answers with 503, not 500). Each has exactly one definition in the client.
 
 import { apiBase } from "./baseUrl";
 
@@ -7,6 +9,21 @@ export class UnauthorizedError extends Error {
   constructor(message = "Unauthorized") {
     super(message);
     this.name = "UnauthorizedError";
+  }
+}
+
+/** The sentence shown for a busy server, so the session layer and the toast
+ * copy cannot drift apart. */
+export const SERVER_BUSY_MESSAGE = "The server is busy right now. Please try again in a moment.";
+
+/**
+ * A 503: the server's database is busy holding a write lock. Transient and
+ * retryable, and emphatically NOT a 401 - the caller's session is still valid.
+ */
+export class ServerBusyError extends Error {
+  constructor(message = SERVER_BUSY_MESSAGE) {
+    super(message);
+    this.name = "ServerBusyError";
   }
 }
 
@@ -19,6 +36,9 @@ export function assertOk(res: Response, message: string) {
   }
   if (res.status === 403) {
     throw new Error(FORBIDDEN_MESSAGE);
+  }
+  if (res.status === 503) {
+    throw new ServerBusyError();
   }
   if (!res.ok) {
     throw new Error(message);

@@ -24,6 +24,11 @@ import {
   type HealthInfo,
   type Project,
 } from "../lib/api";
+// The 503's sentence comes from the transport that raises it, so the notice and
+// the error cannot drift apart. Imported from the domain module, not the barrel:
+// the App-level suites replace `../lib/api` with a fixed object (see the note on
+// `../lib/api/auth` below).
+import { SERVER_BUSY_MESSAGE } from "../lib/api/http";
 import { notifyError } from "../lib/toast";
 import ConfirmDialog from "./ConfirmDialog";
 import Banner from "./primitives/Banner";
@@ -83,6 +88,19 @@ import { useOperationsQueue } from "./operations/useOperationsQueue";
 import { useNarrowLayout } from "./useNarrowLayout";
 
 const DEFAULT_REFRESH_SECONDS = 900; // 15 minutes: the access token lifetime
+
+/**
+ * How long a busy server gets before the one automatic retry. Short enough to
+ * recover from a lock held by a single slow write, long enough not to hammer it.
+ */
+const BUSY_RETRY_MS = 2_000;
+
+/**
+ * What a refresh attempt learned. Only `unauthorized` may clear the tokens: a
+ * busy server (503) or a network failure leaves a refresh token that is still
+ * unspent and valid.
+ */
+type RefreshOutcome = "ok" | "unauthorized" | "busy";
 
 /** The rail's DOM id: the status bar's toggle points `aria-controls` at it. */
 const RAIL_ID = "app-rail";
@@ -249,6 +267,9 @@ export default function App() {
   // refresh token is single-use server-side, so the one-shot must not fire
   // twice for the same access token (React.StrictMode runs effects twice).
   const reloadRefreshFor = React.useRef<string | null>(null);
+  // The one pending retry after the server answered "busy". The ref is the
+  // guard: a run of busy answers schedules a single retry, never a loop.
+  const busyRetryTimer = React.useRef<number | null>(null);
   const resolvedTheme = React.useMemo(
     () => resolveTheme(settings.theme.selected),
     [settings.theme.selected]
@@ -697,20 +718,72 @@ export default function App() {
    * Swap the stored refresh token for a fresh token pair and persist both. The
    * refresh token is single-use server-side, so the rotated one has to replace
    * the old value before the next refresh can happen.
+   *
+   * Tri-state on purpose: see `handleRefreshOutcome` for why only a 401 may end
+   * the session.
    */
-  const refreshSession = React.useCallback(async () => {
+  const refreshSession = React.useCallback(async (): Promise<RefreshOutcome> => {
     const refresh = readRefreshToken();
-    if (!refresh) return false;
+    if (!refresh) return "unauthorized";
     try {
       const res = await refreshToken(refresh);
       storeToken(res.token);
       if (res.refresh_token) storeRefreshToken(res.refresh_token);
       setToken(res.token);
       setTokenTtl(res.expires_in);
-      return true;
-    } catch {
-      return false;
+      return "ok";
+    } catch (err) {
+      // Anything that is not a 401 is a reason to try again later, not a reason
+      // to sign out: 503 (ServerBusyError), any other 5xx, or the network.
+      return err instanceof UnauthorizedError ? "unauthorized" : "busy";
     }
+  }, []);
+
+  /**
+   * One retry after a busy answer, however many callers ask for it. The retry
+   * itself does not schedule another one: a still-busy server leaves the notice
+   * up rather than starting a timer loop.
+   */
+  const scheduleBusyRetry = React.useCallback(() => {
+    if (busyRetryTimer.current !== null) return;
+    notifyError(SERVER_BUSY_MESSAGE);
+    busyRetryTimer.current = window.setTimeout(() => {
+      busyRetryTimer.current = null;
+      void (async () => {
+        if ((await refreshSession()) === "unauthorized") handleUnauthorized();
+      })();
+    }, BUSY_RETRY_MS);
+  }, [refreshSession, handleUnauthorized]);
+
+  /**
+   * Why a 503 must NOT clear the tokens: there is no session cookie that could
+   * have expired - auth is a Bearer access token plus a single-use refresh
+   * token in localStorage - and a server-busy answer is not a 401. The refresh
+   * token is still unspent and valid, so clearing it would demand a sign-in for
+   * a lock that clears itself. Only `unauthorized` signs the operator out.
+   */
+  const handleRefreshOutcome = React.useCallback(
+    (outcome: RefreshOutcome) => {
+      if (outcome === "unauthorized") {
+        handleUnauthorized();
+        return;
+      }
+      if (outcome === "busy") {
+        scheduleBusyRetry();
+      }
+    },
+    [handleUnauthorized, scheduleBusyRetry]
+  );
+
+  // A pending busy retry outlives the effect run that scheduled it, so unmount
+  // is where it is cleared.
+  React.useEffect(() => {
+    return () => {
+      if (busyRetryTimer.current !== null) {
+        window.clearTimeout(busyRetryTimer.current);
+        busyRetryTimer.current = null;
+      }
+    };
   }, []);
 
   React.useEffect(() => {
@@ -723,7 +796,7 @@ export default function App() {
       // the same single-use refresh token twice.
       reloadRefreshFor.current = token;
       void (async () => {
-        if (!(await refreshSession())) handleUnauthorized();
+        handleRefreshOutcome(await refreshSession());
       })();
       return;
     }
@@ -733,10 +806,10 @@ export default function App() {
       Math.min(ttl * 0.8 * 1000, ttl * 1000 - 5 * 60 * 1000)
     );
     const timer = window.setTimeout(async () => {
-      if (!(await refreshSession())) handleUnauthorized();
+      handleRefreshOutcome(await refreshSession());
     }, refreshMs);
     return () => window.clearTimeout(timer);
-  }, [token, tokenTtl, refreshSession, handleUnauthorized]);
+  }, [token, tokenTtl, refreshSession, handleRefreshOutcome]);
 
   React.useEffect(() => {
     if (ssoHandled.current) return;

@@ -47,6 +47,7 @@ action can REMOVE data), and that a caller cannot smuggle a step list in.
 """
 
 import json
+import sqlite3
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -57,12 +58,14 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, delete, select
 
 import audit
 import auth
 import bundle_service
 import db
+import db_retry
 import library_scan
 import main
 import mount_import
@@ -101,6 +104,11 @@ SECOND_TREE = {
 
 def _iso(days_ago: float) -> str:
     return (datetime.now(timezone.utc) - timedelta(days=days_ago)).isoformat(timespec="microseconds")
+
+
+def locked_error() -> OperationalError:
+    """What SQLite hands SQLAlchemy when another connection holds the write lock."""
+    return OperationalError("INSERT", {}, sqlite3.OperationalError("database is locked"))
 
 
 # --- harness -----------------------------------------------------------------
@@ -1854,6 +1862,65 @@ def test_a_failed_audit_write_on_submit_leaves_no_operation_row(
     with Session(engine) as session:
         assert session.exec(select(Operation)).all() == [], "a failed audit write must roll the operation back"
         assert session.exec(select(OperationStep)).all() == []
+
+
+def test_a_submit_whose_audit_insert_is_locked_is_a_503_with_a_sentence(
+    client: TestClient, seeded: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC-8: a lock that survives the retry is a 503, and leaves no row behind."""
+    plan = plan_of(client)
+
+    def always_locked(_session, _row) -> None:
+        raise locked_error()
+
+    sleeps: list[float] = []
+    monkeypatch.setattr(db_retry, "sleep", sleeps.append)
+    monkeypatch.setattr(audit, "_add", always_locked)
+
+    response = client.post(
+        "/operations", json={"plan_id": plan["plan_id"], "idempotency_key": uuid4().hex}
+    )
+
+    assert response.status_code == 503, response.text
+    body = response.json()
+    assert "busy" in body["detail"].lower()
+    assert response.headers["Retry-After"] == "2"
+    assert sleeps == [0.25]
+
+    monkeypatch.undo()
+    with Session(engine) as session:
+        assert session.exec(select(Operation)).all() == [], "a busy audit write must leave no operation row"
+        assert session.exec(select(OperationStep)).all() == []
+
+
+def test_a_submit_locked_once_on_its_audit_insert_is_retried_to_202(
+    client: TestClient, seeded: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The companion: one lock is retried and lands exactly one operation."""
+    plan = plan_of(client)
+    original_add = audit._add
+    calls = {"count": 0}
+
+    def locked_once(session, row) -> None:
+        calls["count"] += 1
+        if calls["count"] == 1:
+            raise locked_error()
+        original_add(session, row)
+
+    sleeps: list[float] = []
+    monkeypatch.setattr(db_retry, "sleep", sleeps.append)
+    monkeypatch.setattr(audit, "_add", locked_once)
+
+    response = client.post(
+        "/operations", json={"plan_id": plan["plan_id"], "idempotency_key": uuid4().hex}
+    )
+
+    assert response.status_code == 202, response.text
+    assert calls["count"] == 2, "the first attempt must really have hit the lock"
+    assert sleeps == [0.25]
+    with Session(engine) as session:
+        assert len(session.exec(select(Operation)).all()) == 1
+        assert len(session.exec(select(OperationStep)).all()) == len(plan["steps"])
 
 
 def test_the_six_routes_are_classified_and_declared_as_the_ticket_decided() -> None:

@@ -12,13 +12,16 @@ from contextlib import asynccontextmanager
 from typing import List, Optional
 from urllib.parse import urlparse
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import OperationalError
 from sqlmodel import Session
 from starlette.middleware.cors import CORSMiddleware
 
 import asset_service
 import audit
 import auth
+import db_retry
 import first_run
 import login_throttle as login_throttle_module
 import oidc
@@ -254,6 +257,38 @@ app.add_middleware(RequestIDMiddleware)
 
 for router in API_ROUTERS:
     app.include_router(router)
+
+
+# A busy database is a "retry in a moment", not a 500 with a traceback. Both
+# handlers are registered by exception CLASS, never for `Exception`/500: Starlette
+# serves class handlers from `ExceptionMiddleware`, which sits INSIDE
+# `CORSMiddleware`, while the `Exception`/500 handler is served by
+# `ServerErrorMiddleware` OUTSIDE it - and a 503 without CORS headers is a 503 the
+# browser cannot show the user.
+def _busy_response() -> JSONResponse:
+    return JSONResponse(
+        status_code=503,
+        content={"detail": db_retry.BUSY_SENTENCE},
+        headers={"Retry-After": db_retry.RETRY_AFTER},
+    )
+
+
+@app.exception_handler(db_retry.DatabaseBusy)
+def _database_busy(_request: Request, exc: db_retry.DatabaseBusy) -> JSONResponse:
+    log.warning("database busy, answering 503: %s", exc)
+    return _busy_response()
+
+
+# The backstop that makes "every writer is retried" true without wrapping every
+# commit site in the codebase: a lock that exhausted its budget somewhere without
+# `db_retry.retry` still leaves the client with a retryable 503. Anything that is
+# not a lock is re-raised untouched, so the 500 we had before stays exactly that.
+@app.exception_handler(OperationalError)
+def _database_lock_backstop(_request: Request, exc: OperationalError) -> JSONResponse:
+    if not db_retry.is_locked(exc):
+        raise exc
+    log.warning("database lock escaped a retry site, answering 503: %s", exc)
+    return _busy_response()
 
 
 # Compatibility re-exports: the test patch surface ------------------------------

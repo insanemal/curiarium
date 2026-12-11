@@ -40,6 +40,7 @@ import bundle_service
 import config
 import curator_cache
 import curator_pass
+import db_retry
 import folder_service
 import import_policy
 import library_scan
@@ -176,7 +177,9 @@ def dispatch_once() -> int:
 
 def _claim(operation_id: str, paths: List[str], held: Dict[str, str]) -> bool:
     """Take the locks and promote one operation, re-checking inside the transaction."""
-    try:
+
+    def claim_unit() -> bool:
+        """Rebuild the lock rows and the promotion; the retry re-runs this whole unit."""
         with Session(engine) as session:
             current = {row.path: row.operation_id for row in session.exec(select(OperationLock))}
             if any(
@@ -196,10 +199,21 @@ def _claim(operation_id: str, paths: List[str], held: Dict[str, str]) -> bool:
             operation.started_at = now
             session.add(operation)
             session.commit()
+        return True
+
+    try:
+        claimed = db_retry.retry(db_retry.BACKGROUND, claim_unit)
     except IntegrityError:
         # A concurrent writer took the same lock path or a racer promoted the
         # row; leave it queued for the next pass.
         log.debug("operations dispatcher lost the race for %s", operation_id)
+        return False
+    except db_retry.DatabaseBusy:
+        # The budget was spent without landing the claim, so the row is still
+        # queued: take the same road as the IntegrityError branch above.
+        log.warning("operations dispatcher could not claim %s: the database stayed busy", operation_id)
+        return False
+    if not claimed:
         return False
     for path in paths:
         held[path] = operation_id
@@ -371,16 +385,33 @@ def _finish(session: Session, operation: Operation, status: str) -> None:
     operation_id = operation.id
     workflow = operation.workflow
     target = operation.target
-    done_count = _count_steps(session, operation_id, status=operations_service.STEP_DONE)
-    step_count = _count_steps(session, operation_id)
-    operation.status = status
-    operation.finished_at = operations_service.now()
-    operation.undo_state = operations_service.undo_state_after(workflow, done_count)
-    session.exec(delete(OperationLock).where(OperationLock.operation_id == operation_id))
-    if status == operations_service.STATUS_DONE:
-        operations_service.supersede_overlapping(session, operation)
-    session.add(operation)
-    session.commit()
+
+    def finish_unit() -> int:
+        """Re-apply the terminal write from scratch; a rollback must lose no step."""
+        if status == operations_service.STATUS_CANCELLED:
+            # The cancel path's `_skip_remaining` travels in this transaction;
+            # rebuild it so a lock-and-rollback cannot leave pending steps behind a
+            # cancelled row.
+            _skip_remaining(session, operation_id)
+        done_count = _count_steps(session, operation_id, status=operations_service.STEP_DONE)
+        step_count = _count_steps(session, operation_id)
+        operation.status = status
+        operation.finished_at = operations_service.now()
+        operation.undo_state = operations_service.undo_state_after(workflow, done_count)
+        session.exec(delete(OperationLock).where(OperationLock.operation_id == operation_id))
+        if status == operations_service.STATUS_DONE:
+            operations_service.supersede_overlapping(session, operation)
+        session.add(operation)
+        session.commit()
+        return step_count
+
+    try:
+        step_count = db_retry.retry(db_retry.BACKGROUND, finish_unit, session=session)
+    except db_retry.DatabaseBusy:
+        # The step's own effect has already committed, so a terminal-status write
+        # that cannot land must not kill the dispatcher: log it and move on.
+        log.warning("operations runner could not mark %s %s: the database stayed busy", operation_id, status)
+        return
     _curator_after_finish(operation_id, workflow, target, status)
     if status == operations_service.STATUS_DONE:
         audit.record_system(
@@ -393,39 +424,51 @@ def _finish(session: Session, operation: Operation, status: str) -> None:
 
 def _fail(operation_id: str, step_index: int, exc: Exception) -> None:
     error = str(exc) or exc.__class__.__name__
-    with Session(engine) as session:
-        operation = session.get(Operation, operation_id)
-        if operation is None:
-            return
-        step = session.exec(
-            select(OperationStep).where(
-                OperationStep.operation_id == operation_id,
-                OperationStep.step_index == step_index,
-            )
-        ).first()
-        if step is not None:
-            step.status = operations_service.STEP_FAILED
-            step.error = error
-            step.finished_at = operations_service.now()
-            session.add(step)
-        earlier_done = session.exec(
-            select(func.count())
-            .select_from(OperationStep)
-            .where(
-                OperationStep.operation_id == operation_id,
-                OperationStep.status == operations_service.STEP_DONE,
-                OperationStep.step_index < step_index,
-            )
-        ).one()
-        operation.status = operations_service.STATUS_FAILED
-        operation.error = error
-        operation.finished_at = operations_service.now()
-        operation.undo_state = operations_service.undo_state_after(operation.workflow, int(earlier_done))
-        session.exec(delete(OperationLock).where(OperationLock.operation_id == operation_id))
-        session.add(operation)
-        session.commit()
-        detail = {"error": error, "workflow": operation.workflow, "target": operation.target}
-    audit.record_system(audit.OPERATION_FAILED, operation_id, detail)
+
+    def fail_unit() -> Optional[dict]:
+        """Rebuild the failed step and terminal row; the retry re-runs the unit."""
+        with Session(engine) as session:
+            operation = session.get(Operation, operation_id)
+            if operation is None:
+                return None
+            step = session.exec(
+                select(OperationStep).where(
+                    OperationStep.operation_id == operation_id,
+                    OperationStep.step_index == step_index,
+                )
+            ).first()
+            if step is not None:
+                step.status = operations_service.STEP_FAILED
+                step.error = error
+                step.finished_at = operations_service.now()
+                session.add(step)
+            earlier_done = session.exec(
+                select(func.count())
+                .select_from(OperationStep)
+                .where(
+                    OperationStep.operation_id == operation_id,
+                    OperationStep.status == operations_service.STEP_DONE,
+                    OperationStep.step_index < step_index,
+                )
+            ).one()
+            operation.status = operations_service.STATUS_FAILED
+            operation.error = error
+            operation.finished_at = operations_service.now()
+            operation.undo_state = operations_service.undo_state_after(operation.workflow, int(earlier_done))
+            session.exec(delete(OperationLock).where(OperationLock.operation_id == operation_id))
+            session.add(operation)
+            session.commit()
+            return {"error": error, "workflow": operation.workflow, "target": operation.target}
+
+    try:
+        detail = db_retry.retry(db_retry.BACKGROUND, fail_unit)
+    except db_retry.DatabaseBusy:
+        # The step's own effect has already committed, so a terminal-status write
+        # that cannot land must not kill the dispatcher: log it and move on.
+        log.warning("operations runner could not mark %s failed: the database stayed busy", operation_id)
+        return
+    if detail is not None:
+        audit.record_system(audit.OPERATION_FAILED, operation_id, detail)
 
 
 def _complete_step(operation_id: str, step_index: int, result: dict) -> None:

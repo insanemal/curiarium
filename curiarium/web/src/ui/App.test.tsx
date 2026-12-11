@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 // Every child of App is mocked: these tests only exercise App's session
 // handling (reload refresh + login token storage), never the child UI.
@@ -109,9 +109,13 @@ vi.mock("./Login", async () => {
 });
 
 import App from "./App";
-import { listProjects, refreshToken, type Project } from "../lib/api";
+import { UnauthorizedError, listProjects, refreshToken, type Project } from "../lib/api";
 import { OidcExchangeError, exchangeOidcCode } from "../lib/api/auth";
+// The real transport class behind the API's 503, imported from the domain
+// module rather than the mocked barrel, so the test rejects with that class.
+import { ServerBusyError } from "../lib/api/http";
 import { readRefreshToken, readToken, storeRefreshToken, storeToken } from "../lib/auth";
+import { getToasts, resetToasts } from "../lib/toast";
 
 const refreshTokenMock = vi.mocked(refreshToken);
 const listProjectsMock = vi.mocked(listProjects);
@@ -334,5 +338,106 @@ describe("App projects index read failures", () => {
     // The good rows survive, and the banner says when they are from.
     expect(view.textContent).toContain("projects:1");
     expect(banner.textContent).toContain("last one we could read");
+  });
+});
+
+/**
+ * AC-13. The API answers an exhausted SQLite write lock with a 503, not a 500.
+ * That is a retryable condition on a session that is still valid, so it must
+ * never be turned into "Your session has expired." - the live bug this pins.
+ * Only a real 401 may clear the single-use refresh token.
+ */
+describe("App refresh failures", () => {
+  /** Mirrors `BUSY_RETRY_MS` in App.tsx: the one automatic retry's delay. */
+  const BUSY_RETRY_MS = 2_000;
+
+  beforeEach(() => {
+    resetToasts();
+    storeToken("access-1");
+    storeRefreshToken("refresh-1");
+  });
+
+  /**
+   * Capture the busy retry instead of scheduling it: every other timer (the
+   * Testing Library poll, React's own) still runs on the real clock, so nothing
+   * in this suite sleeps and the retry fires exactly when the test says so.
+   */
+  function captureBusyRetries(): { retries: Array<() => void>; restore: () => void } {
+    const retries: Array<() => void> = [];
+    const realSetTimeout = window.setTimeout.bind(window);
+    const spy = vi.spyOn(window, "setTimeout").mockImplementation(((
+      handler: TimerHandler,
+      delay?: number
+    ) => {
+      if (delay === BUSY_RETRY_MS && typeof handler === "function") {
+        retries.push(handler as () => void);
+        return 0;
+      }
+      return realSetTimeout(handler, delay);
+    }) as typeof window.setTimeout);
+    return { retries, restore: () => spy.mockRestore() };
+  }
+
+  it("a 503 from refresh keeps the refresh token and says busy", async () => {
+    refreshTokenMock.mockRejectedValue(new ServerBusyError());
+    const { retries, restore } = captureBusyRetries();
+
+    try {
+      render(
+        <React.StrictMode>
+          <App />
+        </React.StrictMode>
+      );
+
+      await waitFor(() => {
+        expect(getToasts().some(toast => /busy/i.test(toast.message))).toBe(true);
+      });
+
+      // Still signed in: neither token was spent, and the copy never claims an
+      // expiry. The login form did not replace the app either.
+      expect(readRefreshToken()).toBe("refresh-1");
+      expect(readToken()).toBe("access-1");
+      expect(screen.queryByText(/your session has expired/i)).toBeNull();
+      expect(getToasts().some(toast => /expired/i.test(toast.message))).toBe(false);
+      expect(screen.queryByText("Sign in without refresh token")).toBeNull();
+      // Exactly one retry was scheduled, and the first attempt is the only call.
+      expect(retries).toHaveLength(1);
+      expect(refreshTokenMock).toHaveBeenCalledTimes(1);
+      expect(refreshTokenMock).toHaveBeenCalledWith("refresh-1");
+    } finally {
+      restore();
+    }
+
+    // Fire that one retry. It answers busy again, and a second busy answer must
+    // NOT schedule a third attempt: one retry, never a loop.
+    const [retry] = retries;
+    expect(retry).toBeTypeOf("function");
+    await act(async () => {
+      retry?.();
+    });
+
+    expect(refreshTokenMock).toHaveBeenCalledTimes(2);
+    expect(retries).toHaveLength(1);
+    expect(getToasts().filter(toast => /busy/i.test(toast.message))).toHaveLength(1);
+    expect(readRefreshToken()).toBe("refresh-1");
+    expect(readToken()).toBe("access-1");
+    expect(screen.queryByText(/your session has expired/i)).toBeNull();
+  });
+
+  it("a 401 from refresh still expires the session", async () => {
+    refreshTokenMock.mockRejectedValue(new UnauthorizedError());
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(readRefreshToken()).toBeNull();
+    });
+    expect(readToken()).toBeNull();
+    // The real 401 path is untouched: the copy is the expiry one, and the gate
+    // falls back to the login form.
+    expect(
+      getToasts().some(toast => toast.message === "Your session has expired. Please sign in again.")
+    ).toBe(true);
+    expect(screen.getByText("Sign in without refresh token")).toBeTruthy();
   });
 });

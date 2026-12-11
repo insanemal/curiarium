@@ -3,8 +3,15 @@
 A pass walks a scope with STAT ONLY, reuses every fresh cached row, measures the
 rows whose facts moved, re-decides the rows only a version key moved, and peeks the
 archives the report has not seen yet. It stops cleanly at a row boundary when its
-budget is spent, committing each batch as a crash checkpoint and writing the
-resume point, backlog and coverage sentence into ``curator_pass_state``.
+budget is spent, writing the resume point, backlog and coverage sentence into
+``curator_pass_state``.
+
+The pass commits at every filesystem boundary and never across one: before a
+measure, a stat/central-directory survey, a directory listing, an archive open or a
+harvest can block for seconds, so whatever cache writes are pending are committed
+first and a second writer never waits on this pass's open transaction. The one
+transaction ends in ``_Pass._checkpoint``; a lock that outlasts the retry budget is
+lost as a batch and re-measured, never hidden.
 
 The unit of archive work is the ROW's atomic ``harvest_documents`` call, narrowed to
 the archives whose own evidence is stale (``only``): a row either commits its pending
@@ -31,6 +38,7 @@ from sqlmodel import Session
 import bundle_service
 import curator_cache
 import curator_scratch
+import db_retry
 import library_scan
 import proposal_engine
 import vocabulary_service
@@ -342,9 +350,47 @@ class _Pass:
             stamps=self.stamps,
         )
 
-    def _commit(self, session: Session) -> None:
-        session.commit()
+    def _checkpoint(self, session: Session, *, force: bool = False) -> None:
+        """Commit the pending cache writes before the pass touches the filesystem.
+
+        This is the ONLY place a transaction ends. Every write path in this class
+        bumps `self._pending`, so a zero counter means no write transaction is open
+        and there is nothing to release; `force` commits even with nothing pending,
+        for the callers that write through `curator_cache.set_pass_state` (which
+        cannot bump the counter).
+
+        `db_retry.commit` returns True after a lock: the failed flush had ALREADY
+        discarded the pending batch, so the mirror is rebuilt from committed rows and
+        the next pass re-measures what was lost. The counter is cleared FIRST, so a
+        `DatabaseBusy` that aborts the pass cannot leave it stale.
+        """
+        if not self._pending and not force:
+            return
+        self._pending = 0
+        rolled_back = db_retry.commit(session, db_retry.BACKGROUND)
         self.stats.batches += 1
+        if rolled_back:
+            self._resync(session)
+
+    def _resync(self, session: Session) -> None:
+        """Rebuild both mirrors from COMMITTED rows after a checkpoint rolled back.
+
+        A mirror rebuilt from committed rows is still truthful here because nothing
+        in the pass reads a value back from the database that it wrote earlier in the
+        SAME transaction: `_freshness` and every decision read these in-memory
+        mirrors. The one genuine in-transaction readback is the SELECT inside
+        `upsert_measure` / `upsert_archive`, and it is answered correctly either way -
+        it finds a committed row from before this pass, or the row is absent because
+        the rolled-back batch was lost, in which case the next write INSERTs it.
+
+        The consequence is bounded and explicit: the lost batch is not persisted, so
+        the next pass sees those paths as never measured and re-measures them. The
+        worst outcome is a re-measure, never a wrong decision. `_load_cache` appends
+        without clearing, hence the two clear() calls.
+        """
+        self._cache.clear()
+        self._archives.clear()
+        self._load_cache(session)
 
     # -- directory decisions ----------------------------------------------
     def _decide_directory(
@@ -417,6 +463,7 @@ class _Pass:
         # still re-peeks the whole row.
         if status in {curator_cache.Freshness.NEVER_MEASURED, curator_cache.Freshness.STALE_FINGERPRINT}:
             self._peek_required.add(rel)
+        self._checkpoint(session)
         started = time.monotonic()
         facts = proposal_engine.measure(
             str(absolute), _qualify(self.scope, rel), max_entries=self.max_entries,
@@ -513,6 +560,7 @@ class _Pass:
             mtime_ns=stat.mtime_ns.get(rel, 0),
             entries=stat.entries.get(rel, 0),
         )
+        self._pending += 1
 
     def _record_decision(
         self,
@@ -568,12 +616,20 @@ class _Pass:
         self._cache[storage_path] = {**fields, "path": storage_path}
         self._pending += 1
         if self._pending >= BATCH_SIZE:
-            self._pending = 0
-            self._commit(session)
+            self._checkpoint(session)
 
     # -- archives ----------------------------------------------------------
     def _prepare_archives(self, session: Session, stat: curator_cache.TreeStat) -> None:
-        """One row per archive file seen, with its cheap identity and peekability."""
+        """One row per archive file seen, with its cheap identity and peekability.
+
+        SURVEY first, then write: the survey stats every archive and, for one whose
+        size/mtime moved, reads its whole central directory - seconds on a cold
+        cache - so no write transaction may be open across it. The identity dicts and
+        the memory-only state are computed in the same order as before, and the
+        writes that follow cannot change any of it.
+        """
+        self._checkpoint(session)
+        surveyed: List[Tuple[str, dict]] = []
         for rel_dir, files in stat.files.items():
             for name, size in files:
                 ext = os.path.splitext(name)[1].lower()
@@ -624,7 +680,10 @@ class _Pass:
                 self.stats.archives_total += 1
                 if not proposal_engine.archive_peekable(ext):
                     self.stats.unpeekable += 1
-                curator_cache.upsert_archive(session, path=storage_path, **self._archive_rows[storage_path])
+                surveyed.append((storage_path, identity))
+        for storage_path, identity in surveyed:
+            curator_cache.upsert_archive(session, path=storage_path, **identity)
+            self._pending += 1
 
     def _stamp_archive_versions(self, session: Session) -> None:
         """Write ONLY the reader-version stamp on archives whose capability did not move.
@@ -657,6 +716,7 @@ class _Pass:
             if str(row.get("reader_stamp") or "") != self.reader_stamp:
                 continue
             curator_cache.upsert_archive(session, path=storage_path, doc_reader_version=current)
+            self._pending += 1
             self._archives[storage_path] = {**row, "doc_reader_version": current, "path": storage_path}
 
     def _duplicate_groups(self, nested: AbstractSet[str] = frozenset()) -> Tuple[Dict[str, str], List[dict]]:
@@ -726,6 +786,13 @@ class _Pass:
     @property
     def _project_keys(self):
         if not hasattr(self, "__project_keys"):
+            # `_marker_keys` opens its OWN connection, so a write transaction left
+            # open here would be a second writer to the same database. The pass
+            # session is stored in `_run_pass`; before `run()` there is nothing
+            # pending, and `getattr` keeps that path working.
+            pass_session = getattr(self, "_pass_session", None)
+            if pass_session is not None:
+                self._checkpoint(pass_session)
             with Session(engine):
                 self.__project_keys = bundle_service._marker_keys()
         return self.__project_keys
@@ -753,6 +820,7 @@ class _Pass:
         self._folded = bundle_service._subtree(stat.files)
 
         with Session(engine) as session:
+            self._pass_session = session
             self._load_cache(session)
             # Existing project keys own their subtree: nothing inside one is a
             # row or a refusal. The KEY itself stays (its own row can report
@@ -776,7 +844,7 @@ class _Pass:
                     session, self.scope, resume_token=None, backlog=[],
                     coverage=coverage, updated_at=self.now,
                 )
-                session.commit()
+                self._checkpoint(session, force=True)
                 return self.stats
             # Amendment 7: every directory the stat walk saw gets a STUB row
             # (path + fingerprint, no decision) before any measuring. A first pass
@@ -802,6 +870,8 @@ class _Pass:
                     vocab_revision=self.stamps["vocab_revision"],
                     source="stat",
                 )
+                self._pending += 1
+            self._checkpoint(session, force=True)
             state = curator_cache.get_pass_state(session, self.scope)
             self.stats.resumed_from = (state or {}).get("resume_token")
 
@@ -812,6 +882,7 @@ class _Pass:
             while stack:
                 parent = stack.pop()
                 for name in sorted(stat.dirs.get(parent, ()), key=lambda item: (item.casefold(), item)):
+                    self._checkpoint(session)
                     rel = f"{parent}/{name}" if parent else name
                     if name.startswith(".") or name in proposal_engine.APP_OWNED:
                         continue
@@ -842,7 +913,7 @@ class _Pass:
                 self._finish_archives(session, stat)
             self._reconcile(session, stat, complete=not self.stats.exhausted)
             self._peek(session, stat)
-            session.commit()
+            self._checkpoint(session, force=True)
 
             coverage = self._coverage(exhausted=self.stats.exhausted)
             curator_cache.set_pass_state(
@@ -853,9 +924,12 @@ class _Pass:
                 coverage=coverage,
                 updated_at=self.now,
             )
+            # `set_pass_state` is the one write that cannot bump `_pending`; commit
+            # it before `prune_vanished` stats the tree.
+            self._checkpoint(session, force=True)
             curator_cache.prune_vanished(session, root)
             curator_cache.prune_assessments(session, now=self.now)
-            session.commit()
+            self._checkpoint(session, force=True)
 
         self.stats.seconds = time.monotonic() - self._started
         return self.stats
@@ -958,6 +1032,7 @@ class _Pass:
         suppressed, groups = self._duplicate_groups(nested)
         self._suppressed = set(suppressed)
         for storage_path in sorted(self._archive_rows, key=lambda item: (item.casefold(), item)):
+            self._checkpoint(session)
             rel = _unqualify(self.scope, storage_path)
             if bundle_service._strictly_inside_any(rel, self._excluded):
                 continue
@@ -1168,6 +1243,7 @@ class _Pass:
         and leaves its 40 `.zip`s alone, while a moved directory re-reads them all.
         """
         for candidate in self._rows:
+            self._checkpoint(session)
             archives = self._row_archive_files(candidate)
             if not archives:
                 continue
@@ -1230,18 +1306,19 @@ class _Pass:
                 # `read_at`, no version, so the next pass retries at ~zero cost.
                 self.stats.repeeked += 1
                 curator_cache.upsert_archive(session, path=rel_archive, **payload)
+                # One bump per ROW WRITE, not per peeking row: a row with forty
+                # stale archives is forty upserts, and the batch counter has to see
+                # all of them or `BATCH_SIZE` stops bounding the transaction.
+                self._pending += 1
                 self._archives[rel_archive] = {
                     **self._archives.get(rel_archive, {}),
                     **self._archive_rows.get(rel_archive, {}),
                     **payload,
                     "path": rel_archive,
                 }
-            self._pending += 1
             if self._pending >= BATCH_SIZE:
-                self._pending = 0
-                session.commit()
-                self.stats.batches += 1
-        session.commit()
+                self._checkpoint(session)
+        self._checkpoint(session)
 
     def _backlog(self, stat: curator_cache.TreeStat) -> List[str]:
         decided = {candidate.key for candidate in self._rows}

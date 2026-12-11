@@ -4,6 +4,48 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.19.0] — 2026-12-11
+
+`Mf-znzp` — **no write transaction spans filesystem I/O, and a busy database is a
+retry, not a crash.** The Curator held its SQLite write transaction open across its
+archive I/O - a `stat`, a zip central directory, and a `harvest_documents` that runs
+pypdf for seconds to minutes - so every other writer spent `busy_timeout=10000`
+waiting and then failed with `database is locked`. That one lock produced several
+symptoms: `POST /operations` answered 500, and a login that looked successful said
+the session had expired the moment the next request read the tokens. It is one bug
+with one cause, not a handful.
+
+**The pass commits at every filesystem boundary and never across one.** Ten I/O
+sites were audited, and each is now preceded by a checkpoint; before this change
+there was one commit, at the end of the walk, which left `_prepare_archives` and
+`_stamp_archive_versions` with no commit point at all and their writes open across
+the archive survey. A lock taken at a checkpoint costs one batch: the pass drops
+it, rebuilds its in-memory mirrors from committed rows, and the next pass
+re-measures those rows. It never costs a wrong decision.
+
+**`db_retry` retries the unit of work, never a bare `commit()`.** After a
+`database is locked` at the flush, SQLAlchemy has already discarded the pending
+rows - measured: `session.new` is empty - so rolling back and committing again
+persists nothing and reports success. `db_retry.retry(profile, unit)` therefore
+re-runs the whole unit under one of two bounded budgets: 2 attempts and 0.25 s on
+the `request` profile, 7 attempts and 3.15 s on `background`. An exhausted budget
+is a `503` with a sentence and `Retry-After: 2`, never a 500 with a traceback, and
+a backstop handler covers every writer that was not wrapped.
+
+**The web client tells "server busy" from "not authenticated".** A `503` keeps
+the tokens and retries once on its own; a `401` clears them and says "Your session
+has expired." Before this release a bare 500 had no CORS headers either, so the
+browser could not even read the status - which is why the fix had to originate on
+the server.
+
+**Version pins.** `busy_timeout=10000` is unchanged and stays the first defence,
+just not the only one. Product 6.19.0, schema 22, no migration.
+
+**Upgrade note.** Nothing on disk moves and no database changes shape. The first
+pass after upgrading commits more often - more of its work is durable sooner -
+and an operator whose database is briefly busy sees a `503` with a wait instead of
+a broken login.
+
 ## [6.18.0] — 2026-12-11
 
 `Mf-im8f` — **a library's makers and systems are its own data, and the Curator asks

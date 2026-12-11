@@ -32,6 +32,7 @@ from sqlmodel import Session
 import accounts
 import audit
 import auth
+import db_retry
 import login_throttle as login_throttle_module
 import mfa
 import sessions
@@ -246,60 +247,84 @@ def verify_mfa(body: MfaVerifyRequest, request: Request, response: Response):
             detail=TOO_MANY_ATTEMPTS,
             headers={"Retry-After": str(retry_after)},
         )
-    with Session(engine) as s:
-        user = accounts.get_user(s, user_id)
-        method = "unknown"
-        reason: Optional[str] = None
-        if user is None:
-            reason = "unknown_user"
-        elif user.disabled:
-            reason = "disabled"
-        else:
-            method = _present_second_factor(s, user, body.code)
-            if method == "unknown":
-                reason = "invalid_code"
-        if reason is not None:
-            login_throttle_module.mfa_limiter.record_failure(user_id)
+
+    def verify_unit() -> tuple[Optional[LoginResponse], Optional[str]]:
+        """The database unit: present the factor, stage the decision and commit.
+
+        Re-run whole on a write lock, so a consumed TOTP step or recovery code is
+        rolled back and re-presented rather than lost with the failed
+        transaction. A rejected code is RETURNED, not raised, so the throttle is
+        counted once outside the retried unit: counting it in here would charge one
+        wrong code twice whenever its audit row had to be retried.
+        """
+        with Session(engine) as s:
+            user = accounts.get_user(s, user_id)
+            method = "unknown"
+            reason: Optional[str] = None
+            if user is None:
+                reason = "unknown_user"
+            elif user.disabled:
+                reason = "disabled"
+            else:
+                method = _present_second_factor(s, user, body.code)
+                if method == "unknown":
+                    reason = "invalid_code"
+            if reason is not None:
+                audit.stage(
+                    s,
+                    audit.context_for_actor(request, _challenge_actor(challenge, user)),
+                    audit.Event(
+                        audit.MFA_VERIFY_FAILED,
+                        user_id,
+                        {"method": method, "reason": reason, "client_ip": client_host},
+                    ),
+                )
+                # The row must outlive the 401. It is COMMITTED here, before the
+                # caller raises, exactly like `/refresh` replay.
+                s.commit()
+                return None, reason
+            session_row, refresh_token = sessions.create(
+                s,
+                username=user.username,
+                user_id=user.id,
+                kind=sessions.PASSWORD_KIND,
+                access_ttl=auth.AUTH_ACCESS_TOKEN_TTL,
+                refresh_ttl=auth.AUTH_REFRESH_TTL_SECONDS,
+                user_agent=request.headers.get("user-agent"),
+                client_ip=client_host,
+                mfa_verified_at=int(time.time()),
+            )
+            role = sessions.role_for(session_row, user)
+            token = auth.create_access_token(session_row, role)
+            action = (
+                audit.MFA_RECOVERY_CODE_USED if method == "recovery_code" else audit.MFA_VERIFY_SUCCEEDED
+            )
             audit.stage(
                 s,
-                audit.context_for_actor(request, _challenge_actor(challenge, user)),
-                audit.Event(
-                    audit.MFA_VERIFY_FAILED,
-                    user_id,
-                    {"method": method, "reason": reason, "client_ip": client_host},
+                audit.context_for_actor(
+                    request, audit.Actor(user.username, role, sessions.PASSWORD_KIND, user.id)
                 ),
+                audit.Event(action, user_id, {"kind": sessions.PASSWORD_KIND, "method": method, "client_ip": client_host}),
             )
-            # The row must outlive the 401. `HTTPException` unwinds this `with`
-            # block, so stage and COMMIT first, exactly like `/refresh` replay.
             s.commit()
-            raise HTTPException(status_code=401, detail=INVALID_CODE)
-        session_row, refresh_token = sessions.create(
-            s,
-            username=user.username,
-            user_id=user.id,
-            kind=sessions.PASSWORD_KIND,
-            access_ttl=auth.AUTH_ACCESS_TOKEN_TTL,
-            refresh_ttl=auth.AUTH_REFRESH_TTL_SECONDS,
-            user_agent=request.headers.get("user-agent"),
-            client_ip=client_host,
-            mfa_verified_at=int(time.time()),
-        )
-        role = sessions.role_for(session_row, user)
-        token = auth.create_access_token(session_row, role)
-        action = (
-            audit.MFA_RECOVERY_CODE_USED if method == "recovery_code" else audit.MFA_VERIFY_SUCCEEDED
-        )
-        audit.stage(
-            s,
-            audit.context_for_actor(
-                request, audit.Actor(user.username, role, sessions.PASSWORD_KIND, user.id)
-            ),
-            audit.Event(action, user_id, {"kind": sessions.PASSWORD_KIND, "method": method, "client_ip": client_host}),
-        )
-        s.commit()
+            return (
+                LoginResponse(
+                    token=token,
+                    expires_in=auth.AUTH_ACCESS_TOKEN_TTL,
+                    refresh_token=refresh_token,
+                ),
+                None,
+            )
+
+    login_response, failure = db_retry.retry(db_retry.REQUEST, verify_unit)
+    if failure is not None:
+        # Outside the retried unit: one rejected code is one failed attempt, even
+        # when the audit row behind the 401 needed a retry.
+        login_throttle_module.mfa_limiter.record_failure(user_id)
+        raise HTTPException(status_code=401, detail=INVALID_CODE)
     login_throttle_module.mfa_limiter.record_success(user_id)
     response.headers["Cache-Control"] = "no-store"
-    return LoginResponse(token=token, expires_in=auth.AUTH_ACCESS_TOKEN_TTL, refresh_token=refresh_token)
+    return login_response
 
 
 @router.post("/mfa/step-up", response_model=MfaStepUpOut)
