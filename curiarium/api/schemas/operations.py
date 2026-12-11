@@ -18,6 +18,10 @@ __all__ = [
   "OperationGroupOut",
   "OperationMoveOut",
   "OperationOut",
+  "OperationPlacementArchiveReadsOut",
+  "OperationPlacementOut",
+  "OperationPlacementStayOut",
+  "OperationPlacementUnconfirmedOut",
   "OperationPlanOut",
   "OperationPlanRequest",
   "OperationPlanStepOut",
@@ -98,6 +102,58 @@ class OperationProjectOut(BaseModel):
   members: int
 
 
+class OperationPlacementStayOut(BaseModel):
+  """One row that stays where it is, in the Curator's own words."""
+
+  path: str
+  reason: str
+
+
+class OperationPlacementUnconfirmedOut(BaseModel):
+  """One row held back because its maker is only a suggestion.
+
+  `href` is the server's own door to the queue that can confirm it, so a client
+  renders the link the plan named instead of inventing one.
+  """
+
+  path: str
+  name: str
+  href: str
+
+
+class OperationPlacementArchiveReadsOut(BaseModel):
+  """What the plan READ to answer: always zero bytes, and the rows it read from cache.
+
+  A placement plan acts on what a Curator pass already measured. The two counters
+  are served so "this plan opened nothing" is a fact on the wire rather than a
+  promise in a comment.
+  """
+
+  read: int = 0
+  cached: int = 0
+
+
+class OperationPlacementOut(BaseModel):
+  """The placement half of a review: what filing these rows would do, and why.
+
+  `moves`/`stays`/`refused` are COUNTS and `stay`/`unconfirmed` are the rows
+  behind two of them; `sentence` is the server's summary, rendered verbatim, and
+  `nothing_reason` is non-null exactly when there is no work to approve - a plan
+  that cannot say why it moves nothing must not be served as an empty one.
+  `folders` is the set of destination folders the moves would create.
+  """
+
+  moves: int
+  stays: int
+  refused: int
+  folders: List[str] = []
+  sentence: str
+  nothing_reason: Optional[str] = None
+  stay: List[OperationPlacementStayOut] = []
+  unconfirmed: List[OperationPlacementUnconfirmedOut] = []
+  archive_reads: OperationPlacementArchiveReadsOut = OperationPlacementArchiveReadsOut()
+
+
 class OperationReviewOut(BaseModel):
   """The human-readable summary of what a plan would do, before it runs."""
 
@@ -134,6 +190,10 @@ class OperationReviewOut(BaseModel):
   # `sum(by_role.values()) == members` and the client can render the mix without
   # counting rows.
   by_role: Dict[str, int] = {}
+  # The placement block, for the two workflows that act on the Curator's cached
+  # answer (`relocate`, and a bundle create that will be filed). Optional so every
+  # other workflow's review stays byte-identical and its plan digest does not move.
+  placement: Optional[OperationPlacementOut] = None
 
 
 class OperationPlanStepOut(BaseModel):

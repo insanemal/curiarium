@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import os
+from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from sqlmodel import Session
@@ -221,3 +222,111 @@ def _fold_path(path: str, scope: str) -> str:
     if scope and path == scope:
         return "."
     return path
+
+
+@dataclass(frozen=True)
+class CachedDecision:
+    """One cached row's placement answer, in the shape a planner may act on.
+
+    `decision` is the engine's own dict, unmodified; `error` is set INSTEAD when the
+    row cannot be decided from what the Curator stored. A row that is in the cache
+    is always in the answer, with one or the other - unlike `_decide_all`, which
+    swallows a broken row because a preview must never blank. A planner has to
+    REFUSE such a row by name, so silence is not an option here.
+    """
+
+    path: str
+    decision: Optional[dict] = None
+    error: Optional[str] = None
+    maker: Optional[str] = None
+    promoted: bool = False
+    suggestion: Optional[str] = None
+    in_place: bool = False
+
+
+def _answer(path: str, decision: dict, walk: Dict[str, dict]) -> CachedDecision:
+    """One decided row. `promoted` and `suggestion` are two DIFFERENT key spaces."""
+    maker = decision.get("maker") or None
+    promoted = bool(maker) and proposal_engine.fold_name(maker) in (walk.get("makers") or {})
+    return CachedDecision(
+        path=path,
+        decision=decision,
+        maker=maker,
+        promoted=promoted,
+        suggestion=vocabulary_service.vocab_key(maker) if maker else None,
+        in_place=int(decision.get("moves") or 0) == 0,
+    )
+
+
+def _answers(session: Session, only: Optional[str] = None) -> Dict[str, CachedDecision]:
+    """Every cached decision, or just one row's, over ONE reconstructed listing.
+
+    The scope is ALWAYS "" - a placement destination is a top-level folder, so
+    deciding inside a scope would propose `import/Pool/Artisan Guild/x`. A caller
+    that wants a subtree SELECTS from this answer; it never re-scopes it.
+    """
+    library = vocabulary_service.load(session)
+    tunables = vocabulary_service.tunables(session)
+    pairs: List[Tuple[str, object]] = []
+    broken: Dict[str, str] = {}
+    for row in cached_rows(session, ""):
+        path = str(row.get("path") or "")
+        decision = _decision(row)
+        if decision is None:
+            broken[path] = "the cached decision is not a JSON object"
+            continue
+        facts = curator_cache.facts_from_json(decision.get("facts"))
+        if facts is None or not hasattr(facts, "children"):
+            broken[path] = "the cached facts are unreadable"
+            continue
+        pairs.append((path, facts))
+    # The listing is built from EVERY cached row even when one row is asked for:
+    # `_sibling_run` corroborates a row against the entries beside it, and a
+    # one-row listing would silently answer a different question.
+    levels = _levels_from_cache(pairs)
+    walk = proposal_engine.maker_vocabulary(levels, library=library, tunables=tunables)
+    variants = proposal_engine.placement_variants(levels, library=library)
+    answers: Dict[str, CachedDecision] = {}
+    for path, facts in pairs:
+        if only is not None and path != only:
+            continue
+        try:
+            decision = proposal_engine.placement(
+                facts,
+                levels=levels,
+                current=path,
+                walk_vocabulary=walk,
+                variants=variants,
+                library=library,
+                tunables=tunables,
+            )
+        except Exception as exc:  # noqa: BLE001 - the row is refused BY NAME below
+            answers[path] = CachedDecision(
+                path=path, error=f"{type(exc).__name__}: {exc}"
+            )
+            continue
+        answers[path] = _answer(path, decision, walk)
+    for path, why in broken.items():
+        if only is not None and path != only:
+            continue
+        answers[path] = CachedDecision(path=path, error=why)
+    return answers
+
+
+def decisions(session: Session) -> Dict[str, CachedDecision]:
+    """Every cached row's placement answer, keyed by the row's own path.
+
+    A path absent from this dict is absent from the CACHE - the caller's honest
+    answer for it is "the Curator has not measured this", never "top level".
+    """
+    return _answers(session)
+
+
+def decide(session: Session, path: str) -> Optional[CachedDecision]:
+    """One row's cached answer, or None when no pass has measured it.
+
+    One row's `placement()` call, but the whole listing's vocabulary: deciding a
+    row alone would answer the sibling question from an empty level.
+    """
+    key = (path or "").strip().strip("/")
+    return _answers(session, only=key).get(key)

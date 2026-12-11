@@ -111,6 +111,11 @@ export default function OperationReview(props: Props): React.ReactElement {
   const byRole = review.by_role ?? {};
   const roles = ROLE_ORDER.filter(role => (byRole[role] ?? 0) > 0);
   const coverLine = extractCoverLine(review.cover);
+  // The placement half, when the review carries one: the sentence is the
+  // server's, rendered verbatim above the counts it summarises. A review from an
+  // older API has no placement, and prints no line rather than an empty one.
+  const placement = review.placement;
+  const placementSentence = (placement?.sentence ?? "").trim();
 
   // Hoisted so the ONE outcome renders in exactly one place, whichever order the
   // door asks for: a second copy would be a second confirm over one plan.
@@ -159,6 +164,12 @@ export default function OperationReview(props: Props): React.ReactElement {
 
       {/* A library scan measures no counts at plan time, so an empty fact list
           is honest and the container disappears with it. */}
+      {placementSentence !== "" && (
+        <p className="review-detail-reason" {...flag("placement-sentence")}>
+          {placementSentence}
+        </p>
+      )}
+
       {facts.length > 0 && (
         <div className="flex flex-wrap gap-2" {...flag("facts")}>
           {facts.map(fact => (
@@ -168,6 +179,21 @@ export default function OperationReview(props: Props): React.ReactElement {
           ))}
         </div>
       )}
+
+      {/* A maker the cache cannot corroborate is a caveat about the plan, not an
+          exclusion: the row still moves, into the folder the maker names. The
+          door that confirms the maker is the SERVER's, so its href is rendered
+          rather than guessed. */}
+      {(placement?.unconfirmed ?? []).map(entry => (
+        <p
+          key={`${entry.path}-${entry.name}`}
+          className="review-detail-reason"
+          {...flag("placement-unconfirmed")}
+        >
+          {`"${entry.path}" would be filed under "${entry.name}", whose maker is not confirmed - `}
+          <a href={entry.href}>confirm the maker first</a>
+        </p>
+      ))}
 
       {review.move_list.length > 0 && (
         <ul className="flex flex-col gap-1">

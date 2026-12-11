@@ -227,6 +227,137 @@
     "title": "OperationOut",
     "type": "object"
   },
+  "OperationPlacementArchiveReadsOut": {
+    "description": "What the plan READ to answer: always zero bytes, and the rows it read from cache.\n\nA placement plan acts on what a Curator pass already measured. The two counters\nare served so \"this plan opened nothing\" is a fact on the wire rather than a\npromise in a comment.",
+    "properties": {
+      "cached": {
+        "default": 0,
+        "title": "Cached",
+        "type": "integer"
+      },
+      "read": {
+        "default": 0,
+        "title": "Read",
+        "type": "integer"
+      }
+    },
+    "title": "OperationPlacementArchiveReadsOut",
+    "type": "object"
+  },
+  "OperationPlacementOut": {
+    "description": "The placement half of a review: what filing these rows would do, and why.\n\n`moves`/`stays`/`refused` are COUNTS and `stay`/`unconfirmed` are the rows\nbehind two of them; `sentence` is the server's summary, rendered verbatim, and\n`nothing_reason` is non-null exactly when there is no work to approve - a plan\nthat cannot say why it moves nothing must not be served as an empty one.\n`folders` is the set of destination folders the moves would create.",
+    "properties": {
+      "archive_reads": {
+        "$ref": "#/components/schemas/OperationPlacementArchiveReadsOut",
+        "default": {
+          "cached": 0,
+          "read": 0
+        }
+      },
+      "folders": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "title": "Folders",
+        "type": "array"
+      },
+      "moves": {
+        "title": "Moves",
+        "type": "integer"
+      },
+      "nothing_reason": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Nothing Reason"
+      },
+      "refused": {
+        "title": "Refused",
+        "type": "integer"
+      },
+      "sentence": {
+        "title": "Sentence",
+        "type": "string"
+      },
+      "stay": {
+        "default": [],
+        "items": {
+          "$ref": "#/components/schemas/OperationPlacementStayOut"
+        },
+        "title": "Stay",
+        "type": "array"
+      },
+      "stays": {
+        "title": "Stays",
+        "type": "integer"
+      },
+      "unconfirmed": {
+        "default": [],
+        "items": {
+          "$ref": "#/components/schemas/OperationPlacementUnconfirmedOut"
+        },
+        "title": "Unconfirmed",
+        "type": "array"
+      }
+    },
+    "required": [
+      "moves",
+      "stays",
+      "refused",
+      "sentence"
+    ],
+    "title": "OperationPlacementOut",
+    "type": "object"
+  },
+  "OperationPlacementStayOut": {
+    "description": "One row that stays where it is, in the Curator's own words.",
+    "properties": {
+      "path": {
+        "title": "Path",
+        "type": "string"
+      },
+      "reason": {
+        "title": "Reason",
+        "type": "string"
+      }
+    },
+    "required": [
+      "path",
+      "reason"
+    ],
+    "title": "OperationPlacementStayOut",
+    "type": "object"
+  },
+  "OperationPlacementUnconfirmedOut": {
+    "description": "One row held back because its maker is only a suggestion.\n\n`href` is the server's own door to the queue that can confirm it, so a client\nrenders the link the plan named instead of inventing one.",
+    "properties": {
+      "href": {
+        "title": "Href",
+        "type": "string"
+      },
+      "name": {
+        "title": "Name",
+        "type": "string"
+      },
+      "path": {
+        "title": "Path",
+        "type": "string"
+      }
+    },
+    "required": [
+      "path",
+      "name",
+      "href"
+    ],
+    "title": "OperationPlacementUnconfirmedOut",
+    "type": "object"
+  },
   "OperationPlanOut": {
     "description": "A computed plan: the opaque id to submit, plus the steps and review.",
     "properties": {
@@ -431,6 +562,16 @@
       "moves": {
         "title": "Moves",
         "type": "integer"
+      },
+      "placement": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/OperationPlacementOut"
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "projects": {
         "default": [],

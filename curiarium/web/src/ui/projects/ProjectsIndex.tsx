@@ -16,6 +16,7 @@ import Empty from "../primitives/Empty";
 import Field from "../primitives/Field";
 import PageHeader from "../primitives/PageHeader";
 import { useVirtualRows } from "../useVirtualRows";
+import PlaceDialog from "./PlaceDialog";
 import ProjectCardGrid from "./ProjectCardGrid";
 import ProjectsTable from "./ProjectsTable";
 import ProjectsToolbar from "./ProjectsToolbar";
@@ -274,6 +275,10 @@ export default function ProjectsIndex({
   const systemsOptions = useMemo(() => systemFilterOptions(projects), [projects]);
   const countLabel = projectCountLabel(ordered.length, projects.length, filters);
 
+  // The library-wide filing door is a dialog over the list, not a mode of it:
+  // the list keeps its search, its sort and its window while the plan is read.
+  const [placing, setPlacing] = useState(false);
+
   // The virtualiser is a hook, so it is called unconditionally and the window is
   // applied to the ordered list; the grid branch simply ignores both.
   const virtual = useVirtualRows({ scrollElementRef, items: ordered, cols: 1, mode: "list" });
@@ -336,7 +341,17 @@ export default function ProjectsIndex({
         onReset={resetFilters}
         viewMode={viewMode}
         onViewModeChange={index.setViewMode}
+        onPlace={canContribute ? () => setPlacing(true) : undefined}
       />
+      {placing && canContribute && (
+        <div data-projects-place-dialog>
+          <PlaceDialog
+            target=""
+            canContribute={canContribute}
+            onClose={() => setPlacing(false)}
+          />
+        </div>
+      )}
       {projects.length === 0 ? (
         <Empty icon={Package} title="No projects yet.">
           <p>Projects are collections of files from any folder.</p>

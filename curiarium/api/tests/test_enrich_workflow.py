@@ -494,13 +494,17 @@ def test_a_human_creator_is_never_overwritten_and_the_licence_pair_is_never_orph
     renamed = client.patch(f"/project/{project_id}", json={"creator": "A Human"})
     assert renamed.status_code == 200, renamed.text
 
-    run_enrich(client, ["import/Dragon"], refresh=True)
+    # Scope B filed the folder against its site, so the detect row's key moved with it.
+    filed_key = "Thingiverse"
+    refreshed = result_of(run_enrich(client, [filed_key], refresh=True))["results"][0]
+    assert refreshed["key"] == filed_key
+    assert refreshed["status"] == "fetched", "the refresh really re-read the page, not nothing"
 
     project = {row["id"]: row for row in client.get("/projects").json()}[project_id]
     assert project["creator"] == "A Human", "a human's edit is never re-claimed"
     assert project["licence"] == "Custom License"
     assert project["licence_url"] is None, "the licence pair is only ever written together"
-    row = row_for(report_for(client), "import/Dragon")
+    row = row_for(report_for(client), filed_key)
     assert row["creator"] == "Ada Lovelace", "the report still shows the row's own value"
     assert row["licence"] == "Custom License"
 

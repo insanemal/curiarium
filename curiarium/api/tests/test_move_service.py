@@ -876,3 +876,66 @@ def test_ledger_id_for_intent_finds_the_row_one_intent_wrote(isolated_storage: P
     assert move_service.ledger_id_for_intent("test:ledger-id") == outcome.ledger_id
     assert move_service.ledger_id_for_intent("test:nobody-used-this") is None
     assert move_service.ledger_id_for_intent("") is None
+
+
+def test_a_case_only_ancestor_collision_is_refused(isolated_storage: Path) -> None:
+    """Mutation: mkdir a destination whose parent row is spelled in another case.
+
+    `_folder_at` matches NOCASE, so the row `artisan guild` is the folder the
+    destination `Artisan Guild` names - and `mkdir` would create a second folder
+    beside it. The detail names BOTH spellings and the source, because the
+    operator's next step is to repair one of them by name.
+    """
+    storage = isolated_storage
+    write_file(storage / "Boxes" / "one.stl", b"one bytes")
+    insert_asset("Boxes/one.stl")
+    insert_folder("artisan guild", "artisan guild")
+
+    finding = one_refusal(
+        move_service.Pair("Boxes/one.stl", "Artisan Guild/one.stl", move_service.KIND_FILE)
+    )
+
+    assert finding["status"] == 409
+    assert finding["reason"] == "case_only_collision"
+    assert "Artisan Guild/one.stl" in finding["detail"]
+    assert "artisan guild" in finding["detail"]
+    assert "Boxes/one.stl" in finding["detail"]
+
+
+def test_an_exact_case_ancestor_passes_silently(isolated_storage: Path) -> None:
+    """Mutation: refuse the destination the row already spells exactly.
+
+    A prefix spelled exactly as the row is the normal case, and a rule that ignored
+    the spelling would refuse every move into an existing top-level folder.
+    """
+    storage = isolated_storage
+    write_file(storage / "Boxes" / "one.stl", b"one bytes")
+    insert_asset("Boxes/one.stl")
+    insert_folder("Artisan Guild", "Artisan Guild")
+
+    findings = refusals(
+        [move_service.Pair("Boxes/one.stl", "Artisan Guild/one.stl", move_service.KIND_FILE)]
+    )
+
+    assert findings == []
+
+
+def test_a_case_only_collision_does_not_shadow_destination_exists(isolated_storage: Path) -> None:
+    """Mutation: let the ancestor question claim a target the disk already holds.
+
+    The destination itself is occupied AND an ancestor row differs in case; the
+    occupied target wins, because `destination_exists` owns that question and the
+    case finding never appears when it does.
+    """
+    storage = isolated_storage
+    write_file(storage / "Boxes" / "one.stl", b"one bytes")
+    write_file(storage / "Artisan Guild" / "one.stl", b"already here\n")
+    insert_asset("Boxes/one.stl")
+    insert_folder("artisan guild", "artisan guild")
+
+    findings = refusals(
+        [move_service.Pair("Boxes/one.stl", "Artisan Guild/one.stl", move_service.KIND_FILE)]
+    )
+
+    assert [finding["reason"] for finding in findings] == ["destination_exists"]
+    assert "case_only_collision" not in [finding["reason"] for finding in findings]

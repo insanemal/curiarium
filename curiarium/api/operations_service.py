@@ -104,6 +104,7 @@ import library_scan
 import mount_import
 import move_service
 import permissions
+import placement_service
 import project_create_service
 import project_service
 import proposal_engine
@@ -122,6 +123,7 @@ PLAN_VERSION = 1
 WORKFLOWS = (
     "create-project",
     "split-and-create",
+    "relocate",
     "adopt",
     "extract-and-create",
     "extract",
@@ -138,6 +140,13 @@ DEFAULT_SPLIT_SHAPE = "split-top-folders"
 # The declared cap, the same number the arrange declared: a plan above it is
 # refused by name, before any byte moves.
 MAX_SPLIT_MOVES = 400
+# Placement's declared cap, the same number the arrange and the split declared: a
+# plan above it is refused by name, before any byte moves.
+MAX_RELOCATE_MOVES = 400
+# The one parameter `relocate` takes: an explicit selection. An unknown parameter
+# is a 400 that names it, because a client that misspells one is asking for a
+# different plan than the one it gets.
+RELOCATE_PARAMS = frozenset({"paths"})
 
 # The owner's rubric, 2026-11-27 (the Mf-215n amendment): an operation is
 # CONTRIBUTE unless it can REMOVE data with this action - destruction is not a
@@ -242,7 +251,9 @@ UNDO_SUPERSEDED = "superseded"
 # delete workflow at WRITE that no ticket owns, the same answer `library-scan`
 # gets. A thumbnail fill's undo would have to delete the `thumbs/*.jpg` files it
 # wrote, which is derived data nobody wants an undo to remove. The set is the seam
-# a later ticket adds a workflow to.
+# a later ticket adds a workflow to. Only a workflow that CANNOT be undone belongs
+# here: an undoable one (`relocate`, the splits, the creates) deliberately stays
+# out, because a workflow added here answers 409 to every undo it is offered.
 NO_UNDO_WORKFLOWS = frozenset({"mount-import", "regenerate-thumbs", "curator-measure"})
 
 
@@ -358,6 +369,8 @@ def build_plan(session: Session, workflow: str, target: str, params: Optional[di
         steps, review, declared = _plan_create_project(session, normalized, params or {})
     elif workflow == "split-and-create":
         steps, review, declared = _plan_split_and_create(session, normalized, params or {})
+    elif workflow == "relocate":
+        steps, review, declared = _plan_relocate(session, normalized, params or {})
     elif workflow == "adopt":
         steps, review, declared = _plan_adopt(session, normalized, params or {})
     elif workflow == "extract-and-create":
@@ -688,6 +701,14 @@ def _plan_create_project_from_bundle(session: Session, key: str, params: dict) -
     `refuse` is the contains-bundles belt. `create_origin`/`project_origin` are the
     detection door's pair, so a project made here is the project the deleted route
     made.
+
+    Scope B: this is the ONE import door that files at import time. It knows its
+    destination before it writes anything, so `_bundle_filing` answers whether the
+    folder is filed and why not, and a `move` step is PREPENDED when it is - both
+    the step list and the review then name the paths the files will LAND at, not
+    the ones they sit at now. Blast radius, stated: every bundle plan gains the
+    `placement` block and therefore a new `plan_digest`; when nothing is filed the
+    steps and every other review key are unchanged, and the block says why.
     """
     bundle = _bundle_item_params(params.get("bundle"))
     item = bundle_service.BundleCreateItem(
@@ -715,6 +736,30 @@ def _plan_create_project_from_bundle(session: Session, key: str, params: dict) -
 
     name = resolution.name or ""
     existing = project_create_service.find_existing_project(session, key=key, name=name)
+    # Scope B: a bundle create knows its destination before it writes anything, so
+    # it FILES at import time - the move step is part of the reviewed plan, not a
+    # second operation the operator has to remember to run afterwards.
+    answer = placement_service.decide(session, key)
+    filing = _bundle_filing(session, key, existing, answer)
+    pair = filing["pair"]
+    move = None if pair is None else {"from": pair.source, "to": pair.target, "kind": "dir"}
+    moves = [] if move is None else [move]
+    destination = os.path.dirname(pair.target) if pair is not None else ""
+    # A destination AT the library root needs no folder row: `creates` is what the
+    # run would make, and the root is not a directory that has to be created. The
+    # sentence says "the top level" rather than "under /", which names nothing.
+    destinations = [destination] if destination not in ("", ".") else []
+    filed_under = (
+        f"will be filed under {destination}/"
+        if destinations
+        else "will be filed at the top level of the library"
+    )
+    # `archive_reads.cached` is the rows this plan answered FROM THE CACHE. It is
+    # deliberately not read off the decision's own `harvest`: `proposal_engine
+    # .placement()` declares that key as None and only `placement_rows` fills it, so
+    # reading it here would be a counter that is structurally always zero. What the
+    # wire says is what happened - one cached row, no bytes read.
+    cached_reads = 0 if answer is None else 1
 
     # The census is the member rule's own answer, over exactly the files the
     # resolution kept: `resolution.members` decides WHO, `members_of` names WHAT each
@@ -770,24 +815,63 @@ def _plan_create_project_from_bundle(session: Session, key: str, params: dict) -
     ]
 
     members = [
-        {"asset_id": member.asset_id, "path": member.path} for member in resolution.members
+        {"asset_id": member.asset_id, "path": _move_path(member.path, moves)}
+        for member in resolution.members
     ]
     cover_asset_id = (resolution.cover or {}).get("asset_id")
+    # The cover's path is projected for the same reason every other path is: the
+    # review names where the file will LAND, and the fold moves it there.
+    cover_rel_path = (resolution.cover or {}).get("rel_path")
+    if isinstance(cover_rel_path, str):
+        cover_rel_path = _move_path(cover_rel_path, moves)
     dedupe = resolution.dedupe
-    steps = [
+    # A COPY, never the resolution's own dict: the marker's two path fields are
+    # projected, and mutating the resolved marker would rewrite what the verb was
+    # told about the row as it sits now.
+    marker = dict(resolution.marker or {})
+    for field_name in ("key", "rel_dir"):
+        value = marker.get(field_name)
+        if isinstance(value, str):
+            marker[field_name] = _move_path(value, moves)
+    # The move step, when there is one, is index 0 and every other index follows
+    # it: the create's own `project_step` references must agree with the numbering.
+    base = 1 if moves else 0
+    steps: List[dict] = []
+    if moves:
+        steps.append(
+            {
+                "index": 0,
+                "op": "move",
+                "summary": f"file the project folder under {destination!r}"
+                if destinations
+                else "file the project folder at the top level of the library",
+                "args": {
+                    "key": key,
+                    "pairs": [
+                        [entry["from"], entry["to"], entry["kind"]] for entry in moves
+                    ],
+                    "creates": destinations,
+                    # The SOURCE parent's rows, snapshotted before anything moves: the
+                    # move retires a row whose directory it emptied, and a scan never
+                    # deletes rows, so nothing else would.
+                    "folders": _folders_of(session, [os.path.dirname(key)]),
+                },
+            }
+        )
+    steps.append(
         {
-            "index": 0,
+            "index": base,
             "op": "create-project",
             "summary": f"create project {name!r} from {count} member file(s)",
             "args": {
-                "key": key,
+                "key": _move_path(key, moves),
                 "name": name,
                 "members": members,
                 # What the row measured, handed in rather than re-read: the marker's
                 # `attached` counts and the group block are only honest when both
                 # come from the reviewed plan.
                 "model_ids": list(resolution.model_ids),
-                "marker": resolution.marker,
+                "marker": marker,
                 # The group list and the operator's exclusions, so the marker's group
                 # block is rebuilt from the SAME two inputs `resolve_create` stamped
                 # it with - the excluded names are what make `included: False`
@@ -802,8 +886,10 @@ def _plan_create_project_from_bundle(session: Session, key: str, params: dict) -
                 "systems": list(resolution.systems or ()),
                 # The dedupe identity, JSON-safe: the runner rebuilds the same
                 # `Dedupe` from it, so the run asks the question the review described.
+                # Its key is the PROJECTED one: the folder is filed before the create
+                # asks whether a project already owns it.
                 "dedupe": {
-                    "key": dedupe.key if dedupe else None,
+                    "key": _move_path(dedupe.key, moves) if dedupe else None,
                     "archive": dedupe.archive if dedupe else None,
                     "source_url": dedupe.source_url if dedupe else None,
                     "name": dedupe.name if dedupe else None,
@@ -814,24 +900,28 @@ def _plan_create_project_from_bundle(session: Session, key: str, params: dict) -
                 "create_origin": project_create_service.ORIGIN_DETECTION,
                 "project_origin": "imported",
             },
-        },
+        }
+    )
+    steps.append(
         {
-            "index": 1,
+            "index": base + 1,
             "op": "verify-members",
             "summary": f"verify {count} member file(s) landed in the project",
-            "args": {"project_step": 0, "asset_ids": [member["asset_id"] for member in members]},
-        },
+            "args": {"project_step": base, "asset_ids": [member["asset_id"] for member in members]},
+        }
+    )
+    steps.append(
         {
-            "index": 2,
+            "index": base + 2,
             "op": "verify-cover",
             "summary": "verify the project's cover",
-            "args": {"project_step": 0, "cover_asset_id": cover_asset_id},
-        },
-    ]
+            "args": {"project_step": base, "cover_asset_id": cover_asset_id},
+        }
+    )
     review = {
         "workflow": "create-project",
         "target": key,
-        "moves": 0,
+        "moves": len(moves),
         "creates": 0 if existing else 1,
         "adopts": count,
         "deletes": 0,
@@ -840,21 +930,52 @@ def _plan_create_project_from_bundle(session: Session, key: str, params: dict) -
         "by_role": by_role,
         "cover": {
             "asset_id": (resolution.cover or {}).get("asset_id"),
-            "rel_path": (resolution.cover or {}).get("rel_path"),
+            "rel_path": cover_rel_path,
             "reason": (resolution.cover or {}).get("reason"),
         }
         if cover_asset_id
         else None,
+        # NOT projected: these are bundle rows that STAY where they are, and a
+        # review naming a path the plan never wrote would be a lie.
         "excluded": excluded,
         "existing_project_id": existing.project.id if existing else None,
         "existing_project_name": existing.project.name if existing else None,
-        "move_list": [],
+        "move_list": [
+            {
+                "source": entry["from"],
+                "target": entry["to"],
+                "kind": entry["kind"],
+                "action": "move",
+            }
+            for entry in moves
+        ],
         # The create's NAME has exactly one source: this plan. The one project the
         # create would make is emitted (or, when it dedupes against an existing
         # project, an empty list) in ALL FOUR mode x case combinations - both
         # planners, existing and not - so the reviewed digest moves once, now, and
         # never again when only one branch starts emitting it.
-        "projects": [] if existing else [{"name": name, "root": key, "members": count}],
+        "projects": []
+        if existing
+        else [{"name": name, "root": _move_path(key, moves), "members": count}],
+        # The placement block is served for a bundle create too: the operator reads
+        # "will be filed under X/" BEFORE approving, and when nothing is filed the
+        # same block says why. Every other key above is unchanged when there is no
+        # move, so the only thing a non-filing bundle plan moves on the wire is this
+        # block - and, with it, the plan digest.
+        "placement": _placement_block(
+            moves=len(moves),
+            stays=0,
+            refused=0,
+            folders=destinations if moves else [],
+            sentence=filed_under if moves else filing["reason"],
+            nothing_reason=None if moves else filing["reason"],
+            unconfirmed=[
+                {"path": key, "name": filing["name"], "href": filing["href"]}
+            ]
+            if filing.get("href")
+            else [],
+            cached_reads=cached_reads,
+        ),
     }
     return steps, review, [key]
 
@@ -867,7 +988,9 @@ def _move_path(path: str, moves: Sequence[dict]) -> str:
     for move in moves:
         source, target, kind = move["from"], move["to"], move["kind"]
         if kind == "dir":
-            if path.startswith(source + "/"):
+            if path == source:
+                path = target
+            elif path.startswith(source + "/"):
                 path = target + path[len(source):]
         elif path == source:
             path = target
@@ -905,6 +1028,121 @@ def _folder_snapshot(session: Session, key: str) -> List[dict]:
         )
     rows.sort(key=lambda entry: ((entry["storage_path"] or ""), entry["id"]))
     return rows
+
+
+def _folders_of(session: Session, keys: Sequence[str]) -> List[dict]:
+    """`_folder_snapshot` for several keys at once, deduped by row id.
+
+    A relocate snapshots the SOURCE directories of its moves, not the
+    destination: the move retires a row whose directory it emptied, and a scan
+    never deletes rows, so nothing else would. Two moves out of one folder must
+    not snapshot it twice.
+    """
+    rows: dict = {}
+    for key in sorted({item for item in keys if item}):
+        for entry in _folder_snapshot(session, key):
+            rows.setdefault(entry["id"], entry)
+    return sorted(rows.values(), key=lambda entry: ((entry["storage_path"] or ""), entry["id"]))
+
+
+def _project_root_above(session: Session, path: str) -> Optional[Tuple[str, str]]:
+    """The project whose folder is at or above `path`, as `(name, root)`.
+
+    A project's root is the `_bundle` marker's key - and, for an archive extract,
+    the folder it was built from, which the marker keeps as `rel_dir`. A project a
+    human made by hand carries no marker and therefore no recorded root: it cannot
+    be seen here, and the plan says so in its risks rather than guessing a root
+    from asset prefixes, which would refuse ordinary moves.
+    """
+    for project in session.exec(select(Project)):
+        marker = project_create_service.marker_of(project.metadata_json)
+        for candidate in (marker.get("key"), marker.get("rel_dir")):
+            root = str(candidate or "").strip().strip("/")
+            if root and (path == root or path.startswith(root + "/")):
+                return project.name, root
+    return None
+
+
+def _bundle_filing(session: Session, key: str, existing, answer) -> dict:
+    """Whether a bundle create should file its folder first, and why not when it does not.
+
+    `answer` is `placement_service.decide(session, key)` handed IN rather than taken
+    here, so one plan decides the library once: the caller reads the same answer for
+    its `archive_reads` counter and for the review.
+
+    A bundle create is the one import door that knows its destination before it
+    writes anything, so the review can say `will be filed under Artisan Guild/`
+    BEFORE the operator approves. Every reason it does not file is stated in the
+    same answer: a review that shows no move step and no reason is the false state
+    this shape exists to prevent.
+
+    The consent boundary is `_plan_relocate`'s, for the same reason: a maker who is
+    only a suggestion never names a folder. A move placement wants but the pair
+    questions refuse is a plan-time 409 - never a `Clobbered` at run time, after the
+    create step has already written a project.
+    """
+    if existing is not None:
+        return {
+            "pair": None,
+            "reason": "the project already exists, so nothing is filed - the folder stays where it is",
+        }
+    if answer is None:
+        return {
+            "pair": None,
+            "reason": "the Curator has not measured this bundle, so it is created where it is and nothing is filed",
+        }
+    decision = answer.decision or {}
+    if answer.error is not None:
+        return {
+            "pair": None,
+            "reason": (
+                "the Curator stored facts this bundle cannot be decided from "
+                f"({answer.error}); it is created where it is and nothing is filed"
+            ),
+        }
+    if decision.get("archive_only"):
+        return {
+            "pair": None,
+            "reason": f'"{key}" is an archive, not a folder; it is created where it is and nothing is filed',
+        }
+    if decision.get("kind") == "undecided":
+        return {
+            "pair": None,
+            "reason": f'the Curator could not decide "{key}": {decision.get("evidence") or ""}',
+        }
+    if answer.maker and not answer.promoted:
+        return {
+            "pair": None,
+            "reason": (
+                f'"{key}" would be filed under "{answer.maker}" if "{answer.maker}" were '
+                "confirmed, but it is only a suggestion, so nothing moves - confirm the "
+                "maker first at /review/vocabulary"
+            ),
+            "name": answer.maker,
+            "href": "/review/vocabulary",
+        }
+    if answer.in_place:
+        return {
+            "pair": None,
+            "reason": (
+                f'already filed: "{key}" is where placement wants it '
+                f'({decision.get("rule") or ""})'
+            ),
+        }
+    pair = move_service.Pair(key, str(decision.get("proposed") or ""), "dir")
+    inside = _project_root_above(session, pair.target)
+    if inside is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f'the destination "{pair.target}" is inside the project "{inside[0]}" '
+                f"({inside[1]}); a project is never filed inside another project"
+            ),
+        )
+    findings = move_service.preflight_refusals([pair], session, move_service.storage_root())
+    if findings:
+        raise HTTPException(status_code=findings[0]["status"], detail=findings[0]["detail"])
+    return {"pair": pair, "reason": None}
 
 
 def _detection_marker(row: dict, shape: str, root_rel: str) -> dict:
@@ -1179,9 +1417,280 @@ def _plan_split_and_create(session: Session, target: str, params: dict) -> Tuple
     return steps, review, [key, *roots]
 
 
+def _relocate_selection(target: str, params: dict) -> Optional[List[str]]:
+    """The paths a relocate acts on when the operator NAMED them, else None.
+
+    `paths` is a FILTER over the library-wide answer, never a re-scope: a
+    placement destination is a top-level folder, so deciding a row inside a scope
+    would propose `import/Pool/Artisan Guild/x`. An explicitly named path that no
+    pass has measured is still selected - and refused by name later - because the
+    operator asked about that path and silence would be a lie.
+    """
+    if "paths" not in params:
+        return None
+    given = params.get("paths")
+    if not isinstance(given, (list, tuple)) or not all(isinstance(item, str) for item in given):
+        raise HTTPException(
+            status_code=400,
+            detail="relocate takes 'paths' as a list of library-relative paths",
+        )
+    return sorted({item.strip().strip("/") for item in given if item.strip().strip("/")})
+
+
+def _relocate_sentence(moves: int, stays: int, refused: int) -> str:
+    """The review's one sentence, so the counts and the reason cannot disagree.
+
+    A plan with no moves ALWAYS states why, and the two zeros are two different
+    facts: nothing to do is not the same as nothing permitted.
+    """
+    if moves:
+        return (
+            f"{moves} project{'' if moves == 1 else 's'} move, {stays} stay, {refused} refused - "
+            "each refusal names the path and the reason it cannot move"
+        )
+    if refused:
+        return f"nothing can be filed: {refused} row(s) are refused, each with its reason below"
+    return f"nothing to file: {stays} row(s) are already where placement wants them"
+
+
+def _placement_block(
+    *,
+    moves: int,
+    stays: int,
+    refused: int,
+    folders: Sequence[str],
+    sentence: str,
+    nothing_reason: Optional[str],
+    stay: Sequence[dict] = (),
+    unconfirmed: Sequence[dict] = (),
+    cached_reads: int = 0,
+) -> dict:
+    """The review's placement block, assembled in ONE place.
+
+    Two workflows carry it - `relocate` over a selection, and a bundle create that
+    will be filed - and a block assembled twice is a block whose key sets drift
+    while the schema keeps the union. `archive_reads` is on the wire so "this plan
+    opened nothing" is a fact the operator can check, not a claim in a comment.
+    """
+    return {
+        "moves": moves,
+        "stays": stays,
+        "refused": refused,
+        "folders": list(folders),
+        "sentence": sentence,
+        "nothing_reason": nothing_reason,
+        "stay": list(stay),
+        "unconfirmed": list(unconfirmed),
+        "archive_reads": {"read": 0, "cached": cached_reads},
+    }
+
+
+def _plan_relocate(session: Session, target: str, params: dict) -> Tuple[list, dict, List[str]]:
+    """File project folders under the maker and site folders placement proposes.
+
+    Everything here is READ off the Curator's cached decision, never recomputed and
+    never inferred: `moves` and `in_place` come from the engine's own field, the
+    destination is the engine's `proposed`, and every question about a PAIR
+    (destination taken, case-only collision, pinned row, cross-device, missing
+    source, hidden destination) is `move_service.preflight_refusals`' answer with
+    its own sentence. The one rule this planner owns is placement's own: a maker
+    who is only a SUGGESTION does not get to name a folder.
+
+    That refusal is load-bearing rather than belt-and-braces. The engine's
+    `ancestor-maker` branch returns the spelling of the folder a row already sits
+    in, so a row nested under an UNCONFIRMED container gets `proposed` naming that
+    container with `moves == 1` - the vocabulary's consent boundary is not
+    structural in the engine, so it has to hold here, at the point of action.
+
+    A zero-move plan is served 200 WITH its review: the review is what the operator
+    needs to read, and a 409 could not carry it.
+    """
+    unknown = sorted(set(params) - RELOCATE_PARAMS)
+    if unknown:
+        raise HTTPException(
+            status_code=400,
+            detail=f"relocate takes only paths: {unknown} are not part of this workflow",
+        )
+    key = (target or "").strip().strip("/")
+    named = _relocate_selection(key, params)
+
+    answers = placement_service.decisions(session)
+    if named is None:
+        selected = sorted(path for path in answers if key == "" or _under(path, key))
+    else:
+        selected = named
+
+    moves: List[move_service.Pair] = []
+    stays: List[dict] = []
+    refused: List[dict] = []
+    cached_reads = 0
+    for path in selected:
+        answer = answers.get(path)
+        if answer is None:
+            refused.append({
+                "path": path,
+                "reason": (
+                    f'"{path}" has not been measured by the Curator yet, so there is no '
+                    "placement evidence to act on - run a Curator pass first"
+                ),
+            })
+            continue
+        decision = answer.decision or {}
+        # One row answered from the cache, zero bytes read. `archive_reads.cached`
+        # is deliberately NOT read off the decision's own `harvest`:
+        # `proposal_engine.placement()` declares that key as None and only
+        # `placement_rows` fills it, so reading it would be a counter that is
+        # structurally always zero.
+        cached_reads += 1
+        if answer.error is not None:
+            refused.append({
+                "path": path,
+                "reason": (
+                    "the Curator stored facts this row cannot be decided from "
+                    f"({answer.error}); the plan does not guess"
+                ),
+            })
+            continue
+        if decision.get("archive_only"):
+            refused.append({
+                "path": path,
+                "reason": (
+                    f'"{path}" is an archive, not a folder; extract it first and the '
+                    "folder it makes can be placed"
+                ),
+            })
+            continue
+        if decision.get("kind") == "undecided":
+            refused.append({
+                "path": path,
+                "reason": f'the Curator could not decide "{path}": {decision.get("evidence") or ""}',
+            })
+            continue
+        if answer.maker and not answer.promoted:
+            # See the docstring: this is the consent boundary, not a duplicate check.
+            refused.append({
+                "path": path,
+                "reason": (
+                    f'"{path}" would be filed under "{answer.maker}" if "{answer.maker}" '
+                    "were confirmed, but it is only a suggestion, so nothing moves - "
+                    "confirm the maker first at /review/vocabulary"
+                ),
+                "name": answer.maker,
+                "href": "/review/vocabulary",
+            })
+            continue
+        if answer.in_place:
+            # "No evidence" is never a silent move: the row stays and its reason is
+            # the engine's own sentence, verbatim.
+            stays.append({"path": path, "reason": decision.get("evidence") or ""})
+            continue
+        moves.append(move_service.Pair(path, str(decision.get("proposed") or ""), "dir"))
+
+    if len(moves) > MAX_RELOCATE_MOVES:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"this plan needs {len(moves)} moves, above the declared cap of "
+                f"{MAX_RELOCATE_MOVES}; nothing moved - narrow the scope or name fewer paths"
+            ),
+        )
+
+    # The pair questions are the primitive's, asked ONE PAIR AT A TIME so a
+    # refusal keeps its own path and its own sentence: the batch answer names the
+    # paths only inside prose, and the review has to list them.
+    root_path = move_service.storage_root()
+    allowed: List[move_service.Pair] = []
+    for pair in moves:
+        inside = _project_root_above(session, pair.target)
+        if inside is not None:
+            refused.append({
+                "path": pair.source,
+                "reason": (
+                    f'the destination "{pair.target}" is inside the project "{inside[0]}" '
+                    f"({inside[1]}); a project is never filed inside another project"
+                ),
+            })
+            continue
+        findings = move_service.preflight_refusals([pair], session, root_path)
+        if findings:
+            refused.append({"path": pair.source, "reason": findings[0]["detail"]})
+            continue
+        allowed.append(pair)
+    moves = sorted(allowed, key=lambda pair: pair.source)
+    stays.sort(key=lambda entry: entry["path"])
+    refused.sort(key=lambda entry: entry["path"])
+
+    creates = sorted({os.path.dirname(pair.target) for pair in moves} - {"", "."})
+    sentence = _relocate_sentence(len(moves), len(stays), len(refused))
+    steps: List[dict] = []
+    if moves:
+        steps.append({
+            "index": 0,
+            "op": "move",
+            "summary": f"file {len(moves)} project folder(s) under their maker and site folders",
+            "args": {
+                # `key` is the SCOPE the operator asked about, kept for the record;
+                # the moves themselves are absolute pairs.
+                "key": key,
+                "pairs": [[pair.source, pair.target, pair.kind] for pair in moves],
+                "creates": creates,
+                # Snapshotting the SOURCE parents is what lets the run retire a row
+                # whose folder it emptied - a scan never deletes rows, so nothing
+                # else would.
+                "folders": _folders_of(session, [os.path.dirname(pair.source) for pair in moves]),
+            },
+        })
+    review = {
+        "workflow": "relocate",
+        "target": key,
+        "moves": len(moves),
+        "creates": 0,
+        "adopts": 0,
+        "deletes": 0,
+        "members": 0,
+        "groups": [],
+        "cover": None,
+        "excluded": [{"path": entry["path"], "reason": entry["reason"]} for entry in refused],
+        "existing_project_id": None,
+        "existing_project_name": None,
+        "move_list": [
+            {"source": pair.source, "target": pair.target, "kind": pair.kind, "action": "move"}
+            for pair in moves
+        ],
+        "projects": [],
+        # `creates` ARE the destination folders of the moves, so one list serves
+        # both the step's args and the block the operator reads.
+        "placement": _placement_block(
+            moves=len(moves),
+            stays=len(stays),
+            refused=len(refused),
+            folders=creates,
+            sentence=sentence,
+            nothing_reason=None if moves else sentence,
+            stay=stays,
+            unconfirmed=[
+                {"path": entry["path"], "name": entry["name"], "href": entry["href"]}
+                for entry in refused
+                if entry.get("href")
+            ],
+            cached_reads=cached_reads,
+        ),
+    }
+    # NEVER the target scope: `paths_overlap("", x)` is True, so declaring "" would
+    # supersede every undoable operation in the system.
+    declared = sorted(
+        {pair.source for pair in moves} | {pair.target for pair in moves} | set(creates)
+    )
+    return steps, review, declared
+
+
 # The sentence an undo answers with, and the reason it is a sentence rather than a
 # silent fact: an undo that restored the archive but left 467 MB of extracted
 # bytes on disk has not undone the run, and the operator is owed that in words.
+RELOCATE_PAYLOAD_RESIDUE = (
+    "the maker folders stay if anything is still in them: an empty one is removed with "
+    "its row, and a folder another operation has since put work in is left alone"
+)
 EXTRACT_PAYLOAD_RESIDUE = (
     "the extracted files stay: no ledger records those bytes, and un-extracting would "
     "delete registered assets; only the project and the archive's move are undone"
@@ -3231,6 +3740,10 @@ def undo(session: Session, operation_id: str, ctx: Optional[audit.AuditContext])
     `enrich` drops only the cache records its own run fetched, and only while
     they are still its own; it edits no bundle row and no project, because this
     step never wrote one.
+
+    `relocate` folds the folder moves back - the retired rows first, then the
+    ledger, then the destination rows the move created - and deletes no project,
+    because a relocate creates none.
     """
     operation = get_operation(session, operation_id)
     if operation.undo_state == UNDO_SUPERSEDED:
@@ -3255,6 +3768,8 @@ def undo(session: Session, operation_id: str, ctx: Optional[audit.AuditContext])
         return _undo_create_project(session, operation, ctx)
     if operation.workflow == "split-and-create":
         return _undo_split_and_create(session, operation, ctx)
+    if operation.workflow == "relocate":
+        return _undo_relocate(session, operation, ctx)
     if operation.workflow == "adopt":
         return _undo_adopt(session, operation, ctx)
     if operation.workflow == "extract-and-create":
@@ -3275,7 +3790,18 @@ def undo(session: Session, operation_id: str, ctx: Optional[audit.AuditContext])
 def _undo_create_project(
     session: Session, operation: Operation, ctx: Optional[audit.AuditContext]
 ) -> dict:
-    """The create-project undo, byte for byte what it did before split existed."""
+    """The create-project undo: fold any move this plan prepended, then the project.
+
+    A bundle create may have PREPENDED a `move` step (Scope B: it files its folder
+    at import time), so the fold runs first and is resumable, not atomic: the
+    retired folder rows are recreated, the ledger is folded (it is keyed by the
+    operation's deterministic intent, so it is findable even if the step died
+    before writing its result, and a fold that already happened - `AlreadyUndone` -
+    leaves the bytes back), and the destination rows the move created are dropped
+    while they are still empty. Only then is the project deleted - the audit row,
+    the `undo_state` flip and the two deleted tables are one atomic fact inside
+    `delete_project`, but they are the SECOND fact of this undo, not the only one.
+    """
     step = _project_step(session, operation.id)
     result = json.loads(step.result_json) if step and step.result_json else {}
     if not result.get("created"):
@@ -3294,6 +3820,31 @@ def _undo_create_project(
 
     project_id = project.id
     project_name = project.name
+    move_step = _step_of(session, operation.id, "move")
+    move_result = _result_of(move_step)
+    # The retired rows FIRST, for the split's reason: the fold takes each moved
+    # folder's `parent_id` from the row at its old parent path, so a row restored
+    # afterwards would leave every child pointing at the grandparent.
+    retired = move_result.get("retired") or []
+    if retired:
+        _restore_retired(retired)
+    # The move step this workflow may have prepended is folded next: its ledger is
+    # keyed by the operation's deterministic intent, so it is findable even if the
+    # step died before writing its result. An absent ledger (the overwhelmingly
+    # common case - most creates file nothing) is not an error.
+    ledger_id = move_result.get("ledger_id") or move_service.ledger_id_for_intent(
+        move_intent(operation.id)
+    )
+    if ledger_id:
+        try:
+            move_service.undo_ledger(ledger_id, ctx=ctx)
+        except move_service.AlreadyUndone:
+            # A resumed undo, or a run that folded and died: the bytes are back.
+            pass
+    # The destination rows this run's move created are dropped only while their
+    # directory is gone or empty: a folder another operation has since put work in
+    # keeps its row.
+    _retire_created_folders(move_result)
     # Staged BEFORE the delete on purpose: `delete_project` commits once, so the
     # audit row, the `undo_state` flip and the two deleted tables are one atomic
     # fact - an injected audit failure leaves the project alive. The files are
@@ -3317,6 +3868,109 @@ def _undo_create_project(
         "project_id": project_id,
         "project_name": project_name,
     }
+
+
+def _undo_relocate(
+    session: Session, operation: Operation, ctx: Optional[audit.AuditContext]
+) -> dict:
+    """Fold a relocate back: the retired rows, the moves, the emptied folders, the state.
+
+    The order is the split's, and it is load-bearing for the split's reason:
+
+      1. the folder rows the move step retired are recreated FIRST. The move fold's
+         row rewrite takes each moved folder's `parent_id` from the row at its old
+         parent path, so restoring afterwards would leave every child pointing at
+         the grandparent - rows that are not byte-identical to the pre-plan
+         snapshot, which is exactly what this undo owes;
+      2. `move_service.undo_ledger` folds the landed pairs back and the
+         `operation.undo` audit row is staged INTO that transaction, so the record
+         commits with `undone = 1`. `AlreadyUndone` is tolerated: a run that folded
+         and died leaves a retry to finish the rest;
+      3. the folder rows for the directories the move CREATED (`creates`) are
+         retired. Only a row whose directory is gone or empty is removed - a folder
+         another operation has since put work in is left alone, and the response's
+         `payload_residue` says so;
+      4. `undo_state = undone` is stamped LAST, in its own session.
+
+    There are no projects to delete: a relocate moves folders and re-points rows,
+    it creates nothing. Resumable, not atomic - every step above is idempotent, so a
+    crash between the fold and the stamp is repaired by the next attempt.
+    """
+    steps = steps_for(session, operation.id)
+    move_step = next((step for step in steps if step.op == "move"), None)
+    move_result = _result_of(move_step)
+    ledger_id = move_result.get("ledger_id") or move_service.ledger_id_for_intent(
+        move_intent(operation.id)
+    )
+
+    _restore_retired(move_result.get("retired") or [])
+
+    folded = 0
+    if ledger_id:
+        try:
+            outcome = move_service.undo_ledger(
+                ledger_id,
+                ctx=ctx,
+                events=(
+                    audit.Event(
+                        audit.OPERATION_UNDO,
+                        operation.id,
+                        {"moves": int(move_result.get("landed") or 0)},
+                    ),
+                ),
+            )
+            folded = len(outcome.pairs)
+        except move_service.AlreadyUndone:
+            # The row was written by the fold that already happened; staging it
+            # again would be a second record of one act.
+            folded = int(move_result.get("landed") or 0)
+
+    removed = _retire_created_folders(move_result)
+    with Session(engine) as final:
+        current = final.get(Operation, operation.id)
+        if current is not None:
+            current.undo_state = UNDO_UNDONE
+            final.add(current)
+            final.commit()
+
+    return _undo_payload(
+        operation,
+        moves=folded,
+        # A COUNT, never the ids: `folders_removed` is the two import legs' COUNT of
+        # removed rows on one wire model, and one key cannot be a list in one leg
+        # and a number in another.
+        folders_removed=len(removed),
+        payload_residue=RELOCATE_PAYLOAD_RESIDUE,
+    )
+
+
+def _retire_created_folders(move_result: dict) -> List[str]:
+    """Drop the folder rows for the directories this run's move CREATED, and name them.
+
+    Read off the step result's own `creates`, so this undo never guesses which
+    folders it made, and `move_service.retire_gone_folders` only removes a row
+    whose directory is gone or empty - a folder another operation has since put
+    work in is left alone. The ids that no longer exist come back sorted, so a
+    caller can say what went; `folders_removed` on the wire is a COUNT, so the leg
+    that serves it reports `len(...)`.
+    """
+    creates = [path for path in (move_result.get("creates") or []) if isinstance(path, str)]
+    if not creates:
+        return []
+    with Session(engine) as folder_session:
+        ids = [
+            folder.id
+            for folder in folder_session.exec(
+                select(Folder).where(Folder.storage_path.in_(creates))
+            )
+        ]
+        move_service.retire_gone_folders(folder_session, move_service.storage_root(), ids)
+        folder_session.commit()
+        present = {
+            folder.id
+            for folder in folder_session.exec(select(Folder).where(Folder.id.in_(ids)))
+        }
+    return sorted(set(ids) - present)
 
 
 def move_intent(operation_id: str) -> str:

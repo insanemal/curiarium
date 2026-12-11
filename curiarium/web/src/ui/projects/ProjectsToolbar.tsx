@@ -42,6 +42,9 @@ type Props = {
   onReset: () => void;
   viewMode: ViewMode;
   onViewModeChange: (mode: ViewMode) => void;
+  /** Open the library-wide "file projects into their folders" dialog. Absent
+   *  when the viewer may not contribute, or when the host mounts no dialog. */
+  onPlace?: () => void;
 };
 
 /**
@@ -122,6 +125,7 @@ export default function ProjectsToolbar({
   onReset,
   viewMode,
   onViewModeChange,
+  onPlace,
 }: Props): ReactElement {
   return (
     <div className="sticky-bar" data-projects-toolbar>
@@ -187,6 +191,14 @@ export default function ProjectsToolbar({
           </button>
         )}
         <span className="grow" />
+        {/* The door belongs to the right side with the view switch: it is a
+            library-wide verb, not one of the row's filters, and a chip here
+            keeps it visibly second to the page's "New project". */}
+        {onPlace !== undefined && (
+          <button type="button" className="chip" data-projects-place onClick={onPlace}>
+            File projects into their folders…
+          </button>
+        )}
         <Segmented
           aria-label="View"
           value={viewMode}

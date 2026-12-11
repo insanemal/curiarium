@@ -850,6 +850,50 @@ describe("planOutcome", () => {
       },
     },
     {
+      name: "relocate, whose plan files projects into maker and site folders",
+      workflow: "relocate",
+      review: review({
+        workflow: "relocate",
+        moves: 2,
+        placement: {
+          moves: 2,
+          stays: 0,
+          refused: 0,
+          folders: ["Artisan Guild", "Thingiverse"],
+          sentence: "File 2 projects into 2 folders.",
+          nothing_reason: null,
+          stay: [],
+          unconfirmed: [],
+          archive_reads: { read: 0, cached: 849 },
+        },
+      }),
+      expected: { kind: "action", label: "File 2 projects into 2 folders" },
+    },
+    {
+      name: "relocate with every row already where placement wants it",
+      workflow: "relocate",
+      review: review({
+        workflow: "relocate",
+        moves: 0,
+        placement: {
+          moves: 0,
+          stays: 849,
+          refused: 0,
+          folders: [],
+          sentence: "Nothing to file.",
+          nothing_reason: "nothing to file: 849 row(s) are already where placement wants them",
+          stay: [],
+          unconfirmed: [],
+          archive_reads: { read: 0, cached: 849 },
+        },
+      }),
+      expected: {
+        kind: "nothing",
+        reason: "nothing to file: 849 row(s) are already where placement wants them",
+        projectId: null,
+      },
+    },
+    {
       name: "an unknown workflow is an action by default",
       workflow: "future-workflow",
       review: review({ workflow: "future-workflow" }),
@@ -1403,6 +1447,7 @@ describe("workflowLabel / statusLabel", () => {
     expect(workflowLabel("enrich")).toBe("Enrich from the source page");
     expect(workflowLabel("mount-import")).toBe("Mounted import");
     expect(workflowLabel("regenerate-thumbs")).toBe("Fill missing thumbnails");
+    expect(workflowLabel("relocate")).toBe("File into folders");
   });
 
   it("passes an unknown workflow through verbatim", () => {
@@ -1587,11 +1632,14 @@ describe("the work chip's words", () => {
 });
 
 describe("OPERATION_WORKFLOWS", () => {
-  it("names every workflow the ledger carries, mount-import included", () => {
+  it("names every workflow the ledger carries, mount-import and relocate included", () => {
     // The old private copy in OperationsQueue omitted the boot-submitted walk,
     // so the one workflow the server starts by itself could not be filtered for.
+    // `relocate` joined later: a workflow the filter cannot name is a workflow
+    // whose rows cannot be found.
     expect(OPERATION_WORKFLOWS).toContain("mount-import");
-    expect(OPERATION_WORKFLOWS).toHaveLength(11);
+    expect(OPERATION_WORKFLOWS).toContain("relocate");
+    expect(OPERATION_WORKFLOWS).toHaveLength(12);
     expect(new Set(OPERATION_WORKFLOWS).size).toBe(OPERATION_WORKFLOWS.length);
     for (const workflow of OPERATION_WORKFLOWS) {
       expect(workflowLabel(workflow)).not.toBe(workflow);
