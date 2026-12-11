@@ -433,7 +433,7 @@ and undo handlers enforce.
 | `import-link`        | contribute | no: uploads from a URL |
 | `enrich`             | contribute | no: fills only empty metadata fields |
 | `split-and-create`   | contribute | no: splits one directory into several projects in place |
-| `relocate`           | contribute | no: relocates a directory and re-points its rows |
+| `relocate`           | contribute | no: files project folders under the maker and site folders placement proposes, off the Curator's cached evidence; it reads no bytes, renames nothing and removes nothing |
 | `library-scan`       | contribute | no: it walks the library, registers the files it finds and stamps the ones it cannot as `missing_since`; it removes nothing, and the whole-library walk is bounded below |
 | `regenerate-thumbs`  | contribute | no: it writes only a `thumbs/*.jpg` the library was missing (`fill-gaps`, which never re-encodes one that exists) or re-encodes one stored below the current preview ceiling (`regenerate-stale`, which never fills a gap); no library file is touched, and a model's preview stays the browser's |
 | `mount-import`       | contribute | no: the boot walk registers what the mounted folder holds, copying into storage or referencing in place; it removes nothing, and no client can plan or submit it |
@@ -463,20 +463,23 @@ at `write`, a move's at `contribute` - would make one button two different
 levels depending on history.
 
 **Declarations for the record.** `operations_service.WORKFLOWS` is
-`("create-project", "split-and-create", "adopt", "extract-and-create", "extract",
-"library-scan", "import-link", "import-zip", "enrich", "regenerate-thumbs")`:
-those ten have a planner and run. Every other row records the level the owner
-decided for a workflow a client cannot plan or submit - `relocate`,
-`import-folder` and `mount-import` are exactly that - so a row is a decision,
-not a claim about what a client may start. Read a row against `WORKFLOWS` before
-believing it runs; a name reaches `WORKFLOWS` when it has a planner, never
-before. `adopt` left this list when its planner landed (Mf-ytig), `library-scan`
-when part 1/4 of Mf-y2u3 replaced the deleted `GET`/`POST /library/scan` routes
+`("create-project", "split-and-create", "relocate", "adopt", "extract-and-create",
+"extract", "library-scan", "import-link", "import-zip", "enrich",
+"regenerate-thumbs", "curator-measure")`:
+those twelve have a planner and run. Every other row records the level the owner
+decided for a workflow a client cannot plan or submit - `import-folder` and
+`mount-import` are exactly that - so a row is a decision, not a claim about what
+a client may start. Read a row against `WORKFLOWS` before believing it runs; a
+name reaches `WORKFLOWS` when it has a planner, never before. `adopt` left this
+list when its planner landed (Mf-ytig), `library-scan` when part 1/4 of Mf-y2u3
+replaced the deleted `GET`/`POST /library/scan` routes
 with the workflow, `import-link`/`import-zip` when part 2/4 replaced the two
 deleted ingest doors (`POST /import`, `POST /import/zip`) with them, and `extract`
 when part 3/4 replaced `POST /import/archive` and `GET /import/archive/entries`,
 and `enrich` when part 4/4 replaced `POST /bundles/enrich`, and
-`regenerate-thumbs` when its planner landed (Mf-ywky).
+`regenerate-thumbs` when its planner landed (Mf-ywky), and `relocate` when
+placement's planner landed (Mf-94h6) - it held a level row, and a wording that
+said a client could not start it, for as long as it had no planner.
 
 **`library-scan` is CONTRIBUTE, and the whole-library walk is rate-limited
 (Mf-gciy, 2026-11-27).** The rubric's answer: a scan removes nothing. The
@@ -518,7 +521,15 @@ own fields (`shape`, `name_only`, `exclude_groups`, `auto`, `cover`, `metadata`)
 anything else is a 400, because a parameter the planner never reads must not join
 the reviewed digest. The level is the same as the deleted route's and the same as
 `POST /projects`' - it is still a create - which is why the matrix simply loses
-one `contribute` row and gains no new level.
+one `contribute` row and gains no new level. One thing did change in front of that
+create: when placement says the project's own folder belongs under a CONFIRMED
+maker folder, the planner prepends the move step `relocate` plans, and the review
+says `will be filed under <Maker>/` BEFORE the operator approves it. A maker who
+is only a suggestion files nothing, so the row is refiled as a refusal the review
+names with its `/review/vocabulary` link, exactly as `relocate` refuses it. The
+undo folds that move back first - restoring the folder rows the run retired - and
+then removes the project the create made, in that order, because the create's root
+is the move's destination.
 
 **`mount-import` is a SYSTEM operation, declared for cancel and undo
 (Mf-i9ko).** The server submits it at boot - `submitted_by: "system"`,
@@ -564,11 +575,11 @@ silently re-run, because its side effects are unknown. Finished operations are
 pruned to the newest 200 plus everything from the last 30 days; the audit log is
 the permanent record.
 
-Ten workflows run: `create-project`, `split-and-create`, `adopt`,
+Twelve workflows run: `create-project`, `split-and-create`, `relocate`, `adopt`,
 `extract-and-create`, `extract`, `library-scan`, `import-link`, `import-zip`,
-`enrich` and `regenerate-thumbs`. The client calls these routes -
-`curiarium/web/src/lib/api/operations.ts` plans, submits, cancels, reads and
-undoes - and every other name in `WORKFLOW_LEVELS` is declared, not
+`enrich`, `regenerate-thumbs` and `curator-measure`. The client calls these
+routes - `curiarium/web/src/lib/api/operations.ts` plans, submits, cancels, reads
+and undoes - and every other name in `WORKFLOW_LEVELS` is declared, not
 client-runnable.
 
 The queue is CONSUMED by the browser now, not only written by it: the Review
@@ -628,6 +639,59 @@ import panel's "Read the source page" button now REVEALS that door
 `lib/api/bundles`: the operator reads the plan, the run is narrated step by step,
 and the fold is offered while the server says it is still meaningful. The
 create half of that panel is untouched.
+
+`relocate` files project folders under the maker and site folders placement
+proposes: it is the arrangement half of the Curator's work, where the pass
+measures and this workflow acts on what it measured. No route was added for it -
+a review is `POST /operations/plan`, a run is `POST /operations`, the fold is
+`POST /operations/{operation_id}/undo` - and the browser's door is "File projects
+into folders" (`ui/projects/PlaceDialog.tsx`), which mounts the shared plan panel
+rather than a preview of its own. One workflow, three targets: `""` is the whole
+library, a folder is that subtree of the Curator's answer, and
+`params: {"paths": [...]}` is an explicit selection - a FILTER over that same
+library-wide answer, never a re-scope, because a placement destination is a
+top-level folder - and it is the only parameter the workflow takes, so an unknown
+one is a 400 naming it. A plan above 400 moves is a plan-time 409 naming the
+count and the cap, before any byte moves.
+
+What it does, and what it refuses to do, is the contract. Every destination,
+every stay and every refusal is read off the Curator's CACHED decision: the plan
+opens no archive, reads no bytes and re-measures nothing - a Curator pass does the
+measuring, and a row no pass has measured is refused by name rather than guessed
+at. `review.placement.archive_reads` puts that on the wire: `read` is always 0 and
+`cached` counts the rows whose evidence the cache already held. It never renames:
+placement decides a folder's PARENT, the folder keeps its own name, and a rename
+is the arrange axis's business. A row whose maker is only a SUGGESTION does not
+move - the review refuses it, names the maker and links `/review/vocabulary` -
+because the engine's `ancestor-maker` branch would otherwise file a row under a
+container nobody confirmed. And "no evidence" is never a silent move: a row
+already where placement wants it plans 0 moves with the engine's own reason,
+served as a 200 with its review rather than a 409 that could not carry one.
+
+Every collision is a refusal at PLAN time, with the colliding path named: a
+destination that exists, a destination that would sit beside an existing folder
+differing only in case, a pinned row, a cross-device destination, a hidden or
+system destination, a source that is not on disk, and a destination inside another
+project. Those are `move_service.preflight_refusals`' questions, asked one pair at
+a time so each refusal keeps its own path and its own sentence, plus the one rule
+this planner owns: a project is never filed inside another project.
+
+The review carries the placement block, and it is what the operator reads before
+approving: `moves`, `stays` and `refused` are the counts, `folders` is the set of
+destination folders the moves would create, `sentence` is the server's summary
+rendered verbatim, `nothing_reason` is non-null exactly when there is no work to
+approve, `stay` and `unconfirmed` are the rows behind two of the counts, and
+`archive_reads` is the plan's own statement that it read nothing
+(`curiarium/api/schemas/operations.py`). The run is one `move` step over the
+approved pairs, so the move ledger is the record: its undo folds those moves back,
+restores the folder rows the run retired for the directories it emptied, and
+retires the destination folders it emptied in turn. Its declared paths are the
+sources, the destinations and the destination folders - never the target scope,
+because `paths_overlap("", x)` is true and declaring `""` would supersede every
+undoable operation in the system. The level is `contribute`, and it is the
+workflow's, as `split-and-create`'s in-place moves are: `PATCH /folder/{folder_id}`
+stays `write` because it renames the folder and carries its tags, while this plan
+moves folders without renaming them and removes no data.
 
 The level split follows the owner's rule: viewers read the queue, and a
 contributor may plan, submit, cancel and undo any workflow that removes nothing

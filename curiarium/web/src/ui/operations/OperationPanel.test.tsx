@@ -957,6 +957,38 @@ describe("OperationPanel: every plan ends in exactly one outcome", () => {
       },
       outcome: "action",
     },
+    {
+      name: "relocate",
+      label: "File 2 projects into 2 folders",
+      workflow: "relocate",
+      review: {
+        workflow: "relocate",
+        target: "",
+        moves: 2,
+        creates: 0,
+        members: 2,
+        projects: [],
+        move_list: [
+          { source: "import/Keel", target: "Artisan Guild/Keel", kind: "dir", action: "move" },
+          { source: "import/Reef", target: "Thingiverse/Reef", kind: "dir", action: "move" },
+        ],
+        existing_project_id: null,
+        existing_project_name: null,
+        placement: {
+          moves: 2,
+          stays: 0,
+          refused: 0,
+          folders: ["Artisan Guild", "Thingiverse"],
+          sentence:
+            "2 projects move, 0 stay, 0 refused - each refusal names the path and the reason it cannot move",
+          nothing_reason: null,
+          stay: [],
+          unconfirmed: [],
+          archive_reads: { read: 0, cached: 0 },
+        },
+      },
+      outcome: "action",
+    },
   ];
 
   it.each(CASES)("ends in exactly one outcome: $name", async testCase => {

@@ -452,6 +452,90 @@ describe("OperationReview", () => {
     expect(container.querySelector("[data-review-no-action-door]")).toBeNull();
   });
 
+  it("renders the placement sentence verbatim, above the facts it summarises", () => {
+    // Catches a client-assembled placement summary and a sentence printed below
+    // the counts it explains: the server owns the sentence, and it reads as the
+    // lead into the numbers rather than a footnote under them.
+    const plan = makePlan({
+      workflow: "relocate",
+      review: makeReview({
+        workflow: "relocate",
+        moves: 2,
+        members: 2,
+        placement: {
+          moves: 2,
+          stays: 0,
+          refused: 0,
+          folders: ["Artisan Guild", "Thingiverse"],
+          sentence: "File 2 projects into 2 folders: Artisan Guild and Thingiverse.",
+          nothing_reason: null,
+          stay: [],
+          unconfirmed: [],
+          archive_reads: { read: 0, cached: 849 },
+        },
+      }),
+    });
+    const { container } = render(
+      <OperationReview
+        plan={plan}
+        action={{ kind: "action", label: "File 2 projects into 2 folders" }}
+        busy={false}
+        onConfirm={vi.fn()}
+        dataPrefix="review"
+      />,
+    );
+
+    const sentence = container.querySelector("[data-review-placement-sentence]");
+    expect(sentence?.textContent).toBe(
+      "File 2 projects into 2 folders: Artisan Guild and Thingiverse.",
+    );
+    // Document order is the assertion: the sentence comes BEFORE the facts.
+    const order = Array.from(
+      container.querySelectorAll("[data-review-placement-sentence], [data-review-facts]"),
+    ).map(node => node.getAttribute("data-review-placement-sentence") !== null);
+    expect(order).toEqual([true, false]);
+  });
+
+  it("names an unconfirmed maker and links the server's own door to confirm it", () => {
+    // The maker is the folder the row would be filed under, so an unconfirmed one
+    // is a caveat that names both halves; the href is the server's (the vocabulary
+    // review), never a path this client guessed.
+    const plan = makePlan({
+      workflow: "relocate",
+      review: makeReview({
+        workflow: "relocate",
+        moves: 1,
+        placement: {
+          moves: 1,
+          stays: 0,
+          refused: 0,
+          folders: ["Stagetop"],
+          sentence: "File 1 project into 1 folder.",
+          nothing_reason: null,
+          stay: [],
+          unconfirmed: [{ path: "Stagetop/Wave One", name: "Stagetop", href: "/review/vocabulary" }],
+          archive_reads: { read: 0, cached: 0 },
+        },
+      }),
+    });
+    const { container } = render(
+      <OperationReview
+        plan={plan}
+        action={{ kind: "action", label: "File 1 project into 1 folder" }}
+        busy={false}
+        onConfirm={vi.fn()}
+        dataPrefix="review"
+      />,
+    );
+
+    const caveat = container.querySelector("[data-review-placement-unconfirmed]");
+    expect(caveat?.textContent).toContain("Stagetop/Wave One");
+    expect(caveat?.textContent).toContain("Stagetop");
+    const door = caveat?.querySelector("a");
+    expect(door?.getAttribute("href")).toBe("/review/vocabulary");
+    expect(door?.textContent).toBe("confirm the maker first");
+  });
+
   it("renders neither a button nor a reason when the host owns the one action", () => {
     // `host` is not silence: the dialog describes the plan and the banner forty
     // lines away carries the action.

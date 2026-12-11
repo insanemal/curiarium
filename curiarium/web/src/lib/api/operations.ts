@@ -71,6 +71,26 @@ export type OperationEntry = {
   junk: boolean;
 };
 
+/** The placement half of a review: what the Curator's cached answer says about
+ *  filing these rows under their maker and site folders.
+ *
+ *  OPTIONAL on the review, like `by_role`/`entries`, because a client built
+ *  against an older API must still be able to read one. `sentence` is the
+ *  server's own summary and is rendered verbatim - the client never assembles
+ *  it; `nothing_reason` is the reason a plan that moves nothing has nothing to
+ *  do, and is null whenever there is work to approve. */
+export type OperationPlacement = {
+  moves: number;
+  stays: number;
+  refused: number;
+  folders: string[];
+  sentence: string;
+  nothing_reason: string | null;
+  stay: { path: string; reason: string }[];
+  unconfirmed: { path: string; name: string; href: string }[];
+  archive_reads: { read: number; cached: number };
+};
+
 /** Everything the operator approves in one action. The counts are the plan's;
  *  `move_list` is the moves half and `projects` the creates half, so a
  *  split-and-create review is one payload naming both. A create-project review
@@ -106,6 +126,10 @@ export type OperationReview = {
    *  read the plan alone; `[]` when the create dedupes onto an existing project.
    *  A split-and-create plan names one per subfolder. */
   projects: OperationProject[];
+  /** The placement half, for the one workflow that files rows into folders.
+   *  Optional for the same reason as `by_role`: an older API sends no placement,
+   *  which reads as no placement, never as a plan that moves nothing. */
+  placement?: OperationPlacement;
 };
 
 /** One step of the plan as the server names it. `summary` is the server's own

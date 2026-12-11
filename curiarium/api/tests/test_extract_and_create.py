@@ -1236,7 +1236,9 @@ def test_the_deleted_route_is_reconciled_in_every_count() -> None:
     the audit tally too. Mf-qkkg adds one more read route, GET
     /curator/vocabulary/proposals, so 109 (11/41/25/12/20), GET 46, ACTIONS 60,
     ROUTE_ACTIONS 47, EXEMPT 16, WORKFLOWS 10: a GET is never audited, so again only
-    one permission row and one path entry moved.
+    one permission row and one path entry moved. `curator-measure` then joined the
+    tuple the same way, and Mf-94h6's `relocate` is the twelfth: WORKFLOWS 12, with
+    no route moved either time.
     """
     # Mf-im8f adds the vocabulary queue (two reads, three contribute) and the
     # Curator's tunables (two admin), so 108 = 101 + 7, and its three new actions
@@ -1255,6 +1257,7 @@ def test_the_deleted_route_is_reconciled_in_every_count() -> None:
     assert operations_service.WORKFLOWS == (
         "create-project",
         "split-and-create",
+        "relocate",
         "adopt",
         "extract-and-create",
         "extract",

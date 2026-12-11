@@ -508,6 +508,12 @@ export function actionLabel(
       // names the folder the operator configured rather than a count the plan
       // cannot know - the mount is read, nothing is enumerated first.
       return "Import the mounted folder";
+    case "relocate":
+      return `File ${counted(review.moves, "project", "projects")} into ${counted(
+        review.placement?.folders.length ?? 0,
+        "folder",
+        "folders",
+      )}`;
     default:
       return `Run ${workflow}`;
   }
@@ -594,9 +600,29 @@ export function planOutcome(
         };
       }
       return { kind: "action", label: actionLabel(workflow, review, params) };
+    case "relocate":
+      // Placement's zero is the ticket's own proof: a row already where the
+      // engine wants it plans 0 moves and says why in its own words. The reason
+      // is the SERVER's - a client that invented one could disagree with the
+      // plan it is describing.
+      if (review.moves === 0) {
+        return { kind: "nothing", reason: placementNothingReason(review), projectId: null };
+      }
+      return { kind: "action", label: actionLabel(workflow, review, params) };
     default:
       return { kind: "action", label: actionLabel(workflow, review, params) };
   }
+}
+
+/**
+ * Why a placement plan moves nothing, in the plan's own words.
+ *
+ * `nothing_reason` is present exactly when there is no work; `sentence` is the
+ * fallback so an older API still yields the server's own sentence rather than an
+ * empty paragraph. A client never composes this reason.
+ */
+function placementNothingReason(review: OperationReview): string {
+  return review.placement?.nothing_reason ?? review.placement?.sentence ?? "";
 }
 
 /**
@@ -633,7 +659,7 @@ export function planSteps(plan: OperationPlan): string[] {
     .map(step => step.summary);
 }
 
-/** The eleven workflows the ledger carries, so the filter names them all in one
+/** The twelve workflows the ledger carries, so the filter names them all in one
  *  place. `OperationsQueue`'s old private copy omitted `mount-import`, so a
  *  walk the server submitted at boot could not be filtered for. */
 export const OPERATION_WORKFLOWS: readonly string[] = [
@@ -647,6 +673,7 @@ export const OPERATION_WORKFLOWS: readonly string[] = [
   "import-zip",
   "enrich",
   "regenerate-thumbs",
+  "relocate",
   "mount-import",
 ];
 
@@ -846,6 +873,8 @@ export function workflowLabel(workflow: string, mode?: string): string {
       return "Library scan";
     case "regenerate-thumbs":
       return thumbWords(mode).label;
+    case "relocate":
+      return "File into folders";
     case "import-link":
       return "Import a link";
     case "import-zip":

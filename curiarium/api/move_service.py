@@ -424,6 +424,24 @@ def _folder_at(session: Session, relative: str) -> Optional[Folder]:
     return session.exec(select(Folder).where(Folder.storage_path.collate("NOCASE") == relative)).first()
 
 
+def _case_only_ancestor(session: Session, target: str) -> Optional[Folder]:
+    """The folder row that spells one of `target`'s ancestors in a different case.
+
+    The destination's PARENTS are the directories a move creates, and `_folder_at`
+    answers case-insensitively: a row spelled `artisan guild` matches a destination
+    prefix `Artisan Guild`, and `mkdir` would make a second folder beside it. The
+    target itself is not asked - `destination_exists` already owns that question -
+    and a prefix spelled EXACTLY as the row is silent, which is the normal case.
+    """
+    parts = target.split("/")[:-1]
+    for index in range(1, len(parts) + 1):
+        prefix = "/".join(parts[:index])
+        row = _folder_at(session, prefix)
+        if row is not None and (row.storage_path or "") != prefix:
+            return row
+    return None
+
+
 def _names_asset(session: Session, relative: str) -> bool:
     return session.exec(select(Asset).where(Asset.storage_path == relative)).first() is not None
 
@@ -563,6 +581,19 @@ def preflight_refusals(
                     409,
                     "destination_exists",
                     f'the destination "{target}" already exists; refusing to move "{source}" onto it',
+                )
+            )
+            findings.extend(pair_findings)
+            continue
+        colliding = _case_only_ancestor(session, target)
+        if colliding is not None:
+            pair_findings.append(
+                _refusal(
+                    409,
+                    "case_only_collision",
+                    f'the destination "{target}" would create a second folder beside '
+                    f'"{colliding.storage_path}": the two differ only in case, so the '
+                    f'plan refuses to move "{source}" into it',
                 )
             )
             findings.extend(pair_findings)

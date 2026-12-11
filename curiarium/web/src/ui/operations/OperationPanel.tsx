@@ -130,6 +130,12 @@ const WORD_SHAPES: Record<string, WordShape> = {
     undoLabel: "Undo this thumbnail fill",
     ariaLabel: "Thumbnail fill progress",
   },
+  relocate: {
+    subject: "the filing",
+    cancelledLine: "Filing cancelled. Nothing moved.",
+    undoLabel: "Undo filing",
+    ariaLabel: "File projects into folders",
+  },
 };
 
 /**

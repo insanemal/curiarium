@@ -1,5 +1,5 @@
-import { Download, Layers3, MoreHorizontal, Plus } from "lucide-react";
-import type { ReactElement } from "react";
+import { Download, FolderInput, Layers3, MoreHorizontal, Plus } from "lucide-react";
+import { useState, type ReactElement } from "react";
 
 import type { Project } from "../../lib/api";
 import { formatBytes, formatDate } from "../../lib/format";
@@ -10,6 +10,7 @@ import { Menu } from "../primitives/Menu";
 import PageHeader from "../primitives/PageHeader";
 import LicenceChip from "../LicenceChip";
 import { PreviewThumb } from "../PreviewThumb";
+import PlaceDialog, { placeTargetFor } from "../projects/PlaceDialog";
 import { NO_PROJECT_SYSTEMS, projectSystems, projectSystemsLabel } from "../projects/projectsIndex";
 
 type Props = {
@@ -74,6 +75,10 @@ export default function ProjectPageHeader({
   const sourceLabel = project.source_url ? sourceHostLabel(project.source_url) : null;
   const systems = projectSystems(project);
   const files = `${project.asset_count} file${project.asset_count === 1 ? "" : "s"}`;
+  // The filing door files THIS project by its own root, so a project without a
+  // `_bundle.key` has no door at all: there is no scope to file by.
+  const placeRoot = placeTargetFor(project);
+  const [placing, setPlacing] = useState(false);
 
   return (
     <div data-project-header>
@@ -209,6 +214,12 @@ export default function ProjectPageHeader({
                 Add files
               </Button>
             )}
+            {canContribute && placeRoot !== null && (
+              <Button variant="secondary" data-project-place onClick={() => setPlacing(true)}>
+                <FolderInput aria-hidden="true" />
+                File this project…
+              </Button>
+            )}
             <Menu
               label="Project actions: edit details, fill in from source, delete"
               triggerClassName="btn btn-secondary"
@@ -253,6 +264,13 @@ export default function ProjectPageHeader({
           </>
         }
       />
+      {placing && canContribute && placeRoot !== null && (
+        <PlaceDialog
+          target={placeRoot}
+          canContribute={canContribute}
+          onClose={() => setPlacing(false)}
+        />
+      )}
     </div>
   );
 }
