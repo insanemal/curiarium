@@ -1,4 +1,4 @@
-"""The vocabulary service: load, revision, suggest, the six decisions, and undo.
+"""The vocabulary service: load, revision, suggest, the seven decisions, and undo.
 
 The engine knows how to LOOK; this module is where "what THIS library has" lives. The
 tests below pin the four invariants the design rests on:
@@ -6,7 +6,9 @@ tests below pin the four invariants the design rests on:
 * a fresh database has NO vocabulary, so nothing is proposed from it;
 * a SUGGESTED name is never in `load().makers`, so nothing unconfirmed can move a file;
 * a REJECTED name is filtered at the SOURCE, so it cannot reappear in a suggestion;
-* a decision is one audited batch whose `before` state `undo` can replay.
+* a decision is one audited batch whose `before` state `undo` can replay - and the
+  seventh decision, `reject_pair`, is the one that is NOT a batch of rows: it moves
+  nothing and its "before" is a settings list, which `undo` puts back whole.
 
 Every fixture name is INVENTED (`Grimhollow Forge`, `MOTH Studios`, `Kestrel Works`,
 `Kestrel Grid`): a test that only passes because of one operator's library is a bug in
