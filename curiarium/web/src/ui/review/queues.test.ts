@@ -5,7 +5,7 @@ import { QUEUES, resolveQueue, visibleQueues } from "./queues";
 
 describe("visibleQueues", () => {
   it.each<Role>(["contributor", "editor", "admin"])(
-    "lists all five queues for a %s",
+    "lists all six queues for a %s",
     role => {
       expect(visibleQueues(role).map(queue => queue.key)).toEqual([
         "bundles",
@@ -13,20 +13,22 @@ describe("visibleQueues", () => {
         "missing",
         "trash",
         "operations",
+        "vocabulary",
       ]);
     },
   );
 
   // `GET /operations?workflow=mount-import`, `GET /assets?missing=true+`,
-  // `GET /trash` and `GET /operations` are all require_read, so a viewer keeps
-  // those four rows; only bundles needs CONTRIBUTE, and only the queues' own
-  // controls (rescan/purge/cancel/undo) need a write.
-  it("lists the four read surfaces for a viewer and withholds the bundle row", () => {
+  // `GET /trash`, `GET /operations` and the vocabulary GETs are all require_read,
+  // so a viewer keeps those five rows; only bundles needs CONTRIBUTE, and only
+  // the queues' own controls (rescan/purge/cancel/undo/decide) need a write.
+  it("lists the five read surfaces for a viewer and withholds the bundle row", () => {
     expect(visibleQueues("viewer").map(queue => queue.key)).toEqual([
       "imports",
       "missing",
       "trash",
       "operations",
+      "vocabulary",
     ]);
   });
 
@@ -37,7 +39,7 @@ describe("visibleQueues", () => {
     },
   );
 
-  it("keeps the table in bundles, imports, missing, trash, operations order", () => {
+  it("keeps the table in bundles, imports, missing, trash, operations, vocabulary order", () => {
     // The order is load-bearing: `resolveQueue` falls back to the first visible
     // row, so the table decides which queue an absent or invisible key opens.
     expect(QUEUES.map(queue => queue.key)).toEqual([
@@ -46,16 +48,18 @@ describe("visibleQueues", () => {
       "missing",
       "trash",
       "operations",
+      "vocabulary",
     ]);
   });
 
-  it("sets the bundle threshold at contributor and the other four at viewer", () => {
+  it("sets the bundle threshold at contributor and the other five at viewer", () => {
     expect(QUEUES.map(queue => [queue.key, queue.minRole])).toEqual([
       ["bundles", "contributor"],
       ["imports", "viewer"],
       ["missing", "viewer"],
       ["trash", "viewer"],
       ["operations", "viewer"],
+      ["vocabulary", "viewer"],
     ]);
   });
 
@@ -70,7 +74,7 @@ describe("resolveQueue", () => {
   // The latent bug this guards: `activeQueue` defaults to "bundles" while the
   // role is still `null`, so a null role must resolve to no queue at all rather
   // than to a row the session cannot see.
-  it.each([["bundles"], ["imports"], ["missing"], ["trash"], ["operations"], [null], [undefined]] as const)(
+  it.each([["bundles"], ["imports"], ["missing"], ["trash"], ["operations"], ["vocabulary"], [null], [undefined]] as const)(
     "resolves a null role to no queue, whatever key was stored (%s)",
     key => {
       expect(resolveQueue(null, key)).toBeNull();
@@ -88,6 +92,7 @@ describe("resolveQueue", () => {
     expect(resolveQueue("admin", "trash")).toBe("trash");
     expect(resolveQueue("contributor", "bundles")).toBe("bundles");
     expect(resolveQueue("viewer", "operations")).toBe("operations");
+    expect(resolveQueue("viewer", "vocabulary")).toBe("vocabulary");
   });
 
   it("treats an absent key as the first visible row", () => {

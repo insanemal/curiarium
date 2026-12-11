@@ -19,7 +19,7 @@ vi.mock("../lib/api", () => ({
   refreshToken: vi.fn(),
 }));
 
-// The five queue hooks read their own endpoints from these domain modules; the
+// The six queue hooks read their own endpoints from these domain modules; the
 // shapes are the real ones so a hook may render its count without throwing.
 vi.mock("../lib/api/bundles", () => ({
   getBundleReport: vi.fn(),
@@ -36,6 +36,17 @@ vi.mock("../lib/api/settings", () => ({
 vi.mock("../lib/api/trash", () => ({
   getTrash: vi.fn(),
   purgeTrash: vi.fn(),
+}));
+
+vi.mock("../lib/api/vocabulary", () => ({
+  fetchVocabulary: vi.fn(async () => ({
+    revision: "r1",
+    makers: [],
+    systems: [],
+    counts: { suggested: 0, confirmed: 0, rejected: 0 },
+  })),
+  decideVocabulary: vi.fn(),
+  undoVocabulary: vi.fn(),
 }));
 
 // The shell's active-work chip is three `GET /operations` reads at every App
@@ -100,7 +111,7 @@ vi.mock("./AuditLog", async () => {
 vi.mock("./UploadQueuePanel", () => ({ default: () => null }));
 vi.mock("./Login", () => ({ default: () => null }));
 
-// The five queue views are markers only: a cell proves which queue the App
+// The six queue views are markers only: a cell proves which queue the App
 // mounted, and the hooks that fetch stay App-owned and real.
 vi.mock("./review/BundleReviewView", async () => {
   const react = await import("react");
@@ -127,6 +138,13 @@ vi.mock("./review/TrashQueue", async () => {
   const react = await import("react");
   return {
     default: () => react.createElement("div", { "data-testid": "trash-review-view" }, "Trash queue"),
+  };
+});
+vi.mock("./review/VocabularyReviewView", async () => {
+  const react = await import("react");
+  return {
+    default: () =>
+      react.createElement("div", { "data-testid": "vocabulary-review-view" }, "Vocabulary queue"),
   };
 });
 vi.mock("./operations/OperationsQueue", async () => {
@@ -166,6 +184,7 @@ const QUEUE_ORDER: readonly ReviewQueueKey[] = [
   "missing",
   "trash",
   "operations",
+  "vocabulary",
 ];
 
 const QUEUE_LABELS: Record<ReviewQueueKey, string> = {
@@ -174,6 +193,7 @@ const QUEUE_LABELS: Record<ReviewQueueKey, string> = {
   missing: "Missing files",
   trash: "Trash",
   operations: "Operations",
+  vocabulary: "Makers & Systems",
 };
 
 const QUEUE_MARKERS: Record<ReviewQueueKey, string> = {
@@ -182,15 +202,16 @@ const QUEUE_MARKERS: Record<ReviewQueueKey, string> = {
   missing: "missing-review-view",
   trash: "trash-review-view",
   operations: "operations-review-view",
+  vocabulary: "vocabulary-review-view",
 };
 
 // Written out literally rather than derived from `visibleQueues`, so the test
 // states the threshold table instead of echoing the implementation of it.
 const VISIBLE_QUEUES: Record<Role, readonly ReviewQueueKey[]> = {
-  viewer: ["imports", "missing", "trash", "operations"],
-  contributor: ["bundles", "imports", "missing", "trash", "operations"],
-  editor: ["bundles", "imports", "missing", "trash", "operations"],
-  admin: ["bundles", "imports", "missing", "trash", "operations"],
+  viewer: ["imports", "missing", "trash", "operations", "vocabulary"],
+  contributor: ["bundles", "imports", "missing", "trash", "operations", "vocabulary"],
+  editor: ["bundles", "imports", "missing", "trash", "operations", "vocabulary"],
+  admin: ["bundles", "imports", "missing", "trash", "operations", "vocabulary"],
 };
 
 // The queue a bare `/review` resolves to: a viewer lands on `imports`, everyone
@@ -257,6 +278,13 @@ const DESTINATIONS: readonly Destination[] = [
     link: "Review",
     queue: "operations",
     marker: "operations-review-view",
+  },
+  {
+    name: "Review: vocabulary",
+    path: "/review/vocabulary",
+    link: "Review",
+    queue: "vocabulary",
+    marker: "vocabulary-review-view",
   },
   { name: "Settings", path: "/settings", link: "Settings", marker: "settings-view" },
   { name: "Settings: theme", path: "/settings/theme", link: "Settings", marker: "settings-view" },
@@ -776,7 +804,7 @@ describe("App review destination lifecycle (AC-3, AC-6)", () => {
     );
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: "End" });
     expect(document.activeElement, `${context}: End moves focus to the last tab`).toBe(
-      screen.getByRole("tab", { name: /^Operations/ }),
+      screen.getByRole("tab", { name: /^Makers & Systems/ }),
     );
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: "Home" });
     expect(document.activeElement, `${context}: Home moves focus to the first tab`).toBe(bundlesTab);

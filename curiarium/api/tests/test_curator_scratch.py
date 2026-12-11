@@ -134,8 +134,8 @@ def test_a_member_name_cannot_escape_scratch(
     escaped_relative = folder / ".." / "evil.txt"
     escaped_absolute = Path("/tmp") / f"curiarium-scratch-escape-{os.getpid()}.txt"
     with zipfile.ZipFile(archive, "w") as zf:
-        zf.writestr("../../evil.txt", b"Created by Fat Dragon Games.\n")
-        zf.writestr(str(escaped_absolute), b"Created by Fat Dragon Games.\n")
+        zf.writestr("../../evil.txt", b"Created by Grimhollow Forge.\n")
+        zf.writestr(str(escaped_absolute), b"Created by Grimhollow Forge.\n")
 
     monkeypatch.setattr(engine, "PLACEMENT_ARCHIVE_MEMBER_MAX", 1)
     monkeypatch.setattr(engine, "PLACEMENT_ARCHIVE_SPILL_MAX", 1024)
@@ -174,7 +174,7 @@ def test_a_raising_parse_still_deletes_the_spill(
     """
     archive = tmp_path / "manual.zip"
     with zipfile.ZipFile(archive, "w") as zf:
-        zf.writestr("README.txt", b"Created by Fat Dragon Games.\n")
+        zf.writestr("README.txt", b"Created by Grimhollow Forge.\n")
 
     def explode(*_args, **_kwargs) -> str:
         raise ValueError("the parser fell over")

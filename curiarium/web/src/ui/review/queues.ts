@@ -3,6 +3,7 @@ import {
   FolderUp,
   ListChecks,
   PackageSearch,
+  Tags,
   Trash2,
   type LucideIcon,
 } from "lucide-react";
@@ -38,6 +39,10 @@ export type ReviewQueue = {
  * Operations is the same split once more: `GET /operations` is READ, so a viewer
  * reads every workflow's history; only Cancel and Undo are CONTRIBUTE, and the
  * queue hides those two from a viewer rather than disabling them.
+ *
+ * Makers & Systems follows it: the vocabulary GETs are READ, so a viewer reads
+ * the queue, while every decision and settings save is CONTRIBUTE/ADMIN and the
+ * queue hides its controls below contributor.
  */
 export const QUEUES: readonly ReviewQueue[] = [
   { key: "bundles", label: "Bundles to confirm", minRole: "contributor", icon: PackageSearch },
@@ -45,6 +50,7 @@ export const QUEUES: readonly ReviewQueue[] = [
   { key: "missing", label: "Missing files", minRole: "viewer", icon: FileWarning },
   { key: "trash", label: "Trash", minRole: "viewer", icon: Trash2 },
   { key: "operations", label: "Operations", minRole: "viewer", icon: ListChecks },
+  { key: "vocabulary", label: "Makers & Systems", minRole: "viewer", icon: Tags },
 ];
 
 /**

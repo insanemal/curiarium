@@ -379,11 +379,11 @@ def build_container(root: Path) -> Path:
 
 
 def build_series(root: Path) -> Path:
-    """`17_ClockworkMonster` beside three numbered Fates End towers: a series."""
+    """`17_ClockworkMonster` beside three numbered towers of one series."""
     tower = root / "import" / "17_ClockworkMonster"
     write_models(tower / "tower", 5)
     for index, thing in ((1, "Wizard Tower"), (2, "Fighter Tower"), (3, "Rogue Tower")):
-        write_models(root / "import" / f"0{index}_Fates End - {thing}", 2)
+        write_models(root / "import" / f"0{index}_Mireglass - {thing}", 2)
     return tower
 
 
@@ -413,7 +413,7 @@ def build_labelled_tree(root: Path) -> None:
     # supplied from the names beside it.
     write_models(root / "import" / "17_ClockworkMonster" / "tower", 5)
     for index, thing in ((1, "Wizard Tower"), (2, "Fighter Tower"), (3, "Rogue Tower")):
-        write_models(root / "import" / f"0{index}_Fates End - {thing}", 2)
+        write_models(root / "import" / f"0{index}_Mireglass - {thing}", 2)
 
 
 def disk_labels() -> list[dict]:
@@ -563,7 +563,7 @@ def test_folder_title_keeps_the_series_prefix() -> None:
     """`17_` is a series index, not clutter: the title keeps it.
 
     Mutation: strip a leading numeric prefix (the old `rename "17_ClockworkMonster" ->
-    "ClockworkMonster"` line) and the owner's 17th Fates End tower loses its place in
+    "ClockworkMonster"` line) and the 17th tower of one series loses its place in
     the series - the second of the three contradictory ClockworkMonster lines.
     """
     assert proposal_engine.folder_title("17_ClockworkMonster") == "17_ClockworkMonster"
@@ -645,15 +645,15 @@ def test_arrange_moves_supplies_the_series_title_and_keeps_the_number(tmp_path: 
     """
     tower = build_series(tmp_path)
     facts = proposal_engine.measure(str(tower), "import/17_ClockworkMonster")
-    assert proposal_engine.series_title(facts) == "17_Fates End - ClockworkMonster"
+    assert proposal_engine.series_title(facts) == "17_Mireglass - ClockworkMonster"
     assert proposal_engine.series_suggestion(facts) == (
-        'rename to "17_Fates End - ClockworkMonster" '
-        "(belongs to the Fates End series: 3 siblings)"
+        'rename to "17_Mireglass - ClockworkMonster" '
+        "(belongs to the Mireglass series: 3 siblings)"
     ), "the suggestion text is what callers pin: it must render FROM the title, unchanged"
     moves = proposal_engine.arrange_moves(facts, "one-project")
     assert moves == [{
         "from": "import/17_ClockworkMonster",
-        "to": "import/17_Fates End - ClockworkMonster",
+        "to": "import/17_Mireglass - ClockworkMonster",
         "kind": "dir",
         "action": "rename",
     }], "the series move is the only rename: any other token here mislabels it"

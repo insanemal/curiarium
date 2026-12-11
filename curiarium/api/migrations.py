@@ -946,7 +946,7 @@ def _migration_019_project_systems(conn: Connection) -> None:
     """Add the project's SYSTEM list, a JSON array of catalogue compatibility.
 
     `systems_json` is a `TEXT NOT NULL DEFAULT '[]'` column, not a join table
-    and not a column on the maker: a system (DragonLock, OpenForge) is catalogue
+    and not a column on the maker: a system is catalogue
     metadata about what a project's contents are COMPATIBLE with, it is
     MULTI-VALUED, and one system can have two makers - so it cannot be a
     property of `Project.creator`, which is who the files came from and the
@@ -1123,6 +1123,85 @@ def _migration_021_archive_reader(conn: Connection) -> None:
     _add_column(conn, "curator_archive", "counts_json", "TEXT NOT NULL DEFAULT '{}'")
 
 
+def _migration_022_library_vocabulary(conn: Connection) -> None:
+    """A library's makers and systems become ITS ROWS (Mf-im8f).
+
+    The engine used to carry one library's maker names and one system name as module
+    constants. For every other install they were meaningless and invisible: a maker
+    the code did not know could never be confirmed, and a maker it did know was
+    asserted without that operator's consent. These two tables are where those facts
+    belong, and they are **seeded with NOTHING** - a fresh database has zero makers
+    and zero systems, and the twelve names one operator confirmed are ordinary rows in
+    HIS database.
+
+    A row is a DECISION, not a measurement: `status` is `suggested` (the engine saw the
+    name but nobody has agreed), `confirmed` (the operator says this library has this
+    maker/system, so it may name a folder), or `rejected` (never propose it again -
+    filtered at the source, so it cannot reappear in a suggestion or in an impact
+    list). `name` is the spelling as first seen; `canonical_name` is the operator's
+    chosen spelling and the uniqueness key (NOCASE, so two casings of one name cannot
+    both exist); `aliases_json` is the other spellings that fold onto it;
+    `evidence_json` is WHERE it was seen (a document inside an archive, a folder name,
+    a provider handle), kept because a suggestion nobody can audit is noise;
+    `witness_rows` is how many rows carried it; `decided_by`/`decided_at` are the
+    audit trail for the decision.
+
+    `system` carries `maker_id` because a system is a product LINE inside a maker's
+    catalogue and the operator may record which maker publishes it. It is nullable:
+    the catalogue relationship is evidence, and a system whose publisher nobody has
+    decided stays unattributed rather than inventing one.
+
+    `curator_measure.system_vocab_revision` is the cache's fifth freshness key made
+    real. It defaults to 0 and is NOT backfilled: every existing row is stale under a
+    real revision exactly once, which is the honest answer (nobody has decided this
+    library's vocabulary yet), and a backfill would declare a row decided under a
+    vocabulary it never met.
+
+    Re-applying is harmless: every statement is ``IF NOT EXISTS`` or ``_add_column``
+    (PRAGMA-guarded), exactly like 004-021. There is deliberately NO ``INSERT`` here.
+    """
+    for table in ("maker", "system"):
+        conn.exec_driver_sql(
+            f"""
+            CREATE TABLE IF NOT EXISTS {table} (
+                id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                canonical_name TEXT NOT NULL,
+                aliases_json TEXT NOT NULL DEFAULT '[]',
+                status TEXT NOT NULL DEFAULT 'suggested'
+                    CHECK (status IN ('suggested', 'confirmed', 'rejected')),
+                evidence_json TEXT NOT NULL DEFAULT '[]',
+                witness_rows INTEGER NOT NULL DEFAULT 0,
+                decided_by TEXT,
+                decided_at TEXT
+            )
+            """
+        )
+        conn.exec_driver_sql(
+            f"CREATE UNIQUE INDEX IF NOT EXISTS idx_{table}_canonical_name "
+            f"ON {table}(canonical_name COLLATE NOCASE)"
+        )
+        # The suggestion sort: unreviewed first, most witnesses first. One index,
+        # because that IS the default order the review queue asks for.
+        conn.exec_driver_sql(
+            f"CREATE INDEX IF NOT EXISTS idx_{table}_suggestion_sort "
+            f"ON {table}(status, witness_rows DESC, canonical_name COLLATE NOCASE)"
+        )
+    _add_column(conn, "system", "maker_id", "INTEGER REFERENCES maker(id)")
+    conn.exec_driver_sql(
+        "CREATE INDEX IF NOT EXISTS idx_system_maker ON system(maker_id)"
+    )
+    _add_column(conn, "curator_measure", "system_vocab_revision", "INTEGER NOT NULL DEFAULT 0")
+    # The archive half of the reader axis. `doc_reader_version` answers "did the
+    # FORMATS change"; this answers "did any READER CAP move". Without it the maker
+    # document page cap could be raised and silently do nothing, because the peek
+    # gate keys on the version alone - the page cap is evidence-time, so it has to
+    # ride the PEEK axis. An empty stamp is a row nobody can claim matched, so every
+    # pre-022 archive re-peeks once: the same honest "stale exactly once" answer the
+    # reader version already gives.
+    _add_column(conn, "curator_archive", "reader_stamp", "TEXT NOT NULL DEFAULT ''")
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "initial_schema", _migration_001_initial_schema),
     Migration(2, "nested_folders_and_mount_sources", _migration_002_nested_folders_and_mount_sources),
@@ -1145,6 +1224,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(19, "project_systems", _migration_019_project_systems),
     Migration(20, "curator_cache", _migration_020_curator_cache),
     Migration(21, "archive_reader", _migration_021_archive_reader),
+    Migration(22, "library_vocabulary", _migration_022_library_vocabulary),
 )
 
 

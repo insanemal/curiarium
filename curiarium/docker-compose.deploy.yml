@@ -111,6 +111,15 @@ services:
       # pins them.
       - CURATOR_SCRATCH_DIR=${CURATOR_SCRATCH_DIR:-/tmp/curiarium-curator}
       - CURATOR_SCRATCH_MAX_MB=${CURATOR_SCRATCH_MAX_MB:-1024}
+      # The Curator's placement tunables (Mf-im8f). DEFAULTS, not laws: the sibling
+      # floor, the creator-corroboration floor, the dominance ratio and the maker
+      # document page cap were measured on one mount, so each is a setting with a
+      # default and an evidence sentence in the UI. The first three re-decide every
+      # cached row (zero peeks); the page cap re-peeks, budgeted and resumable.
+      - CURATOR_PLACEMENT_MIN_SIBLINGS=${CURATOR_PLACEMENT_MIN_SIBLINGS:-3}
+      - CURATOR_PLACEMENT_CREATOR_CORROBORATION=${CURATOR_PLACEMENT_CREATOR_CORROBORATION:-3}
+      - CURATOR_PROPOSAL_DOMINANCE_THRESHOLD=${CURATOR_PROPOSAL_DOMINANCE_THRESHOLD:-0.75}
+      - CURATOR_PLACEMENT_MAKER_PDF_PAGES=${CURATOR_PLACEMENT_MAKER_PDF_PAGES:-48}
     volumes:
       - curiarium_storage:/app/storage
       - curiarium_db:/app/data

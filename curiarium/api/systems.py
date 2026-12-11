@@ -5,13 +5,12 @@ merged, because they answer three different questions with three different
 lifetimes:
 
 * the MAKER (`Project.creator`) - WHO the files are from, and the folder they
-  live under on disk: `Fat Dragon Games`, `Artisan Guild`. One value, chosen by
-  the operator, and it is what the library is organised by.
+  live under on disk: one folder per maker, named the way its operator spells it.
+  One value, chosen by the operator, and it is what the library is organised by.
 * the SYSTEM (this module, `project.systems_json`) - WHAT the contents are
-  COMPATIBLE with, as catalogue metadata: `DragonLock`, `OpenForge`. It is
-  MULTI-VALUED because one system can carry two makers: DragonLock is the
-  proof - the tiles are compatible whether they came from Fat Dragon Games or a
-  homebrew set, so "who made it" and "what it plugs into" cannot be one field.
+  COMPATIBLE with, as catalogue metadata. It is MULTI-VALUED because one system
+  can carry two makers: two publishers can ship pieces that plug into the same
+  line, so "who made it" and "what it plugs into" cannot be one field.
 * the TAG (`tags_json`) - the operator's own free-form shorthand, a personal
   index with no vocabulary behind it.
 
@@ -24,12 +23,18 @@ the data it was asked to describe. The WRITE path (`systems_to_json`) is the
 only place that canonicalises, so the stored value is the vocabulary's spelling
 and two spellings of one system cannot accumulate as two entries.
 
-Folding is over DECLARED aliases only. A typo, an unknown or a homebrew name is
-tidied (trimmed and whitespace-collapsed) and otherwise left exactly as typed:
-it is never title-cased into a name it might not be, never merged with a
-neighbour, and never dropped. An unknown must never be mangled into a known
-name - the operator's own word is a fact, and canonicalisation's job is to fold
-`dragon lock` into `DragonLock`, not to guess.
+Folding is over aliases the OPERATOR declared only. A typo, an unknown or a
+homebrew name is tidied (trimmed and whitespace-collapsed) and otherwise left
+exactly as typed: it is never title-cased into a name it might not be, never
+merged with a neighbour, and never dropped. An unknown must never be mangled
+into a known name - the operator's own word is a fact, and canonicalisation's
+job is to fold a second spelling onto the operator's choice, not to guess.
+
+The alias table is an ARGUMENT and its default is empty, because which systems a
+library has is that library's data (`Mf-im8f`). This module used to ship a
+three-name table measured on one operator's mount; for every other install those
+names were meaningless and invisible. The engine and the write path now take the
+vocabulary the operator confirmed, and a fresh install folds nothing.
 
 This module imports nothing but the stdlib `json` (used by the two JSON
 helpers). That is load-bearing: the read-only Curator engine imports it, and an
@@ -39,22 +44,7 @@ pinned mechanically by `tests/test_system_names.py`.
 """
 
 import json
-
-# The catalogue systems this build knows. One system can have two makers -
-# DragonLock is compatible regardless of who printed it - which is why this is
-# a list on the project and not a column on the maker.
-SYSTEMS: tuple[str, ...] = ("DragonLock", "OpenForge", "TerraTiles")
-
-# The declared aliases, keyed by their folded form. This is the ONLY map that
-# turns one spelling into another; a fold that is not here is emitted unchanged.
-SYSTEM_ALIASES: dict[str, str] = {
-    "dragonlock": "DragonLock",
-    "dragon lock": "DragonLock",
-    "openforge": "OpenForge",
-    "open forge": "OpenForge",
-    "terratiles": "TerraTiles",
-    "terra tiles": "TerraTiles",
-}
+from typing import Mapping, Optional
 
 
 def tidy(value: object) -> str:
@@ -79,16 +69,19 @@ def _fold(value: object) -> str:
     return tidy(value).lower()
 
 
-def canonicalise_systems(values: object) -> list[str]:
+def canonicalise_systems(values: object, *, aliases: Optional[Mapping[str, str]] = None) -> list[str]:
     """Fold the declared aliases, keep the rest as typed, dedupe in order.
 
     `values` is any iterable of strings; a bare string is ONE value (iterating
     its characters would be the classic mistake), and `None` is no values. Each
-    entry is tidied, blanks are skipped, and an entry whose fold is a declared
-    alias is emitted as the canonical name; anything else is emitted exactly as
-    tidied. Duplicates are removed case-insensitively on the emitted value's
+    entry is tidied, blanks are skipped, and an entry whose fold is a key of
+    `aliases` (folded spelling -> display spelling, the operator's vocabulary) is
+    emitted as that display; anything else is emitted exactly as tidied. An
+    `aliases` of `None` folds nothing at all, which is the honest behaviour for a
+    fresh install: there is no vocabulary yet, so there is nothing to fold. Duplicates are removed case-insensitively on the emitted value's
     fold, keeping the FIRST occurrence, and the entry order is preserved.
     """
+    alias_map = aliases or {}
     if values is None:
         return []
     entries: object
@@ -105,7 +98,7 @@ def canonicalise_systems(values: object) -> list[str]:
         text = tidy(entry)
         if not text:
             continue
-        emitted = SYSTEM_ALIASES.get(_fold(text), text)
+        emitted = alias_map.get(_fold(text), text)
         fold = _fold(emitted)
         if fold in seen:
             continue
@@ -114,14 +107,14 @@ def canonicalise_systems(values: object) -> list[str]:
     return result
 
 
-def systems_to_json(values: object) -> str:
+def systems_to_json(values: object, *, aliases: Optional[Mapping[str, str]] = None) -> str:
     """The WRITE path: one JSON array of the canonical set.
 
     The only place canonicalisation happens, so the column always holds the
     vocabulary's spelling and a second write of the same system cannot leave
     two entries that a reader would have to reconcile.
     """
-    return json.dumps(canonicalise_systems(values))
+    return json.dumps(canonicalise_systems(values, aliases=aliases))
 
 
 def systems_from_json(raw: object) -> list[str]:

@@ -40,7 +40,7 @@
   "key": "import/17_ClockworkMonster",
   "expect": "one",
   "arrange_contains": [
-   "Fates End - ClockworkMonster"
+   "Mireglass - ClockworkMonster"
   ],
   "note": "the 17_ is a series index; the title is missing the series name"
  }

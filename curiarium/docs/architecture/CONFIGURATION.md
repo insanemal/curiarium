@@ -1189,6 +1189,10 @@ re-measures and re-peeks; a `CURATOR_VERSION` change re-decides only; a
 | `CURATOR_POST_SCAN_ENABLED` | `true` | Submit a pass after a DONE `library-scan`. |
 | `CURATOR_SCRATCH_DIR` | `/tmp/curiarium-curator` | Directory for the one archive member too large to parse in memory. Must be outside the library and its thumbs, or the boot refuses. |
 | `CURATOR_SCRATCH_MAX_MB` | `1024` | Ceiling on live spill bytes; `0` spills nothing and an oversized member is reported `too-large`. |
+| `CURATOR_PLACEMENT_MIN_SIBLINGS` | `3` | Distinct drops that must share a name before the Curator SUGGESTS it as a maker. A **default**: the default 3 was measured, and the same value is editable in Settings → Curator. |
+| `CURATOR_PLACEMENT_CREATOR_CORROBORATION` | `3` | Rows that must share a creator before the creator counts as a maker rather than a credit line. A **default**, editable in Settings → Curator. |
+| `CURATOR_PROPOSAL_DOMINANCE_THRESHOLD` | `0.75` | Share of a folder's models one child must hold before "one project" wins the ranking. A **default** (`0 < x < 1`), editable in Settings → Curator. |
+| `CURATOR_PLACEMENT_MAKER_PDF_PAGES` | `48` | Pages of a PDF the Curator reads looking for a maker line. A **default**, editable in Settings → Curator; raising it RE-PEEKS archives (budgeted, resumable) because it is a reading cap, not a decision rule. |
 
 Operators can read the cost of the last pass and the four honest coverage buckets
 (opened / skipped by budget / not yet visited / unpeekable) from

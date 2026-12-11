@@ -3,14 +3,14 @@
 Placement answers a question the ranking never asked - WHERE a project's folder
 belongs once it exists - and it is a READ-ONLY dry run: `placement()` decides, the
 CLI prints, and nothing renames, links or writes. Every tree here is synthetic under
-`tmp_path`, built from the shapes the live mount actually has (an `Artisan Guild/`
-container of drops, top-level `Archvillain Games - ...` siblings, an `import/`
-landing zone, two spellings of one maker, a `DragonLock/` system container, archive
+`tmp_path`, built from the shapes the live mount actually has (an `Grimhollow Forge/`
+container of drops, top-level `Kestrel Works - ...` siblings, an `import/`
+landing zone, two spellings of one maker, a `Kestrel Grid/` system container, archive
 drops whose only maker evidence is inside a `.zip`), so a rule change reds on CI
 without the mounted library.
 
-What this file pins, in order: the MAKER/SYSTEM split (`SYSTEM_NAMES` is never a
-folder, `dragonlock` is not a maker); the ORDERED rule ids (`PLACEMENT_RULES`, first
+What this file pins, in order: the MAKER/SYSTEM split (a confirmed system is never
+a folder, `kestrelgrid` is not a maker); the ORDERED rule ids (`PLACEMENT_RULES`, first
 match wins, `two-makers` after `ancestor-maker`); the two directions a name can be
 evidence (a declared maker anywhere in the name, a mined run at ANY offset); the
 promotion floor (3 distinct drops at ONE position, twins excluded, plus a document)
@@ -35,6 +35,29 @@ from typing import List, Sequence
 import pytest
 
 import proposal_engine
+
+# The invented library this file's fixtures belong to. The engine ships NO maker or
+# system names (`Mf-im8f`): which names a library has is its operator's data, so
+# every test that asserts a DECLARED maker or system passes this vocabulary in, and
+# every test that asserts an UNDECLARED run lands in `candidates` passes
+# `EMPTY_VOCABULARY` on purpose.
+LIBRARY = proposal_engine.LibraryVocabulary(
+    makers={
+        proposal_engine.fold_name("Grimhollow Forge"): "Grimhollow Forge",
+        proposal_engine.fold_name("Kestrel Works"): "Kestrel Works",
+        proposal_engine.fold_name("Thorn N Briar"): "Thorn N Briar",
+        proposal_engine.fold_name("Rookspire Foundry"): "Rookspire Foundry",
+        proposal_engine.fold_name("Mireglass Works"): "Mireglass Works",
+        proposal_engine.fold_name("Gloamhall Atelier"): "Gloamhall Atelier",
+    },
+    systems={
+        proposal_engine.fold_name("Kestrel Grid"): "Kestrel Grid",
+    },
+    aliases={
+        proposal_engine.fold_name("Kestrelgrid"): proposal_engine.fold_name("Kestrel Grid"),
+    },
+)
+EMPTY = proposal_engine.EMPTY_VOCABULARY
 
 # --- helpers --------------------------------------------------------------
 
@@ -129,6 +152,7 @@ def make_pages_pdf(pages: Sequence[str]) -> bytes:
 
 
 def report_for(root: Path, **kwargs) -> dict:
+    kwargs.setdefault("library", LIBRARY)
     return proposal_engine.placement_rows(str(root), **kwargs)
 
 
@@ -136,8 +160,8 @@ def rows_by_current(report: dict) -> dict:
     return {row["current"]: row for row in report["rows"]}
 
 
-def facts_for(folder: Path) -> proposal_engine.Facts:
-    return proposal_engine.measure(str(folder), folder.name)
+def facts_for(folder: Path, library: proposal_engine.LibraryVocabulary = LIBRARY) -> proposal_engine.Facts:
+    return proposal_engine.measure(str(folder), folder.name, library=library)
 
 
 def undecided_class(report: dict, name: str) -> dict:
@@ -146,19 +170,19 @@ def undecided_class(report: dict, name: str) -> dict:
 
 def build_artisan_guild(root: Path) -> None:
     """A maker container: three drops and the twin archive of one of them."""
-    drops = ["Artisan Guild - Sunken Kingdom", "Artisan Guild - Bloodright",
-             "Artisan Guild - Scarlet Scourge"]
+    drops = ["Grimhollow Forge - Sunken Kingdom", "Grimhollow Forge - Bloodright",
+             "Grimhollow Forge - Scarlet Scourge"]
     for drop in drops:
-        write_models(root / "Artisan Guild" / drop)
-    write_bytes(root / "Artisan Guild" / "Artisan Guild - Sunken Kingdom.7z", b"")
-    write_bytes(root / "Artisan Guild" / "Artisan Guild - Sunken Kingdom.zip", b"")
+        write_models(root / "Grimhollow Forge" / drop)
+    write_bytes(root / "Grimhollow Forge" / "Grimhollow Forge - Sunken Kingdom.7z", b"")
+    write_bytes(root / "Grimhollow Forge" / "Grimhollow Forge - Sunken Kingdom.zip", b"")
 
 
-def build_archvillain(root: Path) -> None:
+def build_kestrel_works(root: Path) -> None:
     """Three TOP-LEVEL drops that share the maker prefix: they should be grouped."""
-    for name in ("Archvillain Games - Frostburn Horrors",
-                 "Archvillain Games - Realm of Ruin",
-                 "Archvillain Games - Tide of Ash"):
+    for name in ("Kestrel Works - Frostburn Horrors",
+                 "Kestrel Works - Realm of Ruin",
+                 "Kestrel Works - Tide of Ash"):
         write_models(root / name)
 
 
@@ -167,36 +191,36 @@ def build_every_rule(root: Path) -> None:
     # top-level: no evidence at all.
     write_models(root / "Plain Product")
     # casing-variant: one maker spelled two ways.
-    write_models(root / "Cast N Play" / "Inner")
-    write_models(root / "Cast 'n Pay" / "Seed")
+    write_models(root / "Thorn N Briar" / "Inner")
+    write_models(root / "Thorn 'n Brier" / "Seed")
     # ancestor-maker, and ambiguous-vendor beside an ancestor that disagrees.
-    write_models(root / "Artisan Guild" / "Artisan Guild - Sunken Kingdom")
-    for name in ("Archvillain Games - Blue", "Archvillain Games - Red",
-                 "Archvillain Games - Green"):
-        write_models(root / "Artisan Guild" / name)
+    write_models(root / "Grimhollow Forge" / "Grimhollow Forge - Sunken Kingdom")
+    for name in ("Kestrel Works - Blue", "Kestrel Works - Red",
+                 "Kestrel Works - Green"):
+        write_models(root / "Grimhollow Forge" / name)
     # two-makers: the row's own name names two declared makers.
-    write_models(root / "Mashup Cast N Play x Fat Dragon Games")
+    write_models(root / "Mashup Thorn N Briar x Rookspire Foundry")
     # name-evidence: three declared-maker drops at the top level.
     for name in ("Alpha", "Beta", "Gamma"):
-        write_models(root / ("Fates End - " + name))
+        write_models(root / ("Mireglass Works - " + name))
     # document-maker: a maker only a document inside the row's own archive names.
-    write_zip(root / "Doc Maker Drop.zip", [("README.txt", "Made by Fat Dragon Games\n"),
+    write_zip(root / "Doc Maker Drop.zip", [("README.txt", "Made by Rookspire Foundry\n"),
                                             ("model.stl", "solid\n")])
     # creator: three rows under one parent sharing a creator.
     for name in ("One", "Two", "Three"):
         write_models(root / "import" / name)
-        write(root / "import" / name / "README.txt", "Created by Thingiverse user DrLex\n")
+        write(root / "import" / name / "README.txt", "Created by Thingiverse user Quillwright\n")
     # site: the only provenance is one provider.
     write_models(root / "Wall Mount")
     write(root / "Wall Mount" / "README.txt", "see https://www.thingiverse.com/thing:12345\n")
     # system-hold: a declared SYSTEM folder with no maker evidence.
-    write_models(root / "DragonLock" / "3rd party")
+    write_models(root / "Kestrel Grid" / "3rd party")
 
 
 # --- a maker container is already where its rows belong -------------------
 
 def test_a_maker_container_expands_to_one_row_per_drop_with_zero_moves(tmp_path: Path) -> None:
-    """`Artisan Guild/` holds 3 drops: 3 rows, each already in the right folder.
+    """`Grimhollow Forge/` holds 3 drops: 3 rows, each already in the right folder.
 
     Mutation: derive a destination from `folder_title()`/`product_title()` (or treat
     the container itself as the row) and either the row count drops to 1 or a drop is
@@ -205,42 +229,42 @@ def test_a_maker_container_expands_to_one_row_per_drop_with_zero_moves(tmp_path:
     build_artisan_guild(tmp_path)
     report = report_for(tmp_path)
 
-    rows = [row for row in report["rows"] if row["current"].startswith("Artisan Guild/")]
+    rows = [row for row in report["rows"] if row["current"].startswith("Grimhollow Forge/")]
     assert len(rows) == 3, "one row per drop, not one row for the container"
     for row in rows:
-        assert row["parent"] == "Artisan Guild"
+        assert row["parent"] == "Grimhollow Forge"
         assert row["proposed"] == row["current"]
         assert row["moves"] == 0
     assert not [row for row in rows if row["current"].endswith((".7z", ".zip"))], (
         "the twin archives are the extracted folder, not rows of their own"
     )
     containers = {container["path"]: container for container in report["containers"]}
-    assert containers["Artisan Guild"]["role"] == "vendor-container"
-    assert containers["Artisan Guild"]["rows"] == 3
-    assert containers["Artisan Guild"]["moves"] == 0
-    assert containers["Artisan Guild"]["bytes"] == sum(row["bytes"] for row in rows)
+    assert containers["Grimhollow Forge"]["role"] == "vendor-container"
+    assert containers["Grimhollow Forge"]["rows"] == 3
+    assert containers["Grimhollow Forge"]["moves"] == 0
+    assert containers["Grimhollow Forge"]["bytes"] == sum(row["bytes"] for row in rows)
 
 
 # --- top-level sibling drops are grouped by their shared name run ----------
 
 def test_sibling_prefix_rows_are_proposed_into_a_new_maker_folder(tmp_path: Path) -> None:
-    """`Archvillain Games - ...` x3 is evidence, so each row moves into the maker.
+    """`Kestrel Works - ...` x3 is evidence, so each row moves into the maker.
 
     Mutation: drop the `name-evidence` branch (or count the run over the whole tree
     instead of the row's own parent level) and the drops stay at the top level, which
     is the real tree change this feature exists to propose.
     """
-    build_archvillain(tmp_path)
+    build_kestrel_works(tmp_path)
     report = report_for(tmp_path)
 
     rows = rows_by_current(report)
-    for name in ("Archvillain Games - Frostburn Horrors",
-                 "Archvillain Games - Realm of Ruin",
-                 "Archvillain Games - Tide of Ash"):
+    for name in ("Kestrel Works - Frostburn Horrors",
+                 "Kestrel Works - Realm of Ruin",
+                 "Kestrel Works - Tide of Ash"):
         row = rows[name]
         assert row["rule"] == "name-evidence"
-        assert row["maker"] == "Archvillain Games"
-        assert row["proposed"] == f"Archvillain Games/{name}"
+        assert row["maker"] == "Kestrel Works"
+        assert row["proposed"] == f"Kestrel Works/{name}"
         assert row["moves"] == 1
     assert report["totals"]["moves"] == 3
     assert report["totals"]["zero_moves"] == 0
@@ -283,7 +307,7 @@ def test_a_maker_reports_the_twins_it_did_not_count_as_drops(tmp_path: Path) -> 
     product).
     """
     build_artisan_guild(tmp_path)
-    maker = report_for(tmp_path)["makers"]["artisan guild"]
+    maker = report_for(tmp_path)["makers"]["grimhollow forge"]
 
     assert maker["count"] == 3, "3 drops, not the 5 entries on disk"
     assert maker["twins_ignored"] == 2
@@ -298,8 +322,8 @@ def test_a_split_container_lifts_its_children_out(tmp_path: Path) -> None:
     Mutation: treat `import` as an ordinary project folder and the whole landing zone
     becomes one row that stays put, which is exactly the case the owner called out.
     """
-    write_models(tmp_path / "import" / "Stagetop")
-    write_models(tmp_path / "import" / "endorphin")
+    write_models(tmp_path / "import" / "Rookspire")
+    write_models(tmp_path / "import" / "Gloamhollow")
     report = report_for(tmp_path)
 
     rows = [row for row in report["rows"] if row["current"].startswith("import/")]
@@ -342,7 +366,7 @@ def test_proposed_keeps_the_row_name_byte_for_byte(tmp_path: Path) -> None:
 
     Mutation: route the destination through `folder_title()`/`product_title()` and
     `ossarnus-the-sarcophagus-guardian` becomes "ossarnus the sarcophagus guardian"
-    while `Artisan Guild - Sunken Kingdom` loses its prefix; both rows red here.
+    while `Grimhollow Forge - Sunken Kingdom` loses its prefix; both rows red here.
     """
     build_artisan_guild(tmp_path)
     write_models(tmp_path / "ossarnus-the-sarcophagus-guardian")
@@ -353,9 +377,9 @@ def test_proposed_keeps_the_row_name_byte_for_byte(tmp_path: Path) -> None:
     for name in ("ossarnus-the-sarcophagus-guardian", "ossarnus_the_sarcophagus_guardian"):
         assert rows[name]["proposed"] == name
         assert rows[name]["name"] == name
-    drop = rows["Artisan Guild/Artisan Guild - Sunken Kingdom"]
-    assert drop["proposed"] == "Artisan Guild/Artisan Guild - Sunken Kingdom"
-    assert drop["name"] == "Artisan Guild - Sunken Kingdom"
+    drop = rows["Grimhollow Forge/Grimhollow Forge - Sunken Kingdom"]
+    assert drop["proposed"] == "Grimhollow Forge/Grimhollow Forge - Sunken Kingdom"
+    assert drop["name"] == "Grimhollow Forge - Sunken Kingdom"
     assert proposal_engine.folder_title("ossarnus_the_sarcophagus_guardian") != (
         "ossarnus_the_sarcophagus_guardian"
     ), "the assertion above only means something if folder_title would change the name"
@@ -373,8 +397,8 @@ def test_moves_is_zero_exactly_when_the_destination_folder_is_the_current_one(
     make.
     """
     build_artisan_guild(tmp_path)
-    build_archvillain(tmp_path)
-    write_models(tmp_path / "import" / "Stagetop")
+    build_kestrel_works(tmp_path)
+    write_models(tmp_path / "import" / "Rookspire")
     write_models(tmp_path / "Plain Product")
     report = report_for(tmp_path)
 
@@ -397,7 +421,7 @@ def test_one_creator_is_attribution_not_a_maker(tmp_path: Path) -> None:
     a person's name, reds on `rule == "top-level"`.
     """
     write_models(tmp_path / "Solo Product")
-    write(tmp_path / "Solo Product" / "README.txt", "Created by Thingiverse user DrLex\n")
+    write(tmp_path / "Solo Product" / "README.txt", "Created by Thingiverse user Quillwright\n")
     report = report_for(tmp_path)
 
     row = rows_by_current(report)["Solo Product"]
@@ -416,15 +440,15 @@ def test_three_rows_sharing_a_creator_make_a_maker_folder(tmp_path: Path) -> Non
     for name in ("Alpha", "Beta", "Gamma"):
         write_models(tmp_path / "import" / name)
         write(tmp_path / "import" / name / "README.txt",
-              "Created by Thingiverse user DrLex\n")
+              "Created by Thingiverse user Quillwright\n")
     report = report_for(tmp_path)
 
     rows = [row for row in report["rows"] if row["current"].startswith("import/")]
     assert len(rows) == 3
     for row in rows:
         assert row["rule"] == "creator"
-        assert row["parent"] == "DrLex"
-        assert row["proposed"] == f"DrLex/{row['name']}"
+        assert row["parent"] == "Quillwright"
+        assert row["proposed"] == f"Quillwright/{row['name']}"
         assert row["moves"] == 1
 
 
@@ -434,14 +458,14 @@ def test_a_creator_that_matches_the_name_prefix_fires_on_one_row(tmp_path: Path)
     Mutation: compare the creator to the whole name instead of the NAME PREFIX and
     this row needs three siblings that will never exist, reds on `rule == "creator"`.
     """
-    write_models(tmp_path / "DrLex Workshop - Dice Tower")
-    write(tmp_path / "DrLex Workshop - Dice Tower" / "README.txt",
-          "Created by Thingiverse user DrLex\n")
+    write_models(tmp_path / "Quillwright Workshop - Dice Tower")
+    write(tmp_path / "Quillwright Workshop - Dice Tower" / "README.txt",
+          "Created by Thingiverse user Quillwright\n")
     report = report_for(tmp_path)
 
-    row = rows_by_current(report)["DrLex Workshop - Dice Tower"]
+    row = rows_by_current(report)["Quillwright Workshop - Dice Tower"]
     assert row["rule"] == "creator"
-    assert row["parent"] == "DrLex"
+    assert row["parent"] == "Quillwright"
     assert row["moves"] == 1
 
 
@@ -467,30 +491,30 @@ def test_a_vendor_id_in_the_name_is_not_maker_evidence(tmp_path: Path) -> None:
 # --- casing variants are reported, never merged ----------------------------
 
 def test_two_casing_spellings_of_a_maker_are_reported_and_never_merged(tmp_path: Path) -> None:
-    """`Cast 'n Pay` and `Cast N Play` are two real trees: list the pair, move nothing.
+    """`Thorn 'n Brier` and `Thorn N Briar` are two real trees: list the pair, move nothing.
 
     Mutation: canonicalise one spelling into the other and propose the move a merge
     would need; both rows red on `moves == 0` and the pair is reported as decided.
     """
-    write_models(tmp_path / "Cast 'n Pay" / "Alpha")
-    write_models(tmp_path / "Cast N Play" / "Delta")
+    write_models(tmp_path / "Thorn 'n Brier" / "Alpha")
+    write_models(tmp_path / "Thorn N Briar" / "Delta")
     report = report_for(tmp_path)
 
     pair = undecided_class(report, "casing-variant")
-    assert set(pair["members"]) == {"Cast 'n Pay", "Cast N Play"}
+    assert set(pair["members"]) == {"Thorn 'n Brier", "Thorn N Briar"}
     assert pair["count"] == len(pair["members"])
     assert all(row["moves"] == 0 for row in report["rows"]), "a spelling is a report, not a move"
-    misspelt = rows_by_current(report)["Cast 'n Pay"]
+    misspelt = rows_by_current(report)["Thorn 'n Brier"]
     assert misspelt["kind"] == "undecided"
     assert misspelt["undecided"] == "casing-variant"
-    assert misspelt["variant"]["canonical"] == "Cast N Play"
-    assert misspelt["proposed"] == "Cast 'n Pay"
+    assert misspelt["variant"]["canonical"] == "Thorn N Briar"
+    assert misspelt["proposed"] == "Thorn 'n Brier"
 
 
 def test_the_misspelt_maker_folder_expands_but_never_moves(tmp_path: Path) -> None:
     """The misspelt tree is a demonstrated CONTAINER: its drops stay exactly where they are.
 
-    `Cast 'n Pay` holds three drops, so it is a container the tree demonstrates - the
+    `Thorn 'n Brier` holds three drops, so it is a container the tree demonstrates - the
     container fact is the disk (three sibling drops), not a declaration. Each child is
     one row classed `casing-variant`, proposed byte-identically and 0 moves; the
     canonical tree expands too.
@@ -500,73 +524,73 @@ def test_the_misspelt_maker_folder_expands_but_never_moves(tmp_path: Path) -> No
     read promoted makers only for the container role and the misspelt container
     collapses into one row, which is the F1 regression this pair of tests guards.
     """
-    for name in ("Cast 'n Pay - Alpha", "Cast 'n Pay - Realm", "Cast 'n Pay - Forge"):
-        write_models(tmp_path / "Cast 'n Pay" / name)
-    write_models(tmp_path / "Cast N Play" / "Delta")
+    for name in ("Thorn 'n Brier - Alpha", "Thorn 'n Brier - Realm", "Thorn 'n Brier - Forge"):
+        write_models(tmp_path / "Thorn 'n Brier" / name)
+    write_models(tmp_path / "Thorn N Briar" / "Delta")
     report = report_for(tmp_path)
 
-    misspelt = [row for row in report["rows"] if row["current"].startswith("Cast 'n Pay")]
+    misspelt = [row for row in report["rows"] if row["current"].startswith("Thorn 'n Brier")]
     assert len(misspelt) == 3, "one row per drop in the misspelt container"
     for row in misspelt:
         assert row["kind"] == "undecided"
         assert row["undecided"] == "casing-variant"
         assert row["moves"] == 0
         assert row["proposed"] == row["current"]
-        assert row["variant"]["canonical"] == "Cast N Play"
+        assert row["variant"]["canonical"] == "Thorn N Briar"
     containers = {container["path"]: container for container in report["containers"]}
-    assert containers["Cast 'n Pay"]["promoted"] is False, (
+    assert containers["Thorn 'n Brier"]["promoted"] is False, (
         "a demonstrated container is not a declared maker"
     )
 
-    canonical = [row for row in report["rows"] if row["current"].startswith("Cast N Play/")]
+    canonical = [row for row in report["rows"] if row["current"].startswith("Thorn N Briar/")]
     assert canonical and all(row["moves"] == 0 for row in canonical)
 
 
 def test_two_spellings_of_a_declared_system_are_not_a_maker_variant(tmp_path: Path) -> None:
-    """`Dragonlock` and `DragonLock` are two spellings of one product LINE.
+    """`Kestrelgrid` and `Kestrel Grid` are two spellings of one product LINE.
 
-    A "canonical" there would propose a `Dragonlock/` folder for a maker that does
+    A "canonical" there would propose a `Kestrelgrid/` folder for a maker that does
     not exist, which is the invention Mf-sfid exists to stop.
 
-    Mutation: let a SYSTEM pair through `placement_variants()` and every DragonLock
+    Mutation: let a SYSTEM pair through `placement_variants()` and every Kestrel Grid
     row is filed under a folder named after the product line.
     """
-    write_models(tmp_path / "Dragonlock" / "Alpha")
-    write_models(tmp_path / "DragonLock" / "Beta")
+    write_models(tmp_path / "Kestrelgrid" / "Alpha")
+    write_models(tmp_path / "Kestrel Grid" / "Beta")
     report = report_for(tmp_path)
 
     containers = {container["path"]: container for container in report["containers"]}
-    assert {"Dragonlock", "DragonLock"} <= set(containers), "both trees stay in the artefact"
-    assert containers["Dragonlock"]["role"] == "system-container"
-    assert containers["DragonLock"]["role"] == "system-container"
+    assert {"Kestrelgrid", "Kestrel Grid"} <= set(containers), "both trees stay in the artefact"
+    assert containers["Kestrelgrid"]["role"] == "system-container"
+    assert containers["Kestrel Grid"]["role"] == "system-container"
     assert undecided_class(report, "casing-variant")["count"] == 0, (
         "a SYSTEM pair is not a maker spelled twice"
     )
     for row in report["rows"]:
         assert row["moves"] == 0, "a system host is never a move"
         assert row["proposed"] == row["current"], row["current"]
-    assert "dragonlock" not in report["makers"], "a product line is not a maker"
+    assert "kestrelgrid" not in report["makers"], "a product line is not a maker"
 
 
 def test_a_token_prefix_pair_names_the_shorter_one_canonical(tmp_path: Path) -> None:
-    """A prefix pair's maker is the PREFIX: `Fat Dragon Games`, not its Streets tree.
+    """A prefix pair's maker is the PREFIX: `Rookspire Foundry`, not its Streets tree.
 
     Mutation: canonicalise the longer or the larger tree and the report proposes
     filing the maker under its own product line, which is the merge the rule says it
     will never do - and it would call the maker folder the undecided one.
     """
-    write_models(tmp_path / "Fat Dragon Games" / "Keep")
+    write_models(tmp_path / "Rookspire Foundry" / "Keep")
     for name in ("Street 1", "Street 2", "Street 3"):
-        write_models(tmp_path / "Fat dragon games Streets" / name)
+        write_models(tmp_path / "Rookspire Foundry Streets" / name)
     report = report_for(tmp_path)
 
     pair = undecided_class(report, "casing-variant")
-    assert set(pair["members"]) == {"Fat Dragon Games", "Fat dragon games Streets"}
+    assert set(pair["members"]) == {"Rookspire Foundry", "Rookspire Foundry Streets"}
     containers = {container["path"]: container for container in report["containers"]}
-    assert containers["Fat Dragon Games"]["role"] == "vendor-container"
-    streets = rows_by_current(report)["Fat dragon games Streets"]
+    assert containers["Rookspire Foundry"]["role"] == "vendor-container"
+    streets = rows_by_current(report)["Rookspire Foundry Streets"]
     assert streets["kind"] == "undecided"
-    assert streets["variant"]["canonical"] == "Fat Dragon Games"
+    assert streets["variant"]["canonical"] == "Rookspire Foundry"
     assert streets["moves"] == 0
     assert all(row["moves"] == 0 for row in report["rows"])
 
@@ -584,11 +608,11 @@ def test_part_numbering_is_not_a_maker_spelled_twice(tmp_path: Path) -> None:
     moving at all because they are classed undecided.
     """
     for name in ("pose_1", "pose_2", "pose_3"):
-        write_models(tmp_path / "Station Forge" / "Station Forge - 202301" / name)
+        write_models(tmp_path / "Sable Hollow" / "Sable Hollow - 202301" / name)
     for name in ("Orkaz Boss Rider", "Orkaz Boss Rider Supported"):
-        write_models(tmp_path / "Station Forge" / "Station Forge - 202210" / name)
+        write_models(tmp_path / "Sable Hollow" / "Sable Hollow - 202210" / name)
     for name in ("Wave 2", "Wave 3", "Wave 4"):
-        write_models(tmp_path / "Stagetop" / name)
+        write_models(tmp_path / "Rookspire" / name)
 
     report = report_for(tmp_path)
 
@@ -644,27 +668,27 @@ def test_scan_levels_is_bounded_and_skips_app_owned_names(tmp_path: Path) -> Non
         )
 
 
-def test_vendor_prefix_and_vendor_key_cases() -> None:
+def test_vendor_prefix_and_fold_name_cases() -> None:
     """The name cut and the folding, including the names that are NOT makers.
 
-    Mutation: cut only at " - " and `01_Fates End - Wizard Tower` becomes the run
-    "01 Fates End"; stop stripping apostrophes and `Cast 'n Pay` stops folding onto
-    `Cast N Play`.
+    Mutation: cut only at " - " and `01_Mireglass Works - Wizard Tower` becomes the run
+    "01 Mireglass Works"; stop stripping apostrophes and `Thorn 'n Brier` stops folding onto
+    `Thorn N Briar`.
     """
-    assert proposal_engine.vendor_prefix("Artisan Guild - Bloodright - Scarlet Scourge") == (
-        "Artisan Guild"
+    assert proposal_engine.vendor_prefix("Grimhollow Forge - Bloodright - Scarlet Scourge") == (
+        "Grimhollow Forge"
     )
-    assert proposal_engine.vendor_prefix("Archvillain Games - Frostburn Horrors") == (
-        "Archvillain Games"
+    assert proposal_engine.vendor_prefix("Kestrel Works - Frostburn Horrors") == (
+        "Kestrel Works"
     )
-    assert proposal_engine.vendor_prefix("01_Fates End - Wizard Tower") is None
+    assert proposal_engine.vendor_prefix("01_Mireglass Works - Wizard Tower") is None
     assert proposal_engine.vendor_prefix("2493386_Moai_statue_-No_overhang") is None
-    assert proposal_engine.vendor_prefix("Dragonlock") is None
-    assert proposal_engine.vendor_prefix("Cast 'n Pay") == "Cast 'n Pay"
+    assert proposal_engine.vendor_prefix("Kestrelgrid") is None
+    assert proposal_engine.vendor_prefix("Thorn 'n Brier") == "Thorn 'n Brier"
     assert proposal_engine.vendor_prefix("") is None
-    assert proposal_engine._vendor_key("Cast N Play") == "cast n play"
-    assert proposal_engine._vendor_key("Cast 'n Pay") == "cast n pay"
-    assert proposal_engine._vendor_key("Fat  dragon-games_Streets") == "fat dragon games streets"
+    assert proposal_engine.fold_name("Thorn N Briar") == "thorn n briar"
+    assert proposal_engine.fold_name("Thorn 'n Brier") == "thorn n brier"
+    assert proposal_engine.fold_name("Rookspire  Foundry_Streets") == "rookspire foundry streets"
 
 
 # --- the undecided classes are always reported -----------------------------
@@ -678,21 +702,21 @@ def test_every_undecided_class_is_present_with_its_members(tmp_path: Path) -> No
     a declared SYSTEM folder reads as decided.
     """
     root = tmp_path
-    # casing-variant: `cast n pay` is NOT the declared key `cast n play`, so the pair
+    # casing-variant: `thorn n brier` is NOT the declared key `thorn n briar`, so the pair
     # is an edit-distance variant and not a container.
-    write_models(root / "Cast N Play" / "Inner")
-    write_models(root / "Cast 'n Pay" / "Seed")
+    write_models(root / "Thorn N Briar" / "Inner")
+    write_models(root / "Thorn 'n Brier" / "Seed")
     # ambiguous-vendor: a maker folder whose siblings name a different maker.
-    for name in ("Archvillain Games - Blue", "Archvillain Games - Red",
-                 "Archvillain Games - Green"):
-        write_models(root / "Artisan Guild" / name)
+    for name in ("Kestrel Works - Blue", "Kestrel Works - Red",
+                 "Kestrel Works - Green"):
+        write_models(root / "Grimhollow Forge" / name)
     # two-vendors: the row's own name names two declared makers.
-    write_models(root / "Mashup Cast N Play x Fat Dragon Games")
+    write_models(root / "Mashup Thorn N Briar x Rookspire Foundry")
     # spans-folders: an archive whose folder twin lives elsewhere.
     write_models(root / "Thing")
     write_archive(root / "import" / "Thing.zip")
     # system-unresolved: a declared SYSTEM folder and nothing names the maker.
-    write_models(root / "DragonLock" / "3rd party")
+    write_models(root / "Kestrel Grid" / "3rd party")
 
     report = report_for(root)
     assert [item["class"] for item in report["undecided"]] == [
@@ -713,19 +737,19 @@ def test_every_undecided_class_is_present_with_its_members(tmp_path: Path) -> No
     ), "every undecided row must carry exactly one class"
 
     assert set(undecided_class(report, "casing-variant")["members"]) == (
-        {"Cast 'n Pay", "Cast N Play"}
+        {"Thorn 'n Brier", "Thorn N Briar"}
     )
     assert undecided_class(report, "ambiguous-vendor")["members"] == [
-        "Artisan Guild/Archvillain Games - Blue",
-        "Artisan Guild/Archvillain Games - Green",
-        "Artisan Guild/Archvillain Games - Red",
+        "Grimhollow Forge/Kestrel Works - Blue",
+        "Grimhollow Forge/Kestrel Works - Green",
+        "Grimhollow Forge/Kestrel Works - Red",
     ]
     assert undecided_class(report, "two-vendors")["members"] == [
-        "Mashup Cast N Play x Fat Dragon Games"
+        "Mashup Thorn N Briar x Rookspire Foundry"
     ]
     assert undecided_class(report, "spans-folders")["members"] == ["import/Thing.zip"]
     assert undecided_class(report, "system-unresolved")["members"] == [
-        "DragonLock/3rd party"
+        "Kestrel Grid/3rd party"
     ]
 
     for class_name in ("ambiguous-vendor", "two-vendors", "spans-folders",
@@ -753,8 +777,9 @@ def test_placement_tables_are_captured_by_value(monkeypatch: pytest.MonkeyPatch)
     assert tables["PLACEMENT_SPLIT_CONTAINERS"] == list(
         proposal_engine.PLACEMENT_SPLIT_CONTAINERS
     )
-    assert tables["MAKER_CANONICAL"] == proposal_engine.MAKER_CANONICAL
-    assert tables["SYSTEM_NAMES"] == proposal_engine.SYSTEM_NAMES
+    assert "MAKER_CANONICAL" not in tables, "one library's makers left the engine"
+    assert "SYSTEM_NAMES" not in tables, "one library's systems left the engine"
+    assert "SYSTEM_MAKER" not in tables, "one library's defaults left the engine"
     assert "VENDOR_ID" not in tables
     assert "MODEL_EXTS" not in tables, "the detect tables must not ride on the placement stamp"
 
@@ -762,24 +787,25 @@ def test_placement_tables_are_captured_by_value(monkeypatch: pytest.MonkeyPatch)
 def test_the_placement_stamp_is_pinned_and_the_detect_stamp_did_not_move() -> None:
     """Two stamps, two questions: placement's is pinned here, detect's is untouched.
 
-    `Mf-s1e4` MOVED the placement pin on purpose: the time budget and the spill cap
-    decide what a placement peek reads and are in `placement_tables()`. The detect
-    pin stays the published one, because no detect table moved.
+    `Mf-im8f` MOVED the placement pin on purpose: the three declared vocabulary
+    tables left `placement_tables()` because they were one library's contents, so
+    the rule set this build ships is different. The detect pin stays the published
+    one, because no detect table moved.
 
     Mutation: add a placement constant to `rule_set_tables()` and the served
     `/bundles/detect` stamp moves for a rule the report never consults.
     """
-    assert proposal_engine.PLACEMENT_VERSION == "2"
+    assert proposal_engine.PLACEMENT_VERSION == "3"
     assert proposal_engine.PLACEMENT_RULE_SET_STAMP == (
         proposal_engine.placement_rule_set_stamp()
     )
     assert len(proposal_engine.PLACEMENT_RULE_SET_STAMP) == 64
     assert proposal_engine.PLACEMENT_RULE_SET_STAMP != proposal_engine.RULE_SET_STAMP
     assert proposal_engine.placement_rule_set() == {
-        "version": "2", "stamp": proposal_engine.PLACEMENT_RULE_SET_STAMP,
+        "version": "3", "stamp": proposal_engine.PLACEMENT_RULE_SET_STAMP,
     }
     assert proposal_engine.PLACEMENT_RULE_SET_STAMP == (
-        "bff62d1f6840db2d42ca99417e96a15759cb3d56460ed0580f100f317dbbd37d"
+        "cca1b9e8ce91ebf287be86ff29ef06012adc2591fb1fb1f4109cd62be6514af1"
     ), "a placement table changed: update this pin in the same commit, on purpose"
     assert proposal_engine.RULE_SET_STAMP == (
         "426f0e786d1ed62b972457a5b1bda28446c14bc50e78e74040504058f705629b"
@@ -837,41 +863,41 @@ def test_the_artefact_carries_both_stamps_and_the_scan_coverage(tmp_path: Path) 
 # --- AC-A1: a maker run is evidence at ANY offset --------------------------
 
 def test_a_maker_run_is_evidence_at_any_offset(tmp_path: Path) -> None:
-    """`23_Fates End - Centuar.zip` keeps its maker in the MIDDLE, and that counts.
+    """`23_Mireglass Works - Centuar.zip` keeps its maker in the MIDDLE, and that counts.
 
-    The live Fates End family was invisible because a prefix-only reader misses
-    `23_Fates End - ...` entirely. The run is DECLARED here, so no document is
+    The live Mireglass Works family was invisible because a prefix-only reader misses
+    `23_Mireglass Works - ...` entirely. The run is DECLARED here, so no document is
     needed; the assertion on `position` is what says the evidence came from the
     middle of the name.
 
     Mutation: read only the name PREFIX (`vendor_prefix`) and all three rows fall
     back to `top-level`; count entries instead of distinct drops and
-    `Fates End - Bonus.zip` beside its own extracted folder is a false witness -
+    `Mireglass Works - Bonus.zip` beside its own extracted folder is a false witness -
     which is why `twins_ignored` is asserted beside the row set.
     """
-    write_zip(tmp_path / "import" / "23_Fates End - Centuar.zip", [("model.stl", "solid\n")])
-    write_zip(tmp_path / "import" / "Fates End - Bonus.zip", [("model.stl", "solid\n")])
-    write_zip(tmp_path / "import" / "07_Fates End - Keep.zip", [("model.stl", "solid\n")])
-    write_models(tmp_path / "import" / "Fates End - Bonus")
+    write_zip(tmp_path / "import" / "23_Mireglass Works - Centuar.zip", [("model.stl", "solid\n")])
+    write_zip(tmp_path / "import" / "Mireglass Works - Bonus.zip", [("model.stl", "solid\n")])
+    write_zip(tmp_path / "import" / "07_Mireglass Works - Keep.zip", [("model.stl", "solid\n")])
+    write_models(tmp_path / "import" / "Mireglass Works - Bonus")
     report = report_for(tmp_path)
 
     rows = rows_by_current(report)
-    for name in ("import/23_Fates End - Centuar.zip", "import/07_Fates End - Keep.zip"):
+    for name in ("import/23_Mireglass Works - Centuar.zip", "import/07_Mireglass Works - Keep.zip"):
         row = rows[name]
         assert row["rule"] == "name-evidence", name
-        assert row["maker"] == "Fates End", name
-        assert row["proposed"] == f"Fates End/{row['name']}", name
+        assert row["maker"] == "Mireglass Works", name
+        assert row["proposed"] == f"Mireglass Works/{row['name']}", name
         assert row["moves"] == 1, name
     run_claim = next(
-        claim for claim in rows["import/23_Fates End - Centuar.zip"]["claims"]
+        claim for claim in rows["import/23_Mireglass Works - Centuar.zip"]["claims"]
         if claim["source"] == "name-token"
     )
-    assert run_claim["maker"] == "Fates End"
+    assert run_claim["maker"] == "Mireglass Works"
 
-    assert "import/Fates End - Bonus.zip" not in rows, (
+    assert "import/Mireglass Works - Bonus.zip" not in rows, (
         "the archive's extracted twin is the row, not the archive"
     )
-    assert report["makers"]["fates end"]["twins_ignored"] >= 1, (
+    assert report["makers"]["mireglass works"]["twins_ignored"] >= 1, (
         "the twin archive adds NO witness and is counted instead"
     )
 
@@ -890,7 +916,7 @@ def test_a_three_sibling_part_run_names_no_folder(tmp_path: Path) -> None:
     for name in ("Orkaz Boss Rider - Alpha", "Orkaz Boss Rider - Beta",
                  "Orkaz Boss Rider - Gamma"):
         write_models(tmp_path / name)
-    report = report_for(tmp_path)
+    report = report_for(tmp_path, library=EMPTY)
 
     for row in report["rows"]:
         assert row["rule"] == "top-level", row["current"]
@@ -906,7 +932,7 @@ def test_a_three_sibling_part_run_names_no_folder(tmp_path: Path) -> None:
 # --- AC-A2: a refused provider URL is a MAKER witness, never a site -------
 
 def test_a_refused_provider_url_is_a_maker_witness_never_a_site(tmp_path: Path) -> None:
-    """`myminifactory.com/users/FatesEnd/...` is a maker HANDLE, not a download site.
+    """`myminifactory.com/users/MireglassWorks/...` is a maker HANDLE, not a site.
 
     `_classify_url` refuses a creator page as a SITE (correctly: it is not a model),
     and the handle it carries is read back by `maker_from_handle`.
@@ -917,19 +943,19 @@ def test_a_refused_provider_url_is_a_maker_witness_never_a_site(tmp_path: Path) 
     write_models(tmp_path / "Dice Towers")
     write(
         tmp_path / "Dice Towers" / "README.txt",
-        "https://www.myminifactory.com/users/FatesEnd/collection/fates-end-dice-towers\n",
+        "https://www.myminifactory.com/users/MireglassWorks/collection/mireglass-dice-towers\n",
     )
     report = report_for(tmp_path)
 
     facts = facts_for(tmp_path / "Dice Towers")
     assert facts.provenance["candidates"] == [], "a creator page is not a download site"
-    claim = proposal_engine.maker_from_handle(facts)
-    assert claim is not None and claim["maker"] == "Fates End"
+    claim = proposal_engine.maker_from_handle(facts, LIBRARY)
+    assert claim is not None and claim["maker"] == "Mireglass Works"
 
     row = rows_by_current(report)["Dice Towers"]
     assert row["rule"] == "document-maker"
-    assert row["proposed"] == "Fates End/Dice Towers"
-    assert any("FatesEnd" in item["handle"] for item in report["handle_claims"])
+    assert row["proposed"] == "Mireglass Works/Dice Towers"
+    assert any("MireglassWorks" in item["handle"] for item in report["handle_claims"])
     assert not [row for row in report["rows"] if row["proposed"].startswith("MyMiniFactory/")]
 
 
@@ -947,7 +973,7 @@ def test_a_maker_named_on_page_six_of_a_zip_pdf_is_found(tmp_path: Path) -> None
     `top-level` with no maker at all.
     """
     pages = [f"Page {number} of the instruction sheet" for number in range(1, 7)]
-    pages[5] = "This set was made by Fat Dragon Games"
+    pages[5] = "This set was made by Rookspire Foundry"
     write_zip(
         tmp_path / "Terrain Drop.zip",
         [("Instructions.pdf", make_pages_pdf(pages)), ("terrain.stl", "solid\n")],
@@ -956,9 +982,9 @@ def test_a_maker_named_on_page_six_of_a_zip_pdf_is_found(tmp_path: Path) -> None
 
     row = rows_by_current(report)["Terrain Drop.zip"]
     assert row["rule"] == "document-maker"
-    assert row["maker"] == "Fat Dragon Games"
+    assert row["maker"] == "Rookspire Foundry"
     assert row["decision_pass"] == 2
-    assert row["proposed"] == "Fat Dragon Games/Terrain Drop.zip"
+    assert row["proposed"] == "Rookspire Foundry/Terrain Drop.zip"
     assert any(
         document["member"] == "Instructions.pdf" and document["read"]
         for document in row["documents"]
@@ -968,21 +994,24 @@ def test_a_maker_named_on_page_six_of_a_zip_pdf_is_found(tmp_path: Path) -> None
     assert proposal_engine.PDF_MAX_PAGES == 4, "the detect reader cap did not move"
 
     # The mutation, executed: narrow the harvest cap to the detect cap and the page-6
-    # maker line is never read, so the row loses its maker entirely.
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(proposal_engine, "PLACEMENT_MAKER_PDF_PAGES", 4)
-        narrowed = rows_by_current(report_for(tmp_path))["Terrain Drop.zip"]
-        assert narrowed["rule"] == "top-level"
-        assert narrowed["maker"] is None
+    # maker line is never read, so the row loses its maker entirely. The cap is a
+    # TUNEABLE now (the module constant is only the default), so the narrow value is
+    # passed in as the engine's argument - which is also the proof that the cap rides
+    # the PEEK axis rather than being a decision rule.
+    narrowed = rows_by_current(report_for(
+        tmp_path, tunables=proposal_engine.PlacementTunables(maker_pdf_pages=4)
+    ))["Terrain Drop.zip"]
+    assert narrowed["rule"] == "top-level"
+    assert narrowed["maker"] is None
 
 
 # --- AC-A4a: two spellings resolve to one declared maker ------------------
 
 def test_cast_n_play_and_cast_n_pay_resolve_to_one_declared_spelling(tmp_path: Path) -> None:
-    """Four rows, every proposed path its own, canonical `Cast N Play`, nothing merged.
+    """Four rows, every proposed path its own, canonical `Thorn N Briar`, nothing merged.
 
-    The misspelt container is ONE undecided row (its fold `cast n pay` is not the
-    declared key `cast n play`, which is why the pair is an edit-distance variant and
+    The misspelt container is ONE undecided row (its fold `thorn n brier` is not the
+    declared key `thorn n briar`, which is why the pair is an edit-distance variant and
     not a container of drops); the canonical container expands into its three `.7z`
     drops and every one of them is already where it belongs.
 
@@ -990,20 +1019,20 @@ def test_cast_n_play_and_cast_n_pay_resolve_to_one_declared_spelling(tmp_path: P
     operator never approved.
     """
     for name in ("Alpha", "Realm", "Forge"):
-        write_bytes(tmp_path / "Cast N Play" / f"{name}.7z", b"")
-    write_models(tmp_path / "Cast 'n Pay" / "Seed")
+        write_bytes(tmp_path / "Thorn N Briar" / f"{name}.7z", b"")
+    write_models(tmp_path / "Thorn 'n Brier" / "Seed")
     report = report_for(tmp_path)
 
     assert len(report["rows"]) == 4, [row["current"] for row in report["rows"]]
     for row in report["rows"]:
         assert row["proposed"] == row["current"], row["current"]
         assert row["moves"] == 0, row["current"]
-    assert report["makers"]["cast n play"]["canonical"] == "Cast N Play"
-    misspelt = rows_by_current(report)["Cast 'n Pay"]
+    assert report["makers"]["thorn n briar"]["canonical"] == "Thorn N Briar"
+    misspelt = rows_by_current(report)["Thorn 'n Brier"]
     assert misspelt["undecided"] == "casing-variant"
-    assert misspelt["variant"]["canonical"] == "Cast N Play"
+    assert misspelt["variant"]["canonical"] == "Thorn N Briar"
     assert set(undecided_class(report, "casing-variant")["members"]) == {
-        "Cast 'n Pay", "Cast N Play",
+        "Thorn 'n Brier", "Thorn N Briar",
     }
 
 
@@ -1017,8 +1046,8 @@ def test_two_documents_naming_two_makers_are_undecided(tmp_path: Path) -> None:
     """
     write_zip(
         tmp_path / "Two Makers.zip",
-        [("README.txt", "Made by Artisan Guild\n"),
-         ("LICENSE.txt", "Created by Fat Dragon Games\n"),
+        [("README.txt", "Made by Grimhollow Forge\n"),
+         ("LICENSE.txt", "Created by Rookspire Foundry\n"),
          ("model.stl", "solid\n")],
     )
     report = report_for(tmp_path)
@@ -1096,7 +1125,7 @@ def test_a_row_records_its_census_harvest_and_decision_pass(tmp_path: Path) -> N
     caching it and the second call re-reads the bytes.
     """
     archive = tmp_path / "Doc Drop.zip"
-    write_zip(archive, [("README.txt", "Made by Fat Dragon Games\n"),
+    write_zip(archive, [("README.txt", "Made by Rookspire Foundry\n"),
                         ("model.stl", "solid\n")])
     report = report_for(tmp_path)
 
@@ -1142,11 +1171,11 @@ def test_a_seven_zip_container_reports_unread_beside_models_zero(
     """
     # Deliberately corrupt bytes: an EMPTY file is a valid empty archive to bsdtar,
     # so the "recorded, not silently empty" proof needs bytes no reader accepts.
-    write_bytes(tmp_path / "Artisan Guild" / "Artisan Guild - One.7z", b"not a 7z\n")
-    write_bytes(tmp_path / "Artisan Guild" / "Artisan Guild - Two.7z", b"not a 7z\n")
+    write_bytes(tmp_path / "Grimhollow Forge" / "Grimhollow Forge - One.7z", b"not a 7z\n")
+    write_bytes(tmp_path / "Grimhollow Forge" / "Grimhollow Forge - Two.7z", b"not a 7z\n")
     report = report_for(tmp_path)
 
-    container = {item["path"]: item for item in report["containers"]}["Artisan Guild"]
+    container = {item["path"]: item for item in report["containers"]}["Grimhollow Forge"]
     assert container["role"] == "vendor-container"
     assert container["content"]["unread"] == [
         {"format": ".7z", "archives": 2, "reason": "unreadable"}
@@ -1160,7 +1189,7 @@ def test_a_seven_zip_container_reports_unread_beside_models_zero(
         raise AssertionError("a .7z must not be opened through zipfile")
 
     monkeypatch.setattr(proposal_engine.zipfile, "ZipFile", explode)
-    census = proposal_engine.archive_census(str(tmp_path / "Artisan Guild"))
+    census = proposal_engine.archive_census(str(tmp_path / "Grimhollow Forge"))
     assert census is not None
     assert census["read"] == []
     assert census["unread"] == [{"format": ".7z", "archives": 2, "reason": "unreadable"}]
@@ -1193,48 +1222,48 @@ def test_a_zip_container_reports_real_member_counts(tmp_path: Path) -> None:
     assert not [table for table in proposal_engine.rule_set_tables() if "CENSUS" in table]
 
 
-# --- AC-B3: DragonLock separates by maker and holds the third party -------
+# --- AC-B3: Kestrel Grid separates by maker and holds the third party -------
 
-def test_dragonlock_separates_by_maker_and_holds_the_third_party(tmp_path: Path) -> None:
+def test_kestrelgrid_separates_by_maker_and_holds_the_third_party(tmp_path: Path) -> None:
     """A declared SYSTEM is never a folder: its rows are separated by MAKER.
 
-    `DragonLock` is a product LINE (Fat Dragon Games publishes it), so the container
+    `Kestrel Grid` is a product LINE (Rookspire Foundry publishes it), so the container
     groups rows without becoming their destination - a document lifts a row out, a
     maker-named row is filed under that maker, and anything unnamed stays put and is
     reported.
 
-    Mutation: treat `DragonLock` as a maker and every row is filed under it; let the
-    own-name branch compose the ancestor and `Aether Studios` becomes
-    `Aether Studios/Aether Studios`.
+    Mutation: treat `Kestrel Grid` as a maker and every row is filed under it; let the
+    own-name branch compose the ancestor and `Gloamhall Atelier` becomes
+    `Gloamhall Atelier/Gloamhall Atelier`.
     """
-    write_models(tmp_path / "DragonLock" / "Aether Studios")
-    write_models(tmp_path / "DragonLock" / "3rd party")
-    terrain = tmp_path / "DragonLock" / "Dragonlock - Terrain & Minis"
-    write_zip(terrain / "bundle.zip", [("README.txt", "Made by Fat Dragon Games\n"),
+    write_models(tmp_path / "Kestrel Grid" / "Gloamhall Atelier")
+    write_models(tmp_path / "Kestrel Grid" / "3rd party")
+    terrain = tmp_path / "Kestrel Grid" / "Kestrelgrid - Terrain & Minis"
+    write_zip(terrain / "bundle.zip", [("README.txt", "Made by Rookspire Foundry\n"),
                                        ("a.stl", "solid\n")])
     report = report_for(tmp_path)
 
     rows = rows_by_current(report)
-    assert rows["DragonLock/Dragonlock - Terrain & Minis"]["rule"] == "document-maker"
-    assert rows["DragonLock/Dragonlock - Terrain & Minis"]["proposed"] == (
-        "Fat Dragon Games/Dragonlock - Terrain & Minis"
+    assert rows["Kestrel Grid/Kestrelgrid - Terrain & Minis"]["rule"] == "document-maker"
+    assert rows["Kestrel Grid/Kestrelgrid - Terrain & Minis"]["proposed"] == (
+        "Rookspire Foundry/Kestrelgrid - Terrain & Minis"
     )
-    aether = rows["DragonLock/Aether Studios"]
+    aether = rows["Kestrel Grid/Gloamhall Atelier"]
     assert aether["rule"] == "ancestor-maker"
-    assert aether["proposed"] == "Aether Studios", "not Aether Studios/Aether Studios"
+    assert aether["proposed"] == "Gloamhall Atelier", "not Gloamhall Atelier/Gloamhall Atelier"
     assert aether["moves"] == 1
-    held = rows["DragonLock/3rd party"]
+    held = rows["Kestrel Grid/3rd party"]
     assert held["rule"] == "system-hold"
     assert held["undecided"] == "system-unresolved"
     assert held["moves"] == 0
-    assert report["system_unresolved"] == ["DragonLock/3rd party"]
+    assert report["system_unresolved"] == ["Kestrel Grid/3rd party"]
 
     containers = {item["path"]: item for item in report["containers"]}
-    assert containers["DragonLock"]["role"] == "system-container"
+    assert containers["Kestrel Grid"]["role"] == "system-container"
     assert not [
         row for row in report["rows"]
-        if row["current"] != "DragonLock/3rd party"
-        and row["proposed"].startswith(("DragonLock/", "Dragonlock/"))
+        if row["current"] != "Kestrel Grid/3rd party"
+        and row["proposed"].startswith(("Kestrel Grid/", "Kestrelgrid/"))
     ]
 
 
@@ -1291,13 +1320,15 @@ def test_the_curator_and_reader_surfaces_are_classified_and_pinned(
     detect = set(proposal_engine.rule_set_tables())
     excluded = set(proposal_engine.EXCLUDED_RULE_SET_KEYS)
 
-    # `SYSTEMS`/`SYSTEM_ALIASES`/`SYSTEM_BANDS` are the catalogue vocabulary and the
-    # evidence ladder (Mf-e2ro + fix-forward): decision inputs that are neither a
-    # placement nor a detect table, so they are named here rather than left
-    # unclassified.
+    # `SYSTEM_BANDS` remains the evidence ladder (Mf-e2ro): a decision input that is
+    # neither a placement nor a detect table, so it is named here rather than left
+    # unclassified. `SYSTEMS`/`SYSTEM_ALIASES` are GONE (`Mf-im8f`): a library's
+    # systems are its rows now, and the engine ships none.
     assert curator | reader == placement | (detect - excluded) | {
-        "PROPOSAL_WEIGHTS", "SYSTEMS", "SYSTEM_ALIASES", "SYSTEM_BANDS"
+        "PROPOSAL_WEIGHTS", "SYSTEM_BANDS"
     }
+    assert "SYSTEMS" not in curator | reader
+    assert "SYSTEM_ALIASES" not in curator | reader
     assert not curator & reader, "a key classified twice cannot be reasoned about"
     assert placement & reader == set(proposal_engine.READER_PLACEMENT_KEYS)
     assert not set(proposal_engine.READER_PLACEMENT_KEYS) & (placement - reader)
@@ -1497,8 +1528,8 @@ def test_the_diff_reports_destination_rule_and_evidence_independently() -> None:
             {"current": "Ruled", "proposed": "Ruled", "rule": "site", "kind": "project",
              "evidence": "no evidence"},
             {"current": "Learned", "proposed": "Learned", "rule": "4", "kind": "project",
-             "evidence": "a document names the maker", "maker": "Fates End",
-             "claims": [{"source": "name-token", "maker": "Fates End",
+             "evidence": "a document names the maker", "maker": "Mireglass Works",
+             "claims": [{"source": "name-token", "maker": "Mireglass Works",
                          "where": "Learned", "confidence": "medium"}]},
             {"current": "Reworded", "proposed": "Reworded", "rule": "4", "kind": "project",
              "evidence": "no maker or site evidence", "maker": None, "claims": []},
@@ -1520,7 +1551,7 @@ def test_the_diff_reports_destination_rule_and_evidence_independently() -> None:
     assert by_current["Ruled"]["rule"] == {"from": "top-level", "to": "site"}
     assert by_current["Ruled"]["destination"] is None
     assert by_current["Learned"]["evidence"] == {
-        "gained": ["maker: Fates End", "claim: name-token -> Fates End (from Learned, medium)"],
+        "gained": ["maker: Mireglass Works", "claim: name-token -> Mireglass Works (from Learned, medium)"],
         "lost": [],
     }
     assert by_current["Learned"]["destination"] is None
@@ -1543,7 +1574,7 @@ def test_the_diff_reports_destination_rule_and_evidence_independently() -> None:
 def test_a_demonstrated_container_expands_to_rows_even_when_no_maker_is_declared(
     tmp_path: Path,
 ) -> None:
-    """`Foo Studios/` holds three drops, so it is a CONTAINER even with no declaration.
+    """`Bramble Studios/` holds three drops, so it is a CONTAINER even with no declaration.
 
     A maker is a name claim that may INVENT a folder; a container is a folder that
     already exists and holds drops. Its rows are already in the right folder, so
@@ -1555,58 +1586,58 @@ def test_a_demonstrated_container_expands_to_rows_even_when_no_maker_is_declared
     three drops vanish from the report - ticket requirement B's 299 lost rows.
     """
     for drop in ("Alpha", "Beta", "Gamma"):
-        write_models(tmp_path / "Foo Studios" / f"Foo Studios - {drop}")
-    report = report_for(tmp_path)
+        write_models(tmp_path / "Bramble Studios" / f"Bramble Studios - {drop}")
+    report = report_for(tmp_path, library=EMPTY)
 
     containers = {container["path"]: container for container in report["containers"]}
-    assert containers["Foo Studios"]["role"] == "vendor-container"
-    assert containers["Foo Studios"]["rows"] == 3
-    assert containers["Foo Studios"]["promoted"] is False
-    assert containers["Foo Studios"]["source"] == "candidate"
+    assert containers["Bramble Studios"]["role"] == "vendor-container"
+    assert containers["Bramble Studios"]["rows"] == 3
+    assert containers["Bramble Studios"]["promoted"] is False
+    assert containers["Bramble Studios"]["source"] == "candidate"
 
-    rows = [row for row in report["rows"] if row["current"].startswith("Foo Studios/")]
+    rows = [row for row in report["rows"] if row["current"].startswith("Bramble Studios/")]
     assert len(rows) == 3, "one row per drop, not one row for the container"
     for row in rows:
         assert row["rule"] == "ancestor-maker", row["current"]
-        assert row["parent"] == "Foo Studios"
+        assert row["parent"] == "Bramble Studios"
         assert row["proposed"] == row["current"]
         assert row["moves"] == 0
         assert "not a declared maker" in row["evidence"]
         claim = next(item for item in row["claims"] if item["source"] == "ancestor")
-        assert claim["maker"] == "Foo Studios"
+        assert claim["maker"] == "Bramble Studios"
         assert claim["confidence"] == "medium", "demonstrated, not declared"
 
-    assert "foo studios" in report["candidates"]
-    assert "foo studios" not in report["makers"]
+    assert "bramble studios" in report["candidates"]
+    assert "bramble studios" not in report["makers"]
 
 
 def test_an_ancestor_row_keeps_the_folders_own_spelling(tmp_path: Path) -> None:
-    """`ARTISAN GUILD/` is already on disk: the report never renames it.
+    """`GRIMHOLLOW FORGE/` is already on disk: the report never renames it.
 
     The ancestor branch proposes `os.path.basename(ancestor_path)`, the folder's OWN
     spelling, while `maker` keeps the canonical DISPLAY.
 
     Mutation: propose the declared canonical as the parent and the dry run renames a
-    folder nobody asked it to (`ARTISAN GUILD/` -> `Artisan Guild/`) and every row
+    folder nobody asked it to (`GRIMHOLLOW FORGE/` -> `Grimhollow Forge/`) and every row
     reports a move.
     """
     for drop in ("Alpha", "Realm", "Forge"):
-        write_models(tmp_path / "ARTISAN GUILD" / f"ARTISAN GUILD - {drop}")
+        write_models(tmp_path / "GRIMHOLLOW FORGE" / f"GRIMHOLLOW FORGE - {drop}")
     report = report_for(tmp_path)
 
-    rows = [row for row in report["rows"] if row["current"].startswith("ARTISAN GUILD/")]
+    rows = [row for row in report["rows"] if row["current"].startswith("GRIMHOLLOW FORGE/")]
     assert len(rows) == 3
     for row in rows:
-        assert row["parent"] == "ARTISAN GUILD"
+        assert row["parent"] == "GRIMHOLLOW FORGE"
         assert row["proposed"] == row["current"]
         assert row["moves"] == 0
-        assert row["maker"] == "Artisan Guild", "the canonical is the display, not the path"
-    assert report["makers"]["artisan guild"]["canonical"] == "Artisan Guild"
+        assert row["maker"] == "Grimhollow Forge", "the canonical is the display, not the path"
+    assert report["makers"]["grimhollow forge"]["canonical"] == "Grimhollow Forge"
 
 
 
 def test_a_stopword_maker_run_is_still_a_container(tmp_path: Path) -> None:
-    """`Lord of the Print/` holds drops: the stopword filter is a MAKER rule, not a fact.
+    """`Order of the Ember/` holds drops: the stopword filter is a MAKER rule, not a fact.
 
     `maker_tokens()` refuses a run carrying `the`/`print`, so this folder's key can
     never reach `candidates` through `maker_vocabulary()` - but its own listing
@@ -1618,15 +1649,15 @@ def test_a_stopword_maker_run_is_still_a_container(tmp_path: Path) -> None:
     and a stopword run may invent a folder.
     """
     for drop in ("Alpha", "Beta", "Gamma"):
-        write_models(tmp_path / "Lord of the Print" / f"Lord of the Print - {drop}")
-    report = report_for(tmp_path)
+        write_models(tmp_path / "Order of the Ember" / f"Order of the Ember - {drop}")
+    report = report_for(tmp_path, library=EMPTY)
 
-    assert "lord of the print" not in report["makers"]
-    assert report["candidates"]["lord of the print"]["source"] == "candidate"
+    assert "order of the ember" not in report["makers"]
+    assert report["candidates"]["order of the ember"]["source"] == "candidate"
     containers = {container["path"]: container for container in report["containers"]}
-    assert containers["Lord of the Print"]["role"] == "vendor-container"
-    assert containers["Lord of the Print"]["promoted"] is False
-    rows = [row for row in report["rows"] if row["current"].startswith("Lord of the Print/")]
+    assert containers["Order of the Ember"]["role"] == "vendor-container"
+    assert containers["Order of the Ember"]["promoted"] is False
+    rows = [row for row in report["rows"] if row["current"].startswith("Order of the Ember/")]
     assert len(rows) == 3
     for row in rows:
         assert row["rule"] == "ancestor-maker"
@@ -1644,7 +1675,7 @@ def test_a_single_archive_cannot_starve_the_instruction_sheets(tmp_path: Path) -
 
     Mutation: budget per archive / read in archive order and the budget is spent on
     `Page 1.pdf`..`Page 12.pdf`, the maker line is never read and the row falls back
-    to `top-level` - the measured DragonLock `Gate A.pdf` starvation.
+    to `top-level` - the measured Kestrel Grid `Gate A.pdf` starvation.
     """
     page_pdfs = [make_pages_pdf([f"Page {number}"]) for number in range(1, 21)]
     write_zip(
@@ -1653,14 +1684,14 @@ def test_a_single_archive_cannot_starve_the_instruction_sheets(tmp_path: Path) -
     )
     write_zip(
         tmp_path / "Terrain Drop" / "zzz_bundle.zip",
-        [("Instructions.pdf", make_pages_pdf(["Made by Fat Dragon Games."]))],
+        [("Instructions.pdf", make_pages_pdf(["Made by Rookspire Foundry."]))],
     )
     report = report_for(tmp_path)
 
     row = rows_by_current(report)["Terrain Drop"]
     assert row["rule"] == "document-maker"
-    assert row["maker"] == "Fat Dragon Games"
-    assert row["proposed"] == "Fat Dragon Games/Terrain Drop"
+    assert row["maker"] == "Rookspire Foundry"
+    assert row["proposed"] == "Rookspire Foundry/Terrain Drop"
     assert any(
         document["member"] == "Instructions.pdf" and document["read"]
         for document in row["documents"]

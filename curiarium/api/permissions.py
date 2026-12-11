@@ -268,8 +268,9 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     ("GET", "/assets/counts"): READ,
     ("GET", "/tags"): READ,
     ("GET", "/creators"): READ,
-    # The declared system vocabulary: a static table in `systems.py`, no rows read
-    # and nothing written, so a viewer may read it.
+    # The system vocabulary THIS library confirmed: rows read, nothing written, so a
+    # viewer may read it. It is no longer a static table (Mf-im8f): a fresh install
+    # returns an empty list, which is the truth.
     ("GET", "/systems"): READ,
     # POST for a download: it builds a temp zip and streams it, nothing mutates.
     ("POST", "/download/zip"): READ,
@@ -280,6 +281,10 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     # The Curator's engine triple, its budgets and its last pass cost/coverage: a
     # pure read of local state, so a viewer may read it.
     ("GET", "/curator/status"): READ,
+    # The vocabulary review queue is a read of this library's own rows, and an
+    # impact preview is a pure computation over cached facts. Neither moves a byte.
+    ("GET", "/curator/vocabulary"): READ,
+    ("GET", "/curator/vocabulary/impact"): READ,
     ("GET", "/project/{project_id}/assets"): READ,
     # A drift read: one prefix query over rows already registered, writing nothing.
     ("GET", "/project/{project_id}/bundle-drift"): READ,
@@ -322,6 +327,12 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     # A scoped Refresh writes only the Curator's own cache rows; it removes and
     # renames nothing, so it is contribute.
     ("POST", "/curator/measure"): CONTRIBUTE,
+    # A vocabulary decision moves no file: it changes what the Curator may PROPOSE,
+    # and the proposal still needs a person to accept it in the bundle queue. So the
+    # level is CONTRIBUTE, and the undo is the same level for the same reason.
+    ("POST", "/curator/vocabulary/suggest"): CONTRIBUTE,
+    ("POST", "/curator/vocabulary/decision"): CONTRIBUTE,
+    ("POST", "/curator/vocabulary/undo"): CONTRIBUTE,
     ("PATCH", "/project/{project_id}"): CONTRIBUTE,
     ("POST", "/project/{project_id}/assets"): CONTRIBUTE,
     # Removes membership, not the asset: the join row goes, the bytes stay.
@@ -349,6 +360,9 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     # The MFA policy decides what every admin route demands, so changing it is
     # administration itself.
     ("POST", "/settings/mfa"): ADMIN,
+    # The Curator's placement tunables are settings like every other: ADMIN.
+    ("POST", "/settings/curator"): ADMIN,
+    ("GET", "/settings/curator"): ADMIN,
     ("GET", "/settings/storage"): ADMIN,
     ("POST", "/settings/storage"): ADMIN,
     # Reading the retention policy that bounds every snapshot is administration.

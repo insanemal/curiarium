@@ -969,8 +969,11 @@ def test_audit_the_snapshot_actions_are_declared_and_carried_by_their_routes() -
     # 44 = 45 - 1. Mf-a7q2 deletes POST /bundles/create WITH its action and
     # audience - a confirmed detection row is the `create-project` operation, so
     # `operation.submit` is the record - so 57 = 58 - 1 and 43 = 44 - 1.
-    assert len(audit.ACTIONS) == 57
-    assert len(audit.ROUTE_ACTIONS) == 43
+    # Mf-im8f adds three vocabulary actions (decision, undo) and one settings
+    # action (curator tunables) plus the four routes that carry them, so
+    # 60 = 57 + 3 and 47 = 43 + 4.
+    assert len(audit.ACTIONS) == 60
+    assert len(audit.ROUTE_ACTIONS) == 47
     assert audit.assert_audit_coverage() == audit.ROUTE_ACTIONS
 
 

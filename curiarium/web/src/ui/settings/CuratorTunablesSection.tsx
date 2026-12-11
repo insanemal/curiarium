@@ -1,0 +1,113 @@
+import type { ReactElement } from "react";
+
+import type { CuratorTunables } from "../../lib/api";
+import Button from "../primitives/Button";
+import { disabledWithReason } from "../primitives/disabled";
+import Field from "../primitives/Field";
+import Panel from "../primitives/Panel";
+import type { CuratorTunablesState } from "./useCuratorTunables";
+
+type Props = {
+  state: CuratorTunablesState;
+};
+
+type FieldSpec = {
+  field: keyof CuratorTunables;
+  label: string;
+  min: number;
+  max?: number;
+  step: number;
+};
+
+/**
+ * The four thresholds the Curator's placement rules read.
+ *
+ * Each field prints the shipped default and the sentence saying what the number
+ * decides, because a bare number ("3") is not a configurable fact until the
+ * operator knows it counts sibling drops. The evidence comes from the server's
+ * own `evidence` map, so this screen never paraphrases a rule it does not own.
+ */
+const SPECS: readonly FieldSpec[] = [
+  {
+    field: "placement_min_siblings",
+    label: "Sibling floor",
+    min: 1,
+    step: 1,
+  },
+  {
+    field: "placement_creator_corroboration",
+    label: "Creator corroboration",
+    min: 1,
+    step: 1,
+  },
+  {
+    field: "proposal_dominance_threshold",
+    label: "Dominance threshold",
+    min: 0,
+    max: 1,
+    step: 0.05,
+  },
+  {
+    field: "placement_maker_pdf_pages",
+    label: "Maker document pages",
+    min: 1,
+    step: 1,
+  },
+];
+
+export default function CuratorTunablesSection({ state }: Props): ReactElement {
+  const { draft, defaults, evidence, status, loading, saving, dirty } = state;
+  const locked = loading || saving;
+  let saveReason: string | null = null;
+  if (locked) saveReason = "The tunables are loading or saving";
+  else if (!dirty) saveReason = "No changes to save";
+
+  return (
+    <div className="flex flex-col gap-4">
+      <Panel gap={4}>
+        <div>
+          <div className="text-lg font-semibold">Naming thresholds</div>
+          <p className="text-sm opacity-70">
+            These numbers decide when the Curator proposes a maker or system. A change applies
+            to the next pass; nothing already confirmed is renamed.
+          </p>
+        </div>
+        {SPECS.map(spec => {
+          const hint = `Default: ${defaults[spec.field]}. ${evidence[spec.field]}`;
+          return (
+            <Field
+              key={spec.field}
+              label={spec.label}
+              type="number"
+              min={spec.min}
+              max={spec.max}
+              step={spec.step}
+              value={String(draft[spec.field])}
+              hint={hint}
+              disabled={locked}
+              onChange={event => {
+                const next = Number.parseFloat(event.target.value);
+                state.setField(spec.field, Number.isFinite(next) ? next : 0);
+              }}
+            />
+          );
+        })}
+        <div className="flex items-center gap-3 flex-wrap">
+          {saveReason === null ? (
+            <Button size="sm" variant="primary" onClick={() => void state.save()}>
+              {saving ? "Saving…" : "Save tunables"}
+            </Button>
+          ) : (
+            <Button size="sm" disabled reason={saveReason} onClick={() => void state.save()}>
+              {saving ? "Saving…" : "Save tunables"}
+            </Button>
+          )}
+          <Button size="sm" variant="ghost" {...disabledWithReason(dirty ? null : "No changes to save")} onClick={state.reset}>
+            Reset
+          </Button>
+          {status !== null && <span className="text-xs opacity-80">{status}</span>}
+        </div>
+      </Panel>
+    </div>
+  );
+}

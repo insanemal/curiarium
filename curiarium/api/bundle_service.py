@@ -145,6 +145,7 @@ import project_create_service
 import project_service
 import proposal_engine
 import settings_service
+import vocabulary_service
 import zip_service
 from db import engine
 from models import Asset, Folder, Project
@@ -492,8 +493,10 @@ def _measure_row(root: Path, rel_dir: str, *, scope: str) -> proposal_engine.Fac
     walk that hits the bound says so (``Facts.truncated``) and the row is refused
     rather than offered on half a census.
     """
+    library, _tunables = vocabulary_service.current()
     return proposal_engine.measure(
-        str(Path(root) / rel_dir), _row_rel(scope, rel_dir), max_entries=MAX_SCAN_ENTRIES
+        str(Path(root) / rel_dir), _row_rel(scope, rel_dir), max_entries=MAX_SCAN_ENTRIES,
+        library=library,
     )
 
 
@@ -569,7 +572,10 @@ def _archive_row(
     except (BadZipFile, OSError):
         _refuse(refusals, rel_path, REFUSAL_UNREADABLE_ARCHIVE)
         return None
-    facts = proposal_engine.measure_archive(str(zip_path), _row_rel(scope, rel_path))
+    library, _tunables = vocabulary_service.current()
+    facts = proposal_engine.measure_archive(
+        str(zip_path), _row_rel(scope, rel_path), library=library
+    )
     options, _reasons = proposal_engine.propose_archive(facts)
     top = options[0] if options else None
     if top is None or top.shape not in ARCHIVE_CREATABLE_SHAPES:
@@ -2343,8 +2349,10 @@ def _live_target_candidate(key: str, cached: BundleCandidate) -> BundleCandidate
     ):
         if hasattr(cached_facts, attribute):
             setattr(facts, attribute, getattr(cached_facts, attribute))
+    _library, tunables = vocabulary_service.current()
     options, _reasons, _repo = proposal_engine.propose(
-        facts, frozenset(_marker_keys()), git_timeout=GIT_PROBE_TIMEOUT
+        facts, frozenset(_marker_keys()), git_timeout=GIT_PROBE_TIMEOUT,
+        tunables=tunables,
     )
     return replace(cached, facts=facts, options=tuple(options), files=_folded_files(key))
 
@@ -2969,8 +2977,9 @@ def _systems_write(
 
     * `item.systems` present - GUIDED. EXACTLY what was accepted. The folding
       happens ONCE, in the single write (`project_service._new_project` through
-      `systems.systems_to_json`), so a `Dragonlock` the operator typed lands as the
-      vocabulary's `DragonLock` and an unknown name is kept as typed (never guessed
+      `systems.systems_to_json`), so a mis-cased spelling the operator typed lands as
+      the vocabulary's own spelling and an unknown name is kept as typed (never
+      guessed
       into a declared one). Deliberately NOT canonicalised again here: this module is
       pinned as one that imports nothing able to open a socket, and one canonicaliser
       at the one write is also what keeps the form door and this door from storing two

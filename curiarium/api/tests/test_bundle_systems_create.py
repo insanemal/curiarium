@@ -16,8 +16,8 @@ review actually uses:
 
 The three answers the door can give are all here:
 
-* GUIDED, systems present - exactly what was accepted (`Dragonlock` -> the
-  vocabulary's `DragonLock`);
+* GUIDED, systems present - exactly what was accepted (`Kestrelgrid` -> the
+  vocabulary's `Kestrel Grid`);
 * GUIDED, systems absent - nothing at all (`[]`), even when the detection row DID
   suggest one, because a suggestion is not an accept;
 * AUTO - only the claims the ENGINE calls `high`; a medium folder-name claim is
@@ -47,6 +47,7 @@ import main
 import operations_runner
 import proposal_engine
 import systems
+import vocabulary_service
 from db import engine
 from migrations import run_migrations
 from models import (
@@ -58,27 +59,29 @@ from models import (
     OperationStep,
     Project,
     ProjectAsset,
+    VocabularyMaker,
+    VocabularySystem,
 )
 
 # One clean product: three models at its own root and ONE document there carrying a
 # high-confidence creator, so the row is a documented `one-project` at HIGH and AUTO
-# is allowed. The folder NAME names `DragonLock` (a medium claim) while the document
-# names `OpenForge` (a high one) - which is exactly the ladder the auto write must
+# is allowed. The folder NAME names `Kestrel Grid` (a medium claim) while the document
+# names `Gloam Span` (a high one) - which is exactly the ladder the auto write must
 # honour, and the pack below asserts it does.
-KEY = "import/DragonLock Widget"
+KEY = "import/Kestrel Grid Widget"
 DOCUMENT = f"{KEY}/manual.txt"
 MODELS = tuple(f"{KEY}/model{index}.stl" for index in range(3))
 MANUAL = (
     "Widget\n"
     "Created by Thingiverse user somebody\n"
     "Licensed under CC BY-NC\n"
-    "Works with OpenForge terrain\n"
+    "Works with Gloam Span terrain\n"
 )
 # The folder's own word, which the evidence records at `medium` and the auto write
 # must therefore refuse.
-FOLDER_SYSTEM = "DragonLock"
+FOLDER_SYSTEM = "Kestrel Grid"
 # The document's word, which outranks it at `high`.
-DOCUMENT_SYSTEM = "OpenForge"
+DOCUMENT_SYSTEM = "Gloam Span"
 
 # A second product with NO system evidence at all: the auto create with nothing to
 # say writes `[]` rather than a guess.
@@ -93,18 +96,26 @@ SILENT_MANUAL = "Plain part\nCreated by Thingiverse user somebody2\nLicensed und
 # this fixture the `confidence == "high"` filter in `_systems_write` is unreachable:
 # a resolved fact already holds only the winning band, so the filter's real job is
 # refusing a MEDIUM-ONLY folder name.
-MEDIUM_KEY = "import/OpenForge Widget"
+MEDIUM_KEY = "import/Gloam Span Widget"
 MEDIUM_MODELS = tuple(f"{MEDIUM_KEY}/part{index}.stl" for index in range(3))
-MEDIUM_SYSTEM = "OpenForge"
+MEDIUM_SYSTEM = "Gloam Span"
 
 # A fourth product whose ONLY system evidence is a FILE NAME (`Mf-e2ro` fix-forward:
 # entry names are the LOW band). The folder is called nothing in particular and the
 # manual names no system, so the low band is the only claim - and AUTO, which writes
 # only `high`, must therefore write nothing while the row still SUGGESTS it.
 ENTRY_KEY = "import/Colonnade Widget"
-ENTRY_MODELS = tuple(f"{ENTRY_KEY}/Dragon Lock tile{index}.stl" for index in range(3))
-ENTRY_SYSTEM = "DragonLock"
+ENTRY_MODELS = tuple(f"{ENTRY_KEY}/Kestrel Grid tile{index}.stl" for index in range(3))
+ENTRY_SYSTEM = "Kestrel Grid"
 ENTRY_WHERE = ENTRY_MODELS[0].rsplit("/", 1)[-1]
+
+# The two catalogue systems THIS library confirms. The engine ships none (`Mf-im8f`),
+# so the create path folds through the operator's rows only after the operator has
+# added them - and the alias spelling is what proves the fold runs at all.
+CONFIRMED_SYSTEMS = (
+    ("Kestrel Grid", ["Kestrelgrid"]),
+    ("Gloam Span", []),
+)
 
 
 # --- harness -----------------------------------------------------------------
@@ -118,10 +129,13 @@ def truncate() -> None:
         session.exec(delete(Operation))
         session.exec(delete(ProjectAsset))
         session.exec(delete(Project))
+        session.exec(delete(VocabularySystem))
+        session.exec(delete(VocabularyMaker))
         session.exec(delete(AssetFile))
         session.exec(delete(Asset))
         session.exec(delete(Folder))
         session.commit()
+    vocabulary_service.invalidate_current()
 
 
 @pytest.fixture(autouse=True)
@@ -154,8 +168,23 @@ def client() -> TestClient:
         yield test_client
 
 
+def confirm_systems(client: TestClient) -> None:
+    """Add this library's two systems, as the operator does.
+
+    `POST /curator/vocabulary/decision` with `action=add` is the create path's own
+    input: a confirmed row is what `vocabulary_service.load()` folds through, so a
+    fresh install (no rows) folds nothing and this test would not describe the app.
+    """
+    for canonical_name, aliases in CONFIRMED_SYSTEMS:
+        response = client.post("/curator/vocabulary/decision", json={
+            "action": "add", "kind": "system",
+            "canonical_name": canonical_name, "aliases": aliases,
+        })
+        assert response.status_code == 200, response.text
+
+
 @pytest.fixture()
-def pack(isolated_storage: Path) -> Path:
+def pack(isolated_storage: Path, client: TestClient) -> Path:
     """Both products on disk, registered exactly as a scan registers them."""
     tree = {path: b"solid\n" for path in MODELS}
     tree.update({path: b"solid\n" for path in SILENT_MODELS})
@@ -171,6 +200,7 @@ def pack(isolated_storage: Path) -> Path:
         path.write_bytes(body)
     state = library_scan.scan_storage_root()
     assert state.failed == 0, state.errors
+    confirm_systems(client)
     return isolated_storage
 
 
@@ -247,7 +277,7 @@ def test_systems_sent_as_a_metadata_key_is_refused_naming_the_unknown_field(
     """
     response = plan_of(
         client,
-        {"name": "Widget", "bundle": {"shape": "one-project", "metadata": {"systems": ["DragonLock"]}}},
+        {"name": "Widget", "bundle": {"shape": "one-project", "metadata": {"systems": ["Kestrel Grid"]}}},
     )
 
     assert response.status_code == 409, response.text
@@ -265,11 +295,11 @@ def test_a_bare_string_systems_value_is_a_400(client: TestClient, pack: Path) ->
     `_bundle_item_params` is where `params` stops being opaque JSON, and this is the
     same guard `exclude_groups` has for the same reason.
 
-    Mutation: drop the isinstance check and `"DragonLock"` becomes
-    `("D","r","a","g","o","n","L","o","c","k")` on the project row - ten systems, none
-    of them a system.
+    Mutation: drop the isinstance check and `"Kestrel Grid"` becomes
+    `("K", "e", "s", "t", "r", "e", "l", " ", "G", "r", "i", "d")` on the project
+    row - twelve systems, none of them a system.
     """
-    response = plan_of(client, {"bundle": {"shape": "one-project", "systems": "DragonLock"}})
+    response = plan_of(client, {"bundle": {"shape": "one-project", "systems": "Kestrel Grid"}})
 
     assert response.status_code == 400, response.text
     assert "systems" in response.json()["detail"]
@@ -281,7 +311,7 @@ def test_a_non_string_element_in_the_systems_list_is_a_400(
 ) -> None:
     """Every element must be a name, so a number is a malformed request, not a 500."""
     response = plan_of(
-        client, {"bundle": {"shape": "one-project", "systems": ["DragonLock", 7]}}
+        client, {"bundle": {"shape": "one-project", "systems": ["Kestrel Grid", 7]}}
     )
 
     assert response.status_code == 400, response.text
@@ -295,27 +325,27 @@ def test_a_non_string_element_in_the_systems_list_is_a_400(
 def test_a_guided_accept_writes_exactly_what_was_accepted_canonicalised_once(
     client: TestClient, pack: Path
 ) -> None:
-    """`Dragonlock`/`openforge` land as `DragonLock`/`OpenForge`, in the create's commit.
+    """`Kestrelgrid`/`gloam span` land as `Kestrel Grid`/`Gloam Span`, in the create's commit.
 
     The canonicalisation happens ONCE, in `systems.canonicalise_systems`, and the
     stored value IS the vocabulary's spelling - so two spellings of one system can
     never accumulate as two entries. Nothing else in the library carries the value:
     the systems are the project COLUMN, not a second row nobody would undo.
 
-    Mutation: store the accepted strings verbatim and `Dragonlock` becomes a second
+    Mutation: store the accepted strings verbatim and `Kestrelgrid` becomes a second
     system the catalogue has never heard of, which `GET /systems` cannot explain.
     """
     plan = reviewed(
         client,
-        {"name": "Widget", "bundle": {"shape": "one-project", "systems": ["Dragonlock", "openforge"]}},
+        {"name": "Widget", "bundle": {"shape": "one-project", "systems": ["Kestrelgrid", "gloam span"]}},
     )
     run_plan(client, plan)
 
     project = only_project()
-    assert systems.systems_from_json(project.systems_json) == ["DragonLock", "OpenForge"]
+    assert systems.systems_from_json(project.systems_json) == ["Kestrel Grid", "Gloam Span"]
     # ... and there is no other row carrying it: exactly one Project exists, and its
     # column is the only place a created systems value can live.
-    assert project.systems_json == json.dumps(["DragonLock", "OpenForge"])
+    assert project.systems_json == json.dumps(["Kestrel Grid", "Gloam Span"])
 
 
 def test_a_guided_create_that_accepted_no_systems_writes_none_even_when_one_was_suggested(
@@ -323,7 +353,7 @@ def test_a_guided_create_that_accepted_no_systems_writes_none_even_when_one_was_
 ) -> None:
     """A suggestion is not an accept: `auto=False` with no `systems` writes `[]`.
 
-    The detection row DID propose `OpenForge` here, and that is the whole point - the
+    The detection row DID propose `Gloam Span` here, and that is the whole point - the
     proposal is the guided panel's input, and only the operator's answer is a write.
 
     Mutation: fall back to `facts.systems` when `item.systems` is absent and every
@@ -343,8 +373,8 @@ def test_an_auto_create_writes_only_the_high_confidence_system(
     """AUTO writes the document's `high` claim and refuses the folder's `medium` one.
 
     The pack is built so both exist for the SAME candidate: the folder is named
-    `DragonLock Widget` (a `medium` claim - a maker folder can carry the word without
-    its contents being that system) and its manual says `OpenForge` (a `high` claim).
+    `Kestrel Grid Widget` (a `medium` claim - a maker folder can carry the word without
+    its contents being that system) and its manual says `Gloam Span` (a `high` claim).
     `_resolve_systems` already drops the lower band, and `_systems_write`'s auto branch
     filters on `high` a second time, so the folder's word cannot arrive by accident.
 
@@ -354,7 +384,10 @@ def test_an_auto_create_writes_only_the_high_confidence_system(
     # The medium claim is real evidence, recorded from the folder's own name; the
     # resolved fact keeps only the winning band, which is why it is asserted through
     # the term matcher rather than through `facts.systems`.
-    assert proposal_engine._systems_in_text(KEY.rsplit("/", 1)[-1]) == [FOLDER_SYSTEM]
+    library, _tunables = vocabulary_service.current()
+    assert proposal_engine._systems_in_text(
+        KEY.rsplit("/", 1)[-1], library=library
+    ) == [FOLDER_SYSTEM]
     assert [entry["value"] for entry in detect_row()["systems_suggestions"]] == [DOCUMENT_SYSTEM]
 
     plan = reviewed(client, {"name": "Widget", "bundle": {"auto": True}})
@@ -378,7 +411,7 @@ def test_an_auto_create_writes_nothing_when_only_the_folder_name_names_a_system(
 ) -> None:
     """A `medium` folder-name claim alone never reaches the column through AUTO.
 
-    The folder is called `OpenForge Widget`, and that is the ONLY place the system is
+    The folder is called `Gloam Span Widget`, and that is the ONLY place the system is
     named - the manual says nothing about one. The row is still HIGH (the manual
     documents the product), so AUTO is allowed to run; what it may not do is write a
     system the evidence only states at `medium`.
@@ -388,7 +421,7 @@ def test_an_auto_create_writes_nothing_when_only_the_folder_name_names_a_system(
     the ONLY thing standing between a maker folder's word and an unattended write.
 
     Mutation: drop the `confidence == "high"` filter from `_systems_write` and this
-    test reds with `['OpenForge']` where it demands `[]`.
+    test reds with `['Gloam Span']` where it demands `[]`.
     """
     row = detect_row(MEDIUM_KEY)
     assert row["confidence"] == "high", "the auto gate must actually be open here"
@@ -409,14 +442,14 @@ def test_an_auto_create_writes_nothing_when_only_an_entry_name_names_a_system(
     """A `low` entry-name claim alone never reaches the column through AUTO.
 
     The folder is called `Colonnade Widget` and its manual names no system; the ONLY
-    place the system is named is the model filenames (`Dragon Lock tile*.stl`), which
+    place the system is named is the model filenames (`Kestrel Grid tile*.stl`), which
     the walk mines at `low` (a pack's filenames can name the system, but plenty of
     files merely live inside one). The row is still HIGH (the manual documents the
     product), so AUTO is allowed to run - and it must not write a claim the evidence
     only states at `low`.
 
     Mutation: drop `entry.get("confidence") == "high"` from `bundle_service._systems_write`
-    and this test reds with `['DragonLock']` where it demands `[]`.
+    and this test reds with `['Kestrel Grid']` where it demands `[]`.
     """
     row = detect_row(ENTRY_KEY)
     assert row["confidence"] == "high", "the auto gate must actually be open here"
@@ -449,10 +482,10 @@ def test_undo_removes_the_project_and_therefore_its_systems(
     """
     plan = reviewed(
         client,
-        {"name": "Widget", "bundle": {"shape": "one-project", "systems": ["DragonLock"]}},
+        {"name": "Widget", "bundle": {"shape": "one-project", "systems": ["Kestrel Grid"]}},
     )
     operation = run_plan(client, plan)
-    assert only_project().systems_json == json.dumps(["DragonLock"])
+    assert only_project().systems_json == json.dumps(["Kestrel Grid"])
 
     undone = client.post(f"/operations/{operation['id']}/undo")
     assert undone.status_code == 200, undone.text

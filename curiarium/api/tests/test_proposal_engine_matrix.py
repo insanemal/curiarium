@@ -14,6 +14,7 @@ behavioural proof that the engine contains no project-specific literal; the
 """
 
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -24,6 +25,7 @@ from pathlib import Path
 import pytest
 
 import proposal_engine
+import systems
 
 # The API test image ships git now (Mf-ky16, proved in `test_git_image.py`), but a
 # developer host may still lack it. Tests that BUILD a real checkout need the host
@@ -294,7 +296,7 @@ def test_git_output_is_bounded_and_says_so(tmp_path: Path) -> None:
 # (a docstring explaining a rule); CODE may not - the scan test below is the proof.
 PRODUCT_WORDS = (
     "vault", "stagetop", "outofmarbles", "endorphin", "elecrow",
-    "clockworkmonster", "fates end", "flexi rex", "two wheeler",
+    "clockworkmonster", "mireglass", "flexi rex", "two wheeler",
     "marble machine", "repo dump",
 )
 
@@ -499,12 +501,12 @@ def build_flat_product(base: Path, twin: bool) -> Path:
 
 
 def build_archive_wrapper(base: Path, twin: bool) -> Path:
-    """Mirror `01_Fates End - Wizard Tower.zip`: a download that wraps one product.
+    """Mirror `01_Mireglass - Wizard Tower.zip`: a download that wraps one product.
 
     One inner folder holds the models, an image and a manual, so the archive wraps
     exactly one product and offers one reading.
     """
-    stem = "27_Frost Giant - Keep" if twin else "01_Fates End - Wizard Tower"
+    stem = "27_Frost Giant - Keep" if twin else "01_Mireglass - Wizard Tower"
     source = base / "src" / f"{stem}_inner"
     for index in range(1, 6):
         write(source / "Models" / f"part{index}.stl", "solid\n")
@@ -549,7 +551,7 @@ def build_series(base: Path, twin: bool) -> Path:
     siblings = (
         ("01_Launchpad - Alpha", "02_Launchpad - Beta", "03_Launchpad - Gamma")
         if twin else
-        ("01_Fates End - Wizard Tower", "02_Fates End - Fighter Tower", "03_Fates End - Paladin Tower")
+        ("01_Mireglass - Wizard Tower", "02_Mireglass - Fighter Tower", "03_Mireglass - Paladin Tower")
     )
     for sibling in siblings:
         write_models(parent / sibling, 1)
@@ -557,7 +559,7 @@ def build_series(base: Path, twin: bool) -> Path:
     return parent / candidate
 
 
-REAL_WRAPPER = "01_Fates End - Wizard Tower"
+REAL_WRAPPER = "01_Mireglass - Wizard Tower"
 TWIN_WRAPPER = "27_Frost Giant - Keep"
 
 ARCHETYPES = [
@@ -596,7 +598,7 @@ ARCHETYPES = [
         # `to` paths never compare equal.
         [(f"{REAL_WRAPPER}.zip", f"{TWIN_WRAPPER}.zip"),
          (REAL_WRAPPER, TWIN_WRAPPER),
-         ("01 Fates End Wizard Tower", "27 Frost Giant Keep")],
+         ("01 Mireglass Wizard Tower", "27 Frost Giant Keep")],
         id="archive-wrapper",
     ),
     pytest.param(
@@ -607,8 +609,8 @@ ARCHETYPES = [
     pytest.param(
         "series", build_series, "folder", "one-project",
         [("17_ClockworkMonster", "42_Gizmo"),
-         ("17_Fates End - ClockworkMonster", "42_Launchpad - Gizmo"),
-         ("Fates End", "Launchpad"),
+         ("17_Mireglass - ClockworkMonster", "42_Launchpad - Gizmo"),
+         ("Mireglass", "Launchpad"),
          ("ClockworkMonster", "Gizmo")],
         id="series",
     ),
@@ -712,3 +714,75 @@ def test_the_engine_code_names_no_project() -> None:
     code = _code_only(source)
     found = [word for word in PRODUCT_WORDS if word in code]
     assert not found, f"project names found in engine code: {found}"
+
+
+# --- the library-vocabulary half of the audit -------------------------------
+#
+# The engine used to carry one operator's makers and one operator's system as module
+# constants. The static audit above says "no product name in executable code"; this
+# one says the stronger thing the ticket needed: NOT ONE NAME FROM THAT LIBRARY
+# appears anywhere in the engine or the catalogue module, prose included. A comment
+# that names a maker is how the next reader is taught that the name belongs there.
+
+# The names live in a FIXTURE, not in this file: the ticket's own grep requires that no
+# `.py` under `curiarium/` carries them except the acceptance fixture, and a ban list
+# spelled out here would be the one exception that defeats it. The fixture is data -
+# `fixtures/no_library_vocabulary.json` - and this test is the only reader.
+BAN_LIST_PATH = Path(__file__).resolve().parent / "fixtures" / "no_library_vocabulary.json"
+
+
+def _banned_library_names() -> list[str]:
+    payload = json.loads(BAN_LIST_PATH.read_text(encoding="utf-8"))
+    return [str(name).casefold() for name in payload["names"]]
+
+
+def _banned_compact_spellings() -> list[str]:
+    """The folded forms: a reworded display spelling still leaves the key behind."""
+    payload = json.loads(BAN_LIST_PATH.read_text(encoding="utf-8"))
+    return [str(name).casefold() for name in payload["compact_spellings"]]
+
+
+def test_the_code_names_no_library_vocabulary() -> None:
+    """ACCEPTANCE: no library's names appear in `proposal_engine` or `systems`.
+
+    This is the ticket's "none of the owner's names appear anywhere in source"
+    criterion, and it is checked on the WHOLE file - prose included - because a
+    docstring is how a name gets re-adopted six months later. The words rejected are
+    the fixture's `names`, case-insensitively, plus its `compact_spellings` - the
+    folded keys a reworded display spelling would still leave behind.
+
+    Mutation: add any maker or system of the owner's back to either module - as a
+    literal, a table or a sentence - and this reds. The one place those names may
+    appear in `.py` at all is the acceptance fixture that inserts them as ROWS
+    (`test_placement_vocabulary.py`), because that test proves the library reproduces
+    its answers THROUGH DATA rather than through code.
+    """
+    banned = _banned_library_names()
+    banned += _banned_compact_spellings()
+    problems: list[str] = []
+    for module in (proposal_engine, systems):
+        source = Path(module.__file__).read_text(encoding="utf-8").casefold()
+        found = sorted({word for word in banned if word in source})
+        if found:
+            problems.append(f"{Path(module.__file__).name}: {found}")
+    assert not problems, (
+        "a library's vocabulary is data, never source: " + "; ".join(problems)
+    )
+
+
+def test_the_engine_ships_an_empty_vocabulary_and_no_names() -> None:
+    """A fresh install names nothing, which is what EMPTY_VOCABULARY IS.
+
+    Mutation: default a maker or a system into the value object and every install
+    inherits a vocabulary that is not its own.
+    """
+    empty = proposal_engine.EMPTY_VOCABULARY
+    assert dict(empty.makers) == {}
+    assert dict(empty.systems) == {}
+    assert dict(empty.aliases) == {}
+    assert dict(empty.system_makers) == {}
+    assert empty.rejected == frozenset()
+    assert "MAKER_CANONICAL" not in dir(proposal_engine)
+    assert "SYSTEM_NAMES" not in dir(proposal_engine)
+    assert "SYSTEM_MAKER" not in dir(proposal_engine)
+    assert "SYSTEM_TERMS" not in dir(proposal_engine)

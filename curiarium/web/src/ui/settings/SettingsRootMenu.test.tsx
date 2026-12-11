@@ -70,8 +70,8 @@ const VIEWER_ROWS = [
   "/settings/mfa",
 ];
 
-/** The admin-only rows, in their own table positions: imports and storage sit in
- *  "Library & imports", not after the account rows. */
+/** The admin-only rows, in their own table positions: imports, storage and the
+ *  Curator tunables sit in "Library & imports", not after the account rows. */
 const ADMIN_ROWS = [
   "/settings/appearance",
   "/settings/network",
@@ -79,6 +79,7 @@ const ADMIN_ROWS = [
   "/settings/enrichment",
   "/settings/imports",
   "/settings/storage",
+  "/settings/curator",
   "/settings/sessions",
   "/settings/mfa",
   "/settings/users",
@@ -283,6 +284,7 @@ describe("SettingsRootMenu", () => {
   it.each([
     ["Import sources", /The mount path is a server setting/],
     ["Storage structure", /The storage template is a server setting/],
+    ["Curator tunables", /The Curator's thresholds are server settings/],
   ] as const)("prints an en dash and an explaining title on the %s row", (name, title) => {
     renderMenu("admin");
 
@@ -407,6 +409,7 @@ describe("SettingsRootMenu", () => {
 
   it.each([
     ["Storage structure", "storage"],
+    ["Curator tunables", "curator"],
     ["Users", "users"],
     ["Import sources", "imports"],
     ["Connected apps", "apps"],

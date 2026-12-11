@@ -26,6 +26,11 @@ import proposal_engine as engine
 FIXTURES = Path(__file__).parent / "fixtures" / "archives"
 RAR5_FIXTURE = FIXTURES / "sample-rar5.rar"
 
+#: THIS library's vocabulary, as the engine takes it (`Mf-im8f`). The engine knows
+#: how to look; which makers a library has is its operator's data, so a document
+#: can only name a `declared` maker when the caller hands the confirmed rows in.
+LIBRARY = engine.LibraryVocabulary(makers={"grimhollow forge": "Grimhollow Forge"})
+
 #: These tests read through `bsdtar`; a host without it is an environment gap, not a
 #: bug, and the no-backend test below covers the honest answer for that host.
 bsdtar_required = pytest.mark.skipif(
@@ -138,7 +143,7 @@ def test_a_7z_yields_documents_and_models(tmp_path: Path) -> None:
     without ever asking the host whether it has a reader for it.
     """
     path = make_7z(tmp_path / "x.7z", [
-        ("README.txt", b"Created by Test Maker.\nA Fat Dragon Games kit.\n"),
+        ("README.txt", b"Created by Test Maker.\nA Grimhollow Forge kit.\n"),
         ("one.stl", b"solid one\n"),
         ("two.stl", b"solid two\n"),
         ("three.stl", b"solid three\n"),
@@ -154,7 +159,7 @@ def test_a_7z_yields_documents_and_models(tmp_path: Path) -> None:
     assert census["read"] == [".7z"]
     assert census["unread"] == []
 
-    harvest = engine.harvest_documents(str(path), {})
+    harvest = engine.harvest_documents(str(path), {}, library=LIBRARY)
     block = harvest["per_archive"]["x.7z"]
     assert block["backend"] == "bsdtar"
     assert block["models"] == 3
@@ -162,11 +167,11 @@ def test_a_7z_yields_documents_and_models(tmp_path: Path) -> None:
     read = [doc for doc in harvest["documents"] if doc["read"]]
     assert len(read) == 1
     assert read[0]["member"] == "README.txt"
-    # "Test Maker" is not a DECLARED maker (that word comes from `MAKER_CANONICAL`),
-    # so it appears in `unlisted`; the fixture also names a declared maker, which is
-    # what the `declared` list must carry.
+    # "Test Maker" is not a CONFIRMED maker for this library, so it appears in
+    # `unlisted`; the document also names the confirmed one, which is what the
+    # `declared` list must carry.
     assert harvest["makers"]["declared"], harvest["makers"]
-    assert "Fat Dragon Games" in [item["maker"] for item in harvest["makers"]["declared"]]
+    assert "Grimhollow Forge" in [item["maker"] for item in harvest["makers"]["declared"]]
     assert "Test Maker" in [item["name"] for item in harvest["makers"]["unlisted"]]
 
 
@@ -235,7 +240,7 @@ def test_a_tar_yields_documents_and_models(tmp_path: Path) -> None:
         (source / rel).parent.mkdir(parents=True, exist_ok=True)
         (source / rel).write_bytes(data)
 
-    write("README.txt", b"Created by Test Maker.\nA Fat Dragon Games kit.\n")
+    write("README.txt", b"Created by Test Maker.\nA Grimhollow Forge kit.\n")
     write("one.stl", b"solid one\n")
     write("two.stl", b"solid two\n")
     path = tmp_path / "x.tar"
@@ -446,7 +451,7 @@ def test_a_member_name_with_spaces_is_read(tmp_path: Path) -> None:
     option or a truncated name.
     """
     path = make_7z(tmp_path / "spaces.7z", [
-        ("a b/read me.txt", b"Created by Fat Dragon Games.\n"),
+        ("a b/read me.txt", b"Created by Grimhollow Forge.\n"),
     ])
 
     harvest = engine.harvest_documents(str(path), {})

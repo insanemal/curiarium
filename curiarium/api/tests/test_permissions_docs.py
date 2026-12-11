@@ -168,7 +168,7 @@ def test_the_docs_pin_the_matrix_size() -> None:
     sentence = _route_count_sentence(_lines(PERMISSIONS_PATH))
 
     declared_total = int(ROUTE_COUNT.search(sentence).group(1))
-    assert declared_total == 101, f"docs/PERMISSIONS.md states {declared_total} routes; the matrix is pinned at 101"
+    assert declared_total == 108, f"docs/PERMISSIONS.md states {declared_total} routes; the matrix is pinned at 108"
     assert declared_total == len(permissions.ROUTE_PERMISSIONS), (
         f"docs/PERMISSIONS.md states {declared_total} routes, ROUTE_PERMISSIONS has {len(permissions.ROUTE_PERMISSIONS)}"
     )

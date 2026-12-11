@@ -527,6 +527,47 @@ def render_placement_diff(diff: dict) -> str:
     return "\n".join(out) + "\n"
 
 
+def load_vocabulary_file(path: Optional[str]) -> "proposal_engine.LibraryVocabulary":
+    """This library's confirmed vocabulary, from a JSON file the operator owns.
+
+    The engine ships no maker or system names (`Mf-im8f`): which names a library has
+    is its operator's data. A CLI run reads them from here, so the same wheel answers
+    correctly for two libraries with two vocabularies, and a run WITHOUT the file is
+    the honest fresh-install answer - nothing is declared.
+    """
+    if not path:
+        return proposal_engine.EMPTY_VOCABULARY
+    with open(path, encoding="utf-8") as handle:
+        payload = json.load(handle)
+    if not isinstance(payload, dict):
+        raise SystemExit(f"{path}: expected a JSON object")
+    makers = {
+        proposal_engine.fold_name(str(name)): str(name)
+        for name in payload.get("makers") or [] if str(name).strip()
+    }
+    systems = {
+        proposal_engine.fold_name(str(name)): str(name)
+        for name in payload.get("systems") or [] if str(name).strip()
+    }
+    aliases = {
+        proposal_engine.fold_name(str(alias)): proposal_engine.fold_name(str(target))
+        for alias, target in (payload.get("aliases") or {}).items()
+    }
+    system_makers = {
+        proposal_engine.fold_name(str(system)): proposal_engine.fold_name(str(maker))
+        for system, maker in (payload.get("system_makers") or {}).items()
+    }
+    return proposal_engine.LibraryVocabulary(
+        makers=makers,
+        aliases=aliases,
+        rejected=frozenset(
+            proposal_engine.fold_name(str(name)) for name in payload.get("rejected") or []
+        ),
+        systems=systems,
+        system_makers=system_makers,
+    )
+
+
 def main(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--root", default=os.environ.get("CURIARIUM_STORAGE",
@@ -572,6 +613,13 @@ def main(argv: Sequence[str]) -> int:
         "--split", action="append", default=None, metavar="CONTAINER",
         help="a container whose children are projects (default: import)",
     )
+    parser.add_argument(
+        "--vocabulary", metavar="PATH",
+        help="JSON file of THIS library's confirmed vocabulary: "
+             '{"makers": ["Name"], "systems": ["Name"], "aliases": {"spelling": "Name"}, '
+             '"system_makers": {"System": "Name"}}. The engine ships NO names of its own, '
+             "so without this file nothing is a declared maker or system",
+    )
     args = parser.parse_args(list(argv))
 
     if args.diff and not args.placement:
@@ -583,6 +631,8 @@ def main(argv: Sequence[str]) -> int:
         print(f"root does not exist: {args.root}", file=sys.stderr)
         return 2
 
+    library = load_vocabulary_file(args.vocabulary)
+
     if args.placement:
         # Its own report, before every other mode: placement answers a question the
         # validate/facts/only branches do not, and it consults no labelled keys.
@@ -591,6 +641,7 @@ def main(argv: Sequence[str]) -> int:
             split_containers=(
                 tuple(args.split) if args.split else proposal_engine.PLACEMENT_SPLIT_CONTAINERS
             ),
+            library=library,
         )
         previous = None
         if args.diff:
@@ -633,7 +684,7 @@ def main(argv: Sequence[str]) -> int:
             print(f"no such folder or archive: {key}", file=sys.stderr)
             return 2
         if os.path.isfile(path) and path.lower().endswith(".zip"):
-            afacts = proposal_engine.measure_archive(path, key)
+            afacts = proposal_engine.measure_archive(path, key, library=library)
             options, reasons = proposal_engine.propose_archive(afacts)
             facts_json = archive_facts_json(afacts, key)
         else:
@@ -677,7 +728,7 @@ def main(argv: Sequence[str]) -> int:
     payload = []
     for path, rel in candidates:
         if os.path.isfile(path) and path.lower().endswith(".zip"):
-            afacts = proposal_engine.measure_archive(path, rel)
+            afacts = proposal_engine.measure_archive(path, rel, library=library)
             aopts, areasons = proposal_engine.propose_archive(afacts)
             achosen = aopts[0].shape if aopts else "leave"
             aarrange = proposal_engine.arrange_archive(afacts, achosen)

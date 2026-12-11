@@ -1,0 +1,491 @@
+{
+  "CuratorTunablesIn": {
+    "description": "The four placement tunables, all required: a save replaces the whole set.",
+    "properties": {
+      "placement_creator_corroboration": {
+        "minimum": 1.0,
+        "title": "Placement Creator Corroboration",
+        "type": "integer"
+      },
+      "placement_maker_pdf_pages": {
+        "minimum": 1.0,
+        "title": "Placement Maker Pdf Pages",
+        "type": "integer"
+      },
+      "placement_min_siblings": {
+        "minimum": 1.0,
+        "title": "Placement Min Siblings",
+        "type": "integer"
+      },
+      "proposal_dominance_threshold": {
+        "exclusiveMaximum": 1.0,
+        "exclusiveMinimum": 0.0,
+        "title": "Proposal Dominance Threshold",
+        "type": "number"
+      }
+    },
+    "required": [
+      "placement_min_siblings",
+      "placement_creator_corroboration",
+      "proposal_dominance_threshold",
+      "placement_maker_pdf_pages"
+    ],
+    "title": "CuratorTunablesIn",
+    "type": "object"
+  },
+  "CuratorTunablesOut": {
+    "description": "Each value, the default this build ships, and the evidence beside it.",
+    "properties": {
+      "defaults": {
+        "additionalProperties": {
+          "type": "number"
+        },
+        "default": {},
+        "title": "Defaults",
+        "type": "object"
+      },
+      "evidence": {
+        "additionalProperties": {
+          "type": "string"
+        },
+        "default": {},
+        "title": "Evidence",
+        "type": "object"
+      },
+      "placement_creator_corroboration": {
+        "minimum": 1.0,
+        "title": "Placement Creator Corroboration",
+        "type": "integer"
+      },
+      "placement_maker_pdf_pages": {
+        "minimum": 1.0,
+        "title": "Placement Maker Pdf Pages",
+        "type": "integer"
+      },
+      "placement_min_siblings": {
+        "minimum": 1.0,
+        "title": "Placement Min Siblings",
+        "type": "integer"
+      },
+      "proposal_dominance_threshold": {
+        "exclusiveMaximum": 1.0,
+        "exclusiveMinimum": 0.0,
+        "title": "Proposal Dominance Threshold",
+        "type": "number"
+      }
+    },
+    "required": [
+      "placement_min_siblings",
+      "placement_creator_corroboration",
+      "proposal_dominance_threshold",
+      "placement_maker_pdf_pages"
+    ],
+    "title": "CuratorTunablesOut",
+    "type": "object"
+  },
+  "VocabularyCountsOut": {
+    "properties": {
+      "confirmed": {
+        "default": 0,
+        "title": "Confirmed",
+        "type": "integer"
+      },
+      "rejected": {
+        "default": 0,
+        "title": "Rejected",
+        "type": "integer"
+      },
+      "suggested": {
+        "default": 0,
+        "title": "Suggested",
+        "type": "integer"
+      }
+    },
+    "title": "VocabularyCountsOut",
+    "type": "object"
+  },
+  "VocabularyDecisionIn": {
+    "description": "One of the six decisions. The unused fields are ignored per action.\n\n`confirm`/`reject` take `ids`; `rename` takes `id` + `canonical_name`; `merge`\ntakes `ids` + `canonical_name`; `split` takes `id` + `names`; `add` takes\n`canonical_name` (+ `aliases`, and `maker` for a system).",
+    "properties": {
+      "action": {
+        "title": "Action",
+        "type": "string"
+      },
+      "aliases": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "title": "Aliases",
+        "type": "array"
+      },
+      "canonical_name": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Canonical Name"
+      },
+      "id": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Id"
+      },
+      "ids": {
+        "default": [],
+        "items": {
+          "type": "integer"
+        },
+        "title": "Ids",
+        "type": "array"
+      },
+      "kind": {
+        "default": "maker",
+        "title": "Kind",
+        "type": "string"
+      },
+      "maker": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Maker"
+      },
+      "names": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "title": "Names",
+        "type": "array"
+      }
+    },
+    "required": [
+      "action"
+    ],
+    "title": "VocabularyDecisionIn",
+    "type": "object"
+  },
+  "VocabularyDecisionOut": {
+    "properties": {
+      "batch": {
+        "title": "Batch",
+        "type": "string"
+      },
+      "changed": {
+        "default": [],
+        "items": {
+          "$ref": "#/components/schemas/VocabularyRowOut"
+        },
+        "title": "Changed",
+        "type": "array"
+      }
+    },
+    "required": [
+      "batch"
+    ],
+    "title": "VocabularyDecisionOut",
+    "type": "object"
+  },
+  "VocabularyEvidenceOut": {
+    "description": "One witness: a document inside an archive, a folder name, a provider handle.",
+    "properties": {
+      "detail": {
+        "title": "Detail",
+        "type": "string"
+      },
+      "kind": {
+        "title": "Kind",
+        "type": "string"
+      },
+      "where": {
+        "title": "Where",
+        "type": "string"
+      }
+    },
+    "required": [
+      "kind",
+      "where",
+      "detail"
+    ],
+    "title": "VocabularyEvidenceOut",
+    "type": "object"
+  },
+  "VocabularyImpactEntryOut": {
+    "description": "What confirming one name would change, computed from cached facts only.",
+    "properties": {
+      "bytes": {
+        "default": 0,
+        "title": "Bytes",
+        "type": "integer"
+      },
+      "hypothetical": {
+        "default": false,
+        "title": "Hypothetical",
+        "type": "boolean"
+      },
+      "kind": {
+        "title": "Kind",
+        "type": "string"
+      },
+      "moves": {
+        "default": 0,
+        "title": "Moves",
+        "type": "integer"
+      },
+      "name": {
+        "title": "Name",
+        "type": "string"
+      },
+      "rows": {
+        "default": 0,
+        "title": "Rows",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "kind",
+      "name"
+    ],
+    "title": "VocabularyImpactEntryOut",
+    "type": "object"
+  },
+  "VocabularyImpactOut": {
+    "properties": {
+      "hypothetical": {
+        "default": false,
+        "title": "Hypothetical",
+        "type": "boolean"
+      },
+      "impact": {
+        "default": [],
+        "items": {
+          "$ref": "#/components/schemas/VocabularyImpactEntryOut"
+        },
+        "title": "Impact",
+        "type": "array"
+      }
+    },
+    "title": "VocabularyImpactOut",
+    "type": "object"
+  },
+  "VocabularyListOut": {
+    "properties": {
+      "counts": {
+        "$ref": "#/components/schemas/VocabularyCountsOut"
+      },
+      "makers": {
+        "default": [],
+        "items": {
+          "$ref": "#/components/schemas/VocabularyRowOut"
+        },
+        "title": "Makers",
+        "type": "array"
+      },
+      "revision": {
+        "title": "Revision",
+        "type": "string"
+      },
+      "systems": {
+        "default": [],
+        "items": {
+          "$ref": "#/components/schemas/VocabularyRowOut"
+        },
+        "title": "Systems",
+        "type": "array"
+      }
+    },
+    "required": [
+      "revision",
+      "counts"
+    ],
+    "title": "VocabularyListOut",
+    "type": "object"
+  },
+  "VocabularyRowOut": {
+    "properties": {
+      "aliases": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "title": "Aliases",
+        "type": "array"
+      },
+      "canonical_name": {
+        "title": "Canonical Name",
+        "type": "string"
+      },
+      "decided_at": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Decided At"
+      },
+      "decided_by": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Decided By"
+      },
+      "evidence": {
+        "default": [],
+        "items": {
+          "$ref": "#/components/schemas/VocabularyEvidenceOut"
+        },
+        "title": "Evidence",
+        "type": "array"
+      },
+      "id": {
+        "title": "Id",
+        "type": "integer"
+      },
+      "impact": {
+        "$ref": "#/components/schemas/VocabularyImpactEntryOut"
+      },
+      "kind": {
+        "title": "Kind",
+        "type": "string"
+      },
+      "maker": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Maker"
+      },
+      "name": {
+        "title": "Name",
+        "type": "string"
+      },
+      "status": {
+        "title": "Status",
+        "type": "string"
+      },
+      "witness_rows": {
+        "default": 0,
+        "title": "Witness Rows",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "id",
+      "kind",
+      "name",
+      "canonical_name",
+      "status",
+      "impact"
+    ],
+    "title": "VocabularyRowOut",
+    "type": "object"
+  },
+  "VocabularySuggestIn": {
+    "description": "A suggestion run may be scoped to a subtree; empty means the whole library.",
+    "properties": {
+      "path": {
+        "default": "",
+        "title": "Path",
+        "type": "string"
+      }
+    },
+    "title": "VocabularySuggestIn",
+    "type": "object"
+  },
+  "VocabularySuggestOut": {
+    "properties": {
+      "revision": {
+        "title": "Revision",
+        "type": "string"
+      },
+      "suggested": {
+        "default": 0,
+        "title": "Suggested",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "revision"
+    ],
+    "title": "VocabularySuggestOut",
+    "type": "object"
+  },
+  "VocabularyUndoIn": {
+    "properties": {
+      "batch": {
+        "title": "Batch",
+        "type": "string"
+      }
+    },
+    "required": [
+      "batch"
+    ],
+    "title": "VocabularyUndoIn",
+    "type": "object"
+  },
+  "VocabularyUndoOut": {
+    "properties": {
+      "restored": {
+        "default": 0,
+        "title": "Restored",
+        "type": "integer"
+      },
+      "skipped": {
+        "default": [],
+        "items": {
+          "$ref": "#/components/schemas/VocabularyUndoSkipOut"
+        },
+        "title": "Skipped",
+        "type": "array"
+      }
+    },
+    "title": "VocabularyUndoOut",
+    "type": "object"
+  },
+  "VocabularyUndoSkipOut": {
+    "description": "One row the undo could not restore, and the reason - never a silent drop.",
+    "properties": {
+      "id": {
+        "title": "Id",
+        "type": "integer"
+      },
+      "reason": {
+        "title": "Reason",
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "reason"
+    ],
+    "title": "VocabularyUndoSkipOut",
+    "type": "object"
+  }
+}

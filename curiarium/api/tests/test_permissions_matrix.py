@@ -597,8 +597,56 @@ def call_creators(client: TestClient, headers: dict[str, str], ids: Ids, monkeyp
 
 
 def call_systems(client: TestClient, headers: dict[str, str], ids: Ids, monkeypatch: pytest.MonkeyPatch) -> Response:
-    # A static vocabulary from `systems.py`: no rows read, nothing to seed.
+    # The library's CONFIRMED systems: rows read, nothing written, nothing to seed
+    # (a fresh install answers an empty vocabulary, which is the truth).
     return client.get("/systems", headers=headers)
+
+
+def call_vocabulary(client: TestClient, headers: dict[str, str], ids: Ids, monkeypatch: pytest.MonkeyPatch) -> Response:
+    return client.get("/curator/vocabulary", headers=headers)
+
+
+def call_vocabulary_impact(client: TestClient, headers: dict[str, str], ids: Ids, monkeypatch: pytest.MonkeyPatch) -> Response:
+    return client.get("/curator/vocabulary/impact?kind=maker&name=Kestrel+Works", headers=headers)
+
+
+def call_vocabulary_suggest(client: TestClient, headers: dict[str, str], ids: Ids, monkeypatch: pytest.MonkeyPatch) -> Response:
+    # An empty body scopes the run to the whole library; it writes no file and opens
+    # no archive, so it is safe to call once per role per sweep.
+    return client.post("/curator/vocabulary/suggest", json={}, headers=headers)
+
+
+def call_vocabulary_decision(client: TestClient, headers: dict[str, str], ids: Ids, monkeypatch: pytest.MonkeyPatch) -> Response:
+    # An ID that cannot exist: the route is reached and the level enforced, and the
+    # sweep never leaves a confirmed row behind for the next test in the run.
+    return client.post(
+        "/curator/vocabulary/decision",
+        json={"action": "confirm", "kind": "maker", "ids": [987654321]},
+        headers=headers,
+    )
+
+
+def call_vocabulary_undo(client: TestClient, headers: dict[str, str], ids: Ids, monkeypatch: pytest.MonkeyPatch) -> Response:
+    return client.post("/curator/vocabulary/undo", json={"batch": "no-such-batch"}, headers=headers)
+
+
+def call_curator_tunables(client: TestClient, headers: dict[str, str], ids: Ids, monkeypatch: pytest.MonkeyPatch) -> Response:
+    return client.get("/settings/curator", headers=headers)
+
+
+def call_curator_tunables_write(client: TestClient, headers: dict[str, str], ids: Ids, monkeypatch: pytest.MonkeyPatch) -> Response:
+    # An out-of-range floor: the route is reached, the level is enforced, and no
+    # settings row is written for a sweep that is only asking "may this role call it".
+    return client.post(
+        "/settings/curator",
+        json={
+            "placement_min_siblings": 0,
+            "placement_creator_corroboration": 3,
+            "proposal_dominance_threshold": 0.75,
+            "placement_maker_pdf_pages": 48,
+        },
+        headers=headers,
+    )
 
 
 def call_download_zip(client: TestClient, headers: dict[str, str], ids: Ids, monkeypatch: pytest.MonkeyPatch) -> Response:
@@ -1213,6 +1261,13 @@ CALLS: dict[tuple[str, str], CallSpec] = {
     ("GET", "/tags"): call_tags,
     ("GET", "/creators"): call_creators,
     ("GET", "/systems"): call_systems,
+    ("GET", "/curator/vocabulary"): call_vocabulary,
+    ("GET", "/curator/vocabulary/impact"): call_vocabulary_impact,
+    ("POST", "/curator/vocabulary/suggest"): call_vocabulary_suggest,
+    ("POST", "/curator/vocabulary/decision"): call_vocabulary_decision,
+    ("POST", "/curator/vocabulary/undo"): call_vocabulary_undo,
+    ("GET", "/settings/curator"): call_curator_tunables,
+    ("POST", "/settings/curator"): call_curator_tunables_write,
     ("POST", "/download/zip"): call_download_zip,
     ("GET", "/folders"): call_folders,
     ("GET", "/folder/{folder_id}/delete-preview"): call_folder_delete_preview,
@@ -1322,6 +1377,17 @@ EXPECTED_STATUS: dict[tuple[str, str], int] = {
     ("GET", "/tags"): 200,
     ("GET", "/creators"): 200,
     ("GET", "/systems"): 200,
+    # The vocabulary queue: two reads, three CONTRIBUTE decisions and the ADMIN
+    # tunables. The decision and the undo answer 422/404 for a permitted caller and
+    # a row that does not exist, which is the point: the sweep asks "may this role
+    # reach it", and the answer is a permission fact, not a data fact.
+    ("GET", "/curator/vocabulary"): 200,
+    ("GET", "/curator/vocabulary/impact"): 200,
+    ("POST", "/curator/vocabulary/suggest"): 200,
+    ("POST", "/curator/vocabulary/decision"): 422,
+    ("POST", "/curator/vocabulary/undo"): 404,
+    ("GET", "/settings/curator"): 200,
+    ("POST", "/settings/curator"): 422,
     ("POST", "/download/zip"): 200,
     ("GET", "/folders"): 200,
     ("GET", "/folder/{folder_id}/delete-preview"): 200,
@@ -1529,7 +1595,7 @@ def test_a_route_declared_on_the_app_instead_of_a_router_is_caught() -> None:
 
 
 def test_the_matrix_is_the_documented_size() -> None:
-    """The matrix is pinned at 101 routes - 11 public / 38 read / 22 contribute / 12 write / 18 admin.
+    """The matrix is pinned at 108 routes - 11 public / 40 read / 25 contribute / 12 write / 20 admin.
 
     A new route means updating this pin and docs/PERMISSIONS.md together. The
     per-level counts are pinned as well as the total on purpose: a route that
@@ -1565,18 +1631,27 @@ def test_the_matrix_is_the_documented_size() -> None:
     so the total rose 98 -> 99 and read 36 -> 37. Mf-nogz adds the Curator's two
     controls - GET /curator/status (read) and POST /curator/measure (contribute) -
     so the total rose 99 -> 101, read 37 -> 38 and contribute 21 -> 22.
+    Mf-im8f adds the vocabulary queue: two reads (the queue and an impact preview),
+    three CONTRIBUTE decisions (suggest, decision, undo - a decision moves no file,
+    so it sits below WRITE) and two ADMIN tunables routes (GET and POST
+    /settings/curator, because an operator's thresholds are settings like every
+    other). So the total rose 101 -> 108, read 38 -> 40, contribute 22 -> 25 and
+    admin 18 -> 20.
     """
     counts = {
         level: len(keys_at(level))
         for level in (permissions.PUBLIC, permissions.READ, permissions.CONTRIBUTE, permissions.WRITE, permissions.ADMIN)
     }
-    assert len(permissions.ROUTE_PERMISSIONS) == 101, counts
+    # Mf-im8f adds the vocabulary queue and the tunables: five reads (the two queue
+    # reads plus the tunables GET ... ), so the split is spelled out below rather
+    # than guessed at.
+    assert len(permissions.ROUTE_PERMISSIONS) == 108, counts
     assert counts == {
         permissions.PUBLIC: 11,
-        permissions.READ: 38,
-        permissions.CONTRIBUTE: 22,
+        permissions.READ: 40,
+        permissions.CONTRIBUTE: 25,
         permissions.WRITE: 12,
-        permissions.ADMIN: 18,
+        permissions.ADMIN: 20,
     }, counts
 
 

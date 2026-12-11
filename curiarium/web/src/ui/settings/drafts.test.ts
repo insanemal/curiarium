@@ -23,6 +23,20 @@ function cleanInputs(overrides: Partial<DraftInputs> = {}): DraftInputs {
     makerworld: { draft: settings.makerworld.cookie, editing: false },
     thingiverse: { draft: settings.thingiverse.cookie, editing: false },
     storage: { template: "{folder}/{model}", initial: "{folder}/{model}" },
+    curator: {
+      draft: {
+        placement_min_siblings: 3,
+        placement_creator_corroboration: 2,
+        proposal_dominance_threshold: 0.6,
+        placement_maker_pdf_pages: 4,
+      },
+      initial: {
+        placement_min_siblings: 3,
+        placement_creator_corroboration: 2,
+        proposal_dominance_threshold: 0.6,
+        placement_maker_pdf_pages: 4,
+      },
+    },
     ...overrides,
   };
 }
@@ -98,15 +112,56 @@ describe("dirtyDrafts", () => {
     expect(dirtyDrafts(cleanInputs({ role: null, storage }))).toEqual([]);
   });
 
-  it("lists the drafts in section order: network, enrichment, storage", () => {
+  it("counts a Curator tunable for an admin only", () => {
+    const curator = {
+      draft: {
+        placement_min_siblings: 5,
+        placement_creator_corroboration: 2,
+        proposal_dominance_threshold: 0.6,
+        placement_maker_pdf_pages: 4,
+      },
+      initial: {
+        placement_min_siblings: 3,
+        placement_creator_corroboration: 2,
+        proposal_dominance_threshold: 0.6,
+        placement_maker_pdf_pages: 4,
+      },
+    };
+
+    expect(dirtyDrafts(cleanInputs({ role: "admin", curator }))).toEqual([
+      { section: "curator", label: "Curator tunables" },
+    ]);
+    expect(dirtyDrafts(cleanInputs({ role: "editor", curator }))).toEqual([]);
+  });
+
+  it("lists the drafts in section order: network, enrichment, storage, curator", () => {
     const drafts = dirtyDrafts(
       cleanInputs({
         networkDraft: "https://curiarium.local",
         makerworld: { draft: "mw-typed", editing: true },
         storage: { template: "{folder}/{model}/new", initial: "{folder}/{model}" },
+        curator: {
+          draft: {
+            placement_min_siblings: 5,
+            placement_creator_corroboration: 2,
+            proposal_dominance_threshold: 0.6,
+            placement_maker_pdf_pages: 4,
+          },
+          initial: {
+            placement_min_siblings: 3,
+            placement_creator_corroboration: 2,
+            proposal_dominance_threshold: 0.6,
+            placement_maker_pdf_pages: 4,
+          },
+        },
       }),
     );
 
-    expect(drafts.map(draft => draft.section)).toEqual(["network", "enrichment", "storage"]);
+    expect(drafts.map(draft => draft.section)).toEqual([
+      "network",
+      "enrichment",
+      "storage",
+      "curator",
+    ]);
   });
 });

@@ -7,6 +7,7 @@ import ConfirmDialog from "../ConfirmDialog";
 import NotPermitted from "../NotPermitted";
 import AppearanceSection from "./AppearanceSection";
 import ConnectedAppsSection from "./ConnectedAppsSection";
+import CuratorTunablesSection from "./CuratorTunablesSection";
 import { dirtyDrafts, type Draft } from "./drafts";
 import EnrichmentSection from "./EnrichmentSection";
 import ImportsSection from "./ImportsSection";
@@ -18,6 +19,7 @@ import SettingsSectionNav from "./SettingsSectionNav";
 import StorageSection from "./StorageSection";
 import UsersSection from "./UsersSection";
 import { isSection, sectionRow, type Section } from "./types";
+import { useCuratorTunables } from "./useCuratorTunables";
 import { useMountImportSettings } from "./useMountImportSettings";
 import { useStorageSettings } from "./useStorageSettings";
 
@@ -117,6 +119,7 @@ export default function Settings({
 
   const mount = useMountImportSettings({ section, onUnauthorized, enabled: isAdmin });
   const storage = useStorageSettings({ section, onUnauthorized, enabled: isAdmin });
+  const curator = useCuratorTunables({ section, onUnauthorized, enabled: isAdmin });
 
   React.useEffect(() => {
     if (!makerworldEditing) {
@@ -137,6 +140,7 @@ export default function Settings({
     makerworld: { draft: makerworldDraft, editing: makerworldEditing },
     thingiverse: { draft: thingiverseDraft, editing: thingiverseEditing },
     storage: { template: storage.template, initial: storage.initial },
+    curator: { draft: curator.draft, initial: curator.initial },
   });
 
   function updateNetwork(patch: Partial<AppSettings["network"]>): void {
@@ -180,6 +184,7 @@ export default function Settings({
     setThingiverseDraft(settings.thingiverse.cookie || "");
     setThingiverseEditing(!settings.thingiverse.cookie);
     storage.setTemplate(storage.initial);
+    curator.reset();
   }
 
   function confirmExit(): void {
@@ -232,6 +237,9 @@ export default function Settings({
       case "storage":
         if (!isAdmin) return <NotPermitted heading={false} />;
         return <StorageSection storage={storage} onUnauthorized={onUnauthorized} />;
+      case "curator":
+        if (!isAdmin) return <NotPermitted heading={false} />;
+        return <CuratorTunablesSection state={curator} />;
       case "users":
         if (!isAdmin) return <NotPermitted heading={false} />;
         return (

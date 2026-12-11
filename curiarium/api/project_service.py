@@ -32,9 +32,21 @@ from sqlmodel import Session, delete, select
 import audit
 import bulk_service
 import url_utils
+import vocabulary_service
 from db import engine
 from models import Asset, Project, ProjectAsset
 from systems import systems_to_json
+
+
+def _system_aliases(session: Session) -> dict:
+    """The folded alias map this library's CONFIRMED systems fold through.
+
+    The write path is the only place a system is canonicalised, and it used to
+    canonicalise through a three-name table in the wheel (`Mf-im8f`). It now folds
+    through the operator's own vocabulary, so `grim grid` lands as the spelling THEY
+    chose and an install that confirmed nothing folds nothing.
+    """
+    return vocabulary_service.load(session).system_terms()
 
 
 def _now() -> str:
@@ -227,7 +239,7 @@ def _new_project(
         source_url=source_url,
         licence=licence,
         licence_url=licence_url,
-        systems_json=systems_to_json(systems or ()),
+        systems_json=systems_to_json(systems or (), aliases=_system_aliases(session)),
         origin=origin,
         metadata_json="{}" if metadata is None else merge_project_marker(None, metadata),
         created_at=stamp,
@@ -395,7 +407,7 @@ def update_project(
     # edit stages no event (only a real rename does, further down). `None` leaves
     # the column alone (an absent or null field), `[]` is the clear.
     if "systems" in fields and systems is not None:
-        project.systems_json = systems_to_json(systems)
+        project.systems_json = systems_to_json(systems, aliases=_system_aliases(session))
     project.updated_at = _now()
     session.add(project)
     if next_name != previous_name:

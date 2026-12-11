@@ -143,6 +143,13 @@ MFA_STEP_UP = "mfa.step_up"
 MFA_DISABLE = "mfa.disable"
 MFA_RECOVERY_CODES_REGENERATE = "mfa.recovery_codes.regenerate"
 SETTINGS_MFA_REQUIRE_ADMIN_UPDATE = "settings.mfa_require_admin.update"
+# The library's vocabulary (Mf-im8f). One event per DECISION BATCH, carrying the batch
+# id and the `before`/`after` of every row it touched - which is both the audit trail
+# and the undo journal, so an undo is a replay of a record rather than a second guess
+# at what the operator meant.
+VOCABULARY_DECISION = "vocabulary.decision"
+VOCABULARY_UNDO = "vocabulary.undo"
+SETTINGS_CURATOR_UPDATE = "settings.curator.update"
 # The first-run setup window (Mf-lyj2). One row for the administrator row it created
 # plus the break-glass sessions it killed; never a password or a hash.
 FIRST_RUN_SETUP = "first_run.setup"
@@ -211,6 +218,9 @@ ACTIONS: frozenset[str] = frozenset({
     MFA_DISABLE,
     MFA_RECOVERY_CODES_REGENERATE,
     SETTINGS_MFA_REQUIRE_ADMIN_UPDATE,
+    VOCABULARY_DECISION,
+    VOCABULARY_UNDO,
+    SETTINGS_CURATOR_UPDATE,
     FIRST_RUN_SETUP,
     OPERATION_SUBMIT,
     OPERATION_CANCEL,
@@ -490,6 +500,16 @@ ROUTE_ACTIONS: dict[tuple[str, str], tuple[str, ...]] = {
     ("DELETE", "/mfa"): (MFA_DISABLE,),
     ("POST", "/mfa/recovery-codes"): (MFA_RECOVERY_CODES_REGENERATE,),
     ("POST", "/settings/mfa"): (SETTINGS_MFA_REQUIRE_ADMIN_UPDATE,),
+    # The Curator's four placement tunables are ADMIN, like every other settings row,
+    # and the event names what moved so a diff of the audit log answers "who made the
+    # Curator propose this?".
+    ("POST", "/settings/curator"): (SETTINGS_CURATOR_UPDATE,),
+    # Vocabulary decisions are CONTRIBUTE, not WRITE: they move no file. They change
+    # what the Curator may PROPOSE, and a proposal still needs a person to accept it
+    # in the bundle queue, so the destructive act has its own guard one step later.
+    ("POST", "/curator/vocabulary/suggest"): (VOCABULARY_DECISION,),
+    ("POST", "/curator/vocabulary/decision"): (VOCABULARY_DECISION,),
+    ("POST", "/curator/vocabulary/undo"): (VOCABULARY_UNDO,),
     # Operations (Mf-5t30): the three route-carried actions. The runner's own
     # `operation.done`/`operation.failed` rows have no route and are ACTIONS-only.
     ("POST", "/operations"): (OPERATION_SUBMIT,),

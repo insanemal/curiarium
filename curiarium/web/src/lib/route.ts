@@ -15,11 +15,17 @@
 export type LibraryScope = "all" | "unfiled" | "folder";
 
 /** Which review queue is open. Every key here has a queue view; nothing may be
- *  added without one. The operations queue is LAST because `resolveQueue` falls
- *  back to the first visible row, and a key inserted earlier would move every
- *  role's default destination. (`ui/review/queues.ts` imports this type from
- *  here - the key set is part of the URL map.) */
-export type ReviewQueueKey = "bundles" | "imports" | "missing" | "trash" | "operations";
+ *  added without one. New keys are APPENDED, never inserted: `resolveQueue`
+ *  falls back to the first visible row, and a key inserted earlier would move
+ *  every role's default destination. (`ui/review/queues.ts` imports this type
+ *  from here - the key set is part of the URL map.) */
+export type ReviewQueueKey =
+  | "bundles"
+  | "imports"
+  | "missing"
+  | "trash"
+  | "operations"
+  | "vocabulary";
 
 /** The key set as data, so the parser can recognise a queue token without a
  *  second list to keep in step. Order is `QUEUES`' order. */
@@ -29,6 +35,7 @@ export const REVIEW_QUEUE_KEYS: readonly ReviewQueueKey[] = [
   "missing",
   "trash",
   "operations",
+  "vocabulary",
 ];
 
 /**

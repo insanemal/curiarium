@@ -94,9 +94,9 @@ from models import (
 
 API_ROOT = Path(__file__).resolve().parents[1]
 
-ARCHIVE = "import/01_Fates End - Wizard Tower.zip"
-TWIN = "import/01_Fates End - Wizard Tower"
-ARCHIVE_NAME = "01_Fates End - Wizard Tower.zip"
+ARCHIVE = "import/01_Mireglass - Wizard Tower.zip"
+TWIN = "import/01_Mireglass - Wizard Tower"
+ARCHIVE_NAME = "01_Mireglass - Wizard Tower.zip"
 SOURCE_DIR = f"{TWIN}/_source"
 FILED = f"{SOURCE_DIR}/{ARCHIVE_NAME}"
 PAYLOAD_ROOT = "01_Wizard"
@@ -467,7 +467,7 @@ def test_the_four_steps_run_in_order_and_leave_the_tree_the_review_promised(
     rows = projects()
     assert len(rows) == 1
     created = rows[0]
-    assert created.name == "01_Fates End - Wizard Tower"
+    assert created.name == "01_Mireglass - Wizard Tower"
     held = members(created.id)
     assert len(held) == 20
     assert held == {
@@ -1231,14 +1231,18 @@ def test_the_deleted_route_is_reconciled_in_every_count() -> None:
     ROUTE_ACTIONS 44, EXEMPT 15, WORKFLOWS 10: a GET is never audited, so only
     one permission row and one path entry moved.
     """
-    assert len(permissions.ROUTE_PERMISSIONS) == 101
+    # Mf-im8f adds the vocabulary queue (two reads, three contribute) and the
+    # Curator's tunables (two admin), so 108 = 101 + 7, and its three new actions
+    # (vocabulary.decision, vocabulary.undo, settings.curator.update) plus the four
+    # routes that carry them take the audit tally to 60 / 47.
+    assert len(permissions.ROUTE_PERMISSIONS) == 108
     by_level: dict[str, int] = {}
     for level in permissions.ROUTE_PERMISSIONS.values():
         by_level[level] = by_level.get(level, 0) + 1
-    assert by_level == {"public": 11, "read": 38, "contribute": 22, "write": 12, "admin": 18}
-    assert sum(1 for method, _path in permissions.ROUTE_PERMISSIONS if method == "GET") == 42
-    assert len(audit.ACTIONS) == 57
-    assert len(audit.ROUTE_ACTIONS) == 43
+    assert by_level == {"public": 11, "read": 40, "contribute": 25, "write": 12, "admin": 20}
+    assert sum(1 for method, _path in permissions.ROUTE_PERMISSIONS if method == "GET") == 45
+    assert len(audit.ACTIONS) == 60
+    assert len(audit.ROUTE_ACTIONS) == 47
     assert len(audit.EXEMPT_ROUTES) == 16
     assert operations_service.WORKFLOWS == (
         "create-project",
@@ -1502,7 +1506,7 @@ def test_a_folder_the_detector_made_answers_the_archive_workflow(
     register_archive()
     with Session(engine) as session:
         foreign = Project(
-            name="Fates End - Wizard Tower",
+            name="Mireglass - Wizard Tower",
             metadata_json=json.dumps(
                 {"_bundle": {"key": TWIN, "detector": "engine:one-project", "rel_dir": TWIN}}
             ),
@@ -1516,7 +1520,7 @@ def test_a_folder_the_detector_made_answers_the_archive_workflow(
     plan = plan_extract(client)
     assert plan["steps"] == []
     assert plan["review"]["existing_project_id"] == foreign_id
-    assert plan["review"]["existing_project_name"] == "Fates End - Wizard Tower"
+    assert plan["review"]["existing_project_name"] == "Mireglass - Wizard Tower"
     assert projects()[0].id == foreign_id
 
 
@@ -1622,7 +1626,7 @@ def test_the_typed_name_is_trimmed_and_whitespace_falls_back_to_the_twin(
     assert typed["review"]["projects"][0]["name"] == "Wizard v5.4"
 
     blank = plan_extract(client, name="   ")
-    assert blank["review"]["projects"][0]["name"] == "01_Fates End - Wizard Tower"
+    assert blank["review"]["projects"][0]["name"] == "01_Mireglass - Wizard Tower"
 
 
 def test_a_selection_that_names_an_entry_the_archive_does_not_hold_is_a_400(

@@ -28,6 +28,45 @@ export type StorageSettings = {
   skipped: number;
 };
 
+/**
+ * The four numbers the Curator's placement rules read, all required on the wire
+ * so a save replaces the whole set instead of half of it.
+ */
+export type CuratorTunables = {
+  placement_min_siblings: number;
+  placement_creator_corroboration: number;
+  proposal_dominance_threshold: number;
+  placement_maker_pdf_pages: number;
+};
+
+/** The tunables plus what the Settings screen prints beside each field: the
+ *  shipped default and the one sentence saying what the number decides. */
+export type CuratorTunablesOut = CuratorTunables & {
+  defaults: CuratorTunables;
+  evidence: Record<keyof CuratorTunables, string>;
+};
+
+export async function getCuratorTunables(): Promise<CuratorTunablesOut> {
+  const res = await fetch(`${apiBase()}/settings/curator`, { headers: authHeaders() });
+  assertOk(res, "Failed to load the Curator's tunables");
+  return res.json();
+}
+
+export async function updateCuratorTunables(
+  tunables: CuratorTunables,
+): Promise<CuratorTunablesOut> {
+  const res = await fetch(`${apiBase()}/settings/curator`, {
+    method: "POST",
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(tunables),
+  });
+  if (res.status === 401) throw new UnauthorizedError();
+  if (!res.ok) {
+    throw new Error(await readErrorMessage(res, "Failed to save the Curator's tunables"));
+  }
+  return res.json();
+}
+
 export async function getMountImportSettings(): Promise<MountImportSettings> {
   const res = await fetch(`${apiBase()}/settings/mount-import`, { headers: authHeaders() });
   assertOk(res, "Failed to load mount import settings");

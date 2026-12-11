@@ -33,6 +33,7 @@ import curator_cache
 import curator_scratch
 import library_scan
 import proposal_engine
+import vocabulary_service
 from config import (
     CURATOR_PASS_ARCHIVES,
     CURATOR_PASS_PEEK_BYTES,
@@ -138,6 +139,19 @@ def _unqualify(scope: str, storage: str) -> str:
     if storage.startswith(scope + "/"):
         return storage[len(scope) + 1 :]
     return storage
+
+
+def _reader_stamp(tunables) -> str:
+    """The reader surface an archive's evidence was read under, as one digest.
+
+    `proposal_engine.doc_reader_surface()` captures the shipped reader tables; this
+    replaces the maker page cap with the operator's EFFECTIVE value, because that is
+    the one reader cap a library may move. Every other key is the build's.
+    """
+    surface = proposal_engine.doc_reader_surface()
+    surface["PLACEMENT_MAKER_PDF_PAGES"] = int(tunables.maker_pdf_pages)
+    canonical = json.dumps(surface, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def _zip_identity(path: Path) -> Tuple[int, int, str]:
@@ -264,8 +278,26 @@ class _Pass:
             "curator_version": int(proposal_engine.CURATOR_VERSION),
             "doc_reader_version": int(proposal_engine.DOC_READER_VERSION),
             "rule_set_stamp": str(proposal_engine.RULE_SET_STAMP),
+            # Two axes, not one: a MAKER edit re-decides from cached facts (zero
+            # peeks), while a SYSTEM edit re-reads local documents (zero archive
+            # opens). Both are revisions of the operator's vocabulary, which is why
+            # the engine reads neither - the pass builds the arguments below.
             "vocab_revision": int(curator_cache.vocab_revision()),
+            "system_vocab_revision": int(curator_cache.system_vocab_revision()),
         }
+        # The engine's two ARGUMENTS for the whole pass, loaded ONCE: which makers and
+        # systems THIS library confirmed, and the four numbers its operator set.
+        # Nothing library-specific is read from the engine's source.
+        with self._session_for_vocabulary() as vocabulary_session:
+            self.library = vocabulary_service.load(vocabulary_session)
+        self.tunables = vocabulary_service.tunables()
+        # The whole reader surface, as one digest, WITH the operator's effective cap
+        # in place of the shipped default: a cap move is not a version move but it IS
+        # a different answer to "what can a peek find", so an archive row carries the
+        # surface it was read under and a mismatch re-peeks. The module's own surface
+        # digest cannot do this job - the maker page cap is a SETTING now, so that
+        # digest would never move and a raised cap would silently do nothing.
+        self.reader_stamp = _reader_stamp(self.tunables)
         self._pending = 0
         self._cache: Dict[str, dict] = {}
         self._archives: Dict[str, dict] = {}
@@ -285,6 +317,15 @@ class _Pass:
         # Archive paths whose identity or reader moved, so their pairing/decision
         # cannot be reused. Empty is the normal nightly case.
         self._archive_changed: set = set()
+
+    def _session_for_vocabulary(self) -> Session:
+        """A short read session for the vocabulary, never the pass's own.
+
+        The pass opens its session inside `run()`; the vocabulary is read before that
+        so an unreadable or empty vocabulary cannot leave a half-open transaction
+        behind. One query per table, then closed.
+        """
+        return Session(engine)
 
     # -- cache helpers -----------------------------------------------------
     def _load_cache(self, session: Session) -> None:
@@ -349,6 +390,7 @@ class _Pass:
                     facts,
                     self._project_keys,
                     git_timeout=bundle_service.GIT_PROBE_TIMEOUT,
+                    tunables=self.tunables,
                 )
             candidate = self._candidate_from_facts(decision, facts, options)
             if candidate is not None:
@@ -377,7 +419,8 @@ class _Pass:
             self._peek_required.add(rel)
         started = time.monotonic()
         facts = proposal_engine.measure(
-            str(absolute), _qualify(self.scope, rel), max_entries=self.max_entries
+            str(absolute), _qualify(self.scope, rel), max_entries=self.max_entries,
+            library=self.library,
         )
         elapsed = time.monotonic() - started
         self.stats.measured += 1
@@ -388,7 +431,8 @@ class _Pass:
             self._write_stub(session, storage_path, rel, fp, stat, facts=None, reading=bundle_service.REFUSAL_TRUNCATED, seconds=elapsed)
             return bundle_service.REFUSAL_TRUNCATED, None
         options, _reasons, _repo = proposal_engine.propose(
-            facts, self._project_keys, git_timeout=bundle_service.GIT_PROBE_TIMEOUT
+            facts, self._project_keys, git_timeout=bundle_service.GIT_PROBE_TIMEOUT,
+            tunables=self.tunables,
         )
         reading = self._reading_of(options)
         self._readings[rel] = reading
@@ -494,6 +538,7 @@ class _Pass:
             doc_reader_version=self.stamps["doc_reader_version"],
             rule_set_stamp=self.stamps["rule_set_stamp"],
             vocab_revision=self.stamps["vocab_revision"],
+            system_vocab_revision=self.stamps["system_vocab_revision"],
             fingerprint=fp,
             mtime_ns=stat.mtime_ns.get(rel, 0),
             entries=stat.entries.get(rel, 0),
@@ -604,6 +649,12 @@ class _Pass:
                 continue
             ext = str(row.get("ext") or os.path.splitext(storage_path)[1].lower())
             if ext in proposal_engine.reader_upgrade_exts(recorded, current):
+                continue
+            # The version moves without a peek ONLY when the reader SURFACE it was
+            # peeked under is the current one. A cap move is not a version move but it
+            # still makes the evidence stale, and stamping it here would silence the
+            # re-peek `_archive_needs_peek` is about to ask for.
+            if str(row.get("reader_stamp") or "") != self.reader_stamp:
                 continue
             curator_cache.upsert_archive(session, path=storage_path, doc_reader_version=current)
             self._archives[storage_path] = {**row, "doc_reader_version": current, "path": storage_path}
@@ -860,7 +911,15 @@ class _Pass:
                 return False
             candidate = candidate_from_decision(decision)
             if candidate is not None:
-                candidate = replace(candidate, key=rel, rel=_qualify(self.scope, rel))
+                # Mf-53i2: `key=rel` ONLY. The MEASURE path (`_finish_archives`)
+                # stores `rel` walk-relative, so qualifying it here wrote the SAME
+                # archive under two shapes depending on which path reached it: a
+                # scoped curator-only bump then changed `/candidate/rel` - and only
+                # that - in every archive's decision JSON, churning every
+                # `decision_digest` and appending a spurious assessment row per
+                # archive. An unscoped pass never showed it because
+                # `_qualify("", rel) == rel`.
+                candidate = replace(candidate, key=rel, rel=rel)
                 # A curator/rule/vocab change re-decides the archive's options from
                 # its cached facts; it still opens nothing.
                 if curator_cache.freshness(
@@ -962,7 +1021,9 @@ class _Pass:
                 self._refusals[rel] = bundle_service.REFUSAL_UNREADABLE_ARCHIVE
                 self._archive_decision(session, rel=rel, stat=stat, reading=bundle_service.REFUSAL_UNREADABLE_ARCHIVE)
                 continue
-            facts = proposal_engine.measure_archive(str(absolute), _qualify(self.scope, rel))
+            facts = proposal_engine.measure_archive(
+                str(absolute), _qualify(self.scope, rel), library=self.library
+            )
             options, _reasons = proposal_engine.propose_archive(facts)
             top = options[0] if options else None
             if top is None or top.shape not in bundle_service.ARCHIVE_CREATABLE_SHAPES:
@@ -1093,7 +1154,11 @@ class _Pass:
         if recorded != current:
             ext = str(row.get("ext") or os.path.splitext(storage_path)[1].lower())
             return ext in proposal_engine.reader_upgrade_exts(recorded, current)
-        return False
+        # The CAP axis: a reader cap (the maker document page count) changes what a
+        # peek can find without changing what a FORMAT is, so the version alone would
+        # let a raised page cap do nothing. The stamp is the whole reader surface,
+        # and it is empty for every pre-022 row - which re-peeks exactly once.
+        return str(row.get("reader_stamp") or "") != self.reader_stamp
 
     def _peek(self, session: Session, stat: curator_cache.TreeStat) -> None:
         """Peek exactly the archives whose own evidence is stale, one row at a time.
@@ -1122,7 +1187,8 @@ class _Pass:
             only = frozenset(str(Path(bundle_service.STORAGE) / path) for path in pending)
             started = time.monotonic()
             harvest = proposal_engine.harvest_documents(
-                target, self._harvest_cache, only=only, scratch=self.scratch
+                target, self._harvest_cache, only=only, scratch=self.scratch,
+                library=self.library, tunables=self.tunables,
             )
             elapsed = round(time.monotonic() - started, 4)
             self.stats.archives_opened += int(harvest.get("opened") or 0)
@@ -1156,6 +1222,10 @@ class _Pass:
                 if block.get("stamped"):
                     payload["read_at"] = self.now
                     payload["doc_reader_version"] = self.stamps["doc_reader_version"]
+                    # The reader SURFACE this evidence was read under, so a later cap
+                    # move (the maker page count) is visible to `_archive_needs_peek`
+                    # even though no version number moved.
+                    payload["reader_stamp"] = self.reader_stamp
                 # Not stamped means this host has no backend for the format: no
                 # `read_at`, no version, so the next pass retries at ~zero cost.
                 self.stats.repeeked += 1

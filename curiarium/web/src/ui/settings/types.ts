@@ -7,6 +7,7 @@ import {
   Palette,
   Plug,
   ShieldCheck,
+  Tags,
   Users,
   type LucideIcon,
 } from "lucide-react";
@@ -19,6 +20,7 @@ export type Section =
   | "apps"
   | "network"
   | "storage"
+  | "curator"
   | "enrichment"
   | "imports"
   | "sessions"
@@ -36,6 +38,7 @@ export const SECTIONS: readonly Section[] = [
   "apps",
   "network",
   "storage",
+  "curator",
   "enrichment",
   "imports",
   "sessions",
@@ -130,6 +133,15 @@ export const SECTION_ROWS: readonly SectionRow[] = [
     summary: "How new files are laid out on disk, and snapshots",
     subtitle: "Choose how managed model files are organized on disk.",
     icon: FolderTree,
+    adminOnly: true,
+  },
+  {
+    group: "Library & imports",
+    token: "curator",
+    label: "Curator tunables",
+    summary: "How the Curator names makers and systems",
+    subtitle: "Thresholds the Curator uses when it proposes a maker or system.",
+    icon: Tags,
     adminOnly: true,
   },
   {

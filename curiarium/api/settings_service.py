@@ -1,8 +1,10 @@
 import logging
+from dataclasses import dataclass
 from typing import Optional
 
 from sqlmodel import Session
 
+import config
 from db import engine
 
 # `mfa` imports `auth` only, and `auth` imports neither this module nor `db`, so
@@ -166,3 +168,167 @@ def get_mfa_require_admin(default: bool = False) -> bool:
 
 def set_mfa_require_admin(value: bool, *, session: Optional[Session] = None) -> None:
     set_bool_setting(MFA_REQUIRE_ADMIN_KEY, value, session=session)
+
+
+# --- the Curator's four placement tunables (Mf-im8f) -------------------------
+#
+# Stored, not hardcoded: the numbers were measured on one operator's mount, so they
+# are DEFAULTS this build ships and every library may move them. One key each, so a
+# settings row is a row and not a JSON blob an operator cannot see in a diff.
+CURATOR_MIN_SIBLINGS_KEY = "curator.placement_min_siblings"
+CURATOR_CREATOR_CORROBORATION_KEY = "curator.placement_creator_corroboration"
+CURATOR_DOMINANCE_THRESHOLD_KEY = "curator.proposal_dominance_threshold"
+CURATOR_MAKER_PDF_PAGES_KEY = "curator.placement_maker_pdf_pages"
+
+
+@dataclass(frozen=True)
+class TunableSpec:
+    """One tunable: its key, its shipped default, its bounds and WHY it exists.
+
+    `evidence` is printed BESIDE the control, because a bare number in a settings
+    form is a law the operator has to guess at. Each sentence says what the engine
+    does with the number and what the default was measured on, so raising it is a
+    decision rather than a fiddle.
+    """
+
+    key: str
+    field: str
+    default: object
+    minimum: object
+    maximum: object
+    integral: bool
+    label: str
+    evidence: str
+
+    def valid(self, value: object) -> bool:
+        """Whether `value` is a legal setting for this tunable."""
+        if isinstance(value, bool):
+            return False
+        if self.integral:
+            if not isinstance(value, int):
+                return False
+        else:
+            if not isinstance(value, (int, float)):
+                return False
+        return self.minimum <= value <= self.maximum
+
+
+CURATOR_TUNABLES: tuple[TunableSpec, ...] = (
+    TunableSpec(
+        key=CURATOR_MIN_SIBLINGS_KEY,
+        field="placement_min_siblings",
+        default=int(config.CURATOR_PLACEMENT_MIN_SIBLINGS),
+        minimum=1,
+        maximum=100,
+        integral=True,
+        label="Sibling floor",
+        evidence=(
+            "How many distinct drops must share a name before the Curator suggests it as "
+            "a maker. The default 3 was measured: a name shared by three drops is "
+            "evidence, a name shared by two is a coincidence. Lower it on a small library "
+            "and part names start looking like makers."
+        ),
+    ),
+    TunableSpec(
+        key=CURATOR_CREATOR_CORROBORATION_KEY,
+        field="placement_creator_corroboration",
+        default=int(config.CURATOR_PLACEMENT_CREATOR_CORROBORATION),
+        minimum=1,
+        maximum=100,
+        integral=True,
+        label="Creator corroboration",
+        evidence=(
+            "How many rows must share a creator before the creator counts as a maker "
+            "rather than a credit line on one project. The default 3 is the body-of-work "
+            "floor; at 1 every credit becomes a folder."
+        ),
+    ),
+    TunableSpec(
+        key=CURATOR_DOMINANCE_THRESHOLD_KEY,
+        field="proposal_dominance_threshold",
+        default=float(config.CURATOR_PROPOSAL_DOMINANCE_THRESHOLD),
+        minimum=0.01,
+        maximum=0.99,
+        integral=False,
+        label="Dominance threshold",
+        evidence=(
+            "The share of a folder's models one child must hold before 'one project' wins "
+            "the ranking. The default 0.75 is the measured packaging pattern; raise it and "
+            "a collection whose largest child holds most of the models reads as one "
+            "product."
+        ),
+    ),
+    TunableSpec(
+        key=CURATOR_MAKER_PDF_PAGES_KEY,
+        field="placement_maker_pdf_pages",
+        default=int(config.CURATOR_PLACEMENT_MAKER_PDF_PAGES),
+        minimum=1,
+        maximum=500,
+        integral=True,
+        label="Maker document pages",
+        evidence=(
+            "How many pages of a PDF the Curator reads while looking for a maker line. "
+            "The default 48 covers the instruction sheets whose maker sits on the last "
+            "page. Raising it RE-READS archives (budgeted and resumable), because this is "
+            "a reading cap, not a decision rule."
+        ),
+    ),
+)
+
+_CURATOR_BY_FIELD = {spec.field: spec for spec in CURATOR_TUNABLES}
+
+
+def get_curator_tunables() -> dict:
+    """The four effective values, each read from its own row with its default fallback.
+
+    A stored value that no longer parses (an operator edited the database) falls back
+    to the default rather than raising inside a pass: a bad row must not stop the
+    Curator, and the fallback is the number this build ships.
+    """
+    values: dict = {}
+    for spec in CURATOR_TUNABLES:
+        raw = get_setting(spec.key)
+        value: object = spec.default
+        if raw is not None:
+            try:
+                value = int(raw) if spec.integral else float(raw)
+            except (TypeError, ValueError):
+                value = spec.default
+        if not spec.valid(value):
+            value = spec.default
+        values[spec.field] = value
+    return values
+
+
+def curator_tunables_out() -> dict:
+    """The GET body: each value, its default and the sentence beside it."""
+    values = get_curator_tunables()
+    return {
+        **values,
+        "defaults": {spec.field: spec.default for spec in CURATOR_TUNABLES},
+        "evidence": {spec.field: spec.evidence for spec in CURATOR_TUNABLES},
+    }
+
+
+def set_curator_tunables(values: dict, *, session: Optional[Session] = None) -> dict:
+    """Validate and store every tunable; the caller commits.
+
+    Raises `ValueError` with the field name when a value is out of bounds, so the
+    route can turn it into a 422 naming the control the operator touched. Validation
+    lives HERE as well as in the route because a service is the last place a bad
+    number can be stopped before it decides where a library's files go.
+    """
+    validated: dict = {}
+    for spec in CURATOR_TUNABLES:
+        if spec.field not in values:
+            raise ValueError(f"{spec.field} is required")
+        value = values[spec.field]
+        if not spec.valid(value):
+            raise ValueError(
+                f"{spec.field} must be {'an integer' if spec.integral else 'a number'} "
+                f"between {spec.minimum} and {spec.maximum}"
+            )
+        validated[spec.field] = value
+    for spec in CURATOR_TUNABLES:
+        set_setting(spec.key, str(validated[spec.field]), session=session)
+    return validated

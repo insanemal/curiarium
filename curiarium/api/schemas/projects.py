@@ -35,7 +35,10 @@ class ProjectIn(BaseModel):
   licence: Optional[str] = None
   licence_url: Optional[str] = None
   # Catalogue compatibility, never the maker and never a tag: a multi-valued
-  # vocabulary (`systems.SYSTEMS`) about what the contents plug into.
+  # vocabulary about what the contents plug into, drawn from THIS library's
+  # confirmed `system` rows (`GET /systems`). A fresh install has none, so the
+  # field starts empty and the operator's own names are the only vocabulary there
+  # is - there is no table in the wheel to fall back on (`Mf-im8f`).
   systems: Optional[List[str]] = None
   # The DB CHECK in migration 007 already refuses any other value; this keeps the
   # 422 at the edge instead of letting an invalid insert reach the constraint.
@@ -121,9 +124,13 @@ class ProjectRemovalOut(BaseModel):
 class SystemsOut(BaseModel):
   """The served system vocabulary: the edit dialog's suggestion source.
 
-  `canonical` is `systems.SYSTEMS` and `aliases` is `systems.SYSTEM_ALIASES`, so
-  the client's suggestions come from the one table the write path folds over
-  instead of a hand-written copy that could drift from it.
+  Since `Mf-im8f` this is THIS LIBRARY's confirmed vocabulary - the rows in its
+  `system` table - not a table in the wheel. `canonical` is the operator's display
+  spelling of each confirmed system, in casefold order, and `aliases` maps every
+  folded spelling the write path folds (the canonical keys AND the operator's own
+  aliases) to that display spelling, which is what the client needs to suggest
+  from. A fresh install serves `{"canonical": [], "aliases": {}}`, because nobody
+  has told that library what it holds.
   """
 
   canonical: List[str] = []

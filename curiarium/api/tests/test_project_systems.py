@@ -1,10 +1,16 @@
 """The project SYSTEM list over HTTP: create, patch, listing, vocabulary and refusals.
 
-A project's `systems` is catalogue compatibility metadata (DragonLock, OpenForge,
-...), multi-valued and separate from the maker and the tag. These tests prove
-the write path canonicalises once (aliases fold, unknowns survive, blanks
-vanish), the read path carries what is stored, and a systems edit is the same
-non-destructive class as a rename.
+A project's `systems` is catalogue compatibility metadata (Kestrel Grid, Ember
+Tiles, ...), multi-valued and separate from the maker and the tag. These tests
+prove the write path canonicalises once (the operator's aliases fold, unknowns
+survive, blanks vanish), the read path carries what is stored, and a systems edit
+is the same non-destructive class as a rename.
+
+Which systems a library HAS is that library's data (`Mf-im8f`): a fresh install
+knows none, and `GET /systems` serves the rows the operator confirmed rather than
+a static table in `systems.py`. Every folding test therefore CONFIRMS a system
+first, through `POST /curator/vocabulary/decision`, exactly as the UI does - the
+write path folds over the confirmed vocabulary and nothing else.
 
 They also pin the pydantic contract at the edge: an unknown key is a 422, not a
 silently ignored typo, and `systems: null` leaves the column alone while `[]`
@@ -27,6 +33,7 @@ import pytest
 from argon2 import PasswordHasher
 from fastapi.testclient import TestClient
 from httpx import Response
+from sqlalchemy import text
 from sqlmodel import Session, delete, select
 
 import accounts
@@ -34,12 +41,13 @@ import asset_file_service
 import asset_service
 import audit
 import bundle_service
+import curator_cache
 import db
 import library_scan
 import login_throttle as login_throttle_module
 import main
 import settings_service
-import systems
+import vocabulary_service
 from db import engine
 from migrations import run_migrations
 from models import Asset, AssetFile, AuditEvent, Folder, MfaRecoveryCode, Project, ProjectAsset, User, UserSession
@@ -52,6 +60,21 @@ BREAK_GLASS = {"username": "admin", "password": "super-secret"}
 
 
 # --- harness ----------------------------------------------------------------
+
+
+def clear_vocabulary() -> None:
+    """A FRESH install's vocabulary: no confirmed maker, no confirmed system.
+
+    The rows are this library's data (`Mf-im8f`) and the database is shared by the
+    whole run, so a row another test confirmed would be this test's vocabulary.
+    Both memoised views of it are dropped beside the rows for the same reason.
+    """
+    with Session(engine) as session:
+        session.execute(text("DELETE FROM system"))
+        session.execute(text("DELETE FROM maker"))
+        session.commit()
+    curator_cache.invalidate_vocab_revision()
+    vocabulary_service.invalidate_current()
 
 
 def truncate_accounts() -> None:
@@ -93,6 +116,7 @@ def isolated_storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(asset_file_service, "STORAGE", storage)
     monkeypatch.setattr(bundle_service, "STORAGE", storage)
     run_migrations(engine)
+    clear_vocabulary()
     template_before = settings_service.get_storage_template()
     with Session(engine) as session:
         projects_before = {project.id for project in session.exec(select(Project))}
@@ -119,6 +143,7 @@ def isolated_storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
             if folder.id not in folders_before:
                 session.delete(folder)
         session.commit()
+    clear_vocabulary()
 
 
 @pytest.fixture()
@@ -208,21 +233,44 @@ def ok(response: Response) -> Response:
     return response
 
 
+def confirm_system(
+    client: TestClient, admin: Actor, canonical: str, aliases: tuple[str, ...] = ()
+) -> dict:
+    """Confirm one system, the way the UI does: one `add` decision, one row.
+
+    `aliases` is what makes a second spelling fold: the write path folds over the
+    operator's confirmed vocabulary, so a spelling the operator did not confirm is
+    an unknown and survives as typed.
+    """
+    response = client.post(
+        "/curator/vocabulary/decision",
+        json={
+            "action": "add",
+            "kind": "system",
+            "canonical_name": canonical,
+            "aliases": list(aliases),
+        },
+        headers=bearer(admin.token),
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
 # --- AC-2: the round trip -----------------------------------------------------
 
 
 def test_a_systems_round_trip_replaces_and_clears(client: TestClient, admin: Actor) -> None:
     headers = bearer(admin.token)
-    project = create_project(client, headers, systems=["DragonLock", "OpenForge"])
-    assert project["systems"] == ["DragonLock", "OpenForge"]
+    project = create_project(client, headers, systems=["Kestrel Grid", "Ember Tiles"])
+    assert project["systems"] == ["Kestrel Grid", "Ember Tiles"]
     project_id = project["id"]
 
-    replaced = ok(client.patch(f"/project/{project_id}", json={"systems": ["TerraTiles", "DragonLock"]}, headers=headers))
-    assert replaced.json()["systems"] == ["TerraTiles", "DragonLock"]
+    replaced = ok(client.patch(f"/project/{project_id}", json={"systems": ["Hollow Floor", "Kestrel Grid"]}, headers=headers))
+    assert replaced.json()["systems"] == ["Hollow Floor", "Kestrel Grid"]
 
     listing = ok(client.get("/projects", headers=headers)).json()
     row = next(entry for entry in listing if entry["id"] == project_id)
-    assert row["systems"] == ["TerraTiles", "DragonLock"]
+    assert row["systems"] == ["Hollow Floor", "Kestrel Grid"]
 
     cleared = ok(client.patch(f"/project/{project_id}", json={"systems": []}, headers=headers))
     assert cleared.json()["systems"] == []
@@ -234,11 +282,15 @@ def test_a_systems_round_trip_replaces_and_clears(client: TestClient, admin: Act
 
 def test_three_spellings_of_one_system_store_exactly_one_canonical_name(client: TestClient, admin: Actor) -> None:
     headers = bearer(admin.token)
-    project = create_project(client, headers, systems=["Dragonlock", "dragon lock", "DragonLock"])
+    # The operator's own alias: without it the write path folds nothing, because a
+    # fresh install has no vocabulary (`Mf-im8f`).
+    confirm_system(client, admin, "Kestrel Grid", aliases=("KestrelGrid",))
 
-    assert project["systems"] == ["DragonLock"]
+    project = create_project(client, headers, systems=["KestrelGrid", "kestrel grid", "Kestrel Grid"])
+
+    assert project["systems"] == ["Kestrel Grid"]
     # The RAW column, not just the served body: exactly one entry, already folded.
-    assert json.loads(stored_systems(project["id"])) == ["DragonLock"]
+    assert json.loads(stored_systems(project["id"])) == ["Kestrel Grid"]
 
 
 # --- AC-4: an unknown survives -----------------------------------------------
@@ -246,9 +298,17 @@ def test_three_spellings_of_one_system_store_exactly_one_canonical_name(client: 
 
 def test_an_unknown_system_survives_tidied_and_is_not_folded_into_a_known_one(client: TestClient, admin: Actor) -> None:
     headers = bearer(admin.token)
-    project = create_project(client, headers, systems=["  My   Homebrew  Set ", "openforge"])
+    confirm_system(client, admin, "Ember Tiles")
 
-    assert project["systems"] == ["My Homebrew Set", "OpenForge"]
+    project = create_project(
+        client,
+        headers,
+        systems=["  My   Homebrew  Set ", "ember tiles", "Ember Tiles Custom"],
+    )
+
+    # The confirmed spelling folds; the two ghosts do not, and neither is mangled
+    # towards a neighbour the operator did name.
+    assert project["systems"] == ["My Homebrew Set", "Ember Tiles", "Ember Tiles Custom"]
 
 
 # --- AC-7: a viewer cannot write -------------------------------------------------
@@ -257,12 +317,12 @@ def test_an_unknown_system_survives_tidied_and_is_not_folded_into_a_known_one(cl
 def test_a_viewer_may_not_patch_systems_and_the_column_is_unchanged(
     client: TestClient, admin: Actor, viewer: Actor
 ) -> None:
-    project = create_project(client, bearer(admin.token), systems=["DragonLock"])
+    project = create_project(client, bearer(admin.token), systems=["Kestrel Grid"])
     before = stored_systems(project["id"])
 
     refused = client.patch(
         f"/project/{project['id']}",
-        json={"systems": ["OpenForge"]},
+        json={"systems": ["Ember Tiles"]},
         headers=bearer(viewer.token),
     )
 
@@ -294,13 +354,13 @@ def test_a_misspelt_systems_key_is_422_on_patch_and_post(client: TestClient, adm
 
 def test_an_explicit_null_leaves_the_column_alone(client: TestClient, admin: Actor) -> None:
     headers = bearer(admin.token)
-    project = create_project(client, headers, systems=["DragonLock"])
-    assert stored_systems(project["id"]) == '["DragonLock"]'
+    project = create_project(client, headers, systems=["Kestrel Grid"])
+    assert stored_systems(project["id"]) == '["Kestrel Grid"]'
 
     response = ok(client.patch(f"/project/{project['id']}", json={"systems": None}, headers=headers))
 
-    assert response.json()["systems"] == ["DragonLock"]
-    assert stored_systems(project["id"]) == '["DragonLock"]'
+    assert response.json()["systems"] == ["Kestrel Grid"]
+    assert stored_systems(project["id"]) == '["Kestrel Grid"]'
 
 
 # --- AC-10: audit coverage ----------------------------------------------------
@@ -308,10 +368,10 @@ def test_an_explicit_null_leaves_the_column_alone(client: TestClient, admin: Act
 
 def test_a_systems_only_patch_stages_no_audit_event(client: TestClient, admin: Actor) -> None:
     headers = bearer(admin.token)
-    project = create_project(client, headers, systems=["DragonLock"])
+    project = create_project(client, headers, systems=["Kestrel Grid"])
     before = audit_events_for(project["id"])
 
-    ok(client.patch(f"/project/{project['id']}", json={"systems": ["OpenForge"]}, headers=headers))
+    ok(client.patch(f"/project/{project['id']}", json={"systems": ["Ember Tiles"]}, headers=headers))
 
     assert audit_events_for(project["id"]) == before
     assert before == []
@@ -325,16 +385,32 @@ def test_the_patch_route_is_audit_covered_as_a_rename() -> None:
 # --- GET /systems: the served vocabulary --------------------------------------
 
 
-def test_the_vocabulary_is_the_table_the_write_path_folds_over(client: TestClient, admin: Actor) -> None:
+def test_a_fresh_install_serves_an_empty_vocabulary(client: TestClient, admin: Actor) -> None:
+    """Nobody has told this library what it holds, so it suggests nothing.
+
+    Mutation: seed a static table in `systems.py` and every install inherits one
+    operator's library as its own vocabulary (`Mf-im8f`).
+    """
     body = ok(client.get("/systems", headers=bearer(admin.token))).json()
 
-    assert body["canonical"] == list(systems.SYSTEMS)
-    assert body["aliases"] == dict(systems.SYSTEM_ALIASES)
+    assert body == {"canonical": [], "aliases": {}}
+
+
+def test_a_confirmed_system_is_what_the_vocabulary_serves(client: TestClient, admin: Actor) -> None:
+    """The served vocabulary is this library's CONFIRMED rows, aliases included."""
+    confirm_system(client, admin, "Kestrel Grid", aliases=("KestrelGrid",))
+
+    body = ok(client.get("/systems", headers=bearer(admin.token))).json()
+
+    assert body["canonical"] == ["Kestrel Grid"], body
+    # The alias map is folded spelling -> display spelling: what the write path
+    # folds a second spelling with.
+    assert body["aliases"] == {"kestrel grid": "Kestrel Grid", "kestrelgrid": "Kestrel Grid"}, body
 
 
 def test_a_viewer_may_read_the_vocabulary(client: TestClient, viewer: Actor) -> None:
     body = ok(client.get("/systems", headers=bearer(viewer.token))).json()
-    assert body["canonical"] == list(systems.SYSTEMS)
+    assert body == {"canonical": [], "aliases": {}}
 
 
 def test_an_unauthenticated_vocabulary_read_is_401(client: TestClient) -> None:

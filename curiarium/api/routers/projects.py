@@ -10,7 +10,7 @@ import bundle_drift
 import bundle_service
 import project_create_service
 import project_service
-import systems
+import vocabulary_service
 from auth import AuthContext
 from db import engine
 from models import Asset, ProjectAsset
@@ -51,17 +51,24 @@ def list_projects(_: Optional[AuthContext] = Depends(require_read)):
 
 @router.get("/systems", response_model=SystemsOut)
 def list_systems(_: Optional[AuthContext] = Depends(require_read)):
-    """The declared system vocabulary: the edit dialog's suggestion source.
+    """The systems THIS LIBRARY confirmed: the edit dialog's suggestion source.
 
     No "systems in this library" endpoint is added, because `GET /projects`
     already carries every project's `systems`: the set in use is a read of the
     projects, not a second query. This route answers the different question -
-    "what vocabulary may I suggest?" - from `systems.SYSTEMS`, a static table
-    with no rows read and nothing written. That is also why a viewer may read
-    it, and why the client's suggestions cannot drift from a hand-written copy
-    of the table the write path folds over.
+    "what vocabulary may I suggest?" - from the operator's own rows, so the
+    client's suggestions come from the same vocabulary the write path folds over.
+
+    It used to read a static table in `systems.py`; that table was one library's
+    contents and is gone (`Mf-im8f`). A fresh install therefore serves an EMPTY
+    vocabulary, which is the truth: nobody has told this library what it holds.
     """
-    return SystemsOut(canonical=list(systems.SYSTEMS), aliases=dict(systems.SYSTEM_ALIASES))
+    with Session(engine) as session:
+        library = vocabulary_service.load(session)
+    return SystemsOut(
+        canonical=sorted(library.systems.values(), key=str.casefold),
+        aliases={alias: display for alias, display in sorted(library.system_terms().items())},
+    )
 
 
 @router.post("/projects", response_model=ProjectOut, status_code=201)

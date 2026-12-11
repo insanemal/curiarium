@@ -123,22 +123,45 @@ def shim() -> ModuleType:
 def build_tree(root: Path) -> None:
     """One tree with an in-place row, a moving row and a maker container."""
     write_models(root / "Plain Product")
-    write_models(root / "import" / "Stagetop")
-    write_models(root / "Artisan Guild" / "Artisan Guild - Sunken Kingdom")
-    write_models(root / "Artisan Guild" / "Artisan Guild - Bloodright")
-    write_models(root / "Artisan Guild" / "Artisan Guild - Scarlet Scourge")
+    write_models(root / "import" / "Rookspire")
+    write_models(root / "Grimhollow Forge" / "Grimhollow Forge - Sunken Kingdom")
+    write_models(root / "Grimhollow Forge" / "Grimhollow Forge - Bloodright")
+    write_models(root / "Grimhollow Forge" / "Grimhollow Forge - Scarlet Scourge")
 
 
 def build_ambiguous(root: Path) -> None:
     """A maker container whose children name a DIFFERENT maker: `ambiguous-vendor`."""
-    for name in ("Archvillain Games - Blue", "Archvillain Games - Red",
-                 "Archvillain Games - Green"):
-        write_models(root / "Artisan Guild" / name)
+    for name in ("Kestrel Works - Blue", "Kestrel Works - Red",
+                 "Kestrel Works - Green"):
+        write_models(root / "Grimhollow Forge" / name)
+
+
+def write_vocabulary(root: Path) -> Path:
+    """The invented library's confirmed names, as the `--vocabulary` JSON file.
+
+    The engine ships no maker or system names (`Mf-im8f`), so a CLI run that wants
+    `Grimhollow Forge` to be DECLARED must hand the shim the operator's vocabulary.
+    Written BESIDE the scanned root, never inside it, so it cannot become a row.
+    """
+    path = root.parent / f"{root.name}-vocabulary.json"
+    path.write_text(json.dumps({
+        "makers": ["Grimhollow Forge", "Kestrel Works", "Rookspire Foundry"],
+        "systems": ["Kestrel Grid"],
+        "aliases": {"Kestrelgrid": "Kestrel Grid"},
+    }), encoding="utf-8")
+    return path
+
+
+@pytest.fixture()
+def vocab(tmp_path: Path) -> Path:
+    return write_vocabulary(tmp_path)
 
 
 # --- argv ------------------------------------------------------------------
 
-def test_placement_json_is_one_report_object(shim: ModuleType, tmp_path: Path, capsys) -> None:
+def test_placement_json_is_one_report_object(
+    shim: ModuleType, tmp_path: Path, vocab: Path, capsys
+) -> None:
     """`--placement --json` dumps the artefact, not a list of per-folder proposals.
 
     Mutation: route `--placement` through the ordinary per-candidate loop and the
@@ -146,7 +169,9 @@ def test_placement_json_is_one_report_object(shim: ModuleType, tmp_path: Path, c
     the keys the operator is being asked to review.
     """
     build_tree(tmp_path)
-    assert shim.main(["--root", str(tmp_path), "--placement", "--json"]) == 0
+    assert shim.main([
+        "--root", str(tmp_path), "--placement", "--vocabulary", str(vocab), "--json"
+    ]) == 0
     report = json.loads(capsys.readouterr().out)
     for key in ("rows", "totals", "by_rule", "undecided", "placement_rule_set",
                 "rule_set", "scan_seconds", "containers", "versions", "snapshot",
@@ -170,28 +195,31 @@ def test_placement_json_is_one_report_object(shim: ModuleType, tmp_path: Path, c
     ]
 
 
-def test_text_mode_prints_zero_moves_and_the_destination(shim: ModuleType, tmp_path: Path,
-                                                        capsys) -> None:
+def test_text_mode_prints_zero_moves_and_the_destination(
+    shim: ModuleType, tmp_path: Path, vocab: Path, capsys
+) -> None:
     """The text report says `0 moves -> same path`, or the destination a row would get.
 
     Mutation: print the proposed path for an in-place row (or "1 moves -> same path")
     and the one sentence the operator reads stops matching the move list.
     """
     build_tree(tmp_path)
-    assert shim.main(["--root", str(tmp_path), "--placement"]) == 0
+    assert shim.main([
+        "--root", str(tmp_path), "--placement", "--vocabulary", str(vocab)
+    ]) == 0
     output = capsys.readouterr().out
     assert f"placement rule set {proposal_engine.PLACEMENT_VERSION} " in output
     assert "detect rule set 2 " in output
     assert "(unchanged: placement does not consult it)" in output
     assert "0 moves -> same path" in output
-    assert "1 moves -> Stagetop" in output
-    assert "Artisan Guild/Artisan Guild - Sunken Kingdom" in output
+    assert "1 moves -> Rookspire" in output
+    assert "Grimhollow Forge/Grimhollow Forge - Sunken Kingdom" in output
     assert output.endswith("\n\n"), "the report ends with a blank line"
     assert "summary" in output and "undecided" in output
 
 
 def test_text_mode_prints_the_versions_and_the_widened_rule_id(
-    shim: ModuleType, tmp_path: Path, capsys
+    shim: ModuleType, tmp_path: Path, vocab: Path, capsys
 ) -> None:
     """The header names BOTH engine versions and a row carries maker, system and docs.
 
@@ -202,7 +230,9 @@ def test_text_mode_prints_the_versions_and_the_widened_rule_id(
     comparable; narrow the column and `ambiguous-vendor` collides with the maker.
     """
     build_ambiguous(tmp_path)
-    assert shim.main(["--root", str(tmp_path), "--placement"]) == 0
+    assert shim.main([
+        "--root", str(tmp_path), "--placement", "--vocabulary", str(vocab)
+    ]) == 0
     output = capsys.readouterr().out
 
     assert (
@@ -211,19 +241,20 @@ def test_text_mode_prints_the_versions_and_the_widened_rule_id(
     ) in output
     row_lines = [
         line for line in output.splitlines()
-        if line.startswith("Artisan Guild/Archvillain Games - Blue")
+        if line.startswith("Grimhollow Forge/Kestrel Works - Blue")
     ]
     assert row_lines, output
     line = row_lines[0]
     assert "ambiguous-vendor" in line
-    assert "Archvillain Games" in line
-    assert line.index("ambiguous-vendor") > line.index("Artisan Guild/Archvillain Games - Blue")
+    assert "Kestrel Works" in line
+    assert line.index("ambiguous-vendor") > line.index("Grimhollow Forge/Kestrel Works - Blue")
     assert " docs " in line
     assert f"rule {'ambiguous-vendor':<16}" in output, "the summary column is widened too"
 
 
-def test_a_seven_zip_container_prints_unread(shim: ModuleType, tmp_path: Path,
-                                             capsys) -> None:
+def test_a_seven_zip_container_prints_unread(
+    shim: ModuleType, tmp_path: Path, vocab: Path, capsys
+) -> None:
     """A `.7z` container says `unread` beside its `0 models`, never just `0 models`.
 
     `Mf-s1e4` gave `.7z` a reader, so an EMPTY file is now a valid empty archive;
@@ -233,15 +264,17 @@ def test_a_seven_zip_container_prints_unread(shim: ModuleType, tmp_path: Path,
     Mutation: print the container census without the unread clause and a 160 GB
     container reads as measured emptiness.
     """
-    (tmp_path / "Artisan Guild").mkdir(parents=True)
-    (tmp_path / "Artisan Guild" / "Artisan Guild - One.7z").write_bytes(b"not a 7z\n")
-    (tmp_path / "Artisan Guild" / "Artisan Guild - Two.7z").write_bytes(b"not a 7z\n")
-    assert shim.main(["--root", str(tmp_path), "--placement"]) == 0
+    (tmp_path / "Grimhollow Forge").mkdir(parents=True)
+    (tmp_path / "Grimhollow Forge" / "Grimhollow Forge - One.7z").write_bytes(b"not a 7z\n")
+    (tmp_path / "Grimhollow Forge" / "Grimhollow Forge - Two.7z").write_bytes(b"not a 7z\n")
+    assert shim.main([
+        "--root", str(tmp_path), "--placement", "--vocabulary", str(vocab)
+    ]) == 0
     output = capsys.readouterr().out
 
     container_lines = [
         line for line in output.splitlines()
-        if line.strip().startswith("Artisan Guild ") and "vendor-container" in line
+        if line.strip().startswith("Grimhollow Forge ") and "vendor-container" in line
     ]
     assert container_lines, output
     assert "0 models" in container_lines[0]
@@ -252,7 +285,9 @@ def test_a_seven_zip_container_prints_unread(shim: ModuleType, tmp_path: Path,
 
 # --- --diff ---------------------------------------------------------------
 
-def test_diff_requires_placement(shim: ModuleType, tmp_path: Path, capsys) -> None:
+def test_diff_requires_placement(
+    shim: ModuleType, tmp_path: Path, vocab: Path, capsys
+) -> None:
     """`--diff` without `--placement` is an argv error; with it, a READ of a file.
 
     The header states the live-mount caveat, both runs' `taken_at` and stamps, and the
@@ -269,13 +304,16 @@ def test_diff_requires_placement(shim: ModuleType, tmp_path: Path, capsys) -> No
     assert "requires --placement" in capsys.readouterr().err
 
     previous_path = tmp_path / "previous.json"
-    assert shim.main(["--root", str(tmp_path), "--placement", "--json"]) == 0
+    assert shim.main([
+        "--root", str(tmp_path), "--placement", "--vocabulary", str(vocab), "--json"
+    ]) == 0
     previous = json.loads(capsys.readouterr().out)
     # Written by the TEST, never by the shim: `--diff` only reads this file.
     previous_path.write_text(json.dumps(previous), encoding="utf-8")
 
     assert shim.main(
-        ["--root", str(tmp_path), "--placement", "--diff", str(previous_path)]
+        ["--root", str(tmp_path), "--placement", "--vocabulary", str(vocab),
+         "--diff", str(previous_path)]
     ) == 0
     output = capsys.readouterr().out
     assert proposal_engine.LIVE_MOUNT_NOTE in output, "the caveat is the point of the header"
@@ -292,7 +330,8 @@ def test_diff_requires_placement(shim: ModuleType, tmp_path: Path, capsys) -> No
     assert output.count("(none)") >= 5, "same tree, same run: every section is empty"
 
     assert shim.main(
-        ["--root", str(tmp_path), "--placement", "--diff", str(previous_path), "--json"]
+        ["--root", str(tmp_path), "--placement", "--vocabulary", str(vocab),
+         "--diff", str(previous_path), "--json"]
     ) == 0
     diff = json.loads(capsys.readouterr().out)
     for key in ("header", "added", "removed", "changed"):
@@ -302,8 +341,9 @@ def test_diff_requires_placement(shim: ModuleType, tmp_path: Path, capsys) -> No
 
 # --- the read-only proof ---------------------------------------------------
 
-def test_a_placement_run_leaves_the_tree_byte_identical(shim: ModuleType, tmp_path: Path,
-                                                        capsys) -> None:
+def test_a_placement_run_leaves_the_tree_byte_identical(
+    shim: ModuleType, tmp_path: Path, vocab: Path, capsys
+) -> None:
     """AC-7, dynamic half: every path, size and byte is identical after a full run.
 
     Mutation: add a rename, a mkdir or a "tidy this folder" step to the placement
@@ -311,10 +351,14 @@ def test_a_placement_run_leaves_the_tree_byte_identical(shim: ModuleType, tmp_pa
     dry run over the live mount cannot damage it.
     """
     build_tree(tmp_path)
-    write_zip(tmp_path / "Doc Drop.zip", [("README.txt", "Made by Fat Dragon Games\n")])
+    write_zip(tmp_path / "Doc Drop.zip", [("README.txt", "Made by Rookspire Foundry\n")])
     before = tree_digest(tmp_path)
-    assert shim.main(["--root", str(tmp_path), "--placement", "--json"]) == 0
-    assert shim.main(["--root", str(tmp_path), "--placement"]) == 0
+    assert shim.main([
+        "--root", str(tmp_path), "--placement", "--vocabulary", str(vocab), "--json"
+    ]) == 0
+    assert shim.main([
+        "--root", str(tmp_path), "--placement", "--vocabulary", str(vocab)
+    ]) == 0
     capsys.readouterr()
     assert tree_digest(tmp_path) == before
 
@@ -364,8 +408,9 @@ def test_the_shim_defines_no_placement_rule_of_its_own(shim: ModuleType) -> None
 
 # --- --split ---------------------------------------------------------------
 
-def test_split_names_a_container_whose_children_are_rows(shim: ModuleType, tmp_path: Path,
-                                                        capsys) -> None:
+def test_split_names_a_container_whose_children_are_rows(
+    shim: ModuleType, tmp_path: Path, vocab: Path, capsys
+) -> None:
     """`--split` is honoured, and without it the same folder is one row.
 
     Mutation: ignore `--split` (or apply it when `--placement` is absent) and the
@@ -374,12 +419,15 @@ def test_split_names_a_container_whose_children_are_rows(shim: ModuleType, tmp_p
     write_models(tmp_path / "Bundles" / "One")
     write_models(tmp_path / "Bundles" / "Two")
 
-    assert shim.main(["--root", str(tmp_path), "--placement", "--json"]) == 0
+    assert shim.main([
+        "--root", str(tmp_path), "--placement", "--vocabulary", str(vocab), "--json"
+    ]) == 0
     plain = json.loads(capsys.readouterr().out)
     assert [row["current"] for row in plain["rows"]] == ["Bundles"]
 
     assert shim.main(
-        ["--root", str(tmp_path), "--placement", "--split", "Bundles", "--json"]
+        ["--root", str(tmp_path), "--placement", "--vocabulary", str(vocab),
+         "--split", "Bundles", "--json"]
     ) == 0
     split = json.loads(capsys.readouterr().out)
     assert [row["current"] for row in split["rows"]] == ["Bundles/One", "Bundles/Two"]

@@ -316,7 +316,7 @@ def test_a_moving_plan_measures_nothing(vault: Vault) -> None:
             project_id,
             member_ids,
             key=KEY,
-            root_rel="import/17_Fates End - ClockworkMonster",
+            root_rel="import/17_Mireglass - ClockworkMonster",
             attached=[(member_ids[0], f"{KEY}/a.stl", len(STL_BYTES))],
             facts=facts_with(group("new")),
         )

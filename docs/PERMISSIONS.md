@@ -259,8 +259,8 @@ are in
 
 ## The route matrix
 
-Paths are FastAPI templates exactly as declared. 101 routes: 11 public, 38 read,
-22 contribute, 12 write, 18 admin.
+Paths are FastAPI templates exactly as declared. 108 routes: 11 public, 40 read,
+25 contribute, 12 write, 20 admin.
 
 The collection/instance templates are deliberately asymmetric: the collection is
 `/projects` while one project is `/project/{project_id}`, exactly like `/folders`
@@ -308,7 +308,7 @@ vs `/folder/{folder_id}`. Match on the template, not on the noun.
 | GET    | `/assets/counts`                        | pure SELECT: the whole library, the library-root and the flagged-missing counts the sidebar labels show |
 | GET    | `/tags`                                 | list tags; the same `missing=true` scopes the facet to the queue's own set, so a chip cannot count a different set than the grid beside it |
 | GET    | `/creators`                             | list the distinct creator facet; the same `missing=true` scopes it to the queue's own set, so a chip cannot count a different set than the grid beside it |
-| GET    | `/systems`                              | serves the declared system vocabulary for the edit dialog's suggestions, so the client cannot drift from a hand-written copy of the table; nothing is read from the database |
+| GET    | `/systems`                              | serves the systems THIS library confirmed, for the edit dialog's suggestions; rows read, nothing written. A fresh install serves an empty vocabulary, which is the truth (Mf-im8f) |
 | POST   | `/download/zip`                         | POST-for-download: it builds a temp zip and streams it, nothing is stored |
 | GET    | `/folders`                              | list folders |
 | GET    | `/folder/{folder_id}/delete-preview`    | pure SELECT that counts what a delete would remove |
@@ -319,6 +319,8 @@ vs `/folder/{folder_id}`. Match on the template, not on the noun.
 | GET    | `/trash`                                | list the trash |
 | GET    | `/storage/capabilities`                 | read-only filesystem capability report; creates nothing |
 | GET    | `/curator/status`                       | the running engine triple, the pass budgets, and the last pass's cost and coverage; a pure local read |
+| GET    | `/curator/vocabulary`                   | this library's maker and system rows plus the queue's counts; rows read, nothing written |
+| GET    | `/curator/vocabulary/impact`            | what confirming a candidate would change, computed from cached facts only: no document is read and no archive opened |
 | GET    | `/bundles/detect`                       | the detection report, served from the Curator cache; writes nothing, resolves nothing, heals nothing: which directories are vendor bundles and what a create would make of each; writes nothing, resolves nothing, heals nothing |
 | GET    | `/snapshots`                           | lists the snapshots this volume has; reads the provider view, creates nothing |
 | GET    | `/snapshots/{name}/browse`             | browses one snapshot read-only; creates nothing |
@@ -355,6 +357,9 @@ data; an operation row is not library content.
 | DELETE | `/project/{project_id}/assets`              | removes a membership row, not an asset; the bytes stay (the one DELETE with a JSON body) |
 | POST   | `/bundles/dismiss`                          | hides bundles from the report, or undoes a dismissal: one appconfig value, and it removes nothing from the library |
 | POST   | `/curator/measure`                          | enqueues a scoped Curator pass, or adopts the covering one already in flight: it writes only the Curator's own cache rows and removes nothing |
+| POST   | `/curator/vocabulary/suggest`               | proposes names the tree demonstrates: a name-only walk, no document and no archive read, and nothing is confirmed by it |
+| POST   | `/curator/vocabulary/decision`              | confirm, rename, merge, split, reject or add one name. It moves NO file: it changes what the Curator may propose, and a proposal still needs a person to accept it in the bundle queue |
+| POST   | `/curator/vocabulary/undo`                  | replays one decision batch's before-state from the audit journal; the same level as the decision it reverses |
 | POST   | `/operations/plan`                          | computes a plan and writes nothing: the step list, the counts and every exclusion with its reason. The `plan_id` it returns is the only thing a submit may name |
 | POST   | `/operations`                               | queues a plan this server issued, under an idempotency key; writes a row and answers 202, the in-process runner does the work. The request body has no steps field, so a client cannot invent a step list, and the plan is recomputed at submit so a stale one is a 409. Contributing is enough because the handler refuses a data-removing workflow to a contributor (`operations_service.WORKFLOW_LEVELS`) |
 | POST   | `/operations/{operation_id}/cancel`         | a queued operation stops now; a running one is asked to stop after the step it is in completes, and its remaining steps are skipped. Cancelling removes nothing, so the row's workflow decides the level and the handler enforces it |
@@ -383,7 +388,6 @@ one whole-library scan per ten minutes; a folder scan has no cooldown.
 | DELETE | `/project/{project_id}`                     | delete a project and its memberships (never an asset) |
 | POST   | `/snapshots`                                | takes a snapshot of the library; an editor's library action |
 | POST   | `/snapshots/{name}/restore`                 | copies snapshot bytes into `recovered/`; never overwrites |
-
 ### admin (administrators only)
 
 | Method | Path                           | Why |
@@ -394,6 +398,8 @@ one whole-library scan per ten minutes; a folder scan has no cooldown.
 | POST   | `/settings/mfa`                | the MFA policy decides what every admin route demands, so changing it is administration |
 | GET    | `/settings/storage`            | settings namespace is admin-only |
 | POST   | `/settings/storage`            | storage template governs every future upload |
+| GET    | `/settings/curator`            | settings namespace is admin-only: the four placement tunables with their defaults and evidence |
+| POST   | `/settings/curator`            | mutates settings: the sibling floor, the creator floor, the dominance ratio and the maker page cap |
 | POST   | `/users`                       | user administration |
 | GET    | `/users`                       | user administration |
 | PATCH  | `/users/{user_id}`             | user administration (including role changes) |

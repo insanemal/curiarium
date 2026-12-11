@@ -42,7 +42,7 @@ THING_URL = "https://www.thingiverse.com/thing:2493386"
 MOAI_README = "Moai statue -No overhang\nCreated by Thingiverse user moai_maker\nLicensed under CC BY-NC\n"
 MOAI_LICENSE = f"Moai statue -No overhang by moai_maker on Thingiverse: {THING_URL}\n"
 NO_MARKERS = "just some notes about printing\n"
-FATES_END = "import/01_Fates End - Wizard Tower"
+SERIES_DROP = "import/01_Mireglass - Wizard Tower"
 DRAGON = "import/5390184_DRAGON"
 PILE = "import/pile"
 TRIO = "import/Trio"
@@ -80,7 +80,7 @@ def storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     area.mkdir(parents=True)
 
     # R5 only: twelve models and two previews, no text at all.
-    fates = area / "01_Fates End - Wizard Tower"
+    fates = area / "01_Mireglass - Wizard Tower"
     for index in range(1, 13):
         write_file(fates / f"a{index:02d}.stl", b"solid\n")
     write_file(fates / "p1.jpg", b"j" * 20)

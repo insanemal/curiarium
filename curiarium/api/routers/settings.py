@@ -2,7 +2,7 @@
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlmodel import Session
 
 import audit
@@ -18,6 +18,8 @@ from config import MOUNT_IMPORT_COPY, MOUNT_IMPORT_ENABLED, MOUNT_IMPORT_PATH
 from db import engine
 from permissions import require_admin, require_read
 from schemas import (
+    CuratorTunablesIn,
+    CuratorTunablesOut,
     MountImportSettings,
     MountImportSettingsOut,
     StorageCapabilitiesOut,
@@ -28,9 +30,11 @@ from schemas import (
 from settings_service import (
     DEFAULT_STORAGE_TEMPLATE,
     STORAGE_TEMPLATE_KEY,
+    curator_tunables_out,
     get_mount_import_copy,
     get_mount_import_enabled,
     get_storage_template,
+    set_curator_tunables,
     set_mount_import_copy,
     set_mount_import_enabled,
     set_storage_template,
@@ -135,3 +139,51 @@ def storage_capabilities_out() -> StorageCapabilitiesOut:
 @router.get("/storage/capabilities", response_model=StorageCapabilitiesOut)
 def get_storage_capabilities(_: Optional[AuthContext] = Depends(require_read)):
     return storage_capabilities_out()
+
+
+@router.get("/settings/curator", response_model=CuratorTunablesOut)
+def get_curator_settings(_: Optional[AuthContext] = Depends(require_admin)):
+    """The four placement tunables, each with its DEFAULT and the evidence beside it.
+
+    Defaults, not laws: the sibling floor, the creator floor, the dominance ratio and
+    the maker page cap were measured on one operator's mount, so every library may
+    move them. The evidence sentence is served rather than written in the component so
+    a change to what the number DOES changes the sentence in the same place.
+    """
+    return curator_tunables_out()
+
+
+@router.post("/settings/curator", response_model=CuratorTunablesOut)
+def update_curator_settings(
+    body: CuratorTunablesIn,
+    request: Request,
+    context: Optional[AuthContext] = Depends(require_admin),
+):
+    """Store the four tunables and invalidate the cache's vocabulary revision.
+
+    The three decide-time numbers ride `vocab_revision`, so saving one re-decides
+    every cached row and opens no archive. The page cap is evidence-time: raising it
+    re-PEEKS (budgeted, resumable), because a reading cap that only re-decided would
+    silently do nothing.
+    """
+    import curator_cache
+
+    values = body.model_dump()
+    with Session(engine) as s:
+        previous = curator_tunables_out()
+        try:
+            set_curator_tunables(values, session=s)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        audit.stage(
+            s,
+            audit.context_for(request, context),
+            audit.Event(
+                audit.SETTINGS_CURATOR_UPDATE,
+                "curator",
+                {"from": {key: previous[key] for key in values}, "to": values},
+            ),
+        )
+        s.commit()
+    curator_cache.invalidate_vocab_revision()
+    return curator_tunables_out()

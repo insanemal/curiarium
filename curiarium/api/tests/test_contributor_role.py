@@ -486,5 +486,7 @@ def test_a_contributor_action_is_audited_with_the_contributor_role(client: TestC
     # so the 44 is 43.
     assert audit.ROUTE_ACTIONS[("POST", "/upload")] == (audit.ASSET_CREATE,)
     assert audit.assert_audit_coverage() is audit.ROUTE_ACTIONS
-    assert len(audit.ROUTE_ACTIONS) == 43
+    # Mf-im8f adds three route-carried vocabulary actions and the one settings
+    # action the Curator's tunables carry, so 47 = 43 + 4.
+    assert len(audit.ROUTE_ACTIONS) == 47
     assert len(audit.EXEMPT_ROUTES) == 16

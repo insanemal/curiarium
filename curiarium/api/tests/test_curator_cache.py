@@ -80,6 +80,7 @@ def cached_row(**overrides) -> dict:
         "doc_reader_version": 1,
         "rule_set_stamp": "rules",
         "vocab_revision": 0,
+        "system_vocab_revision": 0,
         "options_json": curator_cache.options_json(100),
     }
     row.update(overrides)
@@ -91,6 +92,7 @@ STAMPS = {
     "doc_reader_version": 1,
     "rule_set_stamp": "rules",
     "vocab_revision": 0,
+    "system_vocab_revision": 0,
 }
 
 
@@ -108,6 +110,9 @@ def fresh(row, *, fp="fp", max_entries=100):
         (cached_row(doc_reader_version=0), curator_cache.Freshness.STALE_READER, True, True, False),
         (cached_row(rule_set_stamp="old"), curator_cache.Freshness.STALE_RULES, False, False, True),
         (cached_row(vocab_revision=-1), curator_cache.Freshness.STALE_VOCAB, False, False, True),
+        # A SYSTEM edit re-reads local documents but peeks NO archive: measure yes,
+        # peek no, decide no (the measure re-decides on its way through).
+        (cached_row(system_vocab_revision=-1), curator_cache.Freshness.STALE_SYSTEM_VOCAB, True, False, False),
         (cached_row(options_json=curator_cache.options_json(50)), curator_cache.Freshness.STALE_OPTIONS, True, False, False),
     ],
 )
@@ -120,8 +125,20 @@ def test_the_invalidation_matrix_is_mechanical(row, expected, measure, peek, dec
     assert status.needs_decide is decide
 
 
-def test_vocab_revision_is_the_zero_seam_this_ticket_ships() -> None:
-    assert curator_cache.vocab_revision() == 0
+def test_vocab_revision_is_a_real_revision_now() -> None:
+    """The seam is gone: a fresh database still hashes to a stable non-zero revision.
+
+    Mutation: return 0 again and a vocabulary edit stops re-deciding anything; the
+    value is a 60-bit slice of a sha256, so 0 is not a value it can accidentally take.
+    """
+    from migrations import run_migrations
+
+    run_migrations()
+    revision = curator_cache.vocab_revision()
+    assert revision != 0
+    assert revision == curator_cache.vocab_revision(), "the accessor is memoised"
+    curator_cache.invalidate_vocab_revision()
+    assert curator_cache.vocab_revision() == revision
 
 
 def test_facts_round_trip_to_the_same_canonical_decision(tmp_path: Path) -> None:

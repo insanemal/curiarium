@@ -26,6 +26,7 @@ from . import (
   settings,
   snapshots,
   trash,
+  vocabulary,
 )
 from .asset_files import *
 from .assets import *
@@ -41,8 +42,9 @@ from .projects import *
 from .settings import *
 from .snapshots import *
 from .trash import *
+from .vocabulary import *
 
-MODULES = (asset_files, assets, audit_log, auth_users, batch, bundles, folders, imports, mfa, operations, projects, settings, snapshots, trash)
+MODULES = (asset_files, assets, audit_log, auth_users, batch, bundles, folders, imports, mfa, operations, projects, settings, snapshots, trash, vocabulary)
 
 # Sorted, not raw module-alphabetical concatenation: module order is not class-name order
 # (auth_users' names sit inside assets' range), so the two readings of the pin cannot both
@@ -64,5 +66,6 @@ __all__ = sorted(
     *settings.__all__,
     *snapshots.__all__,
     *trash.__all__,
+    *vocabulary.__all__,
   ]
 )

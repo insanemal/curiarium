@@ -21,7 +21,14 @@ import {
 
 /** The five queue keys spelled out, so the parser's data and this list are
  *  compared rather than one being read off the other. */
-const QUEUE_KEYS: ReviewQueueKey[] = ["bundles", "imports", "missing", "trash", "operations"];
+const QUEUE_KEYS: ReviewQueueKey[] = [
+  "bundles",
+  "imports",
+  "missing",
+  "trash",
+  "operations",
+  "vocabulary",
+];
 
 /** One row of the URL map: a path and the destination it names. */
 type MapRow = [pathname: string, route: Route];
@@ -142,7 +149,7 @@ describe("href formatters", () => {
     parsesAs(rows);
   });
 
-  it("covers exactly the five review queues", () => {
+  it("covers exactly the six review queues", () => {
     expect(REVIEW_QUEUE_KEYS).toEqual(QUEUE_KEYS);
     for (const key of QUEUE_KEYS) expect(reviewHref(key)).toBe(`/review/${key}`);
   });

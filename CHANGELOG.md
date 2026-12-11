@@ -4,6 +4,77 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.18.0] — 2026-12-11
+
+`Mf-im8f` — **a library's makers and systems are its own data, and the Curator asks
+before it acts.** Before this release the engine carried one operator's maker names
+and one operator's system name as module constants, measured on one mount. For every
+other install those names were meaningless and invisible: a maker the code did not
+know could never be confirmed, and a maker it did know was asserted without that
+operator's consent. This release deletes them.
+
+**The engine takes the vocabulary as an ARGUMENT.** `proposal_engine` gains two frozen
+value objects - `LibraryVocabulary(makers, aliases, rejected, systems,
+system_makers)` and `PlacementTunables(min_siblings, creator_corroboration,
+dominance_threshold, maker_pdf_pages)` - threaded as keyword arguments through every
+decision point (`measure`, `mount`, `proposal`, `placement`, the archive harvest).
+`EMPTY_VOCABULARY` is a fresh install: **no makers and no systems**, and a test proves
+it. What stays in code is generic language knowledge only - packaging words, provider
+hosts, the attribution anchors, the licence table - and each one says so in a comment.
+
+**Migration 22 (`schema 21 -> 22`) creates `maker` and `system` and seeds NOTHING.**
+Each row is a decision: `suggested`, `confirmed` or `rejected` (a CHECK closes the
+list), with the spelling as first seen, the operator's canonical spelling (unique
+NOCASE), its aliases, WHERE it was seen, how many rows witness it, and who decided.
+`system.maker_id` records which maker publishes a line when the operator says so.
+`curator_measure` gains `system_vocab_revision`.
+
+**The Curator proposes; the operator confirms.** `GET /curator/vocabulary` is the
+review queue, `GET /curator/vocabulary/impact` says what confirming would change
+(rows, moves, bytes, computed from CACHED facts - no document read, no archive
+opened), and `POST .../suggest`, `.../decision` and `.../undo` are the three mutating
+doors. Six decisions: confirm, rename, merge, split, reject, add a name the engine
+never proposed. Bulk actions carry a batch id, and the audit journal is the undo
+record: every row's `before` and `after` is in the `vocabulary.decision` event, so an
+undo replays a record instead of guessing, and reports any row it could not restore.
+**A rejected name is never proposed again** - it is filtered at the source, not at
+the report. **A suggestion is never in `load()`**, so nothing unconfirmed can move a
+file. The Settings screen gains a Makers & Systems section whose default order is by
+IMPACT ("would change the most"), because reviewing has to be cheap.
+
+**Thresholds are settings, not laws.** The sibling floor, the creator-corroboration
+floor, the dominance ratio and the maker document page cap are `GET/POST
+/settings/curator` (ADMIN, audited), each echoing its value, its default and an
+evidence sentence. The engine never reads a setting - the caller builds the tunables.
+The first three ride `vocab_revision`, so changing one re-decides every cached row and
+opens no archive; the page cap rides the PEEK axis, so raising it re-peeks (budgeted,
+resumable) rather than silently doing nothing.
+
+**A vocabulary edit is a re-DECIDE, not a re-scan.** `curator_cache.vocab_revision()`
+is real: a sha256 over every decision-affecting row plus the three decide-time
+tunables, memoised per process and invalidated by every writer. A maker edit marks
+every row `STALE_VOCAB` (decide only, zero archives opened, zero bytes read); a
+SYSTEM edit re-reads local documents (measure only) and still peeks zero archives.
+Measured on a fixture with archives: `redecided > 0`, `archives_opened == 0`,
+`peek_bytes == 0`.
+
+**`Mf-53i2` fixed.** A SCOPED curator pass stored an archive's `candidate.rel`
+scope-qualified while the measure path stored it walk-relative, so a curator-only bump
+changed `/candidate/rel` - and only that - in every archive's decision JSON of a
+scoped pass: 70 of 70 digests moved on the real library, each appending a spurious
+assessment row. The scoped path now keeps `rel` walk-relative, and a regression test
+pins a byte-identical decision for an unchanged archive.
+
+**Version pins.** `PLACEMENT_VERSION` 2 -> 3, `CURATOR_VERSION` 4 -> 5 with a new
+surface pin, `DOC_READER_VERSION` unchanged at 2 (no reader cap moved; the page cap
+became a setting with the same default). Product 6.18.0, schema 22.
+
+**Upgrade note.** The first pass after upgrading re-decides every cached row once,
+because the vocabulary revision is real for the first time. Nothing on disk moves:
+the Curator proposes, and a proposal still needs a person to accept it in the bundle
+queue. An operator who wants today's answers on an existing library confirms the
+makers they already organise by - in their own database, through the UI.
+
 ## [6.17.0] — 2026-12-11
 
 `Mf-s1e4` — the Curator can read `.7z`, `.rar` and `.tar`, and it no longer treats a

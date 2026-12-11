@@ -70,12 +70,19 @@ def test_status_reports_the_engine_triple_separately_from_the_product_version() 
         )
         session.commit()
 
+    # The revision is REAL (`Mf-im8f`), not the 0 stub it used to serve: it is the
+    # sha256 of this library's vocabulary rows, so compare against a freshly read
+    # one rather than a literal.
+    curator_cache.invalidate_vocab_revision()
+    expected_revision = curator_cache.vocab_revision()
+    assert expected_revision > 0, "a real vocabulary revision is a positive digest prefix"
+
     status = curator_router.curator_status(_=None)
 
     assert status["curator_version"] == proposal_engine.CURATOR_VERSION
     assert status["doc_reader_version"] == proposal_engine.DOC_READER_VERSION
     assert status["rule_set_stamp"] == proposal_engine.RULE_SET_STAMP
-    assert status["vocab_revision"] == curator_cache.vocab_revision()
+    assert status["vocab_revision"] == expected_revision
     assert status["coverage"]["opened"] == 1
     assert status["pass_seconds"] > 0
     assert status["last_operation_id"] is None

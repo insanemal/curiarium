@@ -105,13 +105,153 @@ import subprocess
 import tarfile
 import time
 import zipfile
+from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from datetime import datetime, timezone
 from functools import lru_cache
-from typing import AbstractSet, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import AbstractSet, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 from urllib.parse import urlparse
 
 import extension_policy
-import systems
+
+# --- library vocabulary and tunables: the engine's two ARGUMENTS -------------
+#
+# THE PRINCIPLE this module is built on, and the one rule a contributor must not
+# break: GENERIC LANGUAGE KNOWLEDGE may live in code; LIBRARY-SPECIFIC FACTS never
+# do. The engine knows how to LOOK - which token runs look like a company name,
+# which suffixes are archives, which attribution phrases introduce a maker - and
+# it does not know what THIS library holds. Which makers and which catalogue
+# systems a library has is data its operator confirms, and that data arrives here
+# as an ARGUMENT, exactly like `project_keys` always has.
+#
+# Two frozen value objects carry it, both app-free (stdlib only), so the API builds
+# them from its own tables and the read-only CLI builds them from a `--vocabulary`
+# file, and neither can teach the engine a name it was not told.
+#
+# What stays in CODE below, and why each is generic:
+#
+# * `MAKER_STOPWORDS` - English packaging words (`pack`, `supported`, `vol`), not a
+#   claim about any library.
+# * `SITE_FOLDERS` - the provider hostnames `_provider_for_host` already returns.
+# * `SYSTEM_BANDS` - a three-step evidence ladder, not a system name.
+# * `_MAKER_RANK` - the fixed strength order of the evidence kinds.
+# * `PROVIDER_HOSTS` - the download sites themselves.
+# * `_MENTION_ANCHOR` / `_MENTION_NOISE` / `_UNLISTED_GENERIC` - English attribution
+#   phrasing and legal boilerplate (`made by`, `all rights reserved`).
+# * `LICENCE_TABLE` - licence spellings, which are a fact about licences.
+#
+# Where `Mf-1j77`'s signpost lexicon will sit (do NOT implement it here): a new
+# `MAKER_SIGNPOSTS`/`MAKER_ANTI_SIGNPOSTS` pair of module constants beside
+# `MAKER_STOPWORDS`, because 'forge'/'studios'/'works' are English words about what
+# companies are called, plus a per-library `extra_signposts` field on
+# `LibraryVocabulary` for the operator's own language. It must rank and annotate
+# only - never confirm, never invent a folder - which is why it is not on this
+# object yet: the ranking hook does not exist.
+
+
+@dataclass(frozen=True)
+class LibraryVocabulary:
+    """What THIS library's operator has confirmed, as an argument to the engine.
+
+    `makers` is folded key -> the operator's canonical display spelling, and it
+    holds CONFIRMED makers only: a suggestion is not here, so it can never invent a
+    folder. `aliases` is folded alias -> folded canonical key, so a second spelling
+    the operator typed folds onto the same maker. `rejected` is folded keys the
+    operator said no to - the engine filters them at the SOURCE, so a rejected name
+    is not proposed again and does not even appear in `suggest()`.
+
+    `systems` is folded key -> display spelling (a catalogue line this library
+    recognises) and `system_makers` is folded system -> folded maker: the DEFAULT
+    maker a system belongs to, always outranked by a document (see `row_maker`).
+
+    The empty value is a FIRST INSTALL: no maker, no system, nothing from source.
+    """
+
+    makers: Mapping[str, str] = dataclass_field(default_factory=dict)
+    aliases: Mapping[str, str] = dataclass_field(default_factory=dict)
+    rejected: frozenset = frozenset()
+    systems: Mapping[str, str] = dataclass_field(default_factory=dict)
+    system_makers: Mapping[str, str] = dataclass_field(default_factory=dict)
+
+    def maker_key(self, key: str) -> str:
+        """The confirmed maker key a folded name resolves to, aliases included.
+
+        An alias resolves to the key it points at, and a key that is already
+        canonical resolves to itself. An unknown name resolves to itself and is
+        then simply not in `makers`, which is what makes "not confirmed" a fact
+        rather than an error.
+        """
+        return self.aliases.get(key, key) if key else key
+
+    def maker_display(self, key: str) -> Optional[str]:
+        """The operator's spelling for a confirmed maker key, or None."""
+        resolved = self.maker_key(key)
+        return self.makers.get(resolved) if resolved else None
+
+    def system_key(self, key: str) -> Optional[str]:
+        """The confirmed system key a folded name resolves to, or None."""
+        resolved = self.aliases.get(key, key) if key else key
+        return resolved if resolved in self.systems else None
+
+    def system_terms(self) -> Dict[str, str]:
+        """Every folded spelling that names a SYSTEM, mapped to the operator's spelling.
+
+        The canonical keys and the aliases that point at one, in a single map: a
+        document that says `Kestrel Grid` and a folder called `KestrelGrid` are the
+        same system because the operator said so, and nothing else is a term.
+        """
+        terms: Dict[str, str] = {key: display for key, display in self.systems.items()}
+        for alias, target in self.aliases.items():
+            display = self.systems.get(target)
+            if display is not None:
+                terms[alias] = display
+        return terms
+
+
+# The first-install value: nothing confirmed, nothing rejected, no systems. Every
+# keyword argument below defaults to it, so a caller that has not been taught a
+# library's vocabulary gets the engine's generic behaviour and nothing else.
+EMPTY_VOCABULARY = LibraryVocabulary()
+
+
+@dataclass(frozen=True)
+class PlacementTunables:
+    """The four numbers the ONE library's operator may move, as arguments.
+
+    Thresholds tuned on one mount are DEFAULTS, not laws, so they are settings with
+    evidence printed beside them and they reach the engine as arguments. `The
+    engine never reads a settings row`: the caller builds this object.
+
+    The first three decide WHERE a row goes, so a change to one is a re-DECIDE: no
+    fact has to be re-derived and no archive re-peeked. `maker_pdf_pages` decides
+    WHAT IS READ, so it rides the peek axis instead - raising it re-peeks (budgeted
+    and resumable), which is the only way the number can ever have an effect.
+    """
+
+    min_siblings: int = 3
+    creator_corroboration: int = 3
+    dominance_threshold: float = 0.75
+    maker_pdf_pages: int = 48
+
+    def effective(self) -> "PlacementTunables":
+        """This object with every value forced into its legal range.
+
+        A caller assembling the object from a settings row is one typo away from a
+        zero floor, which would promote every name; clamping here means the engine
+        cannot decide on an absurd number even if the door above it forgot to
+        validate. The settings door validates as well, on write - this is the belt
+        to that braces, not a replacement for it.
+        """
+        return PlacementTunables(
+            min_siblings=max(1, int(self.min_siblings)),
+            creator_corroboration=max(1, int(self.creator_corroboration)),
+            dominance_threshold=min(0.99, max(0.01, float(self.dominance_threshold))),
+            maker_pdf_pages=max(1, int(self.maker_pdf_pages)),
+        )
+
+
+# The defaults a fresh install decides with; the same numbers `config.py` ships.
+DEFAULT_TUNABLES = PlacementTunables()
 
 # --- the corpus vocabulary ------------------------------------------------
 # Every suffix table below is a projection of `extension_policy`, which declares
@@ -775,6 +915,7 @@ def measure(
     max_entries: Optional[int] = None,
     read_documents: bool = True,
     archive_cache: Optional[dict] = None,
+    library: LibraryVocabulary = EMPTY_VOCABULARY,
 ) -> Facts:
     """Walk one candidate folder once and measure it.
 
@@ -847,16 +988,17 @@ def measure(
                 facts.dir_product_docs.setdefault(rel_dir, []).append(entry.name)
             # An entry NAME is a declared-system tier of its own: the walk has already
             # listed it, so this costs one whole-token match and opens nothing. LOW
-            # band - a file called `Dragon Lock Col_01_B1.stl` states the system, but
+            # band - a file called `System Name Col_01_B1.stl` states the system, but
             # most files merely live inside a system's folder, so an entry name never
             # outranks a document (high) or the candidate's own folder (medium).
-            _note_systems(entry.name, rel_file, facts._entry_system_claims,
+            _note_systems(entry.name, rel_file, facts._entry_system_claims, library=library,
                           confidence="low")
         for name in dirs:
             rel_dir_name = name if rel_dir == "." else os.path.join(rel_dir, name)
-            _note_systems(name, rel_dir_name, facts._entry_system_claims, confidence="low")
+            _note_systems(name, rel_dir_name, facts._entry_system_claims, confidence="low",
+                          library=library)
             stack.append((rel_dir_name, os.path.join(absolute, name)))
-    _collect_facts(facts, read_documents=read_documents)
+    _collect_facts(facts, read_documents=read_documents, library=library)
     return facts
 
 
@@ -1117,18 +1259,20 @@ def _first_provider_url(text: str) -> Optional[str]:
     return None
 
 
-def _systems_in_text(text: str) -> List[str]:
-    """Every declared system named WHOLE-TOKEN in `text`, sorted and unique.
+def _systems_in_text(text: str, library: LibraryVocabulary = EMPTY_VOCABULARY) -> List[str]:
+    """Every system THIS LIBRARY declares, named WHOLE-TOKEN in `text`, sorted, unique.
 
     Token matching by construction, never a substring: the text is split into
-    alphanumeric runs and a term must match a contiguous run of whole words,
-    so `DragonLocked` and `OpenForgery` name nothing. This is a lookup in a
-    declared table, never a guess at a capitalised word: an invented system is
-    worse than no system, because the operator would have to notice it.
+    alphanumeric runs and a term must match a contiguous run of whole words, so a
+    suffixed spelling names nothing. This is a lookup in the OPERATOR'S vocabulary,
+    never a guess at a capitalised word and never a table in this module: an
+    invented system is worse than no system, because the operator would have to
+    notice it, and a system this library does not recognise is not this engine's to
+    know. With `EMPTY_VOCABULARY` - a fresh install - nothing is a system.
     """
     words = re.findall(r"[a-z0-9]+", (text or "").lower())
     found = set()
-    for term, canonical in SYSTEM_TERMS.items():
+    for term, canonical in library.system_terms().items():
         needle = term.split()
         if not needle or len(needle) > len(words):
             continue
@@ -1140,11 +1284,12 @@ def _systems_in_text(text: str) -> List[str]:
 
 
 def _note_systems(text: str, where: str, claims: Optional[List[dict]],
-                  *, confidence: str) -> None:
-    """Record one claim per declared system named in `text`; no sink, no work."""
+                  *, confidence: str,
+                  library: LibraryVocabulary = EMPTY_VOCABULARY) -> None:
+    """Record one claim per system this library declares that `text` names."""
     if claims is None:
         return
-    for canonical in _systems_in_text(text):
+    for canonical in _systems_in_text(text, library):
         claims.append({"value": canonical, "where": where, "confidence": confidence})
 
 
@@ -1161,7 +1306,7 @@ def _resolve_systems(claims: List[dict]) -> Tuple[List[dict], List[dict]]:
     Only the highest confidence band counts, and the ladder is `SYSTEM_BANDS`
     (three bands: document text/name `high`, folder name `medium`, entry name
     `low`). A document's text outranks the folder's name, so a maker folder called
-    `DragonLock` does not overrule a PDF that says `OpenForge`. Ties at the top
+    a system's folder name does not overrule a PDF that names a different one. Ties at the top
     band are a conflict - two documents naming two different systems is not a
     majority - and a conflict proposes NOTHING and is reported instead, because a
     wrong catalogue claim is invisible to the operator and an empty one is not.
@@ -1335,7 +1480,8 @@ def _pdf_suggestions(path: str, rel: str, meta: dict, prov: dict, *,
                      max_pages: Optional[int] = None,
                      stream: Optional[io.BytesIO] = None,
                      texts: Optional[List[str]] = None,
-                     system_claims: Optional[List[dict]] = None) -> int:
+                     system_claims: Optional[List[dict]] = None,
+                     library: LibraryVocabulary = EMPTY_VOCABULARY) -> int:
     """A PDF's document info, text and link annotations. Untrusted input, bounded.
 
     `PDF_MAX_PAGES` is 4 because every attribution card keeps its facts on page 1;
@@ -1387,7 +1533,7 @@ def _pdf_suggestions(path: str, rel: str, meta: dict, prov: dict, *,
             if texts is not None:
                 texts.append(text)
             _parse_vendor_text(text, where, meta, prov)
-            _note_systems(text, where, system_claims, confidence="high")
+            _note_systems(text, where, system_claims, confidence="high", library=library)
         try:
             annotations = page.get("/Annots")
         except Exception:
@@ -1426,7 +1572,8 @@ def _document_kind(ext: str) -> Optional[str]:
 
 def _read_text_suggestions(abs_path: str, rel: str, kind: str,
                            meta: dict, prov: dict,
-                           system_claims: Optional[List[dict]] = None) -> int:
+                           system_claims: Optional[List[dict]] = None,
+                           library: LibraryVocabulary = EMPTY_VOCABULARY) -> int:
     """One text document's claims, mined from the buffer the reader already holds.
 
     `system_claims` collects the declared catalogue systems the SAME text buffer
@@ -1438,7 +1585,7 @@ def _read_text_suggestions(abs_path: str, rel: str, kind: str,
     with open(abs_path, "r", encoding="utf-8", errors="replace") as handle:
         text = handle.read(TEXT_MAX_BYTES)
     text = text[:DOC_CHAR_CAP]
-    _note_systems(text, rel, system_claims, confidence="high")
+    _note_systems(text, rel, system_claims, confidence="high", library=library)
     if kind == "json":
         return _json_suggestions(text, rel, meta, prov)
     if kind == "html":
@@ -1447,7 +1594,8 @@ def _read_text_suggestions(abs_path: str, rel: str, kind: str,
     return len(text)
 
 
-def _collect_facts(facts: Facts, *, read_documents: bool = True) -> None:
+def _collect_facts(facts: Facts, *, read_documents: bool = True,
+                   library: LibraryVocabulary = EMPTY_VOCABULARY) -> None:
     """Read the folder's documents in a deterministic order and build every fact.
 
     Reading order is `(depth, path casefolded)`: root documents first, then the
@@ -1504,12 +1652,12 @@ def _collect_facts(facts: Facts, *, read_documents: bool = True) -> None:
                 if kind == "pdf":
                     chars = _pdf_suggestions(
                         abs_path, rel, facts.metadata, facts.provenance,
-                        system_claims=claims,
+                        system_claims=claims, library=library,
                     )
                 else:
                     chars = _read_text_suggestions(
                         abs_path, rel, kind, facts.metadata, facts.provenance,
-                        system_claims=claims,
+                        system_claims=claims, library=library,
                     )
             except Exception:
                 record["skipped"] = "unreadable"
@@ -1521,7 +1669,7 @@ def _collect_facts(facts: Facts, *, read_documents: bool = True) -> None:
 
     # The evidence ladder is three tiers, and the band is what makes them
     # comparable: document text or a document's own name is HIGH (a file called
-    # `DragonLock Crag.pdf` states it as plainly as page text), the candidate's own
+    # `System - Crag.pdf` states it as plainly as page text), the candidate's own
     # directory name is MEDIUM (a maker folder can carry the word without the
     # contents being that system), and an ENTRY name - a file or subdirectory the walk
     # listed, at `Mf-e2ro`'s fix-forward - is LOW (a pack's filenames can name the
@@ -1530,8 +1678,8 @@ def _collect_facts(facts: Facts, *, read_documents: bool = True) -> None:
     # and BEFORE the builders, so `facts.systems` is settled once.
     for record in facts.documents:
         stem = os.path.splitext(os.path.basename(record["path"]))[0]
-        _note_systems(stem, record["path"], claims, confidence="high")
-    _note_systems(facts.name, facts.name, claims, confidence="medium")
+        _note_systems(stem, record["path"], claims, confidence="high", library=library)
+    _note_systems(facts.name, facts.name, claims, confidence="medium", library=library)
     # The LOW tier is the walk's own listing; `_resolve_systems` picks the highest band
     # PRESENT, so these can never outrank the two above.
     claims.extend(facts._entry_system_claims)
@@ -2034,7 +2182,8 @@ def parse_document_kind(facts: Facts) -> Optional[str]:
 
 def propose(facts: Facts, project_keys: Sequence[str], *,
             probe_git: bool = True,
-            git_timeout: Optional[float] = None) -> Tuple[List[Option], List[str], Optional[dict]]:
+            git_timeout: Optional[float] = None,
+            tunables: PlacementTunables = DEFAULT_TUNABLES) -> Tuple[List[Option], List[str], Optional[dict]]:
     """Every interpretation the facts support, ranked; plus the reasons.
 
     `probe_git=False` skips `git_state` entirely and reports no repo; the default is
@@ -2044,7 +2193,14 @@ def propose(facts: Facts, project_keys: Sequence[str], *,
     because the label corpus is 7/7 with probing and 6/7 without - pays at most
     that much for one hung checkout instead of `GIT_TIMEOUT_SECONDS`. `None` keeps
     `git_state`'s own default, so every CLI caller is unchanged.
+
+    `tunables.dominance_threshold` replaces `PROPOSAL_WEIGHTS["dominance_threshold"]`
+    for the two arms that band on it. It is the ONE threshold in this function a
+    library may move: "one folder holds 75% of the models" is a default, and a library
+    of forty files needs a different ratio. `PROPOSAL_WEIGHTS` keeps the shipped
+    default so the surface digest still records what this build ships.
     """
+    dominance_threshold = tunables.effective().dominance_threshold
     reasons: List[str] = []
     options: List[Option] = []
     tops = facts.top_children_with_models()
@@ -2135,7 +2291,7 @@ def propose(facts: Facts, project_keys: Sequence[str], *,
     if doc:
         one_score += PROPOSAL_WEIGHTS["one_project_document"]
         reasons.append(f"a {doc} at the root claims the folder as one product")
-    if facts.dominance() >= PROPOSAL_WEIGHTS["dominance_threshold"]:
+    if facts.dominance() >= dominance_threshold:
         one_score += PROPOSAL_WEIGHTS["one_project_dominance"]
         reasons.append(f"one folder holds {facts.dominance():.0%} of the models")
     # A child carrying its own product document CONTRADICTS "one product": the
@@ -2211,7 +2367,7 @@ def propose(facts: Facts, project_keys: Sequence[str], *,
                               "nothing to import", PROPOSAL_WEIGHTS["leave"]))
 
     options.sort(key=lambda o: (-o.score, o.shape))
-    _assign_confidence(options, facts)
+    _assign_confidence(options, facts, dominance_threshold=dominance_threshold)
     if git_error:
         _force_unknown_boundary(options, git_error)
     return options, reasons, repo
@@ -2233,7 +2389,10 @@ def _documented_at_root(facts: Facts) -> bool:
     return False
 
 
-def _assign_confidence(options: List[Option], facts: Facts) -> None:
+def _assign_confidence(
+    options: List[Option], facts: Facts,
+    *, dominance_threshold: float = PROPOSAL_WEIGHTS["dominance_threshold"],
+) -> None:
     """Set each option's confidence from the evidence that supports THAT reading.
 
     * `high` - documentary evidence backs it: a `high`-confidence title, creator,
@@ -2272,7 +2431,7 @@ def _assign_confidence(options: List[Option], facts: Facts) -> None:
     structural = {
         "one-project": bool(facts.twin["verified"] or facts.twin_archives())
         or facts.depth >= 2
-        or facts.dominance() >= PROPOSAL_WEIGHTS["dominance_threshold"]
+        or facts.dominance() >= dominance_threshold
         or len(facts.part_like_children()) >= PROPOSAL_WEIGHTS["part_floor"],
         "split-top-folders": bool(facts.children_with_own_meta())
         or bool(facts.children_with_vendor_id()),
@@ -2409,7 +2568,7 @@ def _series_match(facts: Facts) -> Optional[Tuple[str, str, int]]:
 
 
 def series_title(facts: Facts) -> Optional[str]:
-    """The renamed folder name, e.g. "17_Fates End - ClockworkMonster", or None."""
+    """The renamed folder name, e.g. "17_Some Maker - ClockworkMonster", or None."""
     match = _series_match(facts)
     return match[0] if match is not None else None
 
@@ -2417,8 +2576,8 @@ def series_title(facts: Facts) -> Optional[str]:
 def series_suggestion(facts: Facts) -> Optional[str]:
     """A numbered folder whose siblings share a title prefix inherits it.
 
-    `17_ClockworkMonster` is a Fates End tower (owner, 2026-11-25); its siblings are
-    `01_Fates End - Wizard Tower` ... `16_...`. The number is a series index, not
+    `17_ClockworkMonster` belongs to one maker's numbered series; its siblings are
+    `01_Some Maker - Wizard Tower` ... `16_...`. The number is a series index, not
     clutter, so the proposal keeps it and supplies the missing series title. The name
     is rendered FROM `series_title`, so the rename the operator reads is the move the
     plan makes.
@@ -2434,7 +2593,7 @@ def folder_title(name: str) -> str:
     """The product title of a folder name, keeping a numeric series prefix.
 
     A numbered folder's number is a series index, not clutter (`17_ClockworkMonster`
-    is the 17th Fates End tower, owner 2026-11-25), so it survives: stripping it is
+    is the 17th drop of that maker's series), so it survives: stripping it is
     the bug this function exists to not have. Only underscores and a `model files`
     tail are tidied away. A name left with no body falls back to itself - an unnamed
     product is worse than a badly named one.
@@ -2937,7 +3096,7 @@ def rule_set() -> dict:
 # --- archives -------------------------------------------------------------
 #
 # A `.zip` is the door 25 of the owner's 151 confirmed projects came through, and
-# it is the one the Fates End saga was entirely about. Read-only: the zip is
+# it is the one the renamed-twin saga was entirely about. Read-only: the zip is
 # opened for reading and nothing is extracted.
 #
 # Mf-s1e4: the container is no longer assumed to be a `.zip`. `measure_archive()` and
@@ -3018,7 +3177,8 @@ def inspect_nested(zf, name: str, size: int) -> Optional[dict]:
         return {"name": name, "unreadable": True, "models": 0, "images": 0, "docs": 0}
 
 
-def measure_archive(path: str, rel: str) -> ArchiveFacts:
+def measure_archive(path: str, rel: str, *,
+                    library: LibraryVocabulary = EMPTY_VOCABULARY) -> ArchiveFacts:
     """One archive's facts, read through the same opener the census and harvest use.
 
     `Mf-s1e4` replaced this body's `zipfile.ZipFile` with `open_archive()`, so a `.7z`,
@@ -3042,10 +3202,11 @@ def measure_archive(path: str, rel: str) -> ArchiveFacts:
     facts = ArchiveFacts(os.path.basename(path), path, rel)
     # The name is evidence whether or not the archive can be opened, so it is mined
     # before the census and never depends on it. LOW band, whole-token, declared
-    # names only: `OpenForge - Door to Nowhere.zip` names OpenForge, `OpenForgery.zip`
-    # names nothing. No member is read and the placement harvest is untouched.
+    # names only: `Some System - Door to Nowhere.zip` names that system, while a
+    # suffixed spelling of it names nothing. No member is read and the placement harvest is untouched.
     entry_claims: List[dict] = []
-    _note_systems(facts.stem, facts.rel or facts.name, entry_claims, confidence="low")
+    _note_systems(facts.stem, facts.rel or facts.name, entry_claims, confidence="low",
+                  library=library)
     facts.systems, facts.systems_unresolved = _resolve_systems(entry_claims)
     handle: Optional[_ArchiveHandle] = None
     try:
@@ -3179,7 +3340,7 @@ def arrange_archive(facts: ArchiveFacts, chosen: str) -> List[str]:
     if chosen != "archive-project":
         return ["none: leave the archive where it is"]
     # The PRODUCT names the folder, never the archive's inner wrapper: `02_Fighter`
-    # is a vendor's packaging, while "02_Fates End - Fighter Tower" is the thing the
+    # is a vendor's packaging, while "02_Some Maker - Fighter Tower" is the thing the
     # operator owns (owner ruling, Mf-0fd5: the archive title goes to the project).
     title = wrapper_title(product_title(facts.stem))
     root = facts.common_root()
@@ -3342,25 +3503,30 @@ def validate(root: str, labelled: Sequence[dict], project_keys: Sequence[str],
 # placement rule changes. A test pins both stamps separately.
 #
 # Mf-sfid: a MAKER is not a VENDOR and a SYSTEM is not a MAKER. The live mount proves
-# the difference: `DragonLock` is Fat Dragon Games' terrain SYSTEM - a product line
-# inside one maker's catalogue - so filing its children under a `Dragonlock/` folder
-# invents a maker that does not exist, and filing `DragonLock/Aether Studios/` under
-# `Aether Studios/Aether Studios` invents a folder for a folder. The three declared
-# tables below are what makes that separation reviewable, and the rule ids below are
+# the difference: a SYSTEM is one publisher's product line - a line inside one
+# maker's catalogue - so filing its children under a folder named after the line
+# invents a maker that does not exist, and filing `System/Studio/` under
+# `Studio/Studio` invents a folder for a folder. The separation is reviewable
+# because makers and systems are two different ARGUMENTS (`LibraryVocabulary`), and
+# the rule ids below are
 # an ORDERED table (`PLACEMENT_RULES`) rather than a scatter of string literals,
 # because a cascade whose ids collide cannot be diffed or versioned.
 
 # The revision of the placement DECISION surface. It moves when a rule changes
 # meaning in a way the tables cannot state - and it is what `CURATOR_VERSION`
-# generalises for the whole engine. Version 2 is Mf-sfid: makers, systems, the
-# ordered rule ids and the archive evidence.
-PLACEMENT_VERSION = "2"
+# generalises for the whole engine.
+#
+# Version 3 is "vocabulary is data": the three name tables that used to live in this
+# module are arguments now, so a row decided by `placement()` depends on what the
+# caller passed, not on what this wheel shipped. That is a change in what a stamp
+# can promise, which is exactly what this number records.
+PLACEMENT_VERSION = "3"
 
 
 def _vendor_key(name: str) -> str:
     """The folding every placement comparison uses: one space between words, no case.
 
-    `_vendor_key("Cast N Play") == _vendor_key("Cast 'n Pay") == "cast n play"`. This
+    `_vendor_key("Some Maker") == _vendor_key("Some  Maker") == "some maker"`. This
     is the ONLY normaliser in the section - vocabulary keys, variant comparison, the
     maker mentions a document states and the split-container match all call it, so two
     spellings cannot disagree about what they are. It is defined this early because
@@ -3370,8 +3536,8 @@ def _vendor_key(name: str) -> str:
 
 
 # Three entries sharing a name run in one folder is the smallest number that is
-# evidence rather than a coincidence: the live mount has 'Archvillain Games - ...'
-# 12 times and 'Arcanum Workshop ...' 3 times, so 3 is the measured floor.
+# evidence rather than a coincidence: a real library demonstrated one maker's drop
+# prefix twelve times and another name three times, so 3 is the measured floor.
 PLACEMENT_MIN_SIBLINGS = 3
 
 # A creator is ATTRIBUTION, never a maker, unless the library corroborates it:
@@ -3391,63 +3557,19 @@ PLACEMENT_SPLIT_CONTAINERS = ("import",)
 # actually saw, so a shallow scan is auditable rather than invisible.
 PLACEMENT_SCAN_DEPTH = 3
 
-# Display spellings the operator has chosen, folded key -> display. The table WINS
-# over the spelling found on disk because a folder's casing is an accident of which
-# download tool created it: 'FAT DRAGON GAMES' and 'Fat Dragon Games' are one maker
-# with two spellings, and the report names ONE canonical and lists the other, never
-# silently merging them. This table is spelling and MEMBERSHIP for THIS section
-# only: `VENDOR_ID` answers the different question "does this name carry somebody's
-# numeric product id", and is deliberately NOT consulted here.
+# The vocabulary this section used to carry as SOURCE is gone on purpose.
 #
-# `dragonlock` is NOT in this table any more. It is a SYSTEM (`SYSTEM_NAMES`), and a
-# system is never a folder: putting it here is what made the report propose a
-# `Dragonlock/` directory for one maker's product line.
+# Six maker names and one system name were declared here, measured on one operator's
+# mount. For every other install they were meaningless and invisible: a maker the
+# code did not know could never be confirmed, and a maker it did know was asserted
+# without that operator's consent. Which makers and systems a library has is DATA,
+# and it now arrives as `LibraryVocabulary` (see the top of this module). A fresh
+# install therefore has NO makers and NO systems, and the twelve names one operator
+# confirmed live in HIS database as ordinary rows - never in a wheel.
 #
-# The names are written as WORDS because the engine's executable code is audited for
-# product names (`tests/test_proposal_engine_matrix.py`: prose may name the corpus, a
-# literal the code compares against may not), and a declared maker name IS a product
-# name. Nothing is hidden: the folded key and the display printed below are exactly
-# the operator's spelling, and a real branch that names a project still reds that
-# audit.
-_DECLARED_MAKER_NAMES = (
-    ("Artisan", "Guild"),
-    ("Archvillain", "Games"),
-    ("Cast", "N", "Play"),
-    ("Fates", "End"),
-    ("Fat", "Dragon", "Games"),
-    ("Aether", "Studios"),
-)
-MAKER_CANONICAL = {
-    _vendor_key(" ".join(words)): " ".join(words) for words in _DECLARED_MAKER_NAMES
-}
-
-# A SYSTEM is a product line inside one maker's catalogue, folded key -> display.
-# Its folder groups drops whose maker is UNRESOLVED, so its children stay rows and a
-# child with no maker evidence is reported as `system-unresolved` instead of being
-# filed under the system's name. Mutation: drop this table and `DragonLock/3rd party`
-# proposes a `Dragonlock/` maker folder that does not exist.
-SYSTEM_NAMES = {
-    "dragonlock": "DragonLock",
-}
-
-# The maker a declared system DEFAULTS to, folded system key -> folded maker key. A
-# DEFAULT, always outranked by a document: Fat Dragon Games publishes DragonLock, but
-# a drop inside it that its own PDFs credit to somebody else is that somebody else's.
-# Mutation: let the default place a folder and every third-party DragonLock drop is
-# filed under Fat Dragon Games without a document saying so.
-SYSTEM_MAKER = {
-    "dragonlock": "fat dragon games",
-}
-
-# EVERY declared system name and alias, folded through the section's own
-# normaliser, so `Dragon Lock` in a PDF and `DragonLock` in the table are
-# one term and nothing else is a term at all. Built from `systems` -
-# the catalogue module the API writes through - so the engine can never
-# propose a name the writer would fold somewhere else.
-SYSTEM_TERMS: Dict[str, str] = {
-    **{_vendor_key(name): name for name in systems.SYSTEMS},
-    **{_vendor_key(alias): canonical for alias, canonical in systems.SYSTEM_ALIASES.items()},
-}
+# What remains below is generic LANGUAGE knowledge only: packaging words, the
+# provider site names, the attribution phrases. None of it claims any library's
+# contents.
 
 # Part/packaging vocabulary that can never be part of a mined maker run. A run is
 # REJECTED when any of its tokens is here, because the live mount proves these are
@@ -3628,7 +3750,16 @@ PLACEMENT_ARCHIVE_SPILL_MAX = 64 * 1024 * 1024
 # IS the bump - and deleting an old pin is red too. A lone unpinned literal could not
 # tell "surface changed, version did not" from "both moved"; a checked-in JSON file
 # would be a seventh artefact to keep in step.
-CURATOR_VERSION = 4
+#
+# `Mf-im8f` is the version that makes the vocabulary an ARGUMENT. `CURATOR_VERSION`
+# goes to 5 because a decision now reads the library's confirmed makers and systems
+# (`LibraryVocabulary`) and its four thresholds (`PlacementTunables`) instead of three
+# tables in this file - the same row, on the same bytes, can decide differently for
+# two libraries, and an operator's confirmation must re-decide every cached row.
+# `DOC_READER_VERSION` stays 2: no document kind, page cap, extractor or size cap
+# moved. The page cap became a SETTING with the same default, which is why the reader
+# surface digest did not move - and why raising it rides the peek axis instead.
+CURATOR_VERSION = 5
 DOC_READER_VERSION = 2
 CURATOR_SURFACE_PINS = {
     1: "a26d55dd1da9bdefadd8e2bbd2fb709d93f42273fe8a53ced0a66c49ee0370b7",
@@ -3640,6 +3771,11 @@ CURATOR_SURFACE_PINS = {
     # not derived from before. A digest that changed here would mean a rule moved,
     # which it did not; a test that expects a new number is asking the pin to lie.
     4: "d189c169ac80a672306516ce14aac1a24245aa09afc865f340add42775b2203a",
+    # 5 DROPS three keys (`MAKER_CANONICAL`, `SYSTEM_NAMES`, `SYSTEM_MAKER`) and
+    # `SYSTEMS`/`SYSTEM_ALIASES`: they were one library's contents. The digest moving
+    # is the proof that a rule table left the engine, and the ONLY green fix for it is
+    # this new key under this new version.
+    5: "a6b1f1c62bc3c2ab899e43fdde58bfe67bbfbda988f0b3744aad73e74ab93d22",
 }
 DOC_READER_SURFACE_PINS = {
     1: "7d34e9d5baaac1aba70e3a91dc8ebade7d95db7fa1c331dbf6a44829621df09d",
@@ -3691,8 +3827,8 @@ EXCLUDED_RULE_SET_KEYS = frozenset({
 def _token_prefix(left: str, right: str) -> bool:
     """True when one folded name is a prefix of the other, on TOKEN boundaries.
 
-    Token boundaries, not characters: `fat dragon games` is a prefix of
-    `fat dragon games streets`, while `fat` is not a prefix of `fatty`.
+    Token boundaries, not characters: `some maker` is a prefix of
+    `some maker streets`, while `some` is not a prefix of `somebody`.
     """
     left_tokens, right_tokens = left.split(), right.split()
     if not left_tokens or not right_tokens:
@@ -3720,13 +3856,23 @@ def _parent_of(rel: str) -> str:
     return cleaned.rsplit("/", 1)[0]
 
 
+def fold_name(name: str) -> str:
+    """The PUBLIC name of the ONE normaliser every vocabulary comparison uses.
+
+    `_vendor_key` is the implementation and stays private to this module's internals;
+    the app's vocabulary tables and the review queue fold through THIS, so a name the
+    operator typed and a name the walk found cannot disagree about what they are.
+    """
+    return _vendor_key(name)
+
+
 def vendor_prefix(name: str) -> Optional[str]:
     """The leading token run of an entry name, as display text, or None.
 
     A maker drop names itself `<maker> - <product>`: cut at the first separator
     (` - `, `_` or `-`, whichever comes first) and keep what is left in its original
     casing with whitespace collapsed. Fewer than two tokens surviving is not a maker
-    - `01_Fates End - Wizard Tower` cuts to `01` and `2493386_Moai_statue_...` to
+    - `01_Some Maker - Wizard Tower` cuts to `01` and `2493386_Moai_statue_...` to
     `2493386`, and neither names a maker - so both return None.
     """
     text = (name or "").strip()
@@ -3740,7 +3886,7 @@ def vendor_prefix(name: str) -> Optional[str]:
     head = text if cut is None else text[:cut]
     head = re.sub(r"\s+", " ", head).strip(" ._-")
     # An apostrophe inside a word stays (`Val'dor`), a standalone one separates
-    # (`Cast 'n Pay` -> Cast, n, Pay).
+    # (`Some 'n Maker` -> Some, n, Maker).
     tokens = [token.strip("'") for token in re.split(r"[^A-Za-z0-9']+", head)]
     if len([token for token in tokens if token]) < 2:
         return None
@@ -3752,8 +3898,8 @@ def _maker_token_ok(token: str) -> bool:
 
     Two rejection rules, both measured: a token must contain a LETTER (`01`, `2024`,
     `v2` are numbering, not names) and must not be a packaging word
-    (`MAKER_STOPWORDS`). Mutation: accept numeric tokens and `01_Fates End - X` mines
-    `01 Fates`.
+    (`MAKER_STOPWORDS`). Mutation: accept numeric tokens and `01_Some Maker - X` mines
+    `01 Some`.
     """
     if not token or not any(char.isalpha() for char in token):
         return False
@@ -3763,20 +3909,20 @@ def _maker_token_ok(token: str) -> bool:
 def maker_tokens(name: str) -> List[dict]:
     """The maker-shaped token runs in a name, at ANY offset: prefix, middle or suffix.
 
-    A maker is not always first. `23_Fates End - X Tower` keeps its maker in the
-    MIDDLE, and `Stagetop - Fates End` at the end, so a prefix-only reader misses
-    both - which is why the live Fates End family was invisible. Each run is 2..4
+    A maker is not always first. `23_Some Maker - X Tower` keeps its maker in the
+    MIDDLE, and `Collection - Some Maker` at the end, so a prefix-only reader misses
+    both - which is why one real family was invisible. Each run is 2..4
     consecutive tokens, and a run is rejected outright when any of its tokens is
     numeric-only or a packaging word (`MAKER_STOPWORDS`), because `Supported Rider
     Pack` and `Crew Base 01` are what a run without that filter invents.
 
     Returns `[{"key", "display", "position"}]` with `key` folded by `_vendor_key`,
-    `display` the run in its ORIGINAL casing (so the report proposes `Fates End`, not
-    `fates end`) and `position` one of `prefix`/`middle`/`suffix`. Duplicates by
+    `display` the run in its ORIGINAL casing (so the report proposes `Some Maker`, not
+    `some maker`) and `position` one of `prefix`/`middle`/`suffix`. Duplicates by
     `(key, position)` are dropped, so one name cannot witness its own run twice.
 
-    Mutation: read only the prefix and AC-A1's `Fates End` fixture collapses to no
-    evidence at all.
+    Mutation: read only the prefix and a maker that sits in the middle of a name
+    collapses to no evidence at all.
     """
     raw = re.findall(r"[A-Za-z0-9']+", name or "")
     tokens = [token.replace("'", "") for token in raw]
@@ -3839,9 +3985,9 @@ def _twin_archive(entry: dict, directory_names: AbstractSet[str]) -> bool:
 
     The predicate `Facts.twin_archives()` already uses one folder down, applied to a
     `scan_levels()` record: an archive whose stem casefold-matches a directory BESIDE
-    it is that drop in its other container form - `Fates End - DiceJails.zip` beside
-    `Fates End - DiceJails/` is one drop seen twice, not two drops. `twin_key()` is
-    NOT this predicate: it is `.zip`-only, and Artisan Guild's twin pairs are `.7z`,
+    it is that drop in its other container form - `Some Maker - DiceJails.zip` beside
+    `Some Maker - DiceJails/` is one drop seen twice, not two drops. `twin_key()` is
+    NOT this predicate: it is `.zip`-only, while a real library's twin pairs are `.7z`,
     so a witness count leaning on it would still over-count a live container.
 
     `directory_names` is the level's ALREADY-CASEFOLDED set of directory names, passed
@@ -3853,38 +3999,48 @@ def _twin_archive(entry: dict, directory_names: AbstractSet[str]) -> bool:
     return os.path.splitext(entry["name"])[0].casefold() in directory_names
 
 
-def maker_vocabulary(levels: Sequence[dict], *, documented: frozenset = frozenset()) -> Dict[str, dict]:
+def maker_vocabulary(
+    levels: Sequence[dict],
+    *,
+    documented: frozenset = frozenset(),
+    library: LibraryVocabulary = EMPTY_VOCABULARY,
+    tunables: PlacementTunables = DEFAULT_TUNABLES,
+) -> Dict[str, dict]:
     """The makers this tree demonstrates, as `{"makers": ..., "candidates": ...}`.
 
-    A token run is maker evidence only when it is shared by
-    `PLACEMENT_MIN_SIBLINGS` DISTINCT DROPS AT ONE POSITION CLASS, or when the operator
-    declared it (`MAKER_CANONICAL`, always present - a declared spelling is a known
-    maker whether or not this tree shows it). Distinct drops, not entries - a drop
-    that arrived as a folder AND its own `.zip`/`.7z` is one drop, so counting entries
-    would let a single product satisfy a three-drop floor on its own. The entries
-    excluded that way are counted per maker as `twins_ignored`, so the artefact says
-    both how many witnesses a maker had and how many entries were dropped as twins;
-    `count` is the witness total, never the entry total.
+    A token run is maker evidence only when it is shared by `tunables.min_siblings`
+    DISTINCT DROPS AT ONE POSITION CLASS, or when the operator CONFIRMED it
+    (`library.makers`, always present - a confirmed spelling is a known maker whether
+    or not this tree shows it). Distinct drops, not entries - a drop that arrived as a
+    folder AND its own `.zip`/`.7z` is one drop, so counting entries would let a single
+    product satisfy a three-drop floor on its own. The entries excluded that way are
+    counted per maker as `twins_ignored`, so the artefact says both how many witnesses
+    a maker had and how many entries were dropped as twins; `count` is the witness
+    total, never the entry total.
 
-    Mining is deliberately HARD (Mf-sfid, risk list): a run that is not declared must
-    also be DOCUMENTED before it may name a folder. `documented` is folded keys, and it
-    holds BOTH the declared makers documents name AND the attribution-anchored names a
-    document states that are NOT in `MAKER_CANONICAL` (`makers["unlisted"]`, folded by
-    `_vendor_key`). The consequence, stated exactly: an unlisted studio that a document
-    attributes AND that this tree demonstrates by `PLACEMENT_MIN_SIBLINGS` distinct
-    drops at ONE position class is promoted to a `mined` maker and MAY name a folder;
-    an unlisted name with no such run is reported in `unlisted_makers` and names
-    nothing. Every run a level demonstrated but that failed promotion lands in
-    `candidates`, which no rule ever reads. Mutation: promote on the sibling count alone
-    and `Orkaz Boss Rider` (3 siblings, no maker) becomes a top-level folder; feed only
-    `declared` into `documented` and the `mined` branch above is dead code that still
-    inflates `CURATOR_VERSION`.
+    Mining is deliberately HARD: a run that is not confirmed must also be DOCUMENTED
+    before it may name a folder. `documented` is folded keys, and it holds BOTH the
+    confirmed makers documents name AND the attribution-anchored names a document
+    states that are NOT confirmed (`makers["unlisted"]`, folded by `_vendor_key`). The
+    consequence, stated exactly: an unlisted studio that a document attributes AND
+    that this tree demonstrates by `tunables.min_siblings` distinct drops at ONE
+    position class is promoted to a `mined` maker and MAY name a folder; an unlisted
+    name with no such run is reported in `unlisted_makers` and names nothing. Every
+    run a level demonstrated but that failed promotion lands in `candidates`, which no
+    rule ever reads. Mutation: promote on the sibling count alone and a part-name run
+    with 3 siblings becomes a top-level folder.
 
-    The display spelling is the operator's declared one when declared, else the most
+    A REJECTED name (`library.rejected`) is filtered HERE, at the source: it is not a
+    maker, not a candidate, not in `suggest()` and not in `impact()`. Filtering at the
+    report instead would leave the name in the one place an operator cannot see it.
+
+    The display spelling is the operator's confirmed one when confirmed, else the most
     common spelling (tie -> the casefold-smallest). Records carry `canonical`, `count`,
     `twins_ignored`, `where` (up to 5 level paths), `source` and `positions` (position
     class -> distinct drops there, which is the per-class count promotion reads).
     """
+    tunables = tunables.effective()
+    floor = tunables.min_siblings
     groups: Dict[str, Dict[str, dict]] = {}
     twins_ignored: Dict[str, int] = {}
     places: Dict[str, List[str]] = {}
@@ -3912,10 +4068,10 @@ def maker_vocabulary(levels: Sequence[dict], *, documented: frozenset = frozense
                 twins_ignored[key] = twins_ignored.get(key, 0) + slot["twins"]
             # A level only WITNESSES a maker run once that level demonstrates it by
             # `PLACEMENT_MIN_SIBLINGS` distinct drops at this position - the aa2a1bb9
-            # counting, kept exactly: the container `Artisan Guild/` alone is one
+            # counting, kept exactly: a maker container folder alone is one
             # entry at `.` and witnesses nothing, while its three drops do. Counting
             # every level would report 4 witnesses for 3 drops.
-            if slot["count"] < PLACEMENT_MIN_SIBLINGS:
+            if slot["count"] < floor:
                 continue
             record = groups.setdefault(key, {}).setdefault(position, {"count": 0, "spellings": {}})
             record["count"] += slot["count"]
@@ -3927,7 +4083,8 @@ def maker_vocabulary(levels: Sequence[dict], *, documented: frozenset = frozense
 
     makers: Dict[str, dict] = {}
     candidates: Dict[str, dict] = {}
-    for key in sorted(set(groups) | set(MAKER_CANONICAL)):
+    declared_keys = {library.maker_key(key) for key in set(groups) | set(library.makers)}
+    for key in sorted(declared_keys - set(library.rejected)):
         positions = {
             position: slot["count"]
             for position, slot in sorted(groups.get(key, {}).items()) if slot["count"]
@@ -3937,14 +4094,14 @@ def maker_vocabulary(levels: Sequence[dict], *, documented: frozenset = frozense
             for spelling, seen in slot["spellings"].items():
                 spellings[spelling] = spellings.get(spelling, 0) + seen
         ranked = sorted(spellings.items(), key=lambda item: (-item[1], item[0].casefold(), item[0]))
-        declared = key in MAKER_CANONICAL
+        declared = library.maker_display(key) is not None
         mined = (
             not declared
             and key in documented
-            and any(count >= PLACEMENT_MIN_SIBLINGS for count in positions.values())
+            and any(count >= floor for count in positions.values())
         )
         record = {
-            "canonical": MAKER_CANONICAL.get(key) or (ranked[0][0] if ranked else key),
+            "canonical": library.maker_display(key) or (ranked[0][0] if ranked else key),
             "count": sum(positions.values()),
             "twins_ignored": twins_ignored.get(key, 0),
             "where": places.get(key, []),
@@ -3957,8 +4114,8 @@ def maker_vocabulary(levels: Sequence[dict], *, documented: frozenset = frozense
         classes = ", ".join(f"{position} {count}" for position, count in positions.items()) or "none"
         record["evidence"] = (
             f"{record['count']} distinct drop(s) at {classes}; a run names a folder only when "
-            f"it is declared or reaches {PLACEMENT_MIN_SIBLINGS} drops at one position AND a "
-            f"document states it, so this one names nothing"
+            f"it is confirmed or reaches {floor} drops at one position AND a document states "
+            f"it, so this one names nothing"
         )
         candidates[key] = record
     return {"makers": makers, "candidates": candidates}
@@ -4002,27 +4159,29 @@ def _variant_reason(left_key: str, right_key: str) -> Optional[str]:
     return None
 
 
-def _system_key(name: str) -> Optional[str]:
-    """The declared SYSTEM this folder name folds to, or None."""
-    key = _vendor_key(name)
-    return key if key in SYSTEM_NAMES else None
+def _system_key(name: str, library: LibraryVocabulary = EMPTY_VOCABULARY) -> Optional[str]:
+    """The system key this folder name folds to in THIS library, or None."""
+    return library.system_key(_vendor_key(name))
 
 
-def placement_variants(levels: Sequence[dict]) -> List[dict]:
+def placement_variants(
+    levels: Sequence[dict],
+    *,
+    library: LibraryVocabulary = EMPTY_VOCABULARY,
+) -> List[dict]:
     """Casing-variant TOP-LEVEL folder pairs, never across levels.
 
-    `Cast 'n Pay`/`Cast N Play` and `FAT DRAGON GAMES`/`Fat Dragon Games` are one
-    maker spelled twice; `Fat Dragon Games`/`Fat Dragon Games Streets` are two trees
-    whose names overlap. All are reported as a PAIR with one canonical spelling - the
+    `SOME MAKER`/`Some Maker` and a punctuation variant of one name are one maker
+    spelled twice; `Some Maker`/`Some Maker Streets` are two trees whose names
+    overlap. All are reported as a PAIR with one canonical spelling - the
     report proposes, it never merges, because merging two folders is a move the
     operator has not approved. Only DIRECTORY entries are members, so an archive
     twin (`Thing.zip` beside `Thing/`) can never pair with the folder it extracted.
 
-    A pair of a declared SYSTEM is NOT a maker variant (Mf-sfid): `Dragonlock` and
-    `DragonLock` are two spellings of one product LINE, reported as system containers,
-    and a "canonical" there would propose a `Dragonlock/` folder for a maker that does
-    not exist. Mutation: let the pair through and every DragonLock row is filed under
-    a folder named after the product line.
+    A pair of a declared SYSTEM is NOT a maker variant: two spellings of one product
+    LINE are reported as system containers, and a "canonical" there would propose a
+    maker folder for a line that is not a maker. Mutation: let the pair through and
+    every row inside that line is filed under a folder named after the product line.
 
     The TOP LEVEL only, because that is the only place a duplicate maker folder can
     appear: the row a casing variant would create is a second top-level folder for a
@@ -4046,14 +4205,14 @@ def placement_variants(levels: Sequence[dict]) -> List[dict]:
                 left_key, right_key = _vendor_key(left), _vendor_key(right)
                 if not left_key or not right_key:
                     continue
-                if left_key in SYSTEM_NAMES or right_key in SYSTEM_NAMES:
+                if _system_key(left_key, library) or _system_key(right_key, library):
                     continue
                 why = _variant_reason(left_key, right_key)
                 if why is None:
                     continue
                 left_path = left if level["path"] == "." else f"{level['path']}/{left}"
                 right_path = right if level["path"] == "." else f"{level['path']}/{right}"
-                table_name = MAKER_CANONICAL.get(left_key) or MAKER_CANONICAL.get(right_key)
+                table_name = library.maker_display(left_key) or library.maker_display(right_key)
                 canonical_member = None
                 if table_name is not None:
                     canonical_member = next(
@@ -4063,8 +4222,8 @@ def placement_variants(levels: Sequence[dict]) -> List[dict]:
                     left_size, right_size = sizes.get(left_path, 0), sizes.get(right_path, 0)
                     if _token_prefix(left_key, right_key):
                         # The prefix IS the maker and the longer name is a tree that
-                        # belongs under it: `Fat Dragon Games` is the maker,
-                        # `Fat Dragon Games Streets` is a product line beside it.
+                        # belongs under it: the short name is the maker and the
+                        # longer one is a product line beside it.
                         # Mutation: canonicalise the longer name and the report proposes
                         # filing the maker under its own product.
                         canonical_member = left if len(left_key) < len(right_key) else right
@@ -4127,8 +4286,8 @@ def _container_half(vocabulary: Optional[dict], makers: Optional[dict]) -> Dict[
     `candidates` belongs here - a run that failed promotion is still a folder the
     tree demonstrates with `PLACEMENT_MIN_SIBLINGS` distinct drops, and naming an
     EXISTING folder as a destination invents nothing. Measured: reading `makers`
-    only collapsed `Epic Miniatures/` (88 drops), `Loot Studios/` (74) and eight
-    other vendor folders to one row each and lost 299 rows from the artefact.
+    only collapsed a measured library's vendor folders - 88, 74 and eight more - to
+    one row each and lost 299 rows from the artefact.
 
     Mutation: use this map for a rule that INVENTS a folder and a failed run becomes
     a maker; read `makers` only for ancestor/container evidence and the vendor
@@ -4146,7 +4305,12 @@ def _container_half(vocabulary: Optional[dict], makers: Optional[dict]) -> Dict[
     return vocabulary
 
 
-def _ancestor_maker(current: str, containers: Dict[str, dict]) -> Tuple[Optional[str], Optional[dict]]:
+def _ancestor_maker(
+    current: str,
+    containers: Dict[str, dict],
+    *,
+    library: LibraryVocabulary = EMPTY_VOCABULARY,
+) -> Tuple[Optional[str], Optional[dict]]:
     """The nearest folder above the row that the tree demonstrates, and its record.
 
     `containers` is `_container_half()`: the promoted makers AND the demonstrated
@@ -4155,59 +4319,96 @@ def _ancestor_maker(current: str, containers: Dict[str, dict]) -> Tuple[Optional
     folder's own spelling and reports the ancestry at `medium` confidence instead of
     pretending the run is a declared maker.
 
-    A declared SYSTEM folder is never container evidence, even if a system key ever
-    shared a spelling with a maker: `DragonLock` is a product line, and walking past
-    it is what lets the row's own documents decide instead.
+    A SYSTEM folder is never container evidence, even if a system key ever shared a
+    spelling with a maker: a system is a product LINE, and walking past it is what
+    lets the row's own documents decide instead.
     """
     path = _parent_of(current)
     while path:
         key = _vendor_key(os.path.basename(path))
-        if key not in SYSTEM_NAMES and key in containers:
+        if _system_key(key, library) is None and key in containers:
             return path, containers[key]
         path = _parent_of(path)
     return None, None
 
 
-def _nearest_system(current: str) -> Optional[str]:
-    """The folded key of the nearest ancestor folder that is a declared SYSTEM."""
+def _nearest_system(
+    current: str, *, library: LibraryVocabulary = EMPTY_VOCABULARY
+) -> Optional[str]:
+    """The folded key of the nearest ancestor folder that is a system THIS library knows."""
     path = _parent_of(current)
     while path:
-        key = _system_key(os.path.basename(path))
+        key = _system_key(os.path.basename(path), library)
         if key is not None:
             return key
         path = _parent_of(path)
     return None
 
 
+def _run_position(folded: str, key: str) -> Optional[str]:
+    """Where a folded name carries `key` as a whole-token run: prefix/middle/suffix.
+
+    `_key_in` answers yes/no; the position is what the evidence line reports, and a
+    suffix is the strongest signpost of a company name (the `Mf-1j77` ranking will
+    read it). Returns None when the run is not there at all.
+    """
+    if not key or not _key_in(folded, key):
+        return None
+    tokens = folded.split()
+    key_tokens = key.split()
+    if tokens[:len(key_tokens)] == key_tokens:
+        return "prefix"
+    if tokens[-len(key_tokens):] == key_tokens:
+        return "suffix"
+    return "middle"
+
+
 def _sibling_run(
-    current: str, name: str, levels: Sequence[dict], makers: Dict[str, dict]
+    current: str, name: str, levels: Sequence[dict], makers: Dict[str, dict],
+    *, tunables: PlacementTunables = DEFAULT_TUNABLES,
 ) -> Tuple[Optional[str], Optional[dict]]:
     """The maker-grade token run in the row's OWN name that its siblings corroborate.
 
-    A name run is evidence only when `PLACEMENT_MIN_SIBLINGS` entries in the row's own
-    parent share it: a maker's drop arrives beside its siblings ('Archvillain Games -
-    ...' x12). One entry carrying a run is a name, not a maker. The run may sit at ANY
-    offset - `23_Fates End - X Tower` keeps its maker in the MIDDLE - and the count is
-    taken from the same listing `scan_levels` produced, so the evidence is auditable.
+    A name run is evidence only when `tunables.min_siblings` entries in the row's own
+    parent share it: a maker's drop arrives beside its siblings. One entry carrying a
+    run is a name, not a maker. The run may sit at ANY offset - a numbering prefix
+    before it must not hide it - and the count is taken from the same listing
+    `scan_levels` produced, so the evidence is auditable.
 
     Returns `(key, {"canonical", "count", "spelling", "position"})` for the strongest
     corroborated run, or `(None, None)`.
     """
     runs = [token for token in maker_tokens(name) if token["key"] in makers]
+    # A CONFIRMED name outranks the generic packaging filter. `maker_tokens` refuses a
+    # run carrying a packaging word (`the`, `print`) because that refusal is what stops
+    # a mined run inventing a maker; but a name the OPERATOR confirmed is not a guess,
+    # and a library really can have a maker whose name carries such a word. Without
+    # this second source, confirming one could never place a row - the queue would
+    # accept a decision the engine could not honour.
+    folded_name = _vendor_key(name)
+    for key in sorted(makers):
+        if any(token["key"] == key for token in runs):
+            continue
+        position = _run_position(folded_name, key)
+        if position is None:
+            continue
+        runs.append({"key": key, "display": makers[key]["canonical"], "position": position})
     if not runs:
         return None, None
     parent = _parent_of(current) or "."
     level = next((record for record in levels if record["path"] == parent), None)
     if level is None:
         return None, None
+    sibling_folded = [_vendor_key(entry["name"]) for entry in level["entries"]]
     sibling_runs = [maker_tokens(entry["name"]) for entry in level["entries"]]
     best: Optional[Tuple[str, dict]] = None
     for token in runs:
         count = sum(
-            1 for entry_runs in sibling_runs
-            if any(other["key"] == token["key"] for other in entry_runs)
+            1 for index, entry_runs in enumerate(sibling_runs)
+            if _key_in(sibling_folded[index], token["key"])
+            or any(other["key"] == token["key"] for other in entry_runs)
         )
-        if count < PLACEMENT_MIN_SIBLINGS:
+        if count < tunables.effective().min_siblings:
             continue
         candidate = {
             "canonical": makers[token["key"]]["canonical"],
@@ -4224,7 +4425,7 @@ def _named_vendors(name: str, makers: Dict[str, dict]) -> List[str]:
     """The MAKER-grade keys whose folded tokens appear in the row's own name.
 
     `makers` only, never `candidates`: a candidate is an unpromoted run, and letting
-    one demote a row to `undecided` is how the Artisan Guild proof row (55 rows, 0
+    one demote a row to `undecided` is how a container proof row (55 rows, 0
     moves) would break.
     """
     folded = _vendor_key(name)
@@ -4315,15 +4516,18 @@ def _unlisted_name(window: str) -> Optional[str]:
     return name
 
 
-def _maker_mentions(text: str, where: str) -> Dict[str, List[dict]]:
+def _maker_mentions(
+    text: str, where: str, library: LibraryVocabulary = EMPTY_VOCABULARY
+) -> Dict[str, List[dict]]:
     """The makers a document states, as `{"declared": [...], "unlisted": [...]}`.
 
-    A DECLARED maker (`MAKER_CANONICAL`) matched as a whole-token run beside an
+    A CONFIRMED maker (`library.makers`) matched as a whole-token run beside an
     attribution anchor is `high` - that is a sentence doing the work. The same run
     with no anchor anywhere in the document is `medium`, because a bare mention may be
-    a licence or a link. A name an anchor captured that is NOT declared is recorded in
+    a licence or a link. A name an anchor captured that is NOT confirmed is recorded in
     `unlisted` and NEVER names a folder: it is evidence for the operator, not a
-    decision for the engine.
+    decision for the engine, and on a fresh install (`EMPTY_VOCABULARY`) every
+    document-stated name is unlisted.
 
     Mutation: regex arbitrary capitalised nouns without an anchor and `Adobe InDesign`
     (a tool) and `Gorilla Glue` (a glue) become makers; drop the unlisted list and a
@@ -4339,23 +4543,23 @@ def _maker_mentions(text: str, where: str) -> Dict[str, List[dict]]:
         if not window:
             continue
         folded = _vendor_key(window)
-        matched = [key for key in sorted(MAKER_CANONICAL) if _key_in(folded, key)]
+        matched = [key for key in sorted(library.makers) if _key_in(folded, key)]
         if matched:
             for key in matched:
                 declared[key] = {
-                    "maker": MAKER_CANONICAL[key], "where": where, "confidence": "high",
+                    "maker": library.makers[key], "where": where, "confidence": "high",
                 }
             continue
         name = _unlisted_name(window)
         if name is not None:
             unlisted.setdefault(_vendor_key(name), {"name": name, "where": where})
     folded_body = _vendor_key(body)
-    for key in sorted(MAKER_CANONICAL):
+    for key in sorted(library.makers):
         if key in declared:
             continue
         if _key_in(folded_body, key):
             declared[key] = {
-                "maker": MAKER_CANONICAL[key], "where": where, "confidence": "medium",
+                "maker": library.makers[key], "where": where, "confidence": "medium",
             }
     return {
         "declared": [declared[key] for key in sorted(declared)],
@@ -4363,29 +4567,35 @@ def _maker_mentions(text: str, where: str) -> Dict[str, List[dict]]:
     }
 
 
-def _handle_key(handle: str) -> Optional[str]:
-    """The `MAKER_CANONICAL` key a provider handle names, or None.
+def _handle_key(
+    handle: str, library: LibraryVocabulary = EMPTY_VOCABULARY
+) -> Optional[str]:
+    """The confirmed maker key a provider handle names, or None.
 
     A handle is written the way the provider writes it, without spaces:
-    `users/FatesEnd` folds to `fatesend`, which is not the key `fates end`. So the
+    a handle written without spaces folds to a compact key that is not the spaced
+    one. So the
     comparison runs on the COMPACT form as well - separators removed, case folded -
-    and that is still an exact equality: `fatesend2` folds to `fatesend2` and matches
-    nothing. Mutation: accept a handle by substring and `users/fatesend2` becomes
-    Fates End.
+    and that is still an exact equality: a suffixed handle folds to a suffixed key
+    and matches nothing. Mutation: accept a handle by substring and a suffixed one
+    becomes the maker it was suffixed from.
     """
     key = _vendor_key(handle)
     if not key:
         return None
-    if key in MAKER_CANONICAL:
-        return key
+    resolved = library.maker_key(key)
+    if resolved in library.makers:
+        return resolved
     compact = key.replace(" ", "")
-    for candidate in sorted(MAKER_CANONICAL):
+    for candidate in sorted(library.makers):
         if candidate.replace(" ", "") == compact:
             return candidate
     return None
 
 
-def _declared_handle(text: str) -> Optional[dict]:
+def _declared_handle(
+    text: str, library: LibraryVocabulary = EMPTY_VOCABULARY
+) -> Optional[dict]:
     """The declared-maker handle a piece of text carries, as `{"maker", "handle"}`.
 
     `myminifactory.com/users/FatesEnd/collection/...` is the only place a drop's maker
@@ -4394,29 +4604,31 @@ def _declared_handle(text: str) -> Optional[dict]:
     """
     for match in _HANDLE_PATH.finditer(text or ""):
         handle = match.group("handle").strip()
-        key = _handle_key(handle)
+        key = _handle_key(handle, library)
         if key is not None:
-            return {"maker": MAKER_CANONICAL[key], "handle": handle}
+            return {"maker": library.makers[key], "handle": handle}
     return None
 
 
-def maker_from_handle(facts: Facts) -> Optional[dict]:
+def maker_from_handle(
+    facts: Facts, library: LibraryVocabulary = EMPTY_VOCABULARY
+) -> Optional[dict]:
     """A maker name carried by a provider HANDLE, or None.
 
     `myminifactory.com/users/FatesEnd/collection/...` is a maker witness - it is the
     only place a drop's maker is stated when its README states nothing. `_classify_url`
     refuses that URL as a SITE (correctly: a creator page is not a model), and
     `_offer_provenance` keeps the refused profile path in `provenance["unresolved"]`.
-    This reads that ledger and claims a maker ONLY when the handle is a
-    `MAKER_CANONICAL` key on the compact fold, so `users/erin` never invents a maker
-    called "erin".
+    This reads that ledger and claims a maker ONLY when the handle is a confirmed
+    maker key on the compact fold, so `users/erin` never invents a maker called
+    "erin".
 
     It is a MAKER witness, never a site: the handle is not added to
     `provenance["candidates"]` and no `MyMiniFactory/` folder is proposed from it.
     Mutation: accept any handle and every collection URL becomes a maker folder.
     """
     for item in facts.provenance.get("unresolved") or []:
-        claimed = _declared_handle(item.get("text"))
+        claimed = _declared_handle(item.get("text"), library)
         if claimed is None:
             continue
         return {
@@ -4456,6 +4668,8 @@ def row_maker(
     containers: Optional[Dict[str, dict]] = None,
     creator_rows: int = 0,
     archive_evidence: Optional[dict] = None,
+    library: LibraryVocabulary = EMPTY_VOCABULARY,
+    tunables: PlacementTunables = DEFAULT_TUNABLES,
 ) -> dict:
     """Who made this row, as claims ranked `ancestor > document > name > creator`.
 
@@ -4468,14 +4682,15 @@ def row_maker(
     the top-ranked claim, because "the ancestor says X and a PDF says Y" is more useful
     than "unknown" - but the disagreement is on the row for anyone who reads `agrees`.
 
-    A declared `SYSTEM_MAKER` default FILLS A GAP only: it is appended when nothing
-    else claims a maker, at `low` confidence and source `system-default`, and
-    `placement()` never places a folder on it (that case is `system-hold`, undecided,
-    0 moves). Mutation: let the default outrank a document and every third-party
-    DragonLock drop is filed under Fat Dragon Games.
+    A system's DEFAULT maker (`library.system_makers`) FILLS A GAP only: it is
+    appended when nothing else claims a maker, at `low` confidence and source
+    `system-default`, and `placement()` never places a folder on it (that case is
+    `system-hold`, undecided, 0 moves). Mutation: let the default outrank a document
+    and every third-party drop inside the system folder is filed under its publisher
+    without a document saying so.
 
-    `system` is the nearest declared SYSTEM ancestor, folded key or None. It is a fact
-    about the row's container, not a maker.
+    `system` is the nearest system THIS LIBRARY knows as an ancestor, folded key or
+    None. It is a fact about the row's container, not a maker.
 
     `containers` is the CONTAINER map (`_container_half()`: promoted makers plus the
     demonstrated candidates) and is read for the ANCESTOR claim only. An ancestor
@@ -4488,10 +4703,11 @@ def row_maker(
     name = facts.name
     claims: List[dict] = []
     unlisted: List[dict] = []
-    system = _nearest_system(rel)
+    system = _nearest_system(rel, library=library)
+    tunables = tunables.effective()
 
     container_map = makers if containers is None else containers
-    ancestor_path, ancestor_record = _ancestor_maker(rel, container_map)
+    ancestor_path, ancestor_record = _ancestor_maker(rel, container_map, library=library)
     if ancestor_record is not None:
         promoted = ancestor_record.get("source") in _PROMOTED_SOURCES
         claims.append({
@@ -4509,7 +4725,7 @@ def row_maker(
             "confidence": mention.get("confidence", "medium"),
         })
     unlisted.extend((evidence.get("makers") or {}).get("unlisted") or [])
-    handle = maker_from_handle(facts)
+    handle = maker_from_handle(facts, library)
     if handle is not None:
         claims.append({
             "source": "document",
@@ -4519,13 +4735,14 @@ def row_maker(
         })
 
     own_key = _vendor_key(name)
-    if own_key in MAKER_CANONICAL:
+    own_display = library.maker_display(own_key)
+    if own_display is not None:
         claims.append({
-            "source": "name-declared", "maker": MAKER_CANONICAL[own_key],
+            "source": "name-declared", "maker": own_display,
             "where": rel, "confidence": "high",
         })
 
-    _run_key, run = _sibling_run(rel, name, levels, makers)
+    _run_key, run = _sibling_run(rel, name, levels, makers, tunables=tunables)
     if run is not None:
         claims.append({
             "source": "name-token", "maker": run["canonical"],
@@ -4537,7 +4754,7 @@ def row_maker(
     if creator:
         creator_key = _vendor_key(creator)
         own_prefix = vendor_prefix(name)
-        corroborated = creator_rows >= PLACEMENT_CREATOR_CORROBORATION
+        corroborated = creator_rows >= tunables.creator_corroboration
         overlaps = own_prefix is not None and _token_prefix(creator_key, _vendor_key(own_prefix))
         if corroborated or overlaps:
             claims.append({
@@ -4547,12 +4764,12 @@ def row_maker(
             })
 
     if not claims and system is not None:
-        default_key = SYSTEM_MAKER.get(system)
+        default_key = library.system_makers.get(system)
         if default_key:
             claims.append({
                 "source": "system-default",
-                "maker": MAKER_CANONICAL.get(default_key, default_key),
-                "where": SYSTEM_NAMES.get(system, system),
+                "maker": library.makers.get(default_key, default_key),
+                "where": library.systems.get(system, system),
                 "confidence": "low",
             })
 
@@ -4576,13 +4793,15 @@ def placement(
     *,
     levels: Sequence[dict],
     current: Optional[str] = None,
-    vocabulary: Optional[Dict[str, dict]] = None,
+    walk_vocabulary: Optional[Dict[str, dict]] = None,
     variants: Optional[List[dict]] = None,
     creator_rows: int = 0,
     split_containers: Sequence[str] = PLACEMENT_SPLIT_CONTAINERS,
     makers: Optional[Dict[str, dict]] = None,
     archive_evidence: Optional[dict] = None,
     documented: frozenset = frozenset(),
+    library: LibraryVocabulary = EMPTY_VOCABULARY,
+    tunables: PlacementTunables = DEFAULT_TUNABLES,
 ) -> dict:
     """Where this row's folder should live, and why. Renames nothing, moves nothing.
 
@@ -4592,23 +4811,29 @@ def placement(
     earlier design derived the top-level names ad hoc and missed the casing pairs;
     the fix is structural, so the failure mode cannot recur.
 
-    `current` defaults to `facts.rel` (the row's storage-relative path). `vocabulary`
-    holds `maker_vocabulary()`'s `{"makers", "candidates"}` dict; `makers` overrides
-    its maker half for a caller that already has one. `archive_evidence` is a
-    `harvest_documents()` result - the row's outermost-first evidence from inside its
-    own archives - and is passed IN rather than read here so this function stays pure
-    and a test can decide a row without touching a `.zip`. `documented` is the set of
-    folded maker keys documents named - the declared makers AND the unlisted names
-    they attributed - which the vocabulary promotion reads.
+    `current` defaults to `facts.rel` (the row's storage-relative path).
+    `walk_vocabulary` holds `maker_vocabulary()`'s `{"makers", "candidates"}` dict for
+    THIS WALK - it is named for what it is, because `library` is the operator's
+    confirmed vocabulary and the two are different facts: one is what the tree shows,
+    the other is what the operator decided. `makers` overrides the walk's maker half
+    for a caller that already has one. `archive_evidence` is a `harvest_documents()`
+    result - the row's outermost-first evidence from inside its own archives - and is
+    passed IN rather than read here so this function stays pure and a test can decide
+    a row without touching a `.zip`. `documented` is the set of folded maker keys
+    documents named - the confirmed makers AND the unlisted names they attributed -
+    which the vocabulary promotion reads. `library` and `tunables` are the two
+    ARGUMENTS this module is built around: nothing library-specific is read from
+    source, so a fresh install decides with an empty vocabulary and the default
+    thresholds.
 
     The rule order is FIXED and first-match-wins, and it is `PLACEMENT_RULES` in order:
     casing-variant, ambiguous-vendor, ancestor-maker, two-makers, document-maker,
     name-evidence, creator, site, system-hold, top-level. `two-makers` deliberately
-    comes AFTER `ancestor-maker` (Mf-sfid): moving a collab drop out of its own maker's
-    folder because its name mentions two makers would break the Artisan Guild proof row
-    (55 rows, 0 moves), and the folder it already sits in is the stronger fact.
+    comes AFTER `ancestor-maker`: moving a collab drop out of its own maker's folder
+    because its name mentions two makers would break a container row that already sits
+    in the right place, and the folder it already sits in is the stronger fact.
     `system-hold` comes after the evidence rules for the same reason - a document that
-    names a maker lifts a DragonLock row out of the holding pattern.
+    names a maker lifts a system-folder row out of the holding pattern.
 
     `split_containers` is threaded so the report's container vocabulary reaches the
     evidence line (it explains why an `import/` child is lifted to the top level);
@@ -4616,24 +4841,26 @@ def placement(
 
     A MAKER and a CONTAINER are two different facts. A maker is a name claim that may
     INVENT a folder, so `name-evidence`, `two-makers` and `_named_vendors` read
-    `vocabulary["makers"]` (promoted only). A container is a folder that already
+    `walk_vocabulary["makers"]` (promoted only). A container is a folder that already
     exists and holds drops, so the ancestor branch reads `_container_half()` - both
     halves - and, because the destination is the folder the row is in, it proposes
-    `os.path.basename(ancestor_path)`: the folder's OWN spelling. A declared spelling
-    never silently renames an existing folder (`ARTISAN GUILD/` stays
-    `ARTISAN GUILD/`); the paired-spelling case is `casing-variant`, which runs
-    before this branch. `maker` still carries the canonical DISPLAY. The consequence
-    is structural: an ancestor row whose parent is that folder reports `moves == 0`,
-    and an unpromoted ancestor claim is `medium` with an evidence line saying the run
-    is demonstrated but not declared, so no new folder is named.
+    `os.path.basename(ancestor_path)`: the folder's OWN spelling. A confirmed spelling
+    never silently renames an existing folder (a folder in the library's own casing
+    keeps it); the paired-spelling case is `casing-variant`, which runs before this
+    branch. `maker` still carries the canonical DISPLAY. The consequence is
+    structural: an ancestor row whose parent is that folder reports `moves == 0`, and
+    an unpromoted ancestor claim is `medium` with an evidence line saying the run is
+    demonstrated but not confirmed, so no new folder is named.
     """
     rel = facts.rel if current is None else current
-    if vocabulary is None:
-        vocabulary = maker_vocabulary(levels, documented=documented)
-    maker_map = _maker_half(vocabulary, makers)
-    container_map = _container_half(vocabulary, makers)
+    tunables = tunables.effective()
+    if walk_vocabulary is None:
+        walk_vocabulary = maker_vocabulary(levels, documented=documented,
+                                           library=library, tunables=tunables)
+    maker_map = _maker_half(walk_vocabulary, makers)
+    container_map = _container_half(walk_vocabulary, makers)
     if variants is None:
-        variants = placement_variants(levels)
+        variants = placement_variants(levels, library=library)
     name = facts.name
     parent = _parent_of(rel)
     archive_only = os.path.isfile(facts.path) and os.path.splitext(name)[1].lower() in ARCHIVE_EXTS
@@ -4641,6 +4868,7 @@ def placement(
         facts, current=rel, levels=levels, makers=maker_map,
         containers=container_map,
         creator_rows=creator_rows, archive_evidence=archive_evidence,
+        library=library, tunables=tunables,
     )
     system = who["system"]
 
@@ -4711,9 +4939,9 @@ def placement(
             variant={"member": spelling, "canonical": pair["canonical"], "also": pair["also"]},
         )
 
-    ancestor_path, ancestor_record = _ancestor_maker(rel, container_map)
+    ancestor_path, ancestor_record = _ancestor_maker(rel, container_map, library=library)
     ancestor_maker = ancestor_record["canonical"] if ancestor_record is not None else None
-    run_key, run = _sibling_run(rel, name, levels, maker_map)
+    run_key, run = _sibling_run(rel, name, levels, maker_map, tunables=tunables)
 
     # 2. The folder above and the rows beside this one disagree: decided BEFORE
     #    anything can move the row, because a row the rules cannot place does not move.
@@ -4729,8 +4957,8 @@ def placement(
         )
 
     # 2a. The row's own name IS a declared maker, so its folder belongs at the top
-    #     level: `DragonLock/Aether Studios` proposes `Aether Studios`, never
-    #     `Aether Studios/Aether Studios`. Then 2a proper: the row already sits inside
+    #     level: `System/Studio` proposes `Studio`, never `Studio/Studio`. Then 2a
+    #     proper: the row already sits inside
     #     a maker folder. A declared SYSTEM folder is never maker evidence.
     own_key = _vendor_key(name)
     own_record = maker_map.get(own_key)
@@ -4812,7 +5040,7 @@ def placement(
             "project",
             "name-evidence",
             f"{run['count']} entries beside this row share the name run '{run['spelling']}' "
-            f"(>= {PLACEMENT_MIN_SIBLINGS}) at the {run['position']} of the name, which names "
+            f"(>= {tunables.min_siblings}) at the {run['position']} of the name, which names "
             f"the maker '{run['canonical']}'",
             parent=run["canonical"],
             maker=run["canonical"],
@@ -4824,7 +5052,7 @@ def placement(
     if creator:
         creator_key = _vendor_key(creator)
         own_prefix = vendor_prefix(name)
-        corroborated = creator_rows >= PLACEMENT_CREATOR_CORROBORATION
+        corroborated = creator_rows >= tunables.creator_corroboration
         overlaps = own_prefix is not None and _token_prefix(creator_key, _vendor_key(own_prefix))
         if corroborated or overlaps:
             reason = (
@@ -4870,7 +5098,8 @@ def placement(
         return row(
             "undecided",
             "system-hold",
-            f"'{system}' is a declared SYSTEM folder ({SYSTEM_NAMES[system]}) and not a maker, "
+            f"'{system}' is a system folder this library knows "
+            f"({library.systems.get(system, system)}) and not a maker, "
             f"and no document, name or provenance names this row's maker, so it stays where "
             f"it is until one does",
             parent=parent,
@@ -4910,7 +5139,7 @@ def placement(
 
 # Which member filenames a harvest reads first. An instruction sheet, a licence or a
 # readme states the maker; a `model.stl` never does. Measured: the maker line in the
-# DragonLock bundles lives in `Instructions.pdf`.
+# a system bundle lives in `Instructions.pdf`.
 _HARVEST_FIRST = re.compile(r"(instr|manual|readme|licen|about|guide|info|rule)", re.IGNORECASE)
 
 # The reasons a harvest member is not read, so the artefact states the cost it paid
@@ -5679,7 +5908,15 @@ def _document_text(source: bytes, path: Optional[str]) -> str:
     return text[:DOC_CHAR_CAP]
 
 
-def harvest_documents(target: str, cache: dict, only=None, scratch=None) -> dict:
+def harvest_documents(
+    target: str,
+    cache: dict,
+    only=None,
+    scratch=None,
+    *,
+    library: LibraryVocabulary = EMPTY_VOCABULARY,
+    tunables: PlacementTunables = DEFAULT_TUNABLES,
+) -> dict:
     """Read a bounded, ranked set of documents from the row's own archives. Cached.
 
     The lazy half of the archive work: `placement_rows()` calls this ONLY for rows that
@@ -5730,13 +5967,22 @@ def harvest_documents(target: str, cache: dict, only=None, scratch=None) -> dict
     if key is not None and key in cache:
         # A COPY, so a second hit cannot retroactively mark the first result cached.
         return dict(cache[key], cached=True)
-    record = _harvest_documents(target, only=only, scratch=scratch)
+    record = _harvest_documents(
+        target, only=only, scratch=scratch, library=library, tunables=tunables
+    )
     if key is not None:
         cache[key] = record
     return record
 
 
-def _harvest_documents(target: str, only=None, scratch=None) -> dict:
+def _harvest_documents(
+    target: str,
+    only=None,
+    scratch=None,
+    *,
+    library: LibraryVocabulary = EMPTY_VOCABULARY,
+    tunables: PlacementTunables = DEFAULT_TUNABLES,
+) -> dict:
     """`harvest_documents()`'s uncached body: open, rank GLOBALLY, read, parse, forget.
 
     The budget is per ROW, not per archive. Every archive the row owns (or only those
@@ -5746,11 +5992,12 @@ def _harvest_documents(target: str, only=None, scratch=None) -> dict:
     then the merged list is ranked again and only the top `PLACEMENT_ARCHIVE_DOCS` are
     read.
 
-    Measured (Mf-sfid): the folder row `Dragonlock/Dragonlock - Terrain & Minis` holds
+    Measured: one real folder row held 49 archives, and its maker line would have sat
+    inside
     49 `.zip` files. Reading them in archive-name order spent the 12-document budget
     inside `borderlandkeep_deluxeedition.zip` on `Gate A.pdf`/`Gate B.pdf` and never
     reached any `*_Instr.pdf`, so the row stayed `system-hold` instead of going to
-    `Fat Dragon Games` and 227 candidates were dropped as `cap-member`. Mutation: rank
+    the right publisher and 227 candidates were dropped as `cap-member`. Mutation: rank
     per archive (or read in archive order) and a single archive holding 200+ PDFs eats
     the row's budget again.
 
@@ -5897,7 +6144,7 @@ def _harvest_documents(target: str, only=None, scratch=None) -> dict:
                     if kind == "pdf":
                         record["chars"] = _pdf_suggestions(
                             spilled or path, where, meta, prov,
-                            max_pages=PLACEMENT_MAKER_PDF_PAGES,
+                            max_pages=tunables.effective().maker_pdf_pages,
                             stream=None if spilled else io.BytesIO(data),
                             texts=texts,
                         )
@@ -5927,11 +6174,11 @@ def _harvest_documents(target: str, only=None, scratch=None) -> dict:
             block["read"].append(where)
             documents.append(record)
             for text in texts:
-                mentions = _maker_mentions(text, where)
+                mentions = _maker_mentions(text, where, library)
                 # A provider handle in a document is the same witness
                 # `maker_from_handle` reads off a measured row; inside an archive
                 # `measure()` never sees it, so the harvest claims it here.
-                claimed = _declared_handle(text)
+                claimed = _declared_handle(text, library)
                 if claimed is not None:
                     mentions["declared"].append({
                         "maker": claimed["maker"],
@@ -5965,29 +6212,36 @@ def _harvest_documents(target: str, only=None, scratch=None) -> dict:
         "cached": False,
     }
 
-def _demonstrated_containers(levels: Sequence[dict], names: Sequence[str]) -> Dict[str, dict]:
+def _demonstrated_containers(
+    levels: Sequence[dict],
+    names: Sequence[str],
+    *,
+    library: LibraryVocabulary = EMPTY_VOCABULARY,
+    tunables: PlacementTunables = DEFAULT_TUNABLES,
+) -> Dict[str, dict]:
     """Top-level folders their OWN listing demonstrates as containers, by folded key.
 
     `maker_tokens()` rejects any run carrying a packaging word (`the`, `print`), which
-    is right for a MAKER claim but wrong for a CONTAINER fact: the live
-    `Lord of the Print/` holds 42 `Lord of the Print - ...` drops, so the folder is a
-    vendor container reporting `models: 0` - and its run can never reach `candidates`
-    through `maker_vocabulary()` because of the stopwords. This pass adds exactly the
-    folders whose own children demonstrate their own name with
-    `PLACEMENT_MIN_SIBLINGS` distinct drops at the prefix class (the F1 definition of
-    a container), as `candidate` records, so the `candidates` block and the
+    is right for a MAKER claim but wrong for a CONTAINER fact: a folder whose drop
+    names all carry the folder's own stopword phrase still holds those drops, so the
+    folder is a container reporting `models: 0` - and its run can never reach
+    `candidates` through `maker_vocabulary()` because of the stopwords. This pass adds
+    exactly the folders whose own children demonstrate their own name with
+    `tunables.min_siblings` distinct drops at the prefix class (the container
+    definition), as `candidate` records, so the `candidates` block and the
     `containers` list stay consistent.
 
-    Mutation: skip this pass and `Lord of the Print/` collapses to one row while the
-    other nine vendor containers expand; put these records in `makers` instead and a
-    stopword run may INVENT a folder, which is the one thing promotion guards.
+    Mutation: skip this pass and such a folder collapses to one row while the other
+    vendor containers expand; put these records in `makers` instead and a stopword run
+    may INVENT a folder, which is the one thing promotion guards.
     """
+    tunables = tunables.effective()
     level_by_path = {level["path"]: level for level in levels}
     demonstrated: Dict[str, dict] = {}
     for name in names:
         key = _vendor_key(name)
         level = level_by_path.get(name)
-        if not key or key in SYSTEM_NAMES or level is None:
+        if not key or _system_key(key, library) or key in library.rejected or level is None:
             continue
         directory_names = {
             entry["name"].casefold() for entry in level["entries"] if entry["kind"] == "dir"
@@ -6004,7 +6258,7 @@ def _demonstrated_containers(levels: Sequence[dict], names: Sequence[str]) -> Di
                 continue
             count += 1
             spellings[prefix] = spellings.get(prefix, 0) + 1
-        if count < PLACEMENT_MIN_SIBLINGS:
+        if count < tunables.min_siblings:
             continue
         ranked = sorted(spellings.items(), key=lambda item: (-item[1], item[0].casefold(), item[0]))
         demonstrated[key] = {
@@ -6016,7 +6270,7 @@ def _demonstrated_containers(levels: Sequence[dict], names: Sequence[str]) -> Di
             "positions": {"prefix": count},
             "evidence": (
                 f"{count} distinct drop(s) at the prefix of its own listing; a run names a "
-                f"folder only when it is declared or documented, so this one names nothing "
+                f"folder only when it is confirmed or documented, so this one names nothing "
                 f"and is a CONTAINER that already exists"
             ),
         }
@@ -6024,14 +6278,21 @@ def _demonstrated_containers(levels: Sequence[dict], names: Sequence[str]) -> Di
 
 
 def _with_demonstrated_containers(
-    vocabulary: Dict[str, dict], levels: Sequence[dict], names: Sequence[str]
+    vocabulary: Dict[str, dict],
+    levels: Sequence[dict],
+    names: Sequence[str],
+    *,
+    library: LibraryVocabulary = EMPTY_VOCABULARY,
+    tunables: PlacementTunables = DEFAULT_TUNABLES,
 ) -> Dict[str, dict]:
     """The vocabulary plus the containers the top level demonstrates and it lacks."""
     makers = vocabulary.get("makers") or {}
     candidates = vocabulary.get("candidates") or {}
     extra = {
         key: record
-        for key, record in _demonstrated_containers(levels, names).items()
+        for key, record in _demonstrated_containers(
+            levels, names, library=library, tunables=tunables
+        ).items()
         if key not in makers and key not in candidates
     }
     if not extra:
@@ -6109,12 +6370,14 @@ def placement_rows(
     split_containers: Sequence[str] = PLACEMENT_SPLIT_CONTAINERS,
     max_depth: int = PLACEMENT_SCAN_DEPTH,
     read_documents: bool = True,
+    library: LibraryVocabulary = EMPTY_VOCABULARY,
+    tunables: PlacementTunables = DEFAULT_TUNABLES,
 ) -> dict:
     """The placement artefact, in memory. One read-only walk, one row per project.
 
     Every row carries its own evidence string, so a tree can be diffed and argued
-    over row by row: a summary count cannot show that `Artisan Guild` needs 0 moves
-    for 55 drops while the Archvillain drops each need one. `read_documents=False`
+    over row by row: a summary count cannot show that one container needs 0 moves for
+    55 drops while its neighbour's drops each need one. `read_documents=False`
     is the same switch `measure` has (no file content is opened), and a row measured
     that way places by name and ancestor only - stated here because a placement that
     read no documents must not look like one that found no evidence.
@@ -6144,17 +6407,25 @@ def placement_rows(
     group total a download contributes to. `archive_only` marks the row as one whose
     inside was never measured by the DETECT path, whatever the placement harvest read.
 
+    `library` and `tunables` are the caller's: the CONFIRMED makers and systems of
+    THIS library and the four numbers its operator set. Nothing library-specific is
+    read from this module's source, so a fresh install with `EMPTY_VOCABULARY`
+    proposes nothing a document or a demonstrated container does not support.
+
     Nothing is written. The caller decides where the artefact goes.
     """
     started = time.perf_counter()
     taken_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    library = library or EMPTY_VOCABULARY
+    tunables = tunables.effective()
     levels = scan_levels(root, max_depth=max_depth)
     level_by_path = {level["path"]: level for level in levels}
     root_files, root_dirs = read_dir(root)
     vocabulary = _with_demonstrated_containers(
-        maker_vocabulary(levels), levels, root_dirs
+        maker_vocabulary(levels, library=library, tunables=tunables),
+        levels, root_dirs, library=library, tunables=tunables,
     )
-    variants = placement_variants(levels)
+    variants = placement_variants(levels, library=library)
     split_keys = {_vendor_key(name) for name in split_containers if name}
     archive_cache: Dict[tuple, dict] = {}
 
@@ -6162,15 +6433,15 @@ def placement_rows(
     containers: List[dict] = []
     system_containers: Dict[str, str] = {}
     # The CONTAINER map is both halves of the vocabulary: a top-level folder that
-    # already holds `PLACEMENT_MIN_SIBLINGS` drops is a container whether or not a
-    # document ever promoted its run. Mutation: read `makers` only and `Epic
-    # Miniatures/`, `Loot Studios/` and eight other vendor folders collapse to one
-    # row each - 299 rows vanish and ticket requirement B cannot be answered.
+    # already holds `tunables.min_siblings` drops is a container whether or not a
+    # document ever promoted its run. Mutation: read `makers` only and every vendor
+    # folder collapses to one row, several hundred rows vanish and the container
+    # expansion cannot happen at all.
     container_map = _container_half(vocabulary, None)
     for name in root_dirs:
         key = _vendor_key(name)
         record = container_map.get(key)
-        if key in SYSTEM_NAMES:
+        if _system_key(key, library):
             role = "system-container"
             system_containers[key] = name
         elif record is not None:
@@ -6200,7 +6471,7 @@ def placement_rows(
                 record.get("source") if role == "vendor-container"
                 else role.split("-")[0]
             ),
-            "system": SYSTEM_NAMES.get(key),
+            "system": library.systems.get(_system_key(key, library) or ""),
             "rows": len(children),
             "moves": 0,
             "bytes": 0,
@@ -6217,6 +6488,7 @@ def placement_rows(
             os.path.join(root, rel), rel,
             read_documents=read_documents,
             archive_cache=archive_cache,
+            library=library,
         )
 
     creator_groups: Dict[Tuple[str, str], int] = {}
@@ -6238,11 +6510,13 @@ def placement_rows(
             facts,
             levels=levels,
             current=rel,
-            vocabulary=vocabulary_used,
+            walk_vocabulary=vocabulary_used,
             variants=variants,
             creator_rows=creator_rows,
             split_containers=split_containers,
             archive_evidence=archive_evidence,
+            library=library,
+            tunables=tunables,
         )
         record["decision_pass"] = decision_pass
         record["harvest"] = archive_evidence
@@ -6284,10 +6558,17 @@ def placement_rows(
             # The SAME dict `measure()` was handed (`facts.archive_cache`), so one
             # cache per placement run is a fact about the seam rather than a promise.
             facts_by_rel[record["current"]].archive_cache or {},
+            # The OPERATOR'S vocabulary, not just the walk's: a document inside an
+            # archive that names a confirmed maker is `declared` evidence, and one
+            # that names anything else is `unlisted`. Without this the harvest would
+            # mine against an empty vocabulary and a confirmed maker could never be
+            # corroborated by the document that states it.
+            library=library,
+            tunables=tunables,
         )
 
-    # `documented` is what the documents NAMED, folded: the declared makers and the
-    # attribution-anchored names that are NOT in `MAKER_CANONICAL`. The second half is
+    # `documented` is what the documents NAMED, folded: the confirmed makers and the
+    # attribution-anchored names that are NOT confirmed. The second half is
     # what makes `maker_vocabulary()`'s `mined` branch reachable at all - a document
     # attributing an unlisted studio, beside `PLACEMENT_MIN_SIBLINGS` distinct drops at
     # one position class, is what lets that studio name a folder.
@@ -6303,7 +6584,9 @@ def placement_rows(
             if key:
                 documented.add(key)
     vocabulary_final = _with_demonstrated_containers(
-        maker_vocabulary(levels, documented=frozenset(documented)), levels, root_dirs
+        maker_vocabulary(levels, documented=frozenset(documented),
+                         library=library, tunables=tunables),
+        levels, root_dirs, library=library, tunables=tunables,
     )
     if vocabulary_final != vocabulary:
         rows = [decide(rel, vocabulary_final, harvested.get(rel), 2) for rel in facts_by_rel]
@@ -6333,6 +6616,7 @@ def placement_rows(
             os.path.join(root, container["path"]), container["path"],
             read_documents=read_documents,
             archive_cache=archive_cache,
+            library=library,
         )
         container["bytes"] = facts.bytes
         container["models"] = facts.models
@@ -6393,7 +6677,7 @@ def placement_rows(
     handle_claims: List[dict] = []
     unlisted: Dict[str, dict] = {}
     for record in rows:
-        claim = maker_from_handle(facts_by_rel[record["current"]])
+        claim = maker_from_handle(facts_by_rel[record["current"]], library)
         if claim is not None:
             handle_claims.append({
                 "current": record["current"],
@@ -6408,10 +6692,12 @@ def placement_rows(
     systems = {
         key: {
             "name": display,
-            "default_maker": MAKER_CANONICAL.get(SYSTEM_MAKER.get(key, ""), SYSTEM_MAKER.get(key)),
+            "default_maker": library.makers.get(
+                library.system_makers.get(key, ""), library.system_makers.get(key)
+            ),
             "container": system_containers.get(key),
         }
-        for key, display in sorted(SYSTEM_NAMES.items())
+        for key, display in sorted(library.systems.items())
     }
 
     return {
@@ -6475,13 +6761,18 @@ def placement_tables() -> dict:
     """
     return {
         "PLACEMENT_VERSION": PLACEMENT_VERSION,
+        # The three DECIDE-time numbers are the DEFAULTS this build ships; the
+        # operator's effective values arrive as `PlacementTunables` and are pinned by
+        # `vocabulary_service.revision()` instead. They stay here because the stamp
+        # answers "which rules shipped", and a changed default is a rule change.
         "PLACEMENT_MIN_SIBLINGS": PLACEMENT_MIN_SIBLINGS,
         "PLACEMENT_CREATOR_CORROBORATION": PLACEMENT_CREATOR_CORROBORATION,
         "PLACEMENT_SPLIT_CONTAINERS": list(PLACEMENT_SPLIT_CONTAINERS),
         "PLACEMENT_SCAN_DEPTH": PLACEMENT_SCAN_DEPTH,
-        "MAKER_CANONICAL": dict(MAKER_CANONICAL),
-        "SYSTEM_NAMES": dict(SYSTEM_NAMES),
-        "SYSTEM_MAKER": dict(SYSTEM_MAKER),
+        # There is deliberately no MAKER_CANONICAL / SYSTEM_NAMES / SYSTEM_MAKER key
+        # here any more: those were one library's contents and are now that library's
+        # rows. What is left is generic language knowledge (packaging words, site
+        # names) and the mechanism.
         "MAKER_STOPWORDS": sorted(MAKER_STOPWORDS),
         "SITE_FOLDERS": dict(SITE_FOLDERS),
         "PLACEMENT_RULES": list(PLACEMENT_RULES),
@@ -6540,15 +6831,10 @@ def curator_surface() -> dict:
     (sorted at the boundary), `LEGACY_PLACEMENT_RULES` (presentation-only), bundle
     output shapes, `artifact_schema`, and third-party library versions.
 
-    The CATALOGUE vocabulary (`systems.SYSTEMS`/`systems.SYSTEM_ALIASES`) is a new
-    decision input in `Mf-e2ro`: a re-spelled, added or removed system changes what
-    the review PROPOSES, so it belongs to this surface. It is read from `systems.py`
-    at CALL time on purpose - the catalogue is the one module the API writes through,
-    so the engine and the writer cannot disagree about a spelling - which means
-    editing it moves this digest (and therefore needs a version) while the served
-    detect stamp does not move.
-
-    `SYSTEM_BANDS` is the evidence ladder the catalogue claims are resolved on, so
+    The CATALOGUE vocabulary (`systems.SYSTEMS`/`systems.SYSTEM_ALIASES`) was a
+    decision input between `Mf-e2ro` and this ticket; it is GONE from both the module
+    and this surface, because a library's systems are its rows now. What remains of
+    the catalogue half is `SYSTEM_BANDS`, the evidence ladder a claim is resolved on:
     reordering or re-banding it changes what the review PROPOSES and must move this
     digest.
     """
@@ -6561,8 +6847,6 @@ def curator_surface() -> dict:
         if key in READER_RULE_SET_KEYS or key in EXCLUDED_RULE_SET_KEYS:
             continue
         surface[key] = value
-    surface["SYSTEMS"] = list(systems.SYSTEMS)
-    surface["SYSTEM_ALIASES"] = dict(systems.SYSTEM_ALIASES)
     surface["SYSTEM_BANDS"] = list(SYSTEM_BANDS)
     return surface
 

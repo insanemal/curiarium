@@ -682,6 +682,54 @@ def call_mfa_policy(client, headers, ids, monkeypatch) -> Response:
     return client.post("/settings/mfa", json={"require_admin": False}, headers=headers)
 
 
+# --- the vocabulary queue (Mf-im8f) ------------------------------------------
+# Four audited routes, each of which must leave a row the sweep can read back. The
+# two that need a REAL batch do one: add a name this library never had, then undo
+# that batch, so the shared database is left exactly as it was found - the queue's
+# rows are per library and a spec that confirmed a maker for the whole run would
+# change what a later test sees.
+
+
+def call_vocabulary_suggest(client, headers, ids, monkeypatch) -> Response:
+    return client.post("/curator/vocabulary/suggest", json={}, headers=headers)
+
+
+def call_vocabulary_decision(client, headers, ids, monkeypatch) -> Response:
+    response = client.post(
+        "/curator/vocabulary/decision",
+        json={"action": "add", "kind": "maker", "canonical_name": "Kestrel Works"},
+        headers=headers,
+    )
+    if response.status_code == 200:
+        client.post(
+            "/curator/vocabulary/undo",
+            json={"batch": response.json()["batch"]},
+            headers=headers,
+        )
+    return response
+
+
+def call_vocabulary_undo(client, headers, ids, monkeypatch) -> Response:
+    created = client.post(
+        "/curator/vocabulary/decision",
+        json={"action": "add", "kind": "maker", "canonical_name": "MOTH Studios"},
+        headers=headers,
+    )
+    batch = created.json().get("batch") if created.status_code == 200 else "no-such-batch"
+    return client.post("/curator/vocabulary/undo", json={"batch": batch}, headers=headers)
+
+
+def call_curator_tunables_write(client, headers, ids, monkeypatch) -> Response:
+    # Written back to the shipped values, exactly like the MFA policy above: an
+    # explicit settings save is audited even when nothing changed.
+    current = client.get("/settings/curator", headers=headers)
+    body = {
+        key: value for key, value in current.json().items()
+        if key not in {"defaults", "evidence"}
+    }
+    return client.post("/settings/curator", json=body, headers=headers)
+
+
 # --- the operations core (Mf-5t30) -------------------------------------------
 # The three operations routes each need a REAL operation to act on: a submit has
 # to name a plan this server issued, a cancel needs a row to cancel and an undo
@@ -816,6 +864,10 @@ CALLS: dict[tuple[str, str], CallSpec] = {
     ("DELETE", "/mfa"): call_mfa_disable,
     ("POST", "/mfa/recovery-codes"): call_mfa_recovery_codes,
     ("POST", "/settings/mfa"): call_mfa_policy,
+    ("POST", "/curator/vocabulary/suggest"): call_vocabulary_suggest,
+    ("POST", "/curator/vocabulary/decision"): call_vocabulary_decision,
+    ("POST", "/curator/vocabulary/undo"): call_vocabulary_undo,
+    ("POST", "/settings/curator"): call_curator_tunables_write,
     ("POST", "/operations"): call_submit_operation,
     ("POST", "/operations/{operation_id}/cancel"): call_cancel_operation,
     ("POST", "/operations/{operation_id}/undo"): call_undo_operation,

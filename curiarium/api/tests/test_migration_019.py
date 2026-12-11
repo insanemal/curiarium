@@ -2,7 +2,7 @@
 
 019 is DB-only, append-only and additive: it adds `project.systems_json` with a
 `NOT NULL DEFAULT '[]'` and touches no other column. A project's systems
-(DragonLock, OpenForge, ...) are catalogue compatibility metadata, multi-valued
+are catalogue compatibility metadata, multi-valued
 and separate from `metadata_json`, which documents itself as the print-settings
 object and carries the `_bundle` marker.
 

@@ -24,6 +24,12 @@ import proposal_engine
 
 HIGH, MEDIUM, LOW = "high", "medium", "low"
 
+#: THIS library's confirmed makers, as the engine takes them (`Mf-im8f`). A document
+#: and a provider handle may only name a maker the operator confirmed: on a fresh
+#: install (`EMPTY_VOCABULARY`) every stated name is `unlisted` and no handle claims
+#: anything, which is the honest answer for a library nobody has taught.
+LIBRARY = proposal_engine.LibraryVocabulary(makers={"grimhollow forge": "Grimhollow Forge"})
+
 
 # --- helpers --------------------------------------------------------------
 
@@ -482,7 +488,7 @@ def test_pdfs_can_be_switched_off_and_are_recorded_as_disabled(
 
 # --- hierarchical groups --------------------------------------------------
 
-def test_groups_are_hierarchical_for_the_vault_shape(tmp_path: Path) -> None:
+def test_groups_are_hierarchical_for_the_strongbox_shape(tmp_path: Path) -> None:
     """A minimal nesting fixture: two family folders of parts under one top folder.
 
     The subject is the TREE, not the names: a manual PDF at the candidate root, one
@@ -492,7 +498,7 @@ def test_groups_are_hierarchical_for_the_vault_shape(tmp_path: Path) -> None:
     `01. DRAWERS` -> `0N. <size> Families` -> `<size>3` -> part folders, five levels
     (`01. DRAWERS` / `01. S Families` / `S3` / parts).
 
-    The labels here are synthetic: no `S_DRAWERS`/`M_DRAWERS` exists in the Vault
+    The labels here are synthetic: no `S_DRAWERS`/`M_DRAWERS` exists in the Strongbox
     tree, and `PART_NAME.match("S_DRAWERS")` is False. The fixture's families are
     non-separable for the DOCUMENT reason (they own no document), while the corpus's
     `01. S Families` is non-separable for the ORDINAL reason; `DRAWERS` at the top
@@ -502,14 +508,14 @@ def test_groups_are_hierarchical_for_the_vault_shape(tmp_path: Path) -> None:
     assertion reds; count only a node's OWN level and the subtree total stops
     including the levels below it.
     """
-    vault = tmp_path / "Vault"
+    strongbox = tmp_path / "Strongbox"
     for family, parts in (("S_DRAWERS", 2), ("M_DRAWERS", 3)):
         for part in range(parts):
-            write_models(vault / "DRAWERS" / family / f"part{part}", 1)
+            write_models(strongbox / "DRAWERS" / family / f"part{part}", 1)
     # The manual sits at the candidate root, NOT at a family's own root: a document
     # directly inside S_DRAWERS would legitimately make that family separable.
-    write(vault / "Instructions Manual.pdf", "%PDF-1.4\n")
-    facts = facts_for(vault)
+    write(strongbox / "Instructions Manual.pdf", "%PDF-1.4\n")
+    facts = facts_for(strongbox)
     assert [node["name"] for node in facts.groups] == ["DRAWERS"]
     drawers = facts.groups[0]
     assert drawers["models"] == 5
@@ -549,22 +555,22 @@ def test_a_part_shaped_folder_is_not_separable_even_with_its_own_document(tmp_pa
     Mutation: drop the `PART_NAME` guard in `_group_separable` and a documented
     numbered sub-assembly is offered as its own project.
     """
-    vault = tmp_path / "Vault"
-    write_models(vault / "01. DRAWERS" / "01. S Families" / "S3" / "Boxes", 2)
-    write(vault / "01. DRAWERS" / "README.txt", "Drawers by someone\nLicensed under cc_by\n")
-    facts = facts_for(vault)
+    strongbox = tmp_path / "Strongbox"
+    write_models(strongbox / "01. DRAWERS" / "01. S Families" / "S3" / "Boxes", 2)
+    write(strongbox / "01. DRAWERS" / "README.txt", "Drawers by someone\nLicensed under cc_by\n")
+    facts = facts_for(strongbox)
     node = facts.groups[0]
     assert node["name"] == "01. DRAWERS"
     assert node["separable"] is False, "a part-shaped name is not a project boundary"
 
 
-def test_groups_for_the_stagetop_shape_keep_waves_and_parts(tmp_path: Path) -> None:
-    """Stagetop is waves -> parts; no wave carries a document so none is separable.
+def test_groups_for_the_ridgeline_shape_keep_waves_and_parts(tmp_path: Path) -> None:
+    """Ridgeline is waves -> parts; no wave carries a document so none is separable.
 
     Mutation: treat `wave 1` as a product boundary and the nine parts become nine
     projects; drop the child level and the part names disappear.
     """
-    stage = tmp_path / "Stagetop"
+    stage = tmp_path / "Ridgeline"
     for wave in ("Wave 1", "Wave 2"):
         for part in ("bracket", "rail"):
             write_models(stage / wave / part, 1)
@@ -620,7 +626,7 @@ def test_the_wrapper_case_needs_the_common_root_strip(tmp_path: Path) -> None:
     """The candidate IS the wrapper, its zip one level up, and the zip wraps a root.
 
     Mutation: remove the single `common_entry_root` strip and this pair - the exact
-    `Vault Archive_…/` layout - no longer verifies even though the payload matches.
+    `Strongbox Archive_…/` layout - no longer verifies even though the payload matches.
     """
     base = tmp_path / "base"
     wrapper = base / "Thing Archive_1"
@@ -815,7 +821,7 @@ def test_a_refused_provider_profile_url_is_kept_as_a_maker_handle(tmp_path: Path
     """
     product = tmp_path / "Dice Towers"
     write_models(product, 1)
-    url = "https://www.myminifactory.com/users/FatesEnd/collection/fates-end-dice-towers"
+    url = "https://www.myminifactory.com/users/GrimhollowForge/collection/gloamspire-dice-towers"
     write(product / "README.txt", f"{url}\n")
 
     facts = proposal_engine.measure(str(product), "Dice Towers")
@@ -825,10 +831,15 @@ def test_a_refused_provider_profile_url_is_kept_as_a_maker_handle(tmp_path: Path
     assert [item["text"] for item in unresolved] == [url]
     assert "maker handle" in unresolved[0]["reason"]
     assert unresolved[0]["where"] == "README.txt"
-    claim = proposal_engine.maker_from_handle(facts)
+    # A handle claims a maker ONLY when the operator confirmed it: the fold is the
+    # compact one (`grimhollowforge`), which is why the claim is the display name.
+    claim = proposal_engine.maker_from_handle(facts, LIBRARY)
     assert claim is not None
-    assert claim["maker"] == "Fates End"
-    assert claim["handle"] == "FatesEnd"
+    assert claim["maker"] == "Grimhollow Forge"
+    assert claim["handle"] == "GrimhollowForge"
+    assert proposal_engine.maker_from_handle(facts) is None, (
+        "with no confirmed vocabulary a handle must invent nothing"
+    )
 
 
 def test_the_unresolved_key_set_the_api_serves_did_not_grow(tmp_path: Path) -> None:
@@ -843,7 +854,7 @@ def test_the_unresolved_key_set_the_api_serves_did_not_grow(tmp_path: Path) -> N
     product = tmp_path / "Dice Towers"
     write_models(product, 1)
     write(product / "README.txt",
-          "https://www.myminifactory.com/users/FatesEnd/collection/fates-end-dice-towers\n")
+          "https://www.myminifactory.com/users/Gloamspire/collection/gloamspire-dice-towers\n")
 
     facts = proposal_engine.measure(str(product), "Dice Towers")
 
@@ -863,7 +874,7 @@ def test_a_harvest_never_writes_the_served_facts(tmp_path: Path) -> None:
     product = tmp_path / "Doc Drop"
     product.mkdir()
     with zipfile.ZipFile(product / "bundle.zip", "w") as archive:
-        archive.writestr("README.txt", "Made by Fat Dragon Games\n")
+        archive.writestr("README.txt", "Made by Grimhollow Forge\n")
         archive.writestr("model.stl", "solid\n")
 
     facts = proposal_engine.measure(str(product), "Doc Drop")
@@ -872,8 +883,8 @@ def test_a_harvest_never_writes_the_served_facts(tmp_path: Path) -> None:
     assert facts.provenance["candidates"] == []
     assert facts.provenance["unresolved"] == []
 
-    harvest = proposal_engine.harvest_documents(str(product), {})
-    assert [item["maker"] for item in harvest["makers"]["declared"]] == ["Fat Dragon Games"]
+    harvest = proposal_engine.harvest_documents(str(product), {}, library=LIBRARY)
+    assert [item["maker"] for item in harvest["makers"]["declared"]] == ["Grimhollow Forge"]
     assert facts.metadata == {} and facts.provenance["candidates"] == [], (
         "the harvest ran and wrote nothing into the served facts"
     )

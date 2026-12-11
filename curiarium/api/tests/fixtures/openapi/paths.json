@@ -2014,6 +2014,259 @@
       "summary": "Curator Status"
     }
   },
+  "/curator/vocabulary": {
+    "get": {
+      "description": "This library's maker and system rows, with the counts the tabs show.\n\n`revision` is the sha256 the cache keys freshness on, so the UI can say whether\nwhat it is showing is still what the pass would decide. It is NOT the product\nversion and NOT the engine version: it changes when a DECISION would.",
+      "operationId": "vocabulary_queue_curator_vocabulary_get",
+      "parameters": [
+        {
+          "in": "query",
+          "name": "status",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VocabularyListOut"
+              }
+            }
+          },
+          "description": "Successful Response"
+        },
+        "422": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          },
+          "description": "Validation Error"
+        }
+      },
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ],
+      "summary": "Vocabulary Queue"
+    }
+  },
+  "/curator/vocabulary/decision": {
+    "post": {
+      "description": "Apply one of the six decisions as an audited batch.\n\nThe batch id is the undo handle: every row the decision touched is recorded with\nits `before` and `after`, so `POST /curator/vocabulary/undo` replays a record\ninstead of guessing what the operator meant.",
+      "operationId": "vocabulary_decision_curator_vocabulary_decision_post",
+      "requestBody": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/VocabularyDecisionIn"
+            }
+          }
+        },
+        "required": true
+      },
+      "responses": {
+        "200": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VocabularyDecisionOut"
+              }
+            }
+          },
+          "description": "Successful Response"
+        },
+        "422": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          },
+          "description": "Validation Error"
+        }
+      },
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ],
+      "summary": "Vocabulary Decision"
+    }
+  },
+  "/curator/vocabulary/impact": {
+    "get": {
+      "description": "What confirming each name would change, from cached facts only.\n\nA preview (`with_suggestions=true`) additionally decides with the UNCONFIRMED\nsuggestions present, so the queue can show what each would do; the answer is\nmarked `hypothetical` and nothing is stored. The pass never sees it.",
+      "operationId": "vocabulary_impact_curator_vocabulary_impact_get",
+      "parameters": [
+        {
+          "in": "query",
+          "name": "kind",
+          "required": false,
+          "schema": {
+            "default": "maker",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "name",
+          "required": false,
+          "schema": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Name",
+            "type": "array"
+          }
+        },
+        {
+          "in": "query",
+          "name": "with_suggestions",
+          "required": false,
+          "schema": {
+            "default": false,
+            "title": "With Suggestions",
+            "type": "boolean"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VocabularyImpactOut"
+              }
+            }
+          },
+          "description": "Successful Response"
+        },
+        "422": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          },
+          "description": "Validation Error"
+        }
+      },
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ],
+      "summary": "Vocabulary Impact"
+    }
+  },
+  "/curator/vocabulary/suggest": {
+    "post": {
+      "description": "Propose what the tree demonstrates and nobody has decided yet.\n\nA NAME-only walk plus the projects' own recorded systems: no document is read and\nno archive is opened. A rejected name cannot come back - it is filtered inside\nthe engine's vocabulary pass, not at the report.",
+      "operationId": "vocabulary_suggest_curator_vocabulary_suggest_post",
+      "requestBody": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/VocabularySuggestIn"
+            }
+          }
+        },
+        "required": true
+      },
+      "responses": {
+        "200": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VocabularySuggestOut"
+              }
+            }
+          },
+          "description": "Successful Response"
+        },
+        "422": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          },
+          "description": "Validation Error"
+        }
+      },
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ],
+      "summary": "Vocabulary Suggest"
+    }
+  },
+  "/curator/vocabulary/undo": {
+    "post": {
+      "description": "Replay one batch's `before` state and report every row it could not restore.\n\nThe undo window is the audit log's retention window (200 rows / 30 days, pruned\nby the audit policy), because the journal IS the audit log. A row that cannot be\nrestored - a name another decision has since taken - is reported with the reason,\nnever silently dropped.",
+      "operationId": "vocabulary_undo_curator_vocabulary_undo_post",
+      "requestBody": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/VocabularyUndoIn"
+            }
+          }
+        },
+        "required": true
+      },
+      "responses": {
+        "200": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VocabularyUndoOut"
+              }
+            }
+          },
+          "description": "Successful Response"
+        },
+        "422": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          },
+          "description": "Validation Error"
+        }
+      },
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ],
+      "summary": "Vocabulary Undo"
+    }
+  },
   "/download/zip": {
     "post": {
       "operationId": "download_zip_download_zip_post",
@@ -3901,6 +4154,72 @@
       "summary": "Revoke User Session"
     }
   },
+  "/settings/curator": {
+    "get": {
+      "description": "The four placement tunables, each with its DEFAULT and the evidence beside it.\n\nDefaults, not laws: the sibling floor, the creator floor, the dominance ratio and\nthe maker page cap were measured on one operator's mount, so every library may\nmove them. The evidence sentence is served rather than written in the component so\na change to what the number DOES changes the sentence in the same place.",
+      "operationId": "get_curator_settings_settings_curator_get",
+      "responses": {
+        "200": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CuratorTunablesOut"
+              }
+            }
+          },
+          "description": "Successful Response"
+        }
+      },
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ],
+      "summary": "Get Curator Settings"
+    },
+    "post": {
+      "description": "Store the four tunables and invalidate the cache's vocabulary revision.\n\nThe three decide-time numbers ride `vocab_revision`, so saving one re-decides\nevery cached row and opens no archive. The page cap is evidence-time: raising it\nre-PEEKS (budgeted, resumable), because a reading cap that only re-decided would\nsilently do nothing.",
+      "operationId": "update_curator_settings_settings_curator_post",
+      "requestBody": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/CuratorTunablesIn"
+            }
+          }
+        },
+        "required": true
+      },
+      "responses": {
+        "200": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CuratorTunablesOut"
+              }
+            }
+          },
+          "description": "Successful Response"
+        },
+        "422": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          },
+          "description": "Validation Error"
+        }
+      },
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ],
+      "summary": "Update Curator Settings"
+    }
+  },
   "/settings/mfa": {
     "post": {
       "operationId": "update_mfa_policy_settings_mfa_post",
@@ -4387,7 +4706,7 @@
   },
   "/systems": {
     "get": {
-      "description": "The declared system vocabulary: the edit dialog's suggestion source.\n\nNo \"systems in this library\" endpoint is added, because `GET /projects`\nalready carries every project's `systems`: the set in use is a read of the\nprojects, not a second query. This route answers the different question -\n\"what vocabulary may I suggest?\" - from `systems.SYSTEMS`, a static table\nwith no rows read and nothing written. That is also why a viewer may read\nit, and why the client's suggestions cannot drift from a hand-written copy\nof the table the write path folds over.",
+      "description": "The systems THIS LIBRARY confirmed: the edit dialog's suggestion source.\n\nNo \"systems in this library\" endpoint is added, because `GET /projects`\nalready carries every project's `systems`: the set in use is a read of the\nprojects, not a second query. This route answers the different question -\n\"what vocabulary may I suggest?\" - from the operator's own rows, so the\nclient's suggestions come from the same vocabulary the write path folds over.\n\nIt used to read a static table in `systems.py`; that table was one library's\ncontents and is gone (`Mf-im8f`). A fresh install therefore serves an EMPTY\nvocabulary, which is the truth: nobody has told this library what it holds.",
       "operationId": "list_systems_systems_get",
       "responses": {
         "200": {

@@ -69,6 +69,7 @@ import BundleReviewView from "./review/BundleReviewView";
 import ImportsReviewView from "./review/ImportsReviewView";
 import MissingFilesReviewView from "./review/MissingFilesReviewView";
 import TrashQueueView from "./review/TrashQueue";
+import VocabularyReviewView from "./review/VocabularyReviewView";
 import { useBundleDetect } from "./review/useBundleDetect";
 import { useMountImport } from "./review/useMountImport";
 import { useLibraryScan } from "./review/useLibraryScan";
@@ -76,6 +77,7 @@ import { useReviewCounts } from "./review/useReviewCounts";
 import { queueLabel, resolveQueue } from "./review/queues";
 import ReviewQueueTabs from "./review/ReviewQueueTabs";
 import { useTrash } from "./review/useTrash";
+import { useVocabulary } from "./review/useVocabulary";
 import OperationsQueue from "./operations/OperationsQueue";
 import { useOperationsQueue } from "./operations/useOperationsQueue";
 import { useNarrowLayout } from "./useNarrowLayout";
@@ -377,6 +379,12 @@ export default function App() {
     enabled: canRead && reviewOpen && resolvedQueue === "operations",
     onUnauthorized: handleUnauthorized,
   });
+  // The vocabulary queue is a READ too, armed by its own key and never by app
+  // load: the tab's badge is a dash until the queue is opened once.
+  const vocabularyReview = useVocabulary({
+    enabled: canRead && reviewOpen && resolvedQueue === "vocabulary",
+    onUnauthorized: handleUnauthorized,
+  });
   // The missing badge costs no extra request: it reads the `/assets/counts`
   // number App already fetches for the sidebar.
   const reviewCounts = useReviewCounts(
@@ -385,6 +393,7 @@ export default function App() {
     counts,
     trashReview.trash,
     operationsReview.activeCount,
+    vocabularyReview.list,
   );
 
   // The bundle tab is the only queue whose count comes from an async walk, so it
@@ -1062,6 +1071,12 @@ export default function App() {
                     )}
                     {resolvedQueue === "trash" && (
                       <TrashQueueView state={trashReview} canPurge={canPurgeTrash} />
+                    )}
+                    {resolvedQueue === "vocabulary" && (
+                      <VocabularyReviewView
+                        state={vocabularyReview}
+                        canContribute={canContribute}
+                      />
                     )}
                     {resolvedQueue === "operations" && (
                       <OperationsQueue

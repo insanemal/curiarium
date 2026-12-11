@@ -1,22 +1,25 @@
 // The catalogue SYSTEM vocabulary, and the client's mirror of the server's
 // canonicaliser.
 //
-// A system is WHAT a project's contents are compatible with (`DragonLock`,
-// `OpenForge`), which is a different fact from the maker (`creator` — WHO the
-// files are from) and from a tag (the operator's own shorthand). It is
-// MULTI-VALUED: one system can carry two makers, so the two facts cannot be one
-// field.
+// A system is WHAT a project's contents are compatible with, which is a
+// different fact from the maker (`creator` — WHO the files are from) and from a
+// tag (the operator's own shorthand). It is MULTI-VALUED: one system can carry
+// two makers, so the two facts cannot be one field.
 //
-// The server owns the vocabulary: `GET /systems` serves `systems.SYSTEMS` and
-// `systems.SYSTEM_ALIASES`, so the client's suggestions cannot drift from the
-// table the write path folds over. Nothing here is a hand-written copy of it.
+// The server owns the vocabulary and the vocabulary is PER LIBRARY: `GET /systems`
+// serves the systems THIS library confirmed (rows in its `system` table, added and
+// edited in Review → Makers & Systems) plus the folded aliases the write path
+// folds. A fresh install serves an empty set, because nobody has told that library
+// what it holds — so this client must render "no suggestions" rather than assume
+// any name exists. Nothing here is a hand-written copy of a vocabulary.
 
 import { authHeaders } from "../auth";
 import { apiBase } from "./baseUrl";
 import { UnauthorizedError, readErrorMessage } from "./http";
 
-/** The served vocabulary: the canonical names, and the declared aliases keyed by
- *  their folded form (`"dragon lock"` -> `"DragonLock"`). */
+/** The served vocabulary: the confirmed display names, and every folded spelling
+ *  the write path folds (canonical keys and the operator's aliases) mapped to the
+ *  display name. */
 export type SystemsVocabulary = {
   canonical: string[];
   aliases: Record<string, string>;
@@ -71,10 +74,11 @@ export function tidySystem(value: string): string {
  * and preserve the order the operator stated.
  *
  * It exists ONLY to PREVIEW the spelling that will be stored — what the axis
- * calls "no silent normalisation", so the operator sees `dragon lock` become
- * `DragonLock` before saving. The server remains the authority and
- * re-canonicalises every write: this function must never be trusted to decide
- * what is stored, and a response's systems are never run through it.
+ * calls "no silent normalisation", so the operator sees an alias they typed
+ * (`grim grid`) become the display name they chose (`GrimGrid`) before saving.
+ * The server remains the authority and re-canonicalises every write: this
+ * function must never be trusted to decide what is stored, and a response's
+ * systems are never run through it.
  */
 export function canonicaliseSystems(
   values: readonly string[],

@@ -146,7 +146,8 @@ class Project(SQLModel, table=True):
   licence: Optional[str] = None
   licence_url: Optional[str] = None
   # Migration 019. The catalogue systems a project's contents are compatible
-  # with (DragonLock, OpenForge, ...), as a JSON array TEXT column: the field is
+  # with the catalogue lines THIS library recognises, as a JSON array TEXT column: the
+  # field is
   # MULTI-VALUED and deliberately NOT in `metadata_json`, which documents itself
   # as the print-settings object and carries the `_bundle` marker.
   systems_json: str = Field(default="[]")
@@ -242,3 +243,36 @@ class MoveLedger(SQLModel, table=True):
   undone: int = Field(default=0)
   superseded_by: Optional[str] = None
   created_at: str
+
+
+# maker and system are created by migration 022; these classes only describe them for
+# typed queries and must never create the tables themselves (nothing in this app calls
+# create_all). A row is a DECISION about THIS library's vocabulary, which is why it is
+# data and not a constant: `status` is the operator's answer, `canonical_name` is the
+# spelling they chose (unique NOCASE), and `system.maker_id` records which maker
+# publishes a product line when they have said so.
+class VocabularyMaker(SQLModel, table=True):
+  __tablename__ = "maker"
+  id: Optional[int] = Field(default=None, primary_key=True)
+  name: str
+  canonical_name: str
+  aliases_json: str = Field(default="[]")
+  status: str = Field(default="suggested")
+  evidence_json: str = Field(default="[]")
+  witness_rows: int = Field(default=0)
+  decided_by: Optional[str] = None
+  decided_at: Optional[str] = None
+
+
+class VocabularySystem(SQLModel, table=True):
+  __tablename__ = "system"
+  id: Optional[int] = Field(default=None, primary_key=True)
+  name: str
+  canonical_name: str
+  aliases_json: str = Field(default="[]")
+  status: str = Field(default="suggested")
+  evidence_json: str = Field(default="[]")
+  witness_rows: int = Field(default=0)
+  decided_by: Optional[str] = None
+  decided_at: Optional[str] = None
+  maker_id: Optional[int] = Field(default=None, foreign_key="maker.id")

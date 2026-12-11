@@ -29,6 +29,7 @@ export const SIGN_IN_OFF_TURN_ON =
 export const UNREAD_VALUE = {
   imports: "The mount path is a server setting. Open Import sources to read it.",
   storage: "The storage template is a server setting. Open Storage structure to read it.",
+  curator: "The Curator's thresholds are server settings. Open Curator tunables to read them.",
 } as const;
 
 /** What a row prints, plus the `title` that explains it when it cannot be read. */
@@ -111,6 +112,7 @@ export function settingsValues(inputs: SettingsValueInputs): Record<Section, Set
     enrichment: enrichmentValue(inputs),
     imports: { text: EN_DASH, title: UNREAD_VALUE.imports },
     storage: { text: EN_DASH, title: UNREAD_VALUE.storage },
+    curator: { text: EN_DASH, title: UNREAD_VALUE.curator },
     sessions: accountValue(inputs.authRequired, SIGN_IN_OFF),
     mfa: accountValue(inputs.authRequired, SIGN_IN_OFF),
     users: accountValue(

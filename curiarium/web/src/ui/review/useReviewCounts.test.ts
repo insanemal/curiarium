@@ -439,7 +439,7 @@ describe("useReviewCounts", () => {
     };
     const { result, rerender } = renderHook(
       ({ bundle, imports, counts, trash }: Args) =>
-        useReviewCounts(bundle, imports, counts, trash, null),
+        useReviewCounts(bundle, imports, counts, trash, null, null),
       {
         initialProps: {
           bundle: makeState(report),
@@ -452,7 +452,7 @@ describe("useReviewCounts", () => {
 
     const initial = result.current;
     // Every count is exercised: the memo must depend on all four primitives.
-    expect(initial).toEqual({ bundles: 1, imports: 0, missing: 2, trash: 2, operations: null });
+    expect(initial).toEqual({ bundles: 1, imports: 0, missing: 2, trash: 2, operations: null, vocabulary: null });
 
     // Fresh state objects with the same numbers must not churn the nav.
     rerender({
@@ -470,7 +470,7 @@ describe("useReviewCounts", () => {
     const report = makeReport([makeBundle()]);
     type Args = { imports: MountImportState };
     const { result, rerender } = renderHook(
-      ({ imports }: Args) => useReviewCounts(makeState(report), imports, null, null, null),
+      ({ imports }: Args) => useReviewCounts(makeState(report), imports, null, null, null, null),
       { initialProps: { imports: importsState({ loaded: true }) } },
     );
 
@@ -490,7 +490,7 @@ describe("useReviewCounts", () => {
   it("recomputes the missing count when the asset counts change", () => {
     type Args = { counts: AssetCounts | null };
     const { result, rerender } = renderHook(
-      ({ counts }: Args) => useReviewCounts(makeState(null), importsState(), counts, null, null),
+      ({ counts }: Args) => useReviewCounts(makeState(null), importsState(), counts, null, null, null),
       { initialProps: { counts: null as AssetCounts | null } },
     );
 
@@ -507,7 +507,7 @@ describe("useReviewCounts", () => {
   it("recomputes the trash count once the listing arrives", () => {
     type Args = { trash: TrashList | null };
     const { result, rerender } = renderHook(
-      ({ trash }: Args) => useReviewCounts(makeState(null), importsState(), null, trash, null),
+      ({ trash }: Args) => useReviewCounts(makeState(null), importsState(), null, trash, null, null),
       { initialProps: { trash: null as TrashList | null } },
     );
 
@@ -525,7 +525,7 @@ describe("useReviewCounts", () => {
     // The fifth input IS the queue's own `activeCount`; a hook that dropped it
     // would leave the badge permanently dashed even with work in flight.
     const { result } = renderHook(() =>
-      useReviewCounts(makeState(null), importsState(), null, null, 2),
+      useReviewCounts(makeState(null), importsState(), null, null, 2, null),
     );
 
     expect(result.current.operations).toBe(2);
@@ -535,7 +535,7 @@ describe("useReviewCounts", () => {
     // The queue is fetch-on-entry, so `activeCount` is null before the first
     // read: the badge must render a dash, never a fabricated zero.
     const { result } = renderHook(() =>
-      useReviewCounts(makeState(null), importsState(), null, null, null),
+      useReviewCounts(makeState(null), importsState(), null, null, null, null),
     );
 
     expect(result.current.operations).toBeNull();

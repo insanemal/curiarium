@@ -12,6 +12,14 @@ def env_int(name: str, default: int) -> int:
         return default
 
 
+def env_float(name: str, default: float) -> float:
+    try:
+        value = os.getenv(name)
+        return default if value is None else float(value)
+    except (TypeError, ValueError):
+        return default
+
+
 def env_bool(name: str, default: bool) -> bool:
     raw = os.getenv(name)
     if raw is None:
@@ -197,3 +205,20 @@ CURATOR_SCRATCH_MAX_MB = env_int("CURATOR_SCRATCH_MAX_MB", 1024)
 # The automatic pass runs after a library scan and on the nightly interval. It is
 # NOT unbounded: it uses the three budgets above. The flag exists so a deployment
 # that has not opted into archive peeking can still build the cache by hand.
+
+# The Curator's placement tunables (Mf-im8f). These are DEFAULTS, not laws: the sibling
+# floor, the creator-corroboration floor, the dominance ratio and the maker document
+# page cap were tuned on one mount, so each is a setting with this default and an
+# evidence sentence printed beside it in the UI. The engine never reads them - the
+# caller builds a `proposal_engine.PlacementTunables` from the stored values - so a
+# library of forty files and a library of a hundred thousand both get sane
+# suggestions from the same wheel.
+#
+# The first three decide WHERE a row goes, so changing one re-decides every cached row
+# and opens no archive (the cache's `vocab_revision` covers them). The page cap
+# decides WHAT IS READ, so raising it rides the PEEK axis: it re-peeks, budgeted and
+# resumable, which is the only way the number can have an effect at all.
+CURATOR_PLACEMENT_MIN_SIBLINGS = env_int("CURATOR_PLACEMENT_MIN_SIBLINGS", 3)
+CURATOR_PLACEMENT_CREATOR_CORROBORATION = env_int("CURATOR_PLACEMENT_CREATOR_CORROBORATION", 3)
+CURATOR_PROPOSAL_DOMINANCE_THRESHOLD = env_float("CURATOR_PROPOSAL_DOMINANCE_THRESHOLD", 0.75)
+CURATOR_PLACEMENT_MAKER_PDF_PAGES = env_int("CURATOR_PLACEMENT_MAKER_PDF_PAGES", 48)

@@ -1029,9 +1029,9 @@ def test_bulk_create_creates_every_offered_bundle(client: TestClient, isolated_s
 def test_a_wrapped_vendor_zip_is_offered_at_low_and_stays_archive_only(
     client: TestClient, isolated_storage: Path
 ) -> None:
-    """Fates End ships each tower as one wrapper directory inside the archive."""
+    """Hollow Reach ships each tower as one wrapper directory inside the archive."""
     write_zip(
-        isolated_storage / "01_Fates End - Wizard Tower.zip",
+        isolated_storage / "01_Hollow Reach - Wizard Tower.zip",
         {
             "01_Wizard/part-a.stl": STL_BYTES,
             "01_Wizard/part-b.stl": STL_BYTES,
@@ -1043,7 +1043,7 @@ def test_a_wrapped_vendor_zip_is_offered_at_low_and_stays_archive_only(
 
     report = detect(client, headers)
 
-    row = row_for(report, "01_Fates End - Wizard Tower.zip")
+    row = row_for(report, "01_Hollow Reach - Wizard Tower.zip")
     assert row["detector"] == "engine:archive-project"
     assert row["model_count"] == 2
     assert row["status"] == "blocked"
@@ -1751,8 +1751,8 @@ CLOCKWORK_ROOT = "17_ClockworkMonster"
 # The same 14 files under a name R5 refuses, for the Decision-18 silence: a
 # lowercase single word is not a title, so the shape alone stays invisible.
 NO_TITLE_ROOT = "17_clockworkmonster"
-CLOCKWORK_ZIP = "import/17_Fates End - ClockworkMonster Tower.zip"
-CLOCKWORK_DUPLICATE_ZIP = "import/17_Fates End - ClockworkMonster Tower (1).zip"
+CLOCKWORK_ZIP = "import/17_Hollow Reach - ClockworkMonster Tower.zip"
+CLOCKWORK_DUPLICATE_ZIP = "import/17_Hollow Reach - ClockworkMonster Tower (1).zip"
 GENERIC_ZIP = "import/Generic Download.zip"
 
 
@@ -2824,7 +2824,7 @@ def test_service_an_id_named_zip_is_an_archive_only_medium_row(
 # the shape under test is the NAME, so a couple of models each is enough.
 TITLE_FOLDER_MODEL_COUNTS = {
     "Rocket Filement support": 5,
-    "Stagetop": 2,
+    "Ridgeline": 2,
     "LittleTup": 4,
     "Taffi": 3,
     "GavinIsABot": 2,
@@ -2841,7 +2841,7 @@ PART_FOLDERS = ("files", "source")
 
 # The owner's project over the Clockwork files, made by hand: no `_bundle`
 # marker, a name the folder-derived suggestion never equals, and no source URL.
-CLOCKWORK_PROJECT_NAME = "Fates End - ClockworkMonster Tower"
+CLOCKWORK_PROJECT_NAME = "Hollow Reach - ClockworkMonster Tower"
 
 
 def clockwork_model_paths(root: str = CLOCKWORK_ROOT) -> List[str]:
@@ -3008,7 +3008,7 @@ def test_service_the_four_identities_keep_their_precedence(isolated_storage: Pat
     with Session(engine) as session:
         marked = project_service.create_project(
             session,
-            "Fates End - ClockworkMonster Tower",
+            "Hollow Reach - ClockworkMonster Tower",
             None,
             None,
             origin="imported",
@@ -3029,7 +3029,7 @@ def test_service_the_four_identities_keep_their_precedence(isolated_storage: Pat
             session,
             key="import/17_ClockworkMonster",
             source_url=THING_URL,
-            name="Fates End - ClockworkMonster Tower",
+            name="Hollow Reach - ClockworkMonster Tower",
             assets=("asset-marker",),
             asset_index=_PoisonedAssetIndex(),
         )
@@ -3173,39 +3173,39 @@ def test_service_a_create_for_an_asset_owned_bundle_is_a_skip(isolated_storage: 
 
 # --- R6: a single-root archive with models and images (Mf-tcrw) -------------
 
-FATES_TOWER_ZIP = "03_Fates End - Barbarian Tower.zip"
-FATES_TOWER_ROOT = "03_Barbarian"
-# The measured `03_Fates End - Barbarian Tower.zip`, entry for entry: 14 models,
+HOLLOW_TOWER_ZIP = "03_Hollow Reach - Barbarian Tower.zip"
+HOLLOW_TOWER_ROOT = "03_Barbarian"
+# The measured `03_Hollow Reach - Barbarian Tower.zip`, entry for entry: 14 models,
 # 3 previews and the vendor's own nested deliverable zip under ONE root, no text.
-FATES_TOWER_MODELS = (
-    f"{FATES_TOWER_ROOT}/Barbarian_DT_v2.2.stl",
-    f"{FATES_TOWER_ROOT}/Barbarian_Dec2_top_v2.2.stl",
-    f"{FATES_TOWER_ROOT}/Barbarian_Dec_Roof_v1.0.stl",
-    f"{FATES_TOWER_ROOT}/BarbarianTray_OpenLock_v1.0.stl",
-    f"{FATES_TOWER_ROOT}/Barbarian_DT2_btm_v2.2.stl",
-    f"{FATES_TOWER_ROOT}/Barbarian_DT2_top_v2.2.stl",
-    f"{FATES_TOWER_ROOT}/BarbarianTray_Lg_Tx_v1.0.stl",
-    f"{FATES_TOWER_ROOT}/BarbarianTray_DiceHolder_v1.0.stl",
-    f"{FATES_TOWER_ROOT}/BarbarianTray_Lg_Smo_v1.0.stl",
-    f"{FATES_TOWER_ROOT}/BarbarianTray_Sm_Tx_v1.0.stl",
-    f"{FATES_TOWER_ROOT}/BarbarianTray_Sm_Smo_v1.0.stl",
-    f"{FATES_TOWER_ROOT}/Barbarian_DT_roof_v1.1.stl",
-    f"{FATES_TOWER_ROOT}/Barbarian_Dec_btm_v2.2.stl",
-    f"{FATES_TOWER_ROOT}/Barbarian_Dec_v2.2.stl",
+HOLLOW_TOWER_MODELS = (
+    f"{HOLLOW_TOWER_ROOT}/Barbarian_DT_v2.2.stl",
+    f"{HOLLOW_TOWER_ROOT}/Barbarian_Dec2_top_v2.2.stl",
+    f"{HOLLOW_TOWER_ROOT}/Barbarian_Dec_Roof_v1.0.stl",
+    f"{HOLLOW_TOWER_ROOT}/BarbarianTray_OpenLock_v1.0.stl",
+    f"{HOLLOW_TOWER_ROOT}/Barbarian_DT2_btm_v2.2.stl",
+    f"{HOLLOW_TOWER_ROOT}/Barbarian_DT2_top_v2.2.stl",
+    f"{HOLLOW_TOWER_ROOT}/BarbarianTray_Lg_Tx_v1.0.stl",
+    f"{HOLLOW_TOWER_ROOT}/BarbarianTray_DiceHolder_v1.0.stl",
+    f"{HOLLOW_TOWER_ROOT}/BarbarianTray_Lg_Smo_v1.0.stl",
+    f"{HOLLOW_TOWER_ROOT}/BarbarianTray_Sm_Tx_v1.0.stl",
+    f"{HOLLOW_TOWER_ROOT}/BarbarianTray_Sm_Smo_v1.0.stl",
+    f"{HOLLOW_TOWER_ROOT}/Barbarian_DT_roof_v1.1.stl",
+    f"{HOLLOW_TOWER_ROOT}/Barbarian_Dec_btm_v2.2.stl",
+    f"{HOLLOW_TOWER_ROOT}/Barbarian_Dec_v2.2.stl",
 )
 # The measured previews, largest first: the visual reference (273497 bytes) is
 # the cover, then the render (183190) and the file-name key (24699).
-FATES_TOWER_IMAGES = (
-    f"{FATES_TOWER_ROOT}/Barbarian_VisualReference.png",
-    f"{FATES_TOWER_ROOT}/Barbarian_RENDER.png",
-    f"{FATES_TOWER_ROOT}/_FileName_Key.png",
+HOLLOW_TOWER_IMAGES = (
+    f"{HOLLOW_TOWER_ROOT}/Barbarian_VisualReference.png",
+    f"{HOLLOW_TOWER_ROOT}/Barbarian_RENDER.png",
+    f"{HOLLOW_TOWER_ROOT}/_FileName_Key.png",
 )
-FATES_TOWER_NESTED_ZIP = f"{FATES_TOWER_ROOT}/03_Barbarian_2.2.zip"
+HOLLOW_TOWER_NESTED_ZIP = f"{HOLLOW_TOWER_ROOT}/03_Barbarian_2.2.zip"
 DICE_JAIL_ROOTS = ("DJ5_ChairOFShame", "DJ6_IronMaiden", "DJ7_BagOfHolding", "DJ8_Altar")
 
 
-def fates_tower_entries() -> Dict[str, bytes]:
-    """The measured Fates End tower: 14 models, 3 previews and the nested zip, no text.
+def hollow_tower_entries() -> Dict[str, bytes]:
+    """The measured Hollow Reach tower: 14 models, 3 previews and the nested zip, no text.
 
     The names and the entry set are the measured ones and the preview payloads
     carry their measured byte counts, so the cover is decided by real sizes. The
@@ -3213,16 +3213,16 @@ def fates_tower_entries() -> Dict[str, bytes]:
     measured quantities, and writing 250 MB per model into a temp zip would test
     the disk, not the rule.
     """
-    entries = {path: b"s" * (40 + index) for index, path in enumerate(FATES_TOWER_MODELS)}
-    entries[FATES_TOWER_IMAGES[0]] = b"j" * 273497
-    entries[FATES_TOWER_IMAGES[1]] = b"j" * 183190
-    entries[FATES_TOWER_IMAGES[2]] = b"j" * 24699
-    entries[FATES_TOWER_NESTED_ZIP] = b"z" * 64
+    entries = {path: b"s" * (40 + index) for index, path in enumerate(HOLLOW_TOWER_MODELS)}
+    entries[HOLLOW_TOWER_IMAGES[0]] = b"j" * 273497
+    entries[HOLLOW_TOWER_IMAGES[1]] = b"j" * 183190
+    entries[HOLLOW_TOWER_IMAGES[2]] = b"j" * 24699
+    entries[HOLLOW_TOWER_NESTED_ZIP] = b"z" * 64
     return entries
 
 
 def multi_root_entries() -> Dict[str, bytes]:
-    """Fates End Dice Jails 5-8: models and an image under FOUR sibling roots."""
+    """Hollow Reach Dice Jails 5-8: models and an image under FOUR sibling roots."""
     entries: Dict[str, bytes] = {}
     for jail in DICE_JAIL_ROOTS:
         entries[f"{jail}/part-a.stl"] = b"s" * 40
@@ -3264,7 +3264,7 @@ def member_refusals_name_a_real_row(storage: Path) -> List[str]:
 
 
 def test_service_a_single_root_archive_without_a_readme_is_a_low_row(isolated_storage: Path) -> None:
-    """AC-1: the Fates End tower becomes a row through ``build_report``, not only a scan.
+    """AC-1: the Hollow Reach tower becomes a row through ``build_report``, not only a scan.
 
     The archive has 14 models, 3 previews and the vendor's nested deliverable zip
     under one root and no text, so R3 refuses it for want of a document and R6
@@ -3276,17 +3276,17 @@ def test_service_a_single_root_archive_without_a_readme_is_a_low_row(isolated_st
     Every provenance field is ``None`` and the row is ``blocked`` /
     ``archive_only``, so the rule can never create a project on a guess.
     """
-    write_zip(isolated_storage / FATES_TOWER_ZIP, fates_tower_entries())
+    write_zip(isolated_storage / HOLLOW_TOWER_ZIP, hollow_tower_entries())
 
     report = bundle_service.build_report()
-    row = row_for(report, FATES_TOWER_ZIP)
+    row = row_for(report, HOLLOW_TOWER_ZIP)
 
     assert row["detector"] == "engine:archive-project"
     assert row["metadata_shape"] == "archive-project"
     assert row["status"] == "blocked"
     assert row["blocked_reason"] == "archive_only"
     assert (row["model_count"], row["image_count"], row["text_count"]) == (14, 3, 0)
-    assert row["title"] == "Fates End - Barbarian Tower"
+    assert row["title"] == "Hollow Reach - Barbarian Tower"
     assert (row["creator"], row["licence"], row["licence_url"], row["source_url"]) == (
         None,
         None,
@@ -3329,7 +3329,7 @@ def test_service_a_matching_archive_beside_an_offered_twin_stays_consumed(isolat
 def test_service_an_archive_rooted_at_an_offered_sibling_is_consumed_by_it(isolated_storage: Path) -> None:
     """AC-3: the entry root names the sibling directory, so the archive is provenance.
 
-    ``17_Fates End - ClockworkMonster Tower.zip`` roots its entries at
+    ``17_Hollow Reach - ClockworkMonster Tower.zip`` roots its entries at
     ``17_ClockworkMonster``, and that directory is offered (promoted by the
     verified pair). No archive row exists and the archive is ``twin-consumed``.
     Mutation: let ``archive_bundle_decision`` bypass pairing and the same bytes
@@ -3353,15 +3353,15 @@ def test_service_byte_identical_matching_archives_yield_one_row_and_one_duplicat
     byte-identical by construction. Mutation: skip the duplicate suppression in
     the zip-only pass and the pair renders two rows for the same bytes.
     """
-    original = isolated_storage / "import" / FATES_TOWER_ZIP
-    duplicate = isolated_storage / "import" / "03_Fates End - Barbarian Tower (1).zip"
-    write_zip(original, fates_tower_entries())
+    original = isolated_storage / "import" / HOLLOW_TOWER_ZIP
+    duplicate = isolated_storage / "import" / "03_Hollow Reach - Barbarian Tower (1).zip"
+    write_zip(original, hollow_tower_entries())
     shutil.copyfile(original, duplicate)
 
     scan = bundle_service.scan_bundles(isolated_storage)
     keys = {candidate.key for candidate in scan.candidates}
 
-    assert keys == {"import/" + FATES_TOWER_ZIP}, "at most one row for the pair"
+    assert keys == {"import/" + HOLLOW_TOWER_ZIP}, "at most one row for the pair"
     assert refusal_rules(isolated_storage)["import/" + duplicate.name] == bundle_service.REFUSAL_DUPLICATE
 
 
@@ -3369,13 +3369,13 @@ def test_service_a_matching_zip_inside_a_bundle_is_still_a_member(isolated_stora
     """AC-5: Mf-74x5 is unchanged - a nested archive is a member, not an R6 row.
 
     The enclosing directory is the real Clockwork bundle (a verified pairing owns
-    it, so the container strip never targets it) and the Fates-shaped zip inside it
+    it, so the container strip never targets it) and the Hollow Reach-shaped zip inside it
     is refused ``nested-member``. Mutation: exempt archive-only rows from
     membership and the nested zip is offered as a second, uncreatable row.
     """
     clockwork_pair(isolated_storage)
-    nested = f"{CLOCKWORK_DIR}/{FATES_TOWER_ZIP}"
-    write_zip(isolated_storage / nested, fates_tower_entries())
+    nested = f"{CLOCKWORK_DIR}/{HOLLOW_TOWER_ZIP}"
+    write_zip(isolated_storage / nested, hollow_tower_entries())
 
     scan = bundle_service.scan_bundles(isolated_storage)
 
@@ -3392,11 +3392,11 @@ def test_service_every_archive_is_offered_or_refused_with_a_named_rule(isolated_
     let a refusal also decide a row (the ledger becomes an input) or add a rule
     word outside ``REFUSAL_RULES`` and one assertion reds.
     """
-    write_zip(isolated_storage / "fates" / FATES_TOWER_ZIP, fates_tower_entries())
-    write_zip(isolated_storage / "fates" / "models-only.zip", {"part.stl": STL_BYTES, "part2.stl": b"s" * 41})
-    write_zip(isolated_storage / "fates" / "four-roots.zip", multi_root_entries())
+    write_zip(isolated_storage / "hollow" / HOLLOW_TOWER_ZIP, hollow_tower_entries())
+    write_zip(isolated_storage / "hollow" / "models-only.zip", {"part.stl": STL_BYTES, "part2.stl": b"s" * 41})
+    write_zip(isolated_storage / "hollow" / "four-roots.zip", multi_root_entries())
     original = isolated_storage / "pair" / "Original.zip"
-    write_zip(original, fates_tower_entries())
+    write_zip(original, hollow_tower_entries())
     shutil.copyfile(original, isolated_storage / "pair" / "Original (1).zip")
 
     scan = bundle_service.scan_bundles(isolated_storage)
@@ -3673,6 +3673,12 @@ def test_the_report_layer_imports_nothing_that_can_open_a_socket() -> None:
             # probe git now, behind a 5 s budget, because the label corpus needs it).
             # What this test still forbids is a module that can open a SOCKET.
             "proposal_engine",
+            # Mf-im8f: the library's confirmed vocabulary, which `_measure_row` needs
+            # because the engine now takes it as an ARGUMENT. Every module it imports
+            # (`audit`, `curator_cache`, `models`, `proposal_engine`, `settings_service`)
+            # is already on this list, so it adds no new reach - and none of them opens
+            # a socket. The `forbidden` assertion below still reds on a resolver.
+            "vocabulary_service",
         }
     )
     forbidden = {"import_resolvers", "safe_http", "socket", "urllib", "http"}
@@ -4167,9 +4173,9 @@ def test_the_enrich_budget_fits_inside_the_proxy_timeout() -> None:
 # The REAL names from the owner's library (Mf-5dnx). A friendlier invention would
 # pass the same predicates, so none of these may be renamed: the evidence R7 acts
 # on is the names themselves.
-STAGETOP = "Stagetop"
-STAGETOP_WAVE_ONE = "StageTop Wave One - Personal Use"
-STAGETOP_WAVE = "Wave 1.5"
+RIDGELINE = "Ridgeline"
+RIDGELINE_WAVE_ONE = "RidgeLine Wave One - Personal Use"
+RIDGELINE_WAVE = "Wave 1.5"
 ROCKET = "Rocket Filement support"
 ROCKET_GROUPS = (
     "The_Rocket--Circles--Side_Spool_Mount",
@@ -4184,12 +4190,12 @@ ROCKET_GROUPS = (
 XBOX = "xbox360_shell"
 XBOX_GROUP = "Wallmount for Lenovo Tab M10 Plus Gen3 - 5461913"
 
-# The measured Stagetop tree: 41 `.stl` and 4 `.step` in the first edition
+# The measured Ridgeline tree: 41 `.stl` and 4 `.step` in the first edition
 # across ten part folders, 15 models in the second. The 4 `.step` files sit
 # beside `PlayTiles/PlayTile - Blank`'s 4 `.stl`, and `.step` is a
 # MODEL_SUFFIXES member, which is why the row reads 60 and not 56.
 # `PlayTiles/Accessory` is a `title-name` row on disk and is a group here too.
-STAGETOP_LAYOUT = {
+RIDGELINE_LAYOUT = {
     "Accessories": (5, 0),
     "Core": (3, 0),
     "Legs": (5, 0),
@@ -4218,22 +4224,22 @@ XBOX_GROUP_DOCS = 2
 XBOX_MEMBERS = XBOX_OWN_MODELS + XBOX_GROUP_MODELS + XBOX_GROUP_DOCS
 XBOX_THING = 5461913
 
-ENDORPHIN = "endorphin"
+LANTERN = "lantern"
 # The two groups carrying their own Thingiverse id: each is a whole product.
-ENDORPHIN_OWN_ID_GROUPS = (
+LANTERN_OWN_ID_GROUPS = (
     "3D Printer Electronics Enclosure - 5414731",
     "Ender 5 Dual Y Stepper NEMA 17 Mount - 4591932",
 )
 # The `STLs` subtree: three title-shaped, model-only payload directories sharing
 # the family token `stage`. This is exactly the case the ancestor repo-marker
 # rule exists for - without it R7 would swallow these three rows.
-ENDORPHIN_STAGE_GROUPS = ("stage-1", "stage-2", "stage-3")
-ENDORPHIN_MODEL_FILES = (
+LANTERN_STAGE_GROUPS = ("stage-1", "stage-2", "stage-3")
+LANTERN_MODEL_FILES = (
     "btt-octopus-raspbery-pi-box-model_files",
     "octopus-pi-case-remix-model_files",
     "prusa-bear-btt-octopus-case-model_files",
 )
-ENDORPHIN_REPO_FILES = ("_layouts/x.html", "_sass/x.scss", "_includes/x.html", "_config.yml", "Gemfile")
+LANTERN_REPO_FILES = ("_layouts/x.html", "_sass/x.scss", "_includes/x.html", "_config.yml", "Gemfile")
 
 
 def write_group(folder: Path, models: int, *, steps: int = 0) -> None:
@@ -4261,19 +4267,19 @@ def write_thingiverse_docs(folder: Path, thing: int) -> None:
     )
 
 
-def write_stagetop(storage: Path) -> tuple:
-    """The measured Stagetop tree; returns the eleven keys R7 absorbs, one row each.
+def write_ridgeline(storage: Path) -> tuple:
+    """The measured Ridgeline tree; returns the eleven keys R7 absorbs, one row each.
 
     Those keys are the rows the same fixture offers with ``COMPOUND_BUNDLES_ENABLED``
     off, which is what makes them evidence of absorption rather than of absence.
     """
-    root = storage / "import" / STAGETOP
+    root = storage / "import" / RIDGELINE
     keys: List[str] = []
-    for rel_dir, (models, steps) in STAGETOP_LAYOUT.items():
-        write_group(root / STAGETOP_WAVE_ONE / rel_dir, models, steps=steps)
-        keys.append(f"import/{STAGETOP}/{STAGETOP_WAVE_ONE}/{rel_dir}")
-    write_group(root / STAGETOP_WAVE, 15)
-    keys.append(f"import/{STAGETOP}/{STAGETOP_WAVE}")
+    for rel_dir, (models, steps) in RIDGELINE_LAYOUT.items():
+        write_group(root / RIDGELINE_WAVE_ONE / rel_dir, models, steps=steps)
+        keys.append(f"import/{RIDGELINE}/{RIDGELINE_WAVE_ONE}/{rel_dir}")
+    write_group(root / RIDGELINE_WAVE, 15)
+    keys.append(f"import/{RIDGELINE}/{RIDGELINE_WAVE}")
     return tuple(keys)
 
 
@@ -4321,31 +4327,31 @@ def service_row(key: str) -> dict:
     return matches[0]
 
 
-def test_service_stagetop_is_one_row_with_two_groups(
+def test_service_ridgeline_is_one_row_with_two_groups(
     client: TestClient, isolated_storage: Path
 ) -> None:
-    """AC: Stagetop is ONE row carrying its two editions and 60 parts.
+    """AC: Ridgeline is ONE row carrying its two editions and 60 parts.
 
     Mutation: drop the post-pass and the eleven child rows come back (the
     ``report["bundles"]`` shape reds); take ``folded`` instead of the claimed
     ``work`` view and ``model_count`` reads 0 for the parent; skip the ledger
     write and the ``member-of-bundle`` assertions red.
     """
-    child_keys = write_stagetop(isolated_storage)
+    child_keys = write_ridgeline(isolated_storage)
     scan()
     headers = auth_header(client)
 
     report = detect(client, headers, limit=1000)
 
-    row = row_for(report, f"import/{STAGETOP}")
+    row = row_for(report, f"import/{RIDGELINE}")
     assert row["detector"] == "engine:one-project"
     assert row["metadata_shape"] == "one-project"
     assert row["model_count"] == 60
-    assert service_row(f"import/{STAGETOP}")["groups"] == [
-        {"name": STAGETOP_WAVE_ONE, "model_count": 45, "foreign": False, "separable": False},
-        {"name": STAGETOP_WAVE, "model_count": 15, "foreign": False, "separable": False},
+    assert service_row(f"import/{RIDGELINE}")["groups"] == [
+        {"name": RIDGELINE_WAVE_ONE, "model_count": 45, "foreign": False, "separable": False},
+        {"name": RIDGELINE_WAVE, "model_count": 15, "foreign": False, "separable": False},
     ]
-    assert [item for item in report["bundles"] if item["key"].startswith(f"import/{STAGETOP}/")] == []
+    assert [item for item in report["bundles"] if item["key"].startswith(f"import/{RIDGELINE}/")] == []
 
     ledger = refusal_ledger(report)
     for key in child_keys:
@@ -4791,7 +4797,7 @@ def write_foreign_group_never_a_row(storage: Path) -> str:
 def test_service_creating_from_a_grouped_row_makes_one_project_with_every_part(
     client: TestClient, isolated_storage: Path
 ) -> None:
-    """One create of the Stagetop row makes ONE project holding all 60 parts in two groups.
+    """One create of the Ridgeline row makes ONE project holding all 60 parts in two groups.
 
     Since Mf-wsdo the project also holds the eleven group previews, so the member set is
     read with the ATTACH question (`registered_member_paths`) and the marker's
@@ -4801,12 +4807,12 @@ def test_service_creating_from_a_grouped_row_makes_one_project_with_every_part(
     Mutation: attach only one group's snapshot (or filter the attach set with no
     exclusion asked) and the set equality against every registered member reds.
     """
-    write_stagetop(isolated_storage)
-    insert_folder_row(STAGETOP, f"import/{STAGETOP}")
+    write_ridgeline(isolated_storage)
+    insert_folder_row(RIDGELINE, f"import/{RIDGELINE}")
     scan()
     headers = auth_header(client)
 
-    created = create(client, headers, [{"key": f"import/{STAGETOP}"}])
+    created = create(client, headers, [{"key": f"import/{RIDGELINE}"}])
 
     assert created["created"] == 1
     assert created["failed"] == 0
@@ -4817,9 +4823,9 @@ def test_service_creating_from_a_grouped_row_makes_one_project_with_every_part(
         "the row's `model_count` below stays 60 - membership and role are two answers, "
         "and only the role one is a count of models"
     )
-    assert project_storage_paths(result["project_id"]) == registered_asset_paths(f"import/{STAGETOP}")
+    assert project_storage_paths(result["project_id"]) == registered_asset_paths(f"import/{RIDGELINE}")
 
-    row = service_row(f"import/{STAGETOP}")
+    row = service_row(f"import/{RIDGELINE}")
     assert row["model_count"] == 60
     with Session(engine) as session:
         project = session.get(Project, result["project_id"])
@@ -4828,7 +4834,7 @@ def test_service_creating_from_a_grouped_row_makes_one_project_with_every_part(
     assert marker["shape"] == "one-project"
     assert marker["groups"] == [
         {
-            "name": STAGETOP_WAVE_ONE,
+            "name": RIDGELINE_WAVE_ONE,
             "model_count": 45,
             "foreign": False,
             "separable": False,
@@ -4836,7 +4842,7 @@ def test_service_creating_from_a_grouped_row_makes_one_project_with_every_part(
             "attached": 45,
         },
         {
-            "name": STAGETOP_WAVE,
+            "name": RIDGELINE_WAVE,
             "model_count": 15,
             "foreign": False,
             "separable": False,
@@ -4860,7 +4866,7 @@ def test_service_creating_from_a_grouped_row_makes_one_project_with_every_part(
     )
     assert marker["cover"]["reason"] == "largest-image"
     assert project.cover_asset_id == row["cover"]["asset_id"] == marker["cover"]["asset_id"]
-    assert marker["cover"]["group"] == STAGETOP_WAVE_ONE
+    assert marker["cover"]["group"] == RIDGELINE_WAVE_ONE
 
 
 def test_the_row_counts_exactly_what_the_scan_registered(
@@ -4924,28 +4930,28 @@ def test_the_row_counts_exactly_what_the_scan_registered(
     assert attached == registered_asset_paths(f"import/{ROCKET}")
 
 
-def test_the_stagetop_row_still_reads_60_with_no_appledouble_on_disk(
+def test_the_ridgeline_row_still_reads_60_with_no_appledouble_on_disk(
     client: TestClient, isolated_storage: Path
 ) -> None:
     """AC-2's non-regression witness: a tree with no AppleDouble keeps its count.
 
-    Stagetop holds 56 `.stl` and 4 `.step` on the measured disk and no `._*`
+    Ridgeline holds 56 `.stl` and 4 `.step` on the measured disk and no `._*`
     copies at all, so the predicate change must leave its row at 60 with groups
     45/15. Mutation: make the predicate skip a real suffix or a `.step` and this
     row drops below 60 even though nothing on its disk moved.
     """
-    write_stagetop(isolated_storage)
+    write_ridgeline(isolated_storage)
     scan()
     headers = auth_header(client)
 
-    row = row_for(detect(client, headers, limit=1000), f"import/{STAGETOP}")
+    row = row_for(detect(client, headers, limit=1000), f"import/{RIDGELINE}")
 
     assert row["model_count"] == 60
     assert [(group["name"], group["model_count"]) for group in row["groups"]] == [
-        (STAGETOP_WAVE_ONE, 45),
-        (STAGETOP_WAVE, 15),
+        (RIDGELINE_WAVE_ONE, 45),
+        (RIDGELINE_WAVE, 15),
     ]
-    assert not any("._" in path for path in registered_model_paths(f"import/{STAGETOP}"))
+    assert not any("._" in path for path in registered_model_paths(f"import/{RIDGELINE}"))
 
 
 def test_service_xbox360_shell_creates_one_project_with_all_31_parts(
@@ -5301,10 +5307,10 @@ def test_the_marker_names_the_groups_and_their_counts(
     side asks the MODEL question since Mf-wsdo, because `assets_added` is the ATTACH
     answer and the two are no longer the same number.
     """
-    write_stagetop(isolated_storage)
+    write_ridgeline(isolated_storage)
     write_rocket(isolated_storage)
     write_xbox360(isolated_storage)
-    keys = {"stagetop": f"import/{STAGETOP}", "rocket": f"import/{ROCKET}", "xbox": f"import/{XBOX}"}
+    keys = {"ridgeline": f"import/{RIDGELINE}", "rocket": f"import/{ROCKET}", "xbox": f"import/{XBOX}"}
     for key in keys.values():
         insert_folder_row(key.rsplit("/", 1)[-1], key)
     scan()
@@ -5468,7 +5474,7 @@ def test_the_three_exclusion_refusals(client: TestClient, isolated_storage: Path
 
     ``unknown_group`` covers a name no group carries and a differently-cased
     spelling of one that is there; ``not_a_foreign_group`` covers a group of the
-    product's own, witnessed by both Stagetop groups (the edition and the wave);
+    product's own, witnessed by both Ridgeline groups (the edition and the wave);
     ``not_separable_group`` covers a FOREIGN group that
     was never a row, witnessed by the toolkit's lone group. The rest are the edges
     of the rule: an empty list is a no-op even on a non-compound row, a duplicated
@@ -5480,11 +5486,11 @@ def test_the_three_exclusion_refusals(client: TestClient, isolated_storage: Path
     answers ``already_created``.
     """
     write_xbox360(isolated_storage)
-    write_stagetop(isolated_storage)
+    write_ridgeline(isolated_storage)
     write_foreign_group_never_a_row(isolated_storage)
     moai_bundle(isolated_storage)
     insert_folder_row(XBOX, f"import/{XBOX}")
-    insert_folder_row(STAGETOP, f"import/{STAGETOP}")
+    insert_folder_row(RIDGELINE, f"import/{RIDGELINE}")
     insert_folder_row(A_COMPOUND, f"import/{A_COMPOUND}")
     insert_folder_row(MOAI, MOAI)
     write_file(isolated_storage / "Inbox" / "part-0.stl", STL_BYTES)
@@ -5501,8 +5507,8 @@ def test_the_three_exclusion_refusals(client: TestClient, isolated_storage: Path
     assert reason(
         [{"key": f"import/{XBOX}", "shape": "one-project", "exclude_groups": [XBOX_GROUP.casefold()]}]
     ) == "unknown_group"
-    assert reason([{"key": f"import/{STAGETOP}", "exclude_groups": [STAGETOP_WAVE]}]) == "not_a_foreign_group"
-    assert reason([{"key": f"import/{STAGETOP}", "exclude_groups": [STAGETOP_WAVE_ONE]}]) == "not_a_foreign_group"
+    assert reason([{"key": f"import/{RIDGELINE}", "exclude_groups": [RIDGELINE_WAVE]}]) == "not_a_foreign_group"
+    assert reason([{"key": f"import/{RIDGELINE}", "exclude_groups": [RIDGELINE_WAVE_ONE]}]) == "not_a_foreign_group"
     assert reason(
         [{"key": f"import/{A_COMPOUND}", "shape": "one-project", "exclude_groups": [A_LONE_GROUP]}]
     ) == "not_separable_group"
@@ -5854,7 +5860,7 @@ def project_drift_out(client: TestClient, headers: dict, project_id: str) -> dic
 def write_drift_compound(storage: Path) -> str:
     """The measured compound shape, sized so the naive over-count equals the model count.
 
-    Two editions of the SAME product (the real Stagetop names, so R7's family
+    Two editions of the SAME product (the real Ridgeline names, so R7's family
     token is the evidence it acts on), each holding two part folders, and every
     part folder ships two models PLUS the ``cover.jpg`` and ``notes.txt`` the
     create door never attaches. Eight models and eight support files are
@@ -5862,7 +5868,7 @@ def write_drift_compound(storage: Path) -> str:
     is 0 - the ratio the owner's tree measured as 26 and 26 of 52.
     """
     root = storage / "import" / "DriftCompound"
-    for edition in (STAGETOP_WAVE_ONE, STAGETOP_WAVE):
+    for edition in (RIDGELINE_WAVE_ONE, RIDGELINE_WAVE):
         for part in ("Part 0", "Part 1"):
             folder = root / edition / part
             for index in range(2):
@@ -6064,7 +6070,7 @@ def test_service_a_fresh_bundle_project_reports_no_new_parts(
                     for part in ("Part 0", "Part 1")
                 ],
             }
-            for edition in (STAGETOP_WAVE_ONE, STAGETOP_WAVE)
+            for edition in (RIDGELINE_WAVE_ONE, RIDGELINE_WAVE)
         ],
         "root_members": 0,
         "truncated": False,
@@ -6222,13 +6228,13 @@ def test_service_the_drift_index_is_one_statement_per_report(
 # --- a verified twin judged on the unclaimed subtree (Mf-wd3v) ---------------
 
 # The live witness, measured on the real library: the vendor extraction
-# ``import/01_Fates End - Wizard Tower`` beside ``01_Fates End - Wizard Tower.zip``.
+# ``import/01_Hollow Reach - Wizard Tower`` beside ``01_Hollow Reach - Wizard Tower.zip``.
 # Every one of its files sits in ``01_Wizard``, so the pairing question - "does
 # this archive's payload sit in this directory on disk" - is asked of ``folded``,
 # the unclaimed full-subtree listing, and never of ``work``, the post-claim view the
 # folder pass has already emptied (``_compound_pass`` documents the same trap).
-TOWER_DIR = "import/01_Fates End - Wizard Tower"
-TOWER_ZIP = "import/01_Fates End - Wizard Tower.zip"
+TOWER_DIR = "import/01_Hollow Reach - Wizard Tower"
+TOWER_ZIP = "import/01_Hollow Reach - Wizard Tower.zip"
 TOWER_ROOT = "01_Wizard"
 TOWER_MEMBER_DIR = f"{TOWER_DIR}/{TOWER_ROOT}"
 TOWER_NESTED_ZIP = f"{TOWER_MEMBER_DIR}/01_Wizard_v5.4.zip"
@@ -6373,7 +6379,7 @@ EMPTY_TWIN_ENTRIES = {
 }
 
 # The live tree as it ACTUALLY sits on the operator's library, listed off
-# ``/mnt/ceph/3D_models/import/01_Fates End - Wizard Tower``: the extraction
+# ``/mnt/ceph/3D_models/import/01_Hollow Reach - Wizard Tower``: the extraction
 # directory ``01_Wizard`` holds exactly twenty entries - fifteen STLs, three PNGs,
 # the vendor's ``.txt`` and the vendor's own deliverable zip. The ticket's shape
 # (ten STLs, two previews, no text file) is an approximation of this one, so the
@@ -6473,7 +6479,7 @@ def live_tower_extraction(storage: Path) -> None:
     """The MEASURED live tree, written file for file as the library holds it.
 
     Fifteen models, three previews, the vendor ``.txt``, the vendor's own readable
-    deliverable zip, and ``01_Fates End - Wizard Tower.zip`` declaring the bytes each
+    deliverable zip, and ``01_Hollow Reach - Wizard Tower.zip`` declaring the bytes each
     of those twenty files really has on disk (``twin_archive_of`` writes that part).
     """
     payload: Dict[str, bytes] = {
@@ -6558,7 +6564,7 @@ def files_under(storage: Path, rel_dir: str) -> List[Path]:
     assertion is read off the fixture it was built from: change the fixture and the
     number moves with it. Counting the ``.zip`` beside the directory is the mistake
     this helper exists to prevent - a loose ``LIKE 'dir%'`` on the live library
-    counted ``01_Fates End - Wizard Tower.zip`` as one of the tower's own files.
+    counted ``01_Hollow Reach - Wizard Tower.zip`` as one of the tower's own files.
     """
     return [path for path in (storage / rel_dir).rglob("*") if path.is_file()]
 
@@ -6867,9 +6873,9 @@ def test_a_created_tower_row_answers_its_own_project_id_and_a_second_create_is_a
 # something about the READ, not only about the verdict.
 
 
-def endorphin_pile(storage: Path) -> None:
-    """The AC-2b pile: ``endorphin``, its own loose model and render, two real child
-    bundles, and ``endorphin.zip`` holding exactly those two loose files.
+def lantern_pile(storage: Path) -> None:
+    """The AC-2b pile: ``lantern``, its own loose model and render, two real child
+    bundles, and ``lantern.zip`` holding exactly those two loose files.
 
     This is the tree of
     ``test_service_a_verified_stem_twin_does_not_promote_a_pile_of_bundles``,
@@ -6878,7 +6884,7 @@ def endorphin_pile(storage: Path) -> None:
     blocked ``archive_only`` row - which is exactly what makes it the right row to
     ask "and what do you say about the files under your own key?".
     """
-    root = storage / "import" / "endorphin"
+    root = storage / "import" / "lantern"
     write_file(root / "loose.stl", STL_BYTES)
     write_file(root / "render.png", b"p" * 70)
     for name, model in (("Alpha", "a.stl"), ("Beta", "b.stl")):
@@ -6886,30 +6892,30 @@ def endorphin_pile(storage: Path) -> None:
         write_file(root / name / f"{name.lower()}.png", b"p" * 50)
         write_text(root / name / "notes.txt", "print at 0.2mm")
     write_zip(
-        storage / "import" / "endorphin.zip",
-        {"endorphin/loose.stl": STL_BYTES, "endorphin/render.png": b"p" * 70},
+        storage / "import" / "lantern.zip",
+        {"lantern/loose.stl": STL_BYTES, "lantern/render.png": b"p" * 70},
     )
 
 
-def test_an_endorphin_pile_reports_the_assets_its_key_holds(
+def test_a_lantern_pile_reports_the_assets_its_key_holds(
     client: TestClient, isolated_storage: Path
 ) -> None:
     """A row counts and covers the files its key holds.
 
-    Eight files sit under ``import/endorphin`` (the two children's six plus the
+    Eight files sit under ``import/lantern`` (the two children's six plus the
     pile's own loose model and render), the library scan registered all eight, and
     the row reports them and covers itself with the largest registered image. A
     DIRECTORY row is never ``archive_only``: that word names a `.zip` row's one door.
     """
-    endorphin_pile(isolated_storage)
+    lantern_pile(isolated_storage)
     scan()
     headers = auth_header(client)
 
     report = detect(client, headers)
 
-    files = files_under(isolated_storage, "import/endorphin")
+    files = files_under(isolated_storage, "import/lantern")
     assert len(files) == 8, "the two children's six files plus the pile's own model and render"
-    pile = row_for(report, "import/endorphin")
+    pile = row_for(report, "import/lantern")
     assert (pile["status"], pile["blocked_reason"]) == ("ready", None), (
         "a DIRECTORY row is never archive_only: that word is the `.zip` row's door"
     )
@@ -7040,7 +7046,7 @@ def test_no_blocked_reason_outside_the_published_vocabulary(
     migration's shape) answers ``unresolved_directory``, ``Not Scanned Thing`` (a
     registered folder with nothing registered under it) answers ``not_scanned``,
     and every other row in the report answers ``ready`` with ``None`` - including
-    the endorphin directory row, which is never ``archive_only``.
+    the lantern directory row, which is never ``archive_only``.
     """
     assert {
         bundle_service.ARCHIVE_ONLY,
@@ -7050,7 +7056,7 @@ def test_no_blocked_reason_outside_the_published_vocabulary(
         "the three words this module has always answered with - nothing added"
     )
 
-    endorphin_pile(isolated_storage)
+    lantern_pile(isolated_storage)
     write_zip(isolated_storage / "import" / "lone_export.zip", thingiverse_export_entries())
     scan()
     # The two database-shaped arms need rows the scan never made: the flattened
@@ -7088,7 +7094,7 @@ def test_no_blocked_reason_outside_the_published_vocabulary(
 # deleted one-call ``POST /import/archive/project``. Before Mf-yhjo each of them
 # decided SEPARATELY whether the thing already existed, and two of the three decided
 # by DIFFERENT rules - so the one live tower became TWO projects with TWO names
-# (``Fates End - Wizard Tower`` from the folder, ``01_Fates End - Wizard Tower`` from
+# (``Hollow Reach - Wizard Tower`` from the folder, ``01_Hollow Reach - Wizard Tower`` from
 # the ``.zip`` beside it) and the operator was asked to confirm one product twice.
 #
 # What the doors now share is ``project_create_service``: one ``find_existing_project``,
@@ -7230,7 +7236,7 @@ def test_a_project_created_from_the_bundle_is_the_project_its_twin_archive_would
     """The folder door's project IS the project the archive door would have made.
 
     Measured on the real fixture through both real routes: the bundle create makes one
-    project (``Fates End - Wizard Tower``, 15 models out of ``01_Wizard``), and the
+    project (``Hollow Reach - Wizard Tower``, 15 models out of ``01_Wizard``), and the
     extract-and-create workflow asked about the very ``.zip`` that twins that folder
     answers a ZERO-STEP plan naming **the same project id**. One ``Project`` row stands
     at the end, and nothing was attached a second time.
@@ -7238,7 +7244,7 @@ def test_a_project_created_from_the_bundle_is_the_project_its_twin_archive_would
     The identity that answers is the twin, which the workflow asks as `Dedupe.key` - the
     folder project's marker key IS that path - so this is the dedupe's second leg seen
     from the other door, not a fifth verdict. The old door answered ``created`` with a
-    second row named ``01_Fates End - Wizard Tower`` and two ``Project`` rows; that is
+    second row named ``01_Hollow Reach - Wizard Tower`` and two ``Project`` rows; that is
     what this file did not have before Mf-yhjo and what it must never lose.
 
     Re-derived for Mf-hebx, and the change is the point: the deleted door opened the zip
@@ -7278,7 +7284,7 @@ def test_a_project_created_from_the_bundle_is_the_project_its_twin_archive_would
     assert (bundle_result["status"], bundle_result["reason"]) == ("created", None)
     project_id = bundle_result["project_id"]
     assert project_id is not None
-    assert bundle_result["name"] == "Fates End - Wizard Tower", "the detector's name, ordinal stripped"
+    assert bundle_result["name"] == "Hollow Reach - Wizard Tower", "the detector's name, ordinal stripped"
     assert bundle_result["assets_added"] == len(LIVE_MODEL_NAMES) + len(LIVE_PREVIEW_NAMES) + 2 == 20, (
         "the tower's fifteen models, three previews, its ``.txt`` and its nested zip - "
         "every registered file under the key (Mf-7oow)"
@@ -7292,7 +7298,7 @@ def test_a_project_created_from_the_bundle_is_the_project_its_twin_archive_would
     )
     assert body["project"] is not None, "a refusal carries no project; an already-created answer carries THE one"
     assert body["project"]["id"] == project_id, "the same project, not a second one with a second name"
-    assert body["project"]["name"] == "Fates End - Wizard Tower", "the folder's name survives, not the twin's"
+    assert body["project"]["name"] == "Hollow Reach - Wizard Tower", "the folder's name survives, not the twin's"
     assert body["plan"]["steps"] == [], (
         "nothing to run: the plan names the project that already covers this archive"
     )
@@ -7316,7 +7322,7 @@ def test_a_project_created_from_the_archive_is_the_project_its_twin_folder_would
 ) -> None:
     """The same claim from the other door first - and the report has to say it out loud.
 
-    The archive door clicks first: ``created``, named ``01_Fates End - Wizard Tower``,
+    The archive door clicks first: ``created``, named ``01_Hollow Reach - Wizard Tower``,
     20 assets. Then the folder door is asked what it can make of ``TOWER_DIR``, and the
     row answers ``ready`` carrying ``existing_project_id`` = that project,
     ``existing_project_match`` = ``"marker"``, ``bundle_drift_state`` = ``"known"`` and
@@ -7362,7 +7368,7 @@ def test_a_project_created_from_the_archive_is_the_project_its_twin_folder_would
     assert body["status"] == "created", "the archive door goes first, so it really writes"
     assert (body["planned"], body["resolved"]) == (20, 20)
     project_id = body["project"]["id"]
-    assert body["project"]["name"] == "01_Fates End - Wizard Tower", "this door names the twin it wrote"
+    assert body["project"]["name"] == "01_Hollow Reach - Wizard Tower", "this door names the twin it wrote"
     assert member_count(project_id) == 20, "every entry the listing promised, not the models only"
 
     report = detect(client, headers)
@@ -7373,7 +7379,7 @@ def test_a_project_created_from_the_archive_is_the_project_its_twin_folder_would
         "database, not a reason to hide the row from the operator"
     )
     assert row["existing_project_id"] == project_id
-    assert row["existing_project_name"] == "01_Fates End - Wizard Tower"
+    assert row["existing_project_name"] == "01_Hollow Reach - Wizard Tower"
     assert row["existing_project_match"] == "marker", (
         "the archive create wrote a key this report can read - `assets` here would be "
         "the pre-Mf-yhjo answer: two doors agreeing by accident of shared files"
@@ -7649,7 +7655,7 @@ def test_an_archive_created_project_still_covers_the_folder_after_a_model_lands_
     ``existing_project_match: None`` - the folder's file set no longer matched any
     project's member set, so the assets leg missed and the marker leg did not exist -
     and the create answered ``created`` with a SECOND project named
-    ``Fates End - Wizard Tower`` holding 16 models. That is the duplication the ticket
+    ``Hollow Reach - Wizard Tower`` holding 16 models. That is the duplication the ticket
     is about, and it is exactly the case a "same files" dedupe cannot see: the drift is
     the whole point of the case, so the answer cannot come from the file set.
 
@@ -8679,8 +8685,8 @@ def test_the_zip_row_keeps_its_extract_door_after_its_archive_became_a_project(
 ) -> None:
     """A `.zip` row the Extract door already served must still be an Extract door.
 
-    Fates End ships a tower as one wrapper archive and nothing else, so the archive is
-    the row: detection offers ``01_Fates End - Wizard Tower.zip`` as
+    Hollow Reach ships a tower as one wrapper archive and nothing else, so the archive is
+    the row: detection offers ``01_Hollow Reach - Wizard Tower.zip`` as
     ``blocked``/``archive_only`` because the web Extract door opens on exactly that
     reason (``ui/review/bundleRows.ts`` ``extractPathFor``). The operator extracts it,
     the files register, the archive door makes its project - and then the twin directory
@@ -8722,8 +8728,8 @@ def test_the_zip_row_keeps_its_extract_door_after_its_archive_became_a_project(
     beats leaving a comment that credits the wrong half.
     """
     monkeypatch.setattr(main, "start_scan", lambda: True)
-    zip_rel = "01_Fates End - Wizard Tower.zip"
-    twin_rel = "01_Fates End - Wizard Tower"
+    zip_rel = "01_Hollow Reach - Wizard Tower.zip"
+    twin_rel = "01_Hollow Reach - Wizard Tower"
     write_zip(
         isolated_storage / zip_rel,
         {
@@ -8822,16 +8828,16 @@ def test_the_zip_row_keeps_its_extract_door_after_its_archive_became_a_project(
 # row. These witness the acceptance criteria from the report's side.
 
 
-def vault_tree(storage: Path) -> Path:
+def strongbox_tree(storage: Path) -> Path:
     """A refused product tree: two products, each with families of models beneath."""
-    vault = storage / "import" / "Vault"
+    strongbox = storage / "import" / "Strongbox"
     # Two products that share no family token, so R7 declines them as a pile -
     # this is the empty hand, not a compound with another name.
     for product in ("alpha", "beta"):
         for family in ("core", "shell"):
-            write_file(vault / product / family / "part.stl", b"s" * 40)
-    write_file(vault / "preview.jpg", b"j" * 50)
-    return vault
+            write_file(strongbox / product / family / "part.stl", b"s" * 40)
+    write_file(strongbox / "preview.jpg", b"j" * 50)
+    return strongbox
 
 
 def test_every_row_carries_the_recommended_match_first(
@@ -8844,9 +8850,9 @@ def test_every_row_carries_the_recommended_match_first(
     row. A non-creatable offer always says why, in the engine's own sentence.
     """
     moai_bundle(isolated_storage)
-    write_stagetop(isolated_storage)
+    write_ridgeline(isolated_storage)
     generic_bundle(isolated_storage, "Generic Thing")
-    vault_tree(isolated_storage)
+    strongbox_tree(isolated_storage)
     scan()
     headers = auth_header(client)
 
@@ -8914,7 +8920,7 @@ def test_a_path_inside_an_existing_project_key_is_not_a_detection_row(
 ) -> None:
     """AC-4: the project's subtree is pruned, the key stays, and drift still answers.
 
-    ``import/Stagetop`` is a project key: the report answers no row strictly
+    ``import/Ridgeline`` is a project key: the report answers no row strictly
     inside it, keeps the key's own ``already_created`` row, ``GET
     /project/{id}/bundle-drift`` still answers ``known``, and a SCOPED report at
     that key answers no rows at all.
@@ -8923,23 +8929,23 @@ def test_a_path_inside_an_existing_project_key_is_not_a_detection_row(
     the ledger/duplicates inside the project leak into the report; exclude the key
     itself and the ``already_created`` row disappears.
     """
-    write_stagetop(isolated_storage)
-    insert_folder_row(STAGETOP, f"import/{STAGETOP}")
+    write_ridgeline(isolated_storage)
+    insert_folder_row(RIDGELINE, f"import/{RIDGELINE}")
     scan()
     headers = auth_header(client)
     with Session(engine) as session:
         project = project_service.create_project(
             session,
-            "Stagetop project",
+            "Ridgeline project",
             None,
             None,
             origin="imported",
             metadata={
                 "_bundle": {
-                    "key": f"import/{STAGETOP}",
+                    "key": f"import/{RIDGELINE}",
                     "detector": "compound-bundle",
                     "confidence": "low",
-                    "rel_dir": f"import/{STAGETOP}",
+                    "rel_dir": f"import/{RIDGELINE}",
                     "archive": None,
                     "twin_verified": None,
                 }
@@ -8948,17 +8954,17 @@ def test_a_path_inside_an_existing_project_key_is_not_a_detection_row(
 
     report = detect(client, headers, limit=1000)
 
-    inside = [row for row in report["bundles"] if row["key"].startswith(f"import/{STAGETOP}/")]
+    inside = [row for row in report["bundles"] if row["key"].startswith(f"import/{RIDGELINE}/")]
     assert inside == [], "every path inside the project key is pruned"
-    key_row = row_for(report, f"import/{STAGETOP}")
+    key_row = row_for(report, f"import/{RIDGELINE}")
     assert key_row["existing_project_id"] == project.id
     assert key_row["existing_project_match"] == "marker"
-    assert all(not item["rel_path"].startswith(f"import/{STAGETOP}/") for item in report["refused"])
+    assert all(not item["rel_path"].startswith(f"import/{RIDGELINE}/") for item in report["refused"])
 
     drift = bundle_drift_of(client, headers, project.id)
     assert drift["state"] == "known", "the project still owns its marker's key"
 
-    scoped = detect(client, headers, path=f"import/{STAGETOP}", limit=1000)
+    scoped = detect(client, headers, path=f"import/{RIDGELINE}", limit=1000)
     assert scoped["bundles"] == [], "a report scoped at the project key answers no rows"
     assert scoped["refused"] == []
 
@@ -8969,16 +8975,16 @@ def test_scan_bundles_accepts_excluded_keys_explicitly_in_marker_spelling(isolat
     Mutation: treat the keys as walk-relative under a scope (``_qualify`` instead
     of ``_unqualify``) and a scoped report stops excluding what the marker names.
     """
-    write_stagetop(isolated_storage)
+    write_ridgeline(isolated_storage)
 
     scan = bundle_service.scan_bundles(
-        isolated_storage, excluded_keys=frozenset({f"import/{STAGETOP}"})
+        isolated_storage, excluded_keys=frozenset({f"import/{RIDGELINE}"})
     )
 
     keys = {candidate.key for candidate in scan.candidates}
-    assert f"import/{STAGETOP}" in keys, "the key itself is never excluded"
-    assert not any(key.startswith(f"import/{STAGETOP}/") for key in keys)
-    assert not any(item.rel_path.startswith(f"import/{STAGETOP}/") for item in scan.refusals)
+    assert f"import/{RIDGELINE}" in keys, "the key itself is never excluded"
+    assert not any(key.startswith(f"import/{RIDGELINE}/") for key in keys)
+    assert not any(item.rel_path.startswith(f"import/{RIDGELINE}/") for item in scan.refusals)
     assert bundle_service.scan_bundles(isolated_storage).candidates, "the default argument changes nothing"
 
 
@@ -8990,14 +8996,14 @@ def test_a_create_without_a_shape_records_the_recommended_shape(
     Mutation: default the chosen shape to anything but ``metadata_shape`` and this
     reds - the field is additive, never a behaviour change for existing clients.
     """
-    write_stagetop(isolated_storage)
-    insert_folder_row(STAGETOP, f"import/{STAGETOP}")
+    write_ridgeline(isolated_storage)
+    insert_folder_row(RIDGELINE, f"import/{RIDGELINE}")
     scan()
-    row = service_row(f"import/{STAGETOP}")
+    row = service_row(f"import/{RIDGELINE}")
     assert row["metadata_shape"] == "one-project"
 
     created = create_items(
-        [bundle_service.BundleCreateItem(key=f"import/{STAGETOP}")]
+        [bundle_service.BundleCreateItem(key=f"import/{RIDGELINE}")]
     )
 
     assert created["created"] == 1

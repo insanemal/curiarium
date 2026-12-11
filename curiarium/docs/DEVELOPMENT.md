@@ -470,24 +470,51 @@ level. `placement()` renames nothing - `proposed` is the parent joined with the 
 own name byte for byte, so `moves == 0` exactly when the destination directory is the
 one the row is already in - and the engine has no write path at all. The CLI flags
 are `--placement`, with `--split KEY` naming a container whose children are projects
-(`import` is the default), and `--diff PATH` loading a previous artefact to report
-what changed. Placement carries its OWN rule set (`PLACEMENT_RULE_SET_STAMP`) and
+(`import` is the default), `--diff PATH` loading a previous artefact to report what
+changed, and `--vocabulary PATH` loading THIS library's confirmed makers and systems
+from a JSON file - because since `Mf-im8f` the engine ships no names of its own. Placement carries its OWN rule set (`PLACEMENT_RULE_SET_STAMP`) and
 adds nothing to `rule_set_tables()`, so the detect stamp that the served
 `/bundles/detect` reports does not move when a placement rule changes.
 
 A MAKER is a folder; a SYSTEM is catalogue metadata and is NEVER a folder. That
-distinction is the whole reason `Mf-sfid` exists: `DragonLock` is a product LINE Fat
-Dragon Games publishes, so making it a maker proposed a `Dragonlock/` directory for a
-line of products that are somebody else's. Three declared tables state the
-vocabulary, and nothing else in the section invents a name: `MAKER_CANONICAL` is
-SPELLING and MEMBERSHIP only (the folded key -> the operator's display spelling), so
-`FAT DRAGON GAMES` and `Fat Dragon Games` are one maker with two spellings and the
-report names one and lists the other without merging; `SYSTEM_NAMES` is the folded
-system key -> its display name; `SYSTEM_MAKER` is the maker a system DEFAULTS to, and
-a default is always outranked by any document, because a third-party drop inside a
-Fat Dragon Games line is somebody else's; `MAKER_STOPWORDS` is the packaging
-vocabulary (`Supported`, `Bonus Set`, `Pack 1`, `Crew Base`, `Updated Files`) that can
-never be part of a mined maker run. `dragonlock` is not in `MAKER_CANONICAL`.
+distinction is why a product line can never become a maker folder.
+
+**The vocabulary is per-library DATA and it arrives as an ARGUMENT (`Mf-im8f`).**
+Earlier revisions of this engine carried one operator's maker names and one system
+name as module constants. For every other install those were meaningless and
+invisible: a maker the code did not know could never be confirmed, and a maker it did
+know was asserted without that operator's consent. The engine now knows how to LOOK
+and never what is THERE:
+
+* `proposal_engine.LibraryVocabulary(makers, aliases, rejected, systems,
+  system_makers)` - folded key -> the operator's spelling. CONFIRMED names only, so a
+  suggestion can never invent a folder; `rejected` is filtered at the SOURCE so a
+  refused name cannot reappear in a suggestion;
+* `proposal_engine.PlacementTunables(min_siblings, creator_corroboration,
+  dominance_threshold, maker_pdf_pages)` - the four numbers a library may move;
+* `proposal_engine.EMPTY_VOCABULARY` is a fresh install: no makers, no systems.
+
+The rows live in `maker` and `system` (migration 22, seeded with NOTHING) and are
+owned by `curiarium/api/vocabulary_service.py`: `load`, `revision`, `suggest`, and the
+six decisions `confirm`/`rename`/`merge`/`split`/`reject`/`add`, each one audited
+batch with a `before`/`after` per row so `undo` is a replay. The review queue is
+`GET /curator/vocabulary` + `.../impact` (a preview computed from CACHED facts, marked
+`hypothetical`, never handed to a pass) + the three mutating doors.
+
+What stays in the engine, because it is generic LANGUAGE knowledge rather than a
+library's contents: `MAKER_STOPWORDS` (packaging words like `Supported`, `Bonus Set`,
+`Pack 1`, `Crew Base`), `SITE_FOLDERS` (the provider hosts), `SYSTEM_BANDS` (the
+evidence ladder), `_MAKER_RANK` (the fixed strength of each claim kind),
+`PROVIDER_HOSTS`, `_MENTION_ANCHOR`/`_MENTION_NOISE`/`_UNLISTED_GENERIC` (English
+attribution phrasing and legal boilerplate) and `LICENCE_TABLE` (licence spellings).
+`Mf-1j77`'s signpost lexicon will sit beside `MAKER_STOPWORDS` for the same reason -
+`forge`/`studios`/`works` are English words about what companies are called - plus a
+per-library list of additions for a library that is not in English.
+
+A confirmed name outranks the packaging filter: `_sibling_run` reads a confirmed key
+as a run even when `maker_tokens` would refuse it (a maker whose name carries `the` or
+`print`), because a name the operator confirmed is not a guess. Without that, the
+queue would accept a decision the engine could not honour.
 
 The evidence for a maker is ranked, strongest first: the folder the row already sits
 in (`ancestor`), a document inside the row (`document`, including a provider HANDLE),
@@ -497,7 +524,8 @@ default that FILLS A GAP and never places a folder. The cascade over that eviden
 an ORDERED table of ids - `PLACEMENT_RULES`, first match wins - and the order is part
 of the decision, which is why it enters the stamp as a LIST: `casing-variant`,
 `ambiguous-vendor`, `ancestor-maker`, `two-makers`, `document-maker`, `name-evidence`,
-`creator`, `site`, `system-hold`, `top-level`. The numeric labels the rules used to
+`creator`, `site`, `system-hold`, `top-level`. A system's DEFAULT maker
+(`system_makers`) fills a gap only. The numeric labels the rules used to
 carry (`1`, `2a`, `2b`, `2c`, `2d`, `2s`, `3`, `4`) COLLIDED - `2a` named both the
 ancestor rule and the ambiguous-vendor guard, `2b` both the prefix rule and the
 two-makers guard - and a cascade whose ids collide cannot be diffed or versioned
@@ -577,15 +605,18 @@ field) bumps `CURATOR_VERSION` because the decisions read that fact, and ALSO
 `DOC_READER_VERSION` when what is read moved with it. An app release that touches no
 rule bumps neither. FIVE CACHE TRIGGERS, with dominance made explicit: a cached result
 is valid under `{path fingerprint, DOC_READER_VERSION, CURATOR_VERSION,
-RULE_SET_STAMP, VOCAB_REVISION}` (plus the walk's `max_entries`), and the most severe
-move decides what is redone - a path fingerprint or a reader move means re-peek +
-re-decide (the bytes, or what would be extracted from them, changed), a curator,
-rule-set or vocabulary move means re-decide only (the cached facts are still true, so
-a re-decision never re-reads a 160 GB `.7z`), and a `max_entries` move re-measures
-while reusing the peeks. `VOCAB_REVISION` is the vocabulary seam
-(`curator_cache.vocab_revision()`, 0 until vocabulary tables land): a bump re-decides
-EVERY row, because a decision is a pure function over `facts_json`, and the test
-proves `archives_peeked == 0` and `bytes_read == 0`. A reader-cap edit moves
+RULE_SET_STAMP, VOCAB_REVISION, SYSTEM_VOCAB_REVISION}` (plus the walk's
+`max_entries`), and the most severe move decides what is redone - a path fingerprint
+or a reader move means re-peek + re-decide (the bytes, or what would be extracted from
+them, changed), a curator, rule-set or MAKER-vocabulary move means re-decide only
+(the cached facts are still true, so a re-decision never re-reads a 160 GB `.7z`), a
+SYSTEM-vocabulary move re-reads local documents and still peeks zero archives, and a
+`max_entries` move re-measures while reusing the peeks. `VOCAB_REVISION` is real since
+`Mf-im8f`: `vocabulary_service.revision()` is a sha256 over every decision-affecting
+row PLUS the three decide-time tunables, `curator_cache.vocab_revision()` memoises it
+and every vocabulary/tunables writer invalidates the memo, and the tests prove
+`archives_opened == 0` and `bytes_read == 0` after a bump. The page cap rides the
+PEEK axis instead, so raising it cannot silently do nothing. A reader-cap edit moves
 `PLACEMENT_RULE_SET_STAMP` and `DOC_READER_VERSION` and not `CURATOR_VERSION`, which
 is the safe direction: a moved stamp can force more recomputation, never less.
 `RULE_SET_STAMP` is, and remains, an INCOMPLETE digest of the detect decision surface
@@ -623,14 +654,13 @@ lifetimes, and keeping them apart is the whole point of `Mf-e2ro`. The MAKER is
 disk (`Fat Dragon Games`, `Artisan Guild`). One value, chosen by the operator,
 and it does not usually change - it is what the library is organised by. The
 SYSTEM is `Project.systems_json` (migration 019): what the contents are
-COMPATIBLE with, as CATALOGUE metadata (`DragonLock`, `OpenForge`,
-`TerraTiles`). It is MULTI-VALUED because it is a claim about compatibility and
+COMPATIBLE with, as CATALOGUE metadata - the lines THIS LIBRARY confirmed, in its
+`system` table. It is MULTI-VALUED because it is a claim about compatibility and
 not about an owner, and it can be added to without touching who made the files.
 The TAG is `tags_json`: the operator's own free-form shorthand ("dungeon",
-"resin"), a person's vocabulary with no table behind it. DragonLock is the case
-that proves the need: one system, two makers, and the only way to say both with
-tags was an invented convention ("dragonlock:fat-dragon",
-"dragonlock:homebrew") that nothing could fold, count or validate.
+"resin"), a person's vocabulary with no table behind it. One system shipped by two
+makers is the case that proves the need: the only way to say both with tags was an
+invented `<system>:<maker>` convention that nothing could fold, count or validate.
 
 The storage is `project.systems_json`, `TEXT NOT NULL DEFAULT '[]'`
 (`migrations.py:965`, `models.py:152`), and it is deliberately NOT a key in
@@ -639,12 +669,16 @@ carries the `_bundle` marker, so a multi-valued catalogue claim stored beside it
 would give one JSON blob two vocabularies and two sets of rules. `'[]'` rather
 than NULL because a pre-019 row is a project with no system claimed, and an
 empty array spells that sentence once, so no reader branches on NULL versus
-empty. `curiarium/api/systems.py` is the ONE vocabulary, and it is imported by
-the API (`project_service.py:230` and `:398` on the write, `presenters.py:118`
-on the read) AND by the engine (`proposal_engine.py` builds its `SYSTEM_TERMS`
-from it), which is why that module imports nothing but the stdlib `json` - the
-same `extension_policy` precedent - and `tests/test_system_names.py` proves the
-import list mechanically with an AST walk rather than trusting the comment.
+empty. `curiarium/api/systems.py` is pure MECHANISM now: `tidy`,
+`canonicalise_systems(values, *, aliases=None)` and the two JSON helpers. It carries
+NO vocabulary - since `Mf-im8f` the alias map is an ARGUMENT, built by
+`vocabulary_service.load(session).system_terms()` from the operator's confirmed rows,
+and a fresh install folds nothing. It is imported by the write path
+(`project_service.py`), the read path (`presenters.py`) and the review door
+(`routers/projects.py`). It still imports nothing but the stdlib (`json`, and
+`Mapping`/`Optional` from `typing`), which is why the read-only engine can import it,
+and `tests/test_system_names.py` proves that import list mechanically rather than
+trusting this sentence.
 
 Canonicalisation happens on the WRITE path and only there. `systems_to_json`
 calls `canonicalise_systems`: fold over DECLARED aliases only, case-insensitive,
@@ -707,20 +741,14 @@ published surface is never rewritten), and `3` with the new
 d189c169ac80a672306516ce14aac1a24245aa09afc865f340add42775b2203a; contiguity
 is the guard: a moved surface with an unbumped version is red, and a bump with
 no new pin is red too, so the only green fix is the bump.
-`curator_surface()` now carries `SYSTEMS`, `SYSTEM_ALIASES` AND `SYSTEM_BANDS` as
-live decision inputs, read from `systems.py` and the module's own ladder at call
-time, so adding or re-spelling a system (or reordering the ladder) moves the
-digest and needs a version. `PLACEMENT_VERSION`,
-`RULE_SET_STAMP`, `PLACEMENT_RULE_SET_STAMP` and `rule_set_tables()` did not
-move: placement's own `SYSTEM_NAMES` (`proposal_engine.py:3393`, folded key ->
-display, one entry: `dragonlock`) is a different table answering a different
-question - where a folder goes, not what a project is compatible with - and
-merging the two here would have moved a stamp this ticket does not own. Two
-tables means adding a system is a two-table decision: `systems.SYSTEMS` decides
-what the review PROPOSES, placement's `SYSTEM_NAMES` decides what it GROUPS BY,
-and a system that should do both has to be written into both. That is the one
-maintenance cost of leaving the stamps apart, and it is cheaper than a stamp
-that moves for a reason its owner cannot see.
+`curator_surface()` carries `SYSTEM_BANDS` - the evidence ladder - and nothing
+else from the catalogue: the catalogue's three tables left this surface (and the
+module) at `Mf-im8f`, because a library's systems are its ROWS now and a surface
+cannot pin one operator's data. Reordering the ladder still moves the digest and
+needs a version; confirming or rejecting a system does not, because that is a
+`VOCAB_REVISION` change (a re-decide) rather than a rules change. `CURATOR_VERSION`
+is 5 and `PLACEMENT_VERSION` is 3, each with a new pin under its new version -
+the only green fix a moved surface has.
 
 ## The primitives (move, adopt, create-project)
 

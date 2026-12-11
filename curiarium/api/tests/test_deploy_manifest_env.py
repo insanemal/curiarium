@@ -160,6 +160,10 @@ ENTRYPOINT_SOURCE = "docker-entrypoint.sh"
 
 ENV_INT_RE = re.compile(r'env_int\(\s*"(?P<name>[A-Z0-9_]+)"\s*,\s*(?P<default>\d+|[A-Z][A-Z0-9_]*)\s*\)')
 ENV_BOOL_RE = re.compile(r'env_bool\(\s*"(?P<name>[A-Z0-9_]+)"\s*,\s*(?P<default>True|False)\s*\)')
+# `env_float("NAME", 0.75)` - a ratio tunable (Mf-im8f). Its default is a decimal, which
+# neither of the two regexes above can express, and a key the guard cannot see is a key
+# that can be forwarded and never read.
+ENV_FLOAT_RE = re.compile(r'env_float\(\s*"(?P<name>[A-Z0-9_]+)"\s*,\s*(?P<default>\d+(?:\.\d+)?)\s*\)')
 INT_GETENV_RE = re.compile(r'int\(os\.getenv\(\s*"(?P<name>[A-Z0-9_]+)"\s*,\s*"(?P<default>\d+)"\s*\)\s*\)')
 INT_PRODUCT_RE = re.compile(
     r'int\(os\.getenv\(\s*"(?P<name>[A-Z0-9_]+)"\s*,\s*str\((?P<expression>[\d\s*]+)\)\s*\)\s*\)'
@@ -197,6 +201,8 @@ def _python_env_reads(text: str) -> dict[str, object]:
         raw.setdefault(match.group("name"), _integer_default(match.group("default")))
     for match in ENV_BOOL_RE.finditer(text):
         raw.setdefault(match.group("name"), match.group("default") == "True")
+    for match in ENV_FLOAT_RE.finditer(text):
+        raw.setdefault(match.group("name"), float(match.group("default")))
     for match in INT_GETENV_RE.finditer(text):
         raw.setdefault(match.group("name"), int(match.group("default")))
     for match in INT_PRODUCT_RE.finditer(text):

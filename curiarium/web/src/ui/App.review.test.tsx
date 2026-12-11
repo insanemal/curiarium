@@ -127,6 +127,17 @@ vi.mock("../lib/api/trash", () => ({
   purgeTrash: vi.fn(),
 }));
 
+vi.mock("../lib/api/vocabulary", () => ({
+  fetchVocabulary: vi.fn(async () => ({
+    revision: "r1",
+    makers: [],
+    systems: [],
+    counts: { suggested: 0, confirmed: 0, rejected: 0 },
+  })),
+  decideVocabulary: vi.fn(),
+  undoVocabulary: vi.fn(),
+}));
+
 // The bar's theme picker reads the real `THEME_OPTIONS`, so only the three
 // storage/theme functions are replaced.
 vi.mock("../lib/settings", async importOriginal => ({
@@ -1060,7 +1071,7 @@ describe("App project list hand-off", () => {
 
 describe("the Review queue is part of the address (AC-1)", () => {
   /** An admin sees every queue, so the whole key set is addressable at once. */
-  const KEYS = ["bundles", "imports", "missing", "trash", "operations"] as const;
+  const KEYS = ["bundles", "imports", "missing", "trash", "operations", "vocabulary"] as const;
 
   function renderAsAdmin(): Promise<void> {
     vi.mocked(getMe).mockResolvedValue({
@@ -1076,7 +1087,7 @@ describe("the Review queue is part of the address (AC-1)", () => {
 
   /** The count a queue's OWN header announces.
    *
-   *  All five queues reuse `ReviewQueueView`, whose `.review-queue-count` prints
+   *  All six queues reuse `ReviewQueueView`, whose `.review-queue-count` prints
    *  the same number the tab does - plus a word of its own where the queue names
    *  its unit (the bundle pill reads "1 awaiting", the operations pill "1 in
    *  flight"), so the compared part is the NUMBER, which is the one thing the
@@ -1088,13 +1099,14 @@ describe("the Review queue is part of the address (AC-1)", () => {
       missing: "Missing files",
       trash: "Trash",
       operations: "Operations",
+      vocabulary: "Makers & Systems",
     }[key];
     const region = screen.getByRole("region", { name: title });
     const pill = region.querySelector(".review-queue-count")?.textContent ?? "";
     return pill.match(/^(\d+|\u2013)/)?.[0] ?? pill;
   }
 
-  it("gives each of the five queues a tab whose count is the number that queue announces", async () => {
+  it("gives each of the six queues a tab whose count is the number that queue announces", async () => {
     // The ticket's item 1: ONE number used in two places, not five plausible
     // numbers. So every leg is given a DIFFERENT value, and the assertion is
     // equality between the tab's count and the queue header's own - five zeroes

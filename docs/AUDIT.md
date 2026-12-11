@@ -124,6 +124,9 @@ could honestly reconstruct.
 | `mfa.disable` | `DELETE /mfa` | the real username | `{"recovery_codes_deleted"}` | fail-closed |
 | `mfa.recovery_codes.regenerate` | `POST /mfa/recovery-codes` | the real username | `{"count": 10}` | fail-closed |
 | `settings.mfa_require_admin.update` | `POST /settings/mfa` | `"mfa_require_admin"` | `{"from", "to"}` booleans | fail-closed |
+| `vocabulary.decision` | `POST /curator/vocabulary/decision` (and `POST /curator/vocabulary/suggest`, which records the run) | `"<kind>:<batch>"`, or `"suggest:<scope>"` for a suggestion run | `{"batch", "action", "kind", "actor", "rows", "after"}` - each entry of `rows` is `{"action": "update"|"create"|"delete", "before", "after"}` with the row's FULL state, and `after` is the batch's resulting rows | fail-closed |
+| `vocabulary.undo` | `POST /curator/vocabulary/undo` | `"batch:<batch>"` | `{"batch", "actor", "restored", "skipped"}` - `skipped` names every row the undo could not restore and why | fail-closed |
+| `settings.curator.update` | `POST /settings/curator` | `"curator"` | `{"from", "to"}` - the four placement tunables | fail-closed |
 | `operation.submit` | `POST /operations` | the new operation id | `{"workflow", "target", "steps", "idempotency_key"}` | fail-closed: staged in the same transaction as the operation row, so a failed audit write leaves no operation |
 | `operation.cancel` | `POST /operations/{operation_id}/cancel` | operation id | `{"previous", "result"}` - `previous` is `queued` or `running` and `result` is `cancelled` or `cancelling` | fail-closed |
 | `operation.undo` | `POST /operations/{operation_id}/undo` | operation id | `{"project_id", "project_name"}`, the project row that was deleted | fail-closed: staged before the delete, so the two deleted tables, the `undo_state` flip and the row commit together, and the member files are never touched |
@@ -398,6 +401,14 @@ The services compare against the pre-change values they already hold
 and stage zero events when nothing differs.
 `tests/test_audit_log.py::test_no_op_requests_write_nothing` pins the rename,
 move, same-role and tags-only cases.
+
+**The vocabulary batch is the undo journal.** `vocabulary.decision` carries the
+`before` and `after` state of every row it touched, which is what lets
+`POST /curator/vocabulary/undo` replay a record instead of guessing what the
+operator meant; the undo window is therefore the audit log's retention window
+(200 rows / 30 days), and an undo that cannot restore a row reports it rather
+than dropping it silently. A vocabulary decision moves no file, so its failure
+mode is a wrong suggestion, never a lost asset.
 
 **`POST /settings/mfa` is the one deliberate exception.** It stages
 `settings.mfa_require_admin.update` unconditionally, even when `from` and `to`

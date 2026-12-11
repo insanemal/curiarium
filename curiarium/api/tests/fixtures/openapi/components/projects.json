@@ -531,7 +531,7 @@
     "type": "object"
   },
   "SystemsOut": {
-    "description": "The served system vocabulary: the edit dialog's suggestion source.\n\n`canonical` is `systems.SYSTEMS` and `aliases` is `systems.SYSTEM_ALIASES`, so\nthe client's suggestions come from the one table the write path folds over\ninstead of a hand-written copy that could drift from it.",
+    "description": "The served system vocabulary: the edit dialog's suggestion source.\n\nSince `Mf-im8f` this is THIS LIBRARY's confirmed vocabulary - the rows in its\n`system` table - not a table in the wheel. `canonical` is the operator's display\nspelling of each confirmed system, in casefold order, and `aliases` maps every\nfolded spelling the write path folds (the canonical keys AND the operator's own\naliases) to that display spelling, which is what the client needs to suggest\nfrom. A fresh install serves `{\"canonical\": [], \"aliases\": {}}`, because nobody\nhas told that library what it holds.",
     "properties": {
       "aliases": {
         "additionalProperties": {

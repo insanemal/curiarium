@@ -1,5 +1,6 @@
 import { roleAtLeast, type Role } from "../../lib/auth";
 import type { AppSettings } from "../../lib/settings";
+import type { CuratorTunables } from "../../lib/api/settings";
 import type { Section } from "./types";
 
 /** A draft the operator typed that no save has taken yet. */
@@ -7,6 +8,7 @@ export type Draft = { section: Section; label: string };
 
 type CookieDraft = { draft: string; editing: boolean };
 type StorageDraft = { template: string; initial: string };
+type CuratorDraft = { draft: CuratorTunables; initial: CuratorTunables };
 
 export type DraftInputs = {
   settings: AppSettings;
@@ -15,6 +17,7 @@ export type DraftInputs = {
   makerworld: CookieDraft;
   thingiverse: CookieDraft;
   storage: StorageDraft;
+  curator: CuratorDraft;
 };
 
 /**
@@ -31,7 +34,7 @@ function cookieDirty(card: CookieDraft, saved: string): boolean {
 
 /** Every draft a navigation would abandon, in section order. */
 export function dirtyDrafts(inputs: DraftInputs): Draft[] {
-  const { settings, role, networkDraft, makerworld, thingiverse, storage } = inputs;
+  const { settings, role, networkDraft, makerworld, thingiverse, storage, curator } = inputs;
   const drafts: Draft[] = [];
 
   if (networkDraft.trim() !== (settings.network.publicUrl || "")) {
@@ -51,6 +54,14 @@ export function dirtyDrafts(inputs: DraftInputs): Draft[] {
   // that would hold a draft; a below-admin role is never dirty here.
   if (roleAtLeast(role, "admin") && storage.template.trim() !== storage.initial) {
     drafts.push({ section: "storage", label: "Storage template" });
+  }
+
+  // The tunables are a server setting too, so a non-admin cannot hold a draft.
+  if (roleAtLeast(role, "admin")) {
+    const fields = Object.keys(curator.initial) as (keyof CuratorTunables)[];
+    if (fields.some(field => curator.draft[field] !== curator.initial[field])) {
+      drafts.push({ section: "curator", label: "Curator tunables" });
+    }
   }
 
   return drafts;

@@ -125,6 +125,7 @@ describe("the index's current values", () => {
     it.each([
       ["imports", UNREAD_VALUE.imports],
       ["storage", UNREAD_VALUE.storage],
+      ["curator", UNREAD_VALUE.curator],
     ] as const)("%s is an en dash with a title saying why", (section, reason) => {
       const value = settingsValues(inputs())[section];
       expect(value.text).toBe("\u2013");

@@ -48,15 +48,18 @@ def test_migration_021_adds_the_three_columns_to_curator_archive(database) -> No
     Mutation: create the columns on a fresh table only and an upgraded database keeps
     writing a mixed row's `.7z` evidence into its `.zip`'s single docs blob.
     """
-    assert MIGRATIONS[-1].version == 21
-    assert MIGRATIONS[-1].name == "archive_reader"
+    # 21 is no longer the tail (Mf-im8f appended 22), so the ledger is asked for the
+    # migration BY VERSION rather than by position - which is what "apply up to 21"
+    # always meant.
+    migration = next(item for item in MIGRATIONS if item.version == 21)
+    assert migration.name == "archive_reader"
 
     assert run_migrations(database, migrations=_before_021()) == 20
     with database.begin() as conn:
         assert not _columns(conn) & NEW_COLUMNS
         _insert_pre_021_row(conn)
 
-    assert run_migrations(database) == 21
+    assert run_migrations(database, migrations=[item for item in MIGRATIONS if item.version <= 21]) == 21
     with database.connect() as conn:
         assert NEW_COLUMNS <= _columns(conn)
 
@@ -91,9 +94,10 @@ def test_migration_021_does_not_backfill_an_existing_row(database) -> None:
 
 def test_migration_021_is_idempotent(database) -> None:
     """Re-applying 21 is a no-op, like 004-020: the ledger skips it and PRAGMA does too."""
-    assert run_migrations(database) == 21
+    up_to_21 = [item for item in MIGRATIONS if item.version <= 21]
+    assert run_migrations(database, migrations=up_to_21) == 21
     before = applied_migrations(database)
-    assert run_migrations(database) == 21
+    assert run_migrations(database, migrations=up_to_21) == 21
     assert applied_migrations(database) == before
     with database.connect() as conn:
         assert NEW_COLUMNS <= _columns(conn)

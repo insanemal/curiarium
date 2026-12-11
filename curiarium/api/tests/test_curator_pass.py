@@ -21,6 +21,8 @@ import curator_pass
 import db
 import main
 import proposal_engine
+import settings_service
+import vocabulary_service
 from db import engine
 from migrations import run_migrations
 
@@ -40,14 +42,22 @@ def isolated_storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(config, "CURATOR_SCRATCH_DIR", str(tmp_path / "scratch"))
     run_migrations(engine)
     with Session(engine) as session:
-        for table in ("curator_measure", "curator_archive", "curator_assessment", "curator_pass_state"):
+        # The vocabulary is this library's data (`Mf-im8f`): a row another test left
+        # behind would be this test's confirmed maker, so clear it both ways.
+        for table in ("curator_measure", "curator_archive", "curator_assessment",
+                      "curator_pass_state", "system", "maker"):
             session.execute(text(f"DELETE FROM {table}"))
         session.commit()
+    curator_cache.invalidate_vocab_revision()
+    vocabulary_service.invalidate_current()
     yield storage
     with Session(engine) as session:
-        for table in ("curator_measure", "curator_archive", "curator_assessment", "curator_pass_state"):
+        for table in ("curator_measure", "curator_archive", "curator_assessment",
+                      "curator_pass_state", "system", "maker"):
             session.execute(text(f"DELETE FROM {table}"))
         session.commit()
+    curator_cache.invalidate_vocab_revision()
+    vocabulary_service.invalidate_current()
 
 
 def write(path: Path, payload: bytes = STL) -> None:
@@ -66,7 +76,7 @@ def bundle(root: Path, name: str = "Maker Bundle", models: int = 3) -> Path:
 def zip_with_doc(path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(path, "w") as archive:
-        archive.writestr("Instructions.txt", "Created by Fat Dragon Games.\n")
+        archive.writestr("Instructions.txt", "Created by Grimhollow Forge.\n")
 
 
 def count(table: str) -> int:
@@ -113,10 +123,21 @@ def test_a_curator_version_bump_redecides_with_zero_file_or_archive_reads(
 def test_a_vocabulary_bump_redecides_every_row_with_no_archive_peek(
     isolated_storage: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A maker-vocabulary edit is a re-DECIDE of the cached facts and nothing more.
+
+    Mutation: let a vocabulary change reach the measure/peek gates, and an operator
+    confirming one name would re-read every archive in the library. The write below
+    is the real one (`vocabulary_service.apply_decision`), so the revision moves
+    exactly as it does from the UI; `_VOCAB_CACHE` is the revision memo, never a
+    test global.
+    """
     root = bundle(isolated_storage, "Maker Bundle")
     zip_with_doc(root / "instructions.zip")
     curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
     history_before = count("curator_assessment")
+    rows_before = count("curator_measure")
+    curator_cache.invalidate_vocab_revision()
+    revision_before = curator_cache.vocab_revision()
 
     def refuse(*_args, **_kwargs):
         raise AssertionError("a vocabulary bump is a pure re-decide; it read something")
@@ -124,16 +145,86 @@ def test_a_vocabulary_bump_redecides_every_row_with_no_archive_peek(
     monkeypatch.setattr(proposal_engine, "measure", refuse)
     monkeypatch.setattr(proposal_engine, "measure_archive", refuse)
     monkeypatch.setattr(proposal_engine, "harvest_documents", refuse)
-    monkeypatch.setattr(curator_cache, "_VOCAB_REVISION", 1)
+
+    # A CONFIRMED maker this tree does not contain: the revision moves, no cached
+    # decision can change, so the pass must re-decide without opening anything. The
+    # write goes through the real service (`apply_decision`), which is what clears
+    # the memoised revision - `_VOCAB_CACHE` is a cache, never a test global.
+    with Session(engine) as session:
+        vocabulary_service.apply_decision(
+            session,
+            None,
+            {"action": "add", "kind": "maker", "canonical_name": "MOTH Studios"},
+            actor="test",
+        )
+    assert curator_cache.vocab_revision() != revision_before, (
+        "the write must move the revision the cache keys freshness on"
+    )
 
     result = curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
 
     assert result["redecided"] >= 1
+    assert result["measured"] == 0
     assert result["archives_opened"] == 0
     assert result["bytes_read"] == 0
+    assert count("curator_measure") == rows_before, "no new rows, only re-decided ones"
     assert count("curator_assessment") == history_before, (
         "a vocab bump appends history only for decisions that actually changed"
     )
+
+
+def test_raising_the_maker_page_cap_repeeks_and_a_maker_edit_does_not(
+    isolated_storage: Path,
+) -> None:
+    """ACCEPTANCE: the page cap rides the PEEK axis, so raising it cannot be inert.
+
+    `PLACEMENT_MAKER_PDF_PAGES` is a SETTING now, and it decides WHAT A PEEK CAN FIND
+    without moving any version number. If it re-decided only, raising it would change
+    nothing at all - silently - which is the failure mode the plan gate called out.
+    So the archive row records the reader surface it was read under, and a mismatch
+    re-peeks.
+
+    Mutation: key the peek gate on `doc_reader_version` alone and this pass opens
+    zero archives while claiming it applied the new cap.
+    """
+    with zipfile.ZipFile(isolated_storage / "models-only.zip", "w") as archive:
+        archive.writestr("Instructions.txt", "Designed by Kestrel Works.\n")
+        archive.writestr("a.stl", "solid a\n")
+    first = curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+    assert first["archives_opened"] == 1, first
+
+    with Session(engine) as session:
+        settings_service.set_curator_tunables(
+            {
+                "placement_min_siblings": 3,
+                "placement_creator_corroboration": 3,
+                "proposal_dominance_threshold": 0.75,
+                "placement_maker_pdf_pages": 64,
+            },
+            session=session,
+        )
+        session.commit()
+    curator_cache.invalidate_vocab_revision()
+    vocabulary_service.invalidate_current()
+
+    second = curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+    assert second["archives_opened"] == 1, second
+    assert second["bytes_read"] > 0, second
+
+    # And the maker edit that follows is still decide-only: the settings write moved
+    # the reader surface, the vocabulary write did not.
+    third_before = count("curator_assessment")
+    with Session(engine) as session:
+        vocabulary_service.apply_decision(
+            session, None,
+            {"action": "add", "kind": "maker", "canonical_name": "MOTH Studios"},
+            actor="test",
+        )
+    third = curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+    assert third["archives_opened"] == 0, third
+    assert third["bytes_read"] == 0, third
+    assert third["redecided"] >= 1, third
+    assert count("curator_assessment") >= third_before
 
 
 def test_a_deep_file_change_re_measures_only_the_affected_row(isolated_storage: Path) -> None:
@@ -243,7 +334,7 @@ def test_an_archive_row_is_peeked_for_its_own_evidence(isolated_storage: Path) -
     the harvest reads nothing, so 60 EC3D archive rows opened 0 archives.
     """
     with zipfile.ZipFile(isolated_storage / "models-only.zip", "w") as archive:
-        archive.writestr("README.txt", "Created by Fat Dragon Games.\n")
+        archive.writestr("README.txt", "Created by Grimhollow Forge.\n")
         archive.writestr("a.stl", "solid a\n")
     result = curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
 
@@ -336,10 +427,10 @@ def test_a_reader_bump_repeeks_only_the_newly_readable_archives(
     root = bundle(isolated_storage, "Maker Bundle")
     zip_with_doc(root / "instructions.zip")
     with py7zr.SevenZipFile(str(root / "payload.7z"), "w") as archive:
-        archive.writestr(b"Created by Fat Dragon Games.\n", "README.txt")
+        archive.writestr(b"Created by Grimhollow Forge.\n", "README.txt")
         archive.writestr(b"solid\n", "a.stl")
     (root / "payload.rar").write_bytes(
-        rar4_bytes([("README.txt", b"Created by Fat Dragon Games.\n")])
+        rar4_bytes([("README.txt", b"Created by Grimhollow Forge.\n")])
     )
 
     first = curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
@@ -388,7 +479,9 @@ def test_a_curator_only_bump_opens_nothing_and_redecides(
         raise AssertionError("a curator-only bump opened an archive")
 
     monkeypatch.setattr(proposal_engine, "harvest_documents", refuse)
-    monkeypatch.setattr(proposal_engine, "CURATOR_VERSION", 5)
+    monkeypatch.setattr(
+        proposal_engine, "CURATOR_VERSION", int(proposal_engine.CURATOR_VERSION) + 1
+    )
 
     result = curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
 
@@ -416,7 +509,7 @@ def test_a_no_backend_archive_is_retried_next_pass(
     )
     root = bundle(isolated_storage, "Maker Bundle")
     (root / "payload.rar").write_bytes(
-        rar4_bytes([("README.txt", b"Created by Fat Dragon Games.\n")])
+        rar4_bytes([("README.txt", b"Created by Grimhollow Forge.\n")])
     )
 
     first = curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
@@ -443,3 +536,57 @@ def test_history_appends_only_when_the_decision_changes(isolated_storage: Path) 
         "", budget=curator_pass.Budget.unbounded(), now=operations_service.now()
     )
     assert count("curator_assessment") == 0
+
+
+def test_a_scoped_redecide_of_an_unchanged_archive_writes_a_byte_identical_decision(
+    isolated_storage: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Mf-53i2: a version bump at a SCOPE rewrites no archive's decision bytes.
+
+    The measure path stores an archive's candidate `rel` walk-relative; the reuse
+    path is the one that sees the pass's scope. Qualifying it there wrote the same
+    archive under two shapes depending on which path reached it, so a scoped
+    curator-only bump changed `/candidate/rel` - and only that - in every archive's
+    decision JSON, churning every `decision_digest` and appending a spurious
+    assessment row per archive. An unscoped pass never showed it.
+
+    Mutation: `replace(candidate, key=rel, rel=_qualify(self.scope, rel))` in
+    `_reuse_archives` and both assertions fail for every scoped pass.
+    """
+    scoped = isolated_storage / "Scope"
+    scoped.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(scoped / "tower.zip", "w") as archive:
+        archive.writestr("README.txt", "Created by Grimhollow Forge.\n")
+        archive.writestr("a.stl", "solid a\n")
+
+    first = curator_pass.run_scope("Scope", budget=curator_pass.Budget.unbounded())
+    assert first["archives_opened"] >= 1, first
+
+    stored_path = "Scope/tower.zip"
+    with Session(engine) as session:
+        before = curator_cache.get_measure(session, stored_path)
+    assert before is not None, "the scoped pass must write the archive's row"
+    assert before["decision_json"], before
+    assert before["decision_digest"], before
+    assessments_before = count("curator_assessment")
+
+    monkeypatch.setattr(
+        proposal_engine, "CURATOR_VERSION", int(proposal_engine.CURATOR_VERSION) + 1
+    )
+    second = curator_pass.run_scope("Scope", budget=curator_pass.Budget.unbounded())
+    assert second["redecided"] >= 1, second
+    assert second["archives_opened"] == 0, second
+    assert second["bytes_read"] == 0, second
+
+    with Session(engine) as session:
+        after = curator_cache.get_measure(session, stored_path)
+
+    assert after["decision_json"] == before["decision_json"], (
+        "a scoped re-decide of an unchanged archive must not move a single byte"
+    )
+    assert after["decision_digest"] == before["decision_digest"], (
+        "a churned digest is an assessment row that never happened"
+    )
+    assert count("curator_assessment") == assessments_before, (
+        "an unchanged decision appends no history"
+    )

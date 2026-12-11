@@ -30,11 +30,20 @@ beside the fingerprint:
     MAX_ENTRIES changed        -> re-measure only (peeks reused)
     nothing changed            -> stat only, serve the cached row
 
-``vocab_revision()`` is the fifth key's seam. It returns 0 today: no vocabulary
-tables exist in this ticket, ``proposal_engine.MAKER_CANONICAL`` is untouched, and
-the engine stays app-free. Later, a caller passes a vocabulary revision in; a bump
-re-decides every row because a decision is a pure function over ``facts_json`` and
-costs zero file reads.
+``vocab_revision()`` is the fifth key, and it is REAL as of Mf-im8f: it delegates to
+``vocabulary_service``, which hashes this library's decision-affecting rows plus the
+three decide-time tunables. A MAKER edit therefore re-decides every row from its
+cached facts and opens nothing - a decision is a pure function over ``facts_json``
+and costs zero file reads - while a SYSTEM edit re-reads local DOCUMENTS (a system
+is named by document text, so the facts have to be re-derived) and still peeks zero
+archives. Two revisions, two axes, one row: ``vocab_revision`` is the makers-and-
+tunables half and ``system_vocab_revision`` is the systems half.
+
+The accessor is memoised per process and invalidated by every vocabulary and
+tunables writer (``invalidate_vocab_revision()``). The single-process assumption is
+stated rather than hidden: a second worker process picks the change up on its next
+pass, because the value it caches is read from the same database table the writer
+just committed.
 """
 
 from __future__ import annotations
@@ -51,15 +60,61 @@ from sqlmodel import Session
 
 import proposal_engine
 
-# The fifth freshness key. A seam, deliberately an int and deliberately zero: this
-# ticket ships the cache, not a vocabulary. A later ticket injects a real revision
-# beside the cached facts and a bump becomes a re-decide-only pass.
-_VOCAB_REVISION = 0
+# The two freshness keys Mf-im8f made real. Both are integers (the cache columns are
+# INTEGER), derived from a sha256 of the decision-affecting rows, so a row written
+# under one vocabulary can never read as fresh under another.
+_VOCAB_CACHE: dict = {"makers": None, "systems": None}
 
 
-def vocab_revision() -> int:
-    """The vocabulary revision the current decision rules were written against."""
-    return _VOCAB_REVISION
+def invalidate_vocab_revision() -> None:
+    """Forget the memoised revisions. Every vocabulary and tunables writer calls this.
+
+    The memo exists because a pass asks the same question once per row and hashing a
+    table per row on a 100k-row library is the kind of cost this cache exists to
+    remove. The invalidation is explicit rather than time-based: a writer that forgot
+    it would leave the process deciding under a vocabulary it has already replaced,
+    which is why `tests/test_curator_cache.py` asserts the writer invalidates.
+    """
+    _VOCAB_CACHE["makers"] = None
+    _VOCAB_CACHE["systems"] = None
+
+
+def _revision_of(session: Optional[Session], which: str) -> int:
+    key = "makers" if which == "makers" else "systems"
+    if _VOCAB_CACHE[key] is not None:
+        return int(_VOCAB_CACHE[key])
+    # Imported HERE, not at module scope: `vocabulary_service` imports this module (it
+    # owns the table helpers), so a top-level import would be a cycle.
+    import vocabulary_service
+
+    reader = (
+        vocabulary_service.maker_revision_number
+        if key == "makers" else vocabulary_service.system_revision_number
+    )
+    if session is not None:
+        value = reader(session)
+    else:
+        from db import engine
+
+        with Session(engine) as own:
+            value = reader(own)
+    _VOCAB_CACHE[key] = int(value)
+    return int(value)
+
+
+def vocab_revision(session: Optional[Session] = None) -> int:
+    """The MAKER-and-tunables revision the cached decisions were written against.
+
+    With a `session` the caller's transaction is read; without one this opens its
+    own, which is what `curator_pass`'s constructor does before the pass has a
+    session of its own.
+    """
+    return _revision_of(session, "makers")
+
+
+def system_vocab_revision(session: Optional[Session] = None) -> int:
+    """The SYSTEM revision: a system edit re-reads documents, never an archive."""
+    return _revision_of(session, "systems")
 
 
 # A directory larger than this is fingerprinted by its own entries plus each child's
@@ -79,6 +134,7 @@ class Freshness(str, Enum):
     STALE_CURATOR = "stale-curator"
     STALE_RULES = "stale-rules"
     STALE_VOCAB = "stale-vocab"
+    STALE_SYSTEM_VOCAB = "stale-system-vocab"
     NEVER_MEASURED = "never-measured"
 
     @property
@@ -89,6 +145,10 @@ class Freshness(str, Enum):
             Freshness.STALE_FINGERPRINT,
             Freshness.STALE_READER,
             Freshness.STALE_OPTIONS,
+            # A SYSTEM edit changes which document text is a system name, so the
+            # facts must be re-derived - but a document read is not an archive peek,
+            # which is why this is here and NOT in `needs_peek`.
+            Freshness.STALE_SYSTEM_VOCAB,
         }
 
     @property
@@ -112,6 +172,7 @@ def _stamps() -> dict:
         "doc_reader_version": int(proposal_engine.DOC_READER_VERSION),
         "rule_set_stamp": str(proposal_engine.RULE_SET_STAMP),
         "vocab_revision": int(vocab_revision()),
+        "system_vocab_revision": int(system_vocab_revision()),
     }
 
 
@@ -281,6 +342,8 @@ def freshness(
         return Freshness.STALE_RULES
     if int(row.get("vocab_revision") or 0) != current["vocab_revision"]:
         return Freshness.STALE_VOCAB
+    if int(row.get("system_vocab_revision") or 0) != current["system_vocab_revision"]:
+        return Freshness.STALE_SYSTEM_VOCAB
     return Freshness.FRESH
 
 

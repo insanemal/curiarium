@@ -3,6 +3,7 @@ import React from "react";
 import type { AssetCounts } from "../../lib/api/assets";
 import type { BundleReport } from "../../lib/api/bundles";
 import type { TrashList } from "../../lib/api/trash";
+import type { VocabularyList } from "../../lib/api/vocabulary";
 import type { ReviewQueueKey } from "../../lib/route";
 import { formatCount } from "../primitives/unknown";
 import { needsDecision } from "./bundleRows";
@@ -16,6 +17,7 @@ export type ReviewCounts = {
   missing: number | null;
   trash: number | null;
   operations: number | null;
+  vocabulary: number | null;
 };
 
 /**
@@ -73,6 +75,16 @@ export function trashBadgeCount(trash: TrashList | null): number | null {
   return trash.entries.length;
 }
 
+/**
+ * How many vocabulary names await a decision: `null` until the queue has been
+ * opened once, then the server's own suggested count. The queue is a
+ * fetch-on-entry read, so the badge is a dash before that - never a zero.
+ */
+export function vocabularyBadgeCount(list: VocabularyList | null): number | null {
+  if (list === null) return null;
+  return list.counts.suggested;
+}
+
 /** `null` is "not known yet", never zero. */
 export function formatReviewCount(count: number | null): string {
   return formatCount(count);
@@ -105,6 +117,7 @@ export function countAwaitingText(count: number | null, noun: string): string {
 export function describeQueueCount(key: ReviewQueueKey, count: number | null): string {
   if (key === "bundles") return countAwaitingText(count, "bundle");
   if (key === "missing") return countAwaitingText(count, "missing file");
+  if (key === "vocabulary") return countAwaitingText(count, "name");
   // A trashed entry does not await a decision, so the "awaiting a decision"
   // wording would lie, and "The trash is empty" would lie again when a purge
   // just failed and left rows behind. State the count instead.
@@ -143,6 +156,7 @@ export function useReviewCounts(
   assetCounts: AssetCounts | null,
   trash: TrashList | null,
   operations: number | null,
+  vocabulary: VocabularyList | null,
 ): ReviewCounts {
   const bundles = React.useMemo(() => bundleBadgeCount(bundle.report), [bundle.report]);
   const importsCount = importsBadgeCount(imports);
@@ -150,10 +164,18 @@ export function useReviewCounts(
   // The list object is fresh per fetch, so the entry count is memoised on it and
   // the outer memo still sees only a primitive.
   const trashCount = React.useMemo(() => trashBadgeCount(trash), [trash]);
+  const vocabularyCount = React.useMemo(() => vocabularyBadgeCount(vocabulary), [vocabulary]);
   // A fresh object on every render would churn the nav even when no count
   // changed, so memoise the shape on the primitives.
   return React.useMemo(
-    () => ({ bundles, imports: importsCount, missing, trash: trashCount, operations }),
-    [bundles, importsCount, missing, trashCount, operations],
+    () => ({
+      bundles,
+      imports: importsCount,
+      missing,
+      trash: trashCount,
+      operations,
+      vocabulary: vocabularyCount,
+    }),
+    [bundles, importsCount, missing, trashCount, operations, vocabularyCount],
   );
 }
