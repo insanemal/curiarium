@@ -68,6 +68,14 @@ export function impactSentence(row: VocabularyRow): string {
   return `Confirming ${row.name} would propose ${rows} ${rowWord} and move ${moves} (${formatBytes(bytes)}).`;
 }
 
+/** Where a witness came from, in the operator's words. The service says
+ *  "the library root" for a run witnessed at the top of the tree; a row stored
+ *  before it did carries a blank path, and `a folder name: ` tells the operator
+ *  nothing at all. */
+function evidencePlace(where: string): string {
+  return where.trim() === "" ? "the library root" : where;
+}
+
 /** One evidence kind, in the operator's words. The five kinds are closed, and
  *  the switch is exhaustive so a new one cannot be silently wordless.
  *
@@ -77,17 +85,18 @@ export function impactSentence(row: VocabularyRow): string {
  *  see. The guard is a ratchet, so the honest fix is different copy - never a
  *  string assembled at runtime to dodge the scan. */
 export function evidenceKindSentence(evidence: VocabularyEvidence): string {
+  const place = evidencePlace(evidence.where);
   switch (evidence.kind) {
     case "document":
-      return `a document inside an archive: ${evidence.where}`;
+      return `a document inside an archive: ${place}`;
     case "folder":
-      return `a folder name: ${evidence.where}`;
+      return `a folder name: ${place}`;
     case "handle":
-      return `a provider handle: ${evidence.where}`;
+      return `a provider handle: ${place}`;
     case "name":
-      return `a name the library scan saw: ${evidence.where}`;
+      return `a name the library scan saw: ${place}`;
     case "operator":
-      return `you typed this: ${evidence.where}`;
+      return `you typed this: ${place}`;
   }
 }
 

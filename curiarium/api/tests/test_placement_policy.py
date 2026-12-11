@@ -1007,7 +1007,7 @@ def test_a_maker_named_on_page_six_of_a_zip_pdf_is_found(tmp_path: Path) -> None
 
 # --- AC-A4a: two spellings resolve to one declared maker ------------------
 
-def test_cast_n_play_and_cast_n_pay_resolve_to_one_declared_spelling(tmp_path: Path) -> None:
+def test_thorn_n_briar_and_thorn_n_brier_resolve_to_one_declared_spelling(tmp_path: Path) -> None:
     """Four rows, every proposed path its own, canonical `Thorn N Briar`, nothing merged.
 
     The misspelt container is ONE undecided row (its fold `thorn n brier` is not the

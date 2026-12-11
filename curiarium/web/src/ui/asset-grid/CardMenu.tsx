@@ -18,16 +18,20 @@ import {
   type MenuSection,
   type MenuSide,
 } from "../primitives/Menu";
+import type { DisabledProps } from "../primitives/disabled";
 
 /** The item and section shapes live with the menu surface so every menu shares
  *  them; `CardMenu` keeps the historic names its call sites import. */
 export type CardMenuItem = MenuItem;
 export type CardMenuSection = MenuSection;
 
+/** `DisabledProps` is optional here, so the existing card call sites pass
+ *  nothing and stay enabled; a caller with a decision in flight (the vocabulary
+ *  queue) disables the trigger WITH its reason, exactly as `Button` does. */
 export type CardMenuProps = {
   label: string;
   sections: CardMenuSection[];
-};
+} & DisabledProps;
 
 const MENU_WIDTH = 224;
 const MENU_GAP = 4;
@@ -293,12 +297,15 @@ function CardMenuPanel({
  * commit path (`AssetGrid.test.tsx` counts commits on the open path, so a menu
  * that fits must not cost a second one).
  */
-export default function CardMenu({ label, sections }: CardMenuProps): ReactElement {
+export default function CardMenu({ label, sections, disabled, reason }: CardMenuProps): ReactElement {
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const [open, setOpen] = useState(false);
   const [anchor, setAnchor] = useState<MenuAnchor | null>(null);
 
   const openMenu = () => {
+    // A disabled trigger must not open, whatever dispatched the click; the
+    // native `disabled` attribute covers the browser, this covers the rest.
+    if (disabled === true) return;
     const rect = triggerRef.current?.getBoundingClientRect();
     if (!rect) return;
     setAnchor({ top: rect.top, bottom: rect.bottom, right: rect.right });
@@ -324,6 +331,15 @@ export default function CardMenu({ label, sections }: CardMenuProps): ReactEleme
     else openMenu();
   };
 
+  // A trigger disabled while its menu is open (a decision started elsewhere)
+  // must not leave a live menu behind: its items would bypass the very rule the
+  // trigger's disabled state states. Focus is NOT moved back, because the
+  // operator is already elsewhere - the same rule the outside-mousedown path
+  // follows.
+  useEffect(() => {
+    if (disabled === true) setOpen(false);
+  }, [disabled]);
+
   return (
     <>
       <button
@@ -332,6 +348,10 @@ export default function CardMenu({ label, sections }: CardMenuProps): ReactEleme
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={label}
+        disabled={disabled === true}
+        // The same idiom as `primitives/Button.tsx`: the reason IS the tooltip,
+        // so a control that cannot act still says why.
+        title={reason}
         className="icon-btn rounded-md border border-panel-strong px-2 py-1 text-sm leading-none disabled:opacity-60"
         onClick={toggle}
       >

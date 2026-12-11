@@ -83,6 +83,14 @@ def _load() -> proposal_engine.LibraryVocabulary:
         return vocabulary_service.load(session)
 
 
+def _evidence_places(name: str) -> list[str]:
+    """The places a suggested maker row's evidence names, in order."""
+    with Session(engine) as session:
+        rows = vocabulary_service.list_rows(session)
+    row = next(row for row in rows["makers"] if row["canonical_name"] == name)
+    return [entry["where"] for entry in row["evidence"]]
+
+
 def test_a_fresh_library_has_no_vocabulary_at_all() -> None:
     """No makers, no systems, no aliases: the engine is told nothing.
 
@@ -199,6 +207,78 @@ def test_suggest_proposes_only_what_the_tree_demonstrates() -> None:
     assert grimhollow["status"] == "suggested"
     assert grimhollow["witness_rows"] == 3
     assert grimhollow["evidence"][0]["kind"] == "folder"
+
+
+def test_a_root_witnessed_suggestion_says_the_library_root() -> None:
+    """A run witnessed at the walk root must not reach the screen as an empty place.
+
+    The walk calls the library root `"."`, and a row written before that was true
+    carries `""`; either printed beside "a folder name" tells the operator nothing.
+    Mutation: keep `where[0]` and the flagship screen renders "a folder name: " with
+    nothing after the colon.
+    """
+    storage = Path(db.STORAGE)
+    for index in range(3):
+        folder = storage / f"{MOTH} - Drop {index}"
+        folder.mkdir(parents=True)
+        (folder / "model.stl").write_text("solid\n", encoding="utf-8")
+
+    with Session(engine) as session:
+        vocabulary_service.suggest(session, scope="")
+
+    places = _evidence_places(MOTH)
+    assert places
+    assert all(place and place == place.strip() for place in places)
+    assert places[0] == "the library root"
+
+
+def test_a_name_witnessed_in_two_places_says_both() -> None:
+    """The evidence answers "where did this come from", so a second place is not noise.
+
+    Mutation: report only the first level path and the operator cannot tell a name
+    they see in `import` from one they see at the root.
+    """
+    storage = Path(db.STORAGE)
+    for index in range(3):
+        root_drop = storage / f"{KESTREL} - Root Drop {index}"
+        root_drop.mkdir(parents=True)
+        (root_drop / "model.stl").write_text("solid\n", encoding="utf-8")
+        import_drop = storage / "import" / f"{KESTREL} - Import Drop {index}"
+        import_drop.mkdir(parents=True)
+        (import_drop / "model.stl").write_text("solid\n", encoding="utf-8")
+
+    with Session(engine) as session:
+        vocabulary_service.suggest(session, scope="")
+
+    places = _evidence_places(KESTREL)
+    assert len(places) > 1
+    assert places == ["the library root", "import"]
+    assert all(place and place == place.strip() for place in places)
+
+
+def test_the_evidence_caps_the_folder_names_it_lists() -> None:
+    """One name in a dozen folders is one row, not a wall of paths.
+
+    Mutation: append every level path and a name seen across a wide library turns its
+    own review row into a directory listing.
+    """
+    storage = Path(db.STORAGE)
+    for index in range(3):
+        root_drop = storage / f"{GRID} - Root Drop {index}"
+        root_drop.mkdir(parents=True)
+        (root_drop / "model.stl").write_text("solid\n", encoding="utf-8")
+    for place in range(5):
+        for index in range(3):
+            drop = storage / f"loc{place}" / f"{GRID} - Drop {index}"
+            drop.mkdir(parents=True)
+            (drop / "model.stl").write_text("solid\n", encoding="utf-8")
+
+    with Session(engine) as session:
+        vocabulary_service.suggest(session, scope="")
+
+    assert _evidence_places(GRID) == [
+        "the library root", "loc0", "loc1", "loc2",
+    ]
 
 
 def test_suggest_never_revives_a_decided_row() -> None:

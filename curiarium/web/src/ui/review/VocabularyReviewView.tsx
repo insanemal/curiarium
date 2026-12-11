@@ -6,6 +6,7 @@ import type {
   VocabularyRow,
   VocabularyStatus,
 } from "../../lib/api/vocabulary";
+import CardMenu, { type CardMenuSection } from "../asset-grid/CardMenu";
 import Button from "../primitives/Button";
 import { disabledWithReason } from "../primitives/disabled";
 import Empty from "../primitives/Empty";
@@ -61,6 +62,29 @@ function selectionCountLine(count: number): string {
 function allRowsOf(list: VocabularyState["list"], kind: VocabularyKind): VocabularyRow[] {
   if (list === null) return [];
   return kind === "maker" ? list.makers : list.systems;
+}
+
+/**
+ * The kebab's items: the three ways to change a name in one unlabelled group,
+ * then `Reject` alone and danger-marked, so the destructive action is never read
+ * as a fourth edit. `Confirm` is NOT here - it stays in the cell as the row's
+ * primary intent.
+ */
+function rowMenuSections(
+  row: VocabularyRow,
+  onEdit: (row: VocabularyRow, mode: Editing["mode"]) => void,
+  onReject: (row: VocabularyRow) => void,
+): CardMenuSection[] {
+  return [
+    {
+      items: [
+        { label: "Rename", onSelect: () => onEdit(row, "rename") },
+        { label: "Merge", onSelect: () => onEdit(row, "merge") },
+        { label: "Split", onSelect: () => onEdit(row, "split") },
+      ],
+    },
+    { items: [{ label: "Reject", onSelect: () => onReject(row), danger: true }] },
+  ];
 }
 
 /** The view with its own hook: the standalone entry point. App passes its
@@ -310,7 +334,12 @@ function VocabularyQueueBody({
                 </td>
                 {canContribute && (
                   <td className="fit">
-                    <div className="flex flex-wrap gap-1.5">
+                    {/* ONE line, and only TWO controls: `Confirm` is the row's
+                        primary intent, and the edits that open a form (or the
+                        destructive Reject) live behind the kebab. Five stacked
+                        buttons per row made reviewing expensive in exactly the
+                        way the queue exists to avoid. */}
+                    <div className="flex flex-nowrap items-center gap-1.5">
                       <Button
                         size="sm"
                         {...disabledWithReason(state.busy ? "Another decision is in progress" : null)}
@@ -318,35 +347,11 @@ function VocabularyQueueBody({
                       >
                         Confirm
                       </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => startEditing(row, "rename")}
-                      >
-                        Rename
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => startEditing(row, "merge")}
-                      >
-                        Merge
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => startEditing(row, "split")}
-                      >
-                        Split
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="danger-ghost"
+                      <CardMenu
+                        label={`More actions for ${row.name}`}
+                        sections={rowMenuSections(row, startEditing, rejectRow)}
                         {...disabledWithReason(state.busy ? "Another decision is in progress" : null)}
-                        onClick={() => rejectRow(row)}
-                      >
-                        Reject
-                      </Button>
+                      />
                     </div>
                   </td>
                 )}

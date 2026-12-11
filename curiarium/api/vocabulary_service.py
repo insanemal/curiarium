@@ -338,7 +338,43 @@ def _storage_root(scope: str = "") -> Path:
     return root / scope.strip("/") if scope.strip("/") else root
 
 
-def _upsert_suggestion(session: Session, kind: str, name: str, *, evidence: dict,
+# The walk's own name for the library root, and the empty string a row written
+# before that was true can carry. Neither is a place an operator has.
+_ROOT_PLACES = ("", ".")
+# A name seen in a dozen folders is still one name: the evidence says where it
+# came from without turning one row into a wall.
+_MAX_EVIDENCE_PLACES = 3
+
+
+def _witness_places(record: dict) -> List[str]:
+    """Where in the tree this name was witnessed, in the operator's words.
+
+    `maker_vocabulary`'s `where` holds level PATHS from the walk, and the walk calls
+    the library root `"."` (a row written before that was true can carry `""`).
+    Neither is a place an operator has, so the root is named once as `the library
+    root` and the folders follow it. The evidence exists to answer "where did this
+    come from": a name seen at the root and in `import` came from both, and saying
+    only one of them is a half-truth. Only `where[0]` is worse than that - it is how
+    an empty `where` reached the review screen as "a folder name: " with nothing
+    after it. Mutation: keep the first path and a root witness is blank again.
+
+    The folder names are capped because one row is a row, not a listing; the root
+    label is prepended once, outside that cap, since it replaces no folder.
+    """
+    paths = [path for path in (record.get("where") or []) if isinstance(path, str)]
+    places: List[str] = []
+    for path in paths:
+        if path in _ROOT_PLACES or path in places:
+            continue
+        places.append(path)
+        if len(places) == _MAX_EVIDENCE_PLACES:
+            break
+    if any(path in _ROOT_PLACES for path in paths):
+        places.insert(0, "the library root")
+    return places
+
+
+def _upsert_suggestion(session: Session, kind: str, name: str, *, evidence: List[dict],
                        witness_rows: int) -> bool:
     """Create or refresh one `suggested` row; a decided row is never touched.
 
@@ -364,8 +400,9 @@ def _upsert_suggestion(session: Session, kind: str, name: str, *, evidence: dict
         if existing.status != "suggested":
             return False
         merged = _evidence(existing)
-        if evidence not in merged:
-            merged.append(evidence)
+        for entry in evidence:
+            if entry not in merged:
+                merged.append(entry)
         existing.evidence_json = json.dumps(merged, sort_keys=True)
         existing.witness_rows = max(int(existing.witness_rows or 0), witness_rows)
         session.add(existing)
@@ -375,7 +412,7 @@ def _upsert_suggestion(session: Session, kind: str, name: str, *, evidence: dict
         canonical_name=name,
         aliases_json="[]",
         status="suggested",
-        evidence_json=json.dumps([evidence], sort_keys=True),
+        evidence_json=json.dumps(evidence, sort_keys=True),
         witness_rows=witness_rows,
     ))
     return True
@@ -410,13 +447,13 @@ def suggest(
     for key, record in sorted(vocabulary.get("candidates", {}).items()):
         if key in library.rejected:
             continue
-        evidence = {
-            "kind": "folder",
-            "where": (record.get("where") or [""])[0],
-            "detail": record.get("evidence") or (
-                f"{record.get('count', 0)} distinct drop(s) share this name"
-            ),
-        }
+        detail = record.get("evidence") or (
+            f"{record.get('count', 0)} distinct drop(s) share this name"
+        )
+        evidence = [
+            {"kind": "folder", "where": place, "detail": detail}
+            for place in _witness_places(record)
+        ]
         if _upsert_suggestion(
             session, "maker", record.get("canonical") or key,
             evidence=evidence, witness_rows=int(record.get("count") or 0),
@@ -443,7 +480,7 @@ def suggest(
                 "detail": f"the project '{name}' already records this system",
             }
             if _upsert_suggestion(session, "system", entry.strip(),
-                                  evidence=evidence, witness_rows=1):
+                                  evidence=[evidence], witness_rows=1):
                 added += 1
 
     # A suggestion run is a mutation of the review queue (it can add rows), and the

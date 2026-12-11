@@ -146,6 +146,19 @@ describe("evidence sentences", () => {
   it("says so when a row has no recorded evidence", () => {
     expect(evidenceSentence(makeRow())).toBe("No evidence recorded.");
   });
+
+  it("names the library root when a stored witness carries a blank path", () => {
+    // The service says "the library root" itself now, but a row stored before it
+    // did carries ""; `a folder name: ` with nothing after it tells the operator
+    // nothing, so the copy fills the place in rather than trailing off.
+    expect(evidenceSentence(makeRow({ evidence: [{ kind: "folder", where: "", detail: "" }] }))).toBe(
+      "Evidence: a folder name: the library root.",
+    );
+    // Whitespace is the same absence.
+    expect(
+      evidenceKindSentence({ kind: "document", where: "   ", detail: "" }),
+    ).toBe("a document inside an archive: the library root");
+  });
 });
 
 describe("groupByStatus", () => {

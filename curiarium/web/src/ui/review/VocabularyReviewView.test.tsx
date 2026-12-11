@@ -72,6 +72,24 @@ function row(name: string): HTMLElement {
   return node;
 }
 
+/**
+ * Open one row's kebab and return the menu it portalled to the body. The
+ * trigger's accessible name carries the row's name, so two rows' menus can
+ * never be confused.
+ */
+function openRowMenu(name: string): HTMLElement {
+  fireEvent.click(within(row(name)).getByRole("button", { name: `More actions for ${name}` }));
+  return screen.getByRole("menu", { name: `More actions for ${name}` });
+}
+
+/** The row's Actions cell: the only one carrying its menu trigger. */
+function actionsCell(name: string): HTMLElement {
+  const trigger = within(row(name)).getByRole("button", { name: `More actions for ${name}` });
+  const cell = trigger.closest("td");
+  if (!cell) throw new Error(`no actions cell for ${name}`);
+  return cell;
+}
+
 afterEach(() => {
   cleanup();
 });
@@ -123,7 +141,8 @@ describe("VocabularyReviewView", () => {
     const state = makeState();
     renderView(state);
 
-    fireEvent.click(within(row("Grimhollow Forge")).getByRole("button", { name: "Rename" }));
+    const menu = openRowMenu("Grimhollow Forge");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Rename" }));
     fireEvent.change(screen.getByLabelText("Canonical name"), {
       target: { value: "Grimhollow" },
     });
@@ -141,7 +160,8 @@ describe("VocabularyReviewView", () => {
     const state = makeState();
     renderView(state);
 
-    fireEvent.click(within(row("Grimhollow Forge")).getByRole("button", { name: "Split" }));
+    const menu = openRowMenu("Grimhollow Forge");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Split" }));
     fireEvent.change(screen.getByLabelText("Names, comma separated"), {
       target: { value: "Grimhollow, Forge" },
     });
@@ -153,6 +173,70 @@ describe("VocabularyReviewView", () => {
       id: 1,
       names: ["Grimhollow", "Forge"],
     });
+  });
+
+  it("rejects one row from its menu, the destructive item marked as such", () => {
+    const state = makeState();
+    renderView(state);
+
+    const menu = openRowMenu("Grimhollow Forge");
+    const reject = within(menu).getByRole("menuitem", { name: "Reject" });
+    expect(reject.className).toContain("danger");
+    fireEvent.click(reject);
+
+    expect(state.decide).toHaveBeenCalledWith({
+      action: "reject",
+      kind: "maker",
+      ids: [1],
+    });
+  });
+
+  it("keeps the actions cell to one line: Confirm and one menu trigger", () => {
+    renderView();
+
+    const cell = actionsCell("Grimhollow Forge");
+    const controls = within(cell).getAllByRole("button");
+    expect(
+      controls.map(control => control.getAttribute("aria-label") ?? control.textContent),
+    ).toEqual(["Confirm", "More actions for Grimhollow Forge"]);
+
+    // The five-action stack is gone: the edits are not in the row's DOM while
+    // its menu is closed, only behind the trigger.
+    expect(within(row("Grimhollow Forge")).queryByRole("button", { name: "Rename" })).toBeNull();
+    expect(within(row("Grimhollow Forge")).queryByRole("button", { name: "Reject" })).toBeNull();
+
+    const line = cell.firstElementChild as HTMLElement;
+    expect(line.className).toContain("flex-nowrap");
+    expect(line.className).not.toContain("flex-wrap");
+  });
+
+  it("opens one row's menu with every edit and the destructive action inside", () => {
+    renderView();
+
+    fireEvent.click(
+      within(row("Grimhollow Forge")).getByRole("button", {
+        name: "More actions for Grimhollow Forge",
+      }),
+    );
+
+    const items = screen.getAllByRole("menuitem");
+    expect(items.map(item => item.textContent)).toEqual(["Rename", "Merge", "Split", "Reject"]);
+    expect(items[items.length - 1].className).toContain("danger");
+  });
+
+  it("disables the menu trigger with its reason while a decision is in flight", () => {
+    renderView(makeState({ busy: true }));
+
+    const forge = row("Grimhollow Forge");
+    const trigger = within(forge).getByRole("button", {
+      name: "More actions for Grimhollow Forge",
+    }) as HTMLButtonElement;
+    expect(trigger.disabled).toBe(true);
+    expect(trigger.getAttribute("title")).toContain("Another decision is in progress");
+    // `Confirm` says the same thing, so neither control is a silent dead end.
+    const confirm = within(forge).getByRole("button", { name: "Confirm" }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    expect(confirm.getAttribute("title")).toContain("Another decision is in progress");
   });
 
   it("adds a name the engine never proposed", () => {
@@ -187,6 +271,9 @@ describe("VocabularyReviewView", () => {
 
     expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
     expect(screen.queryByRole("group", { name: "Vocabulary actions" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "More actions for Grimhollow Forge" }),
+    ).toBeNull();
     // The names, their evidence and their impact are still read.
     expect(screen.getByText("Grimhollow Forge")).toBeTruthy();
   });
