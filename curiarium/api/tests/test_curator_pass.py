@@ -15,6 +15,7 @@ from sqlalchemy import text
 from sqlmodel import Session
 
 import bundle_service
+import config
 import curator_cache
 import curator_pass
 import db
@@ -34,6 +35,9 @@ def isolated_storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(db, "THUMBS", storage / "thumbs")
     monkeypatch.setattr(main, "THUMBS", storage / "thumbs")
     monkeypatch.setattr(bundle_service, "STORAGE", storage)
+    # The pass sweeps and spills through `curator_scratch`; point it at this test's
+    # tmp tree so a run here can never touch a host `/tmp/curiarium-curator`.
+    monkeypatch.setattr(config, "CURATOR_SCRATCH_DIR", str(tmp_path / "scratch"))
     run_migrations(engine)
     with Session(engine) as session:
         for table in ("curator_measure", "curator_archive", "curator_assessment", "curator_pass_state"):
@@ -251,6 +255,13 @@ def test_an_archive_row_is_peeked_for_its_own_evidence(isolated_storage: Path) -
 
 
 def test_coverage_has_four_honest_buckets(isolated_storage: Path) -> None:
+    """The four buckets are disjoint and the message states all of them.
+
+    `payload.7z` is corrupt but PEEKABLE since `Mf-s1e4` (this host ships a reader),
+    so it is a normal `not_yet_visited` archive rather than an unpeekable one. The
+    archive budget is zero, so BOTH archives are held back and `skipped_budget` is 2
+    - the honest cost of a pass that stopped before its first peek.
+    """
     root = bundle(isolated_storage, "Maker Bundle")
     zip_with_doc(root / "instructions.zip")
     write(root / "payload.7z", b"7z")
@@ -266,11 +277,158 @@ def test_coverage_has_four_honest_buckets(isolated_storage: Path) -> None:
         "opened", "skipped_budget", "not_yet_visited", "unpeekable",
         "archives_total", "in_flight", "message",
     }
-    assert coverage["unpeekable"] == 1, "a .7z is counted as unreadable, not silently ignored"
+    assert coverage["unpeekable"] == 0, (
+        "a .7z is peekable when the host has a reader; Mf-s1e4 opened the format"
+    )
     assert coverage["opened"] == 0
-    assert coverage["skipped_budget"] == 1, "the .zip was held back by the archive budget"
+    assert coverage["skipped_budget"] == 2, (
+        "both the .zip and the now-peekable .7z were held back by the archive budget"
+    )
     assert coverage["in_flight"] is True
     assert "of" in coverage["message"]
+
+
+def test_coverage_counts_a_format_with_no_backend_as_unpeekable(
+    isolated_storage: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A format this host cannot open is `unpeekable`, not a stale archive to retry.
+
+    Mutation: count it as `not_yet_visited` and the coverage sentence promises a
+    peek that can never happen; count it as `opened` and the pass lies about cost.
+    """
+    real_backend = proposal_engine.archive_backend_for
+    monkeypatch.setattr(
+        proposal_engine,
+        "archive_backend_for",
+        lambda ext: None if ext == ".7z" else real_backend(ext),
+    )
+    root = bundle(isolated_storage, "Maker Bundle")
+    zip_with_doc(root / "instructions.zip")
+    write(root / "payload.7z", b"7z")
+    curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+
+    with Session(engine) as session:
+        state = curator_cache.get_pass_state(session, "")
+    coverage = json.loads(state["coverage_json"])
+
+    assert coverage["unpeekable"] == 1
+    assert "no reader available" in coverage["message"]
+
+
+def test_a_reader_bump_repeeks_only_the_newly_readable_archives(
+    isolated_storage: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A DOC_READER bump re-peeks what became readable, and not one `.zip` more.
+
+    The pass runs once cleanly, then every archive row is rewound to reader 1 (the
+    state migration 21 deliberately leaves pre-existing rows in) and the pass runs
+    again. The `.7z` and `.rar` are re-read; the unchanged `.zip` only has its stamp
+    moved, so its `read_at` is untouched and zero zip rows are re-peeked.
+
+    Mutation: judge staleness row-wide and every `.zip` in a 41-archive row is read
+    again because one `.7z` became readable.
+    """
+    py7zr = pytest.importorskip("py7zr", reason="the .7z fixture is built with py7zr")
+    if proposal_engine._bsdtar_binary() is None:
+        pytest.skip("the reader bump is only observable on a host with bsdtar (Mf-s1e4)")
+    from test_archive_readers import rar4_bytes
+
+    root = bundle(isolated_storage, "Maker Bundle")
+    zip_with_doc(root / "instructions.zip")
+    with py7zr.SevenZipFile(str(root / "payload.7z"), "w") as archive:
+        archive.writestr(b"Created by Fat Dragon Games.\n", "README.txt")
+        archive.writestr(b"solid\n", "a.stl")
+    (root / "payload.rar").write_bytes(
+        rar4_bytes([("README.txt", b"Created by Fat Dragon Games.\n")])
+    )
+
+    first = curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+    assert first["archives_opened"] >= 2
+    with Session(engine) as session:
+        zip_before = curator_cache.get_archive(session, "Maker Bundle/instructions.zip")
+        assert zip_before["read_at"]
+        session.execute(text("UPDATE curator_archive SET doc_reader_version = 1"))
+        session.execute(text("UPDATE curator_measure SET doc_reader_version = 1"))
+        session.commit()
+
+    second = curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+    assert second["archives_opened"] >= 2, "the .7z and .rar were re-read"
+
+    with Session(engine) as session:
+        zip_after = curator_cache.get_archive(session, "Maker Bundle/instructions.zip")
+        zips = [row for row in curator_cache.iter_archives(session, "") if row["ext"] == ".zip"]
+        upgraded = [
+            curator_cache.get_archive(session, f"Maker Bundle/{name}")
+            for name in ("payload.7z", "payload.rar")
+        ]
+
+    assert zip_after["read_at"] == zip_before["read_at"], "the .zip must not be re-peeked"
+    assert zip_after["doc_reader_version"] == 2, "only its reader stamp moves"
+    for row in upgraded:
+        assert row["read_at"], row
+        assert row["doc_reader_version"] == 2, row
+    assert not [row for row in zips if row["read_at"] != zip_before["read_at"]], (
+        "zero zip rows were re-peeked"
+    )
+
+
+def test_a_curator_only_bump_opens_nothing_and_redecides(
+    isolated_storage: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A decision bump re-decides from the cache and opens no archive at all.
+
+    Mutation: let the peek gate read `CURATOR_VERSION` and a pure re-decide re-reads
+    every container in the library.
+    """
+    root = bundle(isolated_storage, "Maker Bundle")
+    zip_with_doc(root / "instructions.zip")
+    curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("a curator-only bump opened an archive")
+
+    monkeypatch.setattr(proposal_engine, "harvest_documents", refuse)
+    monkeypatch.setattr(proposal_engine, "CURATOR_VERSION", 5)
+
+    result = curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+
+    assert result["redecided"] >= 1
+    assert result["archives_opened"] == 0
+    assert result["bytes_read"] == 0
+    assert result["repeeked"] == 0
+
+
+def test_a_no_backend_archive_is_retried_next_pass(
+    isolated_storage: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An archive with no reader is never stamped, so the next pass retries it.
+
+    Mutation: stamp `read_at` for a `no-backend` archive and a host that installs a
+    reader between passes never re-reads the container it was installed for.
+    """
+    from test_archive_readers import rar4_bytes
+
+    real_backend = proposal_engine.archive_backend_for
+    monkeypatch.setattr(
+        proposal_engine,
+        "archive_backend_for",
+        lambda ext: None if ext == ".rar" else real_backend(ext),
+    )
+    root = bundle(isolated_storage, "Maker Bundle")
+    (root / "payload.rar").write_bytes(
+        rar4_bytes([("README.txt", b"Created by Fat Dragon Games.\n")])
+    )
+
+    first = curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+    second = curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+
+    assert first["backend_missing"] >= 1
+    assert second["backend_missing"] >= 1, "the retry is a retry, not a remembered success"
+    with Session(engine) as session:
+        row = curator_cache.get_archive(session, "Maker Bundle/payload.rar")
+    assert row["read_at"] is None
+    assert row["doc_reader_version"] == 0
+    assert row["backend"] is None
 
 
 def test_history_appends_only_when_the_decision_changes(isolated_storage: Path) -> None:

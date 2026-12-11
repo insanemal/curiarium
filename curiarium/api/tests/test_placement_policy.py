@@ -762,6 +762,10 @@ def test_placement_tables_are_captured_by_value(monkeypatch: pytest.MonkeyPatch)
 def test_the_placement_stamp_is_pinned_and_the_detect_stamp_did_not_move() -> None:
     """Two stamps, two questions: placement's is pinned here, detect's is untouched.
 
+    `Mf-s1e4` MOVED the placement pin on purpose: the time budget and the spill cap
+    decide what a placement peek reads and are in `placement_tables()`. The detect
+    pin stays the published one, because no detect table moved.
+
     Mutation: add a placement constant to `rule_set_tables()` and the served
     `/bundles/detect` stamp moves for a rule the report never consults.
     """
@@ -775,7 +779,7 @@ def test_the_placement_stamp_is_pinned_and_the_detect_stamp_did_not_move() -> No
         "version": "2", "stamp": proposal_engine.PLACEMENT_RULE_SET_STAMP,
     }
     assert proposal_engine.PLACEMENT_RULE_SET_STAMP == (
-        "16eba09c0f5ffebc59a3eb8261ffe59b66ff6f49e07d3938527c2dfa544e91f7"
+        "bff62d1f6840db2d42ca99417e96a15759cb3d56460ed0580f100f317dbbd37d"
     ), "a placement table changed: update this pin in the same commit, on purpose"
     assert proposal_engine.RULE_SET_STAMP == (
         "426f0e786d1ed62b972457a5b1bda28446c14bc50e78e74040504058f705629b"
@@ -1126,19 +1130,26 @@ def test_a_row_records_its_census_harvest_and_decision_pass(tmp_path: Path) -> N
 def test_a_seven_zip_container_reports_unread_beside_models_zero(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Two `.7z` archives are NEVER opened, and their absence is not emptiness.
+    """Two corrupt `.7z` archives are recorded unreadable, and that is not emptiness.
 
-    Mutation: open a `.7z` with `zipfile` (it cannot) or drop the `unread` list and a
-    160 GB container reports `models: 0` as if it had been measured.
+    `Mf-s1e4` made `.7z` a readable format, so the empty files are now OPENED by the
+    archive backend and refused as `unreadable` rather than skipped as
+    `format-unread`. The point of the test is unchanged: the absence of content is
+    named, never reported as a measured zero.
+
+    Mutation: drop the `unread` list and a 160 GB container reports `models: 0` as if
+    it had been measured.
     """
-    write_bytes(tmp_path / "Artisan Guild" / "Artisan Guild - One.7z", b"")
-    write_bytes(tmp_path / "Artisan Guild" / "Artisan Guild - Two.7z", b"")
+    # Deliberately corrupt bytes: an EMPTY file is a valid empty archive to bsdtar,
+    # so the "recorded, not silently empty" proof needs bytes no reader accepts.
+    write_bytes(tmp_path / "Artisan Guild" / "Artisan Guild - One.7z", b"not a 7z\n")
+    write_bytes(tmp_path / "Artisan Guild" / "Artisan Guild - Two.7z", b"not a 7z\n")
     report = report_for(tmp_path)
 
     container = {item["path"]: item for item in report["containers"]}["Artisan Guild"]
     assert container["role"] == "vendor-container"
     assert container["content"]["unread"] == [
-        {"format": ".7z", "archives": 2, "reason": "format-unread"}
+        {"format": ".7z", "archives": 2, "reason": "unreadable"}
     ]
     assert container["content"]["read"] == []
     assert container["content"]["members"] == {
@@ -1146,22 +1157,27 @@ def test_a_seven_zip_container_reports_unread_beside_models_zero(
     }
 
     def explode(*_args: object, **_kwargs: object) -> None:
-        raise AssertionError("a .7z is never opened: no stdlib reader, no new dependency")
+        raise AssertionError("a .7z must not be opened through zipfile")
 
     monkeypatch.setattr(proposal_engine.zipfile, "ZipFile", explode)
     census = proposal_engine.archive_census(str(tmp_path / "Artisan Guild"))
     assert census is not None
     assert census["read"] == []
-    assert census["unread"] == [{"format": ".7z", "archives": 2, "reason": "format-unread"}]
+    assert census["unread"] == [{"format": ".7z", "archives": 2, "reason": "unreadable"}]
 
 
 # --- AC-B2b: a `.zip` container reports real member counts ----------------
 
 def test_a_zip_container_reports_real_member_counts(tmp_path: Path) -> None:
-    """The census counts members from the central directory and touches no fact.
+    """The census counts members from the central directory, and the row reports them.
 
-    Mutation: feed the census into `facts.models` and the served detect stamp moves
-    for a placement question.
+    `Mf-s1e4` routes `measure_archive()` through the same opener, so an archive row's
+    `models` IS the member census now (2 here) rather than the old 0 that claimed the
+    archive was empty. The served detect stamp is still untouched because the census
+    is not a `rule_set_tables()` entry.
+
+    Mutation: feed the census into `facts.metadata` (or a detect table) and the served
+    `/bundles/detect` stamp moves for a placement read.
     """
     write_zip(
         tmp_path / "Bundle.zip",
@@ -1173,7 +1189,7 @@ def test_a_zip_container_reports_real_member_counts(tmp_path: Path) -> None:
     row = rows_by_current(report)["Bundle.zip"]
     assert row["content"]["members"] == {"models": 2, "docs": 1, "images": 1, "others": 0}
     assert row["content"]["archives"] == {".zip": 1}
-    assert row["models"] == 0, "an archive row's models are its DETECT measurement, untouched"
+    assert row["models"] == 2, "an archive row's models are the member census (Mf-s1e4)"
     assert not [table for table in proposal_engine.rule_set_tables() if "CENSUS" in table]
 
 

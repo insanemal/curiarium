@@ -1174,9 +1174,10 @@ spent, commits each batch as a crash checkpoint, and writes its resume point,
 backlog and coverage sentence to `curator_pass_state`. The next trigger continues
 from there. Freshness is per row and stored on the row: a fingerprint change
 re-measures and re-peeks; a `CURATOR_VERSION` change re-decides only; a
-`DOC_READER_VERSION` change re-peeks and re-decides; a `RULE_SET_STAMP` change
-re-decides only; a `VOCAB_REVISION` change re-decides only (zero archive peeks);
-a `MAX_ENTRIES` change re-measures only (peeks reused).
+`DOC_READER_VERSION` change re-peeks only the formats whose readability changed
+(a `.zip` keeps its peek evidence and only its stamp moves); a
+`RULE_SET_STAMP` change re-decides only; a `VOCAB_REVISION` change re-decides only
+(zero archive peeks); a `MAX_ENTRIES` change re-measures only (peeks reused).
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -1186,8 +1187,35 @@ a `MAX_ENTRIES` change re-measures only (peeks reused).
 | `CURATOR_PASS_SCOPES` | *(empty)* | Comma-separated storage-relative subtrees the nightly pass covers; empty is the whole library. |
 | `CURATOR_NIGHTLY_INTERVAL_SECONDS` | `86400` | A nightly pass is due when the newest DONE pass finished longer ago than this. |
 | `CURATOR_POST_SCAN_ENABLED` | `true` | Submit a pass after a DONE `library-scan`. |
+| `CURATOR_SCRATCH_DIR` | `/tmp/curiarium-curator` | Directory for the one archive member too large to parse in memory. Must be outside the library and its thumbs, or the boot refuses. |
+| `CURATOR_SCRATCH_MAX_MB` | `1024` | Ceiling on live spill bytes; `0` spills nothing and an oversized member is reported `too-large`. |
 
 Operators can read the cost of the last pass and the four honest coverage buckets
 (opened / skipped by budget / not yet visited / unpeekable) from
 `GET /curator/status`; the engine triple there is separate from the product
 version on purpose.
+
+### Archive readers and scratch space (Mf-s1e4)
+
+`.zip` and `.tar` are read by the standard library (`zipfile`, `tarfile`). `.7z`
+and `.rar` are read by libarchive through `bsdtar` (BSD-2-Clause, Debian package
+`libarchive-tools`, shipped in the API image's `base` stage); `py7zr`
+(LGPL-2.1-or-later, used as an unmodified pip-installed library) is the `.7z`
+fallback for a host without libarchive, and `.rar` has no fallback, so such a host
+records `no-backend` for RAR instead of failing. Nested archive inspection is
+zip-only.
+
+Staleness is per ARCHIVE, not per row: a reader bump re-peeks exactly the formats
+whose readability changed, so a mixed row's `.zip` is not re-peeked when only
+reader 2's new formats appeared, while a moved directory row re-peeks all of its
+archives. An archive this host cannot read keeps no `read_at`, so it is retried
+every pass at ~zero cost and counted in `backend_missing`.
+
+Scratch is a spill buffer, memory-first: a harvest parses members in memory and
+hands over only the one member too large for that, under a generated
+`uuid4().hex` name, so a member's name never becomes part of a path and zip-slip
+has nothing to traverse. The file is deleted in a `finally`, the directory is
+swept at pass start, and the boot guard refuses a directory inside the library or
+its thumbs (a spill there would be indexed as content).
+
+RAR and 7z reading is provided by libarchive (`bsdtar`, BSD-2-Clause, Debian `libarchive-tools`). 7z falls back to py7zr (LGPL-2.1-or-later), used as an unmodified pip-installed library. `unrar`/`unRAR` (non-free) and the p7zip/7-Zip RAR decoder (derived from licence-restricted unRAR source) are deliberately not used.

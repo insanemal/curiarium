@@ -186,6 +186,14 @@ CURATOR_PASS_SCOPES = tuple(
 )
 CURATOR_NIGHTLY_INTERVAL_SECONDS = env_int("CURATOR_NIGHTLY_INTERVAL_SECONDS", 86400)
 CURATOR_POST_SCAN_ENABLED = env_bool("CURATOR_POST_SCAN_ENABLED", True)
+# The Curator's bounded scratch space (Mf-s1e4). It is used ONLY for one archive
+# member that is too big to hold in memory and small enough to be worth parsing,
+# and the file is deleted in a `finally` block, so it never outlives the read.
+# Keep it on a tmpfs: it is a spill buffer, not storage. The boot guard refuses a
+# directory inside the library or its thumbs, because a spill there would be
+# indexed as content.
+CURATOR_SCRATCH_DIR = os.getenv("CURATOR_SCRATCH_DIR", "/tmp/curiarium-curator").strip() or "/tmp/curiarium-curator"
+CURATOR_SCRATCH_MAX_MB = env_int("CURATOR_SCRATCH_MAX_MB", 1024)
 # The automatic pass runs after a library scan and on the nightly interval. It is
 # NOT unbounded: it uses the three budgets above. The flag exists so a deployment
 # that has not opted into archive peeking can still build the cache by hand.

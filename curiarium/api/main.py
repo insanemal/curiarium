@@ -120,6 +120,15 @@ async def lifespan(_app: FastAPI):
     # stores too, so a restarted process never inherits a spent state.
     oidc.validate_oidc_configuration()
     oidc.reset()
+    # Extracting into the library is the one thing the Curator must never do, and the
+    # read-only guarantee depends on it: a spill file written under the library (or
+    # its thumbs) would be indexed as content by the next scan and offered as a
+    # project. The guard names CURATOR_SCRATCH_DIR in its refusal, so the operator is
+    # told which knob is wrong. Function-local like the other lazy imports below: no
+    # module outside a pass needs the scratch machinery.
+    import curator_scratch
+
+    curator_scratch.assert_scratch_outside_storage()
     # Fail at boot, not at the first request: a route that forgot its permission
     # level (or drifted from ROUTE_PERMISSIONS) is a security bug, so this check
     # refuses to start serving until it is fixed. The routes come from the

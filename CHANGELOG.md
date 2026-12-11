@@ -4,6 +4,66 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.17.0] — 2026-12-11
+
+`Mf-s1e4` — the Curator can read `.7z`, `.rar` and `.tar`, and it no longer treats a
+row as the unit of archive evidence. Two changes with one cause: what an archive IS
+must be recorded per archive, and what this host can READ is a property of the
+format, not of the row it happens to sit in.
+
+**Readers: libarchive first, one LGPL fallback.** `.zip`/`.tar` stay stdlib. `.7z` and
+`.rar` are read through libarchive's `bsdtar`, shipped as Debian's `libarchive-tools`
+in the API image's `base` stage beside `git` (the test stages are siblings of
+`runtime`, so a `runtime`-only install could never pass an in-image capability
+assertion). A host without libarchive falls back to the pip-installed `py7zr` for
+`.7z` only; `.rar` has no fallback, so such a host records `no-backend` for RAR
+instead of failing. Nested archive inspection stays zip-only.
+
+RAR and 7z reading is provided by libarchive (`bsdtar`, BSD-2-Clause, Debian `libarchive-tools`). 7z falls back to py7zr (LGPL-2.1-or-later), used as an unmodified pip-installed library. `unrar`/`unRAR` (non-free) and the p7zip/7-Zip RAR decoder (derived from licence-restricted unRAR source) are deliberately not used.
+
+**Migration 21 makes the record per archive.** `curator_archive` gains
+`doc_reader_version` (`INTEGER NOT NULL DEFAULT 0`), `backend` (`TEXT`, NULL until a
+peek names one) and `counts_json` (members / models / docs / images / others, the
+census `docs_json` and `skipped_json` cannot carry without changing what they mean).
+There is NO backfill, and that is the design: every existing archive row becomes
+stale-under-v2 exactly once, and that set IS the first pass's re-peek set.
+
+**It is also a live bug fix.** A mixed `.zip`+`.7z` row used to share one
+`docs_json`/`skipped_json` write, so the `.7z` claimed the `.zip`'s skip block and
+carried a `read_at` that was really a zip peek's stamp: it was never read but looked
+read. Each archive now records its own backend, counts, skips and stamp.
+
+**The peek gate is per archive.** A `DOC_READER_VERSION` bump re-peeks exactly the
+formats whose readability changed (`reader_upgrade_exts`), and never a `.zip`: an
+archive whose own capability did not move gets its version stamp written without a
+peek - no docs, no skips, no `read_at` - so `.zip` re-peeks on the 1 → 2 bump are
+exactly zero. A moved directory row still re-peeks all of its archives, and the
+harvest is narrowed with `only`, so bytes this pass does not need are not opened at
+all.
+
+**Failure taxonomy, per archive.** A parse failure is stamped (version + `read_at`),
+so it is not retried every night. `no-backend` is NOT stamped, so the next pass
+retries it at ~zero cost and counts it in `backend_missing`; the row-wide skip tally
+stays for the artefact, and `per_archive` says which archive caused it.
+
+**Bounded scratch space.** A harvest parses members in memory and spills only the one
+member too large for that: under a generated `uuid4().hex` name, so a member's name
+never becomes a path and zip-slip has nothing to traverse; deleted in a `finally`;
+the directory is swept at pass start; `CURATOR_SCRATCH_MAX_MB` caps live bytes; and
+the boot refuses a directory inside the library or its thumbs, because a spill there
+would be indexed as content. Both Compose manifests forward
+`CURATOR_SCRATCH_DIR`/`CURATOR_SCRATCH_MAX_MB` and mount a tmpfs, the deploy one with
+fallbacks that match the code defaults string-for-string.
+
+**The six zero-model vendors get real counts.** The per-archive census means a vendor
+folder whose model files were all skipped now reports the models it holds instead of
+`models: 0`, without a single extra archive open.
+
+`DOC_READER_VERSION` moves 1 → 2 and `CURATOR_VERSION` 3 → 4, because what is read
+and how the decision reads it both changed; schema moves 20 → 21. The product version
+moves to 6.17.0 in its three copies, and the pass's own cost report gains
+`repeeked`, `backend_missing`, `scratch_bytes_written` and `scratch_peak_bytes`.
+
 ## [6.16.0] — 2026-12-10
 
 `Mf-nogz` — the Curator becomes a resident: a measurement cache in the database, a

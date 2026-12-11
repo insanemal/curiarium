@@ -1098,6 +1098,31 @@ def _migration_020_curator_cache(conn: Connection) -> None:
     )
 
 
+def _migration_021_archive_reader(conn: Connection) -> None:
+    """Per-archive reader identity and member counts on ``curator_archive`` (Mf-s1e4).
+
+    The evidence must be per ARCHIVE, not per row. A mixed row's ``.zip`` and ``.7z``
+    used to share one ``docs_json``/``skipped_json`` write, so an unreadable ``.7z``
+    claimed the row's skip block and a ``.7z`` carried a ``read_at`` that was really a
+    zip peek's stamp - a LIVE bug, fixed here by giving each archive row its own
+    ``backend``, ``counts_json`` and ``doc_reader_version``.
+
+    ``doc_reader_version`` defaults to ``0`` and is NOT backfilled on purpose: every
+    existing archive row becomes stale-under-v2 exactly once, and that set IS the
+    re-peek set the first pass after the upgrade performs. A backfill would silently
+    declare archives read by a reader they never met. ``backend`` stays NULL until a
+    peek names one, which is how a host with no reader for a format is reported
+    instead of guessed at. ``counts_json`` is the member counts (members/models/docs/
+    images/others) that ``docs_json`` and ``skipped_json`` cannot carry without
+    changing what those columns mean to the report.
+
+    Re-applying is harmless: ``_add_column`` is PRAGMA-guarded, exactly like 004-020.
+    """
+    _add_column(conn, "curator_archive", "doc_reader_version", "INTEGER NOT NULL DEFAULT 0")
+    _add_column(conn, "curator_archive", "backend", "TEXT")
+    _add_column(conn, "curator_archive", "counts_json", "TEXT NOT NULL DEFAULT '{}'")
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "initial_schema", _migration_001_initial_schema),
     Migration(2, "nested_folders_and_mount_sources", _migration_002_nested_folders_and_mount_sources),
@@ -1119,6 +1144,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(18, "repair_3dm_mime", _migration_018_repair_3dm_mime),
     Migration(19, "project_systems", _migration_019_project_systems),
     Migration(20, "curator_cache", _migration_020_curator_cache),
+    Migration(21, "archive_reader", _migration_021_archive_reader),
 )
 
 

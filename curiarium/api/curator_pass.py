@@ -6,10 +6,11 @@ archives the report has not seen yet. It stops cleanly at a row boundary when it
 budget is spent, committing each batch as a crash checkpoint and writing the
 resume point, backlog and coverage sentence into ``curator_pass_state``.
 
-The unit of archive work is the ROW's atomic ``harvest_documents`` call, never a
-single archive: a row is either peeked or not, so a crash cannot leave half a row's
-evidence behind. The harvest is then split into per-archive ``curator_archive``
-rows by each document's own ``archive``/``member`` fields.
+The unit of archive work is the ROW's atomic ``harvest_documents`` call, narrowed to
+the archives whose own evidence is stale (``only``): a row either commits its pending
+peeks or not, so a crash cannot leave half a row's evidence behind. The harvest is
+then split into per-archive ``curator_archive`` rows by each document's own
+``archive``/``member`` fields.
 
 This module is the only writer of the cache. The report is the only reader.
 """
@@ -29,6 +30,7 @@ from sqlmodel import Session
 
 import bundle_service
 import curator_cache
+import curator_scratch
 import library_scan
 import proposal_engine
 from config import (
@@ -82,6 +84,13 @@ class PassStats:
     archives_total: int = 0
     archives_opened: int = 0
     bytes_read: int = 0
+    # Archive ROWS given a fresh peek this pass, as opposed to `archives_opened`,
+    # which counts the archives a harvest actually opened.
+    repeeked: int = 0
+    # Archives skipped because this host has no backend for the format at all.
+    backend_missing: int = 0
+    scratch_bytes_written: int = 0
+    scratch_peak_bytes: int = 0
     seconds: float = 0.0
     batches: int = 0
     exhausted: bool = False
@@ -102,6 +111,10 @@ class PassStats:
             "archives_total": self.archives_total,
             "archives_opened": self.archives_opened,
             "bytes_read": self.bytes_read,
+            "repeeked": self.repeeked,
+            "backend_missing": self.backend_missing,
+            "scratch_bytes_written": self.scratch_bytes_written,
+            "scratch_peak_bytes": self.scratch_peak_bytes,
             "seconds": round(self.seconds, 3),
             "batches": self.batches,
             "exhausted": self.exhausted,
@@ -241,6 +254,12 @@ class _Pass:
         self.max_entries = max_entries
         self.now = now
         self.stats = PassStats(scope=scope)
+        # Every pass re-probes: a rebuilt image must not inherit a cached "absent"
+        # from a process that started before the backend package arrived.
+        proposal_engine.reset_backend_probe()
+        # One spill space for the whole pass; `run()` sweeps it at start and closes
+        # it in a `finally`, so a parser that forgot a release cannot leak a file.
+        self.scratch = curator_scratch.Scratch()
         self.stamps = {
             "curator_version": int(proposal_engine.CURATOR_VERSION),
             "doc_reader_version": int(proposal_engine.DOC_READER_VERSION),
@@ -258,9 +277,10 @@ class _Pass:
         self._suppressed: set = set()
         self._row_by_key: Dict[str, bundle_service.BundleCandidate] = {}
         self._harvest_cache: dict = {}
-        # Rows whose peeks must be redone: a moved fingerprint or a new reader.
-        # A MAX_ENTRIES change re-measures but REUSES the peeks, exactly the
-        # invalidation matrix's re-measure-only row.
+        # Rows whose peeks must be redone whole: a moved fingerprint. A reader bump
+        # is refined PER ARCHIVE by `_archive_needs_peek`, and a MAX_ENTRIES change
+        # re-measures but REUSES the peeks, exactly the invalidation matrix's
+        # re-measure-only row.
         self._peek_required: set = set()
         # Archive paths whose identity or reader moved, so their pairing/decision
         # cannot be reused. Empty is the normal nightly case.
@@ -350,7 +370,10 @@ class _Pass:
             self.stats.exhausted = True
             self.stats.not_yet_visited += 1
             return "__budget__", None
-        if status in {curator_cache.Freshness.NEVER_MEASURED, curator_cache.Freshness.STALE_FINGERPRINT, curator_cache.Freshness.STALE_READER}:
+        # A reader bump is refined PER ARCHIVE by `_archive_needs_peek`, so a
+        # directory row's `.zip` is not re-peeked for new formats; a bytes change
+        # still re-peeks the whole row.
+        if status in {curator_cache.Freshness.NEVER_MEASURED, curator_cache.Freshness.STALE_FINGERPRINT}:
             self._peek_required.add(rel)
         started = time.monotonic()
         facts = proposal_engine.measure(
@@ -537,7 +560,7 @@ class _Pass:
                     "size": current_size or int(size),
                     "mtime_ns": current_mtime,
                     "central_directory_digest": digest,
-                    "peekable": 1 if ext == ".zip" else 0,
+                    "peekable": 1 if proposal_engine.archive_peekable(ext) else 0,
                 }
                 self._archive_rows[storage_path] = identity
                 cached = self._cache.get(storage_path)
@@ -545,13 +568,45 @@ class _Pass:
                     not cached
                     or not cached.get("decision_json")
                     or cached.get("fingerprint") != _archive_fingerprint(identity)
-                    or int(cached.get("doc_reader_version") or 0) != self.stamps["doc_reader_version"]
                 ):
                     self._archive_changed.add(storage_path)
+                elif ext in proposal_engine.reader_upgrade_exts(
+                    int(cached.get("doc_reader_version") or 0), self.stamps["doc_reader_version"]
+                ):
+                    # A `.zip` is unchanged by the reader bump and must NOT be
+                    # re-measured; only a format whose readability changed is.
+                    self._archive_changed.add(storage_path)
                 self.stats.archives_total += 1
-                if ext != ".zip":
+                if not proposal_engine.archive_peekable(ext):
                     self.stats.unpeekable += 1
                 curator_cache.upsert_archive(session, path=storage_path, **self._archive_rows[storage_path])
+
+    def _stamp_archive_versions(self, session: Session) -> None:
+        """Write ONLY the reader-version stamp on archives whose capability did not move.
+
+        A `DOC_READER_VERSION` bump makes every archive row look stale. Re-opening
+        all of them to learn they read the same way is the cost this avoids: an
+        archive whose format is NOT in `reader_upgrade_exts(recorded, current)` (a
+        `.zip`, on reader 2) keeps its docs, its skips and its `read_at`, and only
+        its stamp moves. That is what makes a `.zip` re-peek exactly zero on a
+        reader bump, while a format the reader just learned stays unstamped and is
+        re-peeked by `_archive_needs_peek`.
+
+        Nothing but the stamp is written: no docs, no skipped tally, no `read_at`.
+        This is not a peek, and an archive that never had one stays without one.
+        """
+        current = self.stamps["doc_reader_version"]
+        for storage_path, row in self._archives.items():
+            if not row.get("read_at"):
+                continue
+            recorded = int(row.get("doc_reader_version") or 0)
+            if recorded == current:
+                continue
+            ext = str(row.get("ext") or os.path.splitext(storage_path)[1].lower())
+            if ext in proposal_engine.reader_upgrade_exts(recorded, current):
+                continue
+            curator_cache.upsert_archive(session, path=storage_path, doc_reader_version=current)
+            self._archives[storage_path] = {**row, "doc_reader_version": current, "path": storage_path}
 
     def _duplicate_groups(self, nested: AbstractSet[str] = frozenset()) -> Tuple[Dict[str, str], List[dict]]:
         """Group archives by (size, central-directory digest), head is the shortest name.
@@ -630,6 +685,19 @@ class _Pass:
         absolute_root = root / self.scope if self.scope else root
         if not absolute_root.is_dir():
             raise FileNotFoundError(f"curator scope {self.scope!r} is not a directory")
+        # Pass-start sweep, before the first spill of this pass can be written: a
+        # run killed mid-parse leaves at most one pass's worth of scratch behind.
+        self.scratch.sweep()
+        try:
+            return self._run_pass(root, absolute_root)
+        finally:
+            # Recorded in a `finally` so a pass that RAISES still states its scratch
+            # cost, and `close()` releases any spill a parser forgot.
+            self.stats.scratch_bytes_written = self.scratch.bytes_written
+            self.stats.scratch_peak_bytes = self.scratch.peak_bytes
+            self.scratch.close()
+
+    def _run_pass(self, root: Path, absolute_root: Path) -> PassStats:
         stat = curator_cache.TreeStat(absolute_root, rel_root="")
         self._folded = bundle_service._subtree(stat.files)
 
@@ -719,6 +787,7 @@ class _Pass:
 
             if not self.stats.exhausted:
                 self._prepare_archives(session, stat)
+                self._stamp_archive_versions(session)
                 self._finish_archives(session, stat)
             self._reconcile(session, stat, complete=not self.stats.exhausted)
             self._peek(session, stat)
@@ -881,9 +950,15 @@ class _Pass:
                 self._rewrite_candidate(session, stat, folder_rel, updated, verified)
                 continue
             absolute = Path(bundle_service.STORAGE) / storage_path
+            # The unreadability gate goes through the SAME opener the census and
+            # harvest use (`Mf-s1e4`). A `.7z`/`.rar` this host can read is a real
+            # candidate now; only a container the backend REFUSES is `unreadable`.
+            # `open_archive` warms the listing, so this is one open, not a probe and
+            # then a parse of the same central directory.
             try:
-                bundle_service.zip_service.list_zip_entries(absolute)
-            except Exception:
+                probe = proposal_engine.open_archive(str(absolute))
+                probe.close()
+            except proposal_engine.ArchiveReadError:
                 self._refusals[rel] = bundle_service.REFUSAL_UNREADABLE_ARCHIVE
                 self._archive_decision(session, rel=rel, stat=stat, reading=bundle_service.REFUSAL_UNREADABLE_ARCHIVE)
                 continue
@@ -999,17 +1074,39 @@ class _Pass:
         return [f"{storage_key}/{entry.name}" if storage_key else entry.name
                 for entry in files if entry.ext in proposal_engine.ARCHIVE_EXTS]
 
+    def _archive_needs_peek(self, storage_path: str) -> bool:
+        """Whether THIS archive's evidence is stale, judged by its own capability.
+
+        A row-wide answer would re-peek 40 unchanged `.zip`s because one `.7z` became
+        readable, so the gate is per archive: never peeked, moved (fingerprint or
+        owning row), or a reader bump whose `reader_upgrade_exts` names this format.
+        """
+        row = self._archives.get(storage_path)
+        if not row or not row.get("read_at"):
+            return True
+        if storage_path in self._archive_changed:
+            return True
+        if _unqualify(self.scope, str(row.get("row_path") or "")) in self._peek_required:
+            return True
+        recorded = int(row.get("doc_reader_version") or 0)
+        current = self.stamps["doc_reader_version"]
+        if recorded != current:
+            ext = str(row.get("ext") or os.path.splitext(storage_path)[1].lower())
+            return ext in proposal_engine.reader_upgrade_exts(recorded, current)
+        return False
+
     def _peek(self, session: Session, stat: curator_cache.TreeStat) -> None:
-        """Peek every archive the rows meet, eagerly, one row at a time."""
+        """Peek exactly the archives whose own evidence is stale, one row at a time.
+
+        `pending` is per archive, and `only` narrows the harvest to it, so the bytes
+        this pass does not need are not opened: a reader bump re-reads a row's `.7z`
+        and leaves its 40 `.zip`s alone, while a moved directory re-reads them all.
+        """
         for candidate in self._rows:
             archives = self._row_archive_files(candidate)
             if not archives:
                 continue
-            pending = [
-                path for path in archives
-                if os.path.splitext(path)[1].lower() == ".zip"
-                and (not self._is_peeked(path) or candidate.key in self._peek_required)
-            ]
+            pending = [path for path in archives if self._archive_needs_peek(path)]
             if not pending:
                 continue
             if (
@@ -1022,37 +1119,59 @@ class _Pass:
                 continue
             storage_key = candidate.key if not self.scope else _qualify(self.scope, candidate.key)
             target = str(Path(bundle_service.STORAGE) / storage_key)
+            only = frozenset(str(Path(bundle_service.STORAGE) / path) for path in pending)
             started = time.monotonic()
-            harvest = proposal_engine.harvest_documents(target, self._harvest_cache)
-            elapsed = time.monotonic() - started
+            harvest = proposal_engine.harvest_documents(
+                target, self._harvest_cache, only=only, scratch=self.scratch
+            )
+            elapsed = round(time.monotonic() - started, 4)
             self.stats.archives_opened += int(harvest.get("opened") or 0)
-            read_bytes = sum(int(doc.get("bytes") or 0) for doc in harvest.get("documents") or [] if doc.get("read"))
-            self.stats.bytes_read += read_bytes
-            by_archive: Dict[str, List[dict]] = {}
-            for doc in harvest.get("documents") or []:
-                by_archive.setdefault(str(doc.get("archive") or ""), []).append(doc)
-            for archive_path in archives:
-                name = os.path.basename(archive_path)
-                docs = by_archive.get(name, [])
+            self.stats.bytes_read += sum(
+                int(doc.get("bytes") or 0) for doc in harvest.get("documents") or [] if doc.get("read")
+            )
+            self.stats.backend_missing += int(harvest.get("backend_missing") or 0)
+            per_archive = harvest.get("per_archive") or {}
+            for rel_archive in pending:
+                name = os.path.basename(rel_archive)
+                block = per_archive.get(name)
+                if block is None:
+                    continue
+                ext = os.path.splitext(name)[1].lower()
+                docs = [
+                    doc for doc in harvest.get("documents") or []
+                    if str(doc.get("archive") or "") == name and doc.get("read")
+                ]
                 payload = {
                     "row_path": storage_key,
+                    "backend": block.get("backend"),
                     "docs_json": json.dumps(docs, sort_keys=True),
-                    "skipped_json": json.dumps(harvest.get("skipped") or {}, sort_keys=True),
-                    "read_at": self.now,
-                    "seconds": round(elapsed, 4),
+                    "skipped_json": json.dumps(block.get("skipped") or {}, sort_keys=True),
+                    "counts_json": json.dumps(
+                        {key: int(block.get(key) or 0) for key in ("members", "models", "docs", "images", "others")},
+                        sort_keys=True,
+                    ),
+                    "peekable": 1 if proposal_engine.archive_peekable(ext) else 0,
+                    "seconds": elapsed,
                 }
-                curator_cache.upsert_archive(session, path=archive_path, **payload)
-                self._archives[archive_path] = {**self._archive_rows.get(archive_path, {}), **payload, "path": archive_path}
+                if block.get("stamped"):
+                    payload["read_at"] = self.now
+                    payload["doc_reader_version"] = self.stamps["doc_reader_version"]
+                # Not stamped means this host has no backend for the format: no
+                # `read_at`, no version, so the next pass retries at ~zero cost.
+                self.stats.repeeked += 1
+                curator_cache.upsert_archive(session, path=rel_archive, **payload)
+                self._archives[rel_archive] = {
+                    **self._archives.get(rel_archive, {}),
+                    **self._archive_rows.get(rel_archive, {}),
+                    **payload,
+                    "path": rel_archive,
+                }
             self._pending += 1
             if self._pending >= BATCH_SIZE:
                 self._pending = 0
                 session.commit()
                 self.stats.batches += 1
         session.commit()
-
-    def _is_peeked(self, path: str) -> bool:
-        row = self._archives.get(path)
-        return bool(row and row.get("read_at"))
 
     def _backlog(self, stat: curator_cache.TreeStat) -> List[str]:
         decided = {candidate.key for candidate in self._rows}
@@ -1073,7 +1192,7 @@ class _Pass:
         }
         for path, payload in considered.items():
             row = self._archives.get(path) or {}
-            if payload["ext"] != ".zip":
+            if not proposal_engine.archive_peekable(payload["ext"]):
                 unpeekable += 1
             elif row.get("read_at"):
                 opened += 1
@@ -1084,7 +1203,7 @@ class _Pass:
         sentence = (
             f"{opened} of {total} archive(s) peeked"
             + (f", {not_yet} not yet visited" if not_yet else "")
-            + (f", {unpeekable} unpeekable (only .zip is readable)" if unpeekable else "")
+            + (f", {unpeekable} have no reader available" if unpeekable else "")
             + ("; a pass is still working through the backlog" if exhausted else "")
         )
         return {

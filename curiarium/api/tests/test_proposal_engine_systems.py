@@ -419,36 +419,40 @@ def test_read_documents_false_still_mines_the_folder_name_and_opens_nothing(
 
 
 def test_the_versions_are_the_two_this_ticket_declares() -> None:
-    """`Mf-e2ro` is bump-policy column 3: a NEW FACT FIELD, so the curator moves only.
+    """`Mf-s1e4` moved BOTH numbers, and it is why they are two numbers.
 
-    `DOC_READER_VERSION` deliberately does NOT move: no document kind, page cap,
-    extractor, size cap or character cap changed - the systems evidence is mined from
-    text the reader was already extracting, so what is read is unchanged and nothing
-    has to be re-peeked. The fix-forward moves `CURATOR_VERSION` to 3 for the same
-    column 3 reason - a NEW TIER of evidence changes what the review PROPOSES - while
-    the reader stays 1, because the entry names come from a directory listing the walk
-    had ALREADY taken. It is a v3 rather than a re-pin of v2 because 8c0e98d8 is a
-    real commit with a real published v2 surface; rewriting pin 2 would erase the
-    history that contiguity depends on.
+    `DOC_READER_VERSION` goes to 2 because WHAT IS READ changed: new formats
+    (`.7z`/`.rar`/`.tar`), new backends (`bsdtar`, with `py7zr` as the `.7z`
+    fallback), and the per-archive time budget plus spill cap. `CURATOR_VERSION`
+    goes to 4 for bump-policy column 3: an archive row's `models` now comes from the
+    member census instead of being 0, so a `.7z` row can change rule. The earlier
+    Mf-e2ro moves (curator 2 and 3, reader 1) keep their published pins; `Mf-s1e4`
+    adds new keys rather than rewriting them.
     """
-    assert proposal_engine._versions_block() == {"curator": 3, "doc_reader": 1}
+    assert proposal_engine._versions_block() == {"curator": 4, "doc_reader": 2}
 
 
-def test_the_curator_surface_is_pinned_under_version_three() -> None:
+def test_the_curator_surface_is_pinned_under_version_four() -> None:
     """A changed curator surface is only green under a NEW key, which IS the bump.
 
-    The literal pins for 1 and 2 are written out so the history is a test, not a
-    claim: a published surface is never rewritten, and the only green fix for a changed
-    surface is a new key under a new version.
+    The literal pins for 1, 2 and 3 are written out so the history is a test, not a
+    claim: a published surface is never rewritten, and the only green fix for a
+    changed surface is a new key under a new version. `Mf-s1e4`'s v4 pin has the same
+    digest as v3 because it moved no decision table - the new caps are reader keys -
+    so the v4 bump is column 3, a fact now derived from a source it was not derived
+    from before.
     """
-    assert set(proposal_engine.CURATOR_SURFACE_PINS) == {1, 2, 3}
+    assert set(proposal_engine.CURATOR_SURFACE_PINS) == {1, 2, 3, 4}
     assert proposal_engine.CURATOR_SURFACE_PINS[1] == (
         "a26d55dd1da9bdefadd8e2bbd2fb709d93f42273fe8a53ced0a66c49ee0370b7"
     )
     assert proposal_engine.CURATOR_SURFACE_PINS[2] == (
         "946825d0cb17301c0e6dcaadba59cec4088de42a3649359caadc75f4d948036c"
     )
-    assert proposal_engine.CURATOR_SURFACE_PINS[3] == proposal_engine.curator_surface_digest()
+    assert proposal_engine.CURATOR_SURFACE_PINS[3] == (
+        "d189c169ac80a672306516ce14aac1a24245aa09afc865f340add42775b2203a"
+    )
+    assert proposal_engine.CURATOR_SURFACE_PINS[4] == proposal_engine.curator_surface_digest()
 
 
 def test_the_band_ladder_is_the_ladder_and_is_digest_visible(
@@ -472,26 +476,35 @@ def test_the_band_ladder_is_the_ladder_and_is_digest_visible(
     assert proposal_engine.curator_surface_digest() != before
 
 
-def test_the_doc_reader_surface_and_pin_did_not_move() -> None:
-    """The reader half is byte-identical, so its single pin still matches."""
-    assert proposal_engine.DOC_READER_SURFACE_PINS == {1: DOC_READER_STAMP}
-    assert proposal_engine.doc_reader_surface_digest() == DOC_READER_STAMP
+def test_the_doc_reader_surface_is_pinned_under_version_two() -> None:
+    """`Mf-s1e4` adds pin 2 beside the published pin 1.
+
+    The literals are written out so the history is a test: pin 1 is the Mf-e2ro
+    reader surface and is never rewritten, and pin 2 is the reader that learned the
+    archive formats and their two new caps.
+    """
+    assert set(proposal_engine.DOC_READER_SURFACE_PINS) == {1, 2}
+    assert proposal_engine.DOC_READER_SURFACE_PINS[1] == DOC_READER_STAMP
+    assert proposal_engine.DOC_READER_SURFACE_PINS[2] == (
+        "b834ba875baad843ad4315a287d2070584c41cedb239ccee29cf1cb9e6a4e478"
+    )
+    assert proposal_engine.doc_reader_surface_digest() == (
+        proposal_engine.DOC_READER_SURFACE_PINS[2]
+    )
 
 
-def test_the_three_other_stamps_did_not_move() -> None:
-    """The placement and detect stamps record DECISIONS this ticket does not touch.
+def test_the_placement_stamp_moved_and_the_detect_stamp_did_not() -> None:
+    """`Mf-s1e4` added the two reader caps to the PLACEMENT tables, not to detect.
 
-    The numbers were taken at 6.14.0 / schema 18, before this ticket. A system fact
-    does not move `PLACEMENT_VERSION`, the placement rule set or the served detect
-    rule set, so all three are pinned here as the honest record that only the curator
-    version moved.
+    `PLACEMENT_ARCHIVE_TIME_SECONDS` and `PLACEMENT_ARCHIVE_SPILL_MAX` decide what a
+    placement peek reads, so the placement stamp moves on purpose; the served detect
+    rule set is untouched, so its pin stays the published one.
 
-    Mutation: fold the systems evidence into `rule_set_tables()` or
-    `placement_tables()` "for discoverability" and every detect and placement artefact
-    in flight becomes incomparable to the ones taken before it.
+    Mutation: fold the reader caps into `rule_set_tables()` "for discoverability" and
+    every detect artefact in flight becomes incomparable to the ones before it.
     """
     assert proposal_engine.PLACEMENT_RULE_SET_STAMP == (
-        "16eba09c0f5ffebc59a3eb8261ffe59b66ff6f49e07d3938527c2dfa544e91f7"
+        "bff62d1f6840db2d42ca99417e96a15759cb3d56460ed0580f100f317dbbd37d"
     )
     assert proposal_engine.RULE_SET_STAMP == (
         "426f0e786d1ed62b972457a5b1bda28446c14bc50e78e74040504058f705629b"

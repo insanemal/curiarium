@@ -226,12 +226,16 @@ def test_a_seven_zip_container_prints_unread(shim: ModuleType, tmp_path: Path,
                                              capsys) -> None:
     """A `.7z` container says `unread` beside its `0 models`, never just `0 models`.
 
+    `Mf-s1e4` gave `.7z` a reader, so an EMPTY file is now a valid empty archive;
+    the fixture is deliberately corrupt bytes so the unread clause still has a reason
+    to print.
+
     Mutation: print the container census without the unread clause and a 160 GB
     container reads as measured emptiness.
     """
     (tmp_path / "Artisan Guild").mkdir(parents=True)
-    (tmp_path / "Artisan Guild" / "Artisan Guild - One.7z").write_bytes(b"")
-    (tmp_path / "Artisan Guild" / "Artisan Guild - Two.7z").write_bytes(b"")
+    (tmp_path / "Artisan Guild" / "Artisan Guild - One.7z").write_bytes(b"not a 7z\n")
+    (tmp_path / "Artisan Guild" / "Artisan Guild - Two.7z").write_bytes(b"not a 7z\n")
     assert shim.main(["--root", str(tmp_path), "--placement"]) == 0
     output = capsys.readouterr().out
 
@@ -242,7 +246,7 @@ def test_a_seven_zip_container_prints_unread(shim: ModuleType, tmp_path: Path,
     assert container_lines, output
     assert "0 models" in container_lines[0]
     assert "unread" in container_lines[0], "a zero beside an unread archive is not emptiness"
-    assert ".7z format-unread" in output
+    assert ".7z unreadable" in output
     assert "read [.zip]" not in output, "no zip was read, so none is claimed"
 
 

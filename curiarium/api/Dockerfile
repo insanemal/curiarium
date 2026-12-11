@@ -16,9 +16,23 @@ WORKDIR /app
 # about. `gosu` rides the same line because it was the only other apt package
 # and one apt layer is one cache entry.
 #
+# `libarchive-tools` (Mf-s1e4) is how `.7z` and `.rar` archives are read: it
+# ships `bsdtar`, and the reader is libarchive (BSD-2-Clause). It is the stable
+# Debian package name -- NOT `libarchive13`/`libarchive13t64`, which churn
+# between releases and name the library rather than the tool -- and it lives in
+# `base` for the same sibling reason as `git`: `runtime` is a SIBLING of the test
+# stages, so a `runtime`-only install would leave
+# `tests/test_archive_readers_image.py` skipping forever instead of asserting the
+# capability IN the image. Deliberately NOT `unrar`, `unrar-free`, `p7zip` or
+# `7zip`: those carry the non-free unRAR decoder, and `.rar` reading here never
+# takes that path.
+#
 # Measured cost (Mf-ky16): +98.07 MB plain, +95.84 MB with INSTALL_ZFS=1 (runtime target).
+# Measured cost (Mf-s1e4): +3.11 MB installed on python:3.12-slim (Debian 13) for
+# three packages (libarchive-tools, libarchive13t64, libxml2), 1.14 MB downloaded;
+# apt's own figure, not a layer diff.
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends gosu git \
+  && apt-get install -y --no-install-recommends gosu git libarchive-tools \
   && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt requirements.lock ./

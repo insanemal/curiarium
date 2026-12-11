@@ -47,7 +47,11 @@ provenance classification, a new fact field - is a `CURATOR_VERSION` bump, becau
 the decisions read that fact and therefore change; it is ALSO a `DOC_READER_VERSION`
 bump when what is read changed with it. That is the third column of the bump policy
 and the one people forget: the fact sheet is an input to a decision, not a cosmetic
-layer.
+layer. A reader bump re-peeks per ARCHIVE CAPABILITY rather than per row: a `.zip`
+read by `zipfile` under version 1 is still read by `zipfile` under version 2, so only
+the formats whose READING ABILITY changed (see `READER_UPGRADES`) are re-peeked, while
+`freshness()`'s five keys stay intact so `STALE_READER` still fires row-wide for
+re-DECISION.
 
 THE FOUR CACHE TRIGGERS, with dominance made explicit. A cached result is valid
 under `{path fingerprint, DOC_READER_VERSION, CURATOR_VERSION, RULE_SET_STAMP}`.
@@ -95,9 +99,14 @@ import io
 import json
 import os
 import re
+import select
+import shutil
+import subprocess
+import tarfile
 import time
 import zipfile
 from datetime import datetime, timezone
+from functools import lru_cache
 from typing import AbstractSet, Dict, Iterable, List, Optional, Sequence, Tuple
 from urllib.parse import urlparse
 
@@ -2930,6 +2939,14 @@ def rule_set() -> dict:
 # A `.zip` is the door 25 of the owner's 151 confirmed projects came through, and
 # it is the one the Fates End saga was entirely about. Read-only: the zip is
 # opened for reading and nothing is extracted.
+#
+# Mf-s1e4: the container is no longer assumed to be a `.zip`. `measure_archive()` and
+# `archive_census()` read through `open_archive()` (see the reader section below the
+# harvest), so a `.7z`/`.rar`/`.tar` archive is counted from its MEMBER LISTING by a
+# backend this host actually has, and `format-unread` now means "this build or host has
+# no reader", not "not a zip". Nested inspection stays zip-only, and nothing about the
+# read-only promise changed: a listing is read, a bounded member is parsed, nothing is
+# renamed, linked, unlinked or written.
 
 class ArchiveFacts:
     def __init__(self, name: str, path: str, rel: str):
@@ -3002,6 +3019,26 @@ def inspect_nested(zf, name: str, size: int) -> Optional[dict]:
 
 
 def measure_archive(path: str, rel: str) -> ArchiveFacts:
+    """One archive's facts, read through the same opener the census and harvest use.
+
+    `Mf-s1e4` replaced this body's `zipfile.ZipFile` with `open_archive()`, so a `.7z`,
+    `.rar` or `.tar` row is measured from its real member listing instead of reading as
+    an empty archive. The COUNTING is unchanged: junk paths, dot files and directory
+    entries are not content, a model member counts towards its top-level folder, and a
+    member that is itself an archive counts as `others` plus - ZIP ONLY - one level of
+    nested inspection. Nested stays zip-only because `inspect_nested` parses a member
+    from a `BytesIO` copy, which is a read inside a read: a nested `.7z` would need a
+    second budget, a second deadline and a second spill decision on top of the outer
+    one, and the live library yields none.
+
+    A container this host cannot open leaves the SAME facts an unreadable `.zip` did:
+    the name-derived systems evidence, no entries, zero counts. Swallowing the failure
+    is deliberate - `propose_archive()` then reads "no models inside", exactly what the
+    report said for every non-zip format before this ticket - and `archive_census()` is
+    where the reason is recorded per archive.
+
+    Mutation: raise on a failed open and one corrupt download fails a whole report.
+    """
     facts = ArchiveFacts(os.path.basename(path), path, rel)
     # The name is evidence whether or not the archive can be opened, so it is mined
     # before the census and never depends on it. LOW band, whole-token, declared
@@ -3010,50 +3047,49 @@ def measure_archive(path: str, rel: str) -> ArchiveFacts:
     entry_claims: List[dict] = []
     _note_systems(facts.stem, facts.rel or facts.name, entry_claims, confidence="low")
     facts.systems, facts.systems_unresolved = _resolve_systems(entry_claims)
+    handle: Optional[_ArchiveHandle] = None
     try:
-        import zipfile
-        with zipfile.ZipFile(path) as zf:
-            for info in zf.infolist():
-                if info.is_dir():
-                    continue
-                name = info.filename.replace("\\", "/").lstrip("/")
-                if not name or name.endswith("/") or is_junk_path(name):
-                    continue
-                base = name.rsplit("/", 1)[-1]
-                if base.startswith("."):
-                    continue
-                ext = os.path.splitext(base)[1].lower()
-                facts.entries.append((name, info.file_size))
-                if ext in ARCHIVE_EXTS:
-                    facts.others += 1
-                    nested = inspect_nested(zf, name, info.file_size)
+        handle = open_archive(path)
+        for info in handle.members():
+            name = info.filename.replace("\\", "/").lstrip("/")
+            if not name or name.endswith("/") or is_junk_path(name):
+                continue
+            base = name.rsplit("/", 1)[-1]
+            if base.startswith("."):
+                continue
+            ext = os.path.splitext(base)[1].lower()
+            size = int(info.size or 0)
+            facts.entries.append((name, size))
+            top = name.split("/", 1)[0] if "/" in name else "."
+            if ext in ARCHIVE_EXTS:
+                facts.others += 1
+                zf = getattr(handle, "zf", None)
+                if handle.backend == READER_ZIP and zf is not None:
+                    nested = inspect_nested(zf, name, size)
                     if nested:
-                        nested["bytes"] = info.file_size
+                        nested["bytes"] = size
                         facts.nested.append(nested)
                         facts.models += nested["models"]
                         facts.images += nested["images"]
                         facts.docs += nested["docs"]
-                    top = name.split("/", 1)[0] if "/" in name else "."
-                    facts.top_meta.setdefault(top, [])
-                    continue
-                top = name.split("/", 1)[0] if "/" in name else "."
-                if ext in ARCHIVE_EXTS:
-                    facts.others += 1
-                elif ext in MODEL_EXTS:
-                    facts.models += 1
-                    facts.top[top] = facts.top.get(top, 0) + 1
-                elif ext in IMAGE_EXTS:
-                    facts.images += 1
-                elif ext in DOC_EXTS:
-                    facts.docs += 1
-                else:
-                    facts.others += 1
-                if os.path.splitext(base)[1].lower() in META_EXTS or PRODUCT_DOC.search(
-                    os.path.splitext(base)[0]
-                ):
-                    facts.top_meta.setdefault(top, []).append(base)
-    except (OSError, Exception):
+                facts.top_meta.setdefault(top, [])
+                continue
+            if ext in MODEL_EXTS:
+                facts.models += 1
+                facts.top[top] = facts.top.get(top, 0) + 1
+            elif ext in IMAGE_EXTS:
+                facts.images += 1
+            elif ext in DOC_EXTS:
+                facts.docs += 1
+            else:
+                facts.others += 1
+            if ext in META_EXTS or PRODUCT_DOC.search(os.path.splitext(base)[0]):
+                facts.top_meta.setdefault(top, []).append(base)
+    except (ArchiveReadError, OSError):
         pass
+    finally:
+        if handle is not None:
+            handle.close()
     return facts
 
 
@@ -3494,11 +3530,18 @@ _UNDECIDED_WHY = {
 
 # --- the bounded archive read (Mf-sfid) -----------------------------------
 #
-# The harvest is the ONLY thing in the engine that opens a zip MEMBER, and it is
-# bounded four ways so one 41-archive vendor folder cannot turn a dry run into a
+# The harvest is the main thing in the engine that opens an archive MEMBER, and it is
+# bounded five ways so one 41-archive vendor folder cannot turn a dry run into a
 # download. None of these caps touch `measure()` or the served detect path: they are
 # reader caps for placement evidence, and they enter `placement_tables()` (the
 # placement stamp) plus the DOC READER surface, never `rule_set_tables()`.
+#
+# Mf-s1e4 widened what these caps bound without changing any of them: the same budget
+# now counts members read out of a `.7z`/`.rar`/`.tar` as out of a `.zip`, and two caps
+# were added so the widening stays bounded - `PLACEMENT_ARCHIVE_TIME_SECONDS` because a
+# subprocess or a pure-Python decoder can be slow where a central directory cannot, and
+# `PLACEMENT_ARCHIVE_SPILL_MAX` because a member too big for memory is now parsed from
+# a bounded scratch file rather than refused outright.
 #
 # Documents read per ROW, across every archive the row owns.
 PLACEMENT_ARCHIVE_DOCS = 12
@@ -3509,10 +3552,27 @@ PLACEMENT_ARCHIVE_MEMBERS = 24
 # 51-document bundle, and widening the detect reader to see it would move
 # `RULE_SET_STAMP` for a placement question.
 PLACEMENT_MAKER_PDF_PAGES = 48
-# Largest member read into memory. A 160 GB `.7z` is never opened at all; a single
-# multi-gigabyte PDF inside a zip is recorded `skipped: "too-large"` rather than
-# parsed.
+# Largest member read into memory. A single multi-gigabyte PDF inside an archive is
+# recorded `skipped: "too-large"` rather than parsed, and a member between this and
+# `PLACEMENT_ARCHIVE_SPILL_MAX` is spilled to scratch instead (`Mf-s1e4`). Before that
+# ticket this comment also said a 160 GB `.7z` is never opened AT ALL: it is opened
+# now, because the census reads its member listing - what stays bounded is the member
+# read, never the container's size.
 PLACEMENT_ARCHIVE_MEMBER_MAX = 16 * 1024 * 1024
+# Wall clock for ONE archive handle (`Mf-s1e4`): its listing and every member read
+# share one deadline, so a container cannot buy a fresh budget per member by listing
+# quickly. `.7z`/`.rar` are read through a subprocess or a pure-Python decoder and
+# neither can be trusted to be quick on a crafted container, so the read is bounded
+# in TIME as well as bytes; a handle that spends the budget is recorded
+# `skipped: "time-budget"` instead of pinning a pass.
+PLACEMENT_ARCHIVE_TIME_SECONDS = 20
+# Largest member SPILLED to the curator's scratch directory instead of being
+# refused, for when the caller handed the harvest a scratch object. A member over
+# `PLACEMENT_ARCHIVE_MEMBER_MAX` cannot be held in memory, so the choice is to
+# parse it from a bounded spill file or to refuse it; 64 MiB is the point where a
+# maker line in a scanned manual is still worth one file. Without a scratch object
+# (the read-only CLI) the answer stays `too-large`.
+PLACEMENT_ARCHIVE_SPILL_MAX = 64 * 1024 * 1024
 
 # --- versions and the classified surfaces (Mf-sfid V-1..V-6) ---------------
 #
@@ -3550,30 +3610,56 @@ PLACEMENT_ARCHIVE_MEMBER_MAX = 16 * 1024 * 1024
 # real commit with a real v2 surface, and rewriting pin 2 would erase the history
 # contiguity depends on) and 3 is the new one.
 #
+# Mf-s1e4 is the FIRST ticket in this engine to move BOTH versions at once, and it is
+# why they are two numbers rather than one. `DOC_READER_VERSION` goes to 2 because
+# WHAT IS READ changed in three ways: new FORMATS (`.7z`/`.rar`/`.tar`, previously
+# `format-unread` and never opened), new BACKENDS (`bsdtar` primary, `py7zr` fallback
+# for `.7z`, so the same archive reads differently on two hosts), and the per-archive
+# TIME BUDGET plus SPILL CAP, which decide that a member over the in-memory cap is
+# parsed from a bounded file instead of refused. `CURATOR_VERSION` goes to 4 for
+# column 3: `measure_archive()`/`archive_census()` now derive their facts through the
+# opener, so an archive-only row's `models` comes from the member census instead of
+# being 0 - a fact the decisions read, so a `.7z` row can change rule. Neither pin
+# old value is rewritten: 4 and 2 are NEW KEYS, which IS the bump.
+#
 # The pins below are the guard. Each surface is digested with the module's own idiom
 # (`json.dumps(sort_keys=True, separators)`, then sha256) and pinned PER VERSION, so
 # the only green fix for a changed surface is a NEW KEY UNDER A NEW VERSION - which
 # IS the bump - and deleting an old pin is red too. A lone unpinned literal could not
 # tell "surface changed, version did not" from "both moved"; a checked-in JSON file
 # would be a seventh artefact to keep in step.
-CURATOR_VERSION = 3
-DOC_READER_VERSION = 1     # UNCHANGED: the fix-forward added no document kind, page cap,
-                           # extractor, size or character cap - entry names come from a
-                           # directory listing the walk had already taken
+CURATOR_VERSION = 4
+DOC_READER_VERSION = 2
 CURATOR_SURFACE_PINS = {
     1: "a26d55dd1da9bdefadd8e2bbd2fb709d93f42273fe8a53ced0a66c49ee0370b7",
     2: "946825d0cb17301c0e6dcaadba59cec4088de42a3649359caadc75f4d948036c",
     3: "d189c169ac80a672306516ce14aac1a24245aa09afc865f340add42775b2203a",
+    # 4 repeats 3's digest, and that is the honest value: `Mf-s1e4` moved no decision
+    # TABLE - the two new caps are reader keys, excluded from this surface - so the
+    # v4 bump is column 3 in its purest form, a fact now DERIVED from a source it was
+    # not derived from before. A digest that changed here would mean a rule moved,
+    # which it did not; a test that expects a new number is asking the pin to lie.
+    4: "d189c169ac80a672306516ce14aac1a24245aa09afc865f340add42775b2203a",
 }
-DOC_READER_SURFACE_PINS = {1: "7d34e9d5baaac1aba70e3a91dc8ebade7d95db7fa1c331dbf6a44829621df09d"}
+DOC_READER_SURFACE_PINS = {
+    1: "7d34e9d5baaac1aba70e3a91dc8ebade7d95db7fa1c331dbf6a44829621df09d",
+    # 2 adds the six reader caps (`PLACEMENT_ARCHIVE_TIME_SECONDS`,
+    # `PLACEMENT_ARCHIVE_SPILL_MAX`) beside the four that were already here.
+    2: "b834ba875baad843ad4315a287d2070584c41cedb239ccee29cf1cb9e6a4e478",
+}
 
-# The four placement caps that decide WHAT IS READ. Everything else in
-# `placement_tables()` decides WHERE A ROW GOES.
+# The six placement caps that decide WHAT IS READ. Everything else in
+# `placement_tables()` decides WHERE A ROW GOES. The time budget and the spill cap
+# joined at `Mf-s1e4`: `PLACEMENT_ARCHIVE_TIME_SECONDS` decides which archives are
+# abandoned unread, and `PLACEMENT_ARCHIVE_SPILL_MAX` decides which members are
+# parsed at all, so both change what a row's evidence IS.
 READER_PLACEMENT_KEYS = frozenset({
     "PLACEMENT_ARCHIVE_DOCS",
     "PLACEMENT_ARCHIVE_MEMBERS",
     "PLACEMENT_MAKER_PDF_PAGES",
     "PLACEMENT_ARCHIVE_MEMBER_MAX",
+    "PLACEMENT_ARCHIVE_TIME_SECONDS",
+    "PLACEMENT_ARCHIVE_SPILL_MAX",
 })
 
 # The nine detect tables that decide WHAT IS READ. Everything else in
@@ -4809,12 +4895,18 @@ def placement(
 # --- archive evidence: the census and the harvest (Mf-sfid) ----------------
 #
 # TWO mechanisms, deliberately separate. The CENSUS is cheap and total: it opens every
-# `.zip` at the row's own level and reads the central directory only - no member is
+# archive at the row's own level and reads the MEMBER LISTING only - no member is
 # decompressed, nothing is parsed - so the report can say what a container actually
 # holds without paying for it. The HARVEST is expensive and lazy: it opens a bounded
 # number of members in filename order and parses them for MAKER evidence. Neither
 # touches `facts.models` or anything else on the detect path: a fact added for
 # placement that moved `/bundles/detect` would move `RULE_SET_STAMP`.
+#
+# Mf-s1e4 put BOTH behind one opener (`open_archive`). The census used to read a
+# central directory and refuse every other format as `format-unread`; it now asks the
+# first backend this BUILD knows and this HOST has, and records the reason per archive
+# when there is none. The two mechanisms are still separate in COST - a listing is not
+# a parse - and the harvest's caps are still the only bounds a member read gets.
 
 # Which member filenames a harvest reads first. An instruction sheet, a licence or a
 # readme states the maker; a `model.stl` never does. Measured: the maker line in the
@@ -4822,8 +4914,581 @@ def placement(
 _HARVEST_FIRST = re.compile(r"(instr|manual|readme|licen|about|guide|info|rule)", re.IGNORECASE)
 
 # The reasons a harvest member is not read, so the artefact states the cost it paid
-# instead of silently under-reading.
-_HARVEST_SKIPS = ("cap-member", "too-large", "no-reader", "disabled", "unreadable", "format-unread")
+# instead of silently under-reading. `no-backend`/`time-budget`/`encrypted` arrived
+# with the multi-backend opener (`Mf-s1e4`): a `.rar` on a host without `bsdtar` is a
+# fact about THIS host, not about the archive, and must not read as `unreadable`.
+# `format-unread` is kept and no longer produced: it is what every record written
+# before that ticket carries for a container nobody could open, so dropping the word
+# would make an older artefact's tally unreadable rather than comparable.
+_HARVEST_SKIPS = ("cap-member", "too-large", "no-reader", "disabled", "unreadable",
+                  "format-unread", "no-backend", "time-budget", "encrypted")
+
+
+# --- the archive readers (Mf-s1e4) -----------------------------------------
+#
+# `.zip` used to be the ONLY container this engine could open, so a `.7z`, `.rar` or
+# `.tar` row reported `models: 0` and `format-unread` - true about the central-directory
+# reader, false about the archive. `open_archive()` is ONE seam that asks whichever
+# backend this build has for the same two answers (a member listing and one bounded
+# member read), so the census, `measure_archive()` and the harvest derive their facts
+# the same way instead of three times differently.
+#
+# Two questions are kept apart on purpose. `READER_CAPABILITY` is STATIC: what this
+# BUILD knows how to ask, in priority order, so a surface digest can see it. Whether
+# that backend is PRESENT is probed at call time (`archive_backend_for`), because
+# `bsdtar` is a system package while `py7zr` is an optional import: the same engine on
+# two hosts must report `no-backend` on one and a real census on the other, and only
+# the per-archive record can say which happened.
+#
+# Subprocess discipline: the ONLY binary this module ever runs is the absolute path
+# `shutil.which("bsdtar")` returns. Never `shell=True`, never `7z`, never `unrar` - a
+# fallback that guessed at another extractor's flags is how one tarball becomes an
+# arbitrary-command surface. `zipfile` and `tarfile` run nothing at all, and `py7zr`
+# is imported lazily inside the one class that needs it, so a host without it still
+# imports this module.
+READER_ZIP = "zipfile"
+READER_TAR = "tarfile"
+READER_BSDTAR = "bsdtar"
+READER_PY7ZR = "py7zr"
+
+# Static capability: the backends this BUILD knows how to ask, in priority order.
+READER_CAPABILITY = {
+    ".zip": (READER_ZIP,),
+    ".tar": (READER_TAR,),
+    ".tgz": (READER_TAR,),
+    ".gz": (READER_TAR,),
+    ".7z": (READER_BSDTAR, READER_PY7ZR),
+    ".rar": (READER_BSDTAR,),
+}
+# Formats whose READING ability arrived at a given DOC_READER_VERSION. Used by the
+# peek gate so a reader bump re-peeks only archives whose capability changed.
+READER_UPGRADES = {2: frozenset({".7z", ".rar", ".tar", ".gz", ".tgz"})}
+
+
+def reader_capability(ext: str) -> Tuple[str, ...]:
+    """The backends this build knows how to ask for one suffix, in priority order."""
+    return READER_CAPABILITY.get(str(ext).lower(), ())
+
+
+@lru_cache(maxsize=1)
+def _bsdtar_binary() -> Optional[str]:
+    """The absolute path of a `bsdtar` this process may run, or None.
+
+    `shutil.which` is the only place a binary path ever comes from, and the answer is
+    cached because a folder row owning 41 archives would otherwise re-stat PATH 41
+    times for the same answer. A test simulates a host without it through
+    `reset_backend_probe()`.
+    """
+    return shutil.which("bsdtar")
+
+
+def reset_backend_probe() -> None:
+    """Forget the cached binary probe, so a caller can see a changed host again."""
+    clear = getattr(_bsdtar_binary, "cache_clear", None)
+    if callable(clear):
+        clear()
+
+
+def _py7zr_available() -> bool:
+    """Whether `py7zr` imports in THIS process. Probed, never assumed.
+
+    It is an optional pure-Python dependency the API installs and an offline host may
+    not, so an absent reader is a recorded `no-backend` and never an ImportError out
+    of a census.
+    """
+    try:
+        import py7zr  # noqa: F401 - the import IS the probe
+    except Exception:
+        return False
+    return True
+
+
+def archive_backend_for(ext: str) -> Optional[str]:
+    """First AVAILABLE backend for `ext`, or None.
+
+    `.7z` falls back to `py7zr` only when `bsdtar` is absent, and `.rar` has only
+    `bsdtar`, because `py7zr` reads 7z and not RAR. A suffix outside
+    `READER_CAPABILITY` has no backend at all, which is what makes a `.zip`'s
+    availability a property of the BUILD rather than of the host.
+    """
+    for backend in reader_capability(ext):
+        if backend in (READER_ZIP, READER_TAR):
+            return backend
+        if backend == READER_BSDTAR and _bsdtar_binary():
+            return backend
+        if backend == READER_PY7ZR and _py7zr_available():
+            return backend
+    return None
+
+
+def archive_peekable(ext: str) -> bool:
+    """Whether this host can open one archive of `ext` at all, without opening one."""
+    return archive_backend_for(ext) is not None
+
+
+def reader_upgrade_exts(recorded, current) -> frozenset:
+    """The formats whose READABILITY changed between two reader versions.
+
+    The union of `READER_UPGRADES[v]` over every version in `(recorded, current]`, so
+    a host that skipped a release re-peeks everything it missed. Empty when `current`
+    is not newer than `recorded`, which makes the peek gate a no-op for a fresh row
+    and for a downgrade (a reader that lost a format cannot gain one by re-peeking).
+    """
+    recorded = int(recorded or 0)
+    current = int(current or 0)
+    if current <= recorded:
+        return frozenset()
+    upgraded = set()
+    for version in range(recorded + 1, current + 1):
+        upgraded.update(READER_UPGRADES.get(version, frozenset()))
+    return frozenset(upgraded)
+
+
+class ArchiveReadError(Exception):
+    """One archive, or one member, could not be read. `reason` is a `_HARVEST_SKIPS` word.
+
+    A named reason rather than an exception class per failure, because every caller
+    does the same thing with it: record the reason on the archive's own block and in
+    the row-wide skip tally. The vocabulary IS `_HARVEST_SKIPS` on purpose - a second
+    word list would let a test read "the artefact states every cost" and be wrong.
+    """
+
+    def __init__(self, reason: str, detail: str = ""):
+        self.reason = reason if reason in _HARVEST_SKIPS else "unreadable"
+        self.detail = detail
+        super().__init__(f"{self.reason}: {detail}" if detail else self.reason)
+
+
+class _Member:
+    """One entry inside an archive, as that backend's listing reported it.
+
+    `size` is None when the backend cannot state a member's size before reading it
+    (`bsdtar -tf` lists names alone), so a caller treats unknown as "read it, capped"
+    rather than as zero.
+    """
+
+    __slots__ = ("filename", "size")
+
+    def __init__(self, filename: str, size: Optional[int] = None):
+        self.filename = filename
+        self.size = size
+
+
+class _ArchiveHandle:
+    """One open archive: a member listing, a bounded member read, and a close.
+
+    The base class holds the contract and the laziness. A subclass is constructed
+    cheaply, `members()` opens and lists on its FIRST call, and `open_archive()` warms
+    that call so one `except ArchiveReadError` covers every backend's refusal. `zf` is
+    set ONLY by the zipfile handle, because nested-archive inspection needs the open
+    `zipfile.ZipFile` rather than a second copy of the same bytes.
+    """
+
+    backend = ""
+
+    def __init__(self, path: str, *, deadline: Optional[float] = None):
+        self.path = path
+        self.deadline = (
+            time.monotonic() + PLACEMENT_ARCHIVE_TIME_SECONDS if deadline is None else deadline
+        )
+        self._members: Optional[List[_Member]] = None
+
+    def members(self) -> List[_Member]:
+        """The non-directory entries, listed once and remembered for this handle."""
+        if self._members is None:
+            self._members = self._list_members()
+        return list(self._members)
+
+    def _list_members(self) -> List[_Member]:
+        raise NotImplementedError
+
+    def read(self, member: _Member, max_bytes: int) -> bytes:
+        raise NotImplementedError
+
+    def close(self) -> None:
+        self._members = None
+
+    def remaining(self) -> float:
+        """Seconds left before this handle's deadline, never negative."""
+        return max(0.0, self.deadline - time.monotonic())
+
+
+class _ZipHandle(_ArchiveHandle):
+    """A `.zip` through the stdlib reader: nothing extracted, nothing run."""
+
+    backend = READER_ZIP
+
+    def __init__(self, path: str, *, deadline: Optional[float] = None):
+        super().__init__(path, deadline=deadline)
+        try:
+            self.zf = zipfile.ZipFile(path)
+        except (OSError, zipfile.BadZipFile) as exc:
+            raise ArchiveReadError("unreadable", str(exc)) from exc
+
+    def _list_members(self) -> List[_Member]:
+        try:
+            infos = self.zf.infolist()
+        except (OSError, zipfile.BadZipFile) as exc:
+            raise ArchiveReadError("unreadable", str(exc)) from exc
+        return [
+            _Member(info.filename, int(info.file_size))
+            for info in infos
+            if not info.is_dir() and not info.filename.endswith("/")
+        ]
+
+    def read(self, member: _Member, max_bytes: int) -> bytes:
+        if member.size is not None and member.size > max_bytes:
+            raise ArchiveReadError("too-large", f"{member.filename} states {member.size} bytes")
+        try:
+            return self.zf.read(member.filename)
+        except RuntimeError as exc:
+            # zipfile says "File ... is encrypted, password required for extraction".
+            raise ArchiveReadError("encrypted", str(exc)) from exc
+        except (OSError, KeyError, zipfile.BadZipFile) as exc:
+            raise ArchiveReadError("unreadable", str(exc)) from exc
+
+    def close(self) -> None:
+        try:
+            self.zf.close()
+        finally:
+            super().close()
+
+
+class _TarHandle(_ArchiveHandle):
+    """A `.tar`/`.tgz`/`.gz` through `tarfile` in mode `r:*`.
+
+    `r:*` lets the reader decide between an uncompressed tar, gzip, bzip2 and xz from
+    the bytes themselves, so the three suffixes in `READER_CAPABILITY` need no second
+    suffix table and a `.tar.gz` named `.tgz` cannot disagree with it. A plain `.gz`
+    that is not a tar fails the open and is recorded `unreadable` rather than guessed
+    at. Only REGULAR files are listed: a symlink or device member would make
+    `extractfile` answer with somebody else's bytes.
+    """
+
+    backend = READER_TAR
+
+    def __init__(self, path: str, *, deadline: Optional[float] = None):
+        super().__init__(path, deadline=deadline)
+        self._infos: Dict[str, tarfile.TarInfo] = {}
+        try:
+            self.tar = tarfile.open(path, "r:*")
+        except (OSError, tarfile.TarError) as exc:
+            raise ArchiveReadError("unreadable", str(exc)) from exc
+
+    def _list_members(self) -> List[_Member]:
+        try:
+            infos = self.tar.getmembers()
+        except (OSError, tarfile.TarError) as exc:
+            raise ArchiveReadError("unreadable", str(exc)) from exc
+        listed: List[_Member] = []
+        for info in infos:
+            if not info.isfile():
+                continue
+            self._infos[info.name] = info
+            listed.append(_Member(info.name, int(info.size)))
+        return listed
+
+    def read(self, member: _Member, max_bytes: int) -> bytes:
+        if member.size is not None and member.size > max_bytes:
+            raise ArchiveReadError("too-large", f"{member.filename} states {member.size} bytes")
+        info = self._infos.get(member.filename)
+        if info is None:
+            raise ArchiveReadError("unreadable", f"{member.filename} is not in the listing")
+        try:
+            handle = self.tar.extractfile(info)
+        except (OSError, tarfile.TarError) as exc:
+            raise ArchiveReadError("unreadable", str(exc)) from exc
+        if handle is None:
+            raise ArchiveReadError("unreadable", f"{member.filename} has no payload")
+        try:
+            return handle.read()
+        except (OSError, tarfile.TarError) as exc:
+            raise ArchiveReadError("unreadable", str(exc)) from exc
+
+    def close(self) -> None:
+        try:
+            self.tar.close()
+        finally:
+            self._infos = {}
+            super().close()
+
+
+def _kill(process: subprocess.Popen) -> None:
+    """Stop a child that crossed a bound. Never raises: its reason is already decided."""
+    try:
+        process.kill()
+    except OSError:
+        pass
+    try:
+        process.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def _bsdtar_reason(stderr: bytes) -> str:
+    """Map `bsdtar`'s error output onto the skip vocabulary.
+
+    Three answers are possible and the text is the only discriminator, because bsdtar
+    reports every failure as exit 1. A password refusal is the one a user can act on;
+    a "timed out" line is its own reason so a slow container is not recorded as a
+    corrupt one; anything else is `unreadable`. The character-class bound is checked
+    on the PROCESS, not read off these words, so this mapping never has to trust it.
+    """
+    text = stderr.decode("utf-8", errors="replace").lower()
+    if "encrypt" in text or "password" in text or "passphrase" in text:
+        return "encrypted"
+    if "timed out" in text or "timeout" in text:
+        return "time-budget"
+    return "unreadable"
+
+
+def _bsdtar_run(path: str, args: Sequence[str], max_bytes: int, deadline: float) -> bytes:
+    """Run the one `bsdtar` binary with a byte cap and a hard wall-clock deadline.
+
+    Both bounds are enforced WHILE the child runs, not after: stdout is drained in
+    64 KiB chunks and the loop kills the child the moment either bound is crossed, so
+    a decompression bomb costs one chunk and a slow container costs the deadline
+    rather than the pass. stderr is a separate pipe and is drained once the child has
+    ended; bsdtar writes short error lines there, and the residual is that a child
+    flooding stderr before we reach EOF could fill that pipe - the deadline bounds
+    the damage but cannot interrupt a blocked `read` for certain on every platform.
+
+    Mutation: `subprocess.run(..., capture_output=True)` and a 160 GB member is read
+    into memory before any cap is looked at.
+    """
+    binary = _bsdtar_binary()
+    if not binary:
+        raise ArchiveReadError("no-backend", "bsdtar is not installed")
+    try:
+        process = subprocess.Popen(
+            [binary, *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=False,
+        )
+    except OSError as exc:
+        raise ArchiveReadError("unreadable", f"{path}: {exc}") from exc
+    chunks: List[bytes] = []
+    total = 0
+    try:
+        stream = process.stdout
+        if stream is None:
+            raise ArchiveReadError("unreadable", "bsdtar produced no stdout pipe")
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                _kill(process)
+                raise ArchiveReadError("time-budget", f"bsdtar on {path} outlived its deadline")
+            # Wait for bytes with the deadline as the timeout: a child that hangs
+            # without printing anything never reaches a blocking `read1`, so the
+            # kill has to be driven by readiness, not by the loop's next iteration.
+            ready, _writable, _failed = select.select([stream], [], [], remaining)
+            if not ready:
+                _kill(process)
+                raise ArchiveReadError("time-budget", f"bsdtar on {path} outlived its deadline")
+            chunk = stream.read1(65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                _kill(process)
+                raise ArchiveReadError("too-large", f"bsdtar on {path} exceeded {max_bytes} bytes")
+            chunks.append(chunk)
+        try:
+            code = process.wait(timeout=max(0.0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired as exc:
+            _kill(process)
+            raise ArchiveReadError("time-budget", f"bsdtar on {path} did not exit") from exc
+        stderr = b""
+        if process.stderr is not None:
+            try:
+                stderr = process.stderr.read()
+            except OSError:
+                stderr = b""
+        if code != 0:
+            detail = stderr.decode("utf-8", errors="replace").strip() or f"exit {code}"
+            raise ArchiveReadError(_bsdtar_reason(stderr), detail)
+        return b"".join(chunks)
+    finally:
+        for stream in (process.stdout, process.stderr):
+            if stream is None:
+                continue
+            try:
+                stream.close()
+            except OSError:
+                pass
+        if process.poll() is None:
+            _kill(process)
+
+
+class _BsdtarHandle(_ArchiveHandle):
+    """A `.7z`/`.rar` through the `bsdtar` binary, one subprocess per answer.
+
+    `bsdtar -tf` lists NAMES only, so `_Member.size` is None for every entry here: the
+    byte cap still bites during the read, but it cannot be predicted from the listing,
+    which is why the caller's "read it and see" path is the one an unknown size takes.
+    Every invocation uses the resolved absolute binary and an argument list, and the
+    member name is passed after `--` so a member named `-rf` is a path, not an option.
+    """
+
+    backend = READER_BSDTAR
+
+    def _list_members(self) -> List[_Member]:
+        # A name listing is bounded by the SPILL cap rather than the member cap: names
+        # are small and a container with more listing than a spill could ever hold is
+        # not going to be read member by member anyway.
+        listing = _bsdtar_run(
+            self.path, ["-tf", self.path], PLACEMENT_ARCHIVE_SPILL_MAX, self.deadline,
+        )
+        return [
+            _Member(name, None)
+            for name in (
+                line.strip() for line in listing.decode("utf-8", errors="replace").splitlines()
+            )
+            if name and not name.endswith("/")
+        ]
+
+    def read(self, member: _Member, max_bytes: int) -> bytes:
+        return _bsdtar_run(
+            self.path,
+            ["-x", "-O", "-f", self.path, "--", member.filename],
+            max_bytes,
+            self.deadline,
+        )
+
+
+class _Py7zrHandle(_ArchiveHandle):
+    """A `.7z` through `py7zr`, the fallback when no `bsdtar` exists.
+
+    The import lives in the constructor, so a host without the package never pays for
+    it and its `.7z` is a recorded `no-backend`. `py7zr` decrypts one member in a
+    single call and cannot be interrupted mid-member, so the deadline is checked
+    BEFORE a read starts and a member that hangs inside it is bounded by the caller's
+    patience, not by this class. That residual is the price of a pure-Python fallback
+    and is why `bsdtar` is tried first.
+    """
+
+    backend = READER_PY7ZR
+
+    def __init__(self, path: str, *, deadline: Optional[float] = None):
+        super().__init__(path, deadline=deadline)
+        try:
+            import py7zr
+        except Exception as exc:
+            raise ArchiveReadError("no-backend", str(exc)) from exc
+        self.py7zr = py7zr
+        try:
+            self.archive = py7zr.SevenZipFile(path, mode="r")
+        except Exception as exc:
+            raise ArchiveReadError(self._reason(exc), str(exc)) from exc
+
+    def _reason(self, exc: Exception) -> str:
+        """`encrypted` for a password refusal, `too-large` for the factory's overflow.
+
+        `py7zr` writes an over-limit member through its own `BufferOverflow`, which is
+        exactly the in-memory cap biting mid-member, so it is reported as the size
+        refusal it is rather than as a corrupt archive.
+        """
+        required = getattr(getattr(self.py7zr, "exceptions", None), "PasswordRequired", None)
+        if required is not None and isinstance(exc, required):
+            return "encrypted"
+        overflow = getattr(getattr(self.py7zr, "io", None), "BufferOverflow", None)
+        if overflow is not None and isinstance(exc, overflow):
+            return "too-large"
+        return "unreadable"
+
+    def _member_bytes(self, name: str, max_bytes: int) -> Optional[bytes]:
+        """One member's bytes from either `py7zr` API, and NEVER through the disk.
+
+        `py7zr` 0.x read a member into a dict of buffers (`read([name])`); 1.x removed
+        that call in favour of `extract()`, which writes through a `WriterFactory`. Both
+        are supported, and the newer one is given an IN-MEMORY factory whose `limit` is
+        the caller's byte cap - which is why this class may not fall back to
+        `extract(path=...)`: that would make the engine a writer, the one thing it must
+        never be.
+        """
+        reader = getattr(self.archive, "read", None)
+        if callable(reader):
+            extracted = reader([name]) or {}
+            buffer = extracted.get(name)
+            return buffer.read() if buffer is not None else None
+        factory = self.py7zr.io.BytesIOFactory(max_bytes)
+        self.archive.extract(targets=[name], factory=factory)
+        buffer = factory.products.get(name)
+        if buffer is None and len(factory.products) == 1:
+            # py7zr reports the member under its NORMALISED name (`./x` arrives as
+            # `x`), so the one product a one-target extract produced IS this member.
+            buffer = next(iter(factory.products.values()))
+        return buffer.read() if buffer is not None else None
+
+    def _list_members(self) -> List[_Member]:
+        try:
+            listed = self.archive.list()
+        except Exception as exc:
+            raise ArchiveReadError(self._reason(exc), str(exc)) from exc
+        members: List[_Member] = []
+        for info in listed:
+            name = str(info.filename)
+            if name.endswith("/") or getattr(info, "is_directory", False):
+                continue
+            members.append(_Member(name, int(getattr(info, "uncompressed", 0) or 0)))
+        return members
+
+    def read(self, member: _Member, max_bytes: int) -> bytes:
+        if member.size is not None and member.size > max_bytes:
+            raise ArchiveReadError("too-large", f"{member.filename} states {member.size} bytes")
+        if time.monotonic() > self.deadline:
+            raise ArchiveReadError("time-budget", f"py7zr read of {member.filename} started late")
+        try:
+            data = self._member_bytes(member.filename, max_bytes)
+        except Exception as exc:
+            raise ArchiveReadError(self._reason(exc), str(exc)) from exc
+        if data is None:
+            raise ArchiveReadError("unreadable", f"{member.filename} produced no payload")
+        if len(data) > max_bytes:
+            raise ArchiveReadError("too-large", f"{member.filename} exceeded {max_bytes} bytes")
+        return data
+
+    def close(self) -> None:
+        try:
+            self.archive.close()
+        finally:
+            super().close()
+
+
+def open_archive(path: str, *, deadline: Optional[float] = None) -> _ArchiveHandle:
+    """Open one archive with the first available backend and warm its member listing.
+
+    Every way this can fail is an `ArchiveReadError`, so a caller has ONE except
+    clause: `no-backend` when this build has no reader for the suffix, `unreadable`
+    when the backend refuses the bytes, `encrypted` when the container needs a
+    password. The listing is warmed HERE on purpose - a caller that only wanted a
+    count must not discover a corrupt container halfway through a loop that already
+    counted three siblings.
+
+    `deadline` is a `time.monotonic()` instant shared by the listing and every member
+    read on the handle; the default is one `PLACEMENT_ARCHIVE_TIME_SECONDS` from now.
+
+    Mutation: skip the warm listing and `archive_census()` counts a broken archive as
+    zero members instead of recording `unreadable`.
+    """
+    ext = os.path.splitext(path)[1].lower()
+    backend = archive_backend_for(ext)
+    if backend is None:
+        raise ArchiveReadError("no-backend", f"no reader for {ext or 'a suffix-less file'}")
+    if backend == READER_ZIP:
+        handle: _ArchiveHandle = _ZipHandle(path, deadline=deadline)
+    elif backend == READER_TAR:
+        handle = _TarHandle(path, deadline=deadline)
+    elif backend == READER_BSDTAR:
+        handle = _BsdtarHandle(path, deadline=deadline)
+    elif backend == READER_PY7ZR:
+        handle = _Py7zrHandle(path, deadline=deadline)
+    else:
+        raise ArchiveReadError("no-backend", f"unknown backend {backend!r}")
+    try:
+        handle.members()
+    except ArchiveReadError:
+        handle.close()
+        raise
+    return handle
 
 
 def _archive_paths(target: str) -> List[str]:
@@ -4844,23 +5509,38 @@ def _archive_paths(target: str) -> List[str]:
 
 
 def _harvest_targets(target: str) -> List[str]:
-    """The `.zip` files a HARVEST may open: the same one-level rule, `.zip` only.
+    """The archives a HARVEST may open: the same one-level rule, every readable format.
 
-    `.7z`/`.rar`/`.tar` are never opened (no stdlib reader, and the measured yield is
-    zero), so a row whose only container is a `.7z` pays nothing.
+    The gate is `archive_peekable`, not a `.zip` suffix test (`Mf-s1e4`): the harvest
+    reads through `open_archive()` now, so a row whose only container is a `.7z` on a
+    host with a reader HAS evidence and pays for it, while the same row on a host
+    without one pays nothing and records `no-backend` in its archive block.
     """
-    return [path for path in _archive_paths(target) if os.path.splitext(path)[1].lower() == ".zip"]
+    return [
+        path for path in _archive_paths(target)
+        if archive_peekable(os.path.splitext(path)[1].lower())
+    ]
 
 
 def archive_census(target: str) -> Optional[dict]:
-    """What a row's own archives CONTAIN, from central directories only. No extraction.
+    """What a row's own archives CONTAIN, from their member listings only. No extraction.
 
-    `target` is the row or container path. A `.zip` row is itself; a folder row owns
-    the archives directly inside it (one level, non-recursive). Every `.zip` is opened
-    with `zipfile.ZipFile` and only `infolist()` is read - no member bytes, nothing
-    decompressed, nothing written. `.7z`/`.rar`/`.tar`/`.gz`/`.tgz` are NEVER opened
-    and are reported `format-unread` with their count, because a census that silently
-    omitted them would read as "empty".
+    `target` is the row or container path. An archive row is itself; a folder row owns
+    the archives directly inside it (one level, non-recursive). Every archive is opened
+    through `open_archive()`, so which formats are read is a property of the BUILD and
+    of the host, not of this function: a `.zip` is listed by `zipfile`, a `.tar`/`.tgz`
+    by `tarfile`, `.7z`/`.rar` by `bsdtar` (or `py7zr` for `.7z` when bsdtar is absent).
+    Only the listing is read - no member bytes, nothing decompressed, nothing written.
+    A format this build or host cannot read is reported `no-backend` with its count,
+    and a container the backend refuses is `unreadable`/`encrypted`, because a census
+    that silently omitted them would read as "empty".
+
+    NESTED archives stay ZIP-ONLY on purpose (`Mf-s1e4`): a zip can be read from a
+    `BytesIO` copy of one member, while a nested `.7z`/`.rar` would need a SECOND
+    decompression budget, a second time deadline and a second spill decision inside a
+    member read that already has all three - and the measured yield of a zip-of-7z in
+    the live library is zero. An inner archive of any other format is therefore counted
+    as `others`, exactly as it was when only zips were read.
 
     Returns `{"archives": {ext: n}, "members": {"models","docs","images","others"},
     "read": [ext...], "unread": [{"format","archives","reason"}]}`, or None when the
@@ -4880,17 +5560,22 @@ def archive_census(target: str) -> Optional[dict]:
     for path in sorted(paths, key=lambda item: os.path.basename(item).casefold()):
         ext = os.path.splitext(path)[1].lower()
         archives[ext] = archives.get(ext, 0) + 1
-        if ext != ".zip":
-            unread[(ext, "format-unread")] = unread.get((ext, "format-unread"), 0) + 1
+        try:
+            handle = open_archive(path)
+        except ArchiveReadError as err:
+            unread[(ext, err.reason)] = unread.get((ext, err.reason), 0) + 1
             continue
         try:
-            with zipfile.ZipFile(path) as archive:
-                infos = [info for info in archive.infolist() if not info.is_dir()]
-        except (OSError, zipfile.BadZipFile):
-            unread[(ext, "unreadable")] = unread.get((ext, "unreadable"), 0) + 1
+            listed = handle.members()
+        except ArchiveReadError as err:
+            # Unreachable today - `open_archive()` warms the listing - and kept so a
+            # backend that lists lazily can never crash a census.
+            unread[(ext, err.reason)] = unread.get((ext, err.reason), 0) + 1
             continue
+        finally:
+            handle.close()
         read_formats.add(ext)
-        for info in infos:
+        for info in listed:
             member = info.filename.replace("\\", "/")
             if is_junk_path(member):
                 continue
@@ -4936,61 +5621,130 @@ def _harvest_rank(info, archive: str = "") -> tuple:
     )
 
 
-def _cache_key(target: str) -> Optional[tuple]:
-    """The cache key of one harvest target: absolute path, size and mtime (ns)."""
+def _cache_key(target: str, only: Optional[AbstractSet[str]] = None) -> Optional[tuple]:
+    """The cache key of one harvest target: absolute path, size, mtime (ns), and `only`.
+
+    `only` is part of the key (`Mf-s1e4`). A partial harvest answers a NARROWER question
+    than a full one, so replaying it as a full harvest would report every archive it
+    never opened as an archive with no evidence - a wrong answer that looks like a
+    cached one. Absent means "the whole row", whose key is the old three-part tuple.
+    """
     try:
         stat = os.stat(target)
     except OSError:
         return None
-    return (os.path.abspath(target), stat.st_size, stat.st_mtime_ns)
+    key = (os.path.abspath(target), stat.st_size, stat.st_mtime_ns)
+    if only is None:
+        return key
+    return key + (tuple(sorted(only)),)
 
 
-def harvest_documents(target: str, cache: dict) -> dict:
+def _archive_block(ext: str) -> dict:
+    """One archive's own record inside a harvest: what was asked, and what came back.
+
+    `per_archive` exists (`Mf-s1e4`) because the row-wide `skipped` tally cannot say
+    WHICH archive a `.rar` was unreadable for, and the peek gate needs exactly that: a
+    container is re-peeked when what prevented the read was a READER CAPABILITY change,
+    never when this host has no backend for the format at all. `stamped` is that
+    distinction, made per archive instead of per row.
+    """
+    return {
+        "ext": ext,
+        "backend": None,
+        "members": 0,
+        "models": 0,
+        "docs": 0,
+        "images": 0,
+        "others": 0,
+        "read": [],
+        "skipped": {reason: 0 for reason in _HARVEST_SKIPS},
+        "status": "ok",
+        "stamped": False,
+    }
+
+
+def _document_text(source: bytes, path: Optional[str]) -> str:
+    """One text document's characters, decoded in memory or read back from a spill file.
+
+    A spilled member is no longer in memory, so the only way to feed the EXISTING text
+    readers is to open the spill file for reading - which is what a document inside a
+    folder gets too. READ is allowed in this module; writing is the caller's
+    (`curator_scratch`), and that split is what keeps the engine write-free.
+    """
+    if path is not None:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            text = handle.read(TEXT_MAX_BYTES)
+    else:
+        text = source.decode("utf-8", errors="replace")[:TEXT_MAX_BYTES]
+    return text[:DOC_CHAR_CAP]
+
+
+def harvest_documents(target: str, cache: dict, only=None, scratch=None) -> dict:
     """Read a bounded, ranked set of documents from the row's own archives. Cached.
 
     The lazy half of the archive work: `placement_rows()` calls this ONLY for rows that
-    landed on `site`, `top-level` or `system-hold` and only when the row owns a `.zip`,
-    so a row already decided by its ancestor, its name or its creator pays nothing for
-    evidence it does not need.
+    landed on `site`, `top-level` or `system-hold` and only when the row owns an archive
+    some backend can open, so a row already decided by its ancestor, its name or its
+    creator pays nothing for evidence it does not need.
 
-    Every member is read with `archive.read()` into `io.BytesIO` and handed to the
-    EXISTING readers (`_json_suggestions`/`_html_suggestions`/`_parse_vendor_text`,
-    `pypdf` for a PDF at `PLACEMENT_MAKER_PDF_PAGES` pages), so nothing is extracted to
-    disk. Parsing goes into THROWAWAY dicts: a harvest must never write into
-    `facts.metadata` or `facts.provenance`, because those are the served
-    `/bundles/detect` facts and a placement read there would move the detect stamp.
+    `only` (`Mf-s1e4`) narrows the harvest to a set of ABSOLUTE archive paths - exactly
+    the strings `_archive_paths(target)` yields - so a nightly pass that has already
+    peeked 40 of a row's 41 archives re-reads one, not 41. `None` means the whole row.
+    An archive outside `only` is not opened and records nothing at all; a caller that
+    passes `only` gets `per_archive` blocks for those archives and no others.
 
-    `cache` is ONE dict per `placement_rows()` call, keyed
-    `(abs_path, size, mtime_ns)`; a hit returns the cached result and marks it, so a
-    second decision pass re-decides without re-reading the bytes.
+    `scratch` is a duck-typed spill space (`.spill(data) -> path`, `.release(path)`) for
+    the one case that cannot stay in memory: a member over `PLACEMENT_ARCHIVE_MEMBER_MAX`
+    and under `PLACEMENT_ARCHIVE_SPILL_MAX`. It is `None` for the read-only CLI, where
+    the answer stays `too-large`. THE ENGINE ITSELF NEVER WRITES: no file is opened
+    for writing, no directory is created and no temp-file module is imported here, so
+    the only file this engine can cause is the one the caller's object creates on its
+    behalf.
+
+    Every member is read through `open_archive()` (zipfile, tarfile, bsdtar or py7zr,
+    whichever this build and host can ask) and handed to the EXISTING readers
+    (`_json_suggestions`/`_html_suggestions`/`_parse_vendor_text`, `pypdf` for a PDF at
+    `PLACEMENT_MAKER_PDF_PAGES` pages), so nothing is extracted to disk. Parsing goes
+    into THROWAWAY dicts: a harvest must never write into `facts.metadata` or
+    `facts.provenance`, because those are the served `/bundles/detect` facts and a
+    placement read there would move the detect stamp.
+
+    `cache` is ONE dict per `placement_rows()` call, keyed by `_cache_key()`; a hit
+    returns the cached result and marks it, so a second decision pass re-decides
+    without re-reading the bytes.
 
     Returns `{"documents", "makers", "archives", "opened", "members_read", "skipped",
-    "cached"}`, where each document is
-    `{path: "<archive>!<member>", archive, member, kind, bytes, read, skipped, chars}`
-    and `skipped` counts the reasons in `_HARVEST_SKIPS`.
+    "per_archive", "backend_missing", "cached"}`, where each document is
+    `{path: "<archive>!<member>", archive, member, kind, bytes, read, skipped, chars}`,
+    `skipped` is the ROW-WIDE tally of `_HARVEST_SKIPS`, and `per_archive` maps an
+    archive's basename to `{ext, backend, members, models, docs, images, others,
+    read: [where...], skipped, status, stamped}`.
 
     Mutation: re-derive the harvest in the second pass instead of caching it and the
-    live run reads every archive twice; skip `io.BytesIO` for a temp file and the
-    dry run writes to disk.
+    live run reads every archive twice; skip `io.BytesIO` for a temp file and the dry
+    run writes to disk; open an archive outside `only` (or replay a cached partial
+    harvest as a full one) and the "exactly the newly-readable archives were re-peeked"
+    proof is false.
     """
-    key = _cache_key(target)
+    key = _cache_key(target, only)
     if key is not None and key in cache:
         # A COPY, so a second hit cannot retroactively mark the first result cached.
         return dict(cache[key], cached=True)
-    record = _harvest_documents(target)
+    record = _harvest_documents(target, only=only, scratch=scratch)
     if key is not None:
         cache[key] = record
     return record
 
 
-def _harvest_documents(target: str) -> dict:
+def _harvest_documents(target: str, only=None, scratch=None) -> dict:
     """`harvest_documents()`'s uncached body: open, rank GLOBALLY, read, parse, forget.
 
-    The budget is per ROW, not per archive. Every archive the row owns is opened, its
-    candidate members are ranked with `_harvest_rank` (the archive basename is the
-    final tie-break, so the order is total), the per-archive candidate cap
-    `PLACEMENT_ARCHIVE_MEMBERS` is applied, and then the merged list is ranked again
-    and only the top `PLACEMENT_ARCHIVE_DOCS` are read.
+    The budget is per ROW, not per archive. Every archive the row owns (or only those
+    in `only`) is opened through `open_archive()`, its candidate members are ranked with
+    `_harvest_rank` (the archive basename is the final tie-break, so the order is
+    total), the per-archive candidate cap `PLACEMENT_ARCHIVE_MEMBERS` is applied, and
+    then the merged list is ranked again and only the top `PLACEMENT_ARCHIVE_DOCS` are
+    read.
 
     Measured (Mf-sfid): the folder row `Dragonlock/Dragonlock - Terrain & Minis` holds
     49 `.zip` files. Reading them in archive-name order spent the 12-document budget
@@ -5005,109 +5759,172 @@ def _harvest_documents(target: str) -> dict:
     silently. `PLACEMENT_ARCHIVE_MEMBERS` stays the per-archive candidate cap: an
     archive cannot contribute 200 members to the global ranking and crowd the others
     out of the candidate list itself.
+
+    A backend that cannot be asked is recorded per archive and NEVER guessed at: an
+    archive this host has no reader for is `no-backend` (counted in
+    `backend_missing`), one the backend refuses is its `ArchiveReadError.reason`, and
+    one whose read crosses the byte or time bound is `too-large`/`time-budget`. The
+    member that does not fit in memory is spilled through `scratch` when the caller
+    supplied one, parsed from the spill file, and released in a `finally`.
     """
     documents: List[dict] = []
     declared: Dict[str, dict] = {}
     unlisted: Dict[str, dict] = {}
     skipped: Dict[str, int] = {reason: 0 for reason in _HARVEST_SKIPS}
+    per_archive: Dict[str, dict] = {}
     archives = 0
     opened = 0
     members_read = 0
     docs_read = 0
-    handles: Dict[str, zipfile.ZipFile] = {}
-    candidates: List[Tuple[tuple, str, str, object]] = []
+    backend_missing = 0
+    handles: Dict[str, _ArchiveHandle] = {}
+    candidates: List[Tuple[tuple, str, str, _Member]] = []
+
+    def record_skip(record: dict, block: dict, reason: str) -> None:
+        """One member the harvest did not read, recorded per archive AND per row."""
+        record["skipped"] = reason
+        skipped[reason] += 1
+        block["skipped"][reason] += 1
+        documents.append(record)
+
     try:
         for path in sorted(_archive_paths(target), key=lambda item: os.path.basename(item).casefold()):
+            if only is not None and path not in only:
+                continue
             archives += 1
-            if os.path.splitext(path)[1].lower() != ".zip":
-                skipped["format-unread"] += 1
+            archive_name = os.path.basename(path)
+            ext = os.path.splitext(path)[1].lower()
+            block = _archive_block(ext)
+            per_archive[archive_name] = block
+            if archive_backend_for(ext) is None:
+                block["status"] = "no-backend"
+                block["skipped"]["no-backend"] += 1
+                skipped["no-backend"] += 1
+                backend_missing += 1
                 continue
             try:
-                archive = zipfile.ZipFile(path)
-            except (OSError, zipfile.BadZipFile):
-                skipped["unreadable"] += 1
+                handle = open_archive(path)
+            except ArchiveReadError as err:
+                block["status"] = err.reason
+                block["skipped"][err.reason] += 1
+                skipped[err.reason] += 1
+                block["stamped"] = err.reason != "no-backend"
                 continue
             opened += 1
-            handles[path] = archive
-            archive_name = os.path.basename(path)
-            members = [
-                info for info in archive.infolist()
-                if not info.is_dir()
-                and not is_junk_path(info.filename.replace("\\", "/"))
-                and os.path.splitext(info.filename)[1].lower() in (DOC_EXTS | META_EXTS)
+            block["backend"] = handle.backend
+            block["stamped"] = True
+            handles[path] = handle
+            listed: List[_Member] = []
+            for info in handle.members():
+                member = info.filename.replace("\\", "/")
+                if is_junk_path(member):
+                    continue
+                listed.append(info)
+                member_ext = os.path.splitext(member)[1].lower()
+                if member_ext in MODEL_EXTS:
+                    block["models"] += 1
+                elif member_ext in DOC_EXTS:
+                    block["docs"] += 1
+                elif member_ext in IMAGE_EXTS:
+                    block["images"] += 1
+                else:
+                    block["others"] += 1
+            block["members"] = len(listed)
+            readable = [
+                info for info in listed
+                if os.path.splitext(info.filename)[1].lower() in (DOC_EXTS | META_EXTS)
             ]
-            members.sort(key=_harvest_rank)
-            for info in members[:PLACEMENT_ARCHIVE_MEMBERS]:
-                candidates.append(
-                    (_harvest_rank(info, archive_name), path, archive_name, info)
-                )
+            readable.sort(key=_harvest_rank)
+            for info in readable[:PLACEMENT_ARCHIVE_MEMBERS]:
+                candidates.append((_harvest_rank(info, archive_name), path, archive_name, info))
         candidates.sort(key=lambda item: item[0])
         for _rank, path, archive_name, info in candidates:
-            archive = handles[path]
+            handle = handles[path]
+            block = per_archive[archive_name]
             member = info.filename.replace("\\", "/")
             where = f"{archive_name}!{member}"
-            size = int(info.file_size)
+            size = info.size
             kind = _document_kind(os.path.splitext(member)[1].lower())
             record = {
                 "path": where, "archive": archive_name, "member": member,
-                "kind": kind, "bytes": size, "read": False, "skipped": None, "chars": 0,
+                "kind": kind, "bytes": int(size or 0), "read": False,
+                "skipped": None, "chars": 0,
             }
             if docs_read >= PLACEMENT_ARCHIVE_DOCS:
-                record["skipped"] = "cap-member"
-                skipped["cap-member"] += 1
-                documents.append(record)
-                continue
-            if size > PLACEMENT_ARCHIVE_MEMBER_MAX:
-                record["skipped"] = "too-large"
-                skipped["too-large"] += 1
-                documents.append(record)
+                record_skip(record, block, "cap-member")
                 continue
             if kind is None:
-                record["skipped"] = "no-reader"
-                skipped["no-reader"] += 1
-                documents.append(record)
+                record_skip(record, block, "no-reader")
                 continue
             if kind == "pdf" and not PDF_DOCUMENTS_ENABLED:
-                record["skipped"] = "disabled"
-                skipped["disabled"] += 1
-                documents.append(record)
+                record_skip(record, block, "disabled")
+                continue
+            oversize = size is not None and size > PLACEMENT_ARCHIVE_MEMBER_MAX
+            if oversize and (scratch is None or size > PLACEMENT_ARCHIVE_SPILL_MAX):
+                record_skip(record, block, "too-large")
                 continue
             try:
-                data = archive.read(info)
-            except Exception:
-                record["skipped"] = "unreadable"
-                skipped["unreadable"] += 1
-                documents.append(record)
-                continue
-            meta: dict = {}
-            prov = {"candidates": [], "unresolved": [], "confidence": "suggested"}
-            texts: List[str] = []
-            try:
-                if kind == "pdf":
-                    record["chars"] = _pdf_suggestions(
-                        path, where, meta, prov,
-                        max_pages=PLACEMENT_MAKER_PDF_PAGES,
-                        stream=io.BytesIO(data),
-                        texts=texts,
+                try:
+                    data = handle.read(
+                        info,
+                        PLACEMENT_ARCHIVE_SPILL_MAX if oversize else PLACEMENT_ARCHIVE_MEMBER_MAX,
                     )
-                else:
-                    text = data.decode("utf-8", errors="replace")[:TEXT_MAX_BYTES][:DOC_CHAR_CAP]
-                    texts.append(text)
-                    if kind == "json":
-                        record["chars"] = _json_suggestions(text, where, meta, prov)
-                    elif kind == "html":
-                        record["chars"] = _html_suggestions(text, where, meta, prov)
-                    else:
-                        _parse_vendor_text(text, where, meta, prov)
-                        record["chars"] = len(text)
-            except Exception:
-                record["skipped"] = "unreadable"
-                skipped["unreadable"] += 1
-                documents.append(record)
+                except ArchiveReadError as err:
+                    if err.reason != "too-large" or scratch is None:
+                        raise
+                    # An unknown or understated size: the in-memory cap bit during the
+                    # read, so the member is re-read up to the SPILL bound instead.
+                    oversize = True
+                    data = handle.read(info, PLACEMENT_ARCHIVE_SPILL_MAX)
+            except ArchiveReadError as err:
+                record_skip(record, block, err.reason)
                 continue
+            spilled: Optional[str] = None
+            try:
+                if oversize:
+                    try:
+                        spilled = scratch.spill(data)
+                    except ValueError:
+                        # The caller's scratch space is smaller than this member, so the
+                        # bound that bit is the operator's and the answer is still
+                        # "too large to read here".
+                        record_skip(record, block, "too-large")
+                        continue
+                meta: dict = {}
+                prov = {"candidates": [], "unresolved": [], "confidence": "suggested"}
+                texts: List[str] = []
+                try:
+                    if kind == "pdf":
+                        record["chars"] = _pdf_suggestions(
+                            spilled or path, where, meta, prov,
+                            max_pages=PLACEMENT_MAKER_PDF_PAGES,
+                            stream=None if spilled else io.BytesIO(data),
+                            texts=texts,
+                        )
+                    else:
+                        text = _document_text(data, spilled)
+                        texts.append(text)
+                        if kind == "json":
+                            record["chars"] = _json_suggestions(text, where, meta, prov)
+                        elif kind == "html":
+                            record["chars"] = _html_suggestions(text, where, meta, prov)
+                        else:
+                            _parse_vendor_text(text, where, meta, prov)
+                            record["chars"] = len(text)
+                except Exception:
+                    record_skip(record, block, "unreadable")
+                    continue
+            finally:
+                if spilled is not None:
+                    scratch.release(spilled)
             record["read"] = True
+            # `bsdtar -tf` states no size, so the declared value is 0 until the bytes
+            # arrive. Record what was actually read so the pass's byte budget and the
+            # artefact both count it.
+            record["bytes"] = len(data)
             docs_read += 1
             members_read += 1
+            block["read"].append(where)
             documents.append(record)
             for text in texts:
                 mentions = _maker_mentions(text, where)
@@ -5131,8 +5948,8 @@ def _harvest_documents(target: str) -> dict:
                 for mention in mentions["unlisted"]:
                     unlisted.setdefault(_vendor_key(mention["name"]), mention)
     finally:
-        for archive in handles.values():
-            archive.close()
+        for handle in handles.values():
+            handle.close()
     return {
         "documents": documents,
         "makers": {
@@ -5143,6 +5960,8 @@ def _harvest_documents(target: str) -> dict:
         "opened": opened,
         "members_read": members_read,
         "skipped": skipped,
+        "per_archive": per_archive,
+        "backend_missing": backend_missing,
         "cached": False,
     }
 
@@ -5453,7 +6272,7 @@ def placement_rows(
     rows = [decide(rel, vocabulary, None, 1) for rel in facts_by_rel]
 
     # Pass 2: harvest only the rows the first pass could NOT place on evidence, and
-    # only when the row owns a `.zip`.
+    # only when the row owns an archive some available backend can open.
     harvested: Dict[str, dict] = {}
     for record in rows:
         if record["rule"] not in ("site", "top-level", "system-hold"):
@@ -5497,6 +6316,13 @@ def placement_rows(
 
     for record in rows:
         record["content"] = archive_census(facts_by_rel[record["current"]].path)
+        if record["archive_only"]:
+            # An archive-only row MEASURES nothing itself: the detect walk never opens
+            # it, so its `models` was 0 however many models it holds. The census the
+            # opener just read is where that count lives, so a `.7z`/`.rar` row reports
+            # real models instead of an empty container. This is WHY `CURATOR_VERSION`
+            # moves: the row's own fact changed, so every decision reading it can.
+            record["models"] = int((record["content"] or {}).get("members", {}).get("models", 0))
 
     for container in containers:
         record = _container_half(vocabulary_final, None).get(_vendor_key(container["path"]))
@@ -5643,7 +6469,7 @@ def placement_tables() -> dict:
 
     `PLACEMENT_RULES` is a LIST, in order: the order is part of the decision (first
     match wins), so sorting it would make two different cascades digest alike. The
-    four `PLACEMENT_ARCHIVE_*`/`PLACEMENT_MAKER_PDF_PAGES` caps are the READER half of
+    six `PLACEMENT_ARCHIVE_*`/`PLACEMENT_MAKER_PDF_PAGES` caps are the READER half of
     this table (see `READER_PLACEMENT_KEYS`): they decide what gets read, not where a
     row goes, and they are the only reason a reader edit moves this stamp.
     """
@@ -5663,6 +6489,8 @@ def placement_tables() -> dict:
         "PLACEMENT_ARCHIVE_MEMBERS": PLACEMENT_ARCHIVE_MEMBERS,
         "PLACEMENT_MAKER_PDF_PAGES": PLACEMENT_MAKER_PDF_PAGES,
         "PLACEMENT_ARCHIVE_MEMBER_MAX": PLACEMENT_ARCHIVE_MEMBER_MAX,
+        "PLACEMENT_ARCHIVE_TIME_SECONDS": PLACEMENT_ARCHIVE_TIME_SECONDS,
+        "PLACEMENT_ARCHIVE_SPILL_MAX": PLACEMENT_ARCHIVE_SPILL_MAX,
     }
 
 
@@ -5742,10 +6570,11 @@ def curator_surface() -> dict:
 def doc_reader_surface() -> dict:
     """Every live value that decides WHAT IS READ, as one JSON-able dict.
 
-    The four placement reader caps plus the nine detect reader tables. A reader-cap
+    The six placement reader caps plus the nine detect reader tables. A reader-cap
     edit moves this digest AND both stamps and does NOT move the curator digest: the
     coupling runs in the safe direction, because a moved stamp can only force more
-    recomputation, never less.
+    recomputation, never less. `Mf-s1e4` added the last two keys - the per-archive TIME
+    budget and the SPILL cap - because both decide what a row is allowed to read.
     """
     placement = placement_tables()
     detect = rule_set_tables()

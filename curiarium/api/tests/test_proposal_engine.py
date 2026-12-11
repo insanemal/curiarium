@@ -155,10 +155,13 @@ def test_the_shim_bootstraps_the_engine_only_through_sys_path() -> None:
 
 # --- the engine is app-free, with one allow-listed third-party dep ---------
 
-# The ONE third-party package the engine may import, deliberately: `pypdf` is pure
-# Python (no system libraries, so the multi-arch image stays buildable on arm64).
-# A second dependency must be an explicit edit here, not an accident.
-ALLOWED_THIRD_PARTY = {"pypdf"}
+# The third-party packages the engine may import, deliberately: `pypdf` is pure
+# Python (no system libraries, so the multi-arch image stays buildable on arm64),
+# and `py7zr` is the `.7z` fallback for a host with no `bsdtar` (`Mf-s1e4`). Both
+# are imported LAZILY inside the one function/class that needs them, so the engine
+# still imports on a host that has neither; a further dependency must be an explicit
+# edit here, not an accident.
+ALLOWED_THIRD_PARTY = {"pypdf", "py7zr"}
 
 # The app modules the engine's top level may import. `extension_policy` is the
 # single suffix vocabulary (`Mf-4yp4`) and is pure data - zero imports, no app
@@ -219,6 +222,36 @@ def test_the_engine_imports_no_app_module() -> None:
         f"the engine imports non-stdlib modules {sorted(third_party)}; the allow-list is "
         f"{sorted(ALLOWED_THIRD_PARTY)}. Add one deliberately, do not slip it in"
     )
+
+
+def test_the_engine_has_no_write_path() -> None:
+    """The engine READS archives; the only writer is the Curator's scratch object.
+
+    The read-only guarantee is what makes the tool safe against a CivoFS mount and
+    against a library it may not modify: no temp file, no spill directory, no
+    copy. The spill case is duck-typed to the caller precisely so this module keeps
+    containing none of these idioms.
+
+    Mutation: add a temp file (or a spill) written by the engine and the read-only
+    walk becomes a writer - a scan can index its own scratch, and a failed run
+    leaves files behind nobody owns.
+    """
+    source = ENGINE.read_text(encoding="utf-8")
+    forbidden = {
+        "open-for-write": re.compile(r"open\([^)\n]*[\"']w"),
+        "write_bytes": ".write_bytes(",
+        "os.makedirs": "os.makedirs",
+        "tempfile": "tempfile",
+        "shutil.copy": "shutil.copy",
+        "os.rename": "os.rename",
+        "os.unlink": "os.unlink",
+    }
+    for name, fragment in forbidden.items():
+        found = fragment.search(source) if hasattr(fragment, "search") else fragment in source
+        assert not found, (
+            f"the engine has a write path ({name}): the only writer is the caller's "
+            f"scratch object (Mf-s1e4)"
+        )
 
 
 def test_the_vocabulary_sibling_imports_nothing() -> None:

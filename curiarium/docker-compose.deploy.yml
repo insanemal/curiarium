@@ -104,10 +104,22 @@ services:
       - CURATOR_PASS_SCOPES=${CURATOR_PASS_SCOPES:-}
       - CURATOR_NIGHTLY_INTERVAL_SECONDS=${CURATOR_NIGHTLY_INTERVAL_SECONDS:-86400}
       - CURATOR_POST_SCAN_ENABLED=${CURATOR_POST_SCAN_ENABLED:-true}
+      # The Curator's bounded spill space (Mf-s1e4): a buffer for ONE large archive
+      # member, memory-first, deleted in a `finally` and swept at pass start. The
+      # boot guard refuses a directory inside the library or its thumbs, and the
+      # fallbacks below must match config.py; tests/test_deploy_manifest_env.py
+      # pins them.
+      - CURATOR_SCRATCH_DIR=${CURATOR_SCRATCH_DIR:-/tmp/curiarium-curator}
+      - CURATOR_SCRATCH_MAX_MB=${CURATOR_SCRATCH_MAX_MB:-1024}
     volumes:
       - curiarium_storage:/app/storage
       - curiarium_db:/app/data
       - ${IMPORT_MOUNT_PATH_HOST:-./imports}:/imports:ro
+    # A spill buffer for ONE large archive member, deleted in a `finally` block.
+    # tmpfs keeps it off the library volume: the default `/tmp` is fine, but this
+    # makes the bound explicit and RAM-backed.
+    tmpfs:
+      - /tmp/curiarium-curator
     ports:
       - "${API_PORT:-8000}:8000"
 

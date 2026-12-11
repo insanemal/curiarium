@@ -11,7 +11,11 @@ from pathlib import Path
 import pytest
 from sqlalchemy import create_engine
 
-from migrations import MIGRATIONS, applied_migrations, run_migrations
+from migrations import MIGRATIONS, Migration, applied_migrations, run_migrations
+
+# Migration 21 is a later append (`Mf-s1e4`); this module still tests ONLY the
+# ledger through 20, so the version it asserts is the tail AS OF 020.
+THROUGH_020: list[Migration] = [m for m in MIGRATIONS if m.version <= 20]
 
 EXPECTED_TABLES = {
     "curator_measure",
@@ -58,10 +62,10 @@ def _tables(engine) -> set[str]:
 
 
 def test_migration_020_appends_four_tables_with_the_columns_the_cache_reads(database) -> None:
-    assert MIGRATIONS[-1].version == 20
-    assert MIGRATIONS[-1].name == "curator_cache"
+    assert THROUGH_020[-1].version == 20
+    assert THROUGH_020[-1].name == "curator_cache"
 
-    assert run_migrations(database) == 20
+    assert run_migrations(database, migrations=THROUGH_020) == 20
     with database.connect() as conn:
         for table, columns in EXPECTED_COLUMNS.items():
             actual = {str(row[1]) for row in conn.exec_driver_sql(f"PRAGMA table_info({table})")}
@@ -87,9 +91,9 @@ def test_migration_020_creates_the_indexes_the_pass_queries(database) -> None:
 
 
 def test_migration_020_is_idempotent_and_returns_twenty_again(database) -> None:
-    assert run_migrations(database) == 20
+    assert run_migrations(database, migrations=THROUGH_020) == 20
     before = applied_migrations(database)
-    assert run_migrations(database) == 20
+    assert run_migrations(database, migrations=THROUGH_020) == 20
     assert applied_migrations(database) == before
     assert _tables(database) >= EXPECTED_TABLES
 

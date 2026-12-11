@@ -422,6 +422,13 @@ note-free creatable row, because a git shape that only the host CLI can score is
 a shape CI cannot defend. The real library's labels stay host-CLI-only: that
 replay needs the mounted library, so it is unchanged.
 
+Host development needs `bsdtar` (Debian/Ubuntu: `apt install libarchive-tools`) for
+`.7z`/`.rar` fixtures and real-archive work. The `.7z` reader falls back to the
+pip-installed `py7zr`, but `.rar` has no fallback, so a host without libarchive
+records `no-backend` for RAR rather than failing. The API image ships
+`libarchive-tools` in its `base` stage, next to `git`, so the test stages see it
+(`curiarium/api/tests/test_archive_readers_image.py`).
+
 The engine's `MODEL_EXTS` used to be a DELIBERATE superset of the API's table: a
 proposal may name a payload no importer accepts, which is what these proposals
 are for. Since `Mf-4yp4` the app imports every suffix the engine counts, so the

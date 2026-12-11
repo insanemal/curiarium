@@ -43,10 +43,20 @@ services:
       - OIDC_EDITOR_GROUPS=${OIDC_EDITOR_GROUPS:-}
       - OIDC_ADMIN_GROUPS=${OIDC_ADMIN_GROUPS:-}
       - OIDC_DEFAULT_ROLE=${OIDC_DEFAULT_ROLE:-viewer}
+      # The Curator's bounded spill space (Mf-s1e4): one large archive member at a
+      # time, deleted in a `finally`. Forwarded so a local run can point it at a
+      # tmpfs; the boot guard refuses a path inside the library or its thumbs.
+      - CURATOR_SCRATCH_DIR=${CURATOR_SCRATCH_DIR:-/tmp/curiarium-curator}
+      - CURATOR_SCRATCH_MAX_MB=${CURATOR_SCRATCH_MAX_MB:-1024}
     volumes:
       - ./data/storage:/app/storage
       - ./data/db:/app/data
       - ./api:/app
+    # A spill buffer for ONE large archive member, deleted in a `finally` block.
+    # tmpfs keeps it off the library volume: the default `/tmp` is fine, but this
+    # makes the bound explicit and RAM-backed.
+    tmpfs:
+      - /tmp/curiarium-curator
   web:
     build: ./web
     ports:

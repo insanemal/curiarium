@@ -147,6 +147,12 @@ NEW_KEYS: set[str] = {
     "OIDC_EDITOR_GROUPS",
     "OIDC_ADMIN_GROUPS",
     "OIDC_DEFAULT_ROLE",
+    # Curator scratch space (Mf-s1e4). Both are forwarded by the deploy manifest
+    # with fallbacks equal to config.py, documented in .env.example and given a
+    # CONFIGURATION.md row; listing them here is what makes those three checks
+    # run rather than trusting the derivation test alone.
+    "CURATOR_SCRATCH_DIR",
+    "CURATOR_SCRATCH_MAX_MB",
 }
 
 PYTHON_SOURCES = ("config.py", "auth.py", "db.py", "main.py", "import_resolvers.py")
