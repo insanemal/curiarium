@@ -175,6 +175,22 @@ the rows holding a spelling before the winner takes it, because choosing the los
 spelling as the surviving name used to collide on the unique `canonical_name` index in
 one flush.
 
+**Undoing a batch that CREATED a pointed-at maker is a skip, not a 500.** The mirror
+of the merge case: when a later batch adds a system naming a maker an earlier batch
+created, undoing that earlier batch deletes the maker under a row that still
+references it. `system.maker_id` carries no `ON DELETE`, and the failure lands at the
+undo's own commit — outside every per-entry guard — so the whole report was lost to
+`sqlalchemy.exc.IntegrityError (sqlite3.IntegrityError) FOREIGN KEY constraint failed`
+on `DELETE FROM maker`, and `POST /curator/vocabulary/undo` answered 500 instead of
+the documented skip. The undo now asks which systems point at a maker before removing
+it, and reports exactly one skipped entry instead: the maker stays, `restored` is 0,
+and that entry's reason names the systems holding it — `the system 'Kestrel Grid'
+still points at it, so the maker cannot be removed` — because `VocabularyUndoSkipOut`
+carries only `id` and `reason` and a field of its own would be dropped on the wire.
+The block is a fact about the library at that moment, not a permanent one: undoing the
+system's batch first lets the maker's batch undo cleanly afterwards. A created SYSTEM
+row stays unguarded, because nothing in the schema references `system.id`.
+
 **The review screen states both.** The Name cell reads `Moth Studio (2 spellings)`,
 and the Suggested tab carries a "Possible duplicate names" panel with both spellings,
 both witness counts, the server's reason, what a confirm would propose, and `Accept`

@@ -145,6 +145,43 @@ def test_a_bulk_confirm_is_undone_by_its_batch(client: TestClient) -> None:
     assert after["counts"]["confirmed"] == 2
 
 
+def test_undoing_a_batch_that_created_a_pointed_at_maker_is_a_200_naming_the_system(
+    client: TestClient,
+) -> None:
+    """The reported symptom is HTTP: 500 -> 200 with the reason intact on the wire.
+
+    `system.maker_id` is a FOREIGN KEY with no `ON DELETE`, so the service's own guard
+    is what turns "this maker cannot go" into a skip. The reason has to SURVIVE
+    `VocabularyUndoSkipOut` too - that model carries exactly `id` and `reason`, so the
+    system's name lives inside the reason text and nowhere else. A skip whose reason
+    is dropped by the response model tells the operator nothing.
+
+    Mutation: without the service guard this route answers 500
+    (`IntegrityError: FOREIGN KEY constraint failed`), which is what it did before.
+    """
+    maker = decide(client, {"action": "add", "kind": "maker", "canonical_name": KESTREL})
+    decide(client, {
+        "action": "add", "kind": "system", "canonical_name": "Kestrel Grid",
+        "maker": KESTREL,
+    })
+
+    undone = client.post(
+        "/curator/vocabulary/undo", json={"batch": maker["batch"]}, headers=headers(client)
+    )
+    assert undone.status_code == 200, undone.text
+    body = undone.json()
+    assert body["restored"] == 0, "the maker was not removed, so nothing was restored"
+    assert len(body["skipped"]) == 1
+    assert "Kestrel Grid" in body["skipped"][0]["reason"], (
+        "the reason names the system holding the maker, and it survived the response model"
+    )
+
+    after = client.get("/curator/vocabulary", headers=headers(client)).json()
+    assert KESTREL in {row["canonical_name"] for row in after["makers"]}, (
+        "the maker is still in the library"
+    )
+
+
 def test_a_system_records_and_reads_back_the_maker_that_publishes_it(
     client: TestClient,
 ) -> None:
