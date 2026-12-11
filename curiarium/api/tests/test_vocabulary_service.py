@@ -951,6 +951,98 @@ def test_an_undo_that_cannot_restore_the_loser_leaves_the_system_where_the_merge
         )
 
 
+def test_an_undo_that_cannot_remove_a_created_maker_names_the_system_holding_it() -> None:
+    """A created maker is not removed while a system outside the batch names it.
+
+    The MIRROR of the re-point case above. `system.maker_id` is a FOREIGN KEY with no
+    `ON DELETE` and this connection runs with `PRAGMA foreign_keys=ON`, so a maker a
+    later batch's system points at blows up at the undo's OWN `session.commit()`,
+    outside every per-entry guard - and the operator's undo is a 500 instead of a skip
+    that says which row holds the maker.
+
+    Mutation: delete the created maker without asking who points at it and this test
+    raises `IntegrityError: FOREIGN KEY constraint failed`, which is the 500 the skip
+    report exists to replace.
+    """
+    maker = _decide({"action": "add", "kind": "maker", "canonical_name": KESTREL})
+    maker_id = maker["changed"][0]["id"]
+    system_batch = _decide({
+        "action": "add", "kind": "system", "canonical_name": GRID, "maker": KESTREL,
+    })["batch"]
+    system_id = _row_id("system", GRID)
+
+    with Session(engine) as session:
+        blocked = vocabulary_service.undo(session, _ctx(), maker["batch"], actor="operator")
+    assert blocked["restored"] == 0, "nothing was removed, so nothing counts as restored"
+    assert len(blocked["skipped"]) == 1, "one entry was skipped: the maker this batch created"
+    skip = blocked["skipped"][0]
+    assert skip["id"] == maker_id
+    assert GRID in skip["reason"], (
+        "the skip reason names the system holding the maker, because `VocabularyUndoSkipOut` "
+        "carries only `id` and `reason`"
+    )
+    assert "still points at it" in skip["reason"], "every skip says why"
+
+    with Session(engine) as session:
+        assert session.get(models.VocabularyMaker, maker_id) is not None, (
+            "the maker stays: a skip is a report, never a half-delete"
+        )
+        assert session.get(models.VocabularySystem, system_id).maker_id == maker_id, (
+            "the association was never touched"
+        )
+
+    with Session(engine) as session:
+        assert vocabulary_service.undo(
+            session, _ctx(), system_batch, actor="operator"
+        )["restored"] == 1, "undoing the system's batch first releases the maker"
+    with Session(engine) as session:
+        assert vocabulary_service.undo(
+            session, _ctx(), maker["batch"], actor="operator"
+        )["restored"] == 1
+    with Session(engine) as session:
+        assert session.get(models.VocabularyMaker, maker_id) is None, (
+            "the block is a fact about the library at that moment, not a permanent one"
+        )
+
+
+def test_an_undo_that_cannot_remove_a_created_maker_names_every_system_holding_it() -> None:
+    """Several dependents are ONE skip whose reason lists them in id order.
+
+    The operator is removing a row, not three of them, so the report stays one entry -
+    and it has to name every system holding it, or the operator fixes one and walks
+    into the same refusal again. Id order is what makes that list stable between two
+    reads of the same library.
+
+    Mutation: write the reason with an unordered set (or only the first dependent) and
+    the operator cannot tell from the answer what has to move first.
+    """
+    maker = _decide({"action": "add", "kind": "maker", "canonical_name": KESTREL})
+    maker_id = maker["changed"][0]["id"]
+    for name in (GRID, "Kestrel Vault"):
+        _decide({
+            "action": "add", "kind": "system", "canonical_name": name, "maker": KESTREL,
+        })
+    first_id = _row_id("system", GRID)
+    second_id = _row_id("system", "Kestrel Vault")
+    assert first_id < second_id, "the systems were created in id order"
+
+    with Session(engine) as session:
+        blocked = vocabulary_service.undo(session, _ctx(), maker["batch"], actor="operator")
+    assert blocked["restored"] == 0
+    assert len(blocked["skipped"]) == 1, (
+        "the operator removes one row, so the answer reports one skip"
+    )
+    skip = blocked["skipped"][0]
+    assert skip["id"] == maker_id
+    assert skip["reason"] == (
+        f"the systems '{GRID}', 'Kestrel Vault' still point at it, so the maker cannot be removed"
+    ), "both dependents named, in creation order, with the plural wording"
+    with Session(engine) as session:
+        assert session.get(models.VocabularyMaker, maker_id) is not None, (
+            "the maker stays while any system points at it"
+        )
+
+
 def test_merging_onto_a_spelling_the_loser_holds_does_not_collide() -> None:
     """The surviving row takes its new spelling only AFTER the loser is deleted.
 

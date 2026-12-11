@@ -116,6 +116,35 @@ def _evidence(row) -> List[dict]:
     return [entry for entry in parsed if isinstance(entry, dict)]
 
 
+def _systems_pointing_at(session: Session, maker_id: int) -> List[models.VocabularySystem]:
+    """Every system row whose `maker_id` is this maker, in id order.
+
+    `system.maker_id` is a FOREIGN KEY with no `ON DELETE`, so a maker one of these
+    rows points at cannot be deleted at all: the statement reaches the commit and the
+    connection (`PRAGMA foreign_keys=ON`) refuses it. A caller about to remove a maker
+    asks here first, so the refusal becomes a report instead of a failed batch.
+    """
+    return list(session.exec(
+        select(models.VocabularySystem)
+        .where(models.VocabularySystem.maker_id == maker_id)
+        .order_by(models.VocabularySystem.id)
+    ).all())
+
+
+def _points_at_the_maker(dependents: Sequence[models.VocabularySystem]) -> str:
+    """Why a maker cannot be removed, naming the systems that still point at it.
+
+    `VocabularyUndoSkipOut` carries exactly `id` and `reason`, so the dependent
+    system's NAME has to live inside the reason: a field of its own would be dropped
+    on the wire, and the operator would be told a row was skipped without being told
+    which one holds it.
+    """
+    names = ", ".join(f"'{row.canonical_name}'" for row in dependents)
+    if len(dependents) == 1:
+        return f"the system {names} still points at it, so the maker cannot be removed"
+    return f"the systems {names} still point at it, so the maker cannot be removed"
+
+
 def fold(name: str) -> str:
     """The engine's ONE normaliser, so a key here and a key there cannot disagree.
 
@@ -1187,6 +1216,10 @@ def undo(session: Session, ctx: Optional[audit.AuditContext], batch: str, *,
     guard, and the operator gets a 500 instead of an answer. So an association whose
     maker is missing is SKIPPED AND REPORTED like every other unrestorable entry, and
     the system keeps pointing at the winner that still exists.
+
+    A CREATED row carries the mirror constraint: a maker this batch created cannot be
+    removed while a system outside the batch points at it, so that too is a skip that
+    names the system holding it rather than a delete that fails the whole undo.
     """
     events = session.execute(
         text(
@@ -1234,6 +1267,24 @@ def undo(session: Session, ctx: Optional[audit.AuditContext], batch: str, *,
                 row = session.get(_model(created_kind), created.get("id")) if created else None
                 if row is None:
                     continue
+                # The MIRROR of the re-point guard below: a row this batch CREATED
+                # may not be removed while a row OUTSIDE the batch points at it.
+                # `system.maker_id REFERENCES maker(id)` carries no `ON DELETE` and
+                # this connection runs with `PRAGMA foreign_keys=ON`, so deleting a
+                # maker a system still names fails the WHOLE undo - measured at this
+                # tree's final `session.commit()`, outside this loop's per-entry guard,
+                # with `IntegrityError: FOREIGN KEY constraint failed` on `DELETE FROM
+                # maker`, which is the 500 this skip report exists to replace. A
+                # created SYSTEM row stays unguarded: nothing in the schema references
+                # `system.id`.
+                if created_kind == "maker":
+                    dependents = _systems_pointing_at(session, int(row.id or 0))
+                    if dependents:
+                        skipped.append({
+                            "id": int(created.get("id") or 0),
+                            "reason": _points_at_the_maker(dependents),
+                        })
+                        continue
                 if row.status == created.get("status") and _aliases(row) == list(
                     created.get("aliases") or []
                 ):
