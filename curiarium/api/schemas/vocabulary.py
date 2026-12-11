@@ -89,8 +89,9 @@ class VocabularyRowOut(BaseModel):
   decided_by: Optional[str] = None
   decided_at: Optional[str] = None
   impact: VocabularyImpactEntryOut
-  # Required: every row carries one. The hint is computed on read from the canonical
-  # name and the EFFECTIVE lexicon, never stored.
+  # Required: every row carries one. The hint is computed on read from the row's
+  # SUGGESTION key (`vocab_key` of the canonical name) and the EFFECTIVE lexicon, so
+  # one name has one score whichever of its spellings won the witness count.
   signpost: VocabularySignpostOut
 
 

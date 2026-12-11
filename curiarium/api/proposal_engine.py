@@ -3895,11 +3895,14 @@ def vocab_key(name: str) -> str:
     typo for a letter in the name of a COMPANY; it is a number in the name of a
     release.
 
-    Three things use this key and no more: the `maker_vocabulary` suggestions
-    collapse, the suggestion-row identity in `vocabulary_service` (which is where the
-    rename/add duplicate checks and a refused pair's key live, all of them suggestion
-    facts), and the similarity keys. Everything that decides WHERE a row goes keeps
-    reading `fold_name`.
+    Four things use this key: the `maker_vocabulary` suggestions collapse, the
+    suggestion-row identity in `vocabulary_service` (which is where the rename/add
+    duplicate checks and a refused pair's key live, all of them suggestion facts), the
+    similarity keys, and the `signpost` ANNOTATION a review row is read with - the last
+    of them read-only, but the reason it belongs here is the reason the first three do:
+    a row's identity IS its vocab key, so its rank has to be a fact about the NAME and
+    not about which of its spellings won the witness count. Everything that decides
+    WHERE a row goes keeps reading `fold_name`.
 
     Idempotent and lossless: `vocab_key(vocab_key(x)) == vocab_key(x)` because the
     fold only ever produces letters, and the original spelling is never discarded -

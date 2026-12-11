@@ -3,8 +3,9 @@
 Two key spaces live in the engine and this file is the boundary between them:
 
 * `vocab_key(name)` is the SUGGESTION key - `fold_name` plus the leet fold, and nothing
-  else. It is used by exactly three things: the `maker_vocabulary` suggestions collapse,
-  the suggestion-row identity in `vocabulary_service`, and the similarity keys;
+  else. It is used by four things: the `maker_vocabulary` suggestions collapse, the
+  suggestion-row identity in `vocabulary_service`, the similarity keys, and the
+  `signpost` annotation a review row is read with;
 * `fold_name(name)` is the PLACEMENT key - `LibraryVocabulary`, `placement()` and every
   rule that decides where a row goes - and it is UNCHANGED, byte for byte.
 

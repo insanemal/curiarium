@@ -598,6 +598,45 @@ def test_two_spellings_of_one_folded_name_become_one_row_with_the_other_as_an_al
     assert rows[0]["status"] == "suggested"
 
 
+def test_a_row_is_annotated_under_the_same_key_that_ranked_it() -> None:
+    """ONE name carries ONE signpost score, whichever surface asks.
+
+    The batch's two halves meet on the row this file writes. `Mf-1j77` computes the
+    annotation on READ; `Mf-qkkg` made the row's identity `vocab_key`, so the row's
+    NAME is its suggestion key and its rank must be a function of that name - not of
+    the spelling that won the witness count. Annotating the row in fold space instead
+    gave one name two scores: the engine ranked `W0RKS Lantern` as `starts_with:
+    works` and the queue told the operator "No signpost either way (0)", because
+    `w0rks` is not a lexicon word. The queue's default `Rank` order sorts on the
+    SERVED number, so the two disagreeing orders were the operator's first sight of it.
+
+    Pinned as an EQUALITY between the two surfaces, never as a literal score, so an
+    edit to the lexicon cannot break this test - and `starts_with` is asserted to be
+    present, so a tree whose leet spelling did not reach a signpost word would fail
+    here rather than pass by accident.
+
+    Mutation: annotate the row with `fold()` and one name carries two scores.
+    """
+    root = Path(db.STORAGE)
+    for index in (1, 2, 3):
+        _drop(root, "W0RKS", f"Lantern {index}")
+
+    walk = proposal_engine.maker_vocabulary(proposal_engine.scan_levels(str(root)))
+    assert len(walk["suggestions"]) == 1, "one drop family is one suggestion"
+    key, record = next(iter(walk["suggestions"].items()))
+    assert record["signpost"]["starts_with"] is not None, "the leet word is a signpost"
+
+    _suggest()
+    with Session(engine) as session:
+        rows = vocabulary_service.list_rows(session)["makers"]
+    assert len(rows) == 1
+    row = rows[0]
+    assert vocabulary_service.vocab_key(row["canonical_name"]) == key
+    assert row["signpost"] == record["signpost"], (
+        "the rank the queue shows is the rank the queue sorted by"
+    )
+
+
 def test_a_confirmed_row_is_never_absorbed_by_its_folded_twin() -> None:
     """AC-7: a DECIDED row is not a suggestion's to rewrite - the upsert declines whole.
 

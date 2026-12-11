@@ -30,10 +30,12 @@ Three invariants that the tests pin, and that a change here must not break:
    PLACEMENT key (`LibraryVocabulary.makers`/`systems`/`rejected`/`aliases`,
    `placement()`, every rule that decides where a file goes) and a leet fold in it
    would collide `Bot 1` with `Bot L` inside product and part names. `vocab_key()` is
-   the SUGGESTION key - the fold plus the leet fold - and it is used by exactly three
-   things: the engine's suggestions collapse, suggestion-row identity here (the
-   duplicate checks and a refused pair's key included), and the similarity keys. A
-   row is keyed by the second; a decision is made in the first.
+   the SUGGESTION key - the fold plus the leet fold - and it is used by four things:
+   the engine's suggestions collapse, suggestion-row identity here (the duplicate
+   checks and a refused pair's key included), the similarity keys, and the `signpost`
+   annotation a row is read with (read-only: a row's identity is its vocab key, so its
+   rank is a fact about the NAME, not about the spelling that won the witness count).
+   A row is keyed by the second; a decision is made in the first.
 
 A fresh database has zero makers and zero systems. Nothing here seeds one: the
 operator's own names are ordinary rows, added by them.
@@ -348,9 +350,15 @@ def row_out(
     and never see it again. `makers_by_id` is passed in by `list_rows` (one query per
     list) and omitted by the decision path, which re-reads nothing.
 
-    The `signpost` annotation is computed ON READ from the canonical name and the
-    EFFECTIVE lexicon, so there is no column, no migration and no walk; a word list
-    change is visible on the next GET without touching a row.
+    The `signpost` annotation is computed ON READ from the row's SUGGESTION key -
+    `vocab_key(canonical_name)` - and the EFFECTIVE lexicon, so there is no column, no
+    migration and no walk; a word list change is visible on the next GET without
+    touching a row. The key is the row's own IDENTITY (a suggestion row is keyed by
+    `vocab_key`), and that is what keeps one name to one score: annotating in fold
+    space instead gave `W0RKS Lantern` a `0` here while the engine ranked the very same
+    name `starts_with: works`, so the queue's default `Rank` order contradicted the
+    order `suggest()` wrote. A rank is a fact about the NAME, not about the spelling
+    that won the witness count.
     """
     hints = effective_signposts() if signposts is None else signposts
     maker_name: Optional[str] = None
@@ -371,7 +379,7 @@ def row_out(
         "impact": impact or {"kind": kind, "name": row.canonical_name,
                              "rows": 0, "moves": 0, "bytes": 0},
         "signpost": proposal_engine.signpost_annotation(
-            fold(row.canonical_name).split(), hints
+            vocab_key(row.canonical_name).split(), hints
         ),
     }
     if kind == "system" and row.maker_id:

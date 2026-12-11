@@ -62,7 +62,8 @@ archive.
 **The annotation is a row FIELD, not a sixth evidence kind.** Every `GET
 /curator/vocabulary` row now carries `signpost` — `points`, `ends_with`,
 `starts_with`, `part_words`, `operator_words`, `category` — computed on READ from the
-canonical name and the effective lexicon, so there is no column, no migration (schema
+row's suggestion key (`vocab_key` of the canonical name) and the effective lexicon, so
+there is no column, no migration (schema
 stays 22) and no walk. The closed evidence enum stays closed: it says where a name was
 SEEN, and a hint is not a sighting. The web client composes the English
 (`signpostHint`), so the API and the screen cannot disagree about wording.
@@ -88,9 +89,13 @@ byte. That is deliberate: `_vendor_key` keys placement — `LibraryVocabulary.ma
 /`systems`/`rejected`/`aliases`, `_variant_reason`, `placement_variants`,
 `placement()` — and a `1→l` there would collide `Bot 1` with `Bot L` and `Wave 5`
 with `Wave S` inside product and part names, across every placement rule. The fold
-is used by exactly three things, all of them on the suggestion surface: the
+is used by four things, all of them on the suggestion surface: the
 `suggestions` collapse, the suggestion ROW identity (which is also where the
-duplicate checks and a refused pair's key come from), and the similarity keys. `makers` and `candidates` are built in fold space
+duplicate checks and a refused pair's key come from), the similarity keys, and the
+`signpost` annotation a row is read with. That fourth one is what keeps ONE name to ONE
+score: a row's identity IS its vocab key, so ranking it in fold space gave `W0RKS
+Lantern` a `0` on the wire while the engine ranked the same name `starts_with: works`,
+and the queue's default `Rank` order sorts on the served number. `makers` and `candidates` are built in fold space
 and are byte-identical to before, so `placement()` cannot move a row because of this
 release.
 
