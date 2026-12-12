@@ -136,11 +136,19 @@ export function operationActionLabel(action: string): string {
   }
 }
 
-/** One file the plan would leave out: the server's path and the server's own
- *  reason beside it, VERBATIM. The client decided no exclusion, so it writes no
- *  words for one - a reason paraphrased here would drift from the sentence the
- *  plan actually carries. */
+/** One group of files the plan would leave out, as ONE line: the server's path
+ *  and its own reason beside it, VERBATIM. The client decided no exclusion, so
+ *  it writes no words for one - a reason paraphrased here would drift from the
+ *  sentence the plan actually carries. That the reason is the server's and is
+ *  path-free on purpose is what lets identical reasons collapse into one
+ *  counted line: the members live in a data attribute, not in this sentence.
+ *  A missing or 1 count reads as one row, so an older API's entry (and a
+ *  singleton) still reads `path: reason` byte for byte. */
 export function excludedLine(entry: OperationExcluded): string {
+  const count = entry.count ?? 1;
+  if (count > 1) {
+    return `${count} rows: ${entry.reason}`;
+  }
   return `${entry.path}: ${entry.reason}`;
 }
 

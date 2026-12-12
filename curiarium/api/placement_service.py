@@ -29,9 +29,41 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from sqlmodel import Session
 
+import bundle_service
 import curator_cache
 import proposal_engine
 import vocabulary_service
+
+# What a cached row with no usable facts actually is. Four states, and only the
+# last is a fault: a row inside its own bundle's tree is not a placement
+# candidate at all, a row the pass never measured (or cut off at a budget) is
+# waiting for a pass, and only a stored payload this module cannot read is
+# broken. `operations_service` owns every sentence; these names are the
+# discriminator it branches on.
+STATE_DECIDED = "decided"
+STATE_NOT_CANDIDATE = "not-candidate"
+STATE_NEVER_MEASURED = "never-measured"
+STATE_UNREADABLE = "unreadable"
+
+# The engine's readings for a row that is deliberately not a placement
+# candidate: a member of a bundle's tree, a nested duplicate, a container rule
+# row, the app's own drop zone, and the archive shapes whose zips are their own
+# rows. `truncated` is NOT here (the pass stopped before measuring) and neither
+# is `unreadable-archive` (the one reading that is a real fault).
+NOT_CANDIDATE_READINGS = frozenset(
+    {
+        bundle_service.REFUSAL_MEMBER_OF_BUNDLE,
+        bundle_service.REFUSAL_NESTED_MEMBER,
+        bundle_service.REFUSAL_CONTAINER,
+        bundle_service.REFUSAL_DUPLICATE,
+        bundle_service.REFUSAL_TWIN_CONSUMED,
+        bundle_service.REFUSAL_TWIN_UNVERIFIED,
+        bundle_service.REFUSAL_LEAVE,
+        bundle_service.REFUSAL_ARCHIVE_ONLY,
+        bundle_service.REFUSAL_ARCHIVE_LEAVE,
+        bundle_service.REFUSAL_IMPORT_AREA,
+    }
+)
 
 
 def _fold(name: str) -> str:
@@ -228,11 +260,22 @@ def _fold_path(path: str, scope: str) -> str:
 class CachedDecision:
     """One cached row's placement answer, in the shape a planner may act on.
 
-    `decision` is the engine's own dict, unmodified; `error` is set INSTEAD when the
-    row cannot be decided from what the Curator stored. A row that is in the cache
-    is always in the answer, with one or the other - unlike `_decide_all`, which
-    swallows a broken row because a preview must never blank. A planner has to
-    REFUSE such a row by name, so silence is not an option here.
+    `decision` is the engine's own dict, unmodified, and `state` says what the row
+    IS when it carries no usable facts:
+
+    * `STATE_DECIDED` - the engine decided the row from stored facts;
+    * `STATE_NOT_CANDIDATE` - deliberately not a placement candidate: inside its
+      own bundle's tree, a container rule row, the import area, an archive;
+    * `STATE_NEVER_MEASURED` - the pass stored no facts for the row, or stopped at
+      a budget before measuring it;
+    * `STATE_UNREADABLE` - a stored payload this module cannot read.
+
+    Only `STATE_UNREADABLE` sets `error`, and only it is a fault; `reading` is the
+    pass's own word for the row, kept so a caller can tell the states apart
+    without re-parsing the decision. A row that is in the cache is always in the
+    answer, whatever its state - unlike `_decide_all`, which swallows a broken row
+    because a preview must never blank. A planner has to REFUSE such a row by
+    name, so silence is not an option here.
     """
 
     path: str
@@ -242,9 +285,31 @@ class CachedDecision:
     promoted: bool = False
     suggestion: Optional[str] = None
     in_place: bool = False
+    state: str = STATE_DECIDED
+    reading: Optional[str] = None
 
 
-def _answer(path: str, decision: dict, walk: Dict[str, dict]) -> CachedDecision:
+def _refused_state(decision: dict, reading: Optional[str]) -> Tuple[str, Optional[str]]:
+    """NO usable facts: not a candidate, never measured, or genuinely unreadable."""
+    # The READING is checked before the archive kind: a `.zip` no reader could open
+    # is stored as an archive row with `unreadable-archive` and no facts, and that
+    # row is the one genuine fault here - not an ordinary archive that is simply
+    # not a placement candidate.
+    if reading == bundle_service.REFUSAL_UNREADABLE_ARCHIVE:
+        return STATE_UNREADABLE, "the archive could not be read"
+    if decision.get("archive_only") or decision.get("kind") == "archive":
+        return STATE_NOT_CANDIDATE, None
+    if reading in NOT_CANDIDATE_READINGS:
+        return STATE_NOT_CANDIDATE, None
+    # No facts were stored for this row, so "not measured" is the honest answer:
+    # `truncated` is a pass that stopped early, and an absent or unknown reading is
+    # a stub written before the row was ever decided.
+    return STATE_NEVER_MEASURED, None
+
+
+def _answer(
+    path: str, decision: dict, walk: Dict[str, dict], *, reading: Optional[str]
+) -> CachedDecision:
     """One decided row. `promoted` and `suggestion` are two DIFFERENT key spaces."""
     maker = decision.get("maker") or None
     promoted = bool(maker) and proposal_engine.fold_name(maker) in (walk.get("makers") or {})
@@ -255,6 +320,8 @@ def _answer(path: str, decision: dict, walk: Dict[str, dict]) -> CachedDecision:
         promoted=promoted,
         suggestion=vocabulary_service.vocab_key(maker) if maker else None,
         in_place=int(decision.get("moves") or 0) == 0,
+        state=STATE_DECIDED,
+        reading=reading,
     )
 
 
@@ -268,18 +335,48 @@ def _answers(session: Session, only: Optional[str] = None) -> Dict[str, CachedDe
     library = vocabulary_service.load(session)
     tunables = vocabulary_service.tunables(session)
     pairs: List[Tuple[str, object]] = []
-    broken: Dict[str, str] = {}
+    readings: Dict[str, Optional[str]] = {}
+    states: Dict[str, CachedDecision] = {}
     for row in cached_rows(session, ""):
         path = str(row.get("path") or "")
         decision = _decision(row)
         if decision is None:
-            broken[path] = "the cached decision is not a JSON object"
+            states[path] = CachedDecision(
+                path=path,
+                state=STATE_UNREADABLE,
+                error="the cached decision is not a JSON object",
+            )
             continue
-        facts = curator_cache.facts_from_json(decision.get("facts"))
+        reading = decision.get("reading")
+        payload = decision.get("facts")
+        facts = None
+        # An ABSENT payload is a refusal a pass wrote, not a fault: only a payload
+        # that is present and cannot be read names an unreadable row.
+        unreadable = False
+        if payload is not None and not isinstance(payload, dict):
+            unreadable = True
+        elif payload is not None:
+            try:
+                facts = curator_cache.facts_from_json(payload)
+            except (TypeError, ValueError):
+                # Shaped like facts, but this build cannot build the bag back.
+                unreadable = True
+        if unreadable:
+            states[path] = CachedDecision(
+                path=path,
+                state=STATE_UNREADABLE,
+                error="the cached facts are unreadable",
+                reading=reading,
+            )
+            continue
         if facts is None or not hasattr(facts, "children"):
-            broken[path] = "the cached facts are unreadable"
+            state, error = _refused_state(decision, reading)
+            states[path] = CachedDecision(
+                path=path, state=state, error=error, reading=reading
+            )
             continue
         pairs.append((path, facts))
+        readings[path] = reading
     # The listing is built from EVERY cached row even when one row is asked for:
     # `_sibling_run` corroborates a row against the entries beside it, and a
     # one-row listing would silently answer a different question.
@@ -302,14 +399,14 @@ def _answers(session: Session, only: Optional[str] = None) -> Dict[str, CachedDe
             )
         except Exception as exc:  # noqa: BLE001 - the row is refused BY NAME below
             answers[path] = CachedDecision(
-                path=path, error=f"{type(exc).__name__}: {exc}"
+                path=path, state=STATE_UNREADABLE, error=f"{type(exc).__name__}: {exc}"
             )
             continue
-        answers[path] = _answer(path, decision, walk)
-    for path, why in broken.items():
+        answers[path] = _answer(path, decision, walk, reading=readings[path])
+    for path, answer in states.items():
         if only is not None and path != only:
             continue
-        answers[path] = CachedDecision(path=path, error=why)
+        answers[path] = answer
     return answers
 
 

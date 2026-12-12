@@ -53,11 +53,19 @@ export type OperationCover = {
   reason: string;
 };
 
-/** One file the plan would leave out, and the server's own reason - rendered
- *  verbatim, because the client did not decide the exclusion. */
+/** One group of files the plan would leave out, and the server's own reason -
+ *  rendered verbatim, because the client did not decide the exclusion. Identical
+ *  reasons are ONE entry: `count` is how many rows the group holds and `paths`
+ *  names every one of them, while `path` is the group's first path and `reason`
+ *  is the path-free reason the whole group shares. The server guarantees
+ *  `count === paths.length`, singletons included. Both keys are OPTIONAL because
+ *  a client built against an older API receives neither, and a missing `count`
+ *  reads as one row - never as zero. */
 export type OperationExcluded = {
   path: string;
   reason: string;
+  count?: number;
+  paths?: string[];
 };
 
 /** One member of an archive the plan read: its path, its bytes, and the
@@ -83,6 +91,14 @@ export type OperationPlacement = {
   moves: number;
   stays: number;
   refused: number;
+  /** How many cached rows are not placement candidates at all - a member of a
+   *  bundle's own tree, the import area, a container rule row, an archive. That
+   *  is a third fact beside `refused` and `stays`, not a synonym for either: the
+   *  row was never a question. Optional for the same reason as `by_role`: a
+   *  client built against an older API sends neither the key nor a placement,
+   *  and a missing count reads as no not-candidate rows, never as a fabricated
+   *  number. */
+  not_candidates?: number;
   folders: string[];
   sentence: string;
   nothing_reason: string | null;

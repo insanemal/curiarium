@@ -60,11 +60,24 @@
     "type": "object"
   },
   "OperationExcludedOut": {
-    "description": "One file or directory the plan leaves out, with a human reason.",
+    "description": "One reason a plan leaves rows out, grouped by that reason.\n\n`count`/`paths` are the grouping keys: identical reasons are collapsed into one\nline, `paths` lists every row in the group and `count == len(paths)` always.\n`path` is the group's first path, so a group of one keeps `path`/`reason`\nreading exactly as before. Both keys are filled in below, so every excluded row\non the wire carries them - including the workflows that never group.",
     "properties": {
+      "count": {
+        "default": 1,
+        "title": "Count",
+        "type": "integer"
+      },
       "path": {
         "title": "Path",
         "type": "string"
+      },
+      "paths": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "title": "Paths",
+        "type": "array"
       },
       "reason": {
         "title": "Reason",
@@ -245,7 +258,7 @@
     "type": "object"
   },
   "OperationPlacementOut": {
-    "description": "The placement half of a review: what filing these rows would do, and why.\n\n`moves`/`stays`/`refused` are COUNTS and `stay`/`unconfirmed` are the rows\nbehind two of them; `sentence` is the server's summary, rendered verbatim, and\n`nothing_reason` is non-null exactly when there is no work to approve - a plan\nthat cannot say why it moves nothing must not be served as an empty one.\n`folders` is the set of destination folders the moves would create.",
+    "description": "The placement half of a review: what filing these rows would do, and why.\n\n`moves`/`stays`/`refused` are COUNTS and `stay`/`unconfirmed` are the rows\nbehind two of them; `sentence` is the server's summary, rendered verbatim, and\n`nothing_reason` is non-null exactly when there is no work to approve - a plan\nthat cannot say why it moves nothing must not be served as an empty one.\n`folders` is the set of destination folders the moves would create.\n`not_candidates` counts the rows that are deliberately not placement candidates\n(inside their own bundle's tree), which is a different fact from `refused` and\nfrom `stays`.",
     "properties": {
       "archive_reads": {
         "$ref": "#/components/schemas/OperationPlacementArchiveReadsOut",
@@ -264,6 +277,11 @@
       },
       "moves": {
         "title": "Moves",
+        "type": "integer"
+      },
+      "not_candidates": {
+        "default": 0,
+        "title": "Not Candidates",
         "type": "integer"
       },
       "nothing_reason": {

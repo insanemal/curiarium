@@ -266,8 +266,16 @@ export default function OperationReview(props: Props): React.ReactElement {
           Nothing is excluded
         </span>
       ) : (
+        // One span per GROUP, never one per path: identical reasons are one
+        // counted line, and the group's members are reachable through the
+        // span's paths attribute rather than through a list in the sentence.
         review.excluded.map(entry => (
-          <span key={entry.path} className="review-detail-reason" {...flag("excluded")}>
+          <span
+            key={entry.path}
+            className="review-detail-reason"
+            {...flag("excluded")}
+            {...flagged("excluded-paths", (entry.paths ?? [entry.path]).join(" "))}
+          >
             {excludedLine(entry)}
           </span>
         ))

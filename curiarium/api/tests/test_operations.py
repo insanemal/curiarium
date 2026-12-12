@@ -476,10 +476,13 @@ def test_a_plan_excludes_a_file_that_already_belongs_to_another_project(
 
     review = plan_of(client)["review"]
 
+    excluded_path = sorted(asset.storage_path for asset in selected_assets())[0]
     assert review["excluded"] == [
         {
-            "path": sorted(asset.storage_path for asset in selected_assets())[0],
+            "path": excluded_path,
             "reason": "already a member of project 'Elsewhere'",
+            "count": 1,
+            "paths": [excluded_path],
         }
     ]
     assert review["members"] == 3
