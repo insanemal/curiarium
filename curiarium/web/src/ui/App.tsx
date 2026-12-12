@@ -231,7 +231,10 @@ export default function App() {
   const [projectsVersion, setProjectsVersion] = React.useState(0);
   const [health, setHealth] = React.useState<HealthInfo | null>(null);
   const [tokenTtl, setTokenTtl] = React.useState<number | null>(null);
-  const [sessionExpired, setSessionExpired] = React.useState(false);
+  // The expiry notice's latch. A ref, not state: a burst of 401s from one
+  // render pass reads the guard before React has committed a state update, so
+  // state would let every request in the burst announce the same expiry.
+  const sessionExpiredAnnounced = React.useRef(false);
   // SSO handoff. `ssoPending` starts true when the URL carries a handoff
   // fragment, so the gate below shows a placeholder instead of the login form
   // while the code is exchanged: the form must never flash.
@@ -306,17 +309,27 @@ export default function App() {
     }
     setToken(tok);
     setTokenTtl(ttl);
-    setSessionExpired(false);
+    // A new sign-in re-arms the notice.
+    sessionExpiredAnnounced.current = false;
   }, []);
 
   const handleUnauthorized = React.useCallback(() => {
-    if (sessionExpired) return;
+    // Read the witness before clearing it: whether a credential was ever held is
+    // what separates an expired session from a request that simply carried no
+    // token. A fresh browser's shell reads answer 401 with nothing stored, and
+    // the sign-in screen is already the answer to that - it is not an expiry.
+    const heldCredential = readToken() !== null || readRefreshToken() !== null;
+    // Bookkeeping happens either way: the dead credential must not be reused.
     clearToken();
     setToken(null);
     setTokenTtl(null);
-    setSessionExpired(true);
+    if (!heldCredential) return;
+    // One announcement per session: the ref is set before `notifyError` because
+    // the next 401 of the same burst reads it before React commits anything.
+    if (sessionExpiredAnnounced.current) return;
+    sessionExpiredAnnounced.current = true;
     notifyError("Your session has expired. Please sign in again.");
-  }, [sessionExpired]);
+  }, []);
 
   const identity = useSessionRole({ token, authRequired, onUnauthorized: handleUnauthorized });
   const role = identity.role;
@@ -687,7 +700,11 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [route.name, assetsVersion, projectsVersion, handleUnauthorized]);
+    // `token` is a dependency: the list is session-scoped, and a sign-in is the
+    // event that must make the shell read it again. It used to re-fire by
+    // accident, because `handleUnauthorized` changed identity on the expiry
+    // state - the callback is stable now, so the session has to be named.
+  }, [route.name, assetsVersion, projectsVersion, token, handleUnauthorized]);
 
   /** Retry the Projects index's read without bumping the grid's data versions. */
   const retryProjects = React.useCallback(() => {
@@ -722,6 +739,10 @@ export default function App() {
    */
   const refreshSession = React.useCallback(async (): Promise<RefreshOutcome> => {
     const refresh = readRefreshToken();
+    // "unauthorized" here means the session cannot be recovered - there is no
+    // refresh token to spend. Whether that is an *expiry* worth announcing is
+    // not decided here: `handleUnauthorized` classifies it by reading the
+    // credentials it was handed, which may be none at all.
     if (!refresh) return "unauthorized";
     try {
       const res = await refreshToken(refresh);
