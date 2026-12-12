@@ -101,7 +101,28 @@ folders"**, and its review sentence is generated so the counts and the reason ca
 drift apart: `N projects move, M stay, K refused - each refusal names the path and
 the reason it cannot move` (`_relocate_sentence` in `operations_service.py`). When
 nothing can be filed, the sentence says so instead, because "nothing to do" and
-"nothing permitted" are different facts.
+"nothing permitted" are different facts. A third sentence covers the rows that were
+never a question at all: `nothing to file: M row(s) are already where placement
+wants them; N row(s) are inside the project's own tree and are not filed separately`.
+
+**A cached row is in one of four states, and only one of them is a fault.**
+`placement_service.decisions()` answers every row the Curator has CACHED, and most
+rows in a real library carry no facts. `decided` is the ordinary answer. `not-candidate`
+is a row that is deliberately not a placement candidate — a member of a bundle's own
+tree, the import area, a container rule row, an archive — and it is counted in
+`placement.not_candidates`, apart from `refused` and from `stays`. `never-measured` is
+a row the pass has not measured, or stopped at a budget before measuring. Only
+`unreadable` is broken, and only it carries an error. The review says each of the
+three facts-less states in its own words — `inside the project's own tree, so it is
+not filed separately`, `the Curator has not measured this yet - run a pass`, and the
+old `the Curator stored facts this row cannot be decided from (…); the plan does not
+guess` — and those sentences name no path.
+
+**Identical reasons are one line, with a count.** `excluded[]` entries carry `count`
+and `paths`, and `count == len(paths)` always; `path` is the group's first path, so a
+group of one still reads `path: reason`. That is why the reasons are path-free: a
+sentence that named its own row could never group, and a bundle with six member rows
+would print six identical lines claiming the facts were unreadable.
 
 The project page shows the group tree and the file table (`ProjectTreePane`,
 `ProjectFilePane`), so you can see the interpretation as a structure and as a

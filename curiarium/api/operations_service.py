@@ -1085,12 +1085,20 @@ def _bundle_filing(session: Session, key: str, existing, answer) -> dict:
             "pair": None,
             "reason": "the project already exists, so nothing is filed - the folder stays where it is",
         }
-    if answer is None:
+    if answer is None or answer.state == placement_service.STATE_NEVER_MEASURED:
         return {
             "pair": None,
             "reason": "the Curator has not measured this bundle, so it is created where it is and nothing is filed",
         }
     decision = answer.decision or {}
+    if answer.state == placement_service.STATE_NOT_CANDIDATE:
+        return {
+            "pair": None,
+            "reason": (
+                "the row is inside another bundle's tree, so it is not filed separately; "
+                "it is created where it is and nothing is filed"
+            ),
+        }
     if answer.error is not None:
         return {
             "pair": None,
@@ -1436,11 +1444,24 @@ def _relocate_selection(target: str, params: dict) -> Optional[List[str]]:
     return sorted({item.strip().strip("/") for item in given if item.strip().strip("/")})
 
 
-def _relocate_sentence(moves: int, stays: int, refused: int) -> str:
+# `placement_service` owns WHICH state a cached row is in; this module owns every
+# word the operator reads about it. All three sentences are PATH-FREE on purpose:
+# identical reasons group into one line, and a sentence carrying a path could
+# never group.
+NOT_CANDIDATE_REASON = "inside the project's own tree, so it is not filed separately"
+NEVER_MEASURED_REASON = "the Curator has not measured this yet - run a pass"
+UNREADABLE_REASON = (
+    "the Curator stored facts this row cannot be decided from ({error}); the plan does not guess"
+)
+
+
+def _relocate_sentence(moves: int, stays: int, refused: int, not_candidates: int = 0) -> str:
     """The review's one sentence, so the counts and the reason cannot disagree.
 
     A plan with no moves ALWAYS states why, and the two zeros are two different
-    facts: nothing to do is not the same as nothing permitted.
+    facts: nothing to do is not the same as nothing permitted. A row that is not a
+    candidate was never a question, so its count is its own clause rather than a
+    refusal.
     """
     if moves:
         return (
@@ -1449,7 +1470,31 @@ def _relocate_sentence(moves: int, stays: int, refused: int) -> str:
         )
     if refused:
         return f"nothing can be filed: {refused} row(s) are refused, each with its reason below"
+    if not_candidates:
+        return (
+            f"nothing to file: {stays} row(s) are already where placement wants them; "
+            f"{not_candidates} row(s) are inside the project's own tree and are not "
+            "filed separately"
+        )
     return f"nothing to file: {stays} row(s) are already where placement wants them"
+
+
+def _grouped(entries: Sequence[dict]) -> List[dict]:
+    """Identical reasons collapsed into one line, in first-seen (sorted) order."""
+    groups: dict = {}
+    for entry in entries:
+        group = groups.get(entry["reason"])
+        if group is None:
+            groups[entry["reason"]] = {
+                "path": entry["path"],
+                "reason": entry["reason"],
+                "count": 1,
+                "paths": [entry["path"]],
+            }
+            continue
+        group["paths"].append(entry["path"])
+        group["count"] = len(group["paths"])
+    return list(groups.values())
 
 
 def _placement_block(
@@ -1463,6 +1508,7 @@ def _placement_block(
     stay: Sequence[dict] = (),
     unconfirmed: Sequence[dict] = (),
     cached_reads: int = 0,
+    not_candidates: int = 0,
 ) -> dict:
     """The review's placement block, assembled in ONE place.
 
@@ -1475,6 +1521,7 @@ def _placement_block(
         "moves": moves,
         "stays": stays,
         "refused": refused,
+        "not_candidates": not_candidates,
         "folders": list(folders),
         "sentence": sentence,
         "nothing_reason": nothing_reason,
@@ -1522,17 +1569,14 @@ def _plan_relocate(session: Session, target: str, params: dict) -> Tuple[list, d
     moves: List[move_service.Pair] = []
     stays: List[dict] = []
     refused: List[dict] = []
+    not_candidates: List[dict] = []
     cached_reads = 0
     for path in selected:
         answer = answers.get(path)
         if answer is None:
-            refused.append({
-                "path": path,
-                "reason": (
-                    f'"{path}" has not been measured by the Curator yet, so there is no '
-                    "placement evidence to act on - run a Curator pass first"
-                ),
-            })
+            # No row in the cache at all and a stub with no facts are one
+            # operator-facing fact: nothing has measured this path yet.
+            refused.append({"path": path, "reason": NEVER_MEASURED_REASON})
             continue
         decision = answer.decision or {}
         # One row answered from the cache, zero bytes read. `archive_reads.cached`
@@ -1541,13 +1585,25 @@ def _plan_relocate(session: Session, target: str, params: dict) -> Tuple[list, d
         # `placement_rows` fills it, so reading it would be a counter that is
         # structurally always zero.
         cached_reads += 1
+        # The state is branched on FIRST: an archive or member answer carries no
+        # `archive_only` key and no `proposed`, so the branches below would plan a
+        # `Pair(path, "")` out of it.
+        if answer.state == placement_service.STATE_NOT_CANDIDATE:
+            not_candidates.append({"path": path, "reason": NOT_CANDIDATE_REASON})
+            continue
+        if answer.state == placement_service.STATE_NEVER_MEASURED:
+            refused.append({"path": path, "reason": NEVER_MEASURED_REASON})
+            continue
+        if answer.state == placement_service.STATE_UNREADABLE:
+            refused.append({
+                "path": path,
+                "reason": UNREADABLE_REASON.format(error=answer.error),
+            })
+            continue
         if answer.error is not None:
             refused.append({
                 "path": path,
-                "reason": (
-                    "the Curator stored facts this row cannot be decided from "
-                    f"({answer.error}); the plan does not guess"
-                ),
+                "reason": UNREADABLE_REASON.format(error=answer.error),
             })
             continue
         if decision.get("archive_only"):
@@ -1618,9 +1674,10 @@ def _plan_relocate(session: Session, target: str, params: dict) -> Tuple[list, d
     moves = sorted(allowed, key=lambda pair: pair.source)
     stays.sort(key=lambda entry: entry["path"])
     refused.sort(key=lambda entry: entry["path"])
+    not_candidates.sort(key=lambda entry: entry["path"])
 
     creates = sorted({os.path.dirname(pair.target) for pair in moves} - {"", "."})
-    sentence = _relocate_sentence(len(moves), len(stays), len(refused))
+    sentence = _relocate_sentence(len(moves), len(stays), len(refused), len(not_candidates))
     steps: List[dict] = []
     if moves:
         steps.append({
@@ -1649,7 +1706,7 @@ def _plan_relocate(session: Session, target: str, params: dict) -> Tuple[list, d
         "members": 0,
         "groups": [],
         "cover": None,
-        "excluded": [{"path": entry["path"], "reason": entry["reason"]} for entry in refused],
+        "excluded": _grouped(refused + not_candidates),
         "existing_project_id": None,
         "existing_project_name": None,
         "move_list": [
@@ -1663,6 +1720,7 @@ def _plan_relocate(session: Session, target: str, params: dict) -> Tuple[list, d
             moves=len(moves),
             stays=len(stays),
             refused=len(refused),
+            not_candidates=len(not_candidates),
             folders=creates,
             sentence=sentence,
             nothing_reason=None if moves else sentence,

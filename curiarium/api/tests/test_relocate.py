@@ -90,6 +90,13 @@ NOTHING_TO_FILE = "nothing to file: 1 row(s) are already where placement wants t
 NOTHING_CAN_BE_FILED = (
     "nothing can be filed: 1 row(s) are refused, each with its reason below"
 )
+# A row inside its own bundle's tree is not a placement candidate at all, so the
+# fourth sentence counts it apart from the rows that were refused.
+NOTHING_TO_FILE_INSIDE = (
+    "nothing to file: 0 row(s) are already where placement wants them; "
+    "1 row(s) are inside the project's own tree and are not filed separately"
+)
+NOT_A_CANDIDATE = "inside the project's own tree, so it is not filed separately"
 
 
 # --- harness -----------------------------------------------------------------
@@ -499,7 +506,9 @@ def test_a_colliding_destination_is_refused_at_plan_time_with_the_path_named(
     assert placement["nothing_reason"] == (
         "nothing can be filed: 1 row(s) are refused, each with its reason below"
     )
-    assert plan["review"]["excluded"] == [{"path": source, "reason": expected_reason}]
+    assert plan["review"]["excluded"] == [
+        {"path": source, "reason": expected_reason, "count": 1, "paths": [source]}
+    ]
     assert plan["steps"] == [], "a refused pair is not a step"
     assert file_digest(storage) == before, "planning wrote nothing, and nothing moved"
 
@@ -696,6 +705,47 @@ def test_a_row_already_where_placement_wants_it_plans_zero_moves_and_says_why(
     assert refused_placement["refused"] == 1
     assert refused_placement["nothing_reason"] == NOTHING_CAN_BE_FILED
     assert refused_placement["sentence"] == NOTHING_CAN_BE_FILED
+
+
+# --- 6b: a row inside its own bundle's tree is not a candidate ---------------
+
+
+def test_a_member_row_inside_its_own_bundle_is_not_filed_and_not_called_unreadable(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PLANNER CONTRACT. Mutation: every facts-less row reported as a broken payload.
+
+    `placement_service` answers `STATE_NOT_CANDIDATE` for a row inside its own
+    bundle's tree: it is not a placement candidate at all, so the review says so
+    in its own words rather than claiming the Curator stored something unreadable.
+    Zero steps, ONE grouped line and the fourth sentence - a member row is the
+    case the old blanket sentence turned into an alarm on every bundle.
+    """
+    member = "import/Kit/grip-5461913"
+    monkeypatch.setattr(
+        placement_service,
+        "decisions",
+        lambda session: planted(
+            placement_service.CachedDecision(
+                path=member,
+                state=placement_service.STATE_NOT_CANDIDATE,
+                reading="member-of-bundle",
+            )
+        ),
+    )
+
+    plan = plan_of(client)
+    placement = plan["review"]["placement"]
+
+    assert plan["steps"] == []
+    assert placement["moves"] == 0
+    assert placement["refused"] == 0
+    assert placement["not_candidates"] == 1
+    assert placement["sentence"] == NOTHING_TO_FILE_INSIDE
+    assert plan["review"]["excluded"] == [
+        {"path": member, "reason": NOT_A_CANDIDATE, "count": 1, "paths": [member]}
+    ]
+    assert all("unreadable" not in entry["reason"] for entry in plan["review"]["excluded"])
 
 
 # --- 7: a bundle create says where it will be filed, BEFORE approval ---------

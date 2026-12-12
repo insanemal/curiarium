@@ -349,6 +349,41 @@ describe("operationMoveLine / operationActionLabel / excludedLine", () => {
       "Moai statue/notes.psd: does not hold a model and is not a part of any group",
     );
   });
+
+  it("reads a grouped exclusion as ONE counted line, with no path list in the text", () => {
+    // Catches a grouped entry printed once per path (three lines saying the same
+    // thing) and a path list leaking into the sentence a person reads: the
+    // paths belong in a data attribute, the line is the group's count and the
+    // server's path-free reason.
+    const entry: OperationExcluded = {
+      path: "Moai statue/a.psd",
+      reason: "does not hold a model and is not a part of any group",
+      count: 3,
+      paths: ["Moai statue/a.psd", "Moai statue/b.psd", "Moai statue/c.psd"],
+    };
+    expect(excludedLine(entry)).toBe(
+      "3 rows: does not hold a model and is not a part of any group",
+    );
+  });
+
+  it("keeps a single row reading path: reason, whether count is 1 or absent", () => {
+    // Catches a formatter that counts a singleton as "1 rows" and one that reads
+    // a client built against an OLDER API (no count, no paths) as a zero-row
+    // group: a missing count reads as one row, never as none.
+    const counted: OperationExcluded = {
+      path: "Container/notes.psd",
+      reason: "does not hold a model",
+      count: 1,
+      paths: ["Container/notes.psd"],
+    };
+    expect(excludedLine(counted)).toBe("Container/notes.psd: does not hold a model");
+
+    const older: OperationExcluded = {
+      path: "Container/notes.psd",
+      reason: "does not hold a model",
+    };
+    expect(excludedLine(older)).toBe("Container/notes.psd: does not hold a model");
+  });
 });
 
 describe("operationStatusLine / stepLine", () => {

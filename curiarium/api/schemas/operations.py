@@ -9,7 +9,7 @@ refs and a generic `GroupOut` or `StepOut` would collide with a future domain.
 
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_validator
 
 __all__ = [
   "OperationCoverOut",
@@ -50,10 +50,26 @@ class OperationCoverOut(BaseModel):
 
 
 class OperationExcludedOut(BaseModel):
-  """One file or directory the plan leaves out, with a human reason."""
+  """One reason a plan leaves rows out, grouped by that reason.
+
+  `count`/`paths` are the grouping keys: identical reasons are collapsed into one
+  line, `paths` lists every row in the group and `count == len(paths)` always.
+  `path` is the group's first path, so a group of one keeps `path`/`reason`
+  reading exactly as before. Both keys are filled in below, so every excluded row
+  on the wire carries them - including the workflows that never group.
+  """
 
   path: str
   reason: str
+  count: int = 1
+  paths: List[str] = []
+
+  @model_validator(mode="after")
+  def _one_group(self) -> "OperationExcludedOut":
+    if not self.paths:
+      self.paths = [self.path]
+    self.count = len(self.paths)
+    return self
 
 
 class OperationEntryOut(BaseModel):
@@ -141,6 +157,9 @@ class OperationPlacementOut(BaseModel):
   `nothing_reason` is non-null exactly when there is no work to approve - a plan
   that cannot say why it moves nothing must not be served as an empty one.
   `folders` is the set of destination folders the moves would create.
+  `not_candidates` counts the rows that are deliberately not placement candidates
+  (inside their own bundle's tree), which is a different fact from `refused` and
+  from `stays`.
   """
 
   moves: int
@@ -152,6 +171,7 @@ class OperationPlacementOut(BaseModel):
   stay: List[OperationPlacementStayOut] = []
   unconfirmed: List[OperationPlacementUnconfirmedOut] = []
   archive_reads: OperationPlacementArchiveReadsOut = OperationPlacementArchiveReadsOut()
+  not_candidates: int = 0
 
 
 class OperationReviewOut(BaseModel):

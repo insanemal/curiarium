@@ -286,6 +286,64 @@ describe("OperationReview", () => {
     expect(refused.container.querySelector("[data-review-nothing-excluded]")).toBeNull();
   });
 
+  it("renders a grouped exclusion as ONE counted span carrying the group's paths", () => {
+    // Catches one span per path (three rows saying one thing), a count split
+    // from its line, and the group's members becoming unreachable: the paths
+    // belong on the ONE span as a data attribute, not in the visible sentence.
+    const plan = makePlan({
+      review: makeReview({
+        excluded: [
+          {
+            path: "Container/a.psd",
+            reason: "does not hold a model",
+            count: 3,
+            paths: ["Container/a.psd", "Container/b.psd", "Container/c.psd"],
+          },
+        ],
+      }),
+    });
+    const { container } = render(
+      <OperationReview
+        plan={plan}
+        action={{ kind: "host" }}
+        busy={false}
+        onConfirm={vi.fn()}
+        dataPrefix="review"
+      />,
+    );
+
+    const rows = container.querySelectorAll("[data-review-excluded]");
+    expect(rows).toHaveLength(1);
+    expect(rows[0].textContent).toBe("3 rows: does not hold a model");
+    expect(rows[0].getAttribute("data-review-excluded-paths")).toBe(
+      "Container/a.psd Container/b.psd Container/c.psd",
+    );
+  });
+
+  it("renders a single-row exclusion unchanged, with its one path on the span", () => {
+    // Catches the group shape leaking into a singleton: one row still reads
+    // `path: reason`, and its own path is still the member a test can reach.
+    const plan = makePlan({
+      review: makeReview({
+        excluded: [{ path: "Container/notes.psd", reason: "does not hold a model" }],
+      }),
+    });
+    const { container } = render(
+      <OperationReview
+        plan={plan}
+        action={{ kind: "host" }}
+        busy={false}
+        onConfirm={vi.fn()}
+        dataPrefix="review"
+      />,
+    );
+
+    const rows = container.querySelectorAll("[data-review-excluded]");
+    expect(rows).toHaveLength(1);
+    expect(rows[0].textContent).toBe("Container/notes.psd: does not hold a model");
+    expect(rows[0].getAttribute("data-review-excluded-paths")).toBe("Container/notes.psd");
+  });
+
   it("renders no button for a plan with nothing to approve", () => {
     // Catches a confirm offered over a zero-step plan: there is nothing to submit,
     // so there must be nothing to press.
