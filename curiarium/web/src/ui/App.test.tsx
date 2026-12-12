@@ -109,11 +109,23 @@ vi.mock("./Login", async () => {
 });
 
 import App from "./App";
-import { UnauthorizedError, listProjects, refreshToken, type Project } from "../lib/api";
+import Toaster from "./Toaster";
+import {
+  UnauthorizedError,
+  getAssetCounts,
+  listProjects,
+  refreshToken,
+  type Project,
+} from "../lib/api";
 import { OidcExchangeError, exchangeOidcCode } from "../lib/api/auth";
-// The real transport class behind the API's 503, imported from the domain
-// module rather than the mocked barrel, so the test rejects with that class.
-import { ServerBusyError } from "../lib/api/http";
+// The real transport classes behind the API's 503 and 401, imported from the
+// domain module rather than the mocked barrel, so the test rejects with the
+// exact classes `useActiveWork` catches.
+import {
+  ServerBusyError,
+  UnauthorizedError as HttpUnauthorizedError,
+} from "../lib/api/http";
+import { listOperations } from "../lib/api/operations";
 import { readRefreshToken, readToken, storeRefreshToken, storeToken } from "../lib/auth";
 import { getToasts, resetToasts } from "../lib/toast";
 
@@ -436,8 +448,119 @@ describe("App refresh failures", () => {
     // The real 401 path is untouched: the copy is the expiry one, and the gate
     // falls back to the login form.
     expect(
-      getToasts().some(toast => toast.message === "Your session has expired. Please sign in again.")
-    ).toBe(true);
+      getToasts().filter(toast => toast.message === "Your session has expired. Please sign in again.")
+    ).toHaveLength(1);
     expect(screen.getByText("Sign in without refresh token")).toBeTruthy();
+  });
+});
+
+/**
+ * A 401 only means an expiry when a credential was actually held: a browser that
+ * never signed in has nothing that could expire, and several readers answering
+ * 401 for one dead session are one expiry, not one shout each.
+ */
+describe("App unauthorized classification", () => {
+  const listOperationsMock = vi.mocked(listOperations);
+  const getAssetCountsMock = vi.mocked(getAssetCounts);
+
+  beforeEach(() => {
+    resetToasts();
+    listOperationsMock.mockReset();
+  });
+
+  afterEach(() => {
+    // Every other suite reads through these mocks, so an empty ledger and the
+    // default counts answer are restored rather than left rejecting.
+    listOperationsMock.mockReset();
+    listOperationsMock.mockResolvedValue([]);
+    getAssetCountsMock.mockReset();
+    getAssetCountsMock.mockResolvedValue({ total: 0, unfiled: 0, missing: 0 });
+    listProjectsMock.mockReset();
+    listProjectsMock.mockResolvedValue([]);
+  });
+
+  it("a 401 from a browser that never held a credential is not an expired session", async () => {
+    // The shell's own active-work read is the first thing to 401 on a cold
+    // load: no token, no refresh token, nothing to expire.
+    listOperationsMock.mockRejectedValue(new HttpUnauthorizedError());
+
+    render(
+      <>
+        <App />
+        <Toaster />
+      </>
+    );
+
+    // The read really did 401, and the browser really holds no credential.
+    await waitFor(() => expect(listOperationsMock).toHaveBeenCalled());
+    expect(readToken()).toBeNull();
+    expect(readRefreshToken()).toBeNull();
+
+    // The gate's answer is the sign-in form, and it says nothing else: there is
+    // no session to announce the end of.
+    expect(await screen.findByText("Sign in without refresh token")).toBeTruthy();
+    expect(getToasts()).toHaveLength(0);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(document.body.textContent).not.toMatch(/session has expired/i);
+  });
+
+  it("a burst of 401s from one mount announces the expiry once", async () => {
+    // Three independent readers hit the same dead session in one commit: the
+    // active-work reads, the counts read and the Projects index read.
+    storeToken("stale-access");
+    listOperationsMock.mockRejectedValue(new HttpUnauthorizedError());
+    getAssetCountsMock.mockRejectedValueOnce(new UnauthorizedError());
+    listProjectsMock.mockRejectedValueOnce(new UnauthorizedError());
+    window.history.replaceState(null, "", "/projects");
+
+    render(
+      <>
+        <App />
+        <Toaster />
+      </>
+    );
+
+    await waitFor(() => expect(readToken()).toBeNull());
+    // One session ended once, however many handlers noticed it.
+    expect(getToasts().filter(toast => /expired/i.test(toast.message))).toHaveLength(1);
+    expect(
+      screen.getAllByRole("alert").filter(el => /expired/i.test(el.textContent ?? ""))
+    ).toHaveLength(1);
+  });
+
+  it("re-reads the projects list when a silent 401 is followed by a sign-in", async () => {
+    // A cold `/projects` deep link carries no credential, so the read 401s and
+    // `handleUnauthorized` books it away as a pre-auth answer: `projects` stays
+    // null and `projectsError` stays null, because the 401 branch returns before
+    // either is set. The sign-in is the event that must make the shell read
+    // again - nothing else re-fires the effect - or the Projects index shows its
+    // loading line forever with no error banner to retry from.
+    window.history.replaceState(null, "", "/projects");
+    // `beforeEach` reset the factory answer, and the active-work reads must not
+    // add a 401 of their own: the only 401 here is the projects read.
+    listOperationsMock.mockResolvedValue([]);
+    listProjectsMock.mockReset();
+    listProjectsMock.mockRejectedValueOnce(new UnauthorizedError());
+    listProjectsMock.mockResolvedValue([]);
+
+    render(<App />);
+
+    // Let the unauthenticated read settle before signing in, so the 401 is the
+    // first read's and not the post-login read's.
+    await act(async () => {});
+    expect(listProjectsMock).toHaveBeenCalledTimes(1);
+
+    // The 401 was silent, the gate is the sign-in form, and no list is shown yet.
+    expect(await screen.findByText("Sign in without refresh token")).toBeTruthy();
+    expect(getToasts()).toHaveLength(0);
+    expect(screen.queryByTestId("project-view")).toBeNull();
+
+    fireEvent.click(screen.getByText("Sign in without refresh token"));
+
+    // The read was repeated after sign-in and landed: the null list from the
+    // 401 is replaced instead of leaving the view on its loading line.
+    const view = await screen.findByTestId("project-view");
+    await waitFor(() => expect(view.textContent).toContain("projects:0"));
+    expect(listProjectsMock).toHaveBeenCalledTimes(2);
   });
 });
