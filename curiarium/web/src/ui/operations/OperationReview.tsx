@@ -190,7 +190,7 @@ export default function OperationReview(props: Props): React.ReactElement {
           className="review-detail-reason"
           {...flag("placement-unconfirmed")}
         >
-          {`"${entry.path}" would be filed under "${entry.name}", whose maker is not confirmed - `}
+          {`"${entry.path}" would be moved under "${entry.name}", whose maker is not confirmed - `}
           <a href={entry.href}>confirm the maker first</a>
         </p>
       ))}

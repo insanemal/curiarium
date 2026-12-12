@@ -53,12 +53,12 @@ that run itself wrote.
 deleted one-call `POST /import/archive/project`: `archive_service.plan_extraction`
 reads the archive's listing once and names every file the run would write (and
 every member it would leave out), `archive_service.extract_out` writes them, the
-`move` step files the archive under `<twin>/_source/<archive>.zip`, a `register`
+`move` step moves the archive under `<twin>/_source/<archive>.zip`, a `register`
 step registers EXACTLY the planned paths and refuses a partial result naming
 every miss, and the `create-project` step creates the project from the register
 step's verified set. The
 archive's new home is `_source`, not the review queue, because the review row for
-a `.zip` is how the door is offered; filing it beside its twin is the owner's
+a `.zip` is how the door is offered; moving it beside its twin is the owner's
 existing rule for an archive that became a folder.
 
 `regenerate-thumbs` is the missing half of a restored library: `library-scan`
@@ -703,12 +703,12 @@ def _plan_create_project_from_bundle(session: Session, key: str, params: dict) -
     detection door's pair, so a project made here is the project the deleted route
     made.
 
-    Scope B: this is the ONE import door that files at import time. It knows its
+    Scope B: this is the ONE import door that moves at import time. It knows its
     destination before it writes anything, so `_bundle_filing` answers whether the
-    folder is filed and why not, and a `move` step is PREPENDED when it is - both
+    folder moves and why not, and a `move` step is PREPENDED when it does - both
     the step list and the review then name the paths the files will LAND at, not
     the ones they sit at now. Blast radius, stated: every bundle plan gains the
-    `placement` block and therefore a new `plan_digest`; when nothing is filed the
+    `placement` block and therefore a new `plan_digest`; when nothing moves the
     steps and every other review key are unchanged, and the block says why.
     """
     bundle = _bundle_item_params(params.get("bundle"))
@@ -738,7 +738,7 @@ def _plan_create_project_from_bundle(session: Session, key: str, params: dict) -
     name = resolution.name or ""
     existing = project_create_service.find_existing_project(session, key=key, name=name)
     # Scope B: a bundle create knows its destination before it writes anything, so
-    # it FILES at import time - the move step is part of the reviewed plan, not a
+    # it MOVES at import time - the move step is part of the reviewed plan, not a
     # second operation the operator has to remember to run afterwards.
     answer = placement_service.decide(session, key)
     filing = _bundle_filing(session, key, existing, answer)
@@ -750,10 +750,10 @@ def _plan_create_project_from_bundle(session: Session, key: str, params: dict) -
     # run would make, and the root is not a directory that has to be created. The
     # sentence says "the top level" rather than "under /", which names nothing.
     destinations = [destination] if destination not in ("", ".") else []
-    filed_under = (
-        f"will be filed under {destination}/"
+    placement_sentence = (
+        f"will be moved under {destination}/"
         if destinations
-        else "will be filed at the top level of the library"
+        else "will be moved to the top level of the library"
     )
     # `archive_reads.cached` is the rows this plan answered FROM THE CACHE. It is
     # deliberately not read off the decision's own `harvest`: `proposal_engine
@@ -843,9 +843,9 @@ def _plan_create_project_from_bundle(session: Session, key: str, params: dict) -
             {
                 "index": 0,
                 "op": "move",
-                "summary": f"file the project folder under {destination!r}"
+                "summary": f"move the project folder under {destination!r}"
                 if destinations
-                else "file the project folder at the top level of the library",
+                else "move the project folder to the top level of the library",
                 "args": {
                     "key": key,
                     "pairs": [
@@ -887,8 +887,8 @@ def _plan_create_project_from_bundle(session: Session, key: str, params: dict) -
                 "systems": list(resolution.systems or ()),
                 # The dedupe identity, JSON-safe: the runner rebuilds the same
                 # `Dedupe` from it, so the run asks the question the review described.
-                # Its key is the PROJECTED one: the folder is filed before the create
-                # asks whether a project already owns it.
+                # Its key is the PROJECTED one: the folder moves before the
+                # create asks whether a project already owns it.
                 "dedupe": {
                     "key": _move_path(dedupe.key, moves) if dedupe else None,
                     "archive": dedupe.archive if dedupe else None,
@@ -958,17 +958,17 @@ def _plan_create_project_from_bundle(session: Session, key: str, params: dict) -
         "projects": []
         if existing
         else [{"name": name, "root": _move_path(key, moves), "members": count}],
-        # The placement block is served for a bundle create too: the operator reads
-        # "will be filed under X/" BEFORE approving, and when nothing is filed the
-        # same block says why. Every other key above is unchanged when there is no
-        # move, so the only thing a non-filing bundle plan moves on the wire is this
-        # block - and, with it, the plan digest.
+        # The placement block is served for a bundle create too: the operator
+        # reads "will be moved under X/" BEFORE approving, and when nothing moves
+        # the same block says why. Every other key above is unchanged when there
+        # is no move, so the only thing a bundle plan with no move changes on the
+        # wire is this block - and, with it, the plan digest.
         "placement": _placement_block(
             moves=len(moves),
             stays=0,
             refused=0,
             folders=destinations if moves else [],
-            sentence=filed_under if moves else filing["reason"],
+            sentence=placement_sentence if moves else filing["reason"],
             nothing_reason=None if moves else filing["reason"],
             unconfirmed=[
                 {"path": key, "name": filing["name"], "href": filing["href"]}
@@ -1063,15 +1063,15 @@ def _project_root_above(session: Session, path: str) -> Optional[Tuple[str, str]
 
 
 def _bundle_filing(session: Session, key: str, existing, answer) -> dict:
-    """Whether a bundle create should file its folder first, and why not when it does not.
+    """Whether a bundle create should move its folder first, and why not when it does not.
 
     `answer` is `placement_service.decide(session, key)` handed IN rather than taken
     here, so one plan decides the library once: the caller reads the same answer for
     its `archive_reads` counter and for the review.
 
     A bundle create is the one import door that knows its destination before it
-    writes anything, so the review can say `will be filed under Artisan Guild/`
-    BEFORE the operator approves. Every reason it does not file is stated in the
+    writes anything, so the review can say `will be moved under Artisan Guild/`
+    BEFORE the operator approves. Every reason it does not move is stated in the
     same answer: a review that shows no move step and no reason is the false state
     this shape exists to prevent.
 
@@ -1083,20 +1083,20 @@ def _bundle_filing(session: Session, key: str, existing, answer) -> dict:
     if existing is not None:
         return {
             "pair": None,
-            "reason": "the project already exists, so nothing is filed - the folder stays where it is",
+            "reason": "the project already exists, so nothing is moved - the folder stays where it is",
         }
     if answer is None or answer.state == placement_service.STATE_NEVER_MEASURED:
         return {
             "pair": None,
-            "reason": "the Curator has not measured this bundle, so it is created where it is and nothing is filed",
+            "reason": "the Curator has not measured this bundle, so it is created where it is and nothing is moved",
         }
     decision = answer.decision or {}
     if answer.state == placement_service.STATE_NOT_CANDIDATE:
         return {
             "pair": None,
             "reason": (
-                "the row is inside another bundle's tree, so it is not filed separately; "
-                "it is created where it is and nothing is filed"
+                "the row is inside another bundle's tree, so it is not moved separately; "
+                "it is created where it is and nothing is moved"
             ),
         }
     if answer.error is not None:
@@ -1104,13 +1104,13 @@ def _bundle_filing(session: Session, key: str, existing, answer) -> dict:
             "pair": None,
             "reason": (
                 "the Curator stored facts this bundle cannot be decided from "
-                f"({answer.error}); it is created where it is and nothing is filed"
+                f"({answer.error}); it is created where it is and nothing is moved"
             ),
         }
     if decision.get("archive_only"):
         return {
             "pair": None,
-            "reason": f'"{key}" is an archive, not a folder; it is created where it is and nothing is filed',
+            "reason": f'"{key}" is an archive, not a folder; it is created where it is and nothing is moved',
         }
     if decision.get("kind") == "undecided":
         return {
@@ -1121,7 +1121,7 @@ def _bundle_filing(session: Session, key: str, existing, answer) -> dict:
         return {
             "pair": None,
             "reason": (
-                f'"{key}" would be filed under "{answer.maker}" if "{answer.maker}" were '
+                f'"{key}" would be moved under "{answer.maker}" if "{answer.maker}" were '
                 "confirmed, but it is only a suggestion, so nothing moves - confirm the "
                 "maker first at /review/vocabulary"
             ),
@@ -1132,7 +1132,7 @@ def _bundle_filing(session: Session, key: str, existing, answer) -> dict:
         return {
             "pair": None,
             "reason": (
-                f'already filed: "{key}" is where placement wants it '
+                f'already in place: "{key}" is where placement wants it '
                 f'({decision.get("rule") or ""})'
             ),
         }
@@ -1143,7 +1143,7 @@ def _bundle_filing(session: Session, key: str, existing, answer) -> dict:
             status_code=409,
             detail=(
                 f'the destination "{pair.target}" is inside the project "{inside[0]}" '
-                f"({inside[1]}); a project is never filed inside another project"
+                f"({inside[1]}); a project is never moved into another project"
             ),
         )
     findings = move_service.preflight_refusals([pair], session, move_service.storage_root())
@@ -1448,7 +1448,7 @@ def _relocate_selection(target: str, params: dict) -> Optional[List[str]]:
 # word the operator reads about it. All three sentences are PATH-FREE on purpose:
 # identical reasons group into one line, and a sentence carrying a path could
 # never group.
-NOT_CANDIDATE_REASON = "inside the project's own tree, so it is not filed separately"
+NOT_CANDIDATE_REASON = "inside the project's own tree, so it is not moved separately"
 NEVER_MEASURED_REASON = "the Curator has not measured this yet - run a pass"
 UNREADABLE_REASON = (
     "the Curator stored facts this row cannot be decided from ({error}); the plan does not guess"
@@ -1469,14 +1469,14 @@ def _relocate_sentence(moves: int, stays: int, refused: int, not_candidates: int
             "each refusal names the path and the reason it cannot move"
         )
     if refused:
-        return f"nothing can be filed: {refused} row(s) are refused, each with its reason below"
+        return f"nothing can be moved: {refused} row(s) are refused, each with its reason below"
     if not_candidates:
         return (
-            f"nothing to file: {stays} row(s) are already where placement wants them; "
+            f"nothing to move: {stays} row(s) are already where placement wants them; "
             f"{not_candidates} row(s) are inside the project's own tree and are not "
-            "filed separately"
+            "moved separately"
         )
-    return f"nothing to file: {stays} row(s) are already where placement wants them"
+    return f"nothing to move: {stays} row(s) are already where placement wants them"
 
 
 def _grouped(entries: Sequence[dict]) -> List[dict]:
@@ -1513,7 +1513,7 @@ def _placement_block(
     """The review's placement block, assembled in ONE place.
 
     Two workflows carry it - `relocate` over a selection, and a bundle create that
-    will be filed - and a block assembled twice is a block whose key sets drift
+    will be moved - and a block assembled twice is a block whose key sets drift
     while the schema keeps the union. `archive_reads` is on the wire so "this plan
     opened nothing" is a fact the operator can check, not a claim in a comment.
     """
@@ -1532,7 +1532,7 @@ def _placement_block(
 
 
 def _plan_relocate(session: Session, target: str, params: dict) -> Tuple[list, dict, List[str]]:
-    """File project folders under the maker and site folders placement proposes.
+    """Move project folders under the maker and site folders placement proposes.
 
     Everything here is READ off the Curator's cached decision, never recomputed and
     never inferred: `moves` and `in_place` come from the engine's own field, the
@@ -1626,7 +1626,7 @@ def _plan_relocate(session: Session, target: str, params: dict) -> Tuple[list, d
             refused.append({
                 "path": path,
                 "reason": (
-                    f'"{path}" would be filed under "{answer.maker}" if "{answer.maker}" '
+                    f'"{path}" would be moved under "{answer.maker}" if "{answer.maker}" '
                     "were confirmed, but it is only a suggestion, so nothing moves - "
                     "confirm the maker first at /review/vocabulary"
                 ),
@@ -1662,7 +1662,7 @@ def _plan_relocate(session: Session, target: str, params: dict) -> Tuple[list, d
                 "path": pair.source,
                 "reason": (
                     f'the destination "{pair.target}" is inside the project "{inside[0]}" '
-                    f"({inside[1]}); a project is never filed inside another project"
+                    f"({inside[1]}); a project is never moved into another project"
                 ),
             })
             continue
@@ -1683,7 +1683,7 @@ def _plan_relocate(session: Session, target: str, params: dict) -> Tuple[list, d
         steps.append({
             "index": 0,
             "op": "move",
-            "summary": f"file {len(moves)} project folder(s) under their maker and site folders",
+            "summary": f"move {len(moves)} project folder(s) under their maker and site folders",
             "args": {
                 # `key` is the SCOPE the operator asked about, kept for the record;
                 # the moves themselves are absolute pairs.
@@ -1760,18 +1760,18 @@ EXTRACT_PAYLOAD_RESIDUE = (
 def _plan_extract_and_create(
     session: Session, target: str, params: dict
 ) -> Tuple[list, dict, List[str]]:
-    """The `extract-and-create` planner: a `.zip` in, extract + file + register + create out.
+    """The `extract-and-create` planner: a `.zip` in, extract + move + register + create out.
 
     This is the workflow that replaced `POST /import/archive/project`. The order
     below is the contract:
 
       1. the DEDUPE is asked FIRST, before the zip is opened, so a second click
          answers the zero-step already-created plan even after the archive has been
-         filed under `_source` and deleted. Nothing in this plan reads the disk
+         moved under `_source` and deleted. Nothing in this plan reads the disk
          before this question: the answer that survives the run's own side effects
          is what keeps a re-plan from a 404;
       2. the archive is resolved - the declared path, else the copy an earlier run
-         already filed at `<twin>/_source/<basename>` - so a re-plan after a failed
+         already moved to `<twin>/_source/<basename>` - so a re-plan after a failed
          register or create answers the two remaining steps instead of 404ing on a
          file the run itself moved;
       3. the listing is read ONCE, through `archive_service.plan_extraction`, which
@@ -1823,9 +1823,10 @@ def _plan_extract_and_create(
         # The SECOND identity this door holds, and the one Mf-yhjo built this dedupe
         # for: a folder the detection door already made into a project carries the
         # twin as its marker key, so the `.zip` beside it answers already-created
-        # rather than becoming a second product with a second name. The archive leg
-        # is asked first because it is the one that survives the archive's own filing
-        # and deletion; the twin leg needs only a name, so neither opens the zip.
+        # rather than becoming a second product with a second name. The archive
+        # leg is asked first because it is the one that survives the archive's own
+        # move and deletion; the twin leg needs only a name, so neither opens the
+        # zip.
         try:
             twin_rel = archive_service.twin_rel_for(archive)
         except HTTPException:
@@ -1835,7 +1836,7 @@ def _plan_extract_and_create(
     if existing is not None:
         # A ZERO-STEP plan: the run this click asks for has already happened. This
         # is what a second plan answers, and it is asked before the archive is
-        # opened, so it also answers after the archive was filed and deleted.
+        # opened, so it also answers after the archive was moved and deleted.
         return [], _extract_already_created_review(archive, existing), [archive]
 
     if seams.scan_status().get("running"):
@@ -1920,7 +1921,7 @@ def _plan_extract_and_create(
                 "index": 1,
                 "op": "move",
                 "summary": (
-                    f"file {posixpath.basename(archive)!r} under {source_dir!r} "
+                    f"move {posixpath.basename(archive)!r} under {source_dir!r} "
                     "so the twin owns its archive"
                 ),
                 "args": {
@@ -2022,7 +2023,7 @@ def _plan_extract_and_create(
 def _resolve_extract_source(
     archive: str, twin_rel: str, home: str, entries: Optional[list]
 ) -> Tuple[archive_service.ExtractionPlan, bool]:
-    """The archive's listing, from its declared path or the copy a run already filed.
+    """The archive's listing, from its declared path or the copy a run already moved.
 
     A 404 on the declared path is the ONLY status that falls through: the archive
     may already be at `<twin>/_source/<basename>` because an earlier run's register
@@ -4202,7 +4203,7 @@ def _undo_extract_and_create(
       3. only projects whose create step reported `created: true` are deleted. A
          create that answered `already_created` raced the plan and is KEPT;
       4. `undo_state = undone` is stamped LAST, one commit. A two-step re-plan (the
-         archive was already filed by an earlier operation) has no ledger of its
+         archive was already moved by an earlier operation) has no ledger of its
          own: the audit row is staged into that final commit instead, so there is
          exactly one `operation.undo` row either way.
 
@@ -4210,7 +4211,7 @@ def _undo_extract_and_create(
     registered assets is not an undo - so the payload stays, and both the audit row
     and the response say so in words. A two-step re-plan also cannot fold the
     EARLIER operation's move (that operation owns it, and this run is superseded by
-    it the moment it finishes), so the archive stays filed; the response's
+    it the moment it finishes), so the archive stays put; the response's
     `payload_residue` names the files, and the module docstring names the archive.
 
     Resumable, not atomic, exactly like the split's undo: EVERY step above is

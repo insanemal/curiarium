@@ -2,19 +2,20 @@ import type { ReactElement } from "react";
 
 import type { Project } from "../../lib/api/projects";
 import OperationPanel from "../operations/OperationPanel";
+import { PLACEMENT_ACTION_LABEL } from "../operations/operationView";
 import Dialog from "../primitives/Dialog";
 
 type Props = {
-  /** The library-relative scope: "" files the whole library, a project's own
-   *  root files just that project. */
+  /** The library-relative scope: "" covers the whole library, a project's own
+   *  root moves just that project. */
   target: string;
   canContribute: boolean;
   onClose: () => void;
 };
 
 /**
- * "File projects into folders", as a dialog: the operations workflow `relocate`
- * behind one verb, with the server's plan in it.
+ * "Move projects under their makers", as a dialog: the operations workflow
+ * `relocate` behind one verb, with the server's plan in it.
  *
  * It is the panel, not the panel plus a preview: `OperationPanel` already owns
  * the plan read, the review, the ONE action and the progress popup, so the
@@ -38,7 +39,7 @@ export default function PlaceDialog({ target, canContribute, onClose }: Props): 
       labelledBy="place-dialog-title"
       size="m"
       onClose={onClose}
-      head={<h2 id="place-dialog-title">File projects into folders</h2>}
+      head={<h2 id="place-dialog-title">{PLACEMENT_ACTION_LABEL}</h2>}
       bodyClassName="flex flex-col gap-3 text-sm"
       foot={
         <button type="button" className="btn btn-secondary" onClick={onClose}>
@@ -69,7 +70,7 @@ function isNonBlankString(value: unknown): value is string {
  *
  * `metadata_json` is untrusted JSON, so a `_bundle` that is not an object - or a
  * key that is not a non-blank string - is no root rather than a throw. A project
- * with no root cannot be filed by scope, and the door shows no button for it.
+ * with no root cannot be moved by scope, and the door shows no button for it.
  */
 export function placeTargetFor(project: Project): string | null {
   const bundle: unknown = project.metadata_json?._bundle;

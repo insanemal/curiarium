@@ -96,14 +96,14 @@ Then the surfaces a person actually meets.
 `rank | impact | name` on the tab's order, with rank the default on the suggested
 tab (`VocabularyReviewView.tsx`).
 
-The placement review is an operation, not a page. Its action label is **"File into
-folders"**, and its review sentence is generated so the counts and the reason cannot
+The placement review is an operation, not a page. Its action label is **"Move under
+makers"**, and its review sentence is generated so the counts and the reason cannot
 drift apart: `N projects move, M stay, K refused - each refusal names the path and
 the reason it cannot move` (`_relocate_sentence` in `operations_service.py`). When
-nothing can be filed, the sentence says so instead, because "nothing to do" and
+nothing can be moved, the sentence says so instead, because "nothing to do" and
 "nothing permitted" are different facts. A third sentence covers the rows that were
-never a question at all: `nothing to file: M row(s) are already where placement
-wants them; N row(s) are inside the project's own tree and are not filed separately`.
+never a question at all: `nothing to move: M row(s) are already where placement
+wants them; N row(s) are inside the project's own tree and are not moved separately`.
 
 **A cached row is in one of four states, and only one of them is a fault.**
 `placement_service.decisions()` answers every row the Curator has CACHED, and most
@@ -114,7 +114,7 @@ tree, the import area, a container rule row, an archive — and it is counted in
 a row the pass has not measured, or stopped at a budget before measuring. Only
 `unreadable` is broken, and only it carries an error. The review says each of the
 three facts-less states in its own words — `inside the project's own tree, so it is
-not filed separately`, `the Curator has not measured this yet - run a pass`, and the
+not moved separately`, `the Curator has not measured this yet - run a pass`, and the
 old `the Curator stored facts this row cannot be decided from (…); the plan does not
 guess` — and those sentences name no path.
 
@@ -218,7 +218,7 @@ explain itself: that is what `--explain` prints.
 has no rename, link, unlink, mkdir or write-file path at all. This is the property
 that lets it run against a live mount.
 
-**It will not treat an unconfirmed maker as consent.** The review does not file that
+**It will not treat an unconfirmed maker as consent.** The review does not move that
 row; it says **"confirm the maker first at /review/vocabulary"**.
 
 ## What it costs, and why that is now fine

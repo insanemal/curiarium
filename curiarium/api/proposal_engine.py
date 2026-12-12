@@ -3307,7 +3307,7 @@ def propose_archive(facts: ArchiveFacts) -> Tuple[List[Option], List[str]]:
         "one project from this archive",
         f"{facts.models} models, {facts.images} images, {facts.docs} docs"
         + (f", wrapped in {root!r}" if root else ""),
-        "unpack into a folder named after the product, then file the zip inside it",
+        "unpack into a folder named after the product, then move the zip inside it",
         one,
     ))
     if len(tops) >= 2:
@@ -3327,7 +3327,7 @@ def propose_archive(facts: ArchiveFacts) -> Tuple[List[Option], List[str]]:
 
 
 def arrange_archive_moves(facts: "ArchiveFacts", chosen: str) -> List[dict]:
-    """The one move an archive needs: unpack into the product folder, file the zip.
+    """The one move an archive needs: unpack into the product folder, move the zip.
 
     The title runs BOTH strips: `product_title` removes a download site's code and
     `wrapper_title` the packaging tail, so `Vault Archive_18.11.2026.zip` and a
@@ -3355,7 +3355,7 @@ def arrange_archive(facts: ArchiveFacts, chosen: str) -> List[str]:
     lines = [f'unpack into "{title}/" (one project)']
     if root:
         lines.append(f'drop the wrapper folder "{root}/" while unpacking')
-    lines.append(f'then file the archive inside it: "{title}/_source/{facts.name}" (owner rule 2026-11-25)')
+    lines.append(f'then move the archive inside it: "{title}/_source/{facts.name}" (owner rule 2026-11-25)')
     lines.extend(_move_line(move) for move in arrange_archive_moves(facts, chosen))
     return lines
 

@@ -239,7 +239,7 @@ def _facts_for(root: Path, name: str) -> proposal_engine.Facts:
 def test_the_owners_twelve_reproduce_todays_answers_only_as_data(tmp_path: Path) -> None:
     """The library's twelve names are ROWS, and the data is what reproduces the answer.
 
-    Each of the twelve is filed the way the operator files it (three drops inside a
+    Each of the twelve arrives as drops the way the operator drops them (three inside a
     folder of his spelling) AND one more drop of that maker arrives in `import/`, the
     landing zone. With an EMPTY vocabulary every one of those folders is just a folder:
     the imports are lifted to the top level and nothing is named a maker. With the
@@ -286,11 +286,11 @@ def test_the_owners_twelve_reproduce_todays_answers_only_as_data(tmp_path: Path)
     )
     rows = {row["current"]: row for row in report["rows"]}
     for maker in THE_OWNERS_TWELVE:
-        # What was already filed stays filed, at 0 moves: today's answer.
+        # What is already in place stays put, at 0 moves: today's answer.
         for product in ("Alpha", "Beta", "Gamma"):
-            filed = rows[f"{maker}/{maker} - {product}"]
-            assert filed["parent"] == maker, filed["current"]
-            assert filed["moves"] == 0, filed["current"]
+            in_place = rows[f"{maker}/{maker} - {product}"]
+            assert in_place["parent"] == maker, in_place["current"]
+            assert in_place["moves"] == 0, in_place["current"]
         # What ARRIVED is placed into the maker's folder, which is the claim the
         # confirmed name buys.
         for product in ("Delta", "Epsilon", "Zeta"):

@@ -8,14 +8,14 @@
 
 <p align="center">
   <img alt="status" src="https://img.shields.io/badge/status-pre--release-orange" />
-  <img alt="version" src="https://img.shields.io/badge/version-6.22.0-blue" />
+  <img alt="version" src="https://img.shields.io/badge/version-6.24.0-blue" />
   <img alt="licence" src="https://img.shields.io/badge/licence-MIT-green" />
   <img alt="images" src="https://img.shields.io/badge/images-ghcr.io%2Finsanemal-2496ed" />
 </p>
 
 ---
 
-Curiarium is written as a place, and a place is staffed. A Registrar notices what is on
+Curiarium is built as a place, and a place is staffed. A Registrar notices what is on
 the shelf and what has gone missing. A Porter brings things in without moving them. An
 Archivist keeps a restorable copy before anything is destroyed, a Conservator makes the
 previews, and an Auditor writes everything down. And **The Curator** reads the shelf,
@@ -25,10 +25,10 @@ of odd names becomes a library you can search.
 It is a private home for a 3D-printing library, built for one household — a few people
 sharing a printer or two — rather than for publishing.
 
-![The Curiarium library in its default purple theme. A sidebar on the left lists the destinations (Library, Projects, Review, Settings, Audit) above a folder tree of maker drops such as "Grimhollow Forge - The Sunken Abbey" and "Kestrel Works - Clockwork Gear Set". The main area shows "All files 82" with Scan library and Add files buttons, a search and sort bar, and a grid of file cards: rendered images of a tower, gravestones and meshing gears beside purple in-browser previews of STL models, each captioned with its name, kind and size.](docs/images/ui/library-grid.png)
+![The library grid in the default purple theme: a sidebar with the five destinations and a folder tree of maker drops, and a main area showing all 82 files as cards — rendered images and in-browser STL previews, each with name, kind and size.](docs/images/ui/library-grid.png)
 
 The grid above is the library's front door: every file in every folder, with the folder
-tree beside it. Every screenshot on this page is a throwaway 6.22.0 instance over an
+tree beside it. Every screenshot on this page is a throwaway instance over an
 invented fixture library — the makers, models and renders were made up for it. Looking
 for one particular document? Every one is listed in the
 [documentation map](#documentation-map).
@@ -45,13 +45,13 @@ and a delete moves bytes to a trash before anything is purged.
 
 ### Projects hold what belongs together
 
-A project is a named collection of files from anywhere in the library — none, one or many
-projects per file. Its page carries a rendered markdown description, a licence and
-source, and the files themselves, grouped the way the download was laid out. The project
-below came in as one folder with three part folders; the tree on the left is those
-groups, and the table is every file with the group it belongs to.
+A project is a named collection of files from anywhere in the library, and a file can sit
+in none, one or many of them. Its page carries a rendered markdown description, a licence
+and source, and the files themselves, grouped the way the download was laid out. The
+project below came in as one folder with three subfolders; the tree on the left is those
+groups, and the table lists every file with the group it belongs to.
 
-![A project page for "Grimhollow Forge - The Sunken Abbey". The header shows a cover thumbnail, "7 files", "232.2 KB", a "Personal use" licence chip and the buttons Download ZIP, Add files and "File this project…". Under a two-line description, a group tree lists Abbey Tower, Ruined Arch and The Drowned Choir with two files each, and a table lists the seven files with their group, extension and size: STL models, their JPG renders and a PDF print guide.](docs/images/ui/project-page-group-tree.png)
+![The project page for "Grimhollow Forge - The Sunken Abbey": a header with cover, file count, size, licence chip and the Download ZIP, Add files and "Move this project under its maker…" buttons; a group tree of Abbey Tower, Ruined Arch and The Drowned Choir with two files each; and a table of the seven files with group, extension and size, the seventh a PDF print guide at the top level.](docs/images/ui/project-page-group-tree.png)
 
 ### Look before you print
 
@@ -60,7 +60,7 @@ projects show their layers; 3MF and attached print files report printer, materia
 nozzle and estimated time. **Open in slicer** hands the file to the slicer on your own
 machine through a small helper you install there.
 
-![The asset page for "Gear 36T", an STL model of 68.1 KB in the folder "Kestrel Works - Clockwork Gear Set". A large 3D view shows a 36-tooth spur gear with five lightening holes, in the theme's purple. Beside it are Open in slicer and Download buttons, and a details panel lists the name, filename, kind, size, folder, path, how it was added, licence and source, and an empty supporting-files list.](docs/images/ui/asset-page-model-viewer.png)
+![The asset page for "Gear 36T", a 68.1 KB STL: a 3D view of the gear in the theme's purple, Open in slicer and Download buttons, and a details panel listing name, kind, size, folder, path, provenance, and a licence & source section with nothing recorded.](docs/images/ui/asset-page-model-viewer.png)
 
 ### Getting things in and out
 
@@ -86,7 +86,7 @@ folder or a project as a ZIP with an `ATTRIBUTION.txt` naming source, creator an
 | | |
 |---|---|
 | **Folders, tags, notes** | Tree folders, free-form tags, per-asset notes, sorting and search. |
-| **Projects** | A named collection of arbitrary assets from anywhere in the library. An asset can be in none, one or many. Project pages carry a rendered markdown description, a cover, licence/provenance and the files underneath, grouped by the engine's groups. |
+| **Projects** | A named collection of arbitrary assets from anywhere in the library. An asset can be in none, one or many. Project pages carry a rendered markdown description, a cover, licence/provenance and the files underneath, in the groups the engine found. |
 | **Bulk operations** | Select many, then tag, move, delete or download as one request with per-item failure reporting. |
 | **Library and Projects** | Two destinations, each with a grid and a list view. |
 
@@ -117,13 +117,13 @@ folder or a project as a ZIP with an `ATTRIBUTION.txt` naming source, creator an
 | **Trash** | Folder and asset deletes move bytes to `.trash`; purge is a separate, explicit action. Restore is copy-back from the trash or a snapshot, then rescan. |
 | **Filesystem snapshots** | If the storage volume supports them (CephFS `.snap`, ZFS via delegated rights, BTRFS via an opt-in privileged sidecar) Curiarium takes a snapshot before destructive operations, keeps a retention window, and exposes browse/restore. Your database is *not* covered unless it lives on a snapshottable volume. |
 | **Audit log** | Every destructive or administrative action is recorded in an append-only table enforced by database triggers, with request ids. |
-| **Signed file URLs** | File links carry short-lived, file-scoped grants signed separately from the session token. Session tokens are never accepted in a URL, and neither nginx log records query strings. |
+| **Signed file URLs** | File links carry short-lived, file-scoped grants signed separately from the session token. Session tokens are never accepted in a URL, and the nginx logs never record query strings. |
 
 **Access**
 
 | | |
 |---|---|
-| **Users and roles** | Local accounts (argon2id) with `admin` / `editor` / `contributor` / `viewer`: a contributor may upload and organise the library but never destroy or rename it, while deletes and renames stay editor-and-up. Enforced by a per-route permission matrix that refuses to boot if a route is unclassified. |
+| **Users and roles** | Local accounts (argon2id) with `admin` / `editor` / `contributor` / `viewer`: a contributor may upload and organise the library but never destroy or rename what is in it, while deletes and renames stay editor-and-up. Enforced by a per-route permission matrix that refuses to boot if a route is unclassified. |
 | **OIDC single sign-on** | Authorization Code + PKCE, `state`/`nonce` validated, identity bound to a unique `(issuer, subject)`, allow-lists that compose with AND. Claims can grant at most `editor` — **OIDC can never mint an admin**. |
 | **MFA** | TOTP enrolment with recovery codes, and a policy that can require MFA for admins. |
 | **Sessions** | List your sessions (device, IP, last seen), revoke any of them; revocation is immediate because the access token is bound to a live session row. Multi-tab refresh uses a grace window and treats replays as a compromise signal. |
@@ -133,7 +133,7 @@ folder or a project as a ZIP with an `ATTRIBUTION.txt` naming source, creator an
 
 ## The Curator
 
-**Discovery is the pain, but discovery is impossible without metadata creation.** A
+**Finding a model again is the pain, and you cannot find what has no metadata.** A
 collection has two shelves: the disk, where bytes live, and the catalogue, where meaning
 lives — maker, system, licence, source. Folder names are a terrible metadata store and
 nobody hand-types metadata for a hundred thousand files, so The Curator does that step:
@@ -141,12 +141,12 @@ it reads names, structure and the documents inside archives, ranks the interpret
 the evidence supports, and writes nothing until you approve a plan.
 
 Work arrives in **Review**. Each folder or archive that looks like one download is a row;
-choosing one shows exactly what creating it would do. Below, the review for
-"Grimhollow Forge - The Sunken Abbey" lists the project it will create from seven files,
-the two checks it runs afterwards, the four groups it found, the cover it chose — and
-what it would leave out.
+choosing one shows exactly what creating a project from it would do. Below, the review
+for "Grimhollow Forge - The Sunken Abbey" lists the project it will create from seven
+files, the two checks it runs afterwards, the four groups it found, the cover it chose —
+and what it will leave out.
 
-![The Review destination on "Bundles to confirm". A table lists 22 detected downloads with a cover thumbnail, name, contents, a confidence meter and a status — most "Ready", two archives "Extract first". The row "Grimhollow Forge - The Sunken Abbey" is selected, and the panel on the right shows its project name, cover, a button "Create 'Grimhollow Forge - The Sunken Abbey' from 7 files" and a "What will happen" list: create the project, verify the seven files landed, verify the cover, the four groups with their file counts, the chosen cover, and "Nothing is excluded".](docs/images/ui/review-bundles-what-will-happen.png)
+![The Review queue's bundle list: the selected row "Grimhollow Forge - The Sunken Abbey" (7 assets, Low confidence, Ready) and, beside it, a panel headed "7 of 22 · j/k to move" showing what creating it would do — a project from 7 files, two verify checks, four groups, the chosen cover, and "Nothing is excluded". Three rows above it, "DragonLock - Crypt of Embers", and two rows below it, "Kestrel Works - Cable Clips", show empty thumbnails and "Extract first".](docs/images/ui/review-bundles-what-will-happen.png)
 
 Makers and systems are the library's own vocabulary, and you confirm them. On **Review →
 Makers & Systems** each name the Curator proposes comes with its evidence and what
@@ -155,12 +155,12 @@ name with two spellings; "Dice Tower" is only a run of repeated file names, not 
 maker — the row you reject. Nothing moves until you confirm, rename, merge, split or
 reject.
 
-![The Makers & Systems review with five suggested makers, ranked. Each row has a name with how many rows carry it, its evidence ("a folder name: the library root"), its impact — for example "Confirming Vellmoor Forge would propose 4 rows and move 4 (694.6 KB)", with a signpost note such as 'ends in "forge"' — a "suggested" status and a Confirm button. The rows are Vellmoor Forge (2 spellings), Kestrel Works, Grimhollow Forge, MOTH Studios and Dice Tower, whose impact reads "would change nothing".](docs/images/ui/review-vocabulary-suggestions.png)
+![The Makers & Systems review with five suggested makers, ranked: name, evidence, impact and a Confirm button per row. The rows are Vellmoor Forge (two spellings), Kestrel Works, Grimhollow Forge, MOTH Studios and Dice Tower, whose impact reads "would change nothing".](docs/images/ui/review-vocabulary-suggestions.png)
 
-Confirmed makers then let **File projects into their folders** propose moving each
-project under its maker's folder, as one approved operation with an undo. How the
-evidence is ranked, what the Curator refuses to do, and what a pass costs are on
-[its own page](curiarium/docs/THE_CURATOR.md).
+Once you confirm a maker, **Move projects under their makers** moves each project folder
+under it — one operation you review before it runs, with an undo, and the project page
+keeps its group tree either way. How the evidence is ranked, what the Curator refuses to
+do, and what a pass costs are described on [their own page](curiarium/docs/THE_CURATOR.md).
 
 ## The staff
 
@@ -198,9 +198,10 @@ docker compose -f docker-compose.deploy.yml up -d
 curl -s http://localhost:5173/api/health
 ```
 
-The health check answers `{"ok":true,"auth_required":true,"version":"6.22.0"}`. Open
+The health check answers `{"ok":true,"auth_required":true,"version":"6.24.0"}`. Open
 <http://localhost:5173>: the first visit shows **Set up your administrator account**,
-which creates the first administrator (12 characters or more) and signs you in. Then set
+which creates the first administrator — the password must be 12 characters or more — and
+signs you in. Then set
 `AUTH_FIRST_RUN_SETUP=0` and run the `up -d` line again.
 
 Every line is safe to re-run. The recipe only ever removes the published sample secret,
@@ -214,12 +215,13 @@ beside the deploy manifest. Edit anything else there before the first `up`.
 
 ### Generate the secrets, do not invent them
 
-Four kinds of value end up in that file, and only one kind is generated here:
+The secrets in that file come from four places — generated, chosen, issued and pasted.
+The recipe generates only `AUTH_SECRET`:
 
 | Value | Where it comes from |
 |---|---|
 | `AUTH_SECRET` | **generated** by the recipe — signs session tokens; at least 32 bytes |
-| `SNAPSHOT_BTRFS_SIDECAR_TOKEN` | **generated** the same way, and identical in both services that share it |
+| `SNAPSHOT_BTRFS_SIDECAR_TOKEN` | **generated by you**, and identical in both services that share it |
 | `AUTH_PASSWORD` | **chosen by you**. It is the break-glass password: it works only while no account exists, and stops working the moment the first one is created |
 | `OIDC_CLIENT_SECRET` | **issued by your identity provider** — paste it, do not make one up |
 | `MAKERWORLD_COOKIE`, `THINGIVERSE_COOKIE` | **pasted from the site**, optional; they only raise public rate limits |
@@ -263,13 +265,13 @@ empty there. The deploy manifest fixes the in-container storage and database pat
 [CONFIGURATION.md](curiarium/docs/architecture/CONFIGURATION.md).
 
 **Image tags.** `edge` (tip of `main`), `sha-<short>` (pin this for reproducible
-deploys), and the release tags a `v*` git tag publishes (`6.22.0`, `6.22`, `6`, and
+deploys), and the tags that a `v*` git tag publishes (`6.24.0`, `6.24`, `6`, and
 `latest`). Pin a `sha-` or release tag if you want an upgrade to be a decision rather
-than a side effect. The current release is [6.22.0](CHANGELOG.md); what changed in it,
-and in every release before, is in [CHANGELOG.md](CHANGELOG.md).
+than a side effect. The current release is [6.24.0](CHANGELOG.md); what changed in it,
+and in every release before, is in the CHANGELOG.
 
 Each API tag except `latest` has a `-zfs` twin (`edge-zfs`, `sha-<short>-zfs`,
-`6.22.0-zfs`, …): the same image with the `zfs` userspace baked in, for a deployment whose storage lives on a ZFS
+`6.24.0-zfs`, …): the same image with the `zfs` userspace baked in, for a deployment whose storage lives on a ZFS
 pool. The plain tags stay slim — the variant measured about 43 MB larger — and the
 `-zfs` image still needs `/dev/zfs` passed through, as
 [CONFIGURATION.md](curiarium/docs/architecture/CONFIGURATION.md) describes.
@@ -311,17 +313,17 @@ supported** — SQLite wants a local disk, and the container relies on WAL.
 ## Why you can leave it running
 
 - **Local-first.** Files, database and previews live on your disks. Remote fetches are
-  the link imports you start, through a client that validates every redirect hop before
-  following it, pins the address it validated, and refuses private and non-routable
-  addresses.
+  the link imports you start — plus the token exchange with your identity provider if you
+  turn SSO on. The import client validates every redirect hop before following it, pins
+  the address it validated, and refuses private and non-routable addresses.
 - **Single-tenant.** One library, a few people, no publishing surface and no per-user
   silos — it is a shared household shelf, and says so.
 - **Destruction is staged.** Deletes move bytes to `.trash`; a purge is a separate,
   explicit admin action behind a snapshot guard. On CephFS, ZFS or (opt-in) BTRFS,
   Curiarium snapshots before destructive operations and lets you browse and restore.
 - **Changes are planned, then approved.** Creating projects, splitting a download and
-  filing projects into folders are operations: a plan you read, one action that runs it,
-  and an undo.
+  moving projects under their makers are operations: a plan you read, one action that
+  runs it, and an undo.
 - **Everything is written down.** An append-only audit table, enforced by two database
   triggers that refuse every `UPDATE` and `DELETE`, with request ids; a boot guard refuses
   to start when a mutating route is neither audited nor explicitly exempt.
@@ -408,16 +410,21 @@ with is described in [docs/TICKET_WORKFLOW.md](docs/TICKET_WORKFLOW.md).
 
 ## Project status — honestly
 
-Working and tested (at 6.22.0, `make verify-fast` runs **3710** API tests and **4415**
-web tests): folders-as-directories, scanning, trash, projects, the Curator's review
-queues, snapshots (CephFS/ZFS providers, BTRFS via sidecar), users/roles, OIDC, MFA,
-sessions, signed grants, audit, imports, previews, uploads, ZIP in/out, slicer handoff.
+Working and tested (at 6.24.0, `make verify-fast` runs **3740** API tests with **8**
+skipped, and **4428** web tests): folders-as-directories, scanning, trash, projects, the
+Curator's review queues, snapshots (CephFS/ZFS providers, BTRFS via sidecar),
+users/roles, OIDC, MFA, sessions, signed grants, audit, imports, previews, uploads, ZIP
+in/out, slicer handoff.
 
 Known gaps, so nobody is surprised:
 
-* **Not yet exercised against a real CephFS mount** end-to-end by the test suite; the
-  integration test is gated behind `SNAPSHOT_INTEGRATION=1` and is a manual procedure.
-* **OIDC admin is intentionally impossible** — an admin must be created locally.
+* **A full end-to-end pass on a real CephFS mount has not been run.** The gated snapshot
+  test (`SNAPSHOT_INTEGRATION=1`) has been run there and passed, and several operation
+  workflows have run end-to-end on a Ceph-backed test library — but not the whole chain:
+  scan → Curator → snapshot → restore → place → undo. That run is ticketed.
+* **No OIDC claim can grant admin, and SSO cannot create the first administrator** —
+  admins are created or promoted locally, and a claim never rewrites a stored role, so an
+  SSO account promoted to admin stays admin on later sign-ins.
 * **No per-user ownership** of assets; it is a shared household library.
 * **Slicer bridge binaries are not published** as releases; build from source with Go.
 * **Model previews are not yet kept.** The browser renders them, but saving the render
@@ -425,8 +432,6 @@ Known gaps, so nobody is surprised:
   so each browser renders them again.
 * **Previews are drawn Y-up.** A model authored Z-up — the 3D-printing convention — is
   shown lying on its side, as several cards in the library screenshot above are.
-* **Filing a project into its maker's folder** leaves its project page without the
-  group tree, because the project still records its old folder.
 * **The Makers & Systems queue has no "suggest" button yet.** New suggestions come from
   `POST /curator/vocabulary/suggest`.
 * Dependency majors (Tailwind 4, React 19) are deliberately deferred.

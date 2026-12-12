@@ -525,7 +525,7 @@ describe("OperationReview", () => {
           stays: 0,
           refused: 0,
           folders: ["Artisan Guild", "Thingiverse"],
-          sentence: "File 2 projects into 2 folders: Artisan Guild and Thingiverse.",
+          sentence: "Move 2 projects under 2 folders: Artisan Guild and Thingiverse.",
           nothing_reason: null,
           stay: [],
           unconfirmed: [],
@@ -536,7 +536,7 @@ describe("OperationReview", () => {
     const { container } = render(
       <OperationReview
         plan={plan}
-        action={{ kind: "action", label: "File 2 projects into 2 folders" }}
+        action={{ kind: "action", label: "Move 2 projects under 2 folders" }}
         busy={false}
         onConfirm={vi.fn()}
         dataPrefix="review"
@@ -545,7 +545,7 @@ describe("OperationReview", () => {
 
     const sentence = container.querySelector("[data-review-placement-sentence]");
     expect(sentence?.textContent).toBe(
-      "File 2 projects into 2 folders: Artisan Guild and Thingiverse.",
+      "Move 2 projects under 2 folders: Artisan Guild and Thingiverse.",
     );
     // Document order is the assertion: the sentence comes BEFORE the facts.
     const order = Array.from(
@@ -555,7 +555,7 @@ describe("OperationReview", () => {
   });
 
   it("names an unconfirmed maker and links the server's own door to confirm it", () => {
-    // The maker is the folder the row would be filed under, so an unconfirmed one
+    // The maker is the folder the row would be moved under, so an unconfirmed one
     // is a caveat that names both halves; the href is the server's (the vocabulary
     // review), never a path this client guessed.
     const plan = makePlan({
@@ -568,7 +568,7 @@ describe("OperationReview", () => {
           stays: 0,
           refused: 0,
           folders: ["Stagetop"],
-          sentence: "File 1 project into 1 folder.",
+          sentence: "Move 1 project under 1 folder.",
           nothing_reason: null,
           stay: [],
           unconfirmed: [{ path: "Stagetop/Wave One", name: "Stagetop", href: "/review/vocabulary" }],
@@ -579,7 +579,7 @@ describe("OperationReview", () => {
     const { container } = render(
       <OperationReview
         plan={plan}
-        action={{ kind: "action", label: "File 1 project into 1 folder" }}
+        action={{ kind: "action", label: "Move 1 project under 1 folder" }}
         busy={false}
         onConfirm={vi.fn()}
         dataPrefix="review"
@@ -587,6 +587,7 @@ describe("OperationReview", () => {
     );
 
     const caveat = container.querySelector("[data-review-placement-unconfirmed]");
+    expect(caveat?.textContent).toContain("would be moved under");
     expect(caveat?.textContent).toContain("Stagetop/Wave One");
     expect(caveat?.textContent).toContain("Stagetop");
     const door = caveat?.querySelector("a");

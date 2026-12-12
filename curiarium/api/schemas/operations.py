@@ -150,7 +150,7 @@ class OperationPlacementArchiveReadsOut(BaseModel):
 
 
 class OperationPlacementOut(BaseModel):
-  """The placement half of a review: what filing these rows would do, and why.
+  """The placement half of a review: what moving these rows would do, and why.
 
   `moves`/`stays`/`refused` are COUNTS and `stay`/`unconfirmed` are the rows
   behind two of them; `sentence` is the server's summary, rendered verbatim, and
@@ -211,8 +211,9 @@ class OperationReviewOut(BaseModel):
   # counting rows.
   by_role: Dict[str, int] = {}
   # The placement block, for the two workflows that act on the Curator's cached
-  # answer (`relocate`, and a bundle create that will be filed). Optional so every
-  # other workflow's review stays byte-identical and its plan digest does not move.
+  # answer (`relocate`, and a bundle create that will be moved). Optional so
+  # every other workflow's review stays byte-identical and its plan digest does
+  # not move.
   placement: Optional[OperationPlacementOut] = None
 
 

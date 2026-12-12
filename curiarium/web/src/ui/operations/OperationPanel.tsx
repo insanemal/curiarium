@@ -21,6 +21,7 @@ import {
   doneLine,
   inFlightFor,
   paramsMode,
+  PLACEMENT_ACTION_LABEL,
   planOutcome,
   stateLine,
   stepLine,
@@ -131,10 +132,10 @@ const WORD_SHAPES: Record<string, WordShape> = {
     ariaLabel: "Thumbnail fill progress",
   },
   relocate: {
-    subject: "the filing",
-    cancelledLine: "Filing cancelled. Nothing moved.",
-    undoLabel: "Undo filing",
-    ariaLabel: "File projects into folders",
+    subject: "the move",
+    cancelledLine: "Move cancelled. Nothing moved.",
+    undoLabel: "Undo this move",
+    ariaLabel: PLACEMENT_ACTION_LABEL,
   },
 };
 

@@ -10,6 +10,7 @@ import {
 import type { ReactElement } from "react";
 
 import type { ViewMode } from "../asset-grid/useViewMode";
+import { PLACEMENT_ACTION_OPEN_LABEL } from "../operations/operationView";
 import Chip from "../primitives/Chip";
 import IconButton from "../primitives/IconButton";
 import { Menu } from "../primitives/Menu";
@@ -42,7 +43,7 @@ type Props = {
   onReset: () => void;
   viewMode: ViewMode;
   onViewModeChange: (mode: ViewMode) => void;
-  /** Open the library-wide "file projects into their folders" dialog. Absent
+  /** Open the library-wide "move projects under their makers" dialog. Absent
    *  when the viewer may not contribute, or when the host mounts no dialog. */
   onPlace?: () => void;
 };
@@ -196,7 +197,7 @@ export default function ProjectsToolbar({
             keeps it visibly second to the page's "New project". */}
         {onPlace !== undefined && (
           <button type="button" className="chip" data-projects-place onClick={onPlace}>
-            File projects into their folders…
+            {PLACEMENT_ACTION_OPEN_LABEL}
           </button>
         )}
         <Segmented

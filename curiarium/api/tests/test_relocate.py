@@ -1,4 +1,4 @@
-"""`relocate`: file project folders under the Curator's own cached answer (Mf-94h6).
+"""`relocate`: move project folders under the Curator's own cached answer (Mf-94h6).
 
 A relocate is the one workflow that acts on `placement_service.decisions()`: the
 destination is the engine's `proposed`, whether a row moves is the engine's own
@@ -86,17 +86,17 @@ MOVE_SENTENCE = (
     "3 projects move, 0 stay, 0 refused - each refusal names the path and the reason "
     "it cannot move"
 )
-NOTHING_TO_FILE = "nothing to file: 1 row(s) are already where placement wants them"
-NOTHING_CAN_BE_FILED = (
-    "nothing can be filed: 1 row(s) are refused, each with its reason below"
+NOTHING_TO_MOVE = "nothing to move: 1 row(s) are already where placement wants them"
+NOTHING_CAN_BE_MOVED = (
+    "nothing can be moved: 1 row(s) are refused, each with its reason below"
 )
 # A row inside its own bundle's tree is not a placement candidate at all, so the
 # fourth sentence counts it apart from the rows that were refused.
-NOTHING_TO_FILE_INSIDE = (
-    "nothing to file: 0 row(s) are already where placement wants them; "
-    "1 row(s) are inside the project's own tree and are not filed separately"
+NOTHING_TO_MOVE_INSIDE = (
+    "nothing to move: 0 row(s) are already where placement wants them; "
+    "1 row(s) are inside the project's own tree and are not moved separately"
 )
-NOT_A_CANDIDATE = "inside the project's own tree, so it is not filed separately"
+NOT_A_CANDIDATE = "inside the project's own tree, so it is not moved separately"
 
 
 # --- harness -----------------------------------------------------------------
@@ -393,7 +393,7 @@ def test_three_projects_move_into_two_maker_folders_and_one_site_folder_and_undo
         {
             "index": 0,
             "op": "move",
-            "summary": "file 3 project folder(s) under their maker and site folders",
+            "summary": "move 3 project folder(s) under their maker and site folders",
         }
     ]
     # The engine's own destinations, read off the review: a planner that invented
@@ -504,7 +504,7 @@ def test_a_colliding_destination_is_refused_at_plan_time_with_the_path_named(
     assert placement["moves"] == 0
     assert placement["refused"] == 1
     assert placement["nothing_reason"] == (
-        "nothing can be filed: 1 row(s) are refused, each with its reason below"
+        "nothing can be moved: 1 row(s) are refused, each with its reason below"
     )
     assert plan["review"]["excluded"] == [
         {"path": source, "reason": expected_reason, "count": 1, "paths": [source]}
@@ -688,8 +688,8 @@ def test_a_row_already_where_placement_wants_it_plans_zero_moves_and_says_why(
     assert is_plan_id_usable(plan["plan_id"])
     assert placement["moves"] == 0
     assert placement["stays"] == 1
-    assert placement["nothing_reason"] == NOTHING_TO_FILE
-    assert placement["sentence"] == NOTHING_TO_FILE
+    assert placement["nothing_reason"] == NOTHING_TO_MOVE
+    assert placement["sentence"] == NOTHING_TO_MOVE
     assert placement["stay"] == [{"path": stay.path, "reason": evidence}]
 
     # The second leg: zero moves WITH a refusal is the other sentence.
@@ -703,14 +703,14 @@ def test_a_row_already_where_placement_wants_it_plans_zero_moves_and_says_why(
     assert refused_placement["moves"] == 0
     assert refused_placement["stays"] == 0
     assert refused_placement["refused"] == 1
-    assert refused_placement["nothing_reason"] == NOTHING_CAN_BE_FILED
-    assert refused_placement["sentence"] == NOTHING_CAN_BE_FILED
+    assert refused_placement["nothing_reason"] == NOTHING_CAN_BE_MOVED
+    assert refused_placement["sentence"] == NOTHING_CAN_BE_MOVED
 
 
 # --- 6b: a row inside its own bundle's tree is not a candidate ---------------
 
 
-def test_a_member_row_inside_its_own_bundle_is_not_filed_and_not_called_unreadable(
+def test_a_member_row_inside_its_own_bundle_is_not_moved_and_not_called_unreadable(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """PLANNER CONTRACT. Mutation: every facts-less row reported as a broken payload.
@@ -741,14 +741,14 @@ def test_a_member_row_inside_its_own_bundle_is_not_filed_and_not_called_unreadab
     assert placement["moves"] == 0
     assert placement["refused"] == 0
     assert placement["not_candidates"] == 1
-    assert placement["sentence"] == NOTHING_TO_FILE_INSIDE
+    assert placement["sentence"] == NOTHING_TO_MOVE_INSIDE
     assert plan["review"]["excluded"] == [
         {"path": member, "reason": NOT_A_CANDIDATE, "count": 1, "paths": [member]}
     ]
     assert all("unreadable" not in entry["reason"] for entry in plan["review"]["excluded"])
 
 
-# --- 7: a bundle create says where it will be filed, BEFORE approval ---------
+# --- 7: a bundle create says where it will be moved, BEFORE approval --------
 
 
 KIT = "import/Kit"
@@ -782,7 +782,7 @@ def plan_bundle(name: str = "Kit project"):
         )
 
 
-def test_a_bundle_create_says_it_will_be_filed_before_the_operator_approves(
+def test_a_bundle_create_says_it_will_be_moved_before_the_operator_approves(
     storage: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """SCOPE B SEAM. Mutation: a create that reports paths it will not actually use.
@@ -796,7 +796,7 @@ def test_a_bundle_create_says_it_will_be_filed_before_the_operator_approves(
        path after it is the PROJECTED destination - `project_step` must point at
        the shifted create step, and `args["key"]`/`members[].path`/`projects[].root`
        must all name where the files will LAND, never where they sit now;
-    2. an already-filed answer plans NO move and says `already filed:`;
+    2. an already-in-place answer plans NO move and says `already in place:`;
     3. an unmeasured bundle plans NO move and names the missing measurement.
     """
     kit_tree(storage)
@@ -819,7 +819,7 @@ def test_a_bundle_create_says_it_will_be_filed_before_the_operator_approves(
     create = plan.steps[1]
     assert plan.steps[2]["args"]["project_step"] == create["index"] == 1
     assert plan.steps[3]["args"]["project_step"] == create["index"] == 1
-    assert plan.review["placement"]["sentence"] == f"will be filed under {GRIMHOLLOW}/"
+    assert plan.review["placement"]["sentence"] == f"will be moved under {GRIMHOLLOW}/"
     assert plan.review["moves"] == 1
     assert plan.review["projects"][0]["root"] == destination
     assert create["args"]["key"] == destination
@@ -828,7 +828,7 @@ def test_a_bundle_create_says_it_will_be_filed_before_the_operator_approves(
         f"{destination}/{Path(path).name}" for path in KIT_OWN
     ), "every member is named at the path the move will leave it at"
 
-    # Leg 2: already filed. NO move step, and the block says why in words.
+    # Leg 2: already in place. NO move step, and the block says why in words.
     monkeypatch.setattr(
         placement_service,
         "decide",
@@ -837,18 +837,18 @@ def test_a_bundle_create_says_it_will_be_filed_before_the_operator_approves(
         ),
     )
 
-    filed = plan_bundle()
+    in_place = plan_bundle()
 
-    assert [step["op"] for step in filed.steps] == [
+    assert [step["op"] for step in in_place.steps] == [
         "create-project",
         "verify-members",
         "verify-cover",
     ]
-    assert [step["index"] for step in filed.steps] == [0, 1, 2]
-    assert filed.review["moves"] == 0
-    assert filed.review["move_list"] == []
-    assert filed.review["projects"][0]["root"] == KIT
-    assert filed.review["placement"]["nothing_reason"].startswith("already filed:")
+    assert [step["index"] for step in in_place.steps] == [0, 1, 2]
+    assert in_place.review["moves"] == 0
+    assert in_place.review["move_list"] == []
+    assert in_place.review["projects"][0]["root"] == KIT
+    assert in_place.review["placement"]["nothing_reason"].startswith("already in place:")
 
     # Leg 3: no cached answer at all. The bundle is created where it is, and the
     # review says the Curator has not measured it rather than inventing a folder.
@@ -864,7 +864,7 @@ def test_a_bundle_create_says_it_will_be_filed_before_the_operator_approves(
     assert unmeasured.review["moves"] == 0
     assert unmeasured.review["placement"]["nothing_reason"] == (
         "the Curator has not measured this bundle, so it is created where it is "
-        "and nothing is filed"
+        "and nothing is moved"
     )
 
 
@@ -968,23 +968,23 @@ def test_the_plan_opens_no_archive_and_reads_no_bytes(
     ]
 
 
-# --- 9: filing a project keeps its group tree (Mf-g0ut) ----------------------
+# --- 9: moving a project keeps its group tree (Mf-g0ut) ---------------------
 
 
 SUNKEN_ABBEY = "Grimhollow Forge - The Sunken Abbey"
 ABBEY_SOURCE = f"import/{SUNKEN_ABBEY}"
-ABBEY_FILED = f"{THINGIVERSE}/{SUNKEN_ABBEY}"
+ABBEY_MOVED = f"{THINGIVERSE}/{SUNKEN_ABBEY}"
 
 
-def test_filing_a_project_keeps_its_group_tree_and_its_drift_answer_to_the_letter(
+def test_moving_a_project_keeps_its_group_tree_and_its_drift_answer_to_the_letter(
     client: TestClient, storage: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Mf-g0ut: the README shoot's reproduction - file a project, and the page must not change.
+    """Mf-g0ut: the README shoot's reproduction - move a project, and the page must not change.
 
     Reproduced in a browser on a throwaway instance: the fixture library
     ``import/Grimhollow Forge - The Sunken Abbey`` holds three group folders and
-    a ``_source`` archive folder; before filing ``GET /project/{id}/bundle-drift``
-    answers ``known``/0 at the import path WITH its group tree, and after filing
+    a ``_source`` archive folder; before the move ``GET /project/{id}/bundle-drift``
+    answers ``known``/0 at the import path WITH its group tree, and after the move
     it answered ``unknown``/null with no tree because the marker still named the
     pre-move folder.
 
@@ -992,7 +992,7 @@ def test_filing_a_project_keeps_its_group_tree_and_its_drift_answer_to_the_lette
     non-zero: the root's own count and each group's count then both prove the
     tree survived, not merely that it is non-empty. The project is created
     through the real API over every model, the folder is cached and the placement
-    decision files it under ``Thingiverse/``, and the run is the real relocate
+    decision moves it under ``Thingiverse/``, and the run is the real relocate
     operation. The AFTER body is an explicit, full expected dict - the BEFORE
     body with only ``root`` changed - so an assertion failure names exactly what
     the page would show instead.
@@ -1013,7 +1013,7 @@ def test_filing_a_project_keeps_its_group_tree_and_its_drift_answer_to_the_lette
     monkeypatch.setattr(
         placement_service,
         "decisions",
-        lambda session: planted(answer(ABBEY_SOURCE, proposed=ABBEY_FILED)),
+        lambda session: planted(answer(ABBEY_SOURCE, proposed=ABBEY_MOVED)),
     )
 
     project = client.post("/projects", json={"name": SUNKEN_ABBEY})
@@ -1092,18 +1092,18 @@ def test_filing_a_project_keeps_its_group_tree_and_its_drift_answer_to_the_lette
 
     plan = plan_of(client)
     assert plan["review"]["move_list"] == [
-        {"source": ABBEY_SOURCE, "target": ABBEY_FILED, "kind": "dir", "action": "move"}
+        {"source": ABBEY_SOURCE, "target": ABBEY_MOVED, "kind": "dir", "action": "move"}
     ]
     body = submit_and_run(client, plan)
     assert body["status"] == "done", body
-    assert (storage / ABBEY_FILED / "Abbey Tower" / "abbey-tower.stl").is_file()
+    assert (storage / ABBEY_MOVED / "Abbey Tower" / "abbey-tower.stl").is_file()
     assert not (storage / ABBEY_SOURCE).exists()
 
     expected_after = {
         "state": "known",
         "count": 0,
         "asset_ids": [],
-        "root": ABBEY_FILED,
+        "root": ABBEY_MOVED,
         "groups": [
             {
                 "name": "Abbey Tower",

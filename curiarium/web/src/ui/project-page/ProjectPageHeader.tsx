@@ -9,6 +9,7 @@ import Button from "../primitives/Button";
 import { Menu } from "../primitives/Menu";
 import PageHeader from "../primitives/PageHeader";
 import LicenceChip from "../LicenceChip";
+import { PLACEMENT_PROJECT_ACTION_LABEL } from "../operations/operationView";
 import { PreviewThumb } from "../PreviewThumb";
 import PlaceDialog, { placeTargetFor } from "../projects/PlaceDialog";
 import { NO_PROJECT_SYSTEMS, projectSystems, projectSystemsLabel } from "../projects/projectsIndex";
@@ -75,8 +76,8 @@ export default function ProjectPageHeader({
   const sourceLabel = project.source_url ? sourceHostLabel(project.source_url) : null;
   const systems = projectSystems(project);
   const files = `${project.asset_count} file${project.asset_count === 1 ? "" : "s"}`;
-  // The filing door files THIS project by its own root, so a project without a
-  // `_bundle.key` has no door at all: there is no scope to file by.
+  // The placement door moves THIS project by its own root, so a project without
+  // a `_bundle.key` has no door at all: there is no scope to move by.
   const placeRoot = placeTargetFor(project);
   const [placing, setPlacing] = useState(false);
 
@@ -217,7 +218,7 @@ export default function ProjectPageHeader({
             {canContribute && placeRoot !== null && (
               <Button variant="secondary" data-project-place onClick={() => setPlacing(true)}>
                 <FolderInput aria-hidden="true" />
-                File this project…
+                {PLACEMENT_PROJECT_ACTION_LABEL}
               </Button>
             )}
             <Menu

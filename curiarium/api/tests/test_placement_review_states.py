@@ -71,14 +71,14 @@ ALL_ROWS = sorted(MEMBER_ROWS + (SOURCE_ROW,))
 
 # `operations_service`'s sentences, spelled here so a drift is a red in both
 # directions. All three are PATH-FREE: identical reasons group into one line.
-NOT_A_CANDIDATE = "inside the project's own tree, so it is not filed separately"
+NOT_A_CANDIDATE = "inside the project's own tree, so it is not moved separately"
 NOT_MEASURED = "the Curator has not measured this yet - run a pass"
 UNREADABLE = (
     "the Curator stored facts this row cannot be decided from ({error}); "
     "the plan does not guess"
 )
-NOTHING_CAN_BE_FILED = (
-    "nothing can be filed: 1 row(s) are refused, each with its reason below"
+NOTHING_CAN_BE_MOVED = (
+    "nothing can be moved: 1 row(s) are refused, each with its reason below"
 )
 
 
@@ -213,8 +213,8 @@ def test_a_bundle_member_row_is_not_a_candidate_and_is_never_called_unreadable(
     assert placement["moves"] == 0
     assert placement["refused"] == 0
     assert placement["sentence"] == (
-        "nothing to file: 0 row(s) are already where placement wants them; "
-        "7 row(s) are inside the project's own tree and are not filed separately"
+        "nothing to move: 0 row(s) are already where placement wants them; "
+        "7 row(s) are inside the project's own tree and are not moved separately"
     )
     assert placement["nothing_reason"] == placement["sentence"]
     assert plan["steps"] == []
@@ -247,7 +247,7 @@ def test_a_truncated_stub_is_waiting_for_a_pass_and_counted_as_refused(
             "paths": ["import/Half Census"],
         }
     ]
-    assert placement["sentence"] == NOTHING_CAN_BE_FILED
+    assert placement["sentence"] == NOTHING_CAN_BE_MOVED
 
 
 def test_only_a_payload_this_module_cannot_read_is_called_unreadable(

@@ -75,7 +75,7 @@ function makePlan(overrides: Partial<OperationPlan> = {}): OperationPlan {
     plan_id: "plan-place-1",
     workflow: "relocate",
     target: "",
-    steps: [{ index: 0, op: "relocate", summary: "file 2 projects into their folders" }],
+    steps: [{ index: 0, op: "relocate", summary: "move 2 projects under their makers" }],
     review: makeReview(),
     ...overrides,
   };
@@ -102,7 +102,7 @@ describe("PlaceDialog", () => {
           placement: makePlacement({
             moves: 2,
             folders: ["Artisan Guild", "Thingiverse"],
-            sentence: "File 2 projects into 2 folders: Artisan Guild and Thingiverse.",
+            sentence: "Move 2 projects under 2 folders: Artisan Guild and Thingiverse.",
             archive_reads: { read: 0, cached: 849 },
           }),
         }),
@@ -111,10 +111,10 @@ describe("PlaceDialog", () => {
 
     const { container } = render(<PlaceDialog target="" canContribute onClose={vi.fn()} />);
 
-    await screen.findByRole("button", { name: "File 2 projects into 2 folders" });
+    await screen.findByRole("button", { name: "Move 2 projects under 2 folders" });
     expect(
       container.querySelector("[data-place-placement-sentence]")?.textContent,
-    ).toBe("File 2 projects into 2 folders: Artisan Guild and Thingiverse.");
+    ).toBe("Move 2 projects under 2 folders: Artisan Guild and Thingiverse.");
     // ONE action in this dialog: the panel owns the plan's only submit.
     expect(container.querySelectorAll("[data-place-action-button]")).toHaveLength(1);
   });
@@ -122,14 +122,14 @@ describe("PlaceDialog", () => {
   it("states the server's nothing reason and offers no action when a plan moves nothing", async () => {
     // Placement's zero is the ticket's own proof, so the door must say the
     // server's sentence rather than press a button that would move nothing.
-    const nothingReason = "nothing to file: 849 row(s) are already where placement wants them";
+    const nothingReason = "nothing to move: 849 row(s) are already where placement wants them";
     planOperationMock.mockResolvedValue(
       makePlan({
         review: makeReview({
           moves: 0,
           placement: makePlacement({
             stays: 849,
-            sentence: "Nothing to file.",
+            sentence: "Nothing to move.",
             nothing_reason: nothingReason,
           }),
         }),
@@ -145,7 +145,7 @@ describe("PlaceDialog", () => {
     );
   });
 
-  it("reads the filing root off the bundle marker, and null from anything unusable", () => {
+  it("reads the placement root off the bundle marker, and null from anything unusable", () => {
     // `metadata_json` is untrusted: a marker that is not an object, or a key that
     // is not a non-blank string, is no root rather than a throw - and the door
     // must not appear for a project with no root.

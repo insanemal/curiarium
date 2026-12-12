@@ -29,7 +29,7 @@ export type OperationMove = {
   action: string;
 };
 
-/** One project the plan would create, with its name, the root it would be filed
+/** One project the plan would create, with its name, the root it would be moved
  *  under, and the members it would hold. A create-project plan carries the one
  *  project it would make; a split-and-create plan carries one per subfolder. */
 export type OperationProject = {
@@ -80,7 +80,7 @@ export type OperationEntry = {
 };
 
 /** The placement half of a review: what the Curator's cached answer says about
- *  filing these rows under their maker and site folders.
+ *  moving these rows under their maker and site folders.
  *
  *  OPTIONAL on the review, like `by_role`/`entries`, because a client built
  *  against an older API must still be able to read one. `sentence` is the
@@ -142,9 +142,9 @@ export type OperationReview = {
    *  read the plan alone; `[]` when the create dedupes onto an existing project.
    *  A split-and-create plan names one per subfolder. */
   projects: OperationProject[];
-  /** The placement half, for the one workflow that files rows into folders.
-   *  Optional for the same reason as `by_role`: an older API sends no placement,
-   *  which reads as no placement, never as a plan that moves nothing. */
+  /** The placement half, for the one workflow that moves rows under their
+   *  makers. Optional for the same reason as `by_role`: an older API sends no
+   *  placement, which reads as no placement, never as a plan that moves nothing. */
   placement?: OperationPlacement;
 };
 

@@ -959,7 +959,7 @@ describe("OperationPanel: every plan ends in exactly one outcome", () => {
     },
     {
       name: "relocate",
-      label: "File 2 projects into 2 folders",
+      label: "Move 2 projects under 2 folders",
       workflow: "relocate",
       review: {
         workflow: "relocate",

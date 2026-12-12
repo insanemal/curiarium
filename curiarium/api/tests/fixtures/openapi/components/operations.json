@@ -258,7 +258,7 @@
     "type": "object"
   },
   "OperationPlacementOut": {
-    "description": "The placement half of a review: what filing these rows would do, and why.\n\n`moves`/`stays`/`refused` are COUNTS and `stay`/`unconfirmed` are the rows\nbehind two of them; `sentence` is the server's summary, rendered verbatim, and\n`nothing_reason` is non-null exactly when there is no work to approve - a plan\nthat cannot say why it moves nothing must not be served as an empty one.\n`folders` is the set of destination folders the moves would create.\n`not_candidates` counts the rows that are deliberately not placement candidates\n(inside their own bundle's tree), which is a different fact from `refused` and\nfrom `stays`.",
+    "description": "The placement half of a review: what moving these rows would do, and why.\n\n`moves`/`stays`/`refused` are COUNTS and `stay`/`unconfirmed` are the rows\nbehind two of them; `sentence` is the server's summary, rendered verbatim, and\n`nothing_reason` is non-null exactly when there is no work to approve - a plan\nthat cannot say why it moves nothing must not be served as an empty one.\n`folders` is the set of destination folders the moves would create.\n`not_candidates` counts the rows that are deliberately not placement candidates\n(inside their own bundle's tree), which is a different fact from `refused` and\nfrom `stays`.",
     "properties": {
       "archive_reads": {
         "$ref": "#/components/schemas/OperationPlacementArchiveReadsOut",

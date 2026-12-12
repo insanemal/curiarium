@@ -4,6 +4,91 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.24.0] — 2026-12-12
+
+`Mf-5uvj` — **placement says MOVED, never FILED.** "File projects into their folders"
+was a button whose verb and its noun were the same word: in a product whose entire
+subject matter is files on a disk, "file" reads as the object as readily as the act, and
+the action it actually performs — a project FOLDER moving under the folder of the maker
+who made it — was nowhere in the sentence. Every placement verb is now move / moved /
+moved under, and "under" is the preposition throughout: placement names a folder's
+PARENT, so a project is moved *under* `Thingiverse/`, never *into* it. The noun is
+untouched — a file is still a file, "Add files" is still right, and the person is still
+a **maker**. The counted outcome counts **destination folders**, not makers: **"Move 8
+projects under 3 folders"**. A placement destination can be a site folder
+(`Thingiverse/`) as well as a maker folder, and calling a site a maker would be a new
+mistake in place of the old one. The action keeps its own name — **Move projects under
+their makers** — and so does the workflow's short name, **Move under makers**.
+
+**One constant, so the chip and the dialog cannot drift.** `operationView.ts` owns
+`PLACEMENT_ACTION_LABEL` (`Move projects under their makers`, the dialog title), and the
+toolbar chip is `PLACEMENT_ACTION_OPEN_LABEL` — that string plus the ellipsis that
+promises a dialog — while the project page's per-project button is its own
+`PLACEMENT_PROJECT_ACTION_LABEL` (`Move this project under its maker…`). No surface
+hand-types the sentence beside another surface's copy. The panel's own nouns followed:
+the subject is "the move", a cancelled run says `Move cancelled. Nothing moved.`, the
+fold is `Undo this move`, and the progress region is announced as `Move projects under
+their makers`.
+
+**The server's sentences moved with it**, because a review the operator reads verbatim
+is copy: `will be moved under {destination}/`, `will be moved to the top level of the
+library`, `would be moved under "X" if "X" were confirmed`, `nothing can be moved: N
+row(s) are refused`, `nothing to move: … and are not moved separately`, and the bundle
+create's shape refusals (`nothing is moved - the folder stays where it is`). One sentence
+is the owner's own vocabulary rather than the ticket's first draft: a row already at its
+destination reads `already in place: "{key}" is where placement wants it`, because
+"already moved" would describe a move that did not happen. `_bundle_filing` and its
+`filing` local keep their names: a private name is not copy, and renaming a helper this
+module's own tests read buys nothing. The one local that did carry the verb,
+`filed_under`, is now `placement_sentence`.
+
+**Two guards, both proved to bite.** `curiarium/web/src/lib/noFilingVoice.test.ts` scans
+every non-test `.ts`/`.tsx` under `src/ui` and `src/lib/api` for the seven retired
+placement phrases and prints `file:line` for a hit; it allows the noun, allows `unfiled`
+(the library-root asset scope — a place a file is NOT, not an act performed on one) and
+allows the wire tokens `file-archive` and `kind: "file"`, which no screen says aloud.
+`curiarium/api/tests/test_copy_voice.py` calls `_relocate_sentence` in all four of its
+shapes and `_bundle_filing` on each of its eight refusal branches, and greps the service
+source as a second assertion so a docstring cannot drift back.
+
+**The docs say the word the button says**, because a README that links to a page naming a
+retired label is worse than no link: `README.md`, `THE_CURATOR.md` ("Its action label is
+**Move under makers**") and `docs/PERMISSIONS.md` (the bundle create's `will be moved
+under <Maker>/`, the `relocate` row, and the browser's door).
+
+**A cost, accepted and named.** A bundle create's `plan_digest` moves, because the
+sentences it hashes moved — the same consequence `Mf-94h6` recorded when the placement
+block first reached that digest. No schema change, no migration, no new route: schema
+stays 22.
+
+**The README got the copy-edit the rename exposed.** Twenty passages whose sentences were
+wrong or whose alt text quoted the retired label are applied as written, including the
+cold open ("Finding a model again is the pain, and you cannot find what has no metadata"),
+the secrets table that contradicted its own five rows, and the absolute "remote fetches
+are the link imports you start", which ignored the IdP token exchange. Three passages are
+not applied as written, because the note's replacements were themselves untrue:
+
+**The CephFS gap said the gated test had never been exercised against a real mount, and
+that is false.** It has been run there and passed (`Mf-yzts`), and several operation
+workflows have run end-to-end on a Ceph-backed test library. What has not is the whole
+chain — scan → Curator → snapshot → restore → place → undo — so the bullet now says that,
+and that it is ticketed, instead of claiming nothing has been tried.
+
+**The OIDC bullet's replacement implied a locally created admin can sign in through SSO.
+It cannot**: identity binds on `(issuer, subject)` and the only identity insert path is
+`provision_or_link`, so a local admin's first SSO login mints a NEW account at the
+default role. What is true, and what the bullet now says, is that no claim can grant
+admin, SSO cannot create the first administrator, and a claim never rewrites a role set
+locally — so an SSO account promoted to admin keeps it.
+
+**The group-tree gap is gone, not renamed.** It said placement left a project page
+without its group tree; `Mf-g0ut` fixed exactly that in 6.23.0, so the bullet described a
+bug the previous release had already closed, and a fixed bug under "Known gaps" is the
+worse failure. The selling point it was hiding — the group tree travels with the project
+— is now in the Curator paragraph that describes the move.
+
+Verified on the host: **API 3740 passed / 8 skipped**, **web 282 files / 4428 tests**.
+
 ## [6.23.0] — 2026-12-12
 
 `Mf-g0ut` — **filing a project now carries its recorded folder, and a stale root

@@ -433,7 +433,7 @@ and undo handlers enforce.
 | `import-link`        | contribute | no: uploads from a URL |
 | `enrich`             | contribute | no: fills only empty metadata fields |
 | `split-and-create`   | contribute | no: splits one directory into several projects in place |
-| `relocate`           | contribute | no: files project folders under the maker and site folders placement proposes, off the Curator's cached evidence; it reads no bytes, renames nothing and removes nothing |
+| `relocate`           | contribute | no: moves project folders under the maker and site folders placement proposes, off the Curator's cached evidence; it reads no bytes, renames nothing and removes nothing |
 | `library-scan`       | contribute | no: it walks the library, registers the files it finds and stamps the ones it cannot as `missing_since`; it removes nothing, and the whole-library walk is bounded below |
 | `regenerate-thumbs`  | contribute | no: it writes only a `thumbs/*.jpg` the library was missing (`fill-gaps`, which never re-encodes one that exists) or re-encodes one stored below the current preview ceiling (`regenerate-stale`, which never fills a gap); no library file is touched, and a model's preview stays the browser's |
 | `mount-import`       | contribute | no: the boot walk registers what the mounted folder holds, copying into storage or referencing in place; it removes nothing, and no client can plan or submit it |
@@ -524,8 +524,8 @@ the reviewed digest. The level is the same as the deleted route's and the same a
 one `contribute` row and gains no new level. One thing did change in front of that
 create: when placement says the project's own folder belongs under a CONFIRMED
 maker folder, the planner prepends the move step `relocate` plans, and the review
-says `will be filed under <Maker>/` BEFORE the operator approves it. A maker who
-is only a suggestion files nothing, so the row is refiled as a refusal the review
+says `will be moved under <Maker>/` BEFORE the operator approves it. A maker who
+is only a suggestion moves nothing, so the row is reported as a refusal the review
 names with its `/review/vocabulary` link, exactly as `relocate` refuses it. The
 undo folds that move back first - restoring the folder rows the run retired - and
 then removes the project the create made, in that order, because the create's root
@@ -620,7 +620,7 @@ step, never a `[fetch, attach]` split.
 `extract` is the deleted in-library archive door without its door: the plan's
 review is the listing (its `excluded` is the old entries route's junk verdict),
 and the run is two steps, `extract` then `register`. It is not
-`extract-and-create`: it files no archive and creates no project, and a second
+`extract-and-create`: it moves no archive and creates no project, and a second
 extract answers `already_present` rather than a zero-step plan. Its undo removes
 only the empty folder rows the register step measured creating; the extracted
 files stay, and the response says so.
@@ -640,12 +640,12 @@ import panel's "Read the source page" button now REVEALS that door
 and the fold is offered while the server says it is still meaningful. The
 create half of that panel is untouched.
 
-`relocate` files project folders under the maker and site folders placement
+`relocate` moves project folders under the maker and site folders placement
 proposes: it is the arrangement half of the Curator's work, where the pass
 measures and this workflow acts on what it measured. No route was added for it -
 a review is `POST /operations/plan`, a run is `POST /operations`, the fold is
-`POST /operations/{operation_id}/undo` - and the browser's door is "File projects
-into folders" (`ui/projects/PlaceDialog.tsx`), which mounts the shared plan panel
+`POST /operations/{operation_id}/undo` - and the browser's door is "Move projects
+under their makers" (`ui/projects/PlaceDialog.tsx`), which mounts the shared plan panel
 rather than a preview of its own. One workflow, three targets: `""` is the whole
 library, a folder is that subtree of the Curator's answer, and
 `params: {"paths": [...]}` is an explicit selection - a FILTER over that same
@@ -663,7 +663,7 @@ at. `review.placement.archive_reads` puts that on the wire: `read` is always 0 a
 placement decides a folder's PARENT, the folder keeps its own name, and a rename
 is the arrange axis's business. A row whose maker is only a SUGGESTION does not
 move - the review refuses it, names the maker and links `/review/vocabulary` -
-because the engine's `ancestor-maker` branch would otherwise file a row under a
+because the engine's `ancestor-maker` branch would otherwise move a row under a
 container nobody confirmed. And "no evidence" is never a silent move: a row
 already where placement wants it plans 0 moves with the engine's own reason,
 served as a 200 with its review rather than a 409 that could not carry one.
@@ -674,7 +674,7 @@ differing only in case, a pinned row, a cross-device destination, a hidden or
 system destination, a source that is not on disk, and a destination inside another
 project. Those are `move_service.preflight_refusals`' questions, asked one pair at
 a time so each refusal keeps its own path and its own sentence, plus the one rule
-this planner owns: a project is never filed inside another project.
+this planner owns: a project is never moved inside another project.
 
 The review carries the placement block, and it is what the operator reads before
 approving: `moves`, `stays` and `refused` are the counts, `folders` is the set of

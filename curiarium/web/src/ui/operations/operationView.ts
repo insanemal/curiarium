@@ -128,7 +128,7 @@ export function operationActionLabel(action: string): string {
     case "move":
       return "move";
     case "file-archive":
-      return "file archive";
+      return "move archive";
     case "rename":
       return "rename";
     default:
@@ -279,7 +279,7 @@ export function projectLine(project: OperationPlan["review"]["projects"][number]
   return `${project.name} from ${fileCount(project.members)}`;
 }
 
-/** Where the archive would be filed. `move_list` carries exactly one move for
+/** Where the archive would be moved. `move_list` carries exactly one move for
  *  this workflow, and a plan with none is an archive already in its place - the
  *  server said so by naming no move, so no sentence is invented for a target. */
 export function extractArchiveHomeLine(review: OperationReview): string | null {
@@ -517,7 +517,7 @@ export function actionLabel(
       // cannot know - the mount is read, nothing is enumerated first.
       return "Import the mounted folder";
     case "relocate":
-      return `File ${counted(review.moves, "project", "projects")} into ${counted(
+      return `Move ${counted(review.moves, "project", "projects")} under ${counted(
         review.placement?.folders.length ?? 0,
         "folder",
         "folders",
@@ -861,6 +861,16 @@ export function emptyQueueLine(filtered: boolean): string {
   return filtered ? "No operations match these filters." : "No operations yet.";
 }
 
+/** The placement action's name. ONE constant: the toolbar chip and the dialog
+ *  title are the same action and must agree by construction. This is the
+ *  dialog title, so it carries no ellipsis - nothing follows it but the plan. */
+export const PLACEMENT_ACTION_LABEL = "Move projects under their makers";
+/** The chip/trigger form: the same label plus the ellipsis that promises a
+ *  dialog. Derived, never hand-typed, so the two cannot drift. */
+export const PLACEMENT_ACTION_OPEN_LABEL = `${PLACEMENT_ACTION_LABEL}…`;
+/** The per-project form. Near-identical on purpose: one project, its maker. */
+export const PLACEMENT_PROJECT_ACTION_LABEL = "Move this project under its maker…";
+
 /** The workflow as a sentence. An unknown workflow reads verbatim: the client
  *  invents no word for a workflow it does not know, and never hides the key. A
  *  workflow with two modes is named by the mode it was asked about; no mode (or
@@ -882,7 +892,7 @@ export function workflowLabel(workflow: string, mode?: string): string {
     case "regenerate-thumbs":
       return thumbWords(mode).label;
     case "relocate":
-      return "File into folders";
+      return "Move under makers";
     case "import-link":
       return "Import a link";
     case "import-zip":
@@ -920,6 +930,8 @@ export function workChipVerb(workflow: string, mode?: string): string {
       return "Importing";
     case "enrich":
       return "Enriching";
+    case "relocate":
+      return "Moving under makers";
     default:
       return workflowLabel(workflow, mode);
   }
@@ -972,6 +984,8 @@ function operationNoun(workflow: string, mode?: string): string {
       return "import";
     case "enrich":
       return "enrichment";
+    case "relocate":
+      return "move";
     case "mount-import":
       return "import";
     default:

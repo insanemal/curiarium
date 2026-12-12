@@ -30,6 +30,9 @@ import {
   operationMoveLine,
   operationStatusLine,
   paramsMode,
+  PLACEMENT_ACTION_LABEL,
+  PLACEMENT_ACTION_OPEN_LABEL,
+  PLACEMENT_PROJECT_ACTION_LABEL,
   planOutcome,
   planSteps,
   progressLine,
@@ -332,7 +335,7 @@ describe("operationMoveLine / operationActionLabel / excludedLine", () => {
     // only ones the client may translate.
     expect(operationActionLabel("hoist")).toBe("hoist");
     expect(operationActionLabel("move")).toBe("move");
-    expect(operationActionLabel("file-archive")).toBe("file archive");
+    expect(operationActionLabel("file-archive")).toBe("move archive");
     expect(operationActionLabel("rename")).toBe("rename");
     expect(operationActionLabel("retire-containerish")).toBe("retire-containerish");
   });
@@ -885,7 +888,7 @@ describe("planOutcome", () => {
       },
     },
     {
-      name: "relocate, whose plan files projects into maker and site folders",
+      name: "relocate, whose plan moves projects under their makers",
       workflow: "relocate",
       review: review({
         workflow: "relocate",
@@ -895,14 +898,14 @@ describe("planOutcome", () => {
           stays: 0,
           refused: 0,
           folders: ["Artisan Guild", "Thingiverse"],
-          sentence: "File 2 projects into 2 folders.",
+          sentence: "Move 2 projects under 2 folders.",
           nothing_reason: null,
           stay: [],
           unconfirmed: [],
           archive_reads: { read: 0, cached: 849 },
         },
       }),
-      expected: { kind: "action", label: "File 2 projects into 2 folders" },
+      expected: { kind: "action", label: "Move 2 projects under 2 folders" },
     },
     {
       name: "relocate with every row already where placement wants it",
@@ -915,8 +918,8 @@ describe("planOutcome", () => {
           stays: 849,
           refused: 0,
           folders: [],
-          sentence: "Nothing to file.",
-          nothing_reason: "nothing to file: 849 row(s) are already where placement wants them",
+          sentence: "Nothing to move.",
+          nothing_reason: "nothing to move: 849 row(s) are already where placement wants them",
           stay: [],
           unconfirmed: [],
           archive_reads: { read: 0, cached: 849 },
@@ -924,7 +927,7 @@ describe("planOutcome", () => {
       }),
       expected: {
         kind: "nothing",
-        reason: "nothing to file: 849 row(s) are already where placement wants them",
+        reason: "nothing to move: 849 row(s) are already where placement wants them",
         projectId: null,
       },
     },
@@ -1482,11 +1485,20 @@ describe("workflowLabel / statusLabel", () => {
     expect(workflowLabel("enrich")).toBe("Enrich from the source page");
     expect(workflowLabel("mount-import")).toBe("Mounted import");
     expect(workflowLabel("regenerate-thumbs")).toBe("Fill missing thumbnails");
-    expect(workflowLabel("relocate")).toBe("File into folders");
+    expect(workflowLabel("relocate")).toBe("Move under makers");
   });
 
   it("passes an unknown workflow through verbatim", () => {
     expect(workflowLabel("future-workflow")).toBe("future-workflow");
+  });
+
+  it("derives the placement chip from the dialog title, so the two cannot drift", () => {
+    // The dialog title is the bare action; the chip is the same sentence plus
+    // the ellipsis that promises it opens something. One constant owns the
+    // words, and the ellipsis form is derived rather than hand-typed.
+    expect(PLACEMENT_ACTION_LABEL).toBe("Move projects under their makers");
+    expect(PLACEMENT_ACTION_OPEN_LABEL).toBe(`${PLACEMENT_ACTION_LABEL}\u2026`);
+    expect(PLACEMENT_PROJECT_ACTION_LABEL).toBe("Move this project under its maker\u2026");
   });
 
   it("names the thumbnail workflow by the mode it was asked about", () => {
@@ -1522,6 +1534,7 @@ describe("stateLine", () => {
     expect(stateLine("enrich", "queued")).toBe("The enrichment is queued.");
     expect(stateLine("mount-import", "queued")).toBe("The import is queued.");
     expect(stateLine("regenerate-thumbs", "queued")).toBe("The thumbnail fill is queued.");
+    expect(stateLine("relocate", "queued")).toBe("The move is queued.");
   });
 
   it("passes an unknown status through in the workflow's sentence", () => {
