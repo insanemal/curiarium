@@ -47,16 +47,28 @@ picks the state, the client formats the number):
   row still lives under: the client renders an en dash.
 
 **A stale walk root is ``unknown``, not a zero.** ``rel_dir`` is a creation-time
-path that nothing rewrites when the folder is renamed, so a root that still
-holds no registered row is a directory the library no longer sees, and a ``0``
-there is exactly the false zero the ticket forbids: the state is ``unknown``.
-Presence is asked of REGISTERED ROWS, not of the folder table, because the route
-may not spend a statement on it. The recorded tradeoff: a bundle root whose
-registered rows were all deleted (or a folder that exists on disk with nothing
-registered under it) now answers ``unknown`` - an en dash - where it used to
-answer ``known``/0. That is the conservative direction, an en dash instead of a
-zero the server cannot support, and the smallest version that closes the rename
-hole.
+path, and before Mf-g0ut nothing rewrote it when the folder was renamed, so a
+root that still holds no registered row is a directory the library no longer
+sees, and a ``0`` there is exactly the false zero the ticket forbids: the state
+is ``unknown``. Presence is asked of REGISTERED ROWS, not of the folder table,
+because the route may not spend a statement on it. The recorded tradeoff: a
+bundle root whose registered rows were all deleted (or a folder that exists on
+disk with nothing registered under it) now answers ``unknown`` - an en dash -
+where it used to answer ``known``/0. That is the conservative direction, an en
+dash instead of a zero the server cannot support.
+
+**The walk root is now FOLLOWED (Mf-g0ut).** The move primitive rewrites the
+marker's path fields (`marker_paths` owns which ones; `move_service.apply_rows`
+is the one caller), so a rename or a filing carries ``rel_dir`` with the folder
+and the read never sees the old path at all. A marker that is stale anyway -
+hand-written, or written by a release before the primitive carried it - heals
+ONCE on the read: ``reroot`` searches the recorded root's own leaf among the
+project's member DIRECTORY paths and accepts exactly one candidate that covers
+EVERY member. That is the smallest honest answer rather than a background
+repair: nothing is written, no migration runs, and a read still writes NOTHING.
+When the heal cannot name a root the answer stays ``unknown``, never a guessed
+root and never a zero - the same never-a-false-zero rule, now with one more way
+to satisfy it and no new way to break it.
 
 **An excluded group is subtracted.** A compound create with ``exclude_groups``
 leaves that group's models registered and unattached by design, so including
@@ -144,7 +156,60 @@ def has_rows_under(registered: Iterable[Tuple[str, str, int]], root: str) -> boo
     return False
 
 
-def classify(marker: object, *, root_present: Callable[[str], bool]) -> Tuple[str, Optional[str]]:
+def reroot(root: str, member_paths: Iterable[str]) -> Optional[str]:
+    """The current root of a stale marker, searched among the project's own members.
+
+    The recorded root's own leaf (its last segment) is what a filing or a
+    relocation PRESERVES: the parent moves, the name does not - ``import/Alpha``
+    becomes ``Thingiverse/Alpha``. So for every member path, walk that member's
+    DIRECTORY segments from the deepest up and stop at the first segment EQUAL
+    to the leaf; that directory is the member's candidate. A folder that was
+    RENAMED as well cannot heal from the leaf alone, so it keeps the en dash -
+    the accepted cost, named. Exactly ONE distinct candidate must exist AND
+    cover every member path (``path.startswith(candidate + "/")``) - then it is
+    the current root.
+
+    Otherwise ``None``, every time: zero candidates, several same-named
+    candidates, no members at all, any non-string/blank member path, and a
+    candidate identical to the recorded root (there is nothing to heal, and
+    re-asking presence at the recorded root would only spend a statement).
+    Accepted cost, stated: a project with two same-named candidate folders, or
+    one holding a member from outside its root, keeps the en dash - the
+    conservative direction, and never a false ``0``.
+
+    Pure: literals in, an answer out, and no DB access at all.
+    """
+    leaf = root.rsplit("/", 1)[-1]
+    if not leaf:
+        return None
+    candidates: set = set()
+    paths: List[str] = []
+    for path in member_paths:
+        if not isinstance(path, str) or not path:
+            return None
+        paths.append(path)
+        directories = path.split("/")[:-1]
+        for index in range(len(directories), 0, -1):
+            if directories[index - 1] == leaf:
+                candidates.add("/".join(directories[:index]))
+                break
+    if len(candidates) != 1:
+        return None
+    candidate = candidates.pop()
+    if candidate == root:
+        return None
+    prefix = candidate + "/"
+    if not all(path.startswith(prefix) for path in paths):
+        return None
+    return candidate
+
+
+def classify(
+    marker: object,
+    *,
+    root_present: Callable[[str], bool],
+    reroot: Optional[Callable[[str], Optional[str]]] = None,
+) -> Tuple[str, Optional[str]]:
     """``(state, walk_root)`` for one ``_bundle`` marker; the three cases, exhaustive.
 
     ``walk_root`` is ``None`` unless the state is ``known``, so a caller cannot
@@ -154,23 +219,33 @@ def classify(marker: object, *, root_present: Callable[[str], bool]) -> Tuple[st
     answer, which is not the same answer as zero.
 
     A walk root that exists but holds no registered row (``root_present`` says
-    ``False``) is ``unknown``, never ``known``/0: a renamed folder leaves the
-    marker's creation-time ``rel_dir`` pointing at a path nothing is registered
-    under, and a zero there would claim a measurement of a directory the library
-    no longer sees. ``root_present`` is consulted AT MOST ONCE - and only when
-    there is a root - so an identity-key marker still costs nothing.
+    ``False``) is ``unknown``, never ``known``/0; but before it gives up it asks
+    the ``reroot`` hook AT MOST ONCE for the project's current root. When the
+    hook answers, presence is re-asked at THAT root - ``known`` with the healed
+    root when a row lives there, ``unknown``/``None`` when it does not - so a
+    stale marker heals from the project's own members, and a hook that cannot
+    name a root still never promises a zero. The hook is never consulted when
+    there is no walk root (an identity-key marker) and never when the recorded
+    root already holds a row, so a healthy read pays nothing for it.
+
+    ``root_present`` is consulted AT MOST ONCE PER ROOT ASKED (the recorded root,
+    then possibly the healed one), and the healing hook at most once in total.
 
     Mutation: drop the presence check and a renamed folder answers ``known``/0
-    forever.
+    forever; drop the hook and a filed project reads ``unknown`` with no tree.
     """
     if not isinstance(marker, Mapping) or not marker:
         return DRIFT_NOT_APPLICABLE, None
     root = walk_root(marker)
     if root is None:
         return DRIFT_UNKNOWN, None
-    if not root_present(root):
-        return DRIFT_UNKNOWN, None
-    return DRIFT_KNOWN, root
+    if root_present(root):
+        return DRIFT_KNOWN, root
+    if reroot is not None:
+        healed = reroot(root)
+        if healed is not None and root_present(healed):
+            return DRIFT_KNOWN, healed
+    return DRIFT_UNKNOWN, None
 
 
 def excluded_prefixes(root: str, marker: Mapping[str, object]) -> Tuple[str, ...]:
@@ -249,20 +324,27 @@ def project_drift(
     """``(state, count, asset ids, tree)`` for one project: the route's one DB door.
 
     The marker is read from the project row the caller already holds, so the
-    non-``known`` states cost no statement at all. ONE prefix SELECT answers both
-    questions ``known`` asks - whether the root still holds a registered row (the
-    presence probe ``classify`` needs) and, for each row it does hold, whether
-    this project already holds the asset (a correlated ``EXISTS`` flag) - and it
-    is run lazily from inside the presence callable, so ``not_applicable`` and
-    ``unknown`` with no root still run no prefix query. The id list is then built
-    by ``drift_asset_ids`` with that same membership flag, so the route and the
-    report cannot answer differently. ``count`` is ``len(asset_ids)``: the number
-    and the action are the same set.
+    non-``known`` states cost no statement at all. ONE prefix SELECT per root
+    answers both questions ``known`` asks - whether the root still holds a
+    registered row (the presence probe ``classify`` needs) and, for each row it
+    does hold, whether this project already holds the asset (a correlated
+    ``EXISTS`` flag) - and it is run lazily from inside the presence callable,
+    so ``not_applicable`` and ``unknown`` with no root still run no prefix
+    query. The id list is then built by ``drift_asset_ids`` with that same
+    membership flag, so the route and the report cannot answer differently.
+    ``count`` is ``len(asset_ids)``: the number and the action are the same set.
+
+    When the recorded root holds no row, ``classify`` asks the healing hook, and
+    the hook runs a SECOND lazy closure: the project's member paths, read only
+    then. A GET still writes NOTHING - the marker is left stale on the server and
+    only the read heals.
 
     The measured cost, in the suite's authenticated harness: ``known`` is 3
     statements (the caller's auth lookup, the project row, one prefix SELECT),
-    ``not_applicable`` and ``unknown``-with-no-root are 2, and a STALE root is 3
-    and answers ``unknown`` - the same SELECT the presence probe reads.
+    ``not_applicable`` and ``unknown``-with-no-root are 2, a HEALED root is 5
+    (the stale-root prefix SELECT, the membership SELECT the heal needs, and the
+    prefix SELECT at the healed root), and a stale root the hook cannot heal is
+    4 - the two SELECTs and no third, because no root was found to ask about.
 
     ``tree`` is the project-contents layout (Mf-9ooc), and ``None`` unless the
     state is ``known``: a project with no marker, or with a root this server
@@ -270,19 +352,26 @@ def project_drift(
     ``{"root", "groups", "root_members", "truncated"}``: the engine's nodes,
     decorated with this project's ``members`` subtree counts by
     ``attribute_tree``, from the rows the one SELECT already read - so the tree
-    adds NO statement.
-    ``groups_of`` is the injected disk measurement (``bundle_service.project_groups``
-    in the route) because this module is the one ``bundle_service`` imports, not
-    the other way round. ``None`` yields an EMPTY tree rather than a fabricated
-    one: a caller that did not ask for the layout must not be handed an invented
-    one.
+    adds NO statement. After a heal those are the rows of the SELECT at the
+    HEALED root, and the normal path runs on it unchanged: ``groups_of(root)``
+    measures the tree there, ``excluded_prefixes(root, marker)`` still subtracts
+    by the marker's group NAMES (which is why a group name must stay
+    walk-root-relative), and ``attribute_tree`` decorates from the healed rows.
+    ``groups_of`` is the injected disk measurement
+    (``bundle_service.project_groups`` in the route) because this module is the
+    one ``bundle_service`` imports, not the other way round. ``None`` yields an
+    EMPTY tree rather than a fabricated one: a caller that did not ask for the
+    layout must not be handed an invented one.
     """
     marker = project_service.bundle_marker_of(project.metadata_json)
     rows: List[Tuple[str, str, int, bool]] = []
+    read_for: Optional[str] = None
 
     def root_present(root: str) -> bool:
-        """Run the one prefix SELECT (once) and answer the presence question."""
-        if not rows:
+        """Run the prefix SELECT for ``root`` (once per root asked) and answer presence."""
+        nonlocal read_for
+        if read_for != root:
+            rows.clear()
             prefix = root + "/"
             membership = (
                 select(ProjectAsset.asset_id)
@@ -304,9 +393,26 @@ def project_drift(
             rows.extend(
                 (row[0], row[1], int(row[2] or 0), bool(row[3])) for row in session.exec(statement)
             )
+            read_for = root
         return bool(rows)
 
-    state, root = classify(marker, root_present=root_present)
+    def member_paths() -> List[str]:
+        """The project's own member paths; run only when the heal is first consulted."""
+        statement = (
+            select(Asset.storage_path)
+            .join(ProjectAsset, ProjectAsset.asset_id == Asset.id)
+            .where(
+                ProjectAsset.project_id == project.id,
+                Asset.storage_path.is_not(None),
+            )
+        )
+        return [path for path in session.exec(statement).all() if isinstance(path, str)]
+
+    def healed(recorded: str) -> Optional[str]:
+        """The healing hook: the module-level ``reroot``, over lazily read members."""
+        return reroot(recorded, member_paths())
+
+    state, root = classify(marker, root_present=root_present, reroot=healed)
     if state != DRIFT_KNOWN or root is None:
         return state, None, [], None
     registered = [(asset_id, storage_path, size) for asset_id, storage_path, size, _member in rows]

@@ -101,6 +101,7 @@ import db_retry
 import folder_service
 import import_policy
 import library_scan
+import marker_paths
 import mount_import
 import move_service
 import permissions
@@ -825,14 +826,14 @@ def _plan_create_project_from_bundle(session: Session, key: str, params: dict) -
     if isinstance(cover_rel_path, str):
         cover_rel_path = _move_path(cover_rel_path, moves)
     dedupe = resolution.dedupe
-    # A COPY, never the resolution's own dict: the marker's two path fields are
-    # projected, and mutating the resolved marker would rewrite what the verb was
-    # told about the row as it sits now.
-    marker = dict(resolution.marker or {})
-    for field_name in ("key", "rel_dir"):
-        value = marker.get(field_name)
-        if isinstance(value, str):
-            marker[field_name] = _move_path(value, moves)
+    # A COPY, never the resolution's own dict: `move_marker` returns a fresh one.
+    # The same helper the RUN applies, so the reviewed plan and the run cannot
+    # disagree - a `cover.rel_path` (or an archive inside the moved subtree) is
+    # projected in the review exactly as the move will project it.
+    marker = marker_paths.move_marker(
+        resolution.marker or {},
+        [(move["from"], move["to"], move["kind"]) for move in moves],
+    )
     # The move step, when there is one, is index 0 and every other index follows
     # it: the create's own `project_step` references must agree with the numbering.
     base = 1 if moves else 0
@@ -984,17 +985,15 @@ def _plan_create_project_from_bundle(session: Session, key: str, params: dict) -
 
 
 def _move_path(path: str, moves: Sequence[dict]) -> str:
-    """Where a storage-relative path will live once the move list has run, in order."""
-    for move in moves:
-        source, target, kind = move["from"], move["to"], move["kind"]
-        if kind == "dir":
-            if path == source:
-                path = target
-            elif path.startswith(source + "/"):
-                path = target + path[len(source):]
-        elif path == source:
-            path = target
-    return path
+    """Where a storage-relative path will live once the move list has run, in order.
+
+    A thin delegate on purpose: `marker_paths.move_path` is the ONE owner of the
+    rule, so the review's member paths, step keys, dedupe key and project root
+    are projected by the same code the run uses for the marker.
+    """
+    return marker_paths.move_path(
+        path, [(move["from"], move["to"], move["kind"]) for move in moves]
+    )
 
 
 def _under(path: str, root: str) -> bool:

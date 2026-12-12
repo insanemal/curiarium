@@ -784,6 +784,20 @@ event are the caller's - it owns no project membership, and it writes no audit r
 of its own: the door stages its event through `events=` into the same transaction
 as the ledger row and the row rewrite.
 
+**The recorded folder travels with the move.** The primitive now also carries a
+project's recorded folder: `marker_paths` owns WHICH `_bundle` fields are
+storage-relative paths, and `move_service.apply_rows` is its one caller, so every
+door that moves a folder gets the behaviour at once - a rename, a filing, a split
+hoist, an archive extract, and `undo_ledger`'s fold-back included. It projects
+`key` (only when it is a path, never a `zip-project:`/`archive:` identity),
+`rel_dir`, `cover.rel_path`, `archive_extract.twin`, `archive_extract.archive`
+and the top-level `archive`, and deliberately leaves the identity keys, the
+group-relative group names, the archive-relative evidence, every id, the legacy
+`_archive_project` block and the print settings byte-identical. The drift read
+follows a recorded root that is stale anyway ONCE, from the project's own member
+directories, and writes nothing: a GET still writes nothing, and nothing is
+migrated.
+
 **`adopt_service`** owns the membership delta: the missing-only rule, so a second
 adopt over the same set is a no-op that says `added=()`, and the group refresh as
 a MEASUREMENT returned to the caller rather than a second write to the marker. It
