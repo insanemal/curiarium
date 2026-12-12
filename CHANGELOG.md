@@ -4,6 +4,106 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.23.0] — 2026-12-12
+
+`Mf-g0ut` — **filing a project now carries its recorded folder, and a stale root
+heals on the read that needs it.** Moving a project's folder used to leave the
+`_bundle` marker naming where the project no longer was, so the next read
+described a project that had walked away from its own marker.
+`curiarium/api/marker_paths.py` is the one projection that fixes it, and
+`move_service` calls it once per move: it rewrites exactly the marker fields that
+NAME the project's own folder — `key` when it holds a path (an identity such as
+`zip-project:` or `archive:` is not a path and is left alone), `rel_dir`,
+`cover.rel_path`, `archive_extract.twin`, `archive_extract.archive` and the
+top-level `archive` — and only for a directory equal to the moved folder or below
+it on a segment boundary, or an exact file match. It deliberately touches nothing
+group-relative (`groups` is read from the walk root, so projecting it would turn
+`Group A` into `Thingiverse/Alpha/Group A`), nothing archive-relative
+(`common_root`, the listing's `groups`, `planned`, `resolved`, `fingerprint`),
+nothing id-valued (`cover.asset_id`), nothing provenance, and nothing legacy: the
+`_archive_project` block and the print settings come out byte-identical. Undo
+restores what it can by replaying the reversal through the same projection — a
+path inversion, not a saved copy.
+
+**`/project/{id}/bundle-drift` answers from the project's CURRENT root.** When the
+recorded root holds no asset row, the read re-derives the root from the project's
+own member paths — the recorded root's leaf is what a filing preserves, so
+`import/Alpha` becomes `Thingiverse/Alpha` — asks presence once more at the healed
+root, and answers there. Rows written by 6.21.0 with a stale `rel_dir` are
+answered correctly with no migration, and the GET writes nothing: the marker stays
+stale on the server and only the read heals, so nothing beneath a reader changes
+under a request that only asked to read.
+
+**Two costs are accepted and named rather than hidden.** A folder that was
+RENAMED as well as moved cannot heal from the leaf alone, so it keeps the en dash
+— as does a project with two same-named candidate folders, or one holding a
+member from outside its only candidate: unknown, never a guessed root and never a
+false `0`. And a healing read costs 5 statements where a healthy one costs 3 (the
+stale-root SELECT, the membership SELECT the heal needs, and the SELECT at the
+healed root), because the heal is computed per request instead of stored.
+
+`Mf-5u29` — **a cached placement row with no facts is no longer called
+"unreadable", and one reason is one line.** The classifier put every facts-less
+row in one bucket, so an absent facts payload — a refusal a pass wrote on purpose
+— was indistinguishable from a corrupt one, and a library-wide review listed
+every group subfolder and every `_source` folder as refused with "the cached facts
+are unreadable". `placement_service` now names four states: `decided`,
+`not-candidate`, `never-measured` and `unreadable`. Only the last is a fault, and
+only it sets `error`; a row inside the project's own tree is simply not a
+placement candidate, and a row the Curator has not measured yet says so. Which
+refusal reading lands in which state is pinned exhaustive against the engine's own
+`REFUSAL_RULES`, so a new refusal rule cannot fall silently into the fault bucket.
+
+**The sentences are path-free on purpose, and that is what lets them group.**
+`"inside the project's own tree, so it is not filed separately"`, `"the Curator
+has not measured this yet - run a pass"` and the unreadable sentence (which
+interpolates the error text and nothing else) carry no path, so identical reasons
+collapse into one counted line instead of one line per row. The wire carries the
+count twice over: `placement.not_candidates` counts the rows that are deliberately
+not placement candidates, which is a different fact from `refused` and from
+`stays`, and each excluded entry carries `count` and `paths` beside its `path` and
+`reason`, filled by a model validator so a workflow that does not group still
+satisfies the invariant. The review renders ONE span per grouped reason — `7 rows:
+inside the project's own tree, so it is not filed separately` — and puts the
+group's members in a `data-*-excluded-paths` attribute (`data-review-excluded-paths`
+under the review's own prefix) rather than in the sentence.
+
+`Mf-4nqm` — **a browser that never held a credential is never told its session
+expired.** A fresh browser's shell reads answer `401` with nothing stored, which is
+not an expiry; the sign-in screen, or the first-run setup screen, is already the
+answer to it. The classification is one witness read before the credential is
+cleared: whether an access OR refresh token existed when the `401` arrived. With
+no witness the dead credential is still cleared and the request still fails, but
+no toast is raised at all. A session that WAS valid and is now refused still says
+so — "Your session has expired. Please sign in again." — exactly once.
+
+**"Exactly once" is a latch set before the emit, which is why the burst stops
+stacking.** The old guard was React state read inside the callback that closed
+over it, so every `401` in one commit read `false` before React had committed and
+each announced the same expiry: several concurrent readers, several identical
+toasts over the sign-in screen. The latch is a ref now, set before `notifyError`,
+and the callback's dependencies are empty, so the first `401` of a burst wins and
+the rest are silent; a new sign-in re-arms it, so a second expiry in one mount is
+not swallowed. The toast was already dismissible — an X wired to `dismissToast`,
+untouched by this change — and nothing re-raised it, so the stacking was the only
+defect, and the fix sits at the source of the emit rather than in the toast store.
+
+`Mf-oglq` was filed during this batch's own review: `_relocate_sentence`'s moves
+clause still promises "each refusal names the path and the reason it cannot move",
+which a grouped exclusion list no longer literally does, and `THE_CURATOR.md`
+quotes that sentence verbatim. It is a wording debt owed, not a behaviour change,
+and it is recorded rather than quietly re-worded inside a release that already
+changes the shape of the list it describes.
+
+**No schema change: schema stays 22, no migration, no new route.** The last
+migration is still `library_vocabulary`, and every change here rides a route that
+already existed. Verified on the host: **API 3737 passed / 8 skipped**, **web 281
+files / 4422 tests**. The product version moves to 6.23.0 in
+`curiarium/api/version.py`, its three npm mirrors (`curiarium/web/package.json`
+and both `version` fields of `curiarium/web/package-lock.json`), and
+`info.version` in the OpenAPI fixture, which is regenerated rather than
+hand-edited.
+
 ## [6.22.0] — 2026-12-12
 
 `Mf-e0gt` — **the place is now documented, and its staff have names.** Three

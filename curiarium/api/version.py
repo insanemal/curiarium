@@ -4,4 +4,4 @@ It is mirrored into curiarium/web/package.json and package-lock.json and
 the copies are compared by curiarium/scripts/check_version.py (Mf-cvoo).
 """
 
-__version__ = "6.22.0"
+__version__ = "6.23.0"
