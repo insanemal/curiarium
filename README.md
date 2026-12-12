@@ -15,52 +15,100 @@
 
 ---
 
-Curiarium is written as a place, and a place is staffed. The most important of its staff
-is **The Curator**: it reads what is on your shelf, works out which files belong together,
-and offers to make that structure real, so a folder of odd names becomes a library you can
-search. Read [what The Curator does](curiarium/docs/THE_CURATOR.md) and
-[who else works here](curiarium/docs/STAFF.md).
+Curiarium is written as a place, and a place is staffed. A Registrar notices what is on
+the shelf and what has gone missing. A Porter brings things in without moving them. An
+Archivist keeps a restorable copy before anything is destroyed, a Conservator makes the
+previews, and an Auditor writes everything down. And **The Curator** reads the shelf,
+works out which files belong together, and asks before it changes a thing — so a folder
+of odd names becomes a library you can search.
 
-Curiarium is a private, self-hosted home for a 3D-printing library: browse STLs, STEP and
-3MF in the browser, organise them in folders that are real directories, group anything
-into **projects**, hand files straight to your slicer, and let the thing protect itself
-with a trash, filesystem snapshots and a full audit trail.
+It is a private home for a 3D-printing library, built for one household — a few people
+sharing a printer or two — rather than for publishing.
 
-It is built for one household — a few people sharing a printer or two — rather than for
-publishing.
+![The Curiarium library in its default purple theme. A sidebar on the left lists the destinations (Library, Projects, Review, Settings, Audit) above a folder tree of maker drops such as "Grimhollow Forge - The Sunken Abbey" and "Kestrel Works - Clockwork Gear Set". The main area shows "All files 82" with Scan library and Add files buttons, a search and sort bar, and a grid of file cards: rendered images of a tower, gravestones and meshing gears beside purple in-browser previews of STL models, each captioned with its name, kind and size.](docs/images/ui/library-grid.png)
 
-Every document root is listed in the [documentation map](#documentation-map); if you are
-looking for one specific document, start there.
+The grid above is the library's front door: every file in every folder, with the folder
+tree beside it. Every screenshot on this page is a throwaway 6.22.0 instance over an
+invented fixture library — the makers, models and renders were made up for it. Looking
+for one particular document? Every one is listed in the
+[documentation map](#documentation-map).
 
 ## What it does
+
+### The shelf is the disk
+
+A folder in Curiarium *is* a directory under the storage root. Create, rename, move or
+delete one in the browser and the filesystem follows; `rsync` files into the storage root
+and **Scan library** registers them where they already sit. Nothing disappears quietly: a
+file removed behind the app's back is flagged *missing* with a date rather than dropped,
+and a delete moves bytes to a trash before anything is purged.
+
+### Projects hold what belongs together
+
+A project is a named collection of files from anywhere in the library — none, one or many
+projects per file. Its page carries a rendered markdown description, a licence and
+source, and the files themselves, grouped the way the download was laid out. The project
+below came in as one folder with three part folders; the tree on the left is those
+groups, and the table is every file with the group it belongs to.
+
+![A project page for "Grimhollow Forge - The Sunken Abbey". The header shows a cover thumbnail, "7 files", "232.2 KB", a "Personal use" licence chip and the buttons Download ZIP, Add files and "File this project…". Under a two-line description, a group tree lists Abbey Tower, Ruined Arch and The Drowned Choir with two files each, and a table lists the seven files with their group, extension and size: STL models, their JPG renders and a PDF print guide.](docs/images/ui/project-page-group-tree.png)
+
+### Look before you print
+
+STL, OBJ, STEP/STP and 3MF open in an interactive 3D view in the browser; LightBurn
+projects show their layers; 3MF and attached print files report printer, material,
+nozzle and estimated time. **Open in slicer** hands the file to the slicer on your own
+machine through a small helper you install there.
+
+![The asset page for "Gear 36T", an STL model of 68.1 KB in the folder "Kestrel Works - Clockwork Gear Set". A large 3D view shows a 36-tooth spur gear with five lightening holes, in the theme's purple. Beside it are Open in slicer and Download buttons, and a details panel lists the name, filename, kind, size, folder, path, how it was added, licence and source, and an empty supporting-files list.](docs/images/ui/asset-page-model-viewer.png)
+
+### Getting things in and out
+
+Drag and drop files or whole folders into a bounded upload queue; import from MakerWorld,
+Printables and Thingiverse links (public pages only); point at a mounted directory and
+copy or reference it; open a ZIP and keep only what you want; download a selection, a
+folder or a project as a ZIP with an `ATTRIBUTION.txt` naming source, creator and licence.
+
+<details>
+<summary><strong>Every feature, in detail</strong></summary>
 
 **Library and storage**
 
 | | |
 |---|---|
 | **Folders are directories** | A folder *is* a directory under the storage root. Create, rename, move and delete in the UI and the filesystem follows; `DELETE` moves the subtree to trash, never unlinks blind. |
-| **Rescan for files you copied in** | `rsync`/`cp` files into the storage root, press **Rescan storage folder** in **REVIEW → Missing files**, and they are registered where they already sit — no import dance, no re-templating. That queue is also where files flagged *missing* are listed. |
+| **Scan for files you copied in** | `rsync`/`cp` files into the storage root and press **Scan library** (the same scan is **Rescan storage folder** in **Review → Missing files**); they are registered where they already sit — no import dance, no re-templating. That queue is also where files flagged *missing* are listed. |
 | **Nothing disappears quietly** | A file removed behind the app's back is flagged *missing* (with a date) rather than vanishing from the library. Reference imports whose source is gone are flagged too, never deleted. |
-| **Storage template** | New files land in a configurable layout (`{folder}/{filename}` by default), so a file lands directly in its folder's directory. `{model}` remains available for the upstream one-directory-per-model layout, and a deliberate template is honoured. This affects new writes only — existing files are never re-arranged, and re-arranging an existing tree is the approval-gated job of the `split-and-create` operation (`POST /operations/plan` then `POST /operations`), never a silent migration. |
+| **Storage template** | New files land in a configurable layout (`{folder}/{filename}` by default), so a file lands directly in its folder's directory. `{model}` remains available for the upstream one-directory-per-model layout. This affects new writes only — existing files are never re-arranged except by an approved operation. |
 
 **Organisation**
 
 | | |
 |---|---|
-| **Folders, tags, notes** | Tree folders, free-form tags, per-asset notes, creator/collection facets, sorting and search. |
-| **Projects** | A project is a named collection of arbitrary assets from anywhere in the library. An asset can be in none, one or many. Project pages carry a rendered markdown description, a gallery, licence/provenance and a print-settings block, with the files underneath. |
+| **Folders, tags, notes** | Tree folders, free-form tags, per-asset notes, sorting and search. |
+| **Projects** | A named collection of arbitrary assets from anywhere in the library. An asset can be in none, one or many. Project pages carry a rendered markdown description, a cover, licence/provenance and the files underneath, grouped by the engine's groups. |
 | **Bulk operations** | Select many, then tag, move, delete or download as one request with per-item failure reporting. |
-| **Two browse modes** | *Files* (folder browser) and *Projects* (collections), persisted per browser. |
+| **Library and Projects** | Two destinations, each with a grid and a list view. |
 
 **Preview and inspection**
 
 | | |
 |---|---|
 | **3D previews** | STL, OBJ, STEP/STP and 3MF render in the browser; STEP runs in a session-long worker with abort, so a heavy file cannot freeze the library. |
-| **Cached thumbnails** | Generated only as cards approach the viewport (or on demand, or off — your choice), then saved server-side so other browsers skip the work. |
+| **Browser-rendered model previews** | Model cards render in the browser through a bounded, single-flight queue as they approach the viewport (or on demand, or never — your choice). Image thumbnails are made on the server. |
 | **LightBurn** | `.lbrn`/`.lbrn2` previews with layer colours and per-layer toggles, parsed off the main thread with a size guard. |
 | **Prepared-print summaries** | Printer, material, nozzle and estimated time read out of 3MF or an attached print file. |
 | **Supporting files** | Attach PDFs, notes, whatever, per model — renamable, reorderable, previewable, included in ZIPs, with size and count limits. |
+
+**Getting files in and out**
+
+| | |
+|---|---|
+| **Uploads** | Drag, drop, pick files or a whole folder; a bounded queue with per-file progress, retry and cancel; bodies are streamed to the storage path (no `/tmp` double-write), default cap 4 GB. |
+| **Link imports** | MakerWorld, Printables and Thingiverse: public page and public downloads only, with SSRF-hardened, IP-pinned fetching. Account-gated content is yours to supply, by design. |
+| **Mounted-library import** | Point at a directory, choose copy or reference mode, and watch a run history with counts, per-file errors and interruption status. |
+| **ZIP in and out** | Inspect a ZIP before importing, keep only what you want; download a selection, a folder or a project with an `ATTRIBUTION.txt` naming source, creator and licence. |
+| **Open in Slicer** | A small Go bridge registers `curiarium-slicer://` and `curiarium-engrave://` handlers so the browser can hand a file to the slicer installed on your own machine. |
 
 **Safety**
 
@@ -81,32 +129,88 @@ looking for one specific document, start there.
 | **Sessions** | List your sessions (device, IP, last seen), revoke any of them; revocation is immediate because the access token is bound to a live session row. Multi-tab refresh uses a grace window and treats replays as a compromise signal. |
 | **Throttling and headers** | Per-username login backoff, plus HSTS/CSP/`X-Content-Type-Options`/`Referrer-Policy`/`Permissions-Policy`/frame policy from the web container, all configurable. |
 
-**Getting files in and out**
+</details>
 
-| | |
-|---|---|
-| **Uploads** | Drag, drop, pick files or a whole folder; a bounded queue with per-file progress, retry and cancel; bodies are streamed to the storage path (no `/tmp` double-write), default cap 4 GB. |
-| **Link imports** | MakerWorld, Printables and Thingiverse: public page and public downloads only, with SSRF-hardened, IP-pinned fetching. Account-gated content is yours to supply, by design. |
-| **Mounted-library import** | Point at a directory, choose copy or reference mode, and watch a run history with counts, per-file errors and interruption status. |
-| **ZIP in and out** | Inspect a ZIP before importing, keep only what you want; download a selection, a folder or a project with an `ATTRIBUTION.txt` naming source, creator and licence. |
-| **Open in Slicer** | A small Go bridge registers `curiarium-slicer://` and `curiarium-engrave://` handlers so the browser can hand a file to the slicer installed on your own machine. |
+## The Curator
+
+**Discovery is the pain, but discovery is impossible without metadata creation.** A
+collection has two shelves: the disk, where bytes live, and the catalogue, where meaning
+lives — maker, system, licence, source. Folder names are a terrible metadata store and
+nobody hand-types metadata for a hundred thousand files, so The Curator does that step:
+it reads names, structure and the documents inside archives, ranks the interpretations
+the evidence supports, and writes nothing until you approve a plan.
+
+Work arrives in **Review**. Each folder or archive that looks like one download is a row;
+choosing one shows exactly what creating it would do. Below, the review for
+"Grimhollow Forge - The Sunken Abbey" lists the project it will create from seven files,
+the two checks it runs afterwards, the four groups it found, the cover it chose — and
+what it would leave out.
+
+![The Review destination on "Bundles to confirm". A table lists 22 detected downloads with a cover thumbnail, name, contents, a confidence meter and a status — most "Ready", two archives "Extract first". The row "Grimhollow Forge - The Sunken Abbey" is selected, and the panel on the right shows its project name, cover, a button "Create 'Grimhollow Forge - The Sunken Abbey' from 7 files" and a "What will happen" list: create the project, verify the seven files landed, verify the cover, the four groups with their file counts, the chosen cover, and "Nothing is excluded".](docs/images/ui/review-bundles-what-will-happen.png)
+
+Makers and systems are the library's own vocabulary, and you confirm them. On **Review →
+Makers & Systems** each name the Curator proposes comes with its evidence and what
+confirming it would change. "V3LLM00R Forge" and "Vellmoor Forge" are folded into one
+name with two spellings; "Dice Tower" is only a run of repeated file names, not a
+maker — the row you reject. Nothing moves until you confirm, rename, merge, split or
+reject.
+
+![The Makers & Systems review with five suggested makers, ranked. Each row has a name with how many rows carry it, its evidence ("a folder name: the library root"), its impact — for example "Confirming Vellmoor Forge would propose 4 rows and move 4 (694.6 KB)", with a signpost note such as 'ends in "forge"' — a "suggested" status and a Confirm button. The rows are Vellmoor Forge (2 spellings), Kestrel Works, Grimhollow Forge, MOTH Studios and Dice Tower, whose impact reads "would change nothing".](docs/images/ui/review-vocabulary-suggestions.png)
+
+Confirmed makers then let **File projects into their folders** propose moving each
+project under its maker's folder, as one approved operation with an undo. How the
+evidence is ranked, what the Curator refuses to do, and what a pass costs are on
+[its own page](curiarium/docs/THE_CURATOR.md).
+
+## The staff
+
+Six members keep the place. Each has a job, code that does it, and exactly one thing it
+will not do. The roster, with the code each one lives in, is [STAFF.md](curiarium/docs/STAFF.md).
+
+| Member | The job | Will not |
+|---|---|---|
+| **The Curator** | decides what belongs together | write anything at all |
+| **The Registrar** | the scan: records what is on the shelf, notices what has gone missing | purge, move or rename anything |
+| **The Porter** | intake: uploads, links, mounts, drops | move anything it brings in |
+| **The Archivist** | opens packages, and keeps restorable copies before anything destructive | overwrite, or unwrap over an existing twin |
+| **The Conservator** | previews: renders thumbnails, repairs drift, and says so when there is nothing to show | show a broken image or an empty hole |
+| **The Auditor** | the record: every action, who, when, why | change or delete an entry |
 
 ## Quick start
 
-Images are published to GHCR on every push to `main` — no local build, no clone.
+Images are published to GHCR on every push to `main` — nothing to build. You need Docker
+with Compose, `openssl`, and GNU `sed` (on macOS write `sed -i ''`).
 
 ```bash
 git clone --depth 1 https://github.com/insanemal/curiarium.git
 cd curiarium/curiarium
-cp api/.env.example .env      # then edit the marked lines
+
+umask 077                                      # .env holds secrets: never world-readable
+[ -e .env ] || cp api/.env.example .env
+sed -i '/^AUTH_SECRET=replace-with-random-secret$/d' .env    # drop the sample line only
+grep -qs '^AUTH_SECRET=' .env \
+  || printf 'AUTH_SECRET=%s\n' "$(openssl rand -hex 32)" >> .env
+sed -i -e 's/^AUTH_MODE=auto$/AUTH_MODE=local/' \
+       -e 's/^AUTH_FIRST_RUN_SETUP=0$/AUTH_FIRST_RUN_SETUP=1/' .env
+${EDITOR:-nano} .env                           # set AUTH_PASSWORD to a password you choose
+
 docker compose -f docker-compose.deploy.yml up -d
+curl -s http://localhost:5173/api/health
 ```
 
-Open <http://localhost:5173>.
+The health check answers `{"ok":true,"auth_required":true,"version":"6.22.0"}`. Open
+<http://localhost:5173>: the first visit shows **Set up your administrator account**,
+which creates the first administrator (12 characters or more) and signs you in. Then set
+`AUTH_FIRST_RUN_SETUP=0` and run the `up -d` line again.
+
+Every line is safe to re-run. The recipe only ever removes the published sample secret,
+and never rotates an `AUTH_SECRET` that is already there — appending a second one would
+silently invalidate every session and refresh token.
 
 ### Setting up the .env file
 
-Copy `curiarium/api/.env.example` to `curiarium/.env` and edit the marked lines.
+The recipe above starts from `curiarium/api/.env.example`, copied to `curiarium/.env`
+beside the deploy manifest. Edit anything else there before the first `up`.
 
 ### Generate the secrets, do not invent them
 
@@ -114,26 +218,16 @@ Four kinds of value end up in that file, and only one kind is generated here:
 
 | Value | Where it comes from |
 |---|---|
-| `AUTH_SECRET` | **generated** below — signs session tokens; at least 32 bytes |
-| `SNAPSHOT_BTRFS_SIDECAR_TOKEN` | **generated**, and identical in both services that share it |
-| `AUTH_PASSWORD` | **chosen by you**, memorised, and deleted once a real admin exists |
+| `AUTH_SECRET` | **generated** by the recipe — signs session tokens; at least 32 bytes |
+| `SNAPSHOT_BTRFS_SIDECAR_TOKEN` | **generated** the same way, and identical in both services that share it |
+| `AUTH_PASSWORD` | **chosen by you**. It is the break-glass password: it works only while no account exists, and stops working the moment the first one is created |
 | `OIDC_CLIENT_SECRET` | **issued by your identity provider** — paste it, do not make one up |
 | `MAKERWORLD_COOKIE`, `THINGIVERSE_COOKIE` | **pasted from the site**, optional; they only raise public rate limits |
 
-`AUTH_PASSWORD` can also be left **empty**: it is the break-glass bootstrap pair, and the
-first-run setup screen (below) exists so that no environment credential has to be invented
-before the first launch. If you do set it, choose it and delete it once a real admin exists.
-
-Generate the signing secret once. Re-running this is safe: it never rotates a secret
-that is already there, because appending a second `AUTH_SECRET` silently invalidates
-every session and refresh token.
-
-```bash
-umask 077                                     # the file is never briefly world-readable
-touch curiarium/.env && chmod 600 curiarium/.env
-grep -qs '^AUTH_SECRET=' curiarium/.env \
-  || printf 'AUTH_SECRET=%s\n' "$(openssl rand -hex 32)" >> curiarium/.env
-```
+Leave `AUTH_PASSWORD` set to something strong even after your administrator exists. The
+deploy manifest fills an *empty* value with the published sample (`super-secret`), and
+the API refuses to start with that — which is the right answer for a manifest with no
+`.env`, and a surprising one for a line you blanked on purpose.
 
 A working baseline:
 
@@ -142,8 +236,6 @@ PUID=1000
 PGID=1000
 API_IMAGE=ghcr.io/insanemal/curiarium-api:edge
 WEB_IMAGE=ghcr.io/insanemal/curiarium-web:edge
-FILE_STORAGE=/app/storage
-DB_URL=sqlite:////app/data/app.db
 API_PORT=8000
 WEB_PORT=5173
 PUBLIC_URL=
@@ -153,6 +245,8 @@ VITE_ALLOWED_HOSTS=
 AUTH_USERNAME=admin
 AUTH_PASSWORD=replace-with-a-strong-password
 AUTH_SECRET=replace-with-a-long-random-string
+AUTH_MODE=local
+AUTH_FIRST_RUN_SETUP=1
 AUTH_ACCESS_TOKEN_TTL=900
 AUTH_REFRESH_TTL_SECONDS=2592000
 MAX_UPLOAD_MB=4096
@@ -161,45 +255,42 @@ IMPORT_MOUNT_EXTS=3mf,stl,obj,step,stp,3dm,lbrn2,lbrn,ctb,pwmx,pwma,lys,sl1,sl1s
 IMPORT_MOUNT_ON_STARTUP=false
 ```
 
-`PUID`/`PGID` make the containers run as your user so the mounted volumes stay
-writable. `PUBLIC_URL` is the only value that matters behind a reverse proxy; leave
-`VITE_API_URL` empty there. The full inventory, including OIDC and snapshot knobs, is in
+`PUID`/`PGID` make the containers run as your user so the mounted volumes stay writable.
+`PUBLIC_URL` is the only value that matters behind a reverse proxy; leave `VITE_API_URL`
+empty there. The deploy manifest fixes the in-container storage and database paths
+(`/app/storage`, `sqlite:////app/data/curiarium.db`), so `FILE_STORAGE` and `DB_URL` in
+`.env` are not read by it. The full inventory, including OIDC and snapshot knobs, is in
 [CONFIGURATION.md](curiarium/docs/architecture/CONFIGURATION.md).
 
+**Image tags.** `edge` (tip of `main`), `sha-<short>` (pin this for reproducible
+deploys), and the release tags a `v*` git tag publishes (`6.22.0`, `6.22`, `6`, and
+`latest`). Pin a `sha-` or release tag if you want an upgrade to be a decision rather
+than a side effect. The current release is [6.22.0](CHANGELOG.md); what changed in it,
+and in every release before, is in [CHANGELOG.md](CHANGELOG.md).
 
-
-Image tags: `edge` (tip of `main`), `sha-<short>` (pin this for reproducible
-deploys), and semver tags from `v*` git tags. Pin a `sha-` tag if you want an
-upgrade to be a decision rather than a side effect. The current release is
-[5.2.0](CHANGELOG.md); what changed in it, and in every release after, is in
-[CHANGELOG.md](CHANGELOG.md).
-
-Each of those has a `-zfs` twin (`edge-zfs`, `sha-<short>-zfs`, `5.2.0-zfs`, …):
-the same API image with the `zfs` userspace baked in, for a deployment whose
-storage lives on a ZFS pool. The plain tags stay slim — the variant is about
-43 MB larger — and the `-zfs` image still needs `/dev/zfs` passed through, as
+Each API tag except `latest` has a `-zfs` twin (`edge-zfs`, `sha-<short>-zfs`,
+`6.22.0-zfs`, …): the same image with the `zfs` userspace baked in, for a deployment whose storage lives on a ZFS
+pool. The plain tags stay slim — the variant measured about 43 MB larger — and the
+`-zfs` image still needs `/dev/zfs` passed through, as
 [CONFIGURATION.md](curiarium/docs/architecture/CONFIGURATION.md) describes.
 
 **First login.** Four ways in, in priority order:
 
-1. **First-run setup (recommended)** — set `AUTH_MODE=local`, set `AUTH_PASSWORD=`
-   **empty** (an absent line falls back to the published sample and the API refuses to
-   boot; and with the default `AUTH_MODE=auto` an empty pair means auth is off, so the
-   window refuses with that reason), then set `AUTH_FIRST_RUN_SETUP=1`, start the stack and
-   open the UI. The setup screen creates the first administrator and signs you in; remove
-   the flag and restart afterwards. The window
+1. **First-run setup (recommended)** — the quick start above: `AUTH_MODE=local`,
+   `AUTH_FIRST_RUN_SETUP=1`, a real `AUTH_PASSWORD`. The setup screen creates the first
+   administrator and signs you in; turn the flag off and restart afterwards. The window
    closes itself with the first **enabled administrator**, so a forgotten flag is not a
-   hole — but while it is open *anyone who can reach the API* can create that administrator,
-   so do it on a trusted network and finish in the same session. This is ADR
-   [0009](curiarium/docs/adr/0009-first-run-administrator-setup.md).
+   hole — but while it is open *anyone who can reach the API* can create that
+   administrator, so do it on a trusted network and finish in the same session. This is
+   ADR [0009](curiarium/docs/adr/0009-first-run-administrator-setup.md).
 2. **Local users** — create them in Settings → Users, which is also where an admin
    changes a role, disables an account or resets a password (that account's other
    sessions are signed out). Scripted deployments can use `POST /users` instead.
 3. **OIDC** — set `OIDC_ENABLED` and friends; see [CONFIGURATION.md](curiarium/docs/architecture/CONFIGURATION.md).
    SSO can never mint the first administrator, so this is not a bootstrap path.
-4. **Break-glass** — `AUTH_USERNAME` / `AUTH_PASSWORD` from the environment work **only while
-   both are genuinely set and the users table is empty**. Create the first account *of any
-   role* and they stop working; that is deliberate. Note the two thresholds are different:
+4. **Break-glass** — `AUTH_USERNAME` / `AUTH_PASSWORD` from the environment work **only
+   while both are genuinely set and the users table is empty**. Create the first account
+   *of any role* and they stop working; that is deliberate. The two thresholds differ:
    break-glass dies with the first account of any role, while the first-run window closes
    with the first *enabled administrator*.
 
@@ -208,14 +299,137 @@ The API refuses to start with the published sample credentials (`super-secret` /
 
 **Where your data lives**
 
-| Volume | Contents |
-|---|---|
-| `curiarium_storage` | managed model files, thumbnails, supporting files, `.trash`, `.incoming` staging |
-| `curiarium_db` | `curiarium.db` (SQLite) |
+| Volume | Mounted at | Contents |
+|---|---|---|
+| `curiarium_storage` | `/app/storage` | managed model files, thumbnails, supporting files, `.trash`, `.incoming` staging |
+| `curiarium_db` | `/app/data` | `curiarium.db` (SQLite) |
 
-Both are named volumes in the deploy manifest; point them anywhere with
-`FILE_STORAGE` and `DB_URL`. Putting the **database on a network filesystem is not
+Both are named volumes in the deploy manifest; to keep them somewhere specific, replace
+them with bind mounts there. Putting the **database on a network filesystem is not
 supported** — SQLite wants a local disk, and the container relies on WAL.
+
+## Why you can leave it running
+
+- **Local-first.** Files, database and previews live on your disks. Remote fetches are
+  the link imports you start, through a client that validates every redirect hop before
+  following it, pins the address it validated, and refuses private and non-routable
+  addresses.
+- **Single-tenant.** One library, a few people, no publishing surface and no per-user
+  silos — it is a shared household shelf, and says so.
+- **Destruction is staged.** Deletes move bytes to `.trash`; a purge is a separate,
+  explicit admin action behind a snapshot guard. On CephFS, ZFS or (opt-in) BTRFS,
+  Curiarium snapshots before destructive operations and lets you browse and restore.
+- **Changes are planned, then approved.** Creating projects, splitting a download and
+  filing projects into folders are operations: a plan you read, one action that runs it,
+  and an undo.
+- **Everything is written down.** An append-only audit table, enforced by two database
+  triggers that refuse every `UPDATE` and `DELETE`, with request ids; a boot guard refuses
+  to start when a mutating route is neither audited nor explicitly exempt.
+- **Every route is classified.** Four roles — `admin`, `editor`, `contributor`, `viewer` —
+  and a per-route permission matrix that refuses to boot when a route is unclassified.
+- **Identity done properly.** Local accounts with argon2id; OIDC with PKCE that can grant
+  at most `editor` and **never mints an admin**; TOTP MFA with recovery codes; sessions
+  you can list and revoke immediately; short-lived, file-scoped signed URLs.
+
+Who may do what is [PERMISSIONS.md](docs/PERMISSIONS.md); what is recorded is
+[AUDIT.md](docs/AUDIT.md).
+
+## Configuration
+
+Everything lives in `.env`; the full inventory with owners and defaults is in
+[CONFIGURATION.md](curiarium/docs/architecture/CONFIGURATION.md). The knobs people
+actually touch:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PUBLIC_URL` | — | Public origin, e.g. `https://vault.example.com`. The web container derives `<PUBLIC_URL>/api` from it. |
+| `CORS_ORIGINS` | — | Comma-separated extra origins for direct/LAN access. |
+| `AUTH_USERNAME` / `AUTH_PASSWORD` | — | Break-glass admin, only while no user exists. |
+| `AUTH_MODE` | `auto` | Which login paths exist: `auto` (legacy — on iff the env pair is set), `local`, `both`, `oidc` (SSO required, no local passwords), `off`. |
+| `AUTH_FIRST_RUN_SETUP` | off | Opens the first-run setup window until the first enabled administrator exists. |
+| `AUTH_ACCESS_TOKEN_TTL` | `900` | Access-token lifetime (seconds). Refresh tokens live `AUTH_REFRESH_TTL_SECONDS` (30 days) and are revocable. |
+| `MAX_UPLOAD_MB` | `4096` | Direct upload cap. Your reverse proxy needs a matching body limit. |
+| `IMPORT_MAX_MB` / `IMPORT_ZIP_MAX_MB` | `512` / `2048` | Remote import size and cumulative ZIP budget. |
+| `ASSET_FILE_MAX_MB` / `_TOTAL_MAX_MB` / `_MAX_COUNT` | see example | Supporting-file limits. |
+| `SNAPSHOT_*` | off | Snapshot policy per destructive operation, retention and the optional daily schedule. |
+| `CURATOR_*` | see inventory | The Curator's pass budget and placement tunables. |
+
+## Behind a reverse proxy
+
+One hostname is enough. Send **all paths** to the web container (port 5173); it serves
+the UI and proxies `/api/*` to the API container over the compose network. Set
+`PUBLIC_URL` to the public origin and leave `VITE_API_URL` empty. TLS terminates at your
+proxy. Details, including the header and body-size requirements, are in
+[REVERSE_PROXY.md](curiarium/docs/architecture/REVERSE_PROXY.md).
+
+## Backup, restore, upgrade
+
+Snapshots cover *files*. The database needs its own copy, and an upgrade is only safe
+with both. The procedure — snapshot, stop, back up DB + storage, upgrade, verify, roll
+back — is in [ARCHITECTURE_RUNBOOK.md](curiarium/docs/ARCHITECTURE_RUNBOOK.md). Short
+version: back up `curiarium.db` and the storage volume together, and never upgrade one
+without the other.
+
+## Architecture
+
+```
+browser ──► web container (nginx :5173) ──/api/*──► api container (FastAPI :8000)
+                     │                                       │
+                 static bundle                        SQLite (local disk)
+                                                      storage root (files, trash,
+                                                      thumbs, supporting files)
+```
+
+* `curiarium/api` — FastAPI, 19 routers, SQLModel, versioned migrations (currently
+  **22**), per-route permission matrix, append-only audit, snapshot providers, import
+  resolvers, and the Curator's engine.
+* `curiarium/web` — React 18 + Vite + Tailwind + three.js: a virtualised grid, a
+  single-flight preview queue, an upload queue, project pages and the review queues.
+* `curiarium/slicer-bridge` — Go protocol handler for slicer handoff (per-machine install).
+* `curiarium/scripts` — verification scripts: container smoke, wave planner, version guard.
+
+The design decisions live as ADRs in [`curiarium/docs/adr/`](curiarium/docs/adr/); the
+operational detail is in the [architecture runbook](curiarium/docs/ARCHITECTURE_RUNBOOK.md).
+
+## Development
+
+```bash
+make verify-fast   # a few minutes: ruff + API tests, eslint + tsc + vitest, go test
+make verify        # full gate: images, container smoke, compose validation
+```
+
+`make verify-fast` needs a repo-local `.venv` (see
+[DEVELOPMENT.md](curiarium/docs/DEVELOPMENT.md)) and `npm ci` once. `make verify` is the
+gate that certifies a batch; it must pass before anything is pushed as done.
+
+Start with [AGENTS.md](AGENTS.md) if you are an AI agent or a new contributor — it maps
+the repo, the gates and the guardrails in one read. The ticket loop this project is built
+with is described in [docs/TICKET_WORKFLOW.md](docs/TICKET_WORKFLOW.md).
+
+## Project status — honestly
+
+Working and tested (at 6.22.0, `make verify-fast` runs **3710** API tests and **4415**
+web tests): folders-as-directories, scanning, trash, projects, the Curator's review
+queues, snapshots (CephFS/ZFS providers, BTRFS via sidecar), users/roles, OIDC, MFA,
+sessions, signed grants, audit, imports, previews, uploads, ZIP in/out, slicer handoff.
+
+Known gaps, so nobody is surprised:
+
+* **Not yet exercised against a real CephFS mount** end-to-end by the test suite; the
+  integration test is gated behind `SNAPSHOT_INTEGRATION=1` and is a manual procedure.
+* **OIDC admin is intentionally impossible** — an admin must be created locally.
+* **No per-user ownership** of assets; it is a shared household library.
+* **Slicer bridge binaries are not published** as releases; build from source with Go.
+* **Model previews are not yet kept.** The browser renders them, but saving the render
+  back to the server is refused by the web container's own `connect-src 'self'` policy,
+  so each browser renders them again.
+* **Previews are drawn Y-up.** A model authored Z-up — the 3D-printing convention — is
+  shown lying on its side, as several cards in the library screenshot above are.
+* **Filing a project into its maker's folder** leaves its project page without the
+  group tree, because the project still records its old folder.
+* **The Makers & Systems queue has no "suggest" button yet.** New suggestions come from
+  `POST /curator/vocabulary/suggest`.
+* Dependency majors (Tailwind 4, React 19) are deliberately deferred.
 
 ## Documentation map
 
@@ -298,92 +512,6 @@ Step-by-step walkthroughs for specific platforms. More guides live in
 - [Installing on Cosmos Cloud](curiarium/docs/guides/cosmos.md) — the Cosmos application
   template, its env placeholders, a route to `web:5173`, the OIDC client and the claims
   caveat. The TrueNAS guide above is the sibling example.
-
-## Configuration
-
-Everything lives in `.env`; the full inventory with owners and defaults is in
-[CONFIGURATION.md](curiarium/docs/architecture/CONFIGURATION.md). The knobs people
-actually touch:
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `PUBLIC_URL` | — | Public origin, e.g. `https://vault.example.com`. The web container derives `<PUBLIC_URL>/api` from it. |
-| `CORS_ORIGINS` | — | Comma-separated extra origins for direct/LAN access. |
-| `AUTH_USERNAME` / `AUTH_PASSWORD` | — | Break-glass admin, only while no user exists. |
-| `AUTH_MODE` | `auto` | Which login paths exist: `auto` (legacy — on iff the env pair is set), `local`, `both`, `oidc` (SSO required, no local passwords), `off`. |
-| `AUTH_ACCESS_TOKEN_TTL` | `900` | Access-token lifetime (seconds). Refresh tokens live 30 days and are revocable. |
-| `MAX_UPLOAD_MB` | `4096` | Direct upload cap. Your reverse proxy needs a matching body limit. |
-| `IMPORT_MAX_MB` / `IMPORT_ZIP_MAX_MB` | `512` / `2048` | Remote import size and cumulative ZIP budget. |
-| `ASSET_FILE_MAX_MB` / `_TOTAL_MAX_MB` / `_MAX_COUNT` | see example | Supporting-file limits. |
-| `SNAPSHOT_*` | off | Snapshot policy per destructive operation, retention and the optional daily schedule. |
-
-## Behind a reverse proxy
-
-One hostname is enough. Send **all paths** to the web container (port 5173); it serves
-the UI and proxies `/api/*` to the API container over the compose network. Set
-`PUBLIC_URL` to the public origin and leave `VITE_API_URL` empty. TLS terminates at
-your proxy. Details, including the header/body-size requirements, are in
-[REVERSE_PROXY.md](curiarium/docs/architecture/REVERSE_PROXY.md).
-
-## Backup, restore, upgrade
-
-Snapshots cover *files*. The database needs its own copy, and an upgrade is only
-safe with both. The procedure — snapshot, stop, back up DB + storage, upgrade, verify,
-roll back — is in [ARCHITECTURE_RUNBOOK.md](curiarium/docs/ARCHITECTURE_RUNBOOK.md).
-Short version: back up `curiarium.db` and the storage volume together, and never
-upgrade one without the other.
-
-## Architecture
-
-```
-browser ──► web container (nginx :5173) ──/api/*──► api container (FastAPI :8000)
-                     │                                       │
-                 static bundle                        SQLite (local disk)
-                                                      storage root (files, trash,
-                                                      thumbs, supporting files)
-```
-
-* `curiarium/api` — FastAPI, 18 routers, SQLModel, versioned migrations (currently **14**),
-  per-route permission matrix, append-only audit, snapshot providers, import resolvers.
-* `curiarium/web` — React 18 + Vite + Tailwind, virtualised grid, single-flight preview
-  queue, upload queue, project pages.
-* `curiarium/slicer-bridge` — Go protocol handler for slicer handoff (per-machine install).
-* `curiarium/scripts` — verification scripts: container smoke, wave planner, version guard.
-
-The design decisions live as ADRs in [`curiarium/docs/adr/`](curiarium/docs/adr/); the
-operational detail is in the [architecture runbook](curiarium/docs/ARCHITECTURE_RUNBOOK.md).
-
-## Development
-
-```bash
-make verify-fast   # ~90 s: ruff + API tests, eslint + tsc + vitest, go test
-make verify        # full gate: images, container smoke, compose validation
-```
-
-`make verify-fast` needs a repo-local `.venv` (see
-[DEVELOPMENT.md](curiarium/docs/DEVELOPMENT.md)) and `npm ci` once. `make verify` is
-the gate that certifies a batch; it must pass before anything is pushed as done.
-
-Start with [AGENTS.md](AGENTS.md) if you are an AI agent or a new contributor — it maps
-the repo, the gates and the guardrails in one read. The ticket loop this project is built
-with is described in [docs/TICKET_WORKFLOW.md](docs/TICKET_WORKFLOW.md).
-
-## Project status — honestly
-
-Working and tested (API **2820** tests, web **2568**): folders-as-directories, scanning,
-trash, projects, snapshots (CephFS/ZFS providers, BTRFS via sidecar), users/roles, OIDC,
-MFA, sessions, signed grants, audit, imports, previews, uploads, ZIP in/out, slicer handoff.
-
-Known gaps, so nobody is surprised:
-
-* **Not yet exercised against a real CephFS mount** end-to-end by the test suite; the
-  integration test is gated behind `SNAPSHOT_INTEGRATION=1` and is a manual procedure.
-* **OIDC admin is intentionally impossible** — an admin must be created locally.
-* **No per-user ownership** of assets; it is a shared household library.
-* **Slicer bridge binaries are not published** as releases; build from source with Go.
-* **Screenshots are missing** from this README until they can be regenerated from the
-  current UI (the old ones were upstream's and are gone).
-* Dependency majors (Tailwind 4, React 19, vite 7) are deliberately deferred.
 
 ## Licence and attribution
 
