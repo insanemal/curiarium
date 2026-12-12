@@ -1595,24 +1595,25 @@ def test_a_zip_identity_marker_reports_unknown_rather_than_zero() -> None:
         assert statements_for(lambda: bundle_drift(client, headers, project["id"])) == 2
 
 
-def test_a_renamed_bundle_folder_reports_unknown_rather_than_a_false_zero(isolated_storage: Path) -> None:
-    """A folder renamed after creation leaves the marker's ``rel_dir`` stale.
+def test_a_renamed_bundle_folder_takes_the_markers_root_with_it(isolated_storage: Path) -> None:
+    """A folder rename rewrites the marker's ``rel_dir``, so the read stays honest at the new root.
 
-    ``rel_dir`` is a creation-time path that nothing rewrites when the folder is
-    renamed. End to end: two parts are registered under ``import/Alpha`` and
-    held by a fresh project whose marker names that root, so the read is
-    ``known``/0; ``PATCH /folder/{id}`` renames the folder to ``AlphaTwo`` (the
-    folder service rewrites every ``Asset.storage_path`` under it) and a rescan
-    finds the parts at the new path. The old prefix is now a directory nothing is
-    registered under, so a zero there would be a claim the server cannot support:
-    the route answers ``unknown``/``null``, the new path holds the parts and the
-    old one holds none.
+    End to end: two parts are registered under ``import/Alpha`` and held by a
+    fresh project whose marker names that root, so the read is ``known``/0;
+    ``PATCH /folder/{id}`` renames the folder to ``AlphaTwo`` (the folder door
+    moves the bytes and rewrites the folder/asset rows) and a rescan finds the
+    parts at the new path. The marker must have followed the move: the route
+    answers ``known``/0 at ``import/AlphaTwo`` with both held models as root
+    members, and the old prefix holds no row.
 
-    Mutation: drop the presence probe and a renamed folder answers ``known``/0
-    forever. The cost of a stale root is the same three statements ``known``
-    runs - the one prefix SELECT answers presence too - while ``unknown`` with no
-    root stays 2 (`test_a_zip_identity_marker_reports_unknown_rather_than_zero`
-    pins that half).
+    This test used to pin the opposite (``unknown`` after a rename) because
+    nothing rewrote ``rel_dir``; the never-a-false-zero half now lives in the
+    hand-written stale-marker tests below, where a marker that genuinely names a
+    directory nothing is registered under must still answer the en dash rather
+    than a zero.
+
+    Mutation: drop the marker rewrite from the folder door and this read answers
+    ``unknown``/``null`` with no root.
     """
     with TestClient(main.app) as client:
         headers = auth_header(client)
@@ -1648,9 +1649,101 @@ def test_a_renamed_bundle_folder_reports_unknown_rather_than_a_false_zero(isolat
         assert renamed.status_code == 200, renamed.text
         scan()
 
-        stale = bundle_drift(client, headers, project["id"])
+        carried = bundle_drift(client, headers, project["id"])
 
-        assert stale == {
+        assert carried == {
+            "state": "known",
+            "count": 0,
+            "asset_ids": [],
+            "root": "import/AlphaTwo",
+            "groups": [],
+            "root_members": 2,
+            "truncated": False,
+        }
+        assert registered_rows_under("import/AlphaTwo/"), "the parts moved with the folder"
+        assert registered_rows_under("import/Alpha/") == [], "nothing is registered under the old prefix"
+        # A healthy read costs the caller's auth lookup, the project row and one
+        # prefix SELECT - the rename carried the marker, so no heal query runs.
+        assert statements_for(lambda: bundle_drift(client, headers, project["id"])) == 3
+
+
+def test_a_hand_written_stale_root_heals_from_the_projects_own_members(isolated_storage: Path) -> None:
+    """A marker naming a stale root heals ON READ from the project's own member directories.
+
+    Two parts are registered under ``Thingiverse/Alpha`` and held by a project
+    whose hand-written marker names ``import/Alpha`` (a path nothing is
+    registered under). The parent moved and the folder's name did not, so the
+    recorded root's leaf is the evidence: ``Thingiverse/Alpha`` is the one
+    candidate that covers every member, and the read is ``known``/0 there with
+    both held models as root members. The healing read costs exactly five
+    statements: the caller's auth lookup, the project row, the prefix SELECT at
+    the stale root, the membership SELECT the heal needs, and the prefix SELECT
+    at the healed root.
+
+    The server did NOT rewrite the marker: a GET writes nothing, so
+    ``metadata_json`` and its ``_bundle`` are byte-identical after the read.
+
+    Mutation: drop the reroot hook and this answers ``unknown``/``null``; rewrite
+    the marker on GET and the byte-identical assertion reds.
+    """
+    with TestClient(main.app) as client:
+        headers = auth_header(client)
+        folder = isolated_storage / "Thingiverse" / "Alpha"
+        write_file(folder / "part-a.stl")
+        write_file(folder / "part-b.stl")
+        scan()
+        project = create_project(client, headers, unique("Hand written stale"))
+        members = [registered_asset_id("Thingiverse/Alpha/part-a.stl"), registered_asset_id("Thingiverse/Alpha/part-b.stl")]
+        add_members(client, headers, project["id"], members)
+        set_bundle_marker(project["id"], {"key": "import/Alpha", "rel_dir": "import/Alpha"})
+        with Session(engine) as session:
+            metadata_before = session.get(Project, project["id"]).metadata_json
+
+        healed = bundle_drift(client, headers, project["id"])
+
+        assert healed == {
+            "state": "known",
+            "count": 0,
+            "asset_ids": [],
+            "root": "Thingiverse/Alpha",
+            "groups": [],
+            "root_members": 2,
+            "truncated": False,
+        }
+        assert statements_for(lambda: bundle_drift(client, headers, project["id"])) == 5
+        with Session(engine) as session:
+            metadata_after = session.get(Project, project["id"]).metadata_json
+        assert metadata_after == metadata_before, "a GET writes nothing"
+        assert json.loads(metadata_after)["_bundle"]["rel_dir"] == "import/Alpha", (
+            "the stale marker stays stale on the server; only the read heals"
+        )
+
+
+def test_a_stale_root_with_no_candidate_answers_unknown_rather_than_a_false_zero(isolated_storage: Path) -> None:
+    """A stale root whose leaf matches no member directory stays ``unknown``, never ``0``.
+
+    The same two held parts sit under ``import/AlphaTwo``, but the marker names
+    ``import/Gone``. No candidate covers the members, so the route answers
+    ``unknown`` with a null count and an empty tree. The cost is four statements
+    - the caller's auth lookup, the project row, the prefix SELECT at the stale
+    root, and the membership SELECT the heal paid before giving up - and there is
+    no prefix SELECT at a root the heal never found.
+
+    Mutation: fall back to the recorded root (or to any single member directory)
+    and the route answers ``known``/0 for a folder it never measured.
+    """
+    with TestClient(main.app) as client:
+        headers = auth_header(client)
+        folder = isolated_storage / "import" / "AlphaTwo"
+        write_file(folder / "part-a.stl")
+        write_file(folder / "part-b.stl")
+        scan()
+        project = create_project(client, headers, unique("No candidate"))
+        members = [registered_asset_id("import/AlphaTwo/part-a.stl"), registered_asset_id("import/AlphaTwo/part-b.stl")]
+        add_members(client, headers, project["id"], members)
+        set_bundle_marker(project["id"], {"key": "import/Gone", "rel_dir": "import/Gone"})
+
+        assert bundle_drift(client, headers, project["id"]) == {
             "state": "unknown",
             "count": None,
             "asset_ids": [],
@@ -1659,8 +1752,85 @@ def test_a_renamed_bundle_folder_reports_unknown_rather_than_a_false_zero(isolat
             "root_members": 0,
             "truncated": False,
         }
-        assert registered_rows_under("import/AlphaTwo/"), "the parts moved with the folder"
-        assert registered_rows_under("import/Alpha/") == [], "nothing is registered under the old prefix"
-        # The stale root costs the same three statements `known` does: the one
-        # prefix SELECT is what the presence probe reads.
-        assert statements_for(lambda: bundle_drift(client, headers, project["id"])) == 3
+        assert statements_for(lambda: bundle_drift(client, headers, project["id"])) == 4
+
+
+def test_two_same_named_candidate_folders_keep_the_en_dash(isolated_storage: Path) -> None:
+    """Two same-named candidate folders are ambiguous, so the accepted answer is the en dash.
+
+    The project's members are split across ``Makers/One/Box`` and
+    ``Makers/Two/Box`` while the marker names a third stale root with the leaf
+    ``Box``. Two candidates match that leaf, and neither covers every member, so
+    the route must NOT pick one: ``unknown``/``null`` is the accepted cost of the
+    strict one-candidate rule.
+
+    Mutation: accept the first same-named candidate and one folder's tree is
+    served for a project that also holds files in the other.
+    """
+    with TestClient(main.app) as client:
+        headers = auth_header(client)
+        write_file(isolated_storage / "Makers" / "One" / "Box" / "part-a.stl")
+        write_file(isolated_storage / "Makers" / "Two" / "Box" / "part-b.stl")
+        scan()
+        project = create_project(client, headers, unique("Two candidates"))
+        members = [
+            registered_asset_id("Makers/One/Box/part-a.stl"),
+            registered_asset_id("Makers/Two/Box/part-b.stl"),
+        ]
+        add_members(client, headers, project["id"], members)
+        set_bundle_marker(project["id"], {"key": "import/Box", "rel_dir": "import/Box"})
+
+        assert bundle_drift(client, headers, project["id"]) == {
+            "state": "unknown",
+            "count": None,
+            "asset_ids": [],
+            "root": None,
+            "groups": [],
+            "root_members": 0,
+            "truncated": False,
+        }
+        # Two candidates still pay the membership SELECT the heal needs before it
+        # gives up: auth, project, the stale prefix, the membership read.
+        assert statements_for(lambda: bundle_drift(client, headers, project["id"])) == 4
+
+
+def test_a_member_held_from_outside_the_candidate_keeps_the_en_dash(isolated_storage: Path) -> None:
+    """One member outside the only candidate disqualifies it, so the en dash is kept.
+
+    Two parts sit under ``Thingiverse/Alpha`` (the one member directory whose
+    segment equals the stale marker root ``import/Alpha``'s leaf), but a third
+    held model lives under ``import/Elsewhere``. The candidate cannot cover
+    EVERY member, so the route answers ``unknown``/``null`` rather than
+    attributing the outsider to a folder it never lived in.
+
+    Mutation: relax "covers every member" to "covers most" and the project's tree
+    silently hides the member held elsewhere.
+    """
+    with TestClient(main.app) as client:
+        headers = auth_header(client)
+        write_file(isolated_storage / "Thingiverse" / "Alpha" / "part-a.stl")
+        write_file(isolated_storage / "Thingiverse" / "Alpha" / "part-b.stl")
+        write_file(isolated_storage / "import" / "Elsewhere" / "stray.stl")
+        scan()
+        project = create_project(client, headers, unique("Outside candidate"))
+        members = [
+            registered_asset_id("Thingiverse/Alpha/part-a.stl"),
+            registered_asset_id("Thingiverse/Alpha/part-b.stl"),
+            registered_asset_id("import/Elsewhere/stray.stl"),
+        ]
+        add_members(client, headers, project["id"], members)
+        set_bundle_marker(project["id"], {"key": "import/Alpha", "rel_dir": "import/Alpha"})
+
+        assert bundle_drift(client, headers, project["id"]) == {
+            "state": "unknown",
+            "count": None,
+            "asset_ids": [],
+            "root": None,
+            "groups": [],
+            "root_members": 0,
+            "truncated": False,
+        }
+        # The membership SELECT is paid before the candidate is rejected: the heal
+        # is asked and answers nothing, so the en dash costs four statements, not a
+        # guessed root or a healthy three.
+        assert statements_for(lambda: bundle_drift(client, headers, project["id"])) == 4

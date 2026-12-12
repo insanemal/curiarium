@@ -55,6 +55,7 @@ import move_service
 import operations_runner
 import operations_service
 import placement_service
+import project_service
 import proposal_engine
 import vocabulary_service
 from db import engine
@@ -915,3 +916,185 @@ def test_the_plan_opens_no_archive_and_reads_no_bytes(
             "action": "move",
         },
     ]
+
+
+# --- 9: filing a project keeps its group tree (Mf-g0ut) ----------------------
+
+
+SUNKEN_ABBEY = "Grimhollow Forge - The Sunken Abbey"
+ABBEY_SOURCE = f"import/{SUNKEN_ABBEY}"
+ABBEY_FILED = f"{THINGIVERSE}/{SUNKEN_ABBEY}"
+
+
+def test_filing_a_project_keeps_its_group_tree_and_its_drift_answer_to_the_letter(
+    client: TestClient, storage: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Mf-g0ut: the README shoot's reproduction - file a project, and the page must not change.
+
+    Reproduced in a browser on a throwaway instance: the fixture library
+    ``import/Grimhollow Forge - The Sunken Abbey`` holds three group folders and
+    a ``_source`` archive folder; before filing ``GET /project/{id}/bundle-drift``
+    answers ``known``/0 at the import path WITH its group tree, and after filing
+    it answered ``unknown``/null with no tree because the marker still named the
+    pre-move folder.
+
+    The root also holds one ``.stl`` of its own so ``root_members`` is honestly
+    non-zero: the root's own count and each group's count then both prove the
+    tree survived, not merely that it is non-empty. The project is created
+    through the real API over every model, the folder is cached and the placement
+    decision files it under ``Thingiverse/``, and the run is the real relocate
+    operation. The AFTER body is an explicit, full expected dict - the BEFORE
+    body with only ``root`` changed - so an assertion failure names exactly what
+    the page would show instead.
+
+    Mutation: drop the marker rewrite (today's tree) and the AFTER read answers
+    ``unknown``/``null`` with no groups; drop the reroot fallback and a stale
+    hand-written marker cannot heal either.
+    """
+    write(storage, f"{ABBEY_SOURCE}/root-part.stl")
+    write(storage, f"{ABBEY_SOURCE}/Abbey Tower/abbey-tower.stl")
+    write(storage, f"{ABBEY_SOURCE}/Ruined Arch/ruined-arch.stl")
+    write(storage, f"{ABBEY_SOURCE}/The Drowned Choir/drowned-choir.stl")
+    write(storage, f"{ABBEY_SOURCE}/_source/abbey.zip", b"PK\x05\x06" + b"\x00" * 18)
+    write(storage, f"{ABBEY_SOURCE}/README.txt", THINGIVERSE_README.encode())
+    scan_and_seed(storage)
+    confirm_maker(GRIMHOLLOW)
+    cache_folder(storage, ABBEY_SOURCE)
+    monkeypatch.setattr(
+        placement_service,
+        "decisions",
+        lambda session: planted(answer(ABBEY_SOURCE, proposed=ABBEY_FILED)),
+    )
+
+    project = client.post("/projects", json={"name": SUNKEN_ABBEY})
+    assert project.status_code == 201, project.text
+    project_id = project.json()["id"]
+    member_paths = [
+        f"{ABBEY_SOURCE}/root-part.stl",
+        f"{ABBEY_SOURCE}/Abbey Tower/abbey-tower.stl",
+        f"{ABBEY_SOURCE}/Ruined Arch/ruined-arch.stl",
+        f"{ABBEY_SOURCE}/The Drowned Choir/drowned-choir.stl",
+    ]
+    with Session(engine) as session:
+        member_ids = [session.exec(select(Asset).where(Asset.storage_path == path)).one().id for path in member_paths]
+    added = client.post(f"/project/{project_id}/assets", json={"asset_ids": member_ids})
+    assert added.status_code == 200, added.text
+    project_service.set_project_metadata_marker(
+        project_id,
+        {
+            "_bundle": {
+                "key": ABBEY_SOURCE,
+                "rel_dir": ABBEY_SOURCE,
+                "detector": "compound-bundle",
+                "shape": "compound",
+                "cover": {
+                    "asset_id": member_ids[1],
+                    "rel_path": member_paths[1],
+                    "reason": "the largest image",
+                },
+            }
+        },
+    )
+
+    expected_before = {
+        "state": "known",
+        "count": 0,
+        "asset_ids": [],
+        "root": ABBEY_SOURCE,
+        "groups": [
+            {
+                "name": "Abbey Tower",
+                "path": "Abbey Tower",
+                "models": 1,
+                "members": 1,
+                "foreign": False,
+                "separable": False,
+                "truncated": False,
+                "children": [],
+            },
+            {
+                "name": "Ruined Arch",
+                "path": "Ruined Arch",
+                "models": 1,
+                "members": 1,
+                "foreign": False,
+                "separable": False,
+                "truncated": False,
+                "children": [],
+            },
+            {
+                "name": "The Drowned Choir",
+                "path": "The Drowned Choir",
+                "models": 1,
+                "members": 1,
+                "foreign": False,
+                "separable": False,
+                "truncated": False,
+                "children": [],
+            },
+        ],
+        "root_members": 1,
+        "truncated": False,
+    }
+    before = client.get(f"/project/{project_id}/bundle-drift")
+    assert before.status_code == 200, before.text
+    assert before.json() == expected_before
+
+    plan = plan_of(client)
+    assert plan["review"]["move_list"] == [
+        {"source": ABBEY_SOURCE, "target": ABBEY_FILED, "kind": "dir", "action": "move"}
+    ]
+    body = submit_and_run(client, plan)
+    assert body["status"] == "done", body
+    assert (storage / ABBEY_FILED / "Abbey Tower" / "abbey-tower.stl").is_file()
+    assert not (storage / ABBEY_SOURCE).exists()
+
+    expected_after = {
+        "state": "known",
+        "count": 0,
+        "asset_ids": [],
+        "root": ABBEY_FILED,
+        "groups": [
+            {
+                "name": "Abbey Tower",
+                "path": "Abbey Tower",
+                "models": 1,
+                "members": 1,
+                "foreign": False,
+                "separable": False,
+                "truncated": False,
+                "children": [],
+            },
+            {
+                "name": "Ruined Arch",
+                "path": "Ruined Arch",
+                "models": 1,
+                "members": 1,
+                "foreign": False,
+                "separable": False,
+                "truncated": False,
+                "children": [],
+            },
+            {
+                "name": "The Drowned Choir",
+                "path": "The Drowned Choir",
+                "models": 1,
+                "members": 1,
+                "foreign": False,
+                "separable": False,
+                "truncated": False,
+                "children": [],
+            },
+        ],
+        "root_members": 1,
+        "truncated": False,
+    }
+    after = client.get(f"/project/{project_id}/bundle-drift")
+    assert after.status_code == 200, after.text
+    assert after.json() == expected_after
+
+    # The ticket says the bug SURVIVES a rescan, so the fix must survive it too:
+    # a scan registers the new paths and must not make the healed answer flip back.
+    rescanned = library_scan.scan_storage_root()
+    assert rescanned.failed == 0, rescanned.errors
+    assert client.get(f"/project/{project_id}/bundle-drift").json() == expected_after

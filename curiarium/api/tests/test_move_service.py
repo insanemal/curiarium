@@ -24,9 +24,11 @@ removed again, and the storage root is a per-test temp directory.
 
 import errno
 import hashlib
+import json
 import os
 from pathlib import Path
 from typing import Dict
+from uuid import uuid4
 
 import pytest
 from sqlmodel import Session, select
@@ -36,7 +38,7 @@ import library_scan
 import move_service
 from db import engine
 from migrations import run_migrations
-from models import Asset, Folder, MoveLedger
+from models import Asset, Folder, MoveLedger, Project, ProjectAsset
 
 # --- harness ---------------------------------------------------------------
 
@@ -54,8 +56,15 @@ def isolated_storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         folders_before = {folder.id for folder in session.exec(select(Folder))}
         assets_before = {asset.id for asset in session.exec(select(Asset))}
         ledger_before = {row.id for row in session.exec(select(MoveLedger))}
+        projects_before = {project.id for project in session.exec(select(Project))}
     yield storage
     with Session(engine) as session:
+        for membership in list(session.exec(select(ProjectAsset))):
+            if membership.project_id not in projects_before:
+                session.delete(membership)
+        for project in list(session.exec(select(Project))):
+            if project.id not in projects_before:
+                session.delete(project)
         for row in list(session.exec(select(MoveLedger))):
             if row.id not in ledger_before:
                 session.delete(row)
@@ -97,6 +106,35 @@ def insert_folder(name: str, storage_path: str, parent_id: str = None) -> str:
         session.commit()
         session.refresh(folder)
         return folder.id
+
+
+def insert_project(metadata: dict) -> str:
+    """One project row carrying ``metadata``, with a timestamp a move can be seen to change."""
+    timestamp = "2000-01-01T00:00:00.000000+00:00"
+    project = Project(
+        name=f"marker-{uuid4().hex}",
+        metadata_json=json.dumps(metadata),
+        created_at=timestamp,
+        updated_at=timestamp,
+    )
+    with Session(engine) as session:
+        session.add(project)
+        session.commit()
+        session.refresh(project)
+        return project.id
+
+
+def project_row(project_id: str) -> Project:
+    with Session(engine) as session:
+        return session.get(Project, project_id)
+
+
+def project_metadata(project_id: str) -> dict:
+    return json.loads(project_row(project_id).metadata_json)
+
+
+def project_metadata_json(project_id: str) -> str:
+    return project_row(project_id).metadata_json
 
 
 def tree_digest(root: Path) -> Dict[str, str]:
@@ -939,3 +977,193 @@ def test_a_case_only_collision_does_not_shadow_destination_exists(isolated_stora
 
     assert [finding["reason"] for finding in findings] == ["destination_exists"]
     assert "case_only_collision" not in [finding["reason"] for finding in findings]
+
+
+# --- the project marker a move must carry (Mf-g0ut) ------------------------
+#
+# A project's `_bundle` marker records the folder path it was created at. Every
+# door onto `move_service` moves those bytes, so the primitive is the one place
+# that can rewrite the marker in the same transaction - and `apply_rows` is the
+# row half every door already shares. These tests pin that the primitive carries
+# the marker, not only the folder/asset rows.
+
+
+def recorded_marker(root: str) -> dict:
+    """One full ``_bundle`` marker rooted at ``root``."""
+    return {
+        "key": root,
+        "rel_dir": root,
+        "detector": "generic-bundle",
+        "confidence": "low",
+        "shape": "compound",
+        "rule": "generic-bundle",
+        "origin": "detection",
+        "enrichment": {"creator": "someone", "licence": "cc-by"},
+        "operator": {"name": "the operator"},
+        "twin_verified": True,
+        "groups": [{"name": "Kit", "model_count": 3, "included": True, "attached": 3}],
+        "cover": {
+            "asset_id": "cover-asset",
+            "rel_path": f"{root}/cover.jpg",
+            "reason": "largest image",
+            "group": "Kit",
+        },
+        "archive": f"{root}/Kit.zip",
+        "archive_extract": {
+            "twin": f"{root}/Kit.zip",
+            "archive": f"{root}/_source/Kit.zip",
+            "common_root": "Printable",
+            "groups": [{"name": "", "count": 2}],
+            "planned": 2,
+            "resolved": 2,
+            "fingerprint": "0123456789abcdef",
+        },
+    }
+
+
+def test_a_folder_move_carries_the_projects_recorded_folder_with_it(isolated_storage: Path) -> None:
+    """A directory pair rewrites the marker's path fields and leaves every other key alone.
+
+    The marker is the full shape the doors write, and the move is
+    ``Boxes/Kit`` -> ``Sorted/Kit``: ``key``, ``rel_dir``, ``cover.rel_path``,
+    ``archive``, ``archive_extract.twin`` and ``archive_extract.archive`` all
+    follow, while the detector, confidence, shape, rule, origin, enrichment,
+    operator, groups, ``twin_verified``, ``cover.asset_id``/``reason``/``group``,
+    the print setting and the legacy ``_archive_project`` block are untouched.
+    ``updated_at`` moves because the row was actually written.
+
+    Mutation: leave the marker alone (today's tree) and the project page keeps
+    walking ``Boxes/Kit`` after the folder is gone - the ticket's reproduction.
+    """
+    storage = isolated_storage
+    three_files(storage)
+    metadata = {
+        "layer_height": "0.2",
+        "_archive_project": {"archive": "Boxes/Kit/Kit.zip", "twin": "Boxes/Kit"},
+        "_bundle": recorded_marker("Boxes/Kit"),
+    }
+    project_id = insert_project(metadata)
+    before = project_row(project_id)
+
+    move_service.move(three_pairs(), intent=f"test:marker-folder:{uuid4().hex}", key="test")
+
+    after = project_row(project_id)
+    assert project_metadata(project_id) == {
+        "layer_height": "0.2",
+        "_archive_project": {"archive": "Boxes/Kit/Kit.zip", "twin": "Boxes/Kit"},
+        "_bundle": recorded_marker("Sorted/Kit"),
+    }
+    assert after.updated_at > before.updated_at, "the marker write touched the row's timestamp"
+
+
+def test_a_file_move_carries_a_cover_that_named_that_file(isolated_storage: Path) -> None:
+    """A file pair moves only an exact ``cover.rel_path``; the project's root stays put.
+
+    ``Boxes/one.stl`` is the project's cover but not its folder, so only the cover
+    path follows the file. ``key`` and ``rel_dir`` still name ``Boxes/Kit``.
+
+    Mutation: project the cover through a directory pair only, or move ``key``
+    with a file pair, and the project names a root its files never left.
+    """
+    storage = isolated_storage
+    three_files(storage)
+    marker = recorded_marker("Boxes/Kit")
+    marker["cover"]["rel_path"] = "Boxes/one.stl"
+    project_id = insert_project({"_bundle": marker})
+
+    move_service.move(
+        [move_service.Pair("Boxes/one.stl", "Sorted/one.stl", move_service.KIND_FILE)],
+        intent=f"test:marker-cover:{uuid4().hex}",
+        key="test",
+    )
+
+    moved = project_metadata(project_id)["_bundle"]
+    assert moved["cover"]["rel_path"] == "Sorted/one.stl"
+    assert moved["key"] == "Boxes/Kit"
+    assert moved["rel_dir"] == "Boxes/Kit"
+
+
+def test_rekeying_a_project_writes_only_the_rows_that_changed(isolated_storage: Path) -> None:
+    """``rekey_projects`` writes the changed marker rows and nothing else, in the caller's transaction.
+
+    A pair no project mentions answers ``0`` and writes no row, then a pair one
+    project mentions answers ``1``. A project that does not mention it keeps its
+    ``metadata_json`` byte-identical, a project with no ``_bundle`` keeps its
+    print setting, and the changed project keeps its print setting and its legacy
+    ``_archive_project`` block exactly as they were.
+
+    Mutation: write every project row on every move (or rewrite the
+    non-underscore settings and the legacy block) and the byte-identical and
+    ``0``/``1`` assertions red.
+    """
+    import marker_paths
+
+    metadata = {
+        "layer_height": "0.2",
+        "_archive_project": {"archive": "Boxes/Kit/Kit.zip", "twin": "Boxes/Kit"},
+        "_bundle": recorded_marker("Boxes/Kit"),
+    }
+    changed_id = insert_project(metadata)
+    untouched_id = insert_project({"_bundle": recorded_marker("Elsewhere/Project")})
+    no_bundle_id = insert_project({"layer_height": "0.15"})
+    untouched_before = project_metadata_json(untouched_id)
+    no_bundle_before = project_metadata_json(no_bundle_id)
+
+    with Session(engine) as session:
+        assert marker_paths.rekey_projects(session, [("Nowhere/Gone", "Sorted/Gone", "dir")]) == 0
+        session.commit()
+
+    assert project_metadata_json(changed_id) == json.dumps(metadata)
+    assert project_metadata_json(untouched_id) == untouched_before
+    assert project_metadata_json(no_bundle_id) == no_bundle_before
+
+    with Session(engine) as session:
+        assert marker_paths.rekey_projects(session, [("Boxes/Kit", "Sorted/Kit", "dir")]) == 1
+        session.commit()
+
+    assert project_metadata(changed_id) == {
+        "layer_height": "0.2",
+        "_archive_project": {"archive": "Boxes/Kit/Kit.zip", "twin": "Boxes/Kit"},
+        "_bundle": recorded_marker("Sorted/Kit"),
+    }
+    assert project_metadata_json(untouched_id) == untouched_before, "an unaffected project's bytes did not change"
+    assert project_metadata_json(no_bundle_id) == no_bundle_before, "a project with no marker is left alone"
+
+
+def test_an_undo_folds_the_projects_recorded_folder_back_with_the_bytes(isolated_storage: Path) -> None:
+    """An undo carries the marker back with the bytes, because it replays the same row half.
+
+    ``undo_ledger`` hands its reversal to ``apply_rows`` - the one caller of
+    ``marker_paths.rekey_projects`` - so the ``_bundle`` the forward move rewrote
+    to ``Sorted/Kit`` comes back to ``Boxes/Kit`` in the same commit as the
+    bytes, with the print setting and the legacy ``_archive_project`` block
+    byte-identical because nothing but ``_bundle`` is ever written.
+
+    Mutation: wire the rekey into ``move()``'s byte half instead of
+    ``apply_rows`` and the undo moves the bytes without the marker, leaving it
+    pointing at the undone target - or, through the mid-move ``OSError``
+    compensation, projecting it twice.
+    """
+    storage = isolated_storage
+    three_files(storage)
+    original = {
+        "layer_height": "0.2",
+        "_archive_project": {"archive": "Boxes/Kit/Kit.zip", "twin": "Boxes/Kit"},
+        "_bundle": recorded_marker("Boxes/Kit"),
+    }
+    project_id = insert_project(original)
+
+    outcome = move_service.move(three_pairs(), intent=f"test:marker-undo:{uuid4().hex}", key="test")
+    assert project_metadata(project_id)["_bundle"]["key"] == "Sorted/Kit", "the forward move carried the marker"
+
+    move_service.undo_ledger(outcome.ledger_id)
+
+    marker = project_metadata(project_id)["_bundle"]
+    assert marker["key"] == "Boxes/Kit"
+    assert marker["rel_dir"] == "Boxes/Kit"
+    assert marker["cover"]["rel_path"] == "Boxes/Kit/cover.jpg"
+    assert marker["archive"] == "Boxes/Kit/Kit.zip"
+    assert marker["archive_extract"]["twin"] == "Boxes/Kit/Kit.zip"
+    assert marker["archive_extract"]["archive"] == "Boxes/Kit/_source/Kit.zip"
+    assert project_metadata(project_id) == original, "the fold back is the forward projection reversed, not a lucky rewrite"
+    assert project_metadata_json(project_id) == json.dumps(original), "the print setting and the legacy block are untouched"

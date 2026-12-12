@@ -433,3 +433,145 @@ def test_the_engines_own_keys_survive_the_decorating() -> None:
     assert decorated[0]["children"][0]["truncated"] is True
     assert decorated[0]["children"][0]["members"] == 0
     assert set(decorated[0]["children"][0]) == set(engine_nodes[0]["children"][0]) | {"members"}
+
+
+# --- the current-root rule (Mf-g0ut) ----------------------------------------
+#
+# A relocated folder keeps its leaf and changes its parent, so the marker's
+# creation-time root is stale while the project's own members name the directory
+# it moved to. `reroot` is the pure answer and `classify`'s hook is the
+# at-most-once way the route asks for it; a zero is never a fallback.
+
+
+def test_reroot_finds_the_recorded_leaf_among_the_member_directories() -> None:
+    """Exactly one same-leaf directory covering every member is the current root.
+
+    The recorded root ``import/Alpha`` is stale, and the project's members live
+    under ``Thingiverse/Alpha``: that directory carries the recorded root's own
+    leaf, so it is the one candidate and it covers every member path (a nested
+    group is under it too). Zero candidates, two same-named directories, one
+    member held from outside the only candidate, no members, and the recorded
+    root itself are all ``None`` - the en dash, never a guessed root.
+
+    Mutation: accept the first candidate, or a candidate that does not cover
+    every member, and a member held from elsewhere is silently attributed to
+    another folder's tree.
+    """
+    root = "import/Alpha"
+    members = ["Thingiverse/Alpha/part-a.stl", "Thingiverse/Alpha/Group/part-b.stl"]
+
+    assert bundle_drift.reroot(root, members) == "Thingiverse/Alpha"
+    assert bundle_drift.reroot(root, ["import/Beta/part.stl"]) is None, "zero candidates"
+    assert bundle_drift.reroot(
+        root, ["Makers/One/Alpha/a.stl", "Makers/Two/Alpha/b.stl"]
+    ) is None, "two same-named candidates"
+    assert bundle_drift.reroot(
+        root, ["Thingiverse/Alpha/a.stl", "Elsewhere/b.stl"]
+    ) is None, "one member outside the only candidate"
+    assert bundle_drift.reroot(root, []) is None, "no members means no evidence"
+    assert bundle_drift.reroot(root, ["import/Alpha/part.stl"]) is None, (
+        "a candidate equal to the recorded root has nothing to heal"
+    )
+
+
+def test_a_stale_marker_root_heals_once_through_the_reroot_hook() -> None:
+    """A miss at the recorded root asks the hook once and re-asks presence at its answer.
+
+    ``classify`` owns the sequence: the recorded root holds no row, the hook names
+    the project's current root, and presence at THAT root decides ``known``.
+
+    Mutation: ask ``root_present`` at the stale root and stop (today's answer) and
+    a filed project reads ``unknown`` with no tree.
+    """
+    stale = marker(key="import/Alpha", rel_dir="import/Alpha")
+    healed = "import/AlphaTwo"
+    asked: List[str] = []
+
+    def reroot(root: str) -> str:
+        asked.append(root)
+        return healed
+
+    assert bundle_drift.classify(
+        stale, root_present=lambda root: root == healed, reroot=reroot
+    ) == (bundle_drift.DRIFT_KNOWN, healed)
+    assert asked == ["import/Alpha"], "the hook is asked once, of the recorded root"
+
+
+def test_the_reroot_hook_is_asked_at_most_once_and_only_after_a_miss() -> None:
+    """Four legs: present root, identity marker, a miss, and a miss the hook cannot heal.
+
+    (i) a recorded root that holds a row never asks the hook; (ii) an identity
+    marker has no walk root, so it never asks either; (iii) a miss asks the hook
+    exactly once and ``root_present`` once per root; (iv) a healed root that also
+    holds no row answers ``unknown``/``None``, not a zero at either root.
+
+    Mutation: call the hook unconditionally and a healthy read pays a membership
+    query it never needed; ask it twice and the cost of one stale read doubles.
+    """
+    live = marker(key="import/Alpha", rel_dir="import/Alpha")
+    hook_calls: List[str] = []
+    present_at_live: List[str] = []
+
+    def hook(root: str) -> str:
+        hook_calls.append(root)
+        return "import/Elsewhere"
+
+    assert bundle_drift.classify(
+        live, root_present=lambda root: present_at_live.append(root) or True, reroot=hook
+    ) == (bundle_drift.DRIFT_KNOWN, "import/Alpha")
+    assert hook_calls == [], "a recorded root that holds a row never asks the hook"
+    assert present_at_live == ["import/Alpha"]
+
+    identity = marker(key="zip-project:https://x/y", source="zip-project-import", rel_dir=None)
+    assert bundle_drift.classify(
+        identity, root_present=lambda _root: False, reroot=hook
+    ) == (bundle_drift.DRIFT_UNKNOWN, None)
+    assert hook_calls == [], "an identity marker has no walk root to heal"
+
+    missing = marker(key="import/Alpha", rel_dir="import/Alpha")
+    asked: List[str] = []
+
+    def present_at_healed(root: str) -> bool:
+        asked.append(root)
+        return root == "import/AlphaTwo"
+
+    def heal(root: str) -> str:
+        hook_calls.append(root)
+        return "import/AlphaTwo"
+
+    assert bundle_drift.classify(missing, root_present=present_at_healed, reroot=heal) == (
+        bundle_drift.DRIFT_KNOWN,
+        "import/AlphaTwo",
+    )
+    assert hook_calls == ["import/Alpha"]
+    assert asked == ["import/Alpha", "import/AlphaTwo"], "presence is asked once per root"
+
+    hook_calls.clear()
+    asked.clear()
+    assert bundle_drift.classify(
+        missing, root_present=lambda root: asked.append(root) or False, reroot=heal
+    ) == (bundle_drift.DRIFT_UNKNOWN, None)
+    assert hook_calls == ["import/Alpha"]
+    assert asked == ["import/Alpha", "import/AlphaTwo"]
+
+
+def test_a_healing_hook_that_answers_nothing_never_promises_a_zero() -> None:
+    """A hook that cannot name a current root leaves the answer ``unknown``, never ``known``/0.
+
+    The recorded root holds no row and the hook answers ``None``: the state is
+    ``unknown`` with a null count, because the server has no directory it can
+    measure. A ``known``/0 here would be the false zero the ticket forbids.
+
+    Mutation: fall back to the recorded root when healing fails and the page
+    claims a measurement of a directory nothing is registered under.
+    """
+    stale = marker(key="import/Gone", rel_dir="import/Gone")
+    calls: List[str] = []
+
+    def cannot_heal(root: str) -> None:
+        calls.append(root)
+
+    assert bundle_drift.classify(
+        stale, root_present=lambda _root: False, reroot=cannot_heal
+    ) == (bundle_drift.DRIFT_UNKNOWN, None)
+    assert calls == ["import/Gone"]

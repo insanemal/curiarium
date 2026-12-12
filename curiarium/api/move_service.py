@@ -54,6 +54,12 @@ What this module deliberately does NOT do:
   * It does not own project membership. A move carries no memberships; `adopt_service`
     owns those, and `bundle_service.create_project` owns the create that follows a
     path (with `project_create_service` holding the dedupe and the single write).
+  * It does not own the project MARKER either - `marker_paths` owns WHICH `_bundle`
+    fields are storage-relative paths - but `apply_rows` is that module's one caller,
+    so every door that moves a folder carries the project's recorded folder with it:
+    the folder door's rename and convergence branch, the operations runner's `move`
+    step (relocate, split-and-create, the bundle create's prepended move, the archive
+    filing), and `undo_ledger`'s replay, which folds a folder back.
   * It writes no audit row of its own. The door stages its event through `events=`
     inside the same transaction as the ledger row and the row rewrite, which is
     why the audit rows the asset and folder doors write are byte-identical to the
@@ -88,6 +94,7 @@ import audit
 import db
 import folder_paths
 import folder_service
+import marker_paths
 from db import engine
 from models import Asset, Folder, MoveLedger
 
@@ -636,7 +643,19 @@ def apply_rows(
     rewrite had before it delegated here: every directory pair's folder subtree and its assets
     are rewritten before any file pair's row, because a file pair can name a path
     inside a directory pair's target and the directory rewrite would otherwise
-    claim it twice.
+    claim it twice. Each pair's kind is resolved ONCE, before either leg, so the
+    two legs cannot disagree about what a pair is: in the `move()` shape the bytes
+    have already moved by the time the rows are written, so a file leg that probed
+    the disk again could answer differently from the dir leg that ran first.
+
+    At the end of the row rewrite the project markers are projected through the
+    same pairs (`marker_paths.rekey_projects`), before `retire_ids` removes any
+    emptied container row. It lives HERE, not in `move()`, because `move(...)`
+    with `apply_rows=False` - the operations runner's shape - moves the bytes in
+    one transaction and rewrites the rows in a second: a marker write in the byte
+    half would be replayed by the mid-move `OSError` compensation path's
+    `undo_ledger`, which folds the bytes AND the marker back while the run's own
+    row half never ran.
 
     `retire_ids` is the arrange's own snapshot scope, and `None` means "retire
     nothing". That default is load-bearing: the asset and folder doors never
@@ -649,8 +668,9 @@ def apply_rows(
     rollback path and a by-name import would bypass the patch.
     """
     root = root or storage_root()
-    for pair in pairs:
-        if infer_kind(session, pair) != KIND_DIRECTORY:
+    resolved = [(pair, infer_kind(session, pair)) for pair in pairs]
+    for pair, kind in resolved:
+        if kind != KIND_DIRECTORY:
             continue
         folder = _folder_at(session, pair.source)
         if folder is None:
@@ -667,13 +687,17 @@ def apply_rows(
         folder_service.apply_asset_path_rewrites(
             session, folder_service.plan_asset_rewrites(session, pair.source, pair.target)
         )
-    for pair in pairs:
-        if infer_kind(session, pair) != KIND_FILE:
+    for pair, kind in resolved:
+        if kind != KIND_FILE:
             continue
         asset = session.exec(select(Asset).where(Asset.storage_path == pair.source)).first()
         if asset is not None:
             asset.storage_path = pair.target
             session.add(asset)
+    # Every pair, dir and file: a cover can name a file, so the marker follows a
+    # file pair too. `marker_paths.move_path` decides which fields an exact file
+    # match touches, so the projection is the same rule the rows just obeyed.
+    marker_paths.rekey_projects(session, [(pair.source, pair.target, kind) for pair, kind in resolved])
     if retire_ids is not None:
         retire_gone_folders(session, root, retire_ids)
 
