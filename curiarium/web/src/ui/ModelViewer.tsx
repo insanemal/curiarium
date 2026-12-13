@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { type Asset, uploadGeneratedThumbnail } from "../lib/api";
+import { applySourceOrientation } from "../lib/modelOrientation";
 import { PREVIEW_MAX_ATTEMPTS, PREVIEW_RETRY_MS, PREVIEW_SETTLE_MS, previewQueue } from "../lib/previewQueue";
 import type { PreviewQueue, PreviewQueueStats } from "../lib/previewQueue";
 import { ResolvedTheme } from "../lib/settings";
@@ -906,7 +907,22 @@ export async function generateModelSnapshot(
   }
 }
 
-async function loadObjectFromAsset(
+/**
+ * The one doorway to a preview object: loaders hand back a file's own
+ * coordinates, then modelOrientation.ts normalises the source up-axis once.
+ */
+export async function loadObjectFromAsset(
+  ext: string,
+  url: string,
+  signal?: AbortSignal,
+  report?: StepLoadReport
+): Promise<THREE.Object3D | null> {
+  const object = await loadUntransformedObject(ext, url, signal, report);
+  if (!object) return null;
+  return applySourceOrientation(object, ext);
+}
+
+async function loadUntransformedObject(
   ext: string,
   url: string,
   signal?: AbortSignal,

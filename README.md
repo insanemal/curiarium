@@ -95,6 +95,7 @@ folder or a project as a ZIP with an `ATTRIBUTION.txt` naming source, creator an
 | | |
 |---|---|
 | **3D previews** | STL, OBJ, STEP/STP and 3MF render in the browser; STEP runs in a session-long worker with abort, so a heavy file cannot freeze the library. |
+| **Up-axis** | Previews are normalised to Y-up: STL, 3MF and STEP/STP are read as Z-up (3MF mandates it by spec), OBJ keeps its own Y-up convention. That is a documented default, not a promise — SolidWorks/Inventor-authored STL and STEP (Y-up) and 3ds Max OBJ (Z-up) will show lying on their side. A preview persisted by an older build keeps its old orientation until it is re-rendered. |
 | **Browser-rendered model previews** | Model cards render in the browser through a bounded, single-flight queue as they approach the viewport (or on demand, or never — your choice). Image thumbnails are made on the server. |
 | **LightBurn** | `.lbrn`/`.lbrn2` previews with layer colours and per-layer toggles, parsed off the main thread with a size guard. |
 | **Prepared-print summaries** | Printer, material, nozzle and estimated time read out of 3MF or an attached print file. |
@@ -430,8 +431,6 @@ Known gaps, so nobody is surprised:
 * **Model previews are not yet kept.** The browser renders them, but saving the render
   back to the server is refused by the web container's own `connect-src 'self'` policy,
   so each browser renders them again.
-* **Previews are drawn Y-up.** A model authored Z-up — the 3D-printing convention — is
-  shown lying on its side, as several cards in the library screenshot above are.
 * **The Makers & Systems queue has no "suggest" button yet.** New suggestions come from
   `POST /curator/vocabulary/suggest`.
 * Dependency majors (Tailwind 4, React 19) are deliberately deferred.
