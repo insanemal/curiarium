@@ -117,7 +117,12 @@ afterEach(() => {
 });
 
 describe("entry", () => {
-  it("renders the app shell and the Toaster without waiting for a boot decision", async () => {
+  // The budget is explicit because the default 5 s is a machine-speed assertion
+  // here, not a behaviour assertion: this test imports the real `./main`, so it
+  // mounts the entire app graph, and it runs under one isolate worker per file
+  // across ~285 files, so it is measured at ~0.5 s on the host and over 5 s in
+  // the container once that load saturates the CPU.
+  it("renders the app shell and the Toaster without waiting for a boot decision", { timeout: 20000 }, async () => {
     // Nothing is settled by hand: the entry schedules the first paint straight
     // away, instead of awaiting a mode decision before it may render anything.
     await act(async () => {
