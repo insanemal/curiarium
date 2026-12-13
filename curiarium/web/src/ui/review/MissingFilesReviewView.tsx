@@ -1,13 +1,15 @@
-import type { RefObject } from "react";
+import { useRef, useState, type RefObject } from "react";
 
 import type { LibraryScanStatus } from "../../lib/api/settings";
 import type { MissingScanOutcome } from "../asset-grid/assetGridMeta";
 import LibraryScanFailures from "./LibraryScanFailures";
 import MissingTable from "./MissingTable";
 import ReviewQueueView from "./ReviewQueueView";
+import ScanDialog from "./ScanDialog";
 import ScanStorageAction from "./ScanStorageAction";
 import { describeQueueCount } from "./useReviewCounts";
 import { scanOutcome, type LibraryScanState } from "./useLibraryScan";
+import { useScanDoor } from "./useScanDoor";
 
 type Props = {
   state: LibraryScanState;
@@ -94,6 +96,13 @@ function scanLabel(scan: LibraryScanStatus | null, outcome: MissingScanOutcome):
  * scan itself is the one `library-scan` operation, offered twice (the header
  * action and the empty-state action) through `ScanStorageAction`.
  *
+ * Both doors share ONE `useScanDoor` and ONE `ScanDialog`: two doors onto two
+ * dialogs would be two plans over one intent, and two doors onto two doors would
+ * be two `listOperations` reads of the same ledger. The dialog is mounted AFTER
+ * the table, never in the header's action slot - that slot is a flex row with no
+ * width, and a plan's narration inside it measured the queue head 226 px tall
+ * (Mf-6olg).
+ *
  * The header says what the scan knows rather than when a fetch finished: the
  * table cannot report its own settle, and only a finished, failure-free,
  * whole-library run may read as an all-clear. A row's Re-scan reports its
@@ -115,6 +124,18 @@ export default function MissingFilesReviewView({
   scrollElementRef,
 }: Props) {
   const missingScan = scanOutcome(state.scan);
+  const door = useScanDoor({ state, canContribute, scope: "", onUnauthorized });
+  const [open, setOpen] = useState(false);
+  // Two openers and the one that actually opened the dialog: focus must go back
+  // to the control the operator pressed, not to a door they never touched.
+  const panelTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const emptyTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const openerRef = useRef<HTMLButtonElement | null>(null);
+
+  function openDialog(trigger: RefObject<HTMLButtonElement | null>): void {
+    openerRef.current = trigger.current;
+    setOpen(true);
+  }
 
   return (
     <ReviewQueueView
@@ -126,13 +147,12 @@ export default function MissingFilesReviewView({
       onRefresh={onRefresh}
       actions={
         <ScanStorageAction
-          state={state}
           canContribute={canContribute}
           surface="panel"
-          showStatus={false}
-          triggerVariant="secondary"
-          onChanged={onScanChanged}
-          onUnauthorized={onUnauthorized}
+          door={door}
+          open={open}
+          onOpen={() => openDialog(panelTriggerRef)}
+          buttonRef={panelTriggerRef}
         />
       }
     >
@@ -150,11 +170,12 @@ export default function MissingFilesReviewView({
         emptyAction={
           canContribute ? (
             <ScanStorageAction
-              state={state}
               canContribute={canContribute}
               surface="empty"
-              onChanged={onScanChanged}
-              onUnauthorized={onUnauthorized}
+              door={door}
+              open={open}
+              onOpen={() => openDialog(emptyTriggerRef)}
+              buttonRef={emptyTriggerRef}
             />
           ) : undefined
         }
@@ -164,6 +185,21 @@ export default function MissingFilesReviewView({
         onUnauthorized={onUnauthorized}
         scrollElementRef={scrollElementRef}
       />
+      {/* The last child of the queue, outside every action slot. */}
+      {open && (
+        <ScanDialog
+          scope=""
+          canContribute={canContribute}
+          opener={openerRef}
+          onClose={() => setOpen(false)}
+          onChanged={onScanChanged}
+          onSubmitted={() => {
+            door.markSubmitted();
+            onScanChanged?.();
+          }}
+          onUnauthorized={onUnauthorized}
+        />
+      )}
     </ReviewQueueView>
   );
 }

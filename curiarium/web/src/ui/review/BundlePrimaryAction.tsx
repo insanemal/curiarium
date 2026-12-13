@@ -5,7 +5,7 @@
 // disabled PRIMARY is not allowed (DESIGN-SYSTEM §6.1), so a state that cannot
 // act has no door here rather than a dead one.
 
-import type { ReactElement } from "react";
+import { useRef, useState, type ReactElement } from "react";
 
 import type { BundleDetectItem } from "../../lib/api/bundles";
 import OperationPanel from "../operations/OperationPanel";
@@ -21,8 +21,10 @@ import {
 import { PRIMARY_LABELS, stateSentence } from "./bundleQueueCopy";
 import { rowState } from "./bundleSegments";
 import ExtractAndCreatePanel from "./ExtractAndCreatePanel";
+import ScanDialog from "./ScanDialog";
 import ScanStorageAction from "./ScanStorageAction";
 import type { LibraryScanState } from "./useLibraryScan";
+import { useScanDoor } from "./useScanDoor";
 
 type Props = {
   row: BundleDetectItem;
@@ -73,6 +75,19 @@ export default function BundlePrimaryAction({
   const match = importMatches(row).find(entry => entry.shape === shapeName);
   const unenactable = match !== undefined && !isEnactable(match);
   const extractPath = extractPathFor(row);
+
+  // The scan door and its dialog are HOOKS, so they run for every row state; the
+  // `enabled` gate is what stops a `ready` row reading the scan ledger. Only the
+  // `not-scanned` row has a scan surface to feed.
+  const scanDoor = useScanDoor({
+    state: scan,
+    canContribute: canScan,
+    scope: row.key,
+    enabled: state === "not-scanned",
+    onUnauthorized,
+  });
+  const [scanOpen, setScanOpen] = useState(false);
+  const scanTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   let door: ReactElement | null;
   switch (state) {
@@ -130,15 +145,21 @@ export default function BundlePrimaryAction({
         ) : null;
       break;
     case "not-scanned":
-      door = (
+      door = canScan ? (
         <ScanStorageAction
-          state={scan}
           canContribute={canScan}
           surface="detail"
-          scope={row.key}
-          onChanged={onScanChanged}
-          onUnauthorized={onUnauthorized}
+          door={scanDoor}
+          open={scanOpen}
+          onOpen={() => setScanOpen(true)}
+          buttonRef={scanTriggerRef}
         />
+      ) : (
+        // A viewer is offered no door (a disabled primary is not allowed, §6.1)
+        // and the row states no read of its own any more, so the surface marker is
+        // all that is left - and it must stay, because `BundleReviewView.test`
+        // pins that this pane still carries its scan surface for a viewer.
+        <div className="flex items-center gap-3 flex-wrap" data-scan-surface="detail" />
       );
       break;
     case "already-project":
@@ -150,8 +171,27 @@ export default function BundlePrimaryAction({
   }
 
   return (
-    <div className="review-primary" data-bundle-primary={state}>
-      {door}
-    </div>
+    <>
+      <div className="review-primary" data-bundle-primary={state}>
+        {door}
+      </div>
+      {/* Beside the primary slot, never inside its sentence flow: the plan's
+          narration is a dialog's business, and the slot is a single control
+          (Mf-6olg). */}
+      {scanOpen && state === "not-scanned" && (
+        <ScanDialog
+          scope={row.key}
+          canContribute={canScan}
+          opener={scanTriggerRef}
+          onClose={() => setScanOpen(false)}
+          onChanged={onScanChanged}
+          onSubmitted={() => {
+            scanDoor.markSubmitted();
+            onScanChanged?.();
+          }}
+          onUnauthorized={onUnauthorized}
+        />
+      )}
+    </>
   );
 }
