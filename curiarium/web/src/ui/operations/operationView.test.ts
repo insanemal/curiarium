@@ -1669,6 +1669,50 @@ describe("the work chip's words", () => {
     expect(workChipText(null, 3)).toBe("3 failed");
   });
 
+  it("names a single-step run with the verb alone, no fraction", () => {
+    // Catches the useless "0 of 1" fraction the owner decoded as a job count.
+    const oneStepRunning = makeOperation({
+      workflow: "library-scan",
+      status: "running",
+      steps: [step("scan", "running")],
+    });
+    expect(workChipText(oneStepRunning, 0)).toBe("Scanning");
+  });
+
+  it("drops the fraction for one step whatever that step's own status says", () => {
+    // The rule counts steps, not progress: a one-step run reads the same before,
+    // during and after its only step, so the chip never flips wording mid-run.
+    for (const status of ["pending", "running", "done"]) {
+      const oneStep = makeOperation({
+        workflow: "library-scan",
+        status: "running",
+        steps: [step("scan", status)],
+      });
+      expect(workChipText(oneStep, 0)).toBe("Scanning");
+    }
+  });
+
+  it("keeps the fraction once a run has more than one step", () => {
+    // Catches a count-all bug ("3 of 3") and a count-non-pending bug ("2 of 3").
+    const threeStepOneDone = makeOperation({
+      workflow: "adopt",
+      status: "running",
+      steps: [step("x", "done"), step("x", "running"), step("x", "pending")],
+    });
+    expect(workChipText(threeStepOneDone, 0)).toBe("Adopting grown files · 1 of 3");
+  });
+
+  it("lets a failed count outrank a single-step run", () => {
+    // Catches a failed row worded as running just because it has one step.
+    const oneStepRunning = makeOperation({
+      workflow: "library-scan",
+      status: "running",
+      steps: [step("scan", "running")],
+    });
+    expect(workChipText(oneStepRunning, 1)).toBe("1 failed");
+    expect(workChipText(null, 3)).toBe("3 failed");
+  });
+
   it("maps the tone to idle, running or failed", () => {
     // Catches a failed run painted as running, and an idle bar painting accent.
     const running = makeOperation({ workflow: "extract", status: "running" });
