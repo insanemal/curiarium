@@ -6,6 +6,7 @@ import { PREVIEW_MAX_ATTEMPTS, PREVIEW_RETRY_MS, PREVIEW_SETTLE_MS, previewQueue
 import type { PreviewQueue, PreviewQueueStats } from "../lib/previewQueue";
 import { ResolvedTheme } from "../lib/settings";
 import { snapshotCache } from "../lib/snapshotCache";
+import { snapshotDataUrlToBlob } from "../lib/snapshotDataUrl";
 import { acquireSnapshotRenderer, snapshotPixelRatio, snapshotSize } from "../lib/snapshotRenderer";
 import { buildStepGroup } from "../lib/step/buildStepGroup";
 import { parseStepInWorker, stepSizeNotice } from "../lib/step/parseStepInWorker";
@@ -411,9 +412,7 @@ export function ModelSnapshot({
         setState("idle");
         if (assetId) {
           try {
-            const imageBlob = await fetch(image).then(response => response.blob());
-            if (controller.signal.aborted) return;
-            const updated = await uploadGeneratedThumbnail(assetId, imageBlob);
+            const updated = await uploadGeneratedThumbnail(assetId, snapshotDataUrlToBlob(image));
             if (controller.signal.aborted) return;
             // The grid must swap to the persisted thumbnail without a reload.
             notifySaved(updated);
