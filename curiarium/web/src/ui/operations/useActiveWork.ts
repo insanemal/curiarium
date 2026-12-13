@@ -12,21 +12,47 @@ import { isActiveStatus } from "./operationView";
  * moving right now, so the operator can always see that work is happening
  * without opening the queue.
  *
- * The CHAIN DISCIPLINE is `useOperationsQueue`'s verbatim, so the two polls
- * cannot drift:
+ * The clock is an INTERVAL armed by the component lifecycle alone: the cadence
+ * effect creates it, the effect's cleanup clears it, and nothing inside `read`
+ * can stop it - not an early return, not a pending request, not a failure. The
+ * owner's defect was a self-re-arming timeout whose re-arm depended on a read
+ * SETTLING, so the first tick that landed while a read was in flight froze the
+ * chip for the rest of the session. The one thing that stops the clock early is
+ * a 401, which is terminal by design: it clears the interval and disarms the
+ * hook, and the cadence effect refuses to re-arm a disarmed one.
  *
- * - Fetch once on mount, guarded by a ref: `React.StrictMode` invokes the
- *   effect twice for the same mount, and a second read set would be a real
- *   double request. The timeout lives in an effect whose cleanup clears it, so
- *   a second mount never leaves two polling loops behind.
- * - The newest response wins. Every read set takes a sequence number and only
- *   the one still holding it may paint, so a slow read cannot land on top of a
- *   newer one.
- * - `armed` gates every request and is cleared only by a 401: a read already in
- *   flight when the shell unmounts still lands (ADR 0011's rule for the queue).
- * - `pollTick` keeps the chain alive. A failed poll changes no row, so without
- *   the counter the timer effect would never re-arm and the chip would freeze
- *   on stale work.
+ * Two rules survive the clock and are not about it:
+ *
+ * - One read set per mount, guarded by a ref: `React.StrictMode` invokes the
+ *   init effect twice for the same mount, and a second read set would be a real
+ *   double request.
+ * - `armed` gates every request and is cleared only by a 401, so a read already
+ *   in flight when the shell unmounts still lands (ADR 0011's rule for the
+ *   queue).
+ *
+ * Overlapping reads are gated by a DEADLINE, not by a latch on settling:
+ * `inFlightSince` stamps each set at issue, and an ambient trigger (a poll tick,
+ * a focus, a visibilitychange) is dropped only while that set is younger than
+ * one idle interval. A status read still unanswered after a whole idle interval
+ * is a lost request, not an in-flight one, so the clock keeps its cadence
+ * instead of stopping on a request that may never answer. `refresh()` is exempt
+ * unconditionally: it runs because the shell just started work itself, so
+ * dropping it would restore the frozen-chip defect for up to one interval.
+ *
+ * Painting is monotone. Every read set takes a sequence number and may paint
+ * only if that number is newer than the newest one already painted. Two sets
+ * can now be in flight at once, so a set can be superseded BEFORE it settles -
+ * and a slow-but-alive answer is still the freshest truth this hook has, so it
+ * paints and a retry cannot starve the chip. Failures keep the strict "is this
+ * still the newest set" guard: a stale failure is news about nothing.
+ *
+ * The residual traffic is written down rather than hidden: in a slow regime the
+ * read sets overlap by up to ~ceil(latency / interval), and against an API that
+ * never answers one extra read set (4 GETs) is issued per idle interval. A
+ * browser's per-origin connection pool (about six connections) holds only about
+ * one and a half of those sets, so it buys roughly one deadline interval and the
+ * transport bounds the rest; a chip that keeps moving is worth more than those
+ * reads.
  *
  * The CADENCES and the ambient triggers are this hook's own, and the queue does
  * not have them: see `ACTIVE_WORK_POLL_MS` / `ACTIVE_WORK_IDLE_POLL_MS` and the
@@ -36,6 +62,10 @@ import { isActiveStatus } from "./operationView";
  * sentence. Any other failure becomes `Error.message` (the API layer already
  * carries the server's own `detail`) with a fallback sentence, and leaves the
  * rows already known untouched - a failed read is not news that the work ended.
+ *
+ * `read`'s identity must stay stable: it is a dependency of every effect here,
+ * so a caller passing an inline `onUnauthorized` re-phases the interval on every
+ * render - harmless, because the clock is never disarmed, but wasted work.
  */
 
 /** The active states `isActiveStatus` names, read as three separate queries. */
@@ -57,6 +87,12 @@ export const ACTIVE_WORK_IDLE_POLL_MS = 12000;
 export const FAILED_WORK_LIMIT = 50;
 
 const ERROR_FALLBACK = "Active work is unavailable right now.";
+
+/** How long a status read may stay unanswered before an ambient trigger stops
+ *  treating it as in flight. DERIVED from the idle cadence on purpose, not a
+ *  second tunable: a read still silent after a whole idle interval is a lost
+ *  request, not an in-flight one, and the clock must not stop for either. */
+const READ_SET_DEADLINE_MS = ACTIVE_WORK_IDLE_POLL_MS;
 
 export type ActiveWorkState = {
   /** Active (queued/running/cancelling) operations, newest first. */
@@ -110,28 +146,40 @@ export function useActiveWork({ onUnauthorized }: Props): ActiveWorkState {
   const [failedCount, setFailedCount] = React.useState(0);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  // Advanced after every settled non-auth read; see the hook's doc comment.
-  const [pollTick, setPollTick] = React.useState(0);
   // Newest read set wins: a slow one must never paint over a newer one.
   const seq = React.useRef(0);
+  // The newest sequence number that has already painted; a set may only paint
+  // above it, so a superseded-but-alive answer still lands. See the doc comment.
+  const paintedSeq = React.useRef(0);
   // One read set per mount. See the hook's doc comment.
   const started = React.useRef(false);
   // Gates every request; cleared only by a 401.
   const armed = React.useRef(false);
-  // Whether a read set is in flight, so an ambient trigger does not stack.
-  const inFlight = React.useRef(false);
+  // When the newest read set was issued, so an ambient trigger can tell a slow
+  // request from a lost one.
+  const inFlightSince = React.useRef<number | null>(null);
+  // The interval's id, so a 401 can stop the clock from inside `read`.
+  const timer = React.useRef<number | null>(null);
 
   const read = React.useCallback(async (force = false): Promise<void> => {
     if (!armed.current) return;
     // An ambient trigger (a poll tick, a focus, a visibilitychange) never stacks
-    // a second read set on top of one already in flight: the point of the idle
-    // cadence is news, not traffic, and two triggers a millisecond apart are one
-    // gesture. `force` is the exception, and it is the shell's: `refresh()` runs
-    // because the shell just started work itself, so dropping it would restore
-    // the exact defect this ticket fixes for up to one idle interval.
-    if (inFlight.current && !force) return;
+    // a second read set on top of one still plausibly in flight. The bound is a
+    // deadline, not a latch: past one idle interval the outstanding set is
+    // presumed lost, so the tick gets its read rather than waiting forever.
+    // `force` is the exception, and it is the shell's: `refresh()` runs because
+    // the shell just started work itself, so dropping it would restore the exact
+    // defect this ticket fixes for up to one idle interval.
+    const issuedAt = Date.now();
+    if (
+      !force &&
+      inFlightSince.current !== null &&
+      issuedAt - inFlightSince.current < READ_SET_DEADLINE_MS
+    ) {
+      return;
+    }
     const id = ++seq.current;
-    inFlight.current = true;
+    inFlightSince.current = issuedAt;
     setBusy(true);
     try {
       // FOUR reads: one `state=` query per active state, not a single
@@ -146,31 +194,37 @@ export function useActiveWork({ onUnauthorized }: Props): ActiveWorkState {
         Promise.all(ACTIVE_STATES.map(state => listOperations({ state, limit: 1 }))),
         listOperations({ state: "failed", limit: FAILED_WORK_LIMIT }),
       ]);
-      if (id !== seq.current) return;
+      // A set that is superseded but alive still paints: it may be the only
+      // answer the chip ever gets, and it is not older than what already
+      // painted. Only an answer at or below the watermark is stale.
+      if (id <= paintedSeq.current) return;
+      paintedSeq.current = id;
       setActive(mergeActive(answers));
       setFailedCount(failed.filter(operation => operation.status === "failed").length);
       setError(null);
-      setPollTick(tick => tick + 1);
     } catch (err) {
       if (id !== seq.current) return;
       if (err instanceof UnauthorizedError) {
-        // A revoked session is not an active-work failure: stop the chain and
-        // let the shell sign the operator out.
+        // A revoked session is not an active-work failure: disarm the hook, stop
+        // the clock for good and let the shell sign the operator out. Clearing
+        // the interval here (and nulling the ref so the effect's own cleanup is
+        // a no-op) is what makes 401 terminal: the next render cannot re-arm a
+        // zombie, whatever it does to `activePresent` or `read`.
         armed.current = false;
+        if (timer.current !== null) window.clearInterval(timer.current);
+        timer.current = null;
         onUnauthorized();
         return;
       }
       setError(failureDetail(err));
       // A failed read is not an authority on how many runs failed either.
       setFailedCount(0);
-      // The next poll must survive a failure that changed no row.
-      setPollTick(tick => tick + 1);
     } finally {
       // Cleared only by the read set that still holds the sequence: a forced
-      // read that overtook this one owns the flag now, and it is the one that
+      // read that overtook this one owns the stamp now, and it is the one that
       // clears it.
       if (id === seq.current) {
-        inFlight.current = false;
+        inFlightSince.current = null;
         setBusy(false);
       }
     }
@@ -189,18 +243,27 @@ export function useActiveWork({ onUnauthorized }: Props): ActiveWorkState {
   // Whether a row is known, which is what selects the cadence below.
   const activePresent = active.length > 0;
   React.useEffect(() => {
+    // A disarmed hook is a signed-out session: never re-arm a zombie, no matter
+    // what the render after a 401 does to `activePresent` or `read`.
     if (!armed.current) return;
-    // Two cadences, one timer. FAST while a row is known - the operator is
+    // One interval, armed by this effect and cleared by its cleanup - and never
+    // re-armed from inside `read`. FAST while a row is known: the operator is
     // watching something move, so the chip must move with it. SLOW once the
     // ledger is settled: silence is what the owner reported as "always says
     // there is nothing happening", because a scan started on another route, a
     // post-scan Curator pass or a nightly pass never became visible until a
-    // reload. `pollTick` re-arms the timer after every settled read, including a
-    // failed one that changed no row.
-    const interval = activePresent ? ACTIVE_WORK_POLL_MS : ACTIVE_WORK_IDLE_POLL_MS;
-    const timer = window.setTimeout(() => void read(), interval);
-    return () => window.clearTimeout(timer);
-  }, [activePresent, pollTick, read]);
+    // reload. Nothing in `read` can stop this; only the component's lifecycle,
+    // a 401, or a cadence change does.
+    const id = window.setInterval(
+      () => void read(),
+      activePresent ? ACTIVE_WORK_POLL_MS : ACTIVE_WORK_IDLE_POLL_MS,
+    );
+    timer.current = id;
+    return () => {
+      window.clearInterval(id);
+      if (timer.current === id) timer.current = null;
+    };
+  }, [activePresent, read]);
 
   React.useEffect(() => {
     // The idle cadence alone is not enough, and neither trigger here is

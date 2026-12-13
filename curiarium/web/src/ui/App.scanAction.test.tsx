@@ -396,7 +396,8 @@ describe("App storage scan from the cold Library toolbar (Mf-7mio)", () => {
     // walking reds the finish below - the trigger never returns to "Scan
     // library" - because the shell's scan poll loop never arms.
     answerByState({ running: [scanRow()] });
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    // Since Mf-5i2v the shell's active-work clock is a setInterval, so faking only the timeout pair leaves a real interval behind the fake clock: the fake advance then drives no poll, and the real one can fire across a test boundary.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     try {
       fireEvent.click(toolbarAction);
       await flush();
@@ -463,7 +464,7 @@ describe("App storage scan from the cold Library toolbar (Mf-7mio)", () => {
     // ledger, which is what keeps the poll loop alive without the queue.
     expect(toolbarAction.closest('[data-scan-surface="library-toolbar"]')).toBeTruthy();
 
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     try {
       await startScanFromToolbar();
 
@@ -505,7 +506,7 @@ describe("App storage scan from the cold Library toolbar (Mf-7mio)", () => {
 
     answerByState({ running: [scanRow()] });
 
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     try {
       await startScanFromToolbar();
       expect(submitScanMock).toHaveBeenCalledTimes(1);
@@ -648,7 +649,7 @@ describe("App storage scan from the cold Library toolbar (Mf-7mio)", () => {
     // keeps its popup wherever it is mounted).
     operationsApi.getOperation.mockResolvedValue(doneScanRow());
 
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     try {
       await startScanFromToolbar();
       await act(async () => {
@@ -685,7 +686,7 @@ describe("App storage scan from the cold Library toolbar (Mf-7mio)", () => {
     answerByState({ running: [scanRow()] });
     operationsApi.getOperation.mockResolvedValue(doneScanRow());
 
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     try {
       await startScanFromToolbar();
       await act(async () => {
