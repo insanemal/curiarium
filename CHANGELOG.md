@@ -4,6 +4,36 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.29.0] — 2026-12-13
+
+`Mf-akdr` — **a viewer format now names the loader that opens it and the way that
+loader's own coordinates point up.** This is registry phase 1: the five viewer
+suffixes (`.stl`, `.3mf`, `.step`, `.stp`, `.obj`) declare a stable `viewer_driver`
+ID and an `up_axis` in the one zero-import vocabulary, so the driver is a fact of
+the table rather than a second list somewhere in the web tree. The ID names the
+driver and not the suffix: `.step` and `.stp` share `step`, because one loader
+opens both and a suffix is only how the file happened to be named. Orientation is
+a property of the driver for the same reason — a loader and the axis its own
+coordinates point up travel together, so the two cannot disagree about which way
+is up. The generated artifact now carries `ViewerDriverId`, `UpAxis` and
+`VIEWER_DRIVER_IDS`, so `curiarium/web/src/lib/viewerDrivers.ts` has one explicit
+key set to implement, with no second handwritten mirror to drift from it.
+
+A false capability now reds `make verify-version` instead of quietly rendering a
+table that promises what no code can deliver. The pure guard in
+`extension_policy.viewer_driver_errors` reports every lie it can find — a viewer
+suffix with no driver, an up-axis outside `y`/`z`, an orphaned driver on a row the
+viewer never opens, a viewer row whose role is not a model, one driver declared
+with two different axes, and a wrong count of suffixes or driver IDs — and both
+`gen_extension_table.py` and `check_model_table.py` refuse the vocabulary on its
+say-so. `.step`/`.stp` at one axis stays legal and silent: the conflict is what
+duplicate means here, not the repetition. The expected counts are literals rather
+than derivations for the same reason the guard exists at all: a projection that
+silently shrinks is not an error to any consumer, it just loses a format quietly.
+The `curiarium/docs/DEVELOPMENT.md` recipe for adding a format — declare it, add
+a driver ID, implement the driver, run the generator — belongs to phase 3, when
+the registry itself lands.
+
 ## [6.28.0] — 2026-12-13
 
 `Mf-97xo` — **a saved model preview wore a white square in the dark theme.**

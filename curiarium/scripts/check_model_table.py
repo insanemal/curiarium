@@ -60,6 +60,8 @@ ROW_FIELDS = (
     "importable",
     "mime_override",
     "wire_rank",
+    "viewer_driver",
+    "up_axis",
 )
 
 # The generated artifact's key for each row field, in the row's declared order.
@@ -74,6 +76,8 @@ TS_KEYS = {
     "importable": "importable",
     "mime_override": "mimeOverride",
     "wire_rank": "wireRank",
+    "viewer_driver": "viewerDriver",
+    "up_axis": "upAxis",
 }
 
 API_TABLE_MARKER = "MODEL_MIME_BY_SUFFIX"
@@ -139,6 +143,11 @@ def load_policy():
         raise SystemExit(
             f"{label(POLICY)}: MODEL_MIME_ROWS is gone - a renamed table is not an agreement"
         )
+    if not hasattr(module, "viewer_driver_errors"):
+        raise SystemExit(
+            f"{label(POLICY)}: viewer_driver_errors is gone - a renamed guard is not "
+            "an agreement"
+        )
     return module
 
 
@@ -168,6 +177,24 @@ def canonical_model_mimes(policy) -> dict[str, str]:
                 "which is not a `model/*` value"
             )
     return mapping
+
+
+def viewer_driver_report(policy) -> str:
+    """The driver IDs and axes the viewer rows declare, read as the guard reads them."""
+    fields = tuple(policy.ROW_FIELDS)
+    viewer_index = fields.index("viewer")
+    driver_index = fields.index("viewer_driver")
+    axis_index = fields.index("up_axis")
+    drivers = {}
+    suffixes = 0
+    for row in policy.SUFFIX_ROWS:
+        if not row[viewer_index]:
+            continue
+        suffixes += 1
+        if row[driver_index] is not None:
+            drivers[row[driver_index]] = row[axis_index]
+    pairs = ", ".join(f"{driver}={axis}" for driver, axis in sorted(drivers.items()))
+    return f"viewer drivers: {pairs} ({suffixes} viewer suffixes)"
 
 
 def assert_no_literal(path: Path, text: str, marker: str, what: str) -> None:
@@ -288,6 +315,21 @@ def main(argv: Sequence[str]) -> int:
     print(f"{label(ZIP_UTILS)} {ZIP_MAP_MARKER}: spreads MODEL_MIME_BY_SUFFIX, no literal model/* values")
     print(f"{label(ASSET_KINDS)}: no literal model-suffix `new Set`, derives from ./extensionTable")
     print(f"{label(GRID_META)}: no literal model-suffix `new Set`, derives from ../lib/extensionTable")
+    print(f"{label(POLICY)} {viewer_driver_report(policy)}")
+
+    # A viewer declaration the tree cannot honour is a broken vocabulary, not a
+    # stale mirror: refuse it before comparing copies that would merely agree.
+    complaints = policy.viewer_driver_errors()
+    if complaints:
+        sys.stdout.flush()  # keep the listing above the error when both are piped
+        print(
+            "extension vocabulary declares a viewer capability it cannot honour: "
+            f"{label(POLICY)}",
+            file=sys.stderr,
+        )
+        for complaint in complaints:
+            print(f"  {complaint}", file=sys.stderr)
+        return 1
 
     drifted = []
     # The artifact is sorted by suffix; the policy's order is documentary. Compare

@@ -21,7 +21,19 @@ This module is the single answer. One frozen row per known suffix, carrying:
 * ``inline`` - a browser may render it inline from the API's own origin;
 * ``importable`` - a door accepts the suffix (URL, mount, folder picker, zip);
 * ``mime_override`` - ``media_type`` corrects a stdlib row the library refuses;
-* ``wire_rank`` - ``score_download_url``'s order, 0 highest, None when unranked.
+* ``wire_rank`` - ``score_download_url``'s order, 0 highest, None when unranked;
+* ``viewer_driver`` - the STABLE viewer driver ID, or None when no viewer opens it;
+* ``up_axis`` - which way that driver's own coordinates point up: "y" or "z".
+
+A VIEWER FORMAT DECLARES ITS DRIVER, NOT ITS SUFFIX. `viewer_driver` is the stable
+ID of the loader the web app implements, and `.step`/`.stp` share one driver
+(`"step"`) for exactly that reason: the ID names the driver, not the extension.
+`up_axis` is ORIENTATION, and orientation is a PROPERTY OF THE DRIVER - a loader
+and the axis its own coordinates point up travel together, so the two cannot
+disagree about which way is up. The web's composition root
+`curiarium/web/src/lib/viewerDrivers.ts` is keyed by these IDs: one explicit map,
+no second handwritten mirror, and `viewer_driver_errors` below refuses a row that
+claims a capability the tree cannot honour.
 
 Every table elsewhere is a PROJECTION of this one: ``config``'s allowed, blocked,
 priority and mount-default sets, ``file_utils``'s mime table and overrides,
@@ -80,6 +92,8 @@ ROW_FIELDS = (
     "importable",
     "mime_override",
     "wire_rank",
+    "viewer_driver",
+    "up_axis",
 )
 
 
@@ -95,6 +109,8 @@ def _row(
     importable=False,
     mime_override=False,
     wire_rank=None,
+    viewer_driver=None,
+    up_axis=None,
 ):
     """One frozen row. Keyword-only beyond the suffix, so a column cannot drift."""
     return (
@@ -108,6 +124,8 @@ def _row(
         importable,
         mime_override,
         wire_rank,
+        viewer_driver,
+        up_axis,
     )
 
 
@@ -127,27 +145,27 @@ SUFFIX_ROWS = (
     _row(
         ".3mf", MODEL,
         media_type="model/3mf", viewer=True, cover_preview=True, thumb=True,
-        importable=True, wire_rank=0,
+        importable=True, wire_rank=0, viewer_driver="3mf", up_axis="z",
     ),
     _row(
         ".stl", MODEL,
         media_type="model/stl", viewer=True, cover_preview=True,
-        importable=True, wire_rank=1,
+        importable=True, wire_rank=1, viewer_driver="stl", up_axis="z",
     ),
     _row(
         ".obj", MODEL,
         media_type="model/obj", viewer=True,
-        importable=True, wire_rank=2,
+        importable=True, wire_rank=2, viewer_driver="obj", up_axis="y",
     ),
     _row(
         ".step", MODEL,
         media_type="model/step", viewer=True, cover_preview=True,
-        importable=True, wire_rank=3,
+        importable=True, wire_rank=3, viewer_driver="step", up_axis="z",
     ),
     _row(
         ".stp", MODEL,
         media_type="model/step", viewer=True, cover_preview=True,
-        importable=True, wire_rank=4,
+        importable=True, wire_rank=4, viewer_driver="step", up_axis="z",
     ),
     _row(
         ".3dm", MODEL,
@@ -311,3 +329,117 @@ IMPORT_PRIORITY = tuple(
         key=lambda row: row[9],
     )
 )
+
+# Which way a driver's own coordinates may point. Two values only: a viewer
+# format is Y-up or Z-up, and an axis outside this pair is a lie no rotation
+# can honour.
+UP_AXES = ("y", "z")
+
+# The driver IDs the vocabulary declares, in declaration order, deduplicated:
+# `.step`/`.stp` appear once. This is the key set the web driver map must
+# implement exactly.
+VIEWER_DRIVER_IDS = tuple(
+    dict.fromkeys(row[10] for row in SUFFIX_ROWS if row[10] is not None)
+)
+
+# The expected cardinalities, stated as literals rather than derived from the
+# rows: a projection that silently shrinks is not an error to any consumer, so
+# the guard has to be told what "all of them" means.
+EXPECTED_VIEWER_SUFFIXES = 5
+EXPECTED_VIEWER_DRIVERS = 4
+
+
+# --- the viewer driver guard -----------------------------------------------
+
+
+def viewer_driver_errors(rows=SUFFIX_ROWS):
+    """Every way a viewer declaration can lie about its capability, or () when none can.
+
+    A suffix that says `viewer=True` promises a loader the web app can hand a file
+    to, and that promise has two halves the table can get wrong on its own: the
+    driver has to exist (an ID, not a suffix), and the driver's own coordinates
+    have to point somewhere a rotation can reach (``UP_AXES``). Five clauses, one
+    per way the table can claim a driver it cannot honour:
+
+    (i) a viewer row with no driver, or with an ``up_axis`` outside ``UP_AXES`` -
+        a viewer that names nothing to load, or names a direction no rotation can
+        honour;
+    (ii) an ORPHAN: a row that is not a viewer format yet carries a driver or an
+        axis - a capability no door can reach, because nothing opens it;
+    (iii) a viewer row whose role is not ``MODEL`` - only a model may be a viewer
+        format, so a viewer image would claim a loader that does not exist;
+    (iv) one driver declared with two DIFFERENT up-axes. ``.step``/``.stp`` both at
+        ``"z"`` is legal and silent: the repeated declaration is the ID being a
+        driver and not a suffix, and the conflict is what "duplicate" means;
+    (v) a wrong cardinality - more or fewer viewer suffixes or driver IDs than the
+        vocabulary is expected to declare. ``EXPECTED_*`` are literals on purpose:
+        a projection that silently shrinks breaks no consumer, it just stops
+        offering a format, so the guard must be told what "all of them" means.
+
+    Returns every complaint as ``()`` or a tuple of human-readable sentences, in a
+    deterministic order: row-order clauses first, then duplicate messages sorted by
+    driver ID, then the cardinalities. Never raises on the first problem - a table
+    with four lies should read as four lines, not one.
+    """
+    suffix_at = ROW_FIELDS.index("suffix")
+    role_at = ROW_FIELDS.index("role")
+    viewer_at = ROW_FIELDS.index("viewer")
+    driver_at = ROW_FIELDS.index("viewer_driver")
+    axis_at = ROW_FIELDS.index("up_axis")
+
+    errors = []
+    viewer_suffixes = 0
+    declarations = {}
+
+    for row in rows:
+        suffix = row[suffix_at]
+        driver = row[driver_at]
+        axis = row[axis_at]
+        if not row[viewer_at]:
+            if driver is not None or axis is not None:
+                errors.append(
+                    f"{suffix!r} is not a viewer format but declares driver "
+                    f"{driver!r} at up-axis {axis!r}: an orphan no capability can reach"
+                )
+            continue
+        viewer_suffixes += 1
+        if driver is None:
+            errors.append(
+                f"{suffix!r} is declared as a viewer format but declares no viewer driver"
+            )
+        else:
+            declarations.setdefault(driver, []).append((suffix, axis))
+            if axis not in UP_AXES:
+                errors.append(
+                    f"{suffix!r} declares viewer driver {driver!r} at up-axis {axis!r}, "
+                    f"which is not in the allowed pair {UP_AXES!r}"
+                )
+        if row[role_at] != MODEL:
+            errors.append(
+                f"{suffix!r} is a viewer format but its role is {row[role_at]!r}: "
+                "only a model may be a viewer format"
+            )
+
+    for driver in sorted(declarations):
+        declared = declarations[driver]
+        axes = {axis for _, axis in declared}
+        if len(axes) > 1:
+            spelled = "two" if len(axes) == 2 else str(len(axes))
+            pairs = ", ".join(f"{suffix} at {axis!r}" for suffix, axis in declared)
+            errors.append(
+                f"driver {driver!r} is declared with {spelled} different "
+                f"up-axes: {pairs}"
+            )
+
+    if viewer_suffixes != EXPECTED_VIEWER_SUFFIXES:
+        errors.append(
+            f"the vocabulary declares {viewer_suffixes} viewer suffixes, "
+            f"expected {EXPECTED_VIEWER_SUFFIXES}"
+        )
+    if len(declarations) != EXPECTED_VIEWER_DRIVERS:
+        errors.append(
+            f"the vocabulary declares {len(declarations)} viewer driver IDs, "
+            f"expected {EXPECTED_VIEWER_DRIVERS}"
+        )
+
+    return tuple(errors)

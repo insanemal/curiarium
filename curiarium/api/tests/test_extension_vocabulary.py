@@ -285,3 +285,222 @@ def test_the_rule_set_stamp_did_not_move() -> None:
     assert proposal_engine.RULE_SET_STAMP == (
         "426f0e786d1ed62b972457a5b1bda28446c14bc50e78e74040504058f705629b"
     )
+
+
+# --- the viewer driver capability (Mf-akdr) --------------------------------
+
+
+def _table_with_stp_at(axis: str) -> tuple:
+    """The real table with `.stp` restated at `axis`, through the public row helper."""
+    return tuple(
+        policy._row(
+            ".stp", policy.MODEL,
+            media_type="model/step", viewer=True, cover_preview=True,
+            importable=True, wire_rank=4, viewer_driver="step", up_axis=axis,
+        )
+        if row[0] == ".stp"
+        else row
+        for row in policy.SUFFIX_ROWS
+    )
+
+
+def test_the_viewer_driver_table_is_clean() -> None:
+    """Mutation: drop a driver ID or move an axis and the boot guard reds.
+
+    The five viewer suffixes promise a loader the web app implements, and that
+    promise is a driver ID plus the direction the driver's own coordinates call
+    up. The guard is the revert-proof: a row that loses its ID, gains an axis
+    outside `UP_AXES` or is opened by a role that is not a model turns
+    `make verify-version` red instead of silently disappearing from the viewer.
+    """
+    assert len(policy._row(".zzz", policy.MODEL)) == 12, (
+        "a row carries twelve fields: the ten the projections read plus the driver and its axis"
+    )
+    assert policy.viewer_driver_errors() == (), (
+        "the committed table declares no capability it cannot honour"
+    )
+    assert len(policy.VIEWER_SUFFIXES) == 5
+    assert len(policy.VIEWER_DRIVER_IDS) == 4
+    assert policy.VIEWER_DRIVER_IDS == ("3mf", "stl", "obj", "step"), (
+        "declaration order, deduplicated: the order the model block is written in"
+    )
+
+    field = policy.ROW_FIELDS.index
+    declared = {
+        row[field("suffix")]: row[field("viewer_driver")]
+        for row in policy.SUFFIX_ROWS
+        if row[field("viewer")]
+    }
+    assert declared == {
+        ".3mf": "3mf",
+        ".stl": "stl",
+        ".obj": "obj",
+        ".step": "step",
+        ".stp": "step",
+    }, "`step` names the driver, so two suffixes share one ID and not the other way round"
+    for row in policy.SUFFIX_ROWS:
+        if not row[field("viewer")]:
+            continue
+        assert row[field("up_axis")] in policy.UP_AXES, (
+            f"{row[0]} declares an axis no rotation can honour"
+        )
+        assert row[field("role")] == policy.MODEL, (
+            f"{row[0]} is a viewer format but not a model, so no loader can exist"
+        )
+
+
+def test_a_viewer_suffix_with_no_driver_reds() -> None:
+    """Mutation: declare a viewer format and skip the driver.
+
+    Today's table would pass every projection equality with such a row - it adds
+    a suffix to `VIEWER_SUFFIXES` and no other set notices - so the loader the
+    viewer promises would simply not exist and nothing would say so.
+    """
+    rows = policy.SUFFIX_ROWS + (
+        policy._row(
+            ".zzz", policy.MODEL,
+            viewer=True, cover_preview=True, importable=True, wire_rank=99,
+        ),
+    )
+    errors = policy.viewer_driver_errors(rows)
+    assert any(
+        ".zzz" in error and "declares no viewer driver" in error for error in errors
+    ), f"a viewer format with no driver names nothing to load: {errors}"
+
+
+def test_an_up_axis_outside_y_and_z_reds() -> None:
+    """Mutation: give a driver an `"x"` up-axis and every loader renders on its side.
+
+    A viewer format is Y-up or Z-up. An axis outside that pair is a lie no
+    rotation can honour, and the guard names the pair so the fix is obvious.
+    """
+    rows = policy.SUFFIX_ROWS + (
+        policy._row(
+            ".zzz", policy.MODEL,
+            viewer=True, viewer_driver="zzz", up_axis="x", wire_rank=99,
+        ),
+    )
+    errors = policy.viewer_driver_errors(rows)
+    assert any(
+        ".zzz" in error
+        and "zzz" in error
+        and "'x'" in error
+        and "('y', 'z')" in error
+        for error in errors
+    ), f"an up-axis outside {policy.UP_AXES} is not orientation: {errors}"
+
+
+def test_a_non_viewer_row_carrying_a_driver_reds() -> None:
+    """Mutation: leave a driver on a row the viewer never opens.
+
+    Such a row is an orphan: it names a loader no door can reach, so a consumer
+    that trusted `viewerDriver` alone would offer a viewer that does not exist.
+    Delete the orphan clause and this row produces zero reds.
+    """
+    rows = policy.SUFFIX_ROWS + (
+        policy._row(
+            ".zzz", policy.MODEL,
+            viewer=False, viewer_driver="stl", up_axis="z",
+            importable=True, wire_rank=99,
+        ),
+    )
+    errors = policy.viewer_driver_errors(rows)
+    assert any(".zzz" in error and "orphan" in error for error in errors), (
+        f"a driver on a non-viewer row is a capability nothing can reach: {errors}"
+    )
+
+
+def test_a_viewer_row_whose_role_is_not_model_reds() -> None:
+    """Mutation: mark an image a viewer format and the viewer promises a loader for it.
+
+    Only a model may be a viewer format: the loaders this tree implements parse
+    model payloads, so a viewer image would claim a capability no code can honour
+    even though every projection set would still agree.
+    """
+    rows = policy.SUFFIX_ROWS + (
+        policy._row(
+            ".zzz", policy.IMAGE,
+            viewer=True, viewer_driver="zzz", up_axis="z",
+            importable=True, wire_rank=99,
+        ),
+    )
+    errors = policy.viewer_driver_errors(rows)
+    assert any(
+        ".zzz" in error
+        and "image" in error
+        and "only a model may be a viewer format" in error
+        for error in errors
+    ), f"a viewer format that is not a model names a loader that cannot exist: {errors}"
+
+
+def test_step_and_stp_sharing_one_driver_is_legal() -> None:
+    """The negative control: a repeated driver ID is not a duplicate.
+
+    `.step` and `.stp` are the same format under two suffixes, so they share the
+    `step` driver at the same axis. The repeated declaration is the ID being a
+    driver and not a suffix; the conflict clause is about two AXES, and this pair
+    must stay silent - if it ever reds, the guard has started reading the suffix
+    again.
+    """
+    assert policy.viewer_driver_errors() == (), (
+        "`.step`/`.stp` at one axis is the committed, legal case"
+    )
+    assert policy.viewer_driver_errors(_table_with_stp_at("z")) == (), (
+        "restating the shared driver explicitly must not read as a duplicate"
+    )
+
+
+def test_one_driver_declared_with_two_different_axes_reds() -> None:
+    """Mutation: give `.stp` an `"y"` up-axis while `.step` stays `"z"`.
+
+    A loader and its up-axis travel together, so two axes for one driver is a
+    contradiction no consumer can resolve. This is what "duplicate" means here:
+    `.step`/`.stp` at one axis is legal, and two axes for that same driver red.
+    """
+    errors = policy.viewer_driver_errors(_table_with_stp_at("y"))
+    conflicts = [error for error in errors if "different up-axes" in error]
+    assert len(conflicts) == 1, f"one conflicting driver is one sentence: {errors}"
+    conflict = conflicts[0]
+    assert all(
+        token in conflict
+        for token in ("step", ".step", ".stp", "'z'", "'y'")
+    ), f"the conflict must name its driver and both declarations: {conflict}"
+
+
+def test_cardinality_reds_when_a_viewer_row_is_dropped() -> None:
+    """Mutation: delete the `.stl` viewer row and the viewer quietly loses a format.
+
+    A smaller set is not an error to any consumer - it just refuses a format
+    quietly - so the guard states what "all of them" means and counts both the
+    suffixes and the driver IDs from the rows it was handed.
+    """
+    rows = tuple(row for row in policy.SUFFIX_ROWS if row[0] != ".stl")
+    errors = policy.viewer_driver_errors(rows)
+    assert any(
+        "4 viewer suffixes" in error and "expected 5" in error for error in errors
+    ), f"a dropped viewer suffix is a capability the app lost silently: {errors}"
+    assert any(
+        "3 viewer driver IDs" in error and "expected 4" in error for error in errors
+    ), f"dropping `.stl` also drops its driver, and the count says so: {errors}"
+
+
+def test_cardinality_reds_on_an_extra_viewer_and_driver() -> None:
+    """Mutation: grow the viewer without agreeing what "all of them" is.
+
+    An extra viewer suffix with its own driver is a loader the web map does not
+    implement, so both cardinalities move and the guard names the expected sizes
+    rather than the literal 5 and 4.
+    """
+    rows = policy.SUFFIX_ROWS + (
+        policy._row(
+            ".zzz", policy.MODEL,
+            viewer=True, viewer_driver="zzz", up_axis="z", wire_rank=99,
+        ),
+    )
+    errors = policy.viewer_driver_errors(rows)
+    assert any(
+        "6 viewer suffixes" in error and "expected 5" in error for error in errors
+    ), f"a new viewer suffix must be counted: {errors}"
+    assert any(
+        "5 viewer driver IDs" in error and "expected 4" in error for error in errors
+    ), f"a new driver ID must be counted against the expectation: {errors}"

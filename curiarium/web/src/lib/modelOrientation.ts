@@ -1,31 +1,25 @@
 import * as THREE from "three";
 
-export type SourceUpAxis = "y" | "z";
+import type { UpAxis } from "../generated/extensionTable";
+import { driverForExt } from "./viewerDrivers";
 
-/**
- * The up-axis this app assumes when a format cannot say. Keyed by the
- * lower-cased extension, and a documented DEFAULT rather than a claim about a
- * given file: 3MF mandates +Z by spec, while STL, OBJ and STEP carry no
- * readable global up-axis metadata at all.
- *
- * `src` here is the loader's own coordinate system, not the world's.
- */
-const SOURCE_UP_AXIS: Record<string, SourceUpAxis> = {
-  stl: "z",
-  "3mf": "z",
-  step: "z",
-  stp: "z",
-  obj: "y",
-};
+export type SourceUpAxis = UpAxis;
 
 /**
  * Which way a file's own coordinates point up, after normalising the extension
  * (trimmed, lower-cased, one leading dot tolerated). `null` means unknown, and
  * unknown means the object is left exactly as the loader produced it.
+ *
+ * The answer is not a lookup of this module's own: it is `upAxis` on the driver
+ * the generated vocabulary assigns to the suffix (`lib/viewerDrivers.ts`), so a
+ * loader and the axis it points up are one fact and cannot disagree.
+ *
+ * It is a documented DEFAULT rather than a claim about a given file: 3MF
+ * mandates +Z by spec, while STL, OBJ and STEP carry no readable global up-axis
+ * metadata at all.
  */
 export function sourceUpAxis(ext?: string | null): SourceUpAxis | null {
-  const key = (ext ?? "").trim().toLowerCase().replace(/^\./, "");
-  return SOURCE_UP_AXIS[key] ?? null;
+  return driverForExt(ext)?.upAxis ?? null;
 }
 
 /**
@@ -33,17 +27,16 @@ export function sourceUpAxis(ext?: string | null): SourceUpAxis | null {
  * viewer's Y-up world. This function owns the returned root's X rotation and
  * nothing else: callers must not rotate as well, or a model gets turned twice.
  *
- * The table above is what this trusts. It is right for the common case and
+ * The driver's `upAxis` is what this trusts. It is right for the common case and
  * knowingly wrong for a minority: SolidWorks and Inventor write STL and STEP
- * Y-up by default, and 3ds Max writes OBJ Z-up, so those exports will now lie
- * on their side where they happened to be upright before. Per-file up-axis
- * metadata would be needed to tell them apart, and STL/OBJ/STEP do not carry
- * it; 3MF is the only format here whose spec mandates +Z.
+ * Y-up by default, and 3ds Max writes OBJ Z-up, so those exports will now lie on
+ * their side where they happened to be upright before. Per-file up-axis metadata
+ * would be needed to tell them apart, and STL/OBJ/STEP do not carry it; 3MF is
+ * the only format here whose spec mandates +Z.
  *
  * ASSIGNMENT of `rotation.x`, never `rotateX(...)`: the funnel may be reached
  * again for the same object (a re-render, a snapshot after a live view), and
- * applying the same angle twice must land in the same place as applying it
- * once.
+ * applying the same angle twice must land in the same place as applying it once.
  *
  * 3MF's own units (micron through metre, millimetres when unspecified) are NOT
  * scaled to the viewer: this only fixes which way is up, so the preview is

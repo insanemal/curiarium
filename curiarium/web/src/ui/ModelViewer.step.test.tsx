@@ -9,6 +9,9 @@ import ModelViewer, { ModelSnapshot, PreviewCancelledError, StepSizeNotice } fro
 // Vite's raw import rather than `node:fs`: the app deliberately ships without
 // `@types/node`, and this is the only place that wants the module's own text.
 import modelViewerSource from "./ModelViewer.tsx?raw";
+// The STEP wiring moved to the composition root (Mf-akdr): `ModelViewer.tsx` no
+// longer names the worker module, so the source-shape guard reads its new home.
+import viewerDriversSource from "../lib/viewerDrivers.ts?raw";
 
 // jsdom has no WebGL, so nothing here mounts the viewer itself.
 
@@ -57,11 +60,23 @@ describe("ModelViewer STEP wiring", () => {
   // Cheap regression guard for "occt must never be imported on the main thread";
   // the behavioural proof lives in src/lib/step/parseStepInWorker.test.ts.
   it("reaches STEP parsing only through the worker module", () => {
+    expect(viewerDriversSource).not.toContain("occt-import-js");
+    expect(viewerDriversSource).not.toContain('from "./occt"');
+    expect(viewerDriversSource).not.toContain("lib/step/occt");
+    expect(viewerDriversSource).not.toContain("readStepMeshes");
+    expect(viewerDriversSource).toContain("parseStepInWorker");
+  });
+
+  it("loads through the composition root, not a suffix chain of its own", () => {
+    // `stepSizeNotice` still comes from the worker module (it is pure formatting),
+    // but the parse itself is called from the driver map.
+    expect(modelViewerSource).toContain("loadUntransformedForExt");
+    expect(modelViewerSource).not.toContain("parseStepInWorker(");
+    // The negatives above are checked against the module that now holds the STEP
+    // path; these two stay HERE because this is the file a future edit would
+    // most plausibly smuggle a main-thread parser back into.
     expect(modelViewerSource).not.toContain("occt-import-js");
-    expect(modelViewerSource).not.toContain('from "./occt"');
-    expect(modelViewerSource).not.toContain("lib/step/occt");
     expect(modelViewerSource).not.toContain("readStepMeshes");
-    expect(modelViewerSource).toContain("parseStepInWorker");
   });
 
   it("keeps the module surface asset-grid/preview.tsx relies on", () => {

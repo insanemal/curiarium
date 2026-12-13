@@ -17,6 +17,12 @@ regenerates it in memory and exits 1 when the committed copy differs, naming bot
 sides; `make verify-version` runs the `--check` form and refuses a stale copy. It
 never writes in that mode.
 
+Both modes first ask the policy's own `viewer_driver_errors()` whether the viewer
+declarations can be honoured, and refuse the whole artifact when they cannot: a
+viewer suffix with no driver, an axis outside the pair a rotation can reach, an
+orphaned driver on a row nothing opens, or the wrong number of either is a broken
+build, not a file to render.
+
 Loaded with `importlib.util.spec_from_file_location`, not `import extension_policy`:
 the api package is not on this script's path, and importing it would drag a package
 `__init__` into a build step. That is safe precisely because the policy module
@@ -55,6 +61,8 @@ ROW_FIELDS = (
     "importable",
     "mime_override",
     "wire_rank",
+    "viewer_driver",
+    "up_axis",
 )
 
 # Python field name -> the TypeScript key, in the row's declared order.
@@ -69,6 +77,8 @@ TS_KEYS = {
     "importable": "importable",
     "mime_override": "mimeOverride",
     "wire_rank": "wireRank",
+    "viewer_driver": "viewerDriver",
+    "up_axis": "upAxis",
 }
 
 HEADER = """// GENERATED FILE - do not edit by hand.
@@ -78,11 +88,19 @@ HEADER = """// GENERATED FILE - do not edit by hand.
 // `--check` and refuses a stale copy. `.ts` and not `.json` because the web
 // tsconfig has no `resolveJsonModule` and the tree has no `@types/node` - nothing
 // here reads a file at build time. The table is the single vocabulary: a role, a
-// media type and four capabilities per suffix, from which `lib/extensionTable.ts`
-// derives every set this app uses. `suffix` carries its leading dot.
+// media type, four capabilities and a viewer driver per suffix, from which
+// `lib/extensionTable.ts` derives every set this app uses. `suffix` carries its
+// leading dot. `viewerDriver` is a STABLE driver ID and not a suffix -
+// `.step`/`.stp` share `step` - and `upAxis` is that driver's OWN coordinate
+// system, not the world's: a loader and the axis it points up travel together,
+// so the two cannot disagree. Those IDs are the keys of the web composition root
+// `curiarium/web/src/lib/viewerDrivers.ts`, one explicit map and no second
+// handwritten mirror.
 
 export type ExtensionRole = "model" | "image" | "text" | "archive" | "other";
+"""
 
+ROW_INTERFACE = """
 export interface ExtensionRow {
   readonly suffix: string;
   readonly role: ExtensionRole;
@@ -94,6 +112,8 @@ export interface ExtensionRow {
   readonly importable: boolean;
   readonly mimeOverride: boolean;
   readonly wireRank: number | null;
+  readonly viewerDriver: ViewerDriverId | null;
+  readonly upAxis: UpAxis | null;
 }
 
 export const EXTENSION_ROWS: readonly ExtensionRow[] = [
@@ -125,6 +145,16 @@ def load_policy():
         raise SystemExit(
             f"{label(POLICY)}: SUFFIX_ROWS is gone - a renamed table is not an agreement"
         )
+    if not hasattr(module, "VIEWER_DRIVER_IDS"):
+        raise SystemExit(
+            f"{label(POLICY)}: VIEWER_DRIVER_IDS is gone - a renamed projection is not "
+            "an agreement"
+        )
+    if not hasattr(module, "viewer_driver_errors"):
+        raise SystemExit(
+            f"{label(POLICY)}: viewer_driver_errors is gone - a renamed guard is not "
+            "an agreement"
+        )
     return module
 
 
@@ -134,6 +164,13 @@ def rows_of(policy) -> list[tuple]:
     if field_names != ROW_FIELDS:
         raise SystemExit(
             f"{label(POLICY)}: ROW_FIELDS is {field_names!r}, expected {ROW_FIELDS!r}"
+        )
+    complaints = policy.viewer_driver_errors()
+    if complaints:
+        detail = "\n".join(f"  {complaint}" for complaint in complaints)
+        raise SystemExit(
+            f"{label(POLICY)}: the vocabulary declares a viewer capability it cannot "
+            f"honour; {label(ARTIFACT)} is NOT being written:\n{detail}"
         )
     rows = list(policy.SUFFIX_ROWS)
     if not rows:
@@ -155,6 +192,26 @@ def rows_of(policy) -> list[tuple]:
         duplicates = sorted({suffix for suffix in suffixes if suffixes.count(suffix) > 1})
         raise SystemExit(f"{label(POLICY)}: SUFFIX_ROWS repeats {duplicates}")
     return sorted(rows, key=lambda row: row[0])
+
+
+def render_viewer_types(policy) -> str:
+    """The driver ID types and their runtime list, sorted so the output never churns."""
+    ids = sorted(policy.VIEWER_DRIVER_IDS)
+    literals = ", ".join(json.dumps(driver) for driver in ids)
+    union = " | ".join(json.dumps(driver) for driver in ids)
+    # The axis pair is READ from the policy, not restated here: a second copy of
+    # `("y", "z")` in the generator is the drift this artifact exists to stop.
+    axes = " | ".join(json.dumps(axis) for axis in policy.UP_AXES)
+    return "\n".join(
+        (
+            "",
+            f"export type UpAxis = {axes};",
+            "",
+            f"export type ViewerDriverId = {union};",
+            "",
+            f"export const VIEWER_DRIVER_IDS: readonly ViewerDriverId[] = [{literals}];",
+        )
+    )
 
 
 def render_row(row: tuple) -> str:
@@ -185,6 +242,8 @@ def render(policy, rows: Sequence[tuple]) -> str:
 
     parts = [
         HEADER.rstrip("\n"),
+        render_viewer_types(policy),
+        ROW_INTERFACE.rstrip("\n"),
         *[render_row(row) for row in rows],
         "];",
         "",
