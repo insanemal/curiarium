@@ -4,6 +4,81 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.26.0] — 2026-12-13
+
+`Mf-gy8w` — **model previews were drawn Y-up while the printing ecosystem exports Z-up,**
+so a correctly-authored STL, 3MF or STEP could lie on its side in the viewer and in every
+card that had not stored a thumbnail. STL and STEP carry no readable global up-axis
+metadata at all, and 3MF mandates +Z by spec — the app ignored even that. The convention
+now has one home, `curiarium/web/src/lib/modelOrientation.ts`: `stl`, `3mf`, `step` and
+`stp` are read as Z-up and get `rotation.x = -PI/2`, which is an ASSIGNMENT and not
+`rotateX`, so a second application is a no-op rather than a second quarter turn; `obj`
+keeps its own Y-up convention and is deliberately left unrotated; an unknown extension is
+left exactly as the loader produced it. It is a documented DEFAULT and not a claim about
+a file — right for the common case and knowingly wrong for a minority, and the minority
+is named rather than discovered. 3MF is the only format here whose spec mandates +Z.
+SolidWorks and Inventor write STL and STEP Y-up by default, so those exports will now lie
+on their side where they happened to be upright before; 3ds Max writes OBJ Z-up, and
+those files were already sideways and still are, because OBJ has never been turned here.
+Telling the three apart would need per-file metadata that STL, OBJ and STEP do not carry.
+Loading goes through one funnel, `loadObjectFromAsset`, so the live viewer and every newly
+generated persisted snapshot use the same orientation; there is no server-side model
+renderer to keep in step, the persisted preview being the client's own
+`generateModelSnapshot`. The proof is a fixture with three distinct extents — an
+anisotropic 8 x 2 x 20 wedge holding the vertex (0, 0, 10) — and never a sphere, because
+a sphere's bounding box is unchanged by any rotation and would satisfy an extent
+assertion either way up. Only the 20-unit axis can land on Y here, and the assertions go
+past dimensions: the STL case requires the tracked vertex at (0, 0, 10) to arrive at
+(0, 10, 0), the 3MF case requires its world CENTRE at (0, 10, 0) because its build item
+translates +10 in Z and so proves the whole build item turned with the root, and the OBJ
+case is the unrotated negative control that holds both the size and that same vertex
+still at (0, 0, 10).
+
+`Mf-6xue` — **the browser rendered every preview and saved none of them.** The client
+rendered the model, produced a `data:` URL, and then tried to `fetch` that URL to get the
+bytes back; `connect-src 'self'` refuses a `data:` fetch, so the request never left the
+browser, the persist `catch` swallowed the refusal with a `console.warn`, and every
+session re-rendered every model it was about to show. The decode now happens in-process —
+`curiarium/web/src/lib/snapshotDataUrl.ts` parses the data URL, `atob`s the payload and
+fills a `Uint8Array` into `Blob([bytes], {type: "image/png"})` — so no transport is
+involved and there is nothing left for a CSP directive to refuse. The bytes are POSTed to
+`/asset/<id>/thumbnail-generated`, and the MIME is load-bearing rather than incidental:
+the endpoint refuses a part whose declared type is outside png/jpeg/webp with a 415, so
+the decoder returns an `image/png` Blob and not an untyped one. The decoder throws rather
+than return a zero-byte Blob — on a non-`data:` URL, a missing or wrong MIME, a
+percent-encoded payload, invalid base64, and a payload that is only whitespace. The CSP
+is **unchanged**: `connect-src` is still `'self'`, and the fix is the client's, not the
+policy's. Measured in a browser with a CSP violation listener installed before any
+render: 3 renders produced 3 `securitypolicyviolation` events and left `thumb_version` at
+0 with no thumbs on disk; after the fix, 3 renders produced 3 generation POSTs, 0
+violations and `thumb_version` 1 on all three assets, and a fresh second session loaded
+the stored thumbnails with zero canvases. The old suite was green with the bug present,
+because the test net guard classifies a `data:` URL as local and the suites already
+stubbed `fetch` on top of it; reintroducing `fetch(image)` now fails three of the new
+tests.
+
+**No schema change: schema stays 22, no migration, no new route.** There is not one line
+of API code in this batch — the persisted preview rides the
+`POST /asset/{asset_id}/thumbnail-generated` route that already existed, and the stored
+`thumb_version` that proves the save is the column migration 013 added. The changed
+surfaces are web-side: `modelOrientation.ts`, `snapshotDataUrl.ts`, `ModelViewer.tsx`,
+`review/bundleCovers.ts`, their tests, the two README preview-table rows that state the
+convention and the save, and the removal of the two known-gap bullets that said previews
+are drawn Y-up and are never kept — both of which this release falsifies. The CSP is
+byte-identical: `security-headers.conf`, `frame-headers.conf` and the header script were
+not touched.
+
+**Also recorded.** `Mg-xmzu` was FILED rather than folded in: a preview persisted by an
+older build keeps the old Y-up orientation until it is re-rendered. The v5.1 lineage
+posted its worker Blob straight to the thumbnail endpoint, so an installation upgraded
+from that lineage can hold browser-rendered previews made with the old orientation. A
+stored thumb carries no provenance discriminator and there is no DELETE-thumb route, and
+a blanket clear would also delete 3MF embedded publisher artwork, so the ticket is linked
+to `Mf-19zj`, which owns re-rendering an existing preview. One `make verify-fast`
+followed each integrated-`main` merge: after `98bee044`, API 3740 passed / 8 skipped and
+web 287 files / 4486 tests; after `bc5c3b88`, API 3740 passed / 8 skipped and web 288
+files / 4498 tests. The batch's single full `make verify` follows this commit.
+
 ## [6.25.0] — 2026-12-13
 
 `Mf-5i2v` — **the chip's clock could stop for good.** The idle cadence added in 6.19.0
