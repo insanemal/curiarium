@@ -589,6 +589,103 @@ def test_relogin_does_not_create_a_second_account_or_rewrite_the_role(
         assert len(db.exec(select(OidcIdentity)).all()) == 1
 
 
+def test_a_local_admin_bound_to_an_identity_signs_in_with_the_admin_role(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An account that was already an admin keeps that role when it signs in over SSO.
+
+    The binding is arranged at row level because `oidc.provision_or_link` is the only
+    identity insert path, and it only ever binds a freshly provisioned SSO account:
+    no API attaches an identity to an existing local account. The operator-reachable
+    equivalent is `test_an_sso_account_promoted_to_admin_signs_in_with_the_admin_role`.
+    """
+    configure(monkeypatch)
+    provider = install_provider(monkeypatch)
+    admin = bootstrap_admin(client)
+    admin_id = decode_access_token(admin["token"])["sub"]
+
+    with Session(engine) as db:
+        db.add(
+            OidcIdentity(
+                issuer=ISSUER,
+                subject="subject-1",
+                user_id=admin_id,
+                created_at="2026-01-01T00:00:00+00:00",
+            )
+        )
+        db.commit()
+
+    signed_in = complete_login(client, provider)
+
+    assert signed_in.status_code == 200, signed_in.text
+    claims = decode_access_token(signed_in.json()["token"])
+    assert claims["sub"] == admin_id
+    assert claims["role"] == accounts.ADMIN_ROLE
+
+    me = client.get("/me", headers=bearer(signed_in.json()["token"]))
+    assert me.status_code == 200, me.text
+    assert me.json()["id"] == admin_id
+    assert me.json()["role"] == accounts.ADMIN_ROLE
+    assert me.json()["kind"] == "oidc"
+
+    with Session(engine) as db:
+        # No second account was minted, and the local credential was not stripped.
+        assert len(db.exec(select(User)).all()) == 1
+        assert len(db.exec(select(OidcIdentity)).all()) == 1
+        stored = db.get(User, admin_id)
+        assert stored is not None
+        assert stored.role == accounts.ADMIN_ROLE
+        assert stored.password_hash is not None
+
+
+def test_an_sso_account_promoted_to_admin_signs_in_with_the_admin_role(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reachable direction: an SSO account promoted locally signs in as its stored role.
+
+    The promotion goes through `PATCH /users/{user_id}`, with its last-admin invariant
+    and its audit row, because that endpoint is what an operator actually uses.
+    """
+    configure(monkeypatch)
+    provider = install_provider(monkeypatch)
+    admin = bootstrap_admin(client)
+
+    first = complete_login(client, provider)
+    assert first.status_code == 200, first.text
+    first_claims = decode_access_token(first.json()["token"])
+    user_id = first_claims["sub"]
+    assert first_claims["role"] == accounts.DEFAULT_ROLE
+    users_before = user_count()
+
+    promoted = client.patch(
+        f"/users/{user_id}",
+        json={"role": accounts.ADMIN_ROLE},
+        headers=bearer(admin["token"]),
+    )
+    assert promoted.status_code == 200, promoted.text
+    assert promoted.json()["role"] == accounts.ADMIN_ROLE
+
+    second = complete_login(client, provider)
+
+    assert second.status_code == 200, second.text
+    claims = decode_access_token(second.json()["token"])
+    assert claims["sub"] == user_id
+    assert claims["role"] == accounts.ADMIN_ROLE
+
+    me = client.get("/me", headers=bearer(second.json()["token"]))
+    assert me.status_code == 200, me.text
+    assert me.json()["id"] == user_id
+    assert me.json()["role"] == accounts.ADMIN_ROLE
+    assert me.json()["kind"] == "oidc"
+
+    with Session(engine) as db:
+        assert len(db.exec(select(User)).all()) == users_before
+        assert len(db.exec(select(OidcIdentity)).all()) == 1
+        stored = db.get(User, user_id)
+        assert stored is not None
+        assert stored.role == accounts.ADMIN_ROLE
+
+
 def test_a_claim_can_never_grant_admin(monkeypatch: pytest.MonkeyPatch) -> None:
     configure(monkeypatch, editor_groups="editors", default_role=accounts.EDITOR_ROLE)
 
