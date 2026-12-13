@@ -246,6 +246,13 @@ export function operationStatusLine(step: OperationStep, mode?: string): string 
         pending: words.stepPending,
       });
     }
+    case "vocabulary-suggest":
+      return stepPhrase(step.status, {
+        done: "found makers and systems",
+        running: "finding makers and systems…",
+        failed: "the suggestion run was refused",
+        pending: "waiting to find makers and systems",
+      });
     default:
       return `${step.op} ${step.status}`;
   }
@@ -516,6 +523,8 @@ export function actionLabel(
       // names the folder the operator configured rather than a count the plan
       // cannot know - the mount is read, nothing is enumerated first.
       return "Import the mounted folder";
+    case "vocabulary-suggest":
+      return "Find makers and systems";
     case "relocate":
       return `Move ${counted(review.moves, "project", "projects")} under ${counted(
         review.placement?.folders.length ?? 0,
@@ -667,7 +676,7 @@ export function planSteps(plan: OperationPlan): string[] {
     .map(step => step.summary);
 }
 
-/** The twelve workflows the ledger carries, so the filter names them all in one
+/** Every workflow the ledger carries, so the filter names them all in one
  *  place. `OperationsQueue`'s old private copy omitted `mount-import`, so a
  *  walk the server submitted at boot could not be filtered for. */
 export const OPERATION_WORKFLOWS: readonly string[] = [
@@ -683,6 +692,7 @@ export const OPERATION_WORKFLOWS: readonly string[] = [
   "regenerate-thumbs",
   "relocate",
   "mount-import",
+  "vocabulary-suggest",
 ];
 
 /** Whether a status is one the runner is still working through: a queued,
@@ -838,6 +848,7 @@ export type RowAction = "undo" | "cancel" | "superseded" | "undone" | null;
 
 export function rowAction(row: QueueRow, canContribute: boolean): RowAction {
   if (row.active) return canContribute ? "cancel" : null;
+  if (row.workflow === "vocabulary-suggest") return null;
   if (row.undoState === "available") return canContribute ? "undo" : null;
   if (row.undoState === "superseded") return "superseded";
   if (row.undoState === "undone") return "undone";
@@ -901,6 +912,8 @@ export function workflowLabel(workflow: string, mode?: string): string {
       return "Enrich from the source page";
     case "mount-import":
       return "Mounted import";
+    case "vocabulary-suggest":
+      return "Find makers and systems";
     default:
       return workflow;
   }
@@ -932,6 +945,8 @@ export function workChipVerb(workflow: string, mode?: string): string {
       return "Enriching";
     case "relocate":
       return "Moving under makers";
+    case "vocabulary-suggest":
+      return "Finding makers and systems";
     default:
       return workflowLabel(workflow, mode);
   }
@@ -991,6 +1006,8 @@ function operationNoun(workflow: string, mode?: string): string {
       return "move";
     case "mount-import":
       return "import";
+    case "vocabulary-suggest":
+      return "suggestion run";
     default:
       return workflow;
   }
@@ -1151,6 +1168,19 @@ export function doneLine(
       }
       return `Done: registered ${fileCount(registered)} from the mounted folder.`;
     }
+    case "vocabulary-suggest": {
+      // `suggested` is the step's own key - the count of rows the run ADDED - and
+      // it is the field `vocabulary_service.suggest` returns. A run that added
+      // nothing reports `0`, which is a report and reads as one: "0 new
+      // suggestions" is the answer to "did anything turn up", and the fallback
+      // sentence is reserved for a step that reported nothing at all.
+      const report = stepResult(operation, "vocabulary-suggest");
+      const added = report?.suggested;
+      if (typeof added === "number" && Number.isFinite(added)) {
+        return `${added} new suggestions`;
+      }
+      return "Done: the suggestion run finished without a report.";
+    }
     case "import-link":
     case "import-zip":
       if (plan !== null && plan.review.members > 0) {
@@ -1197,8 +1227,9 @@ export function undoLine(workflow: string, answer: OperationUndo): string {
       return `Undone: ${counted(answer.assets_removed ?? 0, "asset", "assets")} removed.`;
     case "library-scan":
     case "regenerate-thumbs":
-      // A fill writes derived data nobody wants an undo to delete, so the server
-      // never advertises one and the answer is always the same.
+    case "vocabulary-suggest":
+      // These runs write derived data nobody wants an undo to delete, so the
+      // server never advertises one and the answer is always the same.
       return "Nothing was undone.";
     default:
       return answer.undone ? "Undone." : "Nothing was undone.";

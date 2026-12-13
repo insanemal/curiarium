@@ -1,12 +1,16 @@
 import React from "react";
 import { Plus, Tags } from "lucide-react";
 
+import { projectsHref } from "../../lib/route";
 import type {
   VocabularyKind,
+  VocabularyList,
   VocabularyRow,
   VocabularyStatus,
 } from "../../lib/api/vocabulary";
 import CardMenu, { type CardMenuSection } from "../asset-grid/CardMenu";
+import Link from "../Link";
+import OperationPanel from "../operations/OperationPanel";
 import Button from "../primitives/Button";
 import { disabledWithReason } from "../primitives/disabled";
 import Empty from "../primitives/Empty";
@@ -69,6 +73,61 @@ const ORDER_OPTIONS = [
 
 function selectionCountLine(count: number): string {
   return `${count} ${count === 1 ? "name" : "names"} selected`;
+}
+
+/**
+ * What an empty Suggested tab is allowed to say, and the one thing that decides
+ * it: `suggestion_run`.
+ *
+ * "Nothing proposed" is TWO facts and they need different sentences. Before a
+ * whole-library suggestion run the queue is empty because NOBODY HAS ASKED, so
+ * the screen points at the action; after one it is empty because the Curator
+ * LOOKED and found nothing to propose, and offering the same button again would
+ * suggest the first run had failed. `null` is the server's "never run", and it
+ * is the only value that offers the action.
+ *
+ * A scoped run leaves the marker alone (the server only writes it for the whole
+ * library), which is why `suggestion_run === null` can coexist with rows that a
+ * folder-scoped run added: the question "has the whole library been asked" is
+ * still open, and the sentence says so.
+ */
+function suggestionRunSentence(list: VocabularyList): string {
+  return list.suggestion_run == null
+    ? "The Curator has not completed a whole-library suggestion run yet."
+    : "The Curator has looked; no suggestions are waiting.";
+}
+
+/** The cost, in the operator's words: a suggestion run reads rows, not storage. */
+const SUGGEST_COST =
+  "Reads cached folder, file and project names. It does not scan storage or open archives.";
+
+/**
+ * The five steps from a fresh install to a placed project, in order.
+ *
+ * It is a list of what happens NEXT rather than a feature tour: an empty queue is
+ * the first thing a new install shows, and "where does anything come from" is
+ * the only question it can honestly answer on its own. The last step is a link
+ * because it leaves this screen, and a reader who has confirmed names should be
+ * able to act on that without hunting through the sidebar.
+ */
+function VocabularyGuide(): React.ReactElement {
+  return (
+    <ol className="review-guide" data-vocabulary-guide>
+      <li>Scan the library.</li>
+      <li>The Curator measures it.</li>
+      <li>Suggestions appear here.</li>
+      <li>Confirm makers and systems.</li>
+      <li>
+        <Link to={projectsHref()}>Move projects under their makers</Link>
+      </li>
+    </ol>
+  );
+}
+
+/** How many names are waiting for a decision, counted off the rows themselves:
+ *  both kinds, `suggested` only - the same set the `counts` field summarises. */
+function waitingRowCount(list: VocabularyList): number {
+  return [...list.makers, ...list.systems].filter(row => row.status === "suggested").length;
 }
 
 /** The rows of one kind, whatever their status, for selection lookups. */
@@ -267,7 +326,12 @@ function VocabularyQueueBody({
     void decide({ action: "reject", kind, ids: [row.id] });
   };
 
-  const count = state.list === null ? null : state.list.counts.suggested;
+  // The pill counts the rows that are waiting RIGHT NOW, derived from the rows
+  // themselves. `counts.suggested` is not that number: it is the server's tally
+  // for the whole queue and it can disagree with the rows on the wire (a filter,
+  // a stale re-read, a count from an operation's own report), and a pill that
+  // disagrees with the table under it is the one thing a count must not do.
+  const count = state.list === null ? null : waitingRowCount(state.list);
 
   const notices = (
     <>
@@ -309,10 +373,36 @@ function VocabularyQueueBody({
     );
   } else if (state.list !== null && rows.length === 0) {
     const noun = kind === "maker" ? "makers" : "systems";
+    // "Not looked yet" and "looked, nothing found" are the same empty table and two
+    // different facts, so the Suggested tab says which one it is showing and offers
+    // the run only in the first case. `status === "suggested"` is the tab the
+    // question is about: Confirmed and Rejected are empty because of what the
+    // operator decided, not because of what the Curator has been asked.
+    const notRun = state.list.suggestion_run == null;
+    const offerRun = canContribute && status === "suggested" && notRun;
     body = (
       <Empty icon={Tags} title={`No ${status} ${noun}`}>
-        The Curator has proposed nothing here yet. Ask it to suggest names, or add one the
-        engine never proposed.
+        <p>
+          {status === "suggested"
+            ? suggestionRunSentence(state.list)
+            : "Nothing here yet: no name has reached this status."}
+        </p>
+        {status === "suggested" && <VocabularyGuide />}
+        {offerRun && <p className="text-sm text-muted">{SUGGEST_COST}</p>}
+        {offerRun && (
+          // The run is an OPERATION, not a request: it walks the cached rows, writes
+          // `suggested` rows and shows up in the queue like every other door. The
+          // panel owns the plan, the double-submit guard and the progress narration.
+          <OperationPanel
+            workflow="vocabulary-suggest"
+            target=""
+            canContribute={canContribute}
+            variant="trigger"
+            onChanged={() => void state.refresh()}
+            onUnauthorized={onUnauthorized}
+            dataPrefix="vocabulary-suggest"
+          />
+        )}
       </Empty>
     );
   } else if (state.list !== null) {

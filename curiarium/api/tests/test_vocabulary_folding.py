@@ -37,6 +37,7 @@ import audit
 import curator_cache
 import db
 import library_scan
+import models
 import proposal_engine
 import vocabulary_service
 from db import engine
@@ -57,7 +58,13 @@ FOLDING_DROPS = {
     LOWERED: ("Crypt",),
 }
 
-_TABLES = ("system", "maker")
+# Children before parents, and EVERY table `suggest()` reads: a folder row is a
+# WITNESS now (Mf-hjl5 rebuilds the walk from cached rows), so one left behind by a
+# test would be a drop the next test never seeded. The order is the truncation order.
+_TABLES = (
+    "project_asset", "assetfile", "curator_measure", "project", "asset", "folder",
+    "system", "maker",
+)
 
 
 @pytest.fixture(autouse=True)
@@ -80,6 +87,13 @@ def _truncate() -> None:
     with Session(engine) as session:
         for table in _TABLES:
             session.execute(text(f"DELETE FROM {table}"))
+        # The whole-library suggestion marker is a settings fact, not a row: a run
+        # left marked by one test would tell the next one's empty queue that the
+        # Curator had already looked.
+        session.execute(
+            text("DELETE FROM appconfig WHERE key = :key"),
+            {"key": vocabulary_service.SUGGESTION_RUN_KEY},
+        )
         session.commit()
 
 
@@ -98,10 +112,37 @@ def _drop(root: Path, maker: str, product: str) -> None:
     (folder / "model.stl").write_text("solid\n", encoding="utf-8")
 
 
+def _cache_the_tree(root: Path) -> None:
+    """Write the seeded directories down as the rows a scan leaves behind.
+
+    `suggest()` reads CACHED FACTS (Mf-hjl5): the walk is rebuilt from the folder
+    tree, the managed asset paths and the Curator's own measured rows, so a run lists
+    no directory and cannot re-peek an archive. This module seeds a real tree for the
+    readers that still walk one; the rows make the same tree visible to the cached
+    reader. No assertion here changes.
+    """
+    with Session(engine) as session:
+        known = {
+            path for (path,) in session.execute(
+                text("SELECT storage_path FROM folder WHERE storage_path IS NOT NULL")
+            ).fetchall()
+        }
+        for path in sorted(root.rglob("*")):
+            if not path.is_dir():
+                continue
+            rel = path.relative_to(root).as_posix()
+            if rel in known:
+                continue
+            known.add(rel)
+            session.add(models.Folder(name=path.name, storage_path=rel))
+        session.commit()
+
+
 def _folding_tree(root: Path) -> Path:
     for maker, products in FOLDING_DROPS.items():
         for product in products:
             _drop(root, maker, product)
+    _cache_the_tree(root)
     return root
 
 

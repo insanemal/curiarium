@@ -4,6 +4,69 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.27.0] — 2026-12-13
+
+`Mf-hjl5` — **Makers & Systems had no way to ask for suggestions.** `GET
+/curator/vocabulary/suggest` computes nothing: the queue only populated when something
+POSTed the endpoint, which until now was a human with `curl`. A fresh install opened the
+queue to "nothing suggested", which reads as "the Curator found nothing" rather than "you
+have not asked it yet" — the same class of lie as an empty placement scope that does not
+say which empty it is. There are now three answers instead of one, and they are different
+facts: a **`vocabulary-suggest` operation** (CONTRIBUTE, `NO_UNDO_WORKFLOWS`, one step,
+`declared_paths` = the scope) that a contributor can start from the queue with "Find
+makers and systems"; a durable whole-library completion marker in the one settings row
+`curator.suggestion_run`, surfaced to the client as `suggestion_run` and never written by
+a scoped run; and **two sentences** where there used to be one — "The Curator has not
+completed a whole-library suggestion run yet." beside the action, and "The Curator has
+looked; no suggestions are waiting." when a run finished and proposed nothing. The marker
+is `{"completed_at": <iso8601>}` and nothing else; a row that will not parse reads as
+UNRUN, because a malformed blob cannot mean a run finished and a read-only screen must
+not 500 over it.
+
+The run reads **cached facts only**. `vocabulary_service._cached_levels` rebuilds the
+exact records `proposal_engine.scan_levels` produces — same depth bound (`"."` is the
+root, depth 3), same `(name.casefold(), name, kind)` entry order, same path order — from
+the folder tree, the managed asset and supporting-file paths, and the Curator's own
+`curator_measure` rows, so a suggestion lists no directory, reads no document and opens
+no archive. The witness rule is the one mount import already keeps: `Asset.source_path IS
+NULL` is managed content, and a row that merely points out of the library is not evidence
+about this one. The cost is stated on the screen, not just here: "Reads cached folder,
+file and project names. It does not scan storage or open archives." The proof is a golden
+input whose live directory, document and archive readers all raise — `scan_levels`,
+`read_dir`, `_read_text_suggestions`, `_pdf_suggestions` and `open_archive` — so an
+uncached tree cannot quietly become sufficient again, and it pins the parts that are easy
+to lose: hidden and app-owned names are invisible, a mount reference is not a witness, an
+archive counted in both `asset` and `curator_measure` is one entry, and a drop's `.zip`
+twin does not become a sixth drop.
+
+**A finished Curator pass asks for one.** `operations_runner._curator_after_finish` now
+submits exactly one suggestion run per FINAL pass, at that pass's own scope, submitted by
+`system`, keyed deterministically on the pass id — so a repeated terminal delivery is the
+same row and the next pass is a new one. Two things are deliberately excluded: an
+EXHAUSTED pass (it submits its continuation and returns, because a suggestion drawn from
+a half-seen library proposes half a library) and a pass that did not end `done`. A hook
+that fails is logged and the pass is untouched, which is asserted rather than assumed:
+the finished row is still `done` with its step result byte-identical. And the failure is
+real spend avoided — this is why the marker is a marker and not a re-walk.
+
+**Also recorded, and deliberate.** Three test fixtures that seeded a bare directory tree
+now seed the folder rows a scan leaves behind (`_cache_the_tree` in the service suite,
+`_cache_the_dirs` in the routes suite, the same block in the folding and signpost
+suites): the assertions are unchanged, and the seed had to follow the input contract the
+golden test pins. The pinned `WORKFLOWS`/`WORKFLOW_LEVELS` enumerations in four suites and
+`docs/PERMISSIONS.md` gained the new workflow row, and the OpenAPI fixture was
+regenerated. The in-flight `useOperationRun.ts` change from the interrupted run was
+**reverted** to the contract the other three operation doors pin: a double click posts
+twice with ONE idempotency key and the server answers the operation the first click
+queued. Only the key ROTATION on a terminal reset was kept, because a second suggestion
+run from the same mount is a new intent and the old "one key per mount" would have made
+it answer the first run forever.
+
+**No schema change: schema stays 22, no migration.** No new route either: the queue's
+existing `POST /curator/vocabulary/suggest` is what the operation's step body calls, so a
+run asked for by a person and a run asked for by a pass are the same code path. Product
+version 6.27.0 across the source and its four mirrors.
+
 ## [6.26.0] — 2026-12-13
 
 `Mf-gy8w` — **model previews were drawn Y-up while the printing ecosystem exports Z-up,**

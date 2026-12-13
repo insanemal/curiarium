@@ -30,7 +30,13 @@ import vocabulary_service
 from db import engine
 from migrations import run_migrations
 
-_TABLES = ("system", "maker")
+# Children before parents, and EVERY table `suggest()` reads: a folder row is a
+# WITNESS now (Mf-hjl5 rebuilds the walk from cached rows), so one left behind by a
+# test would be a drop the next test never seeded. The order is the truncation order.
+_TABLES = (
+    "project_asset", "assetfile", "curator_measure", "project", "asset", "folder",
+    "system", "maker",
+)
 
 
 @pytest.fixture(autouse=True)
@@ -53,6 +59,13 @@ def _truncate() -> None:
     with Session(engine) as session:
         for table in _TABLES:
             session.execute(text(f"DELETE FROM {table}"))
+        # The whole-library suggestion marker is a settings fact, not a row: a run
+        # left marked by one test would tell the next one's empty queue that the
+        # Curator had already looked.
+        session.execute(
+            text("DELETE FROM appconfig WHERE key = :key"),
+            {"key": vocabulary_service.SUGGESTION_RUN_KEY},
+        )
         session.commit()
 
 
@@ -73,10 +86,33 @@ def _headers(client: TestClient) -> dict:
 
 
 def _write_drops(root: Path, names: list[str]) -> None:
+    """Seed drops on disk AND as the folder rows a scan leaves behind.
+
+    `suggest()` reads CACHED FACTS since Mf-hjl5: the walk is rebuilt from the folder
+    tree, the managed asset paths and the Curator's own measured rows, so a run lists
+    no directory. These tests keep seeding the disk because the engine's own walk and
+    the placement preview still read one; the rows make the same tree visible to the
+    cached reader. No assertion here changes.
+    """
     for name in names:
         folder = root / name
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "model.stl").write_text("solid\n", encoding="utf-8")
+    with Session(engine) as session:
+        known = {
+            path for (path,) in session.execute(
+                text("SELECT storage_path FROM folder WHERE storage_path IS NOT NULL")
+            ).fetchall()
+        }
+        for path in sorted(root.rglob("*")):
+            if not path.is_dir():
+                continue
+            rel = path.relative_to(root).as_posix()
+            if rel in known:
+                continue
+            known.add(rel)
+            session.add(models.Folder(name=path.name, storage_path=rel))
+        session.commit()
 
 
 def test_a_part_word_tail_never_becomes_the_suggested_name() -> None:

@@ -1,7 +1,24 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
+const operationsApi = vi.hoisted(() => ({
+  planOperation: vi.fn(),
+  submitOperation: vi.fn(),
+  getOperation: vi.fn(),
+  undoOperation: vi.fn(),
+  listOperations: vi.fn(),
+}));
+vi.mock("../../lib/api/operations", async importOriginal => ({
+  ...(await importOriginal<typeof import("../../lib/api/operations")>()),
+  planOperation: operationsApi.planOperation,
+  submitOperation: operationsApi.submitOperation,
+  getOperation: operationsApi.getOperation,
+  undoOperation: operationsApi.undoOperation,
+  listOperations: operationsApi.listOperations,
+}));
+
+import type { OperationPlan } from "../../lib/api/operations";
 import type {
   VocabularyList,
   VocabularyRow,
@@ -66,6 +83,39 @@ const LIST: VocabularyList = {
   counts: { suggested: 3, confirmed: 0, rejected: 0 },
 };
 
+function emptyList(completedAt: string | null): VocabularyList {
+  return {
+    revision: "r1",
+    makers: [],
+    systems: [],
+    counts: { suggested: 0, confirmed: 0, rejected: 0 },
+    suggestion_run: completedAt === null ? null : { completed_at: completedAt },
+  } as VocabularyList;
+}
+
+const SUGGESTION_PLAN: OperationPlan = {
+  plan_id: "plan-vocabulary-1",
+  workflow: "vocabulary-suggest",
+  target: "",
+  steps: [{ index: 0, op: "vocabulary-suggest", summary: "find makers and systems" }],
+  review: {
+    workflow: "vocabulary-suggest",
+    target: "",
+    moves: 0,
+    creates: 0,
+    adopts: 0,
+    deletes: 0,
+    members: 0,
+    groups: [],
+    cover: null,
+    excluded: [],
+    existing_project_id: null,
+    existing_project_name: null,
+    move_list: [],
+    projects: [],
+  },
+};
+
 function makeState(overrides: Partial<VocabularyState> = {}): VocabularyState {
   return {
     list: LIST,
@@ -123,6 +173,13 @@ afterEach(() => {
  * about the QUEUE, so an empty pair list is the whole answer it needs.
  */
 beforeEach(() => {
+  operationsApi.planOperation.mockReset();
+  operationsApi.submitOperation.mockReset();
+  operationsApi.getOperation.mockReset();
+  operationsApi.undoOperation.mockReset();
+  operationsApi.listOperations.mockReset();
+  operationsApi.planOperation.mockResolvedValue(SUGGESTION_PLAN);
+  operationsApi.listOperations.mockResolvedValue([]);
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => ({
@@ -371,5 +428,86 @@ describe("VocabularyReviewView", () => {
 
     expect(screen.getByRole("alert").textContent).toContain("The batch was refused.");
     expect(screen.getByText("Grimhollow Forge")).toBeTruthy();
+  });
+
+  it("distinguishes a library that has not had a suggestion run", () => {
+    renderView(makeState({ list: emptyList(null) }));
+
+    expect(
+      screen.getByText("The Curator has not completed a whole-library suggestion run yet."),
+    ).toBeTruthy();
+    expect(screen.queryByText("The Curator has looked; no suggestions are waiting.")).toBeNull();
+  });
+
+  it("distinguishes a completed suggestion run with nothing waiting", () => {
+    renderView(makeState({ list: emptyList("2026-01-01T00:00:00Z") }));
+
+    expect(screen.getByText("The Curator has looked; no suggestions are waiting.")).toBeTruthy();
+    expect(
+      screen.queryByText("The Curator has not completed a whole-library suggestion run yet."),
+    ).toBeNull();
+  });
+
+  it("shows the five guide lines in order, with placement linked to projects", () => {
+    renderView(makeState({ list: emptyList("2026-01-01T00:00:00Z") }), false);
+
+    const lines = [
+      "Scan the library.",
+      "The Curator measures it.",
+      "Suggestions appear here.",
+      "Confirm makers and systems.",
+      "Move projects under their makers",
+    ].map(line => screen.getByText(line));
+    for (let index = 0; index < lines.length - 1; index += 1) {
+      expect(
+        lines[index].compareDocumentPosition(lines[index + 1]) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
+    const placement = screen.getByRole("link", { name: "Move projects under their makers" });
+    expect(placement.getAttribute("href")).toBe("/projects");
+    expect(lines[4].contains(placement)).toBe(true);
+  });
+
+  it("offers one suggestion operation with its cached-only cost", async () => {
+    renderView(makeState({ list: emptyList(null) }));
+
+    expect(
+      screen.getByText(
+        "Reads cached folder, file and project names. It does not scan storage or open archives.",
+      ),
+    ).toBeTruthy();
+    const action = screen.getAllByRole("button", { name: "Find makers and systems" });
+    expect(action).toHaveLength(1);
+    fireEvent.click(action[0]);
+
+    await waitFor(() =>
+      expect(operationsApi.planOperation).toHaveBeenCalledWith({
+        workflow: "vocabulary-suggest",
+        target: "",
+        params: {},
+      }),
+    );
+  });
+
+  it("keeps the viewer's healthy copy and guide without operation reads or action", () => {
+    renderView(makeState({ list: emptyList("2026-01-01T00:00:00Z") }), false);
+
+    expect(screen.getByText("The Curator has looked; no suggestions are waiting.")).toBeTruthy();
+    expect(screen.getByText("Scan the library.")).toBeTruthy();
+    expect(screen.getByText("Move projects under their makers")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Find makers and systems" })).toBeNull();
+    expect(operationsApi.planOperation).not.toHaveBeenCalled();
+    expect(operationsApi.listOperations).not.toHaveBeenCalled();
+  });
+
+  it("counts the currently waiting rows rather than an operation's added count", () => {
+    const list = {
+      ...LIST,
+      counts: { ...LIST.counts, suggested: 41 },
+      suggestion_run: { completed_at: "2026-01-01T00:00:00Z" },
+    } as VocabularyList;
+    const { container } = renderView(makeState({ list }));
+
+    expect(container.querySelector(".review-queue-count")?.textContent).toBe("3 awaiting");
   });
 });

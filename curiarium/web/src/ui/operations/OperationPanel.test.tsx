@@ -989,6 +989,27 @@ describe("OperationPanel: every plan ends in exactly one outcome", () => {
       },
       outcome: "action",
     },
+    {
+      // A suggestion run's plan carries no COUNT: whether anything is proposed is
+      // the run's own answer, computed once from the cached rows. So the door ends
+      // in its action whatever the zeroes say - a "nothing" outcome here would be a
+      // promise the plan cannot keep, and the run is cheap by contract.
+      name: "vocabulary-suggest",
+      label: "Find makers and systems",
+      workflow: "vocabulary-suggest",
+      review: {
+        workflow: "vocabulary-suggest",
+        target: "",
+        moves: 0,
+        creates: 0,
+        members: 0,
+        projects: [],
+        move_list: [],
+        existing_project_id: null,
+        existing_project_name: null,
+      },
+      outcome: "action",
+    },
   ];
 
   it.each(CASES)("ends in exactly one outcome: $name", async testCase => {

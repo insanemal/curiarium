@@ -1267,6 +1267,7 @@ def test_the_deleted_route_is_reconciled_in_every_count() -> None:
         "enrich",
         "regenerate-thumbs",
         "curator-measure",
+        "vocabulary-suggest",
     )
     assert operations_service.WORKFLOW_LEVELS["extract-and-create"] == permissions.CONTRIBUTE
 

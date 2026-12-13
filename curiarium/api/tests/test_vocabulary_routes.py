@@ -24,6 +24,7 @@ import curator_cache
 import db
 import library_scan
 import main
+import models
 import proposal_engine
 import vocabulary_service
 from db import engine
@@ -59,20 +60,24 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 def _clean() -> None:
     with Session(engine) as session:
-        # `system` BEFORE `maker`: `system.maker_id` references it, so the child
-        # rows have to go first and a fixture that forgets breaks the teardown.
-        # `curator_measure` goes too: a cached row one test seeded is a fact the next
-        # test's impact answer would be computed against, and this file's proposal
-        # tests are exactly what reads it.
-        for table in ("system", "maker", "curator_measure"):
+        # Children before parents. Every table `suggest()` reads is cleared, not just
+        # the vocabulary rows: a cached `curator_measure` row is a fact the next test's
+        # impact answer is computed against, and since Mf-hjl5 a `folder` row is a
+        # WITNESS - `_cached_levels` rebuilds the walk from cached rows, so one left
+        # behind is a drop the next test never seeded.
+        for table in (
+            "project_asset", "assetfile", "curator_measure", "project", "asset",
+            "folder", "system", "maker",
+        ):
             session.execute(text(f"DELETE FROM {table}"))
         # A refused PAIR is a settings fact rather than a row, so it is not covered by
         # the tables above: a refusal left behind by one test would silently filter the
         # next one's proposals.
-        session.execute(
-            text("DELETE FROM appconfig WHERE key = :key"),
-            {"key": vocabulary_service.REJECTED_PAIRS_KEY},
-        )
+        for key in (vocabulary_service.REJECTED_PAIRS_KEY, "curator.suggestion_run"):
+            session.execute(
+                text("DELETE FROM appconfig WHERE key = :key"),
+                {"key": key},
+            )
         session.commit()
 
 
@@ -211,12 +216,56 @@ def test_undoing_an_unknown_batch_is_a_404_naming_the_window(client: TestClient)
     assert "retention" in response.json()["detail"]
 
 
+def _cache_the_dirs(rel_dir: str) -> None:
+    """Write the seeded folder down as the row a scan leaves, so it is CACHED fact.
+
+    A suggestion run reads rows (Mf-hjl5), not the disk: `_cached_levels` rebuilds the
+    walk from the folder tree, the managed asset paths and the Curator's own measured
+    rows. The tests that seed a real tree do it because they also assert against
+    features that DO look at it, so this helper is what makes one seeded tree visible
+    to both readers. It adds no assertion and relaxes none.
+    """
+    with Session(engine) as session:
+        known = {
+            path for (path,) in session.execute(
+                text("SELECT storage_path FROM folder WHERE storage_path IS NOT NULL")
+            ).fetchall()
+        }
+        parts = [part for part in rel_dir.strip("/").split("/") if part]
+        # Deepest first, so the folder the test seeded is written and its ancestors
+        # follow it - a scan records the whole path, and `_cached_levels` reads the
+        # tree from those rows rather than from the disk.
+        for depth in range(len(parts), 0, -1):
+            rel = "/".join(parts[:depth])
+            if rel in known:
+                continue
+            known.add(rel)
+            session.add(models.Folder(name=parts[depth - 1], storage_path=rel))
+        session.commit()
+
+
 def test_a_suggestion_run_reports_what_it_added(client: TestClient) -> None:
     storage = Path(db.STORAGE)
     for index in range(3):
         folder = storage / "import" / f"{KESTREL} - Drop {index}"
         folder.mkdir(parents=True)
         (folder / "model.stl").write_text("solid\n", encoding="utf-8")
+        _cache_the_dirs(f"import/{KESTREL} - Drop {index}")
+    # The helper writes the drop and its ancestors and NOTHING else: a malformed row
+    # would be a fabricated witness for the rest of the process, and the run below
+    # would then be answering a tree nobody seeded.
+    with Session(engine) as session:
+        seeded = {
+            path for (path,) in session.execute(
+                text("SELECT storage_path FROM folder")
+            ).fetchall()
+        }
+    assert seeded == {
+        "import",
+        f"import/{KESTREL} - Drop 0",
+        f"import/{KESTREL} - Drop 1",
+        f"import/{KESTREL} - Drop 2",
+    }
 
     response = client.post(
         "/curator/vocabulary/suggest", json={"path": ""}, headers=headers(client)
@@ -425,3 +474,69 @@ def test_the_proposals_are_computed_without_walking_the_library(
     pairs = _proposals(client)
     assert [pair["kind"] for pair in pairs] == ["maker"]
     assert pairs[0]["would_move"] == 6, "the impact seam reads cached facts only"
+
+
+# --- durable suggestion-run state (Mf-hjl5) ----------------------------------
+
+
+def _stored_suggestion_run() -> str | None:
+    with Session(engine) as session:
+        row = session.execute(
+            text("SELECT value FROM appconfig WHERE key = 'curator.suggestion_run'")
+        ).first()
+    return None if row is None else row[0]
+
+
+def test_a_whole_root_suggestion_run_is_durable_and_malformed_state_reads_as_unrun(
+    client: TestClient,
+) -> None:
+    """Even an empty whole-root run happened; its one small AppConfig marker survives."""
+    response = client.post(
+        "/curator/vocabulary/suggest", json={"path": ""}, headers=headers(client)
+    )
+    assert response.status_code == 200, response.text
+
+    stored = _stored_suggestion_run()
+    assert stored is not None, "a whole-root run must persist curator.suggestion_run in AppConfig"
+    marker = json.loads(stored)
+    assert set(marker) == {"completed_at"}
+    assert isinstance(marker["completed_at"], str) and marker["completed_at"]
+
+    queue = client.get("/curator/vocabulary", headers=headers(client))
+    assert queue.status_code == 200, queue.text
+    assert queue.json()["suggestion_run"] == marker
+
+    with Session(engine) as session:
+        session.execute(
+            text("UPDATE appconfig SET value = '{not json' WHERE key = 'curator.suggestion_run'")
+        )
+        session.commit()
+    malformed = client.get("/curator/vocabulary", headers=headers(client))
+    assert malformed.status_code == 200, malformed.text
+    assert malformed.json()["suggestion_run"] is None
+
+
+def test_scoped_and_failed_suggestion_runs_leave_no_completion_marker(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    Path(db.STORAGE, "import").mkdir()
+    scoped = client.post(
+        "/curator/vocabulary/suggest", json={"path": "import"}, headers=headers(client)
+    )
+    assert scoped.status_code == 200, scoped.text
+    assert _stored_suggestion_run() is None
+    queue = client.get("/curator/vocabulary", headers=headers(client))
+    assert queue.status_code == 200, queue.text
+    assert queue.json()["suggestion_run"] is None
+
+    def explode(*_args, **_kwargs):
+        raise RuntimeError("cached suggestion input failed")
+
+    monkeypatch.setattr(proposal_engine, "maker_vocabulary", explode)
+    with pytest.raises(RuntimeError, match="cached suggestion input failed"):
+        client.post("/curator/vocabulary/suggest", json={}, headers=headers(client))
+
+    assert _stored_suggestion_run() is None
+    after_failure = client.get("/curator/vocabulary", headers=headers(client))
+    assert after_failure.status_code == 200, after_failure.text
+    assert after_failure.json()["suggestion_run"] is None

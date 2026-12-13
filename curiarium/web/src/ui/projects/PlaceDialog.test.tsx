@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 // The panel reads and writes the domain module directly, so the mock lives
 // there. The original is spread back so every other export keeps working - the
@@ -21,6 +21,18 @@ vi.mock("../../lib/api/operations", async importOriginal => ({
   listOperations: operationsApi.listOperations,
 }));
 
+const vocabularyApi = vi.hoisted(() => ({
+  fetchVocabulary: vi.fn(),
+  decideVocabulary: vi.fn(),
+  undoVocabulary: vi.fn(),
+}));
+vi.mock("../../lib/api/vocabulary", async importOriginal => ({
+  ...(await importOriginal<typeof import("../../lib/api/vocabulary")>()),
+  fetchVocabulary: vocabularyApi.fetchVocabulary,
+  decideVocabulary: vocabularyApi.decideVocabulary,
+  undoVocabulary: vocabularyApi.undoVocabulary,
+}));
+
 import {
   planOperation,
   type OperationPlan,
@@ -28,9 +40,15 @@ import {
   type OperationReview as Review,
 } from "../../lib/api/operations";
 import type { Project } from "../../lib/api/projects";
+import {
+  fetchVocabulary,
+  type VocabularyList,
+  type VocabularyRow,
+} from "../../lib/api/vocabulary";
 import PlaceDialog, { placeTargetFor } from "./PlaceDialog";
 
 const planOperationMock = vi.mocked(planOperation);
+const fetchVocabularyMock = vi.mocked(fetchVocabulary);
 
 /** The placement half a relocate review carries, defaulted so a case states only
  *  the number it is about. */
@@ -81,10 +99,57 @@ function makePlan(overrides: Partial<OperationPlan> = {}): OperationPlan {
   };
 }
 
+function makeVocabulary(statuses: Array<VocabularyRow["status"]>): VocabularyList {
+  const makers: VocabularyRow[] = statuses.map((status, index) => {
+    const name = `Maker ${index + 1}`;
+    return {
+      id: index + 1,
+      kind: "maker",
+      name,
+      canonical_name: name,
+      aliases: [],
+      status,
+      evidence: [],
+      witness_rows: 1,
+      maker: null,
+      decided_by: null,
+      decided_at: null,
+      impact: { kind: "maker", name, rows: 1, moves: 1, bytes: 1 },
+      signpost: {
+        points: 0,
+        ends_with: null,
+        starts_with: null,
+        part_words: [],
+        operator_words: [],
+        category: false,
+      },
+    };
+  });
+  return {
+    revision: "r1",
+    makers,
+    systems: [],
+    counts: {
+      suggested: makers.filter(row => row.status === "suggested").length,
+      confirmed: makers.filter(row => row.status === "confirmed").length,
+      rejected: makers.filter(row => row.status === "rejected").length,
+    },
+  };
+}
+
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(res => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
 beforeEach(() => {
   vi.resetAllMocks();
   planOperationMock.mockResolvedValue(makePlan());
   operationsApi.listOperations.mockResolvedValue([]);
+  fetchVocabularyMock.mockResolvedValue(makeVocabulary(["confirmed"]));
 });
 
 afterEach(cleanup);
@@ -143,6 +208,97 @@ describe("PlaceDialog", () => {
     expect(container.querySelector("[data-place-no-action-reason]")?.textContent).toBe(
       nothingReason,
     );
+  });
+
+  it("gates relocate planning behind a confirmed maker", async () => {
+    fetchVocabularyMock.mockResolvedValue(makeVocabulary(["suggested", "rejected"]));
+
+    render(<PlaceDialog target="" canContribute onClose={vi.fn()} />);
+
+    expect(await screen.findByText("Confirm makers first.")).toBeTruthy();
+    const link = screen.getByRole("link", { name: "Confirm makers first." });
+    expect(link.getAttribute("href")).toBe("/review/vocabulary");
+    expect(fetchVocabularyMock).toHaveBeenCalledTimes(1);
+    expect(planOperationMock).not.toHaveBeenCalled();
+    expect(operationsApi.listOperations).not.toHaveBeenCalled();
+    expect(operationsApi.submitOperation).not.toHaveBeenCalled();
+  });
+
+  it("retains ordinary relocate planning when a maker is confirmed", async () => {
+    planOperationMock.mockResolvedValue(
+      makePlan({
+        review: makeReview({
+          moves: 1,
+          members: 1,
+          placement: makePlacement({ moves: 1, folders: ["Maker 1"] }),
+        }),
+      }),
+    );
+
+    render(<PlaceDialog target="" canContribute onClose={vi.fn()} />);
+
+    await screen.findByRole("button", { name: "Move 1 project under 1 folder" });
+    expect(fetchVocabularyMock).toHaveBeenCalledTimes(1);
+    expect(planOperationMock).toHaveBeenCalledWith({
+      workflow: "relocate",
+      target: "",
+      params: {},
+    });
+  });
+
+  it("waits for the maker preflight before any relocate lookup or plan", async () => {
+    const read = deferred<VocabularyList>();
+    fetchVocabularyMock.mockReturnValue(read.promise);
+
+    render(<PlaceDialog target="" canContribute onClose={vi.fn()} />);
+
+    expect(screen.queryByRole("button", { name: /Move .* under/ })).toBeNull();
+    expect(planOperationMock).not.toHaveBeenCalled();
+    expect(operationsApi.listOperations).not.toHaveBeenCalled();
+
+    read.resolve(makeVocabulary([]));
+    expect(await screen.findByText("Confirm makers first.")).toBeTruthy();
+  });
+
+  it("shows a maker-read failure and retries the preflight before planning", async () => {
+    fetchVocabularyMock
+      .mockRejectedValueOnce(new Error("The vocabulary queue is unavailable."))
+      .mockResolvedValueOnce(makeVocabulary(["confirmed"]));
+    planOperationMock.mockResolvedValue(
+      makePlan({
+        review: makeReview({
+          moves: 1,
+          members: 1,
+          placement: makePlacement({ moves: 1, folders: ["Maker 1"] }),
+        }),
+      }),
+    );
+
+    render(<PlaceDialog target="" canContribute onClose={vi.fn()} />);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("The vocabulary queue is unavailable.");
+    expect(planOperationMock).not.toHaveBeenCalled();
+    expect(operationsApi.listOperations).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+    await screen.findByRole("button", { name: "Move 1 project under 1 folder" });
+    expect(fetchVocabularyMock).toHaveBeenCalledTimes(2);
+    expect(planOperationMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("issues no vocabulary or operation reads for a viewer", async () => {
+    render(<PlaceDialog target="" canContribute={false} onClose={vi.fn()} />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(fetchVocabularyMock).not.toHaveBeenCalled();
+    expect(vocabularyApi.decideVocabulary).not.toHaveBeenCalled();
+    expect(vocabularyApi.undoVocabulary).not.toHaveBeenCalled();
+    expect(planOperationMock).not.toHaveBeenCalled();
+    expect(operationsApi.listOperations).not.toHaveBeenCalled();
+    expect(operationsApi.submitOperation).not.toHaveBeenCalled();
   });
 
   it("reads the placement root off the bundle marker, and null from anything unusable", () => {

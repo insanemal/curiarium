@@ -74,6 +74,9 @@ export type VocabularyList = {
   makers: VocabularyRow[];
   systems: VocabularyRow[];
   counts: { suggested: number; confirmed: number; rejected: number };
+  /** The last completed whole-library suggestion pass, or null before one.
+   *  Optional while older servers and cached fixtures predate the marker. */
+  suggestion_run?: { completed_at: string } | null;
 };
 
 /** One pair of suggested names that look like the same name, and what merging

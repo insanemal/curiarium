@@ -1731,7 +1731,7 @@ describe("OPERATION_WORKFLOWS", () => {
     // whose rows cannot be found.
     expect(OPERATION_WORKFLOWS).toContain("mount-import");
     expect(OPERATION_WORKFLOWS).toContain("relocate");
-    expect(OPERATION_WORKFLOWS).toHaveLength(12);
+    expect(OPERATION_WORKFLOWS).toHaveLength(13);
     expect(new Set(OPERATION_WORKFLOWS).size).toBe(OPERATION_WORKFLOWS.length);
     for (const workflow of OPERATION_WORKFLOWS) {
       expect(workflowLabel(workflow)).not.toBe(workflow);
@@ -1912,6 +1912,61 @@ describe("queueSummary / emptyQueueLine", () => {
   it("tells a filtered empty page from an empty ledger", () => {
     expect(emptyQueueLine(true)).toBe("No operations match these filters.");
     expect(emptyQueueLine(false)).toBe("No operations yet.");
+  });
+});
+
+describe("vocabulary-suggest", () => {
+  it("names the action, filter and active work without leaking the workflow key", () => {
+    expect(actionLabel("vocabulary-suggest", review({ workflow: "vocabulary-suggest" }))).toBe(
+      "Find makers and systems",
+    );
+    expect(workflowLabel("vocabulary-suggest")).toBe("Find makers and systems");
+    expect(OPERATION_WORKFLOWS).toContain("vocabulary-suggest");
+    expect(workChipVerb("vocabulary-suggest")).toBe("Finding makers and systems");
+    expect(stateLine("vocabulary-suggest", "queued")).toBe("The suggestion run is queued.");
+  });
+
+  it("narrates the step and reports newly added suggestions, not a waiting total", () => {
+    expect(operationStatusLine(step("vocabulary-suggest", "running"))).toBe(
+      "finding makers and systems\u2026",
+    );
+    // The step result is the PRODUCTION shape: `vocabulary_service.suggest`
+    // returns `{suggested, revision}`, and the count is `suggested`. Mutation:
+    // read a key the server never sends and every real run renders the
+    // "without a report" fallback - the one line that says what turned up.
+    const operation = makeOperation({
+      workflow: "vocabulary-suggest",
+      steps: [
+        {
+          ...step("vocabulary-suggest", "done"),
+          result: { suggested: 3, revision: "f".repeat(64) },
+        },
+      ],
+    });
+    expect(doneLine("vocabulary-suggest", operation, null)).toBe("3 new suggestions");
+    expect(resultLine(queueRows([operation])[0])).toBe("3 new suggestions");
+    // A run that found nothing is a REPORT of nothing, not a missing report.
+    const empty = makeOperation({
+      workflow: "vocabulary-suggest",
+      steps: [
+        {
+          ...step("vocabulary-suggest", "done"),
+          result: { suggested: 0, revision: "f".repeat(64) },
+        },
+      ],
+    });
+    expect(doneLine("vocabulary-suggest", empty, null)).toBe("0 new suggestions");
+    expect(
+      doneLine("vocabulary-suggest", makeOperation({ workflow: "vocabulary-suggest" }), null),
+    ).toBe("Done: the suggestion run finished without a report.");
+  });
+
+  it("offers no undo even if a row incorrectly advertises one", () => {
+    const row = queueRows([
+      makeOperation({ workflow: "vocabulary-suggest", status: "done", undo_state: "available" }),
+    ])[0];
+    expect(rowAction(row, true)).toBeNull();
+    expect(rowAction(row, false)).toBeNull();
   });
 });
 

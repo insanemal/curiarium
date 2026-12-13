@@ -320,6 +320,75 @@ describe("useOperationRun submit", () => {
     expect(result.current.operation?.id).toBe("op-7");
   });
 
+  it("replays the one key when two clicks land in the same tick", async () => {
+    // The double-click guard is the KEY, not a dropped click: both submits carry
+    // the same idempotency key, so the server answers the operation the first
+    // one queued. `SplitAndCreatePanel`/`ExtractAndCreatePanel`/`AdoptGrownParts`
+    // pin the same contract at the door, and a client-side lock would make this
+    // one door behave differently from the others.
+    const submission = deferred<Operation>();
+    submitOperationMock.mockReturnValue(submission.promise);
+    const { result } = renderRun();
+    await waitFor(() => expect(result.current.plan).not.toBeNull());
+
+    await act(async () => {
+      const first = result.current.submit();
+      const second = result.current.submit();
+      submission.resolve(makeOperation());
+      await Promise.all([first, second]);
+    });
+
+    const keys = submitOperationMock.mock.calls.map(([input]) => input.idempotencyKey);
+    expect(keys).toHaveLength(2);
+    expect(new Set(keys).size).toBe(1);
+    expect(result.current.operation?.id).toBe("op-7");
+    expect(result.current.busy).toBe(false);
+  });
+
+  it("reuses the same key when a failed submit is retried before reset", async () => {
+    submitOperationMock
+      .mockRejectedValueOnce(new Error("try again"))
+      .mockResolvedValueOnce(makeOperation({ status: "done" }));
+    const { result } = renderRun();
+    await waitFor(() => expect(result.current.plan).not.toBeNull());
+
+    await act(async () => {
+      await result.current.submit();
+    });
+    expect(result.current.submitFailure).toBe("try again");
+    await act(async () => {
+      await result.current.submit();
+    });
+
+    const keys = submitOperationMock.mock.calls.map(([input]) => input.idempotencyKey);
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).toBe(keys[0]);
+    expect(result.current.operation?.id).toBe("op-7");
+  });
+
+  it("rotates the key for an intentional new run after a terminal reset", async () => {
+    submitOperationMock
+      .mockResolvedValueOnce(makeOperation({ id: "op-7", status: "done" }))
+      .mockResolvedValueOnce(makeOperation({ id: "op-8", status: "done" }));
+    const { result } = renderRun();
+    await waitFor(() => expect(result.current.plan).not.toBeNull());
+
+    await act(async () => {
+      await result.current.submit();
+    });
+    expect(result.current.terminal).toBe(true);
+    act(() => result.current.reset());
+    expect(result.current.operation).toBeNull();
+    await act(async () => {
+      await result.current.submit();
+    });
+
+    const calls = submitOperationMock.mock.calls;
+    expect(calls).toHaveLength(2);
+    expect(calls[1][0].idempotencyKey).not.toBe(calls[0][0].idempotencyKey);
+    expect(result.current.operation?.id).toBe("op-8");
+  });
+
   it("shows the server's submit refusal verbatim", async () => {
     // Catches a submit refusal swallowed (a click that queues nothing and says
     // nothing): the server's sentence explains the stale plan to the operator.

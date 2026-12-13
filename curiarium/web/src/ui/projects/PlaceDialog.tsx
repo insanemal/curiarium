@@ -1,6 +1,9 @@
-import type { ReactElement } from "react";
+import React, { type ReactElement } from "react";
 
 import type { Project } from "../../lib/api/projects";
+import { fetchVocabulary, type VocabularyList } from "../../lib/api/vocabulary";
+import { reviewHref } from "../../lib/route";
+import Link from "../Link";
 import OperationPanel from "../operations/OperationPanel";
 import { PLACEMENT_ACTION_LABEL } from "../operations/operationView";
 import Dialog from "../primitives/Dialog";
@@ -33,7 +36,106 @@ type Props = {
  * the door does not exist for a viewer, and this dialog is never opened over
  * one.
  */
+/** The one fact this dialog needs before it plans anything: does this library
+ *  hold a CONFIRMED maker at all?
+ *
+ *  `relocate` moves files under maker folders, so on a library where nothing has
+ *  been confirmed the server's plan is a review of nothing: the operator reads a
+ *  dialog that offers an empty move and has to guess why. Asking the vocabulary
+ *  queue once is the cheap answer - one read of rows the screen beside it already
+ *  shows - and it turns the guess into a link to the screen that fixes it.
+ *
+ *  `reading` and `failed` are separate states, never "empty": a queue that could
+ *  not be read must not be rendered as a queue with nothing in it, or a network
+ *  failure would read as "you have no makers".
+ */
+type Preflight =
+  | { state: "reading" }
+  | { state: "failed"; message: string }
+  | { state: "none" }
+  | { state: "confirmed" };
+
+const PREFLIGHT_FALLBACK = "Failed to load the vocabulary queue";
+
+/** Whether this library has a maker placement can move files under. Confirmed
+ *  MAKERS only: a confirmed system names a folder shape, not a maker folder, and
+ *  a suggested maker is exactly the decision the server is not allowed to take. */
+function hasConfirmedMaker(list: VocabularyList): boolean {
+  return list.makers.some(row => row.status === "confirmed");
+}
+
 export default function PlaceDialog({ target, canContribute, onClose }: Props): ReactElement {
+  // A viewer reads nothing and plans nothing: the vocabulary read is a CONTRIBUTE
+  // door's preflight, and the host is expected not to mount this dialog over one.
+  const [preflight, setPreflight] = React.useState<Preflight>(
+    canContribute ? { state: "reading" } : { state: "confirmed" },
+  );
+  const [attempt, setAttempt] = React.useState(0);
+
+  React.useEffect(() => {
+    if (!canContribute) return undefined;
+    let live = true;
+    setPreflight({ state: "reading" });
+    void fetchVocabulary()
+      .then(list => {
+        if (!live) return;
+        setPreflight({ state: hasConfirmedMaker(list) ? "confirmed" : "none" });
+      })
+      .catch((err: unknown) => {
+        if (!live) return;
+        setPreflight({
+          state: "failed",
+          message: err instanceof Error && err.message ? err.message : PREFLIGHT_FALLBACK,
+        });
+      });
+    return () => {
+      live = false;
+    };
+  }, [canContribute, attempt]);
+
+  let body: React.ReactNode;
+  if (preflight.state !== "confirmed") {
+    // No plan is read until the answer is known: an operation panel mounted beside
+    // a failed or still-running preflight would queue a relocate the operator has
+    // not been told is empty.
+    body = (
+      <>
+        {preflight.state === "failed" && (
+          <div className="review-error" role="alert">
+            <p>{preflight.message}</p>
+            <button type="button" className="btn btn-secondary" onClick={() => setAttempt(n => n + 1)}>
+              Try again
+            </button>
+          </div>
+        )}
+        {preflight.state === "none" && (
+          <p className="flex flex-col gap-1">
+            <Link to={reviewHref("vocabulary")}>Confirm makers first.</Link>
+            <span className="text-muted">
+              Moving projects under their makers needs at least one confirmed maker. The
+              Curator proposes names; confirming one is your decision, and it is the step
+              this dialog moves files under.
+            </span>
+          </p>
+        )}
+        {preflight.state === "reading" && (
+          <p className="text-muted" aria-busy="true">
+            Checking this library's confirmed makers…
+          </p>
+        )}
+      </>
+    );
+  } else {
+    body = (
+      <OperationPanel
+        workflow="relocate"
+        target={target}
+        canContribute={canContribute}
+        dataPrefix="place"
+      />
+    );
+  }
+
   return (
     <Dialog
       labelledBy="place-dialog-title"
@@ -47,12 +149,7 @@ export default function PlaceDialog({ target, canContribute, onClose }: Props): 
         </button>
       }
     >
-      <OperationPanel
-        workflow="relocate"
-        target={target}
-        canContribute={canContribute}
-        dataPrefix="place"
-      />
+      {body}
     </Dialog>
   );
 }

@@ -477,8 +477,10 @@ def test_adopt_is_a_registry_workflow_whose_steps_a_client_cannot_author(
     # Twelve, since Mf-94h6 landed `relocate`: Mf-y2u3 had already landed
     # `library-scan`, the two ingest doors, the in-place `extract` and `enrich`,
     # Mf-ywky added `regenerate-thumbs`, the Curator pass added `curator-measure`,
-    # and Mf-94h6 adds `relocate`. `WORKFLOWS` is the set that RUNS, and a workflow
-    # added here without a planner is caught by its own suite.
+    # Mf-94h6 adds `relocate`, and Mf-hjl5 adds `vocabulary-suggest` (a person asks
+    # for it from the vocabulary screen; a finished Curator pass submits one).
+    # `WORKFLOWS` is the set that RUNS, and a workflow added here without a planner
+    # is caught by its own suite.
     assert set(operations_service.WORKFLOWS) == {
         "create-project",
         "split-and-create",
@@ -492,6 +494,7 @@ def test_adopt_is_a_registry_workflow_whose_steps_a_client_cannot_author(
         "enrich",
         "regenerate-thumbs",
         "curator-measure",
+        "vocabulary-suggest",
     }
 
     plan = plan_adopt(client, project_id)

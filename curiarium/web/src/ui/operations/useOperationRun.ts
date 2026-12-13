@@ -86,9 +86,8 @@ export type OperationRun = {
   /** Folds the run back; answers the server's body, or null when it refused/401. */
   undo: () => Promise<OperationUndo | null>;
   /** Puts the door back on its review after a finished run, so a trigger door can
-   *  offer its control again. The plan stays in hand (a submit re-computes it and
-   *  refuses a stale one with 409) and the mount's ONE idempotency key makes a
-   *  replay answer the operation this mount already queued, never a second one. */
+   *  offer its control again. The plan stays in hand. A terminal reset mints the
+   *  next run's idempotency key; retries before that reset replay the same key. */
   reset: () => void;
 };
 
@@ -138,12 +137,15 @@ export function useOperationRun(options: OperationRunOptions): OperationRun {
     undoFailureFallback,
   };
 
-  // ONE idempotency key per mount, minted on the first render and never again: a
-  // second mint would let a double-click queue a second operation, while a replay
-  // of this key answers the operation the first click already queued.
+  // One idempotency key per intended run. A duplicate click is NOT dropped: it
+  // replays this key, and the server answers the operation the first click
+  // already queued instead of a second one - the same safety, without a client
+  // side race. Only resetting a TERMINAL run mints the next run's key, because a
+  // second run from this mount (the extract door's second extract, a suggestion
+  // run asked for again after the list was read) is a new intent rather than a
+  // retry of the old one.
   const idempotencyKey = React.useRef<string>();
   if (!idempotencyKey.current) idempotencyKey.current = newIdempotencyKey();
-  const submitKey = idempotencyKey.current;
 
   // The params object is read through a ref, while only its serialisation is part
   // of the plan's key: a parent that builds a fresh `{ shape }` literal every
@@ -263,7 +265,10 @@ export function useOperationRun(options: OperationRunOptions): OperationRun {
     setBusy(true);
     setSubmitFailure(null);
     try {
-      const submitted = await submitOperation({ planId: plan.plan_id, idempotencyKey: submitKey });
+      const submitted = await submitOperation({
+        planId: plan.plan_id,
+        idempotencyKey: idempotencyKey.current!,
+      });
       changedReported.current = false;
       setOperation(submitted);
     } catch (err) {
@@ -316,6 +321,9 @@ export function useOperationRun(options: OperationRunOptions): OperationRun {
     // The ADOPTION is deliberately kept: a resumed row is the server's record, and
     // dropping it would let the door offer a confirm over a live operation.
     if (adoptedId.current !== null) return;
+    if (operation !== null && isTerminal(operation.status)) {
+      idempotencyKey.current = newIdempotencyKey();
+    }
     changedReported.current = false;
     setOperation(null);
     setSubmitFailure(null);

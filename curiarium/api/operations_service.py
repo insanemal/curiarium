@@ -134,6 +134,7 @@ WORKFLOWS = (
     "enrich",
     "regenerate-thumbs",
     "curator-measure",
+    "vocabulary-suggest",
 )
 
 # The two shapes a split can enact, and the one it defaults to.
@@ -188,6 +189,11 @@ WORKFLOW_LEVELS: dict[str, str] = {
     # The Curator pass removes nothing: it walks, reads, and writes only its own
     # cache/history rows. CONTRIBUTE by the owner's rubric (Mf-nogz).
     "curator-measure": permissions.CONTRIBUTE,
+    # A suggestion run removes nothing either: it reads CACHED rows and upserts
+    # `suggested` vocabulary rows, and a row it did not create is never touched.
+    # CONTRIBUTE by the rubric (Mf-hjl5) - the contributor who can walk the library
+    # is exactly the person allowed to ask what is in it.
+    "vocabulary-suggest": permissions.CONTRIBUTE,
     # The mount import is submitted by the SERVER at boot, never by a client: it is
     # deliberately absent from `WORKFLOWS` so `build_plan`/`decode_plan_id` refuse
     # it, and "can the server walk an arbitrary path" stays unanswerable. The row
@@ -255,7 +261,14 @@ UNDO_SUPERSEDED = "superseded"
 # a later ticket adds a workflow to. Only a workflow that CANNOT be undone belongs
 # here: an undoable one (`relocate`, the splits, the creates) deliberately stays
 # out, because a workflow added here answers 409 to every undo it is offered.
-NO_UNDO_WORKFLOWS = frozenset({"mount-import", "regenerate-thumbs", "curator-measure"})
+# A suggestion run belongs here for the same reason a scan does (Mf-hjl5): its undo
+# would have to delete `suggested` rows an operator may already be reading, and
+# the run is UPSERT-ONLY by design - "the queue shrank" is not a state anyone asked
+# to restore. Nothing was destroyed, so `vocabulary/undo` remains the door for the
+# decisions a person made.
+NO_UNDO_WORKFLOWS = frozenset(
+    {"mount-import", "regenerate-thumbs", "curator-measure", "vocabulary-suggest"}
+)
 
 
 def undo_state_after(workflow: str, done_count: int) -> str:
@@ -390,6 +403,8 @@ def build_plan(session: Session, workflow: str, target: str, params: Optional[di
         steps, review, declared = _plan_regenerate_thumbs(session, normalized, params or {})
     elif workflow == "curator-measure":
         steps, review, declared = _plan_curator_measure(session, normalized, params or {})
+    elif workflow == "vocabulary-suggest":
+        steps, review, declared = _plan_vocabulary_suggest(session, normalized, params or {})
     else:  # pragma: no cover - decode/`WORKFLOWS` refuse this before it can be built
         raise HTTPException(status_code=400, detail=f"unknown workflow {workflow!r}")
     digest = plan_digest(intent, steps, review)
@@ -3284,6 +3299,63 @@ def _plan_curator_measure(session: Session, target: str, params: dict) -> Tuple[
     return steps, review, [scope]
 
 
+def _plan_vocabulary_suggest(session: Session, target: str, params: dict) -> Tuple[list, dict, List[str]]:
+    """The `vocabulary-suggest` planner: one run over a scope, from cached facts.
+
+    The target is the scope a Curator pass just finished, normalised the same way the
+    scan normalises one, so `''` is the whole library and the run's `declared_paths`
+    is the scope it read rather than a list of every row it may write - the rows are
+    vocabulary rows, and no library file moves.
+
+    There is deliberately NO directory check here, unlike the Curator pass beside it:
+    a suggestion run reads CACHED rows, so a scope whose folder has since been renamed
+    away still has an answerable question. The plan cannot tell how many suggestions
+    there will be without running the run (the whole point of the pass is that the
+    answer is computed once), so the review declares no moves and no members.
+    """
+    if params:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "a suggestion run takes no params: "
+                f"{sorted(params)} are not part of this workflow"
+            ),
+        )
+    try:
+        scope = library_scan.normalise_scope(target or "")
+    except library_scan.ScanScopeError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    steps = [
+        {
+            "index": 0,
+            "op": "vocabulary-suggest",
+            "summary": (
+                f"find makers and systems in {scope or 'the whole library'} from the "
+                "cached facts: no folder is listed, no document is read and no "
+                "archive is opened"
+            ),
+            "args": {"scope": scope},
+        }
+    ]
+    review = {
+        "workflow": "vocabulary-suggest",
+        "target": scope,
+        "moves": 0,
+        "creates": 0,
+        "adopts": 0,
+        "deletes": 0,
+        "members": 0,
+        "groups": [],
+        "cover": None,
+        "excluded": [],
+        "existing_project_id": None,
+        "existing_project_name": None,
+        "move_list": [],
+        "projects": [],
+    }
+    return steps, review, [scope]
+
+
 # Submit -----------------------------------------------------------------------
 
 
@@ -3498,6 +3570,35 @@ def submit_curator_measure(
             anchor = (latest.finished_at if latest is not None and latest.finished_at else "initial")
             bucket = f"{reason}-{anchor.replace(':', '').replace('+', '')}"
         key = f"curator-measure:{scope}:{bucket}"
+        existing = session.exec(select(Operation).where(Operation.idempotency_key == key)).first()
+        if existing is not None:
+            return existing, False
+        return insert_operation(
+            session,
+            plan,
+            key,
+            ctx=audit.system_context(),
+            submitted_by="system",
+            submitted_by_id=None,
+        )
+
+
+def submit_vocabulary_suggest(scope: str, *, anchor: str) -> Tuple[Operation, bool]:
+    """Submit (or adopt) one suggestion run, from the server rather than a client.
+
+    The anchor is the Curator pass whose completion asked for this run, so the
+    idempotency key is deterministic FOR THAT PASS: the runner delivers a terminal
+    row once, but a retried delivery (or a restart's repair) must answer the same row
+    instead of queueing a second run over the same scope. A later pass anchors its
+    own key, which is what makes "one run per finished pass" true in both
+    directions - a repeated trigger is not a second run, and the next pass is not an
+    answer the first one already gave.
+
+    Submitted as `system`, like every other server trigger: no person clicked this.
+    """
+    with Session(engine) as session:
+        plan = build_plan(session, "vocabulary-suggest", scope, {})
+        key = f"vocabulary-suggest:{plan.intent['target']}:{anchor}"
         existing = session.exec(select(Operation).where(Operation.idempotency_key == key)).first()
         if existing is not None:
             return existing, False

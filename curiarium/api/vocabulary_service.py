@@ -428,6 +428,7 @@ def list_rows(session: Session, *, status: Optional[str] = None) -> dict:
     return {
         "revision": revision(session),
         "counts": counts,
+        "suggestion_run": suggestion_run(session),
         "makers": [row_out("maker", row, signposts=hints) for row in makers
                    if status is None or row.status == status],
         "systems": [row_out("system", row, makers_by_id=makers_by_id, signposts=hints)
@@ -445,17 +446,153 @@ def get_row(session: Session, kind: str, row_id: int):
 # --- suggestion --------------------------------------------------------------
 
 
-def _storage_root(scope: str = "") -> Path:
-    """The library root a suggestion run walks.
+# The one settings row that says a WHOLE-LIBRARY suggestion run finished. It is not
+# a lock and not a progress bar: it exists so the queue can tell "you have not asked
+# yet" from "I asked and found nothing", which are the same empty list and two
+# different sentences. It holds `{"completed_at": <iso8601>}` and nothing else, so a
+# reader that finds anything else treats it as unrun rather than guessing.
+SUGGESTION_RUN_KEY = "curator.suggestion_run"
 
-    `db.STORAGE` is read at CALL time, not imported once: the storage root is a module
-    global every door resolves against, and a suggestion that walked the process's
-    import-time root would read the wrong tree in a test and in a moved deployment.
+
+def suggestion_run(session: Session) -> Optional[dict]:
+    """The last completed whole-library suggestion run, or None before one.
+
+    Malformed state reads as UNRUN. The marker is a single settings row holding one
+    small JSON object, and a row that will not parse cannot mean "a run finished" -
+    the honest answer is the one the queue already knows how to show ("not looked
+    yet"), never a 500 on a read-only screen.
     """
-    import db
+    raw = settings_service.get_setting(SUGGESTION_RUN_KEY)
+    if not raw:
+        return None
+    try:
+        marker = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(marker, dict) or not isinstance(marker.get("completed_at"), str):
+        return None
+    return {"completed_at": marker["completed_at"]}
 
-    root = Path(db.STORAGE)
-    return root / scope.strip("/") if scope.strip("/") else root
+
+def _cached_levels(
+    session: Session,
+    scope: str = "",
+    *,
+    max_depth: int = proposal_engine.PLACEMENT_SCAN_DEPTH,
+) -> List[dict]:
+    """`proposal_engine.scan_levels`' records, rebuilt from rows this library holds.
+
+    A suggestion run is cheap because it reads CACHED FACTS: the folder tree, the
+    managed asset and supporting-file paths, and the Curator's own measured rows.
+    Nothing is `scandir`-ed, no document is read and no archive is opened, so a
+    library on a spun-down mount answers as fast as one on local disk - and the run
+    cannot fail because a file disappeared between the walk and the report.
+
+    The shape, the bounds and the order are `scan_levels`' own, and they have to be:
+    `maker_vocabulary` is fed one record set by the queue and by nothing else, so a
+    different shape here would change what the operator is asked about. Levels are
+    the directories at depth `max_depth` or less (`"."` is the root), each level's
+    entries are its files plus its immediate subdirectories sorted by
+    `(name.casefold(), name, kind)`, and levels are sorted by path.
+
+    Who is a witness: a row whose bytes this library MANAGES. An asset carrying a
+    `source_path` is a mount reference pointing out of the library (migration 004's
+    `is_reference`), so it demonstrates an external tree, not this one; a file that
+    merely EXISTS on disk with no row is not cached and is therefore not evidence.
+    Hidden names and `APP_OWNED` directories are skipped exactly as `read_dir` skips
+    them. `curator_measure` rows arrive as archives (files) or measured folders
+    (directories), which is why a cached archive counts once even when an Asset row
+    names the same file.
+    """
+    root = scope.strip("/")
+    prefix = f"{root}/" if root else ""
+    archive_exts = proposal_engine.ARCHIVE_EXTS
+
+    def relative(path: str) -> Optional[str]:
+        """This row's path inside the scope, or None when it is not inside it."""
+        cleaned = (path or "").strip("/")
+        if not cleaned:
+            return None
+        if not root:
+            return cleaned
+        if cleaned == root:
+            return ""
+        return cleaned[len(prefix):] if cleaned.startswith(prefix) else None
+
+    def visible(rel: str) -> bool:
+        if not rel:
+            return True
+        return not any(
+            part.startswith(".") or part in proposal_engine.APP_OWNED
+            for part in rel.split("/")
+        )
+
+    directories: set[str] = {""}
+    files: Dict[str, set] = {}
+
+    def add_directory(rel: str) -> None:
+        while rel and rel not in directories:
+            directories.add(rel)
+            rel = rel.rpartition("/")[0]
+
+    def add_file(rel: str) -> None:
+        parent, _, name = rel.rpartition("/")
+        add_directory(parent)
+        files.setdefault(parent, set()).add((name, Path(name).suffix.lower()))
+
+    def rows(sql: str) -> List[str]:
+        return [path for (path,) in session.execute(text(sql)).fetchall() if path]
+
+    for path in rows("SELECT storage_path FROM folder WHERE storage_path IS NOT NULL"):
+        rel = relative(path)
+        if rel is not None and visible(rel):
+            add_directory(rel)
+    # `source_path IS NULL` is the managed-content predicate: a reference row points at
+    # a tree this library does not own, and mount_import clears `source_path` in copy
+    # mode for exactly that reason.
+    for path in rows(
+        "SELECT storage_path FROM asset "
+        "WHERE storage_path IS NOT NULL AND source_path IS NULL"
+    ):
+        rel = relative(path)
+        if rel and visible(rel):
+            add_file(rel)
+    for path in rows(
+        "SELECT f.storage_path FROM assetfile f JOIN asset a ON a.id = f.asset_id "
+        "WHERE f.storage_path IS NOT NULL AND a.source_path IS NULL"
+    ):
+        rel = relative(path)
+        if rel and visible(rel):
+            add_file(rel)
+    for path in rows("SELECT path FROM curator_measure"):
+        rel = relative(path)
+        if rel is None or not visible(rel):
+            continue
+        if Path(rel).suffix.lower() in archive_exts:
+            add_file(rel)
+        else:
+            add_directory(rel)
+
+    children: Dict[str, List[str]] = {}
+    for rel in directories:
+        if rel:
+            parent, _, name = rel.rpartition("/")
+            children.setdefault(parent, []).append(name)
+
+    levels: List[dict] = []
+    for rel in sorted(directories):
+        if (0 if not rel else rel.count("/") + 1) > max_depth:
+            continue
+        entries = [
+            {"name": name, "kind": "file", "ext": ext}
+            for name, ext in files.get(rel, set())
+        ]
+        entries.extend(
+            {"name": name, "kind": "dir", "ext": ""} for name in children.get(rel, [])
+        )
+        entries.sort(key=lambda item: (item["name"].casefold(), item["name"], item["kind"]))
+        levels.append({"path": rel or ".", "entries": entries})
+    return levels
 
 
 # The walk's own name for the library root, and the empty string a row written
@@ -589,9 +726,10 @@ def suggest(
 ) -> dict:
     """Propose what THIS tree demonstrates and nobody has decided yet.
 
-    Makers come from the bounded NAME walk (`proposal_engine.scan_levels`): no
-    document is read and no archive is opened, so suggesting is cheap enough to run
-    on every pass. A run that already failed promotion is a candidate with its
+    Makers come from the bounded NAME walk rebuilt from CACHED ROWS
+    (`_cached_levels`): no directory is listed, no document is read and no archive is
+    opened, so suggesting is cheap enough to run on every pass and cannot fail on a
+    mount that went away. A run that already failed promotion is a candidate with its
     evidence and witness count - that IS the suggestion - and a name the operator
     rejected is filtered inside `maker_vocabulary()`, so it cannot reappear here.
 
@@ -618,7 +756,7 @@ def suggest(
       folded twin" true without touching the placement key.
     """
     library = load(session)
-    walk = proposal_engine.scan_levels(str(_storage_root(scope)))
+    walk = _cached_levels(session, scope)
     vocabulary = proposal_engine.maker_vocabulary(
         walk, library=library, tunables=tunables(session), signposts=effective_signposts()
     )
@@ -698,6 +836,16 @@ def suggest(
              "scope": scope, "suggested": added},
         ),
     )
+    if not scope.strip("/"):
+        # Only a WHOLE-LIBRARY run has finished the question "is there anything to
+        # suggest in this library?". A scoped run answers about one folder, so it
+        # must not silence the unrun sentence everywhere else - and a run that raised
+        # never reaches this line, so a failed pass reads as unrun too.
+        settings_service.set_setting(
+            SUGGESTION_RUN_KEY,
+            json.dumps({"completed_at": _now()}, sort_keys=True),
+            session=session,
+        )
     session.commit()
     invalidate_current()
     curator_cache.invalidate_vocab_revision()

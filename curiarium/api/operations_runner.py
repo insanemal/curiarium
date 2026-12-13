@@ -53,6 +53,7 @@ import project_service
 import schemas
 import seams
 import thumb_regenerate
+import vocabulary_service
 import zip_service
 from db import engine
 from file_utils import is_model_path
@@ -367,17 +368,26 @@ def _curator_after_finish(operation_id: str, workflow: str, target: str, status:
         return
     if workflow == "curator-measure":
         result = _step_result(operation_id)
-        if not result.get("exhausted"):
+        if result.get("exhausted"):
+            try:
+                with Session(engine) as session:
+                    state = curator_cache.get_pass_state(session, target or "")
+                token = (state or {}).get("resume_token")
+                operations_service.submit_curator_measure(
+                    target or "", reason="continue", resume_token=token or f"op-{operation_id}"
+                )
+            except Exception:
+                log.exception("curator continuation after %s was not submitted", operation_id)
             return
+        # A FINAL pass (one that did not stop on its budget) has just finished asking
+        # "what does this library demonstrate?", so the suggestion run that answers on
+        # the same scope costs one read of the rows the pass just wrote. An exhausted
+        # pass has not finished asking, which is why the continuation above returns
+        # first: a suggestion from a partial pass would propose a library half-seen.
         try:
-            with Session(engine) as session:
-                state = curator_cache.get_pass_state(session, target or "")
-            token = (state or {}).get("resume_token")
-            operations_service.submit_curator_measure(
-                target or "", reason="continue", resume_token=token or f"op-{operation_id}"
-            )
+            operations_service.submit_vocabulary_suggest(target or "", anchor=operation_id)
         except Exception:
-            log.exception("curator continuation after %s was not submitted", operation_id)
+            log.exception("suggestion run after %s was not submitted", operation_id)
 
 
 def _finish(session: Session, operation: Operation, status: str) -> None:
@@ -1089,6 +1099,27 @@ def _curator_measure(operation_id: str, step_index: int, args: dict) -> dict:
     return curator_pass.run_scope(scope, run_id=operation_id)
 
 
+def _vocabulary_suggest(operation_id: str, step_index: int, args: dict) -> dict:
+    """The `vocabulary-suggest` step body: one suggestion run from cached facts.
+
+    The run reads the rows this library already holds - the folder tree, the managed
+    asset paths and the Curator's own measured rows - so it lists no directory, reads
+    no document and opens no archive, whatever the size of the library. It is the
+    manual door's own `vocabulary_service.suggest`, so a run asked for from the
+    vocabulary screen and a run asked for by a finished Curator pass are the same run
+    with the same result: `suggested` (how many rows it added) and `revision`.
+
+    The step result is that dict VERBATIM. The whole-library completion marker is
+    written inside `suggest`, not here: a scoped run must not claim the whole library
+    has been looked at.
+    """
+    scope = args.get("scope") or ""
+    with Session(engine) as session:
+        return vocabulary_service.suggest(
+            session, audit.runner_context(), scope=scope, actor="system"
+        )
+
+
 def _regenerate_thumbs(operation_id: str, step_index: int, args: dict) -> dict:
     """The `regenerate-thumbs` step body: `thumb_regenerate.run`, the fill.
 
@@ -1490,6 +1521,8 @@ _STEP_BODIES = {
     "enrich": _enrich,
     # A Curator pass is the `curator-measure` workflow's whole write.
     "curator-measure": _curator_measure,
+    # A suggestion run is the `vocabulary-suggest` workflow's whole write.
+    "vocabulary-suggest": _vocabulary_suggest,
 }
 
 

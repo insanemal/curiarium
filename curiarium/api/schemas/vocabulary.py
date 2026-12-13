@@ -29,6 +29,7 @@ __all__ = [
   "VocabularySignpostOut",
   "VocabularySuggestIn",
   "VocabularySuggestOut",
+  "VocabularySuggestionRunOut",
   "VocabularyUndoIn",
   "VocabularyUndoOut",
   "VocabularyUndoSkipOut",
@@ -101,11 +102,24 @@ class VocabularyCountsOut(BaseModel):
   rejected: int = 0
 
 
+class VocabularySuggestionRunOut(BaseModel):
+  """The last completed WHOLE-LIBRARY suggestion run.
+
+  One field, because it answers one question: has the operator asked the Curator
+  about this library yet? An empty queue before a run and an empty queue after one
+  are different facts, and the queue can only say which one it is showing if the
+  server tells it. `null` means "never run", never "run and found nothing".
+  """
+
+  completed_at: str
+
+
 class VocabularyListOut(BaseModel):
   revision: str
   counts: VocabularyCountsOut
   makers: List[VocabularyRowOut] = []
   systems: List[VocabularyRowOut] = []
+  suggestion_run: Optional[VocabularySuggestionRunOut] = None
 
 
 class VocabularyImpactOut(BaseModel):

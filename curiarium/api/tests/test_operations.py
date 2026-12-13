@@ -72,6 +72,7 @@ import mount_import
 import operations_runner
 import operations_service
 import permissions
+import vocabulary_service
 from db import engine
 from migrations import run_migrations
 from models import (
@@ -1683,7 +1684,8 @@ def test_a_client_cannot_plan_the_mount_import(client: TestClient) -> None:
     assert excinfo.value.detail == "unknown workflow 'mount-import'"
 
     assert "mount-import" not in operations_service.WORKFLOWS
-    # The twelve plan-able workflows: the boot's walk is not the thirteenth.
+    # The plan-able workflows: the boot's walk is not one of them, and a suggestion
+    # run (Mf-hjl5) is - it is asked for by a person or by a finished pass.
     assert set(operations_service.WORKFLOWS) == {
         "create-project",
         "split-and-create",
@@ -1697,6 +1699,7 @@ def test_a_client_cannot_plan_the_mount_import(client: TestClient) -> None:
         "enrich",
         "regenerate-thumbs",
         "curator-measure",
+        "vocabulary-suggest",
     }
 
 
@@ -2021,6 +2024,9 @@ def test_the_workflow_level_table_is_the_owner_rubric() -> None:
         "mount-import": permissions.CONTRIBUTE,
         # Mf-nogz: the resident pass removes nothing; it writes only its own cache.
         "curator-measure": permissions.CONTRIBUTE,
+        # A suggestion run reads cached rows and upserts `suggested` rows: it
+        # removes nothing (Mf-hjl5).
+        "vocabulary-suggest": permissions.CONTRIBUTE,
     }
 
 
@@ -2070,6 +2076,7 @@ def test_a_declared_workflow_without_a_planner_yet_resolves_to_contribute() -> N
         "enrich",
         "regenerate-thumbs",
         "curator-measure",
+        "vocabulary-suggest",
     }
     for workflow in ("import-folder",):
         assert workflow not in operations_service.WORKFLOWS, (
@@ -2077,3 +2084,95 @@ def test_a_declared_workflow_without_a_planner_yet_resolves_to_contribute() -> N
         )
     for workflow in ("adopt", "split-and-create", "extract-and-create", "extract", "relocate"):
         assert operations_service.level_for_workflow(workflow) == permissions.CONTRIBUTE, workflow
+
+
+# --- vocabulary suggestions through the generic operation door (Mf-hjl5) -----
+
+
+def test_vocabulary_suggest_is_one_contribute_no_undo_operation(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = []
+    revision = "f" * 64
+
+    def fake_suggest(session, ctx=None, *, scope="", actor="system"):
+        calls.append(scope)
+        return {"suggested": 7, "revision": revision}
+
+    monkeypatch.setattr(vocabulary_service, "suggest", fake_suggest)
+
+    assert operations_service.level_for_workflow("vocabulary-suggest") == permissions.CONTRIBUTE
+    assert "vocabulary-suggest" in operations_service.NO_UNDO_WORKFLOWS
+    planned = client.post(
+        "/operations/plan", json={"workflow": "vocabulary-suggest", "target": ""}
+    )
+    assert planned.status_code == 200, planned.text
+    plan = planned.json()
+    assert [(step["index"], step["op"]) for step in plan["steps"]] == [
+        (0, "vocabulary-suggest")
+    ]
+
+    submitted = submit_of(client, plan)
+    with Session(engine) as session:
+        stored = session.get(Operation, submitted["id"])
+        assert operations_service.declared_paths(stored) == [""]
+    operations_runner.run_operation(submitted["id"])
+
+    body = operation_of(client, submitted["id"])
+    assert body["status"] == "done", body
+    assert body["undo_state"] == "none"
+    assert calls == [""]
+    assert [(step["index"], step["op"], step["status"]) for step in body["steps"]] == [
+        (0, "vocabulary-suggest", "done")
+    ]
+    assert body["steps"][0]["result"] == {"suggested": 7, "revision": revision}
+
+
+def test_a_whole_root_suggestion_run_through_the_door_marks_the_library_looked(
+    client: TestClient,
+) -> None:
+    """The user-visible half, unpatched: a run from the door writes the marker.
+
+    `test_vocabulary_suggest_is_one_contribute_no_undo_operation` monkeypatches
+    `suggest`, so it proves the PLUMBING and cannot prove the EFFECT. This one runs
+    the real step and then reads the queue the operator reads: before the run the
+    whole-library marker is absent and the screen says "not looked yet"; after it,
+    the marker is there and the same read says the Curator has looked. A scoped run
+    is asserted NOT to touch it, because a folder-scoped answer must not silence the
+    question everywhere else.
+
+    Mutation: write the marker from any scope, or fail to write it at all, and the
+    two empty states collapse back into one sentence.
+    """
+    empty = client.get("/curator/vocabulary")
+    assert empty.status_code == 200, empty.text
+    assert empty.json()["suggestion_run"] is None, "a fresh library has not been asked"
+
+    plan = client.post(
+        "/operations/plan", json={"workflow": "vocabulary-suggest", "target": ""}
+    ).json()
+    submitted = submit_of(client, plan)
+    with Session(engine) as session:
+        assert operations_service.declared_paths(session.get(Operation, submitted["id"])) == [""]
+    operations_runner.run_operation(submitted["id"])
+
+    body = operation_of(client, submitted["id"])
+    assert body["status"] == "done", body
+    looked = client.get("/curator/vocabulary").json()
+    assert looked["suggestion_run"] is not None, "a whole-root run happened and must say so"
+    assert looked["suggestion_run"]["completed_at"]
+
+    # A SCOPED run declares its own scope and leaves the whole-library marker alone.
+    (Path(db.STORAGE) / "import").mkdir(parents=True, exist_ok=True)
+    scoped_plan = client.post(
+        "/operations/plan", json={"workflow": "vocabulary-suggest", "target": "import"}
+    ).json()
+    scoped = submit_of(client, scoped_plan)
+    with Session(engine) as session:
+        assert operations_service.declared_paths(session.get(Operation, scoped["id"])) == ["import"]
+    operations_runner.run_operation(scoped["id"])
+    assert operation_of(client, scoped["id"])["status"] == "done"
+    after = client.get("/curator/vocabulary").json()
+    assert after["suggestion_run"] == looked["suggestion_run"], (
+        "a scoped run answers about one folder and must not claim the whole library"
+    )

@@ -49,7 +49,10 @@ LEET = "V3LLM00R Forge"
 PLAIN = "Vellmoor Forge"
 LOWERED = "vellmoor  forge"
 
-_TABLES = ("system", "maker")
+_TABLES = (
+    "project_asset", "assetfile", "curator_measure", "project", "asset", "folder",
+    "system", "maker",
+)
 
 
 @pytest.fixture(autouse=True)
@@ -75,10 +78,39 @@ def _truncate() -> None:
         # A refused PAIR is a settings fact, not a row, so it outlives the vocabulary
         # tables it was decided against and has to be cleared beside them: a refusal
         # left behind by one test would silently filter the next one's proposals.
-        session.execute(
-            text("DELETE FROM appconfig WHERE key = :key"),
-            {"key": vocabulary_service.REJECTED_PAIRS_KEY},
-        )
+        for key in (vocabulary_service.REJECTED_PAIRS_KEY, "curator.suggestion_run"):
+            session.execute(
+                text("DELETE FROM appconfig WHERE key = :key"),
+                {"key": key},
+            )
+        session.commit()
+
+
+def _cache_the_tree(root: Path) -> None:
+    """Write the seeded directories down as the rows a scan leaves behind.
+
+    `suggest()` reads CACHED FACTS (Mf-hjl5): `vocabulary_service._cached_levels`
+    rebuilds the walk from the folder tree, the managed asset paths and the Curator's
+    own measured rows, so a suggestion never lists a directory and cannot re-peek an
+    archive. These tests still seed a REAL tree because they compare the engine's own
+    walk (`proposal_engine.scan_levels`, which is unchanged) against the run, and one
+    tree is the only way to compare one input twice - so the rows make the same tree
+    visible to the cached reader. Nothing here changes what a test asserts.
+    """
+    with Session(engine) as session:
+        known = {
+            path for (path,) in session.execute(
+                text("SELECT storage_path FROM folder WHERE storage_path IS NOT NULL")
+            ).fetchall()
+        }
+        for path in sorted(root.rglob("*")):
+            if not path.is_dir():
+                continue
+            rel = path.relative_to(root).as_posix()
+            if rel in known:
+                continue
+            known.add(rel)
+            session.add(models.Folder(name=path.name, storage_path=rel))
         session.commit()
 
 
@@ -208,6 +240,7 @@ def test_suggest_proposes_only_what_the_tree_demonstrates() -> None:
             folder.mkdir(parents=True)
             (folder / "model.stl").write_text("solid\n", encoding="utf-8")
 
+    _cache_the_tree(storage)
     levels = proposal_engine.scan_levels(str(storage))
     walk = proposal_engine.maker_vocabulary(levels)
     assert walk["candidates"][GRIMHOLLOW.casefold()]["count"] == 3
@@ -240,6 +273,7 @@ def test_a_root_witnessed_suggestion_says_the_library_root() -> None:
         folder = storage / f"{MOTH} - Drop {index}"
         folder.mkdir(parents=True)
         (folder / "model.stl").write_text("solid\n", encoding="utf-8")
+    _cache_the_tree(storage)
 
     with Session(engine) as session:
         vocabulary_service.suggest(session, scope="")
@@ -264,6 +298,7 @@ def test_a_name_witnessed_in_two_places_says_both() -> None:
         import_drop = storage / "import" / f"{KESTREL} - Import Drop {index}"
         import_drop.mkdir(parents=True)
         (import_drop / "model.stl").write_text("solid\n", encoding="utf-8")
+    _cache_the_tree(storage)
 
     with Session(engine) as session:
         vocabulary_service.suggest(session, scope="")
@@ -293,6 +328,7 @@ def test_the_evidence_caps_the_folder_names_it_lists() -> None:
             drop = storage / f"loc{place}" / f"{KESTREL} - Drop {index}"
             drop.mkdir(parents=True)
             (drop / "model.stl").write_text("solid\n", encoding="utf-8")
+    _cache_the_tree(storage)
 
     with Session(engine) as session:
         vocabulary_service.suggest(session, scope="")
@@ -313,6 +349,7 @@ def test_suggest_never_revives_a_decided_row() -> None:
         folder = storage / "import" / f"{KESTREL} - Drop {index}"
         folder.mkdir(parents=True)
         (folder / "model.stl").write_text("solid\n", encoding="utf-8")
+    _cache_the_tree(storage)
 
     with Session(engine) as session:
         vocabulary_service.suggest(session, scope="")
@@ -534,9 +571,11 @@ def test_a_signpost_edit_does_not_move_the_vocab_revision() -> None:
 
 
 def _drop(root: Path, maker: str, product: str) -> None:
+    """One drop on disk, plus the folder row a scan would have written for it."""
     folder = root / f"{maker} - {product}"
     folder.mkdir(parents=True)
     (folder / "model.stl").write_text("solid\n", encoding="utf-8")
+    _cache_the_tree(root)
 
 
 def _suggest() -> dict:
@@ -1071,3 +1110,165 @@ def test_merging_onto_a_spelling_the_loser_holds_does_not_collide() -> None:
     assert len(rows) == 1
     assert rows[0]["canonical_name"] == MOTH, "the operator's chosen spelling survived"
     assert rows[0]["aliases"] == ["Moth Studio"], "and the old spelling still names it"
+
+
+# --- cached-only suggestion input (Mf-hjl5) ----------------------------------
+
+
+def _managed_asset(session: Session, storage_path: str, *, reference: bool = False) -> models.Asset:
+    path = Path(storage_path)
+    asset = models.Asset(
+        name=path.stem,
+        filename=path.name,
+        mime="application/octet-stream",
+        size=1,
+        storage_path=storage_path,
+        source_path=str(path) if reference else None,
+    )
+    session.add(asset)
+    session.flush()
+    return asset
+
+
+def _cached_archive(session: Session, storage_path: str) -> None:
+    """One archive-name fact in the same two JSON columns a Curator pass writes."""
+    facts = proposal_engine.ArchiveFacts(
+        Path(storage_path).name,
+        str(Path(db.STORAGE) / storage_path),
+        storage_path,
+    )
+    payload = curator_cache.facts_to_json(facts)
+    decision = {"kind": "facts", "reading": "archive", "facts": payload, "options": []}
+    curator_cache.upsert_measure(
+        session,
+        path=storage_path,
+        facts_json=json.dumps(payload, sort_keys=True),
+        decision_json=json.dumps(decision, sort_keys=True),
+    )
+
+
+def _seed_cached_suggestion_levels(session: Session) -> None:
+    """Cached rows only: the one real directory below is deliberately NOT registered."""
+    folders = (
+        "outside/Grimhollow Forge - Outside",
+        "library/Grimhollow Forge - A Drop/second/third/fourth",
+        "library/thumbs",
+        "library/Grimhollow Forge - Twin",
+        "library/.hidden",
+        "library",
+        "library/Grimhollow Forge - A Drop",
+        "library/Grimhollow Forge - A Drop/second",
+        "library/Grimhollow Forge - A Drop/second/third",
+    )
+    for storage_path in folders:
+        session.add(models.Folder(name=storage_path.rsplit("/", 1)[-1], storage_path=storage_path))
+
+    # The Asset parent has no Folder row: managed file paths must reconstruct it. The
+    # Cached archive is in BOTH Asset and Curator; it must still be one level entry.
+    asset = _managed_asset(session, "library/Grimhollow Forge - Asset/model.stl")
+    session.add(models.AssetFile(
+        asset_id=asset.id,
+        filename="notes.txt",
+        mime="text/plain",
+        size=1,
+        storage_path="library/Grimhollow Forge - Asset/notes.txt",
+    ))
+    _managed_asset(session, "library/Grimhollow Forge - Cached.zip")
+    _managed_asset(session, "library/Grimhollow Forge - Reference/reference.stl", reference=True)
+    _managed_asset(session, "library/.secret.stl")
+    _managed_asset(session, "library/thumbs/generated.stl")
+    _cached_archive(session, "library/Grimhollow Forge - Cached.zip")
+    _cached_archive(session, "library/Grimhollow Forge - Archive.zip")
+    _cached_archive(session, "library/Grimhollow Forge - Twin.zip")
+    session.add(models.Project(
+        id="cached-vocabulary-project",
+        name="Cached vocabulary project",
+        systems_json=json.dumps([GRID]),
+        origin="own",
+        metadata_json="{}",
+        created_at="2026-01-01",
+        updated_at="2026-01-01",
+    ))
+    session.commit()
+
+    uncached = Path(db.STORAGE) / "library/Grimhollow Forge - Uncached/model.stl"
+    uncached.parent.mkdir(parents=True)
+    uncached.write_text("solid\n", encoding="utf-8")
+
+
+def test_suggest_rebuilds_bounded_ordered_levels_from_cached_rows_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The input is a cache union, byte-for-byte the old walk's shape and bounds.
+
+    This one golden input pins scope, depth 3, hidden/app-owned filtering, archive
+    twins, cross-table dedupe and ordering. The reference Asset and the physical but
+    uncached file are non-witnesses. Live directory, document and archive readers all
+    fail the test rather than making an uncached tree look sufficient again.
+    """
+    with Session(engine) as session:
+        _seed_cached_suggestion_levels(session)
+
+    captured = {}
+    real_maker_vocabulary = proposal_engine.maker_vocabulary
+
+    def capture(levels, **kwargs):
+        captured["levels"] = levels
+        return real_maker_vocabulary(levels, **kwargs)
+
+    def refuse_live_read(reader: str):
+        def refuse(*_args, **_kwargs):
+            raise AssertionError(f"suggestion run touched live reader {reader}")
+        return refuse
+
+    monkeypatch.setattr(proposal_engine, "maker_vocabulary", capture)
+    for reader in (
+        "scan_levels", "read_dir", "_read_text_suggestions", "_pdf_suggestions", "open_archive",
+    ):
+        monkeypatch.setattr(proposal_engine, reader, refuse_live_read(reader))
+
+    with Session(engine) as session:
+        vocabulary_service.suggest(session, scope="library")
+
+    assert captured["levels"] == [
+        {
+            "path": ".",
+            "entries": [
+                {"name": "Grimhollow Forge - A Drop", "kind": "dir", "ext": ""},
+                {"name": "Grimhollow Forge - Archive.zip", "kind": "file", "ext": ".zip"},
+                {"name": "Grimhollow Forge - Asset", "kind": "dir", "ext": ""},
+                {"name": "Grimhollow Forge - Cached.zip", "kind": "file", "ext": ".zip"},
+                {"name": "Grimhollow Forge - Twin", "kind": "dir", "ext": ""},
+                {"name": "Grimhollow Forge - Twin.zip", "kind": "file", "ext": ".zip"},
+            ],
+        },
+        {
+            "path": "Grimhollow Forge - A Drop",
+            "entries": [{"name": "second", "kind": "dir", "ext": ""}],
+        },
+        {
+            "path": "Grimhollow Forge - A Drop/second",
+            "entries": [{"name": "third", "kind": "dir", "ext": ""}],
+        },
+        {
+            "path": "Grimhollow Forge - A Drop/second/third",
+            "entries": [{"name": "fourth", "kind": "dir", "ext": ""}],
+        },
+        {
+            "path": "Grimhollow Forge - Asset",
+            "entries": [
+                {"name": "model.stl", "kind": "file", "ext": ".stl"},
+                {"name": "notes.txt", "kind": "file", "ext": ".txt"},
+            ],
+        },
+        {"path": "Grimhollow Forge - Twin", "entries": []},
+    ]
+
+    with Session(engine) as session:
+        rows = vocabulary_service.list_rows(session)
+    maker = next(row for row in rows["makers"] if row["canonical_name"] == GRIMHOLLOW)
+    # A Drop + Archive + Asset + Cached + Twin = 5. Twin.zip is the directory's
+    # archive twin, not a sixth drop; the duplicated Cached row is not two entries.
+    assert maker["witness_rows"] == 5
+    assert [entry["where"] for entry in maker["evidence"]] == ["the library root"]
+    assert [row["canonical_name"] for row in rows["systems"]] == [GRID]

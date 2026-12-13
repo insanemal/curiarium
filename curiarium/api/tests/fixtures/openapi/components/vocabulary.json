@@ -364,6 +364,16 @@
         "title": "Revision",
         "type": "string"
       },
+      "suggestion_run": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/VocabularySuggestionRunOut"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
       "systems": {
         "default": [],
         "items": {
@@ -663,6 +673,20 @@
       "revision"
     ],
     "title": "VocabularySuggestOut",
+    "type": "object"
+  },
+  "VocabularySuggestionRunOut": {
+    "description": "The last completed WHOLE-LIBRARY suggestion run.\n\nOne field, because it answers one question: has the operator asked the Curator\nabout this library yet? An empty queue before a run and an empty queue after one\nare different facts, and the queue can only say which one it is showing if the\nserver tells it. `null` means \"never run\", never \"run and found nothing\".",
+    "properties": {
+      "completed_at": {
+        "title": "Completed At",
+        "type": "string"
+      }
+    },
+    "required": [
+      "completed_at"
+    ],
+    "title": "VocabularySuggestionRunOut",
     "type": "object"
   },
   "VocabularyUndoIn": {

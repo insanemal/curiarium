@@ -137,6 +137,12 @@ const WORD_SHAPES: Record<string, WordShape> = {
     undoLabel: "Undo this move",
     ariaLabel: PLACEMENT_ACTION_LABEL,
   },
+  "vocabulary-suggest": {
+    subject: "the suggestion run",
+    cancelledLine: "The suggestion run was cancelled.",
+    undoLabel: "Undo this suggestion run",
+    ariaLabel: "Find makers and systems progress",
+  },
 };
 
 /**
@@ -748,7 +754,7 @@ export default function OperationPanel(props: Props): React.ReactElement | null 
           undoFailure={undoFailure}
           busy={busy}
           onUndo={() => void undo()}
-          canUndo
+          canUndo={workflow !== "vocabulary-suggest"}
           dataPrefix={prefix}
           ariaLabel={copy.ariaLabel}
           stateLine={status => stateLine(workflow, status, mode)}

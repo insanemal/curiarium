@@ -13,6 +13,7 @@ import pytest
 from sqlalchemy import text
 from sqlmodel import Session, select
 
+import config
 import curator_cache
 import db
 import library_scan
@@ -209,3 +210,157 @@ def test_the_nightly_due_check_is_one_query_over_done_passes() -> None:
         session.add(operation)
         session.commit()
     assert operations_service.curator_measure_due(86400) is True
+
+
+# --- automatic vocabulary suggestions after a final pass (Mf-hjl5) ------------
+
+
+def _vocabulary_suggestion_operations() -> list[Operation]:
+    with Session(engine) as session:
+        return list(session.exec(
+            select(Operation).where(Operation.workflow == "vocabulary-suggest")
+        ))
+
+
+def _deliver_curator_result(
+    operation_id: str,
+    *,
+    exhausted: bool = False,
+    status: str = operations_service.STATUS_DONE,
+) -> None:
+    """Put a triggered pass at its terminal delivery boundary without running a walk."""
+    with Session(engine) as session:
+        operation = session.get(Operation, operation_id)
+        step = session.exec(
+            select(OperationStep).where(OperationStep.operation_id == operation_id)
+        ).one()
+        operation.status = status
+        operation.finished_at = operations_service.now()
+        step.status = operations_service.STEP_DONE
+        step.result_json = json.dumps({"exhausted": exhausted, "scope": operation.target})
+        session.add(operation)
+        session.add(step)
+        session.commit()
+
+
+def _only_curator_pass() -> Operation:
+    with Session(engine) as session:
+        return session.exec(
+            select(Operation).where(Operation.workflow == "curator-measure")
+        ).one()
+
+
+def test_post_scan_final_curator_completion_submits_one_same_scope_suggestion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(operations_runner, "should_run", lambda: True)
+    operations_runner._curator_after_finish("scan-post", "library-scan", "maker", "done")
+    curator = _only_curator_pass()
+    assert "post-scan" in curator.idempotency_key
+    _deliver_curator_result(curator.id)
+
+    operations_runner._curator_after_finish(curator.id, "curator-measure", "maker", "done")
+    # A repeated terminal delivery is the same trigger, not another intentional run.
+    operations_runner._curator_after_finish(curator.id, "curator-measure", "maker", "done")
+
+    suggestions = _vocabulary_suggestion_operations()
+    assert len(suggestions) == 1
+    assert suggestions[0].target == "maker"
+    assert suggestions[0].submitted_by == "system"
+
+
+def test_nightly_final_curator_completion_submits_one_same_scope_suggestion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(operations_runner, "should_run", lambda: True)
+    monkeypatch.setattr(operations_runner, "_next_nightly_check", 0.0)
+    monkeypatch.setattr(config, "CURATOR_NIGHTLY_INTERVAL_SECONDS", 86400)
+    monkeypatch.setattr(config, "CURATOR_PASS_SCOPES", ("maker",))
+    operations_runner._maybe_submit_nightly_curator()
+    curator = _only_curator_pass()
+    assert "nightly" in curator.idempotency_key
+    _deliver_curator_result(curator.id)
+
+    operations_runner._curator_after_finish(curator.id, "curator-measure", "maker", "done")
+
+    suggestions = _vocabulary_suggestion_operations()
+    assert len(suggestions) == 1
+    assert suggestions[0].target == "maker"
+
+
+def test_an_exhausted_curator_pass_has_only_a_continuation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    curator, created = operations_service.submit_curator_measure("maker", reason="nightly")
+    assert created is True
+    with Session(engine) as session:
+        curator_cache.set_pass_state(
+            session,
+            "maker",
+            resume_token="maker/deep",
+            backlog=["maker/deep"],
+            coverage={},
+            updated_at=operations_service.now(),
+        )
+        session.commit()
+    _deliver_curator_result(curator.id, exhausted=True)
+    monkeypatch.setattr(operations_runner, "should_run", lambda: True)
+
+    operations_runner._curator_after_finish(curator.id, "curator-measure", "maker", "done")
+    operations_runner._curator_after_finish(curator.id, "curator-measure", "maker", "done")
+
+    with Session(engine) as session:
+        passes = list(session.exec(
+            select(Operation).where(Operation.workflow == "curator-measure")
+        ))
+    continuations = [operation for operation in passes if operation.id != curator.id]
+    assert len(continuations) == 1
+    assert "maker/deep" in continuations[0].idempotency_key
+    assert _vocabulary_suggestion_operations() == []
+
+
+@pytest.mark.parametrize(
+    "status",
+    [operations_service.STATUS_FAILED, operations_service.STATUS_CANCELLED],
+)
+def test_an_unsuccessful_curator_pass_never_submits_suggestions(
+    status: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    curator, created = operations_service.submit_curator_measure("maker", reason="nightly")
+    assert created is True
+    _deliver_curator_result(curator.id, status=status)
+    monkeypatch.setattr(operations_runner, "should_run", lambda: True)
+
+    operations_runner._curator_after_finish(curator.id, "curator-measure", "maker", status)
+
+    assert _vocabulary_suggestion_operations() == []
+
+
+def test_a_failed_automatic_suggestion_hook_is_logged_without_damaging_the_pass(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    curator, created = operations_service.submit_curator_measure("maker", reason="nightly")
+    assert created is True
+    _deliver_curator_result(curator.id)
+    monkeypatch.setattr(operations_runner, "should_run", lambda: True)
+    original_insert = operations_service.insert_operation
+
+    def fail_suggestion_insert(session, plan, *args, **kwargs):
+        if plan.intent["workflow"] == "vocabulary-suggest":
+            raise RuntimeError("suggestion ledger busy")
+        return original_insert(session, plan, *args, **kwargs)
+
+    monkeypatch.setattr(operations_service, "insert_operation", fail_suggestion_insert)
+    caplog.set_level("ERROR")
+    caplog.clear()
+    operations_runner._curator_after_finish(curator.id, "curator-measure", "maker", "done")
+
+    assert caplog.records, "a failed automatic suggestion submission must be logged"
+    with Session(engine) as session:
+        finished = session.get(Operation, curator.id)
+        step = session.exec(
+            select(OperationStep).where(OperationStep.operation_id == curator.id)
+        ).one()
+        assert finished.status == operations_service.STATUS_DONE
+        assert json.loads(step.result_json) == {"exhausted": False, "scope": "maker"}
+    assert _vocabulary_suggestion_operations() == []
