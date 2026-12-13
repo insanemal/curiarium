@@ -939,12 +939,15 @@ export function workChipVerb(workflow: string, mode?: string): string {
 
 /** The work chip's whole label: "No work running" | "Extracting \u00b7 2 of 4" |
  *  "1 failed". A failed run outranks whatever else is moving, because a failed
- *  row is the news; a single failure still reads `failed`, never `failures`. */
+ *  row is the news; a single failure still reads `failed`, never `failures`.
+ *  The fraction earns its place only past one step: a fraction of one is not a
+ *  fraction, and a status line the reader has to decode is worse than no number.
+ *  One step is the verb alone, whatever that step's own status says. */
 export function workChipText(operation: Operation | null, failedCount: number): string {
   if (failedCount > 0) return `${failedCount} failed`;
   if (operation === null) return "No work running";
   const verb = workChipVerb(operation.workflow);
-  if (operation.steps.length === 0) return verb;
+  if (operation.steps.length <= 1) return verb;
   const done = operation.steps.filter(step => step.status === "done").length;
   return `${verb} \u00b7 ${done} of ${operation.steps.length}`;
 }
