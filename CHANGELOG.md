@@ -4,6 +4,88 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.25.0] — 2026-12-13
+
+`Mf-5i2v` — **the chip's clock could stop for good.** The idle cadence added in 6.19.0
+re-armed itself from inside an effect whose only trigger was a `pollTick` state that
+advanced when a read SETTLED, and the `inFlight` early return in `read()` advanced
+neither, so the first tick that landed while a read was in flight armed no further
+timer and the chip sat on stale text for the rest of the session. It bit exactly when
+work was running, because the shell's own submit-time forced read fires at the exact
+moment a scan starts walking — the API's slowest window — and that correlation is why
+three separate reports of one defect read as a rendering bug. The cadence is now a
+`window.setInterval` armed by its own effect and cleared by that effect's cleanup;
+`pollTick` is deleted, the state and both setters with it, so nothing inside `read()`
+can stop the clock: not an early return, not a pending request, not a failure. The one
+thing that still stops it early is a 401, which clears the interval, nulls the stored
+id and disarms the hook so no later render can re-arm it. `inFlight` becomes
+`inFlightSince`, a DEADLINE stamped at issue: an ambient trigger is dropped only while
+the newest set is younger than `READ_SET_DEADLINE_MS`, which is derived from
+`ACTIVE_WORK_IDLE_POLL_MS` rather than declared as a second tunable, because a status
+read unanswered for one whole idle interval is a lost request and not an in-flight one.
+Two sets can now be outstanding at once, so painting is a MONOTONE watermark
+(`paintedSeq`): a superseded-but-alive answer is still the freshest truth the hook
+holds, so it paints, and only an answer at or below the watermark is stale. Measured in
+a browser before the fix: 45 s — 3.75 idle intervals — of "No work running" with a
+running row in the ledger and zero further `/operations` requests after the first.
+
+`Mf-509l` — **a busy database blinded the bar.** `Mf-znzp` made an exhausted write
+retry answer 503 with `ServerBusyError` and `Mf-ciwr` gave the chip an idle cadence;
+neither owned the seam, and the seam was the hole. `useActiveWork.ts` tested only
+`UnauthorizedError`, so a busy answer fell into the generic catch, set `error`, and
+`showsActiveWork()` went false — measured on 6.24.0 as the chip disappearing at +22.1 s
+while a `running` row sat in the ledger. The rows were never the problem: the generic
+catch already keeps `active`, and `setError` is what withheld the chip. A
+`ServerBusyError` now keeps the last-known rows and the failed count and marks the chip
+stale instead, in a branch below the 401 check (a revoked session outranks a busy
+server) that touches no field the clock reads. The mark is in the visible text, which
+is the accessible name — `Extracting · 2 of 4 (stale)`, `1 failed (stale)`,
+`No work running (stale)` — and in a dashed, 65 % opacity tone class, so freshness is
+never carried by colour alone. The next good read clears it. A 401 still signs the
+operator out, a plain 5xx still withholds the chip, and a busy answer with no earlier
+paint renders nothing rather than inventing a status out of a read that never landed.
+
+`Mf-ali3` — **"Scanning · 0 of 1" was not a fraction.** The chip counts operation STEPS,
+and a library scan is one step, so the run read as a job count the owner then had to
+decode. `steps.length <= 1` now prints the verb alone and more than one step keeps the
+fraction, `Extracting · 2 of 4`. The rule is on the count and never on a workflow list,
+and the measured planner counts say why: extract is 2 steps, relocate and
+regenerate-thumbs are data-dependently 0 or 1, so no static name list could classify
+them. A one-step run now reads the same before, during and after its only step, so the
+wording never flips mid-run, and a failed count still outranks it.
+
+`Mf-6olg` — **the Scan button stopped exploding the library header.** `ScanStorageAction`
+mounted `OperationPanel` inline in the page head's `.page-actions`, a flex row with no
+width of its own, so pressing the trigger rendered the whole plan there: measured in a
+browser, the head went 46 px to 226 px with one review node in the action row. The review
+is now a `ScanDialog`, mounted by the host as a SIBLING of the page head and titled
+`Scan the library` or `Scan '<scope>'`, whose body is the operation review, whose foot is
+Cancel, and whose confirmation stays the review's own action. It closes on the panel's
+`onSubmitted` only, so a refusal stays readable in the dialog that asked for it, and
+focus returns to the control that opened it. The title row holds one
+control and at most one line of status in four states: idle shows the surface's own
+label, planning keeps it `loading`, the running state is an inactive `Scanning` (disabled
+AND `aria-busy`, never a disabled primary without a reason), and the 600 s whole-root
+cooldown is a disabled state whose visible reason names when it frees up — "the next one
+is allowed at HH:MM:SS" — rather than a refusal discovered after the press. The client
+mirrors `whole_root_scan_blocker` from one bounded read,
+`GET /operations?workflow=library-scan&target=`, and the server's 429 stays
+authoritative: it now lands inside the dialog.
+
+**No schema change: schema stays 22, no migration, no new route.** All four commits are
+web-side — `useActiveWork.ts`, `ActiveWorkChip.tsx`, `operationView.ts`, `ScanDialog.tsx`,
+`useScanDoor.ts` and `LibraryPageHead.tsx` — and the one request the scan door adds rides
+the `GET /operations` read the ledger already answered.
+
+**Also recorded.** `Mf-e1jc` was FILED rather than folded in: `useOperationsQueue`,
+`useMountImport` and `useLibraryScan` share the settle-keyed re-arm and carry no
+in-flight latch, so none of them can freeze the way this chip did, but a status read
+that never settles still stalls all three loops that re-arm on settle — the fix is a
+transport deadline on those reads, not another counter. The batch pays the full gate
+once and not twice: the fast gate on integrated `main` reported API 3740 passed / 8
+skipped and web 285 files / 4470 tests (154 s and 53 s of test time), and the batch's
+single full `make verify` and its one CI dispatch follow this commit.
+
 ## [6.24.0] — 2026-12-12
 
 `Mf-5uvj` — **placement says MOVED, never FILED.** "File projects into their folders"
