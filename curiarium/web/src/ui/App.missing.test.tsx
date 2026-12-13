@@ -645,7 +645,8 @@ describe("App missing queue coherence (Mf-1tx3)", () => {
     const pinnedBefore = pinnedCalls().length;
     expect(getAssetCountsMock).toHaveBeenCalledTimes(1);
 
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    // Since Mf-5i2v the shell's active-work clock is a setInterval, so faking only the timeout pair leaves a real interval behind the fake clock: the fake advance then drives no poll, and the real one can fire across a test boundary.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     try {
       await startScanFromQueue();
       expect(planOperationMock).toHaveBeenCalledWith({
@@ -705,7 +706,7 @@ describe("App missing queue coherence (Mf-1tx3)", () => {
     await queueReady();
     await waitFor(() => expect(badgeText()).toBe("1"));
 
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     try {
       // The queue's own panel surface: the submitted row lands on the ledger,
       // which is what keeps the shell's one poller alive after the queue
@@ -785,7 +786,7 @@ describe("App missing queue coherence (Mf-1tx3)", () => {
     await waitFor(() => expect(pinnedCalls().length).toBeGreaterThan(1));
 
     // Nothing keeps bumping it afterwards: the card's poll loop is finished.
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     try {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1600);
@@ -986,7 +987,7 @@ describe("App missing queue coherence (Mf-1tx3)", () => {
 
     await findCard(missingAsset.id);
 
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     try {
       fireEvent.click(rowButton(missingAsset.id, /^Re-scan/));
       await flush();

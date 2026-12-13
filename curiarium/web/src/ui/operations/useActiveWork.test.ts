@@ -13,7 +13,7 @@ vi.mock("../../lib/api/operations", async importOriginal => ({
 }));
 
 import { listOperations, type Operation } from "../../lib/api/operations";
-import { UnauthorizedError } from "../../lib/api/http";
+import { ServerBusyError, UnauthorizedError } from "../../lib/api/http";
 import {
   ACTIVE_WORK_IDLE_POLL_MS,
   ACTIVE_WORK_POLL_MS,
@@ -60,6 +60,20 @@ function holdReadsOpen(): Array<() => void> {
     () =>
       new Promise<Operation[]>(resolve => {
         held.push(() => resolve([]));
+      }),
+  );
+  return held;
+}
+
+/** Like `holdReadsOpen`, but each held read is answered with the rows the test
+ *  picks for the `state=` it asked about - so one set can be answered long after
+ *  a newer one was issued. */
+function holdReadsByState(): Array<(answers: Partial<Record<string, Operation[]>>) => void> {
+  const held: Array<(answers: Partial<Record<string, Operation[]>>) => void> = [];
+  listOperationsMock.mockImplementation(
+    input =>
+      new Promise<Operation[]>(resolve => {
+        held.push(answers => resolve(answers[input?.state ?? ""] ?? []));
       }),
   );
   return held;
@@ -381,6 +395,137 @@ describe("useActiveWork polling", () => {
   });
 });
 
+describe("useActiveWork clock", () => {
+  it("the clock stays armed while a read is in flight", async () => {
+    // The owner's defect, pinned at the clock itself: HEAD arms its timer from
+    // the SETTLEMENT of a read, so the first tick that lands while a read is in
+    // flight re-arms nothing and the chip freezes for the rest of the session.
+    // Catches any return inside `read` that can stop the clock.
+    renderHook(() => useActiveWork({ onUnauthorized: () => undefined }));
+    await settle();
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET);
+
+    holdReadsOpen();
+    await tick(ACTIVE_WORK_IDLE_POLL_MS);
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET * 2);
+    // The set just issued is still unanswered; the clock must not care.
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+
+    // A full idle interval later the in-flight set is presumed lost, so the
+    // deadline lets this tick through - and there must be a tick at all.
+    await tick(ACTIVE_WORK_IDLE_POLL_MS);
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET * 3);
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+
+    await tick(ACTIVE_WORK_IDLE_POLL_MS);
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET * 4);
+  });
+
+  it("an ambient tick re-issues once the in-flight read set is older than one idle interval", async () => {
+    // Catches a latch standing in for a deadline: a set nobody ever answered
+    // would silence the ambient read forever, and a status read that old is a
+    // lost request, not an in-flight one.
+    holdReadsOpen();
+    renderHook(() => useActiveWork({ onUnauthorized: () => undefined }));
+    await settle();
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET);
+
+    await tick(ACTIVE_WORK_IDLE_POLL_MS);
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET * 2);
+
+    await tick(ACTIVE_WORK_IDLE_POLL_MS);
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET * 3);
+  });
+
+  it("a slow read that settles after a newer set was issued still paints", async () => {
+    // The paint rule: the deadline gate allows two sets in flight, so the older
+    // one can settle LAST. Painting on "is this still the newest sequence" would
+    // throw that answer away - and it may be the only answer the chip ever got.
+    const { result } = renderHook(() => useActiveWork({ onUnauthorized: () => undefined }));
+    await settle();
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET);
+
+    const held = holdReadsByState();
+    // Set 1, issued by the clock and left unanswered.
+    await tick(ACTIVE_WORK_IDLE_POLL_MS);
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET * 2);
+
+    // Set 2, issued because set 1 is a whole idle interval old: set 1 is now
+    // superseded while still in flight.
+    await tick(ACTIVE_WORK_IDLE_POLL_MS);
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET * 3);
+
+    await act(async () => {
+      for (const resolve of held.slice(0, READ_SET)) {
+        resolve({ running: [makeOperation({ id: "op-1", status: "running" })] });
+      }
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(result.current.active.map(row => row.id)).toEqual(["op-1"]);
+  });
+
+  it("a read that settles after a newer one has painted is dropped as stale", async () => {
+    // The regression guard for the paint rule, green before and after the fix: a
+    // watermark is a FLOOR for painting, not a licence to paint anything. The
+    // older set landing last must not roll the chip back to work that ended.
+    const { result } = renderHook(() => useActiveWork({ onUnauthorized: () => undefined }));
+    await settle();
+
+    const held = holdReadsByState();
+    // Set 1, ambient and left in flight.
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    // Set 2, the shell's own nudge: newer, and it answers first.
+    act(() => {
+      result.current.refresh();
+    });
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET * 3);
+
+    await act(async () => {
+      for (const resolve of held.slice(READ_SET)) {
+        resolve({ running: [makeOperation({ id: "op-2", status: "running" })] });
+      }
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.active.map(row => row.id)).toEqual(["op-2"]);
+
+    await act(async () => {
+      for (const resolve of held.slice(0, READ_SET)) {
+        resolve({ running: [makeOperation({ id: "op-1", status: "running" })] });
+      }
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.active.map(row => row.id)).toEqual(["op-2"]);
+  });
+
+  it("a busy answer does not stop the clock", async () => {
+    // A 503 is the sibling ticket's policy question; this lane only pins that it
+    // does not stop the clock. The last tick lands while the previous set is
+    // still in flight, which is the one state HEAD cannot come back from.
+    listOperationsMock.mockRejectedValueOnce(new ServerBusyError());
+    const { result } = renderHook(() => useActiveWork({ onUnauthorized: () => undefined }));
+    await settle();
+
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET);
+    expect(result.current.error).toBe("The server is busy right now. Please try again in a moment.");
+    expect(result.current.busy).toBe(false);
+
+    // Every later read is held open, so the clock is the only thing that can
+    // issue the next set at all.
+    holdReadsOpen();
+    await tick(ACTIVE_WORK_IDLE_POLL_MS);
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET * 2);
+
+    await tick(ACTIVE_WORK_IDLE_POLL_MS);
+    expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET * 3);
+  });
+});
+
 describe("useActiveWork failures", () => {
   it("hands a 401 to the host, writes no sentence and stops polling", async () => {
     // Catches a revoked session shown as an active-work failure - the operator
@@ -395,6 +540,9 @@ describe("useActiveWork failures", () => {
     expect(result.current.error).toBeNull();
     expect(result.current.active).toEqual([]);
     expect(result.current.busy).toBe(false);
+    // Terminal means no timer left standing either: HEAD leaves one pending and
+    // only a restart would ever clear it.
+    expect(vi.getTimerCount()).toBe(0);
 
     await tick(ACTIVE_WORK_IDLE_POLL_MS * 2);
     expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET);
