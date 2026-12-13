@@ -354,16 +354,26 @@ describe("MissingFilesReviewView scan sheet", () => {
 });
 
 describe("MissingFilesReviewView scan ownership", () => {
-  it("hands the panel's Rescan to the shared operation door", async () => {
+  it("hands the panel's Rescan to the shared operation door, which opens the review in a dialog", async () => {
     renderView();
 
     const panel = document.querySelector<HTMLElement>('[data-scan-surface="panel"]');
     if (!panel) throw new Error("the scan panel is not rendered");
-    fireEvent.click(within(panel).getByRole("button", { name: "Rescan storage folder" }));
+    const trigger = within(panel).getByRole("button", { name: "Rescan storage folder" });
+    fireEvent.click(trigger);
 
     // One plan, asked for on press, and nothing written.
     await waitFor(() => expect(planOperation).toHaveBeenCalledTimes(1));
     expect(submitOperation).not.toHaveBeenCalled();
+
+    // The plan's narration is the DIALOG's (Mf-6olg): the row that opened it stays
+    // one control, and the confirmation is the panel's own.
+    const dialog = await screen.findByRole("dialog", { name: "Scan the library" });
+    const review = await within(dialog).findByRole("group", { name: "Library scan review" });
+    expect(within(review).getByText("What will happen")).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Scan the whole library" })).toBeTruthy();
+    expect(within(panel).getAllByRole("button")).toHaveLength(1);
+    expect(panel.querySelector("[data-scan-plan]")).toBeNull();
   });
 
   it("hands the empty state's scan to the same door, never a hook's own run", async () => {
@@ -376,6 +386,31 @@ describe("MissingFilesReviewView scan ownership", () => {
 
     await waitFor(() => expect(planOperation).toHaveBeenCalledTimes(1));
     expect(submitOperation).not.toHaveBeenCalled();
+
+    const dialog = await screen.findByRole("dialog", { name: "Scan the library" });
+    expect(await within(dialog).findByRole("group", { name: "Library scan review" })).toBeTruthy();
+    expect(within(empty).getAllByRole("button")).toHaveLength(1);
+    expect(empty.querySelector("[data-scan-plan]")).toBeNull();
+  });
+
+  it("opens ONE dialog for both doors, whichever one was pressed", async () => {
+    // Two doors onto two dialogs would be two plans over one intent. The empty
+    // state's door is pressed second: the dialog is still the queue's one.
+    listAssetsMock.mockResolvedValue({ items: [], hasMore: false });
+    const { container } = renderView();
+
+    const panel = container.querySelector<HTMLElement>('[data-scan-surface="panel"]');
+    if (!panel) throw new Error("the scan panel is not rendered");
+    fireEvent.click(within(panel).getByRole("button", { name: "Rescan storage folder" }));
+    const first = await screen.findByRole("dialog", { name: "Scan the library" });
+    fireEvent.click(within(first).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    const empty = container.querySelector<HTMLElement>('[data-scan-surface="empty"]');
+    if (!empty) throw new Error("the empty-state scan action is not rendered");
+    fireEvent.click(within(empty).getByRole("button", { name: "Rescan storage folder" }));
+    await screen.findByRole("dialog", { name: "Scan the library" });
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
   });
 
   it("hands the table the same onFoldersChanged", async () => {

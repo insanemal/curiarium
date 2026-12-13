@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 // The door's writes are the only requests this component may make, so they are
 // mocked at their domain module.
@@ -99,6 +99,33 @@ function createPlan(target: string): OperationPlan {
   };
 }
 
+/** The plan a `library-scan` door is issued from: one step, no counts, and the
+ *  folder it walks as its target. */
+function scanPlan(target: string): OperationPlan {
+  return {
+    plan_id: `plan-scan:${target}`,
+    workflow: "library-scan",
+    target,
+    steps: [{ index: 0, op: "scan", summary: `walk '${target || "the library"}'` }],
+    review: {
+      workflow: "library-scan",
+      target,
+      moves: 0,
+      creates: 0,
+      adopts: 0,
+      deletes: 0,
+      members: 0,
+      groups: [],
+      cover: null,
+      excluded: [],
+      existing_project_id: null,
+      existing_project_name: null,
+      move_list: [],
+      projects: [],
+    },
+  };
+}
+
 /** One finished `create-project` row, so a submit has an answer to poll. */
 function createOperation(target: string): Operation {
   return {
@@ -192,6 +219,7 @@ beforeEach(() => {
   planOperationMock.mockReset();
   planOperationMock.mockImplementation(async input => {
     if (input.workflow === "extract-and-create") return extractPlan(input.target);
+    if (input.workflow === "library-scan") return scanPlan(input.target);
     return createPlan(input.target);
   });
   operationsApi.listOperations.mockReset();
@@ -261,6 +289,45 @@ describe("BundlePrimaryAction: one outcome per row state", () => {
 
     expect(primary().getAttribute("data-bundle-primary")).toBe("not-scanned");
     expect(screen.getByRole("button", { name: "Scan this folder" })).toBeTruthy();
+  });
+
+  it("opens the folder's review in a dialog and leaves the primary slot ONE control", async () => {
+    // The plan's narration used to render in the row itself; measured, a review
+    // node in the inspector's slot pushed everything under it down (Mf-6olg).
+    renderAction({
+      row: makeRow({
+        status: "blocked",
+        blocked_reason: "unresolved_directory",
+      }),
+      canScan: true,
+    });
+
+    const slot = primary().querySelector<HTMLElement>('[data-scan-surface="detail"]');
+    if (!slot) throw new Error("the detail scan surface is not rendered");
+    fireEvent.click(within(slot).getByRole("button", { name: "Scan this folder" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Scan 'Moai'" });
+    const review = await within(dialog).findByRole("group", { name: "Library scan review" });
+    expect(within(review).getByText("walk 'Moai'")).toBeTruthy();
+    // The confirmation is the panel's own, and it names the folder.
+    expect(within(dialog).getByRole("button", { name: "Scan 'Moai'" })).toBeTruthy();
+    // The slot behind it stays one control, inside the primary slot.
+    expect(within(slot).getAllByRole("button")).toHaveLength(1);
+    expect(slot.querySelector("[data-scan-plan]")).toBeNull();
+    // Cancel closes without writing.
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(operationsApi.submitOperation).not.toHaveBeenCalled();
+  });
+
+  it("gives a not-scanned row no dialog until it is opened", () => {
+    renderAction({
+      row: makeRow({ status: "blocked", blocked_reason: "unresolved_directory" }),
+      canScan: true,
+    });
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(planOperationMock).not.toHaveBeenCalled();
   });
 
   it("gives an already-project row no door and one sentence", () => {

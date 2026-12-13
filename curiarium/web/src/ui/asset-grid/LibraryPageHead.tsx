@@ -1,11 +1,13 @@
-import type { ReactElement } from "react";
+import { useRef, useState, type ReactElement } from "react";
 
 import { reviewHref } from "../../lib/route";
 import Link from "../Link";
 import AddFilesControl from "../library/AddFilesControl";
 import Count from "../primitives/Count";
 import PageHeader from "../primitives/PageHeader";
-import ScanStorageAction, { hasScanSurface } from "../review/ScanStorageAction";
+import ScanDialog from "../review/ScanDialog";
+import ScanStorageAction from "../review/ScanStorageAction";
+import { useScanDoor } from "../review/useScanDoor";
 import type { LibraryScanState } from "../review/useLibraryScan";
 import type { Uploader } from "../useUpload";
 import type { FilesScope } from "../filesScope";
@@ -55,6 +57,12 @@ type Props = {
  * as well they were three tenants in one slot with no room to wrap, and the head
  * overflowed. The cost is recorded rather than hidden: a VIEWER now loses the
  * last-scan read line on this row, and keeps it in Review > Missing.
+ *
+ * The scan's REVIEW is a dialog, mounted here as a SIBLING of the page head. It
+ * used to render inline in `.page-actions`, a flex row with no width of its own:
+ * measured, the head went 46 -> 226 px on the owner's screen with one review node
+ * inside the action row. A dialog cannot change this row's text - it is outside
+ * `.page-head` - and the row is one control again (Mf-6olg).
  */
 export default function LibraryPageHead({
   scope,
@@ -69,6 +77,17 @@ export default function LibraryPageHead({
   uploader,
   onUploaded,
 }: Props): ReactElement {
+  // One door for the whole-library scope, and one dialog for every mount of it.
+  // Both are unconditional: a hook cannot be gated on the row it feeds.
+  const door = useScanDoor({
+    state: libraryScan ?? null,
+    canContribute,
+    scope: "",
+    onUnauthorized,
+  });
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+
   const facts: ReactElement[] = [
     <span key="scope" data-scope-note>
       {scope.note}
@@ -103,45 +122,63 @@ export default function LibraryPageHead({
     );
   }
 
-  // The status flag is part of the gate: `showStatus={false}` below leaves a
-  // viewer with a read and no error nothing to say, so mounting the surface
-  // anyway would be an empty wrapper around a ScanStorageAction that returns null.
-  const showScan =
-    libraryScan !== undefined && hasScanSurface(libraryScan, canContribute, false);
+  // The scan row is the operator's own command: a viewer gets no row, no marker
+  // and no status line, so there is nothing to gate a broken read behind.
+  const showScan = libraryScan !== undefined && canContribute;
 
   return (
-    <PageHeader
-      title={scope.label}
-      count={
-        <Count
-          value={total}
-          noun="files"
-          reason="The library count has not loaded"
-        />
-      }
-      meta={facts}
-      actions={
-        <>
-          {showScan && libraryScan && (
-            <ScanStorageAction
-              state={libraryScan}
+    <>
+      <PageHeader
+        title={scope.label}
+        count={
+          <Count
+            value={total}
+            noun="files"
+            reason="The library count has not loaded"
+          />
+        }
+        meta={facts}
+        actions={
+          <>
+            {showScan && (
+              <ScanStorageAction
+                canContribute={canContribute}
+                surface="library-toolbar"
+                door={door}
+                open={open}
+                onOpen={() => setOpen(true)}
+                buttonRef={triggerRef}
+              />
+            )}
+            <AddFilesControl
               canContribute={canContribute}
-              surface="library-toolbar"
-              showStatus={false}
-              inlineDone={false}
-              onChanged={onScanChanged}
+              destination={destination}
+              uploader={uploader}
+              onUploaded={onUploaded}
               onUnauthorized={onUnauthorized}
             />
-          )}
-          <AddFilesControl
-            canContribute={canContribute}
-            destination={destination}
-            uploader={uploader}
-            onUploaded={onUploaded}
-            onUnauthorized={onUnauthorized}
-          />
-        </>
-      }
-    />
+          </>
+        }
+      />
+      {/* Beside the head, never inside `actions`: mounted in the action row the
+          review gave `.page-head` its extra 180 px and its text became the
+          header's (Mf-6olg). */}
+      {open && libraryScan && (
+        <ScanDialog
+          scope=""
+          canContribute={canContribute}
+          opener={triggerRef}
+          onClose={() => setOpen(false)}
+          onChanged={onScanChanged}
+          onSubmitted={() => {
+            // The ledger now holds the row: the row behind the dialog reads
+            // `Scanning` from the confirm on, not from the next ledger read.
+            door.markSubmitted();
+            onScanChanged?.();
+          }}
+          onUnauthorized={onUnauthorized}
+        />
+      )}
+    </>
   );
 }
