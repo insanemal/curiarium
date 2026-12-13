@@ -43,6 +43,8 @@ function makeState(overrides: Partial<ActiveWorkState> = {}): ActiveWorkState {
     failedCount: 0,
     busy: false,
     error: null,
+    stale: false,
+    answered: false,
     refresh: () => undefined,
     ...overrides,
   };
@@ -108,6 +110,39 @@ describe("ActiveWorkChip", () => {
     expect(chip.className).toBe("work-chip is-failed");
   });
 
+  it("marks a kept running row stale in its own text, keeping the running tone", () => {
+    // A 503 is late, not different: the last-known text survives and the mark is
+    // in the text itself, because the text IS the accessible name - no title, no
+    // data attribute, no spinner.
+    renderChip(makeState({ active: [extracting()], stale: true, answered: true }));
+
+    const chip = screen.getByRole("link", { name: "Extracting · 2 of 4 (stale)" });
+    expect(chip.className).toBe("work-chip is-running is-stale");
+  });
+
+  it("marks a kept failed count stale in its own text", () => {
+    // The failed count is last-known truth too, and it must wear the same mark.
+    renderChip(makeState({ failedCount: 1, stale: true, answered: true }));
+
+    const chip = screen.getByRole("link", { name: "1 failed (stale)" });
+    expect(chip.className).toBe("work-chip is-failed is-stale");
+  });
+
+  it("marks an idle chip stale rather than blanking the queue door", () => {
+    // A settled ledger under a busy API still owes the operator the door.
+    renderChip(makeState({ stale: true, answered: true }));
+
+    const chip = screen.getByRole("link", { name: "No work running (stale)" });
+    expect(chip.className).toBe("work-chip is-stale");
+  });
+
+  it("renders nothing when a busy answer is the first answer ever", () => {
+    // No paint has happened, so there is no last-known truth to keep: a stale
+    // chip here would invent a status out of a read that never landed.
+    const { container } = renderChip(makeState({ active: [extracting()], stale: true, answered: false }));
+    expect(container.firstChild).toBeNull();
+  });
+
   it("is exactly one control, and a link rather than a disclosure", () => {
     // Catches a second control smuggled in beside the chip (the bar gives work
     // one control), the `.work-cluster` wrapper the panel needed, and an
@@ -154,5 +189,14 @@ describe("showsActiveWork", () => {
       false,
     );
     expect(showsActiveWork(makeState({ active: [makeOperation()] }))).toBe(true);
+  });
+
+  it("stays true for a stale kept row, and false for a stale first answer", () => {
+    // Staleness is about the answer's freshness, not about whether the row is
+    // worth a control: a kept row still mounts the cluster.
+    expect(showsActiveWork(makeState({ active: [makeOperation()], stale: true, answered: true }))).toBe(
+      true,
+    );
+    expect(showsActiveWork(makeState({ stale: true, answered: false }))).toBe(false);
   });
 });

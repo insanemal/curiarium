@@ -1048,6 +1048,9 @@ html, body, #root { height: 100%; }
   .work-chip.is-running .dot { background: var(--mv-accent); box-shadow: 0 0 0 3px var(--mv-accent-soft); }
   .work-chip.is-failed { color: var(--mv-danger); border-color: var(--mv-danger); background: var(--mv-danger-soft); }
   .work-chip.is-failed .dot { background: var(--mv-danger); }
+  /* A stale chip keeps its last-known text; the mark is dashed shape plus
+     reduced opacity so it never depends on colour alone. */
+  .work-chip.is-stale { opacity: .65; border-style: dashed; }
 
   .status-bar-account {
     @apply relative shrink-0;

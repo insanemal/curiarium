@@ -504,15 +504,16 @@ describe("useActiveWork clock", () => {
   });
 
   it("a busy answer does not stop the clock", async () => {
-    // A 503 is the sibling ticket's policy question; this lane only pins that it
-    // does not stop the clock. The last tick lands while the previous set is
-    // still in flight, which is the one state HEAD cannot come back from.
+    // A 503 is not a failed read: it marks the chip stale and keeps the clock
+    // running. The last tick lands while the previous set is still in flight,
+    // which is the one state HEAD cannot come back from.
     listOperationsMock.mockRejectedValueOnce(new ServerBusyError());
     const { result } = renderHook(() => useActiveWork({ onUnauthorized: () => undefined }));
     await settle();
 
     expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET);
-    expect(result.current.error).toBe("The server is busy right now. Please try again in a moment.");
+    expect(result.current.error).toBeNull();
+    expect(result.current.stale).toBe(true);
     expect(result.current.busy).toBe(false);
 
     // Every later read is held open, so the clock is the only thing that can
@@ -523,6 +524,74 @@ describe("useActiveWork clock", () => {
 
     await tick(ACTIVE_WORK_IDLE_POLL_MS);
     expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET * 3);
+  });
+
+  it("a busy answer keeps the last-known rows and the failed count, marked stale", async () => {
+    // The defect this ticket fixes: a 503 used to fall into the generic catch and
+    // set `error`, which blanks the chip exactly while the API is busy writing.
+    // A busy answer is late, not different, so the last-known truth survives.
+    answerByState({
+      running: [makeOperation({ id: "op-run", status: "running" })],
+      failed: [makeOperation({ id: "op-f1", status: "failed" })],
+    });
+    const { result } = renderHook(() => useActiveWork({ onUnauthorized: () => undefined }));
+    await settle();
+
+    expect(result.current.active.map(row => row.id)).toEqual(["op-run"]);
+    expect(result.current.failedCount).toBe(1);
+    expect(result.current.stale).toBe(false);
+    expect(result.current.answered).toBe(true);
+
+    listOperationsMock.mockRejectedValueOnce(new ServerBusyError());
+    await tick();
+
+    expect(result.current.active.map(row => row.id)).toEqual(["op-run"]);
+    expect(result.current.failedCount).toBe(1);
+    expect(result.current.error).toBeNull();
+    expect(result.current.stale).toBe(true);
+    expect(result.current.answered).toBe(true);
+    expect(result.current.busy).toBe(false);
+
+    // The next answer clears the mark; the fast cadence never stopped.
+    answerByState({ running: [makeOperation({ id: "op-run", status: "running" })] });
+    await tick();
+
+    expect(result.current.stale).toBe(false);
+    expect(result.current.answered).toBe(true);
+  });
+
+  it("a busy first answer is no authority (answered false, active [])", async () => {
+    // A busy answer with no prior paint has no last-known truth to keep, so the
+    // chip must not invent one - and it still must not be reported as a failure.
+    listOperationsMock.mockRejectedValueOnce(new ServerBusyError());
+    const { result } = renderHook(() => useActiveWork({ onUnauthorized: () => undefined }));
+    await settle();
+
+    expect(result.current.error).toBeNull();
+    expect(result.current.stale).toBe(true);
+    expect(result.current.answered).toBe(false);
+    expect(result.current.active).toEqual([]);
+    expect(result.current.failedCount).toBe(0);
+  });
+
+  it("a 401 after a busy answer is still terminal", async () => {
+    // Pins branch ORDER: 401 outranks busy. A busy check placed above the 401
+    // check would swallow a revoked session into a stale mark and keep polling.
+    const onUnauthorized = vi.fn();
+    listOperationsMock.mockRejectedValueOnce(new ServerBusyError());
+    const { result } = renderHook(() => useActiveWork({ onUnauthorized }));
+    await settle();
+    expect(result.current.stale).toBe(true);
+
+    listOperationsMock.mockRejectedValue(new UnauthorizedError());
+    await tick(ACTIVE_WORK_IDLE_POLL_MS);
+
+    expect(onUnauthorized).toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+
+    const calls = listOperationsMock.mock.calls.length;
+    await tick(ACTIVE_WORK_IDLE_POLL_MS * 2);
+    expect(listOperationsMock).toHaveBeenCalledTimes(calls);
   });
 });
 
@@ -567,6 +636,17 @@ describe("useActiveWork failures", () => {
     await settle();
 
     expect(result.current.error).toBe("Active work is unavailable right now.");
+  });
+
+  it("a plain 5xx is a failure, not staleness", async () => {
+    // Only a 503 means "ask again": any other failure is news that the ledger
+    // could not be read at all, so it keeps withholding the chip.
+    listOperationsMock.mockRejectedValueOnce(new Error("boom"));
+    const { result } = renderHook(() => useActiveWork({ onUnauthorized: () => undefined }));
+    await settle();
+
+    expect(result.current.error).toBe("boom");
+    expect(result.current.stale).toBe(false);
   });
 });
 

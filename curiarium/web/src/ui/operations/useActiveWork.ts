@@ -4,7 +4,7 @@ import React from "react";
 // replace that barrel with a fixed object, so a named import from it would come
 // back `undefined` there (`useBundleDetect.ts` documents the same rule).
 import { listOperations, type Operation } from "../../lib/api/operations";
-import { UnauthorizedError } from "../../lib/api/http";
+import { ServerBusyError, UnauthorizedError } from "../../lib/api/http";
 import { isActiveStatus } from "./operationView";
 
 /**
@@ -63,6 +63,16 @@ import { isActiveStatus } from "./operationView";
  * carries the server's own `detail`) with a fallback sentence, and leaves the
  * rows already known untouched - a failed read is not news that the work ended.
  *
+ * A BUSY answer (503, an exhausted SQLite write lock) is not a failure. It is a
+ * late answer, not a different one: the API could not read the ledger because it
+ * is busy writing it, so the hook marks the state `stale` and paints nothing
+ * else. The fields above stay the last-known truth, the chip carries the mark in
+ * its visible text, and the clock is untouched - the fast cadence keeps running
+ * straight through the busy window, because silence there is what blanks the chip
+ * for up to an idle interval exactly while the API is at work. A busy answer that
+ * is the FIRST answer of the mount has no last-known truth to keep, so `answered`
+ * tells the chip to keep rendering nothing.
+ *
  * `read`'s identity must stay stable: it is a dependency of every effect here,
  * so a caller passing an inline `onUnauthorized` re-phases the interval on every
  * render - harmless, because the clock is never disarmed, but wasted work.
@@ -103,6 +113,13 @@ export type ActiveWorkState = {
   busy: boolean;
   /** The last read's failure sentence, or null. */
   error: string | null;
+  /** The newest read answered "busy, ask again" rather than with the ledger, so
+   *  the fields above are the last-known truth and not this instant's. Never a
+   *  dependency of an effect: it changes nothing about the clock or the cadence. */
+  stale: boolean;
+  /** A read has painted a successful answer on this mount. A busy answer with no
+   *  prior paint has no last-known truth, so it is not worth a chip. */
+  answered: boolean;
   /** Force a read now (the shell calls it after it starts a scan or a mutation). */
   refresh: () => void;
 };
@@ -146,6 +163,8 @@ export function useActiveWork({ onUnauthorized }: Props): ActiveWorkState {
   const [failedCount, setFailedCount] = React.useState(0);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [stale, setStale] = React.useState(false);
+  const [answered, setAnswered] = React.useState(false);
   // Newest read set wins: a slow one must never paint over a newer one.
   const seq = React.useRef(0);
   // The newest sequence number that has already painted; a set may only paint
@@ -202,6 +221,8 @@ export function useActiveWork({ onUnauthorized }: Props): ActiveWorkState {
       setActive(mergeActive(answers));
       setFailedCount(failed.filter(operation => operation.status === "failed").length);
       setError(null);
+      setStale(false);
+      setAnswered(true);
     } catch (err) {
       if (id !== seq.current) return;
       if (err instanceof UnauthorizedError) {
@@ -214,6 +235,16 @@ export function useActiveWork({ onUnauthorized }: Props): ActiveWorkState {
         if (timer.current !== null) window.clearInterval(timer.current);
         timer.current = null;
         onUnauthorized();
+        return;
+      }
+      if (err instanceof ServerBusyError) {
+        // A busy answer is late, not different: the ledger could not be read, so
+        // the rows above stay the last-known truth and only the staleness mark
+        // moves. It must NOT touch `active`, `failedCount`, `error`, `paintedSeq`,
+        // or the clock's own refs - a 503 is not a failed read, and reporting it as
+        // one is what blanks the chip while the API is at work. It sits BELOW the
+        // 401 check because a revoked session outranks a busy server.
+        setStale(true);
         return;
       }
       setError(failureDetail(err));
@@ -301,5 +332,5 @@ export function useActiveWork({ onUnauthorized }: Props): ActiveWorkState {
     void read(true);
   }, [read]);
 
-  return { active, failedCount, busy, error, refresh };
+  return { active, failedCount, busy, error, stale, answered, refresh };
 }
