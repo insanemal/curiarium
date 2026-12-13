@@ -35,7 +35,12 @@ def thumb_url(asset_id: Optional[str], thumb_version: int) -> Optional[str]:
     ``thumb_version`` is an ``int`` because every caller normalises a possibly
     absent column with ``int(... or 0)`` first: this function is a pure format,
     not a place to re-decide what NULL means.
+
+    The suffix is always ``.png``: the writer publishes PNG (alpha-preserving)
+    and the route resolves PNG-first even for this URL, so the one shape a new
+    page emits can never address a format this build stopped writing. A legacy
+    JPEG is still served through this URL until the next write replaces it.
     """
     if not asset_id or thumb_version <= 0:
         return None
-    return f"/thumb/{asset_id}.jpg?v={thumb_version}"
+    return f"/thumb/{asset_id}.png?v={thumb_version}"

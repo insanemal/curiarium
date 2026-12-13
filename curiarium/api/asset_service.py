@@ -41,15 +41,28 @@ DEPRECATED_STORAGE_TEMPLATE_TOKENS = ("collection",)
 # parameters, and one `IN (...)` over a large library would hold a single write
 # transaction long enough to starve uploads.
 THUMB_VERSION_RECONCILE_CHUNK = 500
-# The stored-thumbnail ceiling, in DEVICE pixels, and the JPEG quality. ONE
-# decision each: `thumb_regenerate.py` reads THUMB_MAX_EDGE to answer "is this
-# thumb old?", and the browser's `SNAPSHOT_MAX_DEVICE_EDGE`
+# The stored-thumbnail ceiling, in DEVICE pixels, and the PNG encoder's deflate
+# level. The ceiling is ONE decision: `thumb_regenerate.py` reads THUMB_MAX_EDGE
+# to answer "is this thumb old?", and the browser's `SNAPSHOT_MAX_DEVICE_EDGE`
 # (`curiarium/web/src/lib/snapshotRenderer.ts`) is pinned equal to it by
 # `tests/test_pillow_thumbnails.py`, so the client and the server cannot drift
 # about how big a preview may be. Never upscaling is Pillow's own behaviour
 # (`Image.thumbnail` only shrinks) and stays pinned by a test.
+#
+# PNG, ALWAYS (Mf-97xo). A generated preview is a transparent canvas around the
+# model, and JPEG cannot carry alpha, so flattening it onto a canvas colour baked
+# a white square into every card in a dark theme. The alpha is preserved instead
+# and the card's own surface shows through in all five palettes. `optimize=False`
+# on purpose: the second pass buys a few percent on a file written once and read
+# many times, at the cost of a slower writer.
 THUMB_MAX_EDGE = 1024
-THUMB_JPEG_QUALITY = 90
+THUMB_PNG_COMPRESS_LEVEL = 6
+# The thumbnail artifact suffixes, PNG first. PNG is what this build publishes; a
+# JPEG is what a pre-PNG build left behind, so every read, sweep and cleanup
+# probes in THIS order and no module writes its own literal list.
+THUMB_PNG_SUFFIX = ".png"
+THUMB_LEGACY_JPEG_SUFFIX = ".jpg"
+THUMB_SUFFIXES = (THUMB_PNG_SUFFIX, THUMB_LEGACY_JPEG_SUFFIX)
 _TOKEN_RE = re.compile(r"\{([a-z_]+)\}")
 _INVALID_SEGMENT_RE = re.compile(r'[<>:"|?*\x00-\x1f]')
 
@@ -639,25 +652,46 @@ def image_header_size(path: Path) -> Optional[Tuple[int, int]]:
         return None
 
 
+def stored_thumb_path(asset_id: str) -> Optional[Path]:
+    """The thumbnail file this library holds for `asset_id`, if any.
+
+    One probe order for every sweep, so "is there a thumb?" cannot be answered
+    two ways: PNG first, because that is what the writer publishes now, then the
+    JPEG a pre-PNG build left behind. `None` when neither exists.
+    """
+    for suffix in THUMB_SUFFIXES:
+        candidate = THUMBS / f"{asset_id}{suffix}"
+        if candidate.exists():
+            return candidate
+    return None
+
+
 def save_thumb_image(asset_id: str, image: Image.Image) -> Optional[str]:
+    """Encode one generated preview and publish it as `THUMBS/<id>.png`.
+
+    PNG, ALWAYS. A canvas render is transparent around the model and JPEG has no
+    alpha channel, so the only way to store one as JPEG is to composite it onto
+    a canvas colour - which is a baked-in white square on a dark card. Here the
+    alpha survives: `RGBA` and `LA` (and a palette mode that declares
+    `transparency`) stay `RGBA`, `RGB`/`L` are already storable, and a mode PNG
+    cannot carry (CMYK and friends) becomes `RGB`.
+    """
     tmp_path: Optional[Path] = None
     try:
-        thumb = THUMBS / f"{asset_id}.jpg"
+        thumb = THUMBS / f"{asset_id}{THUMB_PNG_SUFFIX}"
         image.load()
         if image.mode in {"RGBA", "LA"} or "transparency" in image.info:
-            rgba = image.convert("RGBA")
-            canvas = Image.new("RGBA", rgba.size, (248, 250, 252, 255))
-            canvas.alpha_composite(rgba)
-            image = canvas.convert("RGB")
-        else:
+            image = image.convert("RGBA")
+        elif image.mode not in {"RGB", "L"}:
             image = image.convert("RGB")
         image.thumbnail((THUMB_MAX_EDGE, THUMB_MAX_EDGE))
-        with tempfile.NamedTemporaryFile(delete=False, dir=THUMBS, suffix=".jpg") as tmp:
+        with tempfile.NamedTemporaryFile(delete=False, dir=THUMBS, suffix=THUMB_PNG_SUFFIX) as tmp:
             tmp_path = Path(tmp.name)
-        image.save(tmp_path, format="JPEG", quality=THUMB_JPEG_QUALITY, optimize=True)
+        image.save(tmp_path, format="PNG", compress_level=THUMB_PNG_COMPRESS_LEVEL, optimize=False)
         tmp_path.replace(thumb)
+        _discard_legacy_jpeg(asset_id)
         # Bump after the publish, in its own session and its own catch: a DB
-        # fault here must not turn a healthy JPEG upload into a 500 (the
+        # fault here must not turn a healthy PNG upload into a 500 (the
         # blanket catch below returns None), and a fixture without a database
         # is not a reason to lose the file. Invariant: every ingress (upload,
         # zip import, library scan, the 3MF extractor and the
@@ -673,12 +707,28 @@ def save_thumb_image(asset_id: str, image: Image.Image) -> Optional[str]:
                 session.commit()
         except Exception:
             log.exception("thumb_version bump failed for asset %s", asset_id)
-        return f"/thumb/{asset_id}.jpg"
+        return f"/thumb/{asset_id}{THUMB_PNG_SUFFIX}"
     except Exception:
         return None
     finally:
         if tmp_path:
             tmp_path.unlink(missing_ok=True)
+
+
+def _discard_legacy_jpeg(asset_id: str) -> None:
+    """Remove the JPEG a pre-PNG build wrote for this asset, best effort.
+
+    This runs AFTER the PNG is published, so the read path (PNG-first) always
+    finds the fresh file first: an unlink that fails leaves two artifacts, never
+    zero. Its own blanket catch is deliberate - a cleanup fault must not turn a
+    successful encode into `None`, which would lose the `thumb_version` bump and
+    the returned URL with it. A successful cleanup normally leaves exactly one
+    artifact.
+    """
+    try:
+        (THUMBS / f"{asset_id}{THUMB_LEGACY_JPEG_SUFFIX}").unlink(missing_ok=True)
+    except Exception:
+        log.exception("legacy JPEG thumbnail could not be removed for asset %s", asset_id)
 
 
 def save_thumb(asset_id: str, src: Path) -> Optional[str]:
@@ -770,9 +820,9 @@ def model_preview_header_size(src: Path) -> Optional[Tuple[int, int]]:
 
 
 def ensure_model_thumbnail(asset_id: str, src: Path) -> Optional[str]:
-    existing = THUMBS / f"{asset_id}.jpg"
-    if existing.exists():
-        return f"/thumb/{asset_id}.jpg"
+    existing = stored_thumb_path(asset_id)
+    if existing is not None:
+        return f"/thumb/{existing.name}"
     return extract_3mf_thumbnail(asset_id, src)
 
 
@@ -788,9 +838,10 @@ def reconcile_thumb_versions() -> int:
 
     Migration 013 gives every existing row 0, which means "no thumbnail" -
     correct for a row that never had one, wrong for the rows whose
-    `THUMBS/<id>.jpg` already exists. This walks the directory once by name
-    (one names-only `scandir`, no stat per entry) and bumps exactly the rows
-    still at 0, so the listing stops statting as soon as boot finishes.
+    `THUMBS/<id>.png` (or a pre-PNG build's `<id>.jpg`) already exists. This
+    walks the directory once by name (one names-only `scandir`, no stat per
+    entry), strips either suffix and dedupes by asset id, then bumps exactly the
+    rows still at 0, so the listing stops statting as soon as boot finishes.
 
     It runs in its own daemon thread rather than inside
     `backfill_embedded_thumbnails`: that one only inspects `.3mf` assets and
@@ -816,7 +867,19 @@ def reconcile_thumb_versions() -> int:
     except OSError:
         log.exception("thumb_version reconcile could not read %s", THUMBS)
         return 0
-    asset_ids = [name[: -len(".jpg")] for name in names if name.endswith(".jpg")]
+    asset_ids: List[str] = []
+    seen: set[str] = set()
+    for name in names:
+        for suffix in THUMB_SUFFIXES:
+            if not name.endswith(suffix):
+                continue
+            asset_id = name[: -len(suffix)]
+            # A library mid-migration can hold both suffixes for one asset; the
+            # UPDATE must see the id once, not once per artifact.
+            if asset_id not in seen:
+                seen.add(asset_id)
+                asset_ids.append(asset_id)
+            break
     repaired = 0
     for start in range(0, len(asset_ids), THUMB_VERSION_RECONCILE_CHUNK):
         chunk = asset_ids[start : start + THUMB_VERSION_RECONCILE_CHUNK]
@@ -840,7 +903,7 @@ def backfill_embedded_thumbnails() -> None:
     with Session(engine) as session:
         assets = list(session.exec(select(Asset).where(Asset.filename.like("%.3mf"))))
     for asset in assets:
-        if (THUMBS / f"{asset.id}.jpg").exists():
+        if stored_thumb_path(asset.id) is not None:
             continue
         src = asset_bytes_path(asset)
         if src is None:
@@ -967,7 +1030,8 @@ def cleanup_asset(asset_id: str) -> None:
             parent = managed_path.parent
             managed_path.unlink(missing_ok=True)
             prune_empty_storage_dirs(parent)
-        (THUMBS / f"{asset_id}.jpg").unlink(missing_ok=True)
+        for suffix in THUMB_SUFFIXES:
+            (THUMBS / f"{asset_id}{suffix}").unlink(missing_ok=True)
     except Exception:
         pass
 

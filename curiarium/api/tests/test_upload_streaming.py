@@ -985,7 +985,7 @@ def test_generated_thumbnail_streams_into_storage_without_spooling(
         )
 
     assert response.status_code == 200, response.text
-    assert (storage / "thumbs" / f"{asset_id}.jpg").exists()
+    assert (storage / "thumbs" / f"{asset_id}.png").exists()
     assert incoming_files(storage) == []
 
 

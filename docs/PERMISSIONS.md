@@ -93,7 +93,7 @@ permission check.
 It declares the same READ level and adopts a second authenticator,
 `auth.require_auth_or_file_grant`, and it is attached only to the four
 file-serving routes - `GET /file/{asset_id}/{name}`,
-`GET /asset/{asset_id}/files/{file_id}`, `GET /thumb/{asset_id}.jpg` and
+`GET /asset/{asset_id}/files/{file_id}`, `GET /thumb/{asset_id}.{ext}` and
 `GET /asset/{asset_id}/prepared-print`. The level is unchanged, so a grant is
 read-only through the ordinary rank ladder; the scope is what keeps it away
 from every list, write and admin route, because those carry plain
@@ -300,7 +300,7 @@ vs `/folder/{folder_id}`. Match on the template, not on the noun.
 | GET    | `/asset/{asset_id}/files/{file_id}`     | download a supporting file |
 | GET    | `/asset/{asset_id}/files/limits`        | supporting-file count/total against the caps; no secrets |
 | GET    | `/asset/{asset_id}/prepared-print`      | download a prepared print |
-| GET    | `/thumb/{asset_id}.jpg`                 | thumbnail |
+| GET    | `/thumb/{asset_id}.{ext}`               | thumbnail |
 | POST   | `/file-grants`                          | mints a short-lived read-only signed file grant; nothing mutates |
 | GET    | `/assets`                               | list assets; `missing=true` scopes the listing to the rows a scan flagged (`missing_since IS NOT NULL`), the filter behind REVIEW → Missing files |
 | GET    | `/asset/{asset_id}`                     | one asset by id: the deep link behind the client's `/asset/<id>` page; `GET /assets`' `q` never matches an id, so no listing filter can answer it |
@@ -435,7 +435,7 @@ and undo handlers enforce.
 | `split-and-create`   | contribute | no: splits one directory into several projects in place |
 | `relocate`           | contribute | no: moves project folders under the maker and site folders placement proposes, off the Curator's cached evidence; it reads no bytes, renames nothing and removes nothing |
 | `library-scan`       | contribute | no: it walks the library, registers the files it finds and stamps the ones it cannot as `missing_since`; it removes nothing, and the whole-library walk is bounded below |
-| `regenerate-thumbs`  | contribute | no: it writes only a `thumbs/*.jpg` the library was missing (`fill-gaps`, which never re-encodes one that exists) or re-encodes one stored below the current preview ceiling (`regenerate-stale`, which never fills a gap); no library file is touched, and a model's preview stays the browser's |
+| `regenerate-thumbs`  | contribute | no: it writes only a `thumbs/*.png` the library was missing (`fill-gaps`, which never re-encodes one that exists) or re-encodes one stored below the current preview ceiling (`regenerate-stale`, which never fills a gap); no library file is touched, and a model's preview stays the browser's |
 | `mount-import`       | contribute | no: the boot walk registers what the mounted folder holds, copying into storage or referencing in place; it removes nothing, and no client can plan or submit it |
 | `curator-measure`    | contribute | no: it walks the tree, reads documents and archives, and writes only `curator_*` cache, history and checkpoint rows; no library file or row is touched |
 | `vocabulary-suggest` | contribute | no: it reads the rows this library already holds - the folder tree, the managed asset paths and the Curator's own measured rows - and upserts `suggested` vocabulary rows; it lists no directory, reads no document, opens no archive, and never touches a decided row or a library file |

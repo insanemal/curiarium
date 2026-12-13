@@ -163,7 +163,7 @@ const PNG_ASSET: Asset = {
   size: 1024,
   tags: [],
   url: "/file/a1/cube.png",
-  thumb_url: "/thumb/a1.jpg",
+  thumb_url: "/thumb/a1.png",
   supporting_file_count: 0,
 };
 
@@ -175,7 +175,7 @@ const STL_ASSET: Asset = {
   size: 4096,
   tags: [],
   url: "/file/a2/cube.stl",
-  thumb_url: "/thumb/a2.jpg",
+  thumb_url: "/thumb/a2.png",
   supporting_file_count: 0,
 };
 
@@ -272,22 +272,22 @@ describe("deferred file grants", () => {
     await flush();
 
     const firstSrc = imgSrc(first.container);
-    expect(firstSrc.startsWith("http://localhost:8000/thumb/a1.jpg")).toBe(true);
+    expect(firstSrc.startsWith("http://localhost:8000/thumb/a1.png")).toBe(true);
     expect(sigOf(firstSrc)).not.toBeNull();
     expect(mintRequests).toHaveLength(1);
-    expect([...mintRequests[0]].sort()).toEqual(["/file/a1/cube.png", "/thumb/a1.jpg"]);
+    expect([...mintRequests[0]].sort()).toEqual(["/file/a1/cube.png", "/thumb/a1.png"]);
 
     // Unmounting drops the card's refresh timer; 61 s later the cache is cold.
     first.unmount();
     await flush();
     await advance(61_000);
-    expect(grantedFileUrl("/thumb/a1.jpg")).toBeNull();
+    expect(grantedFileUrl("/thumb/a1.png")).toBeNull();
 
     const second = render(<AssetCard {...cardProps()} />);
     await flush();
 
     expect(mintRequests).toHaveLength(2);
-    expect(mintRequests[1]).toContain("/thumb/a1.jpg");
+    expect(mintRequests[1]).toContain("/thumb/a1.png");
     expect(mintRequests[1]).toContain("/file/a1/cube.png");
 
     const secondSrc = imgSrc(second.container);
@@ -305,7 +305,7 @@ describe("deferred file grants", () => {
     // The mounted card's silent refresh re-mints without repainting the <img>.
     await advance(61_000);
     expect(imgSrc(view.container)).toBe(firstSrc);
-    expect(grantedFileUrl("/thumb/a1.jpg")).not.toBeNull();
+    expect(grantedFileUrl("/thumb/a1.png")).not.toBeNull();
 
     // A selection toggle is the regression: the card re-reads the cache on every
     // render, so a warm cache is what keeps `src` signed.

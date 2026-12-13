@@ -532,7 +532,7 @@ def test_cover_thumb_url_is_versioned_only_once_the_thumbnail_exists() -> None:
         assert generated.status_code == 200, generated.text
 
         listed = project_listing(client, headers)[project["id"]]
-        assert re.fullmatch(rf"/thumb/{asset['id']}\.jpg\?v=\d+", listed["cover_thumb_url"] or ""), listed
+        assert re.fullmatch(rf"/thumb/{asset['id']}\.png\?v=\d+", listed["cover_thumb_url"] or ""), listed
 
 
 def test_patch_response_carries_the_cover_thumb_version() -> None:
@@ -557,7 +557,7 @@ def test_patch_response_carries_the_cover_thumb_version() -> None:
 
         assert first.status_code == 200, first.text
         assert second.status_code == 200, second.text
-        pattern = rf"/thumb/{asset['id']}\.jpg\?v=\d+"
+        pattern = rf"/thumb/{asset['id']}\.png\?v=\d+"
         assert re.fullmatch(pattern, first.json()["cover_thumb_url"] or ""), first.json()
         assert second.json()["cover_thumb_url"] == first.json()["cover_thumb_url"], (first.json(), second.json())
 

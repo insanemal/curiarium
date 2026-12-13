@@ -146,8 +146,30 @@ def mode_from(params: dict) -> str:
 
 
 def thumb_path(asset_id: str) -> Path:
-    """The one file a thumbnail for `asset_id` lives in."""
-    return db.THUMBS / f"{asset_id}.jpg"
+    """The file a thumbnail for `asset_id` actually lives in.
+
+    PNG first: that is what `save_thumb_image` publishes. A legacy `.jpg` that
+    still exists (a restored library, or a thumb this build has not re-encoded
+    yet) is returned instead of a `.png` that is not there - a path that does not
+    exist would make the header read answer "geometry unknown" for a thumb that
+    is right in front of it. When neither exists the `.png` default is returned,
+    because that is where the next write will put one.
+    """
+    stored = asset_service.stored_thumb_path(asset_id)
+    if stored is not None:
+        return stored
+    return db.THUMBS / f"{asset_id}{asset_service.THUMB_SUFFIXES[0]}"
+
+
+def thumb_exists(asset_id: str) -> bool:
+    """Whether this asset has a thumb on disk, in EITHER extension.
+
+    `thumb_path().exists()` would answer the same question by accident today and
+    the wrong one the moment the default moves ahead of the files: this probes
+    PNG then JPEG explicitly, so `fill-gaps`' never-overwrite promise covers a
+    restored library of legacy JPEGs.
+    """
+    return asset_service.stored_thumb_path(asset_id) is not None
 
 
 def stored_thumbs() -> Dict[str, Tuple[int, int]]:
@@ -170,12 +192,19 @@ def stored_thumbs() -> Dict[str, Tuple[int, int]]:
     """
     try:
         with os.scandir(db.THUMBS) as entries:
-            names = [entry.name for entry in entries if entry.name.endswith(".jpg")]
+            names = [entry.name for entry in entries if entry.name.endswith(asset_service.THUMB_SUFFIXES)]
     except OSError:
         return {}
     stored: Dict[str, Tuple[int, int]] = {}
-    for name in names:
-        stored[name[: -len(".jpg")]] = asset_service.image_header_size(db.THUMBS / name) or (0, 0)
+    # Suffix-major on purpose: the scan order is the filesystem's, so a dict
+    # filled in one pass would let an id's `.jpg` shadow its `.png`. PNG wins
+    # because it is the artifact this build writes; a legacy JPEG is only the
+    # answer when it is the only one there.
+    for suffix in asset_service.THUMB_SUFFIXES:
+        for name in names:
+            if not name.endswith(suffix):
+                continue
+            stored.setdefault(name[: -len(suffix)], asset_service.image_header_size(db.THUMBS / name) or (0, 0))
     return stored
 
 
@@ -476,7 +505,7 @@ def run(scope: str = "", mode: str = DEFAULT_MODE) -> Dict[str, object]:
         # snapshot. `fill-gaps` never re-encodes a thumb it saw;
         # `regenerate-stale` re-encodes EXACTLY the ones it decided are old, so
         # for that mode the guard is the predicate, not the file's existence.
-        if mode == FILL_GAPS and thumb_path(asset.id).exists():
+        if mode == FILL_GAPS and thumb_exists(asset.id):
             continue
         try:
             if kind == KIND_IMAGE:

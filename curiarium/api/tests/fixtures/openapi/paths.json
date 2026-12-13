@@ -4896,9 +4896,10 @@
       "summary": "List Tags"
     }
   },
-  "/thumb/{asset_id}.jpg": {
+  "/thumb/{asset_id}.{ext}": {
     "get": {
-      "operationId": "get_thumb_thumb__asset_id__jpg_get",
+      "description": "Serve a generated preview, PNG-first, whatever extension was asked for.\n\nOne route carries both suffixes so a client's cached `/thumb/<id>.jpg` keeps\nworking after this build started writing PNG: `ext` merely has to be a\nthumbnail suffix, and resolution then probes PNG before JPEG. Serving the\nfile that exists is what keeps a restored library (all JPEGs, no writer run\nyet) visible - renaming or re-encoding on read would be a write behind a\nGET.\n\nEverything about the response (media type, ETag, Last-Modified) comes from\nthe file that was OPENED, via an explicit suffix map, never from the\nrequested extension and never from a byte sniff: a `.jpg` request answered\nwith PNG bytes must say `image/png`, or a browser decodes by the header and\nshows nothing.",
+      "operationId": "get_thumb_thumb__asset_id___ext__get",
       "parameters": [
         {
           "in": "path",
@@ -4906,6 +4907,15 @@
           "required": true,
           "schema": {
             "title": "Asset Id",
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "ext",
+          "required": true,
+          "schema": {
+            "title": "Ext",
             "type": "string"
           }
         },

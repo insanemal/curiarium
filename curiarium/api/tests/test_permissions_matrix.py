@@ -557,13 +557,14 @@ def call_prepared_print(client: TestClient, headers: dict[str, str], ids: Ids, m
 
 
 def call_thumb(client: TestClient, headers: dict[str, str], ids: Ids, monkeypatch: pytest.MonkeyPatch) -> Response:
-    return client.get(f"/thumb/{ids.asset_id}.jpg", headers=headers)
+    # The PNG spelling: the suffix is a route parameter and the store writes PNG.
+    return client.get(f"/thumb/{ids.asset_id}.png", headers=headers)
 
 
 def call_file_grants(client: TestClient, headers: dict[str, str], ids: Ids, monkeypatch: pytest.MonkeyPatch) -> Response:
     # The grant itself is used by test_file_grants.py; these sweeps only check
     # who may mint one and that a disabled deployment still answers 200.
-    return client.post("/file-grants", json={"paths": [f"/thumb/{ids.asset_id}.jpg"]}, headers=headers)
+    return client.post("/file-grants", json={"paths": [f"/thumb/{ids.asset_id}.png"]}, headers=headers)
 
 
 def call_assets(client: TestClient, headers: dict[str, str], ids: Ids, monkeypatch: pytest.MonkeyPatch) -> Response:
@@ -1259,7 +1260,7 @@ CALLS: dict[tuple[str, str], CallSpec] = {
     ("GET", "/asset/{asset_id}/files/{file_id}"): call_supporting_file,
     ("GET", "/asset/{asset_id}/files/limits"): call_supporting_file_limits,
     ("GET", "/asset/{asset_id}/prepared-print"): call_prepared_print,
-    ("GET", "/thumb/{asset_id}.jpg"): call_thumb,
+    ("GET", "/thumb/{asset_id}.{ext}"): call_thumb,
     ("POST", "/file-grants"): call_file_grants,
     ("GET", "/assets"): call_assets,
     ("GET", "/asset/{asset_id}"): call_asset_detail,
@@ -1376,7 +1377,7 @@ EXPECTED_STATUS: dict[tuple[str, str], int] = {
     ("GET", "/asset/{asset_id}/files/{file_id}"): 200,
     ("GET", "/asset/{asset_id}/files/limits"): 200,
     ("GET", "/asset/{asset_id}/prepared-print"): 200,
-    ("GET", "/thumb/{asset_id}.jpg"): 200,
+    ("GET", "/thumb/{asset_id}.{ext}"): 200,
     ("POST", "/file-grants"): 200,
     ("GET", "/assets"): 200,
     ("GET", "/asset/{asset_id}"): 200,

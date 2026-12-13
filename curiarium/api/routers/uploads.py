@@ -61,10 +61,11 @@ def delete_asset_row_only(asset_id: str) -> None:
             session.exec(delete(AssetFile).where(AssetFile.asset_id == asset_id))
             session.delete(asset)
             session.commit()
-    try:
-        (db.THUMBS / f"{asset_id}.jpg").unlink(missing_ok=True)
-    except OSError:
-        pass
+    for suffix in asset_service.THUMB_SUFFIXES:
+        try:
+            (db.THUMBS / f"{asset_id}{suffix}").unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def upload_too_large_detail(limit: int) -> str:

@@ -8,7 +8,7 @@ suite is the operation's contract, and every test names the false state it catch
 * **the dry run counts per kind and writes nothing** - a plan is a census of the
   ROWS, decided by the suffix alone; it decodes no image, touches no file and
   moves no column.
-* **a run fills the gap** - the `thumbs/*.jpg` a copy left out is written and
+* **a run fills the gap** - the `thumbs/*.png` a copy left out is written and
   `thumb_version` moves, which is exactly the input to the client's
   "render a thumbnail" predicate (`PreviewThumb`'s `thumbIsUsable(src, failedSrc)`
   - `Boolean(src) && failedSrc !== src`, where `src` is the `thumb_url`).
@@ -75,6 +75,7 @@ import operations_runner
 import operations_service
 import permissions
 import thumb_regenerate
+import trash_service
 from db import engine
 from migrations import run_migrations
 from models import (
@@ -458,13 +459,13 @@ def test_a_run_fills_the_missing_thumb_and_the_client_predicate_stops_firing(
     row = run_fill(client)
 
     assert row["status"] == "done", row
-    thumb = storage / "thumbs" / f"{asset.id}.jpg"
+    thumb = storage / "thumbs" / f"{asset.id}.png"
     assert thumb.exists(), thumb_files(storage)
     assert thumb_version_of(asset.id) == 1
 
     thumb_url = client.get(f"/asset/{asset.id}").json()["thumb_url"]
     assert thumb_url is not None
-    assert f"/thumb/{asset.id}.jpg" in thumb_url
+    assert f"/thumb/{asset.id}.png" in thumb_url
 
 
 # --- AC-3: a thumb that exists is never re-encoded ----------------------------
@@ -538,7 +539,7 @@ def test_a_webp_stored_as_octet_stream_still_gets_its_thumb(
     assert result["regenerated"] == 1
     assert result["failed"] == 0
     assert result["by_kind"] == {"image": 1, "model_3mf": 0}
-    assert (storage / "thumbs" / f"{asset.id}.jpg").exists()
+    assert (storage / "thumbs" / f"{asset.id}.png").exists()
     assert thumb_version_of(asset.id) == 1
 
 
@@ -572,7 +573,7 @@ def test_the_fill_still_sees_a_webp_on_a_host_that_knows_no_mime_types(
     result = row["steps"][0]["result"]
 
     assert row["status"] == "done", row
-    assert (storage / "thumbs" / f"{asset.id}.jpg").exists()
+    assert (storage / "thumbs" / f"{asset.id}.png").exists()
     assert result["failed"] == 0
     assert result["regenerated"] == 1
 
@@ -633,9 +634,9 @@ def test_the_step_result_is_the_per_kind_report(client: TestClient, storage: Pat
     assert result["failed"] == 0
     assert isinstance(result["elapsed_ms"], int)
 
-    assert (storage / "thumbs" / f"{png.id}.jpg").exists()
-    assert (storage / "thumbs" / f"{model_3mf.id}.jpg").exists()
-    assert not (storage / "thumbs" / f"{stl.id}.jpg").exists()
+    assert (storage / "thumbs" / f"{png.id}.png").exists()
+    assert (storage / "thumbs" / f"{model_3mf.id}.png").exists()
+    assert not (storage / "thumbs" / f"{stl.id}.png").exists()
 
 
 def test_the_dry_run_sentence_names_the_largest_suffixes_and_counts_the_rest(
@@ -705,7 +706,7 @@ def test_a_row_whose_bytes_are_gone_is_counted_and_not_failed(
     assert result["failed"] == 0
     assert result["regenerated"] == 1
     assert result["by_kind"] == {"image": 1, "model_3mf": 0}
-    assert (storage / "thumbs" / f"{good.id}.jpg").exists()
+    assert (storage / "thumbs" / f"{good.id}.png").exists()
     assert thumb_version_of(gone.id) == 0
     assert thumb_version_of(ghost.id) == 0
 
@@ -742,9 +743,9 @@ def test_one_corrupt_image_fails_and_its_neighbours_still_fill(
     assert row["steps"][0]["status"] == "done"
     assert result["failed"] == 1
     assert result["regenerated"] == 2
-    assert (storage / "thumbs" / f"{first.id}.jpg").exists()
-    assert (storage / "thumbs" / f"{last.id}.jpg").exists()
-    assert not (storage / "thumbs" / f"{broken.id}.jpg").exists()
+    assert (storage / "thumbs" / f"{first.id}.png").exists()
+    assert (storage / "thumbs" / f"{last.id}.png").exists()
+    assert not (storage / "thumbs" / f"{broken.id}.png").exists()
     assert thumb_version_of(broken.id) == 0
 
 
@@ -757,7 +758,7 @@ def test_a_viewer_is_refused_on_both_modes(
     """AC-11. Mutation: classifying a mode at WRITE, or trusting the route's level.
 
     The owner's rubric: contribute unless the action can REMOVE data. A fill writes
-    only a `thumbs/*.jpg` it found missing and a stale re-encode replaces a derived
+    only a `thumbs/*.png` it found missing and a stale re-encode replaces a derived
     file it is explicitly asked to replace, so neither removes library data; the
     table says CONTRIBUTE and both routes honour it FOR BOTH MODES. The viewer is
     refused at the plan AND at the submit of each mode - the submit carries a
@@ -832,13 +833,13 @@ def test_auth_disabled_is_first_class_for_a_fill(client: TestClient, storage: Pa
     row = run_fill(client)
 
     assert row["status"] == "done", row
-    assert (storage / "thumbs" / f"{asset.id}.jpg").exists()
+    assert (storage / "thumbs" / f"{asset.id}.png").exists()
 
 
 def test_a_finished_fill_offers_no_undo(client: TestClient, storage: Path) -> None:
     """AC-8, third half. Mutation: a fill that advertises an Undo it cannot honour.
 
-    A fill writes derived data - `thumbs/*.jpg` the library was missing - and
+    A fill writes derived data - `thumbs/*.png` the library was missing - and
     deleting it again is a delete nobody wants an undo button for, so the workflow
     is in `NO_UNDO_WORKFLOWS`: a finished row's `undo_state` stays `none` and the
     undo route answers the ledger's shared 409 rather than half-undoing a library.
@@ -994,7 +995,7 @@ def test_a_run_writes_only_inside_the_thumbs_directory(
     assert row["status"] == "done", row
     assert tree_snapshot(storage) == files_before
 
-    assert thumb_files(storage) == {f"{image.id}.jpg"}
+    assert thumb_files(storage) == {f"{image.id}.png"}
     thumbs_after = thumb_snapshot(storage)
     assert {name: stat for name, stat in thumbs_after.items() if name in thumbs_before} == thumbs_before
 
@@ -1040,7 +1041,7 @@ def test_staleness_needs_no_stored_geometry_column(client: TestClient, storage: 
     """AC-11d. Mutation: a `thumb_width`/`thumb_geometry` column, or a decode to read it.
 
     Mf-kynz's question is "was this thumb rendered at the geometry the ticket wants?",
-    and the answer is in the JPEG's own header: `Image.open(...).size` parses the
+    and the answer is in the stored file's own header: `Image.open(...).size` parses the
     SOF segment without decoding a pixel (0.73 ms measured for the kynz
     comparison), which is why neither ticket needs a stored geometry column or a
     migration. An 1800x1200 original is thumbnailed into 1024x683, and that geometry
@@ -1054,7 +1055,7 @@ def test_staleness_needs_no_stored_geometry_column(client: TestClient, storage: 
     row = run_fill(client)
     assert row["status"] == "done", row
 
-    thumb = storage / "thumbs" / f"{asset.id}.jpg"
+    thumb = storage / "thumbs" / f"{asset.id}.png"
     # `Image.open` parses the header without decoding the image (0.73 ms measured
     # for the Mf-kynz comparison), which is why the geometry needs no column.
     with Image.open(thumb) as stored:
@@ -1094,10 +1095,13 @@ def test_stale_re_encodes_a_thumb_below_the_ceiling(client: TestClient, storage:
     assert result["mode"] == "regenerate-stale"
     assert result["regenerated"] == 1
     assert result["by_kind"] == {"image": 1, "model_3mf": 0}
-    with Image.open(thumb) as stored:
+    refreshed = storage / "thumbs" / f"{asset.id}.png"
+    with Image.open(refreshed) as stored:
+        assert stored.format == "PNG"
         assert stored.size == (1024, 768)
     assert thumb_version_of(asset.id) == 2
-    assert sha_and_mtime(thumb) != before
+    assert not thumb.exists(), "the legacy JPEG must not survive beside the PNG it was replaced by"
+    assert sha_and_mtime(refreshed) != before
     assert sha_and_mtime(storage / LIBRARY / "big.png") == source_before
 
     # And the next plan is empty: a 1024x768 thumb is what the ceiling produces
@@ -1237,8 +1241,9 @@ def test_stale_re_extracts_an_embedded_3mf_preview(client: TestClient, storage: 
     assert row["status"] == "done", row
     assert result["regenerated"] == 1
     assert result["by_kind"] == {"image": 0, "model_3mf": 1}
-    with Image.open(thumb) as stored:
+    with Image.open(storage / "thumbs" / f"{asset.id}.png") as stored:
         assert stored.size == (1024, 1024)
+    assert not thumb.exists(), "the re-extract must replace the legacy JPEG, not sit beside it"
     assert thumb_version_of(asset.id) == 2
     assert plan_thumbs(client, mode="regenerate-stale")["review"]["members"] == 0
 
@@ -1326,7 +1331,7 @@ def test_a_stale_re_encode_is_atomic(
 
     `save_thumb_image` writes a NamedTemporaryFile beside the target and only
     replaces it after the encode succeeded, so a disk that fills up mid-encode
-    leaves the OLD thumb intact and no `.jpg` debris. The failure is reported as
+    leaves the OLD thumb intact and no `.png` debris. The failure is reported as
     `failed == 1` rather than inventing a thumb. False states caught: a re-encode
     that truncates the existing thumb before it knows the new one was written
     (which turns a stale preview into no preview at all).
@@ -1368,18 +1373,20 @@ def test_a_stale_re_encode_moves_thumb_version_and_the_asset_url(
     thumb = seed_thumb(storage, asset.id, (512, 384))
 
     first_url = client.get(f"/asset/{asset.id}").json()["thumb_url"]
-    assert first_url == f"/thumb/{asset.id}.jpg?v=1"
+    assert first_url == f"/thumb/{asset.id}.png?v=1"
 
     run_thumbs(client, "regenerate-stale")
 
     second_url = client.get(f"/asset/{asset.id}").json()["thumb_url"]
+    assert not thumb.exists(), "the re-encode must replace the legacy JPEG, not sit beside it"
     assert thumb_version_of(asset.id) == 2
-    assert second_url == f"/thumb/{asset.id}.jpg?v=2"
+    assert second_url == f"/thumb/{asset.id}.png?v=2"
     assert second_url != first_url
 
     served = client.get(second_url)
     assert served.status_code == 200, served.text
-    assert served.content == thumb.read_bytes()
+    assert served.headers["content-type"] == "image/png"
+    assert served.content == (storage / "thumbs" / f"{asset.id}.png").read_bytes()
 
 
 def test_one_ceiling_drives_the_predicate_and_the_sentence(
@@ -1415,7 +1422,157 @@ def test_one_ceiling_drives_the_predicate_and_the_sentence(
     row = run_thumbs(client, "regenerate-stale")
     result = row["steps"][0]["result"]
     assert result["regenerated"] == 1
-    with Image.open(storage / "thumbs" / f"{old.id}.jpg") as stored:
+    with Image.open(storage / "thumbs" / f"{old.id}.png") as stored:
         assert stored.size == (512, 384)
     assert thumb_version_of(old.id) == 2
     assert thumb_version_of(current.id) == 1
+
+
+# --- Mf-97xo: PNG artifacts, and the legacy JPEG a pre-PNG build left ---------
+
+
+def test_thumb_path_and_thumb_exists_cover_both_suffixes(storage: Path) -> None:
+    """The probe order is ONE decision, and it is PNG-first (Mf-97xo).
+
+    A library restored before this build holds JPEGs; one filled by this build
+    holds PNGs; a half-migrated one holds both for the same id. Every sweep asks
+    `thumb_path`/`thumb_exists` rather than spelling a suffix, so a resumed
+    `fill-gaps` must treat a legacy JPEG as PRESENT (never re-encode it) while a
+    re-encode's follow-up header read must look at the PNG just written.
+    False states caught: a probe that only knows `.png` (re-encodes a whole
+    restored library) and one that prefers a stale `.jpg` (reports the old
+    geometry for the file that was just written).
+    """
+    legacy_id = uuid4().hex
+    (storage / "thumbs" / f"{legacy_id}.jpg").write_bytes(b"jpeg")
+    assert thumb_regenerate.thumb_exists(legacy_id) is True
+    assert thumb_regenerate.thumb_path(legacy_id).name == f"{legacy_id}.jpg"
+
+    both_id = uuid4().hex
+    (storage / "thumbs" / f"{both_id}.jpg").write_bytes(b"jpeg")
+    (storage / "thumbs" / f"{both_id}.png").write_bytes(b"png")
+    assert thumb_regenerate.thumb_path(both_id).name == f"{both_id}.png"
+
+    absent_id = uuid4().hex
+    assert thumb_regenerate.thumb_exists(absent_id) is False
+    assert thumb_regenerate.thumb_path(absent_id).name == f"{absent_id}{asset_service.THUMB_SUFFIXES[0]}"
+
+
+def test_stored_thumbs_dedupes_by_asset_id_and_prefers_the_png(storage: Path) -> None:
+    """A half-migrated library answers ONE key per asset, keyed on the PNG.
+
+    `stored_thumbs` is the plan's whole view of the library, so a `.jpg` found
+    after a `.png` for the same id must not overwrite the newer geometry (nor
+    appear twice). False states caught: a plan that reports an id as missing
+    because both artifacts counted as different keys, and a `regenerate-stale`
+    that measures the stale JPEG and loops on an already-fixed thumb.
+    """
+    png_id = uuid4().hex
+    Image.new("RGB", (1024, 768), "red").save(storage / "thumbs" / f"{png_id}.png", format="PNG")
+    Image.new("RGB", (256, 192), "blue").save(storage / "thumbs" / f"{png_id}.jpg", format="JPEG")
+    jpeg_id = uuid4().hex
+    Image.new("RGB", (256, 192), "blue").save(storage / "thumbs" / f"{jpeg_id}.jpg", format="JPEG")
+
+    stored = thumb_regenerate.stored_thumbs()
+
+    assert set(stored) == {png_id, jpeg_id}
+    assert stored[png_id] == (1024, 768)
+    assert stored[jpeg_id] == (256, 192)
+
+
+def test_a_preseeded_jpeg_re_encoded_by_the_writer_leaves_exactly_one_png(
+    client: TestClient, storage: Path
+) -> None:
+    """AC-6: the legacy artifact is REPLACED, not shadowed (Mf-97xo).
+
+    A restored library's 512x384 JPEG goes through `save_thumb_image` on a stale
+    re-encode. The writer publishes the PNG first and only then drops the JPEG,
+    so the read path never sees an absent thumb, and the plan's own map (built
+    from `stored_thumbs`, one key per asset id) must show the NEW geometry.
+    False states caught: a writer that leaves both artifacts (the old geometry
+    shadowing the new one for every later plan) and one that deletes the JPEG
+    before the PNG exists (an absent thumb if the encode dies).
+    """
+    write_image(storage / LIBRARY / "legacy.png", size=(1600, 1200))
+    asset = register(filename="legacy.png", mime="image/png", thumb_version=1)
+    legacy = seed_thumb(storage, asset.id, (512, 384))
+
+    row = run_thumbs(client, "regenerate-stale")
+
+    assert row["status"] == "done", row
+    assert thumb_files(storage) == {f"{asset.id}.png"}
+    assert not legacy.exists()
+    stored = thumb_regenerate.stored_thumbs()
+    assert list(stored) == [asset.id], "the half-migrated library must key one artifact per asset"
+    assert stored[asset.id] == (1024, 768)
+    assert thumb_version_of(asset.id) == 2
+
+
+def test_a_failed_legacy_jpeg_unlink_cannot_lose_the_write(
+    client: TestClient, storage: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The cleanup of a legacy JPEG is best effort; the WRITE is not (Mf-97xo).
+
+    `save_thumb_image` publishes the PNG, then unlinks the old JPEG in its own
+    handler, then bumps `thumb_version`. If that unlink raises, the caller must
+    still get the URL and the row must still move: a cleanup fault that
+    swallowed the return value would leave a freshly encoded thumb with a stale
+    `?v=` - a year-immutable URL serving the OLD image (or a 404).
+    False states caught: an unlink outside its own catch, and a bump that runs
+    before the cleanup so a fault skips it.
+    """
+    asset = register(filename="faulty.png", mime="image/png", thumb_version=1)
+    legacy = seed_thumb(storage, asset.id, (512, 384))
+
+    real_unlink = Path.unlink
+
+    def refuse_legacy_unlink(self: Path, *args: object, **kwargs: object) -> None:
+        if self.suffix == ".jpg":
+            raise OSError("thumbs directory is read-only")
+        return real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", refuse_legacy_unlink)
+
+    url = asset_service.save_thumb_image(asset.id, Image.new("RGB", (1600, 1200), "blue"))
+
+    assert url == f"/thumb/{asset.id}.png", "the successful encode was reported as a failure"
+    assert (storage / "thumbs" / f"{asset.id}.png").exists()
+    assert legacy.exists(), "the JPEG survived the failed cleanup - it is debris, not the served file"
+    assert thumb_version_of(asset.id) == 2, "the failed cleanup suppressed the thumb_version bump"
+
+
+def test_cleanup_asset_removes_both_thumb_artifacts(storage: Path) -> None:
+    """A failed upload's rollback must not leave either artifact behind.
+
+    The whole point of `cleanup_asset` is that a row which never existed leaves
+    nothing, and a half-migrated thumbs directory holds both suffixes for an id.
+    False states caught: a cleanup that unlinks only the artifact this build
+    writes, leaving an orphan JPEG no row owns.
+    """
+    asset = register(filename="aborted.png", mime="image/png", thumb_version=1)
+    for suffix in asset_service.THUMB_SUFFIXES:
+        (storage / "thumbs" / f"{asset.id}{suffix}").write_bytes(b"artifact")
+
+    asset_service.cleanup_asset(asset.id)
+
+    assert thumb_files(storage) == set()
+
+
+def test_trash_asset_unlinks_both_thumb_artifacts(storage: Path) -> None:
+    """The delete door removes both suffixes for the asset it retires (Mf-97xo).
+
+    `thumbs_root()` is resolved at call time, which is why the sweep has to name
+    the same root the writer used; a hard-coded `.jpg` left a PNG orphan behind
+    on every delete after this build started writing PNGs.
+    """
+    write_bytes(storage / LIBRARY / "pair.stl", b"solid pair\nendsolid pair\n")
+    asset = register(filename="pair.stl", mime="model/stl", thumb_version=1)
+    for suffix in asset_service.THUMB_SUFFIXES:
+        (storage / "thumbs" / f"{asset.id}{suffix}").write_bytes(b"artifact")
+
+    with Session(engine) as session:
+        row = session.get(Asset, asset.id)
+        assert row is not None
+        trash_service.trash_asset(session, row, audit_ctx=None)
+
+    assert thumb_files(storage) == set()

@@ -2012,7 +2012,7 @@ def test_the_workflow_level_table_is_the_owner_rubric() -> None:
         # whole-root case and a scoped target bounds the folder case.
         "library-scan": permissions.CONTRIBUTE,
         # The rubric's answer again (Mf-ywky): a thumbnail fill removes nothing: it
-        # writes only a `thumbs/*.jpg` it found missing, and, in `regenerate-stale`,
+        # writes only a `thumbs/*.png` it found missing, and, in `regenerate-stale`,
         # only re-encodes a thumb stored below the current preview ceiling.
         "regenerate-thumbs": permissions.CONTRIBUTE,
         # The rubric's answer again (Mf-i9ko): the boot's mount import removes

@@ -175,7 +175,7 @@ function makeAsset(overrides: Partial<Asset> = {}): Asset {
     size: 2048,
     tags: [],
     url: "/file/a1/body.stl",
-    thumb_url: "/thumb/a1.jpg",
+    thumb_url: "/thumb/a1.png",
     supporting_file_count: 0,
     ...overrides,
   };
@@ -194,7 +194,7 @@ const MEMBERS: Asset[] = [
     mime: "image/jpeg",
     size: 1024,
     url: "/file/img1/photo-one.jpg",
-    thumb_url: "/thumb/img1.jpg",
+    thumb_url: "/thumb/img1.png",
   }),
   makeAsset({
     id: "img2",
@@ -212,7 +212,7 @@ const MEMBERS: Asset[] = [
     mime: "model/stl",
     size: 4096,
     url: "/file/model1/body.stl",
-    thumb_url: "/thumb/model1.jpg",
+    thumb_url: "/thumb/model1.png",
   }),
   makeAsset({
     id: "doc1",
@@ -229,10 +229,10 @@ const HERO_PROJECT = makeProject({
   id: "p1",
   name: "Hydra",
   cover_asset_id: "img1",
-  cover_thumb_url: "/thumb/cover.jpg",
+  cover_thumb_url: "/thumb/cover.png",
 });
 
-const HERO_COVER_REL = "/thumb/cover.jpg";
+const HERO_COVER_REL = "/thumb/cover.png";
 
 type PageProps = ComponentProps<typeof ProjectPage>;
 
@@ -284,12 +284,12 @@ function gridCardThumb(assetId: string): HTMLImageElement {
 }
 
 const COVER_PROJECTS: Project[] = [
-  makeProject({ id: "p1", name: "Hydra", cover_thumb_url: "/thumb/p1.jpg" }),
-  makeProject({ id: "p2", name: "Solo", cover_thumb_url: "/thumb/p2.jpg" }),
-  makeProject({ id: "p3", name: "Lamp", cover_thumb_url: "/thumb/p3.jpg" }),
+  makeProject({ id: "p1", name: "Hydra", cover_thumb_url: "/thumb/p1.png" }),
+  makeProject({ id: "p2", name: "Solo", cover_thumb_url: "/thumb/p2.png" }),
+  makeProject({ id: "p3", name: "Lamp", cover_thumb_url: "/thumb/p3.png" }),
 ];
 
-const COVER_RELS = ["/thumb/p1.jpg", "/thumb/p2.jpg", "/thumb/p3.jpg"];
+const COVER_RELS = ["/thumb/p1.png", "/thumb/p2.png", "/thumb/p3.png"];
 
 type ViewProps = ComponentProps<typeof ProjectView>;
 
@@ -325,7 +325,7 @@ const PICKER_IMAGES: Asset[] = [
     mime: "image/jpeg",
     size: 1024,
     url: "/file/pick1/insert-me.jpg",
-    thumb_url: "/thumb/pick1.jpg",
+    thumb_url: "/thumb/pick1.png",
   }),
   makeAsset({
     id: "pick2",
@@ -373,12 +373,15 @@ describe("project file grants", () => {
     const baseline = mintRequests.length;
     const mountSrc = imgSrc(heroCover());
     const mountSig = sigOf(mountSrc);
+    // The generated cover is a PNG, and it mounts already signed.
+    expect(mountSrc).toContain(HERO_COVER_REL);
+    expect(mountSig).not.toBeNull();
 
     await advance(61_000);
 
     expect(
       mintsSince(baseline),
-      "ProjectPage hero cover (Mf-8a4e): no POST /file-grants after the mount baseline carried /thumb/cover.jpg, so the hero still calls fileUrl() with no keeper and goes blank after 60 s",
+      "ProjectPage hero cover (Mf-8a4e): no POST /file-grants after the mount baseline carried /thumb/cover.png, so the hero still calls fileUrl() with no keeper and goes blank after 60 s",
     ).toContain(HERO_COVER_REL);
     expect(grantedFileUrl(HERO_COVER_REL)).not.toBeNull();
 
@@ -423,9 +426,9 @@ describe("project file grants", () => {
 
     expect(
       mintsSince(baseline),
-      "cover strip (Mf-8a4e): no POST /file-grants after the mount baseline carried /thumb/img1.jpg, so ProjectEditDialog's strip thumbs go blank 60 s after it opened",
-    ).toContain("/thumb/img1.jpg");
-    expect(grantedFileUrl("/thumb/img1.jpg")).not.toBeNull();
+      "cover strip (Mf-8a4e): no POST /file-grants after the mount baseline carried /thumb/img1.png, so ProjectEditDialog's strip thumbs go blank 60 s after it opened",
+    ).toContain("/thumb/img1.png");
+    expect(grantedFileUrl("/thumb/img1.png")).not.toBeNull();
 
     // Silent variant: the mounted <img> keeps the src it painted with.
     expect(imgSrc(stripImage("Photo one"))).toBe(mountSrc);
@@ -455,9 +458,9 @@ describe("project file grants", () => {
 
     expect(
       mintsSince(baseline),
-      "project member row (Mf-8a4e): no POST /file-grants after the mount baseline carried /thumb/model1.jpg, so the row thumb goes blank after 60 s",
-    ).toContain("/thumb/model1.jpg");
-    expect(grantedFileUrl("/thumb/model1.jpg")).not.toBeNull();
+      "project member row (Mf-8a4e): no POST /file-grants after the mount baseline carried /thumb/model1.png, so the row thumb goes blank after 60 s",
+    ).toContain("/thumb/model1.png");
+    expect(grantedFileUrl("/thumb/model1.png")).not.toBeNull();
     expect(imgSrc(gridCardThumb("model1"))).toBe(mountSrc);
 
     // (d) a row re-render paints the refreshed grant. `AssetRow` is memoised, so
@@ -508,8 +511,8 @@ describe("project file grants", () => {
 
     expect(screen.getByRole("heading", { name: "Hydra" })).toBeTruthy();
     const minted = mintRequests.flat();
-    expect(minted).not.toContain("/thumb/p2.jpg");
-    expect(minted).not.toContain("/thumb/p3.jpg");
+    expect(minted).not.toContain("/thumb/p2.png");
+    expect(minted).not.toContain("/thumb/p3.png");
   });
 
   it("the ImagePickerDialog renews every thumb, including a thumb_url:null image that falls back to asset.url", async () => {
@@ -527,13 +530,13 @@ describe("project file grants", () => {
     const renewal = mintsSince(baseline);
     expect(
       renewal,
-      "ImagePickerDialog (Mf-8a4e): no POST /file-grants after the mount baseline carried /thumb/pick1.jpg, so the insert thumb goes blank after 60 s",
-    ).toContain("/thumb/pick1.jpg");
+      "ImagePickerDialog (Mf-8a4e): no POST /file-grants after the mount baseline carried /thumb/pick1.png, so the insert thumb goes blank after 60 s",
+    ).toContain("/thumb/pick1.png");
     expect(
       renewal,
       "ImagePickerDialog thumb_url:null image (Mf-8a4e): the keeper must use the same `thumb_url || url` fallback as the <img src>, so /file/pick2/no-thumb.png is re-minted",
     ).toContain("/file/pick2/no-thumb.png");
-    expect(grantedFileUrl("/thumb/pick1.jpg")).not.toBeNull();
+    expect(grantedFileUrl("/thumb/pick1.png")).not.toBeNull();
     expect(grantedFileUrl("/file/pick2/no-thumb.png")).not.toBeNull();
 
     expect(Array.from(view.container.querySelectorAll("img")).map(imgSrc)).toEqual(mountSrcs);
@@ -573,7 +576,7 @@ describe("project file grants", () => {
     await flush();
 
     const unsignedSrc = imgSrc(cardImage("Hydra"));
-    expect(unsignedSrc).toContain("/thumb/p1.jpg");
+    expect(unsignedSrc).toContain("/thumb/p1.png");
     expect(sigOf(unsignedSrc)).toBeNull();
     // ADR 0005 decision 10: a failed first mint leaves the plain URL; only the
     // two preview dialogs gate. Nothing may replace a card with a placeholder.

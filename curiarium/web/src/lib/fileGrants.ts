@@ -54,11 +54,15 @@ const MAX_BATCH_SIZE = 50;
  * The four paths the server will sign. It rejects the WHOLE batch for anything
  * else, so this filter is what keeps one odd field from costing every URL in a
  * list its grant.
+ *
+ * A thumb is served from `THUMBS/<id>.png` and, for an asset thumbnail that
+ * predates the PNG pipeline, from the legacy `THUMBS/<id>.jpg` the server still
+ * resolves as a fallback — so both extensions are signable.
  */
 const GRANTABLE_PATH_PATTERNS: readonly RegExp[] = [
   /^\/file\/[^/?#]+\/[^/?#]+$/,
   /^\/asset\/[^/?#]+\/files\/[^/?#]+$/,
-  /^\/thumb\/[^/?#]+\.jpg$/,
+  /^\/thumb\/[^/?#]+\.(?:jpg|png)$/,
   /^\/asset\/[^/?#]+\/prepared-print$/,
 ];
 

@@ -284,6 +284,12 @@ def test_delete_moves_subtree_to_trash_and_removes_rows(isolated_storage: Path) 
         file_row = insert_asset_file_row(parent_asset, bundle_relative)
         parent_thumb = write_thumb(storage, parent_asset)
         child_thumb = write_thumb(storage, child_asset)
+        # A half-migrated library holds the PNG this build writes beside the
+        # legacy JPEG: both are the row's, so the folder delete removes both.
+        parent_png = storage / "thumbs" / f"{parent_asset}.png"
+        child_png = storage / "thumbs" / f"{child_asset}.png"
+        for png in (parent_png, child_png):
+            write_placeholder_file(png, b"png")
         sibling_before = tree_snapshot(storage / "Sibling")
         state_before = storage_state(storage)
 
@@ -311,6 +317,8 @@ def test_delete_moves_subtree_to_trash_and_removes_rows(isolated_storage: Path) 
     assert read_asset(sibling_asset) is not None
     assert not parent_thumb.exists()
     assert not child_thumb.exists()
+    assert not parent_png.exists(), "the folder delete left the PNG artifact behind"
+    assert not child_png.exists()
 
     assert tree_snapshot(storage / "Sibling") == sibling_before
 
@@ -322,6 +330,8 @@ def test_delete_moves_subtree_to_trash_and_removes_rows(isolated_storage: Path) 
         f"bundles/{parent_asset}",
         f"thumbs/{parent_asset}.jpg",
         f"thumbs/{child_asset}.jpg",
+        f"thumbs/{parent_asset}.png",
+        f"thumbs/{child_asset}.png",
     )
     compared_before = {
         key: value

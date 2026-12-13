@@ -1234,7 +1234,7 @@ def test_a_generated_thumbnail_makes_a_model_preview_project_cover_render(
     assert generated.status_code == 200, generated.text
 
     listed = project_listing(client, headers)[project_id]
-    assert re.fullmatch(rf"/thumb/{cover_asset_id}\.jpg\?v=\d+", listed["cover_thumb_url"] or ""), listed
+    assert re.fullmatch(rf"/thumb/{cover_asset_id}\.png\?v=\d+", listed["cover_thumb_url"] or ""), listed
 
 
 def test_the_live_shape_has_no_container_bundle(client: TestClient, isolated_storage: Path) -> None:

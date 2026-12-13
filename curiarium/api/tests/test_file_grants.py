@@ -14,6 +14,7 @@ private storage root, so nothing here leaks a row or a file into another file.
 import time
 from dataclasses import dataclass
 from io import BytesIO
+from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 from uuid import uuid4
 
@@ -279,6 +280,9 @@ def test_the_mint_rejects_ungrantable_paths_and_query_keys(client: TestClient, s
         "scheme": mint(client, headers, [f"https://evil.example/thumb/{seed.asset_id}.jpg"]),
         "malformed authority": mint(client, headers, ["//["]),
         "fragment": mint(client, headers, [f"/thumb/{seed.asset_id}.jpg#frag"]),
+        "webp thumbnail": mint(client, headers, [f"/thumb/{seed.asset_id}.webp"]),
+        "uppercase suffix": mint(client, headers, [f"/thumb/{seed.asset_id}.PNG"]),
+        "bare thumbnail": mint(client, headers, [f"/thumb/{seed.asset_id}"]),
         "unknown asset": mint(client, headers, [f"/thumb/{unknown}.jpg"]),
         "unknown file": mint(client, headers, [f"/asset/{seed.asset_id}/files/{unknown}"]),
         "unknown asset file template": mint(client, headers, [f"/file/{unknown}/cube.stl"]),
@@ -295,6 +299,9 @@ def test_the_mint_rejects_ungrantable_paths_and_query_keys(client: TestClient, s
         "scheme": 400,
         "malformed authority": 400,
         "fragment": 400,
+        "webp thumbnail": 400,
+        "uppercase suffix": 400,
+        "bare thumbnail": 400,
         "unknown asset": 404,
         "unknown file": 404,
         "unknown asset file template": 404,
@@ -478,3 +485,51 @@ def test_the_mint_still_answers_200_when_auth_is_disabled(
     grant = minted.json()["grants"][0]
     assert "sig=" in grant["url"]
     assert client.get(grant["url"]).status_code == 200
+
+
+# --- Mf-97xo: the thumbnail template names both suffixes, and nothing else -----
+
+
+def test_both_thumbnail_spellings_grant(client: TestClient, seed: Seed) -> None:
+    """`.jpg` and `.png` both mint, and both serve the one PNG that exists.
+
+    The read path resolves PNG-first regardless of the requested extension, so a
+    page holding an old `.jpg` rel keeps working while the store moved to PNG.
+    False states caught: a template that only knows `.jpg` (a new page's `.png`
+    rel is a 400) and a route that serves the requested suffix literally (404
+    for every legacy URL after the upgrade).
+    """
+    paths = [f"/thumb/{seed.asset_id}.jpg", f"/thumb/{seed.asset_id}.png"]
+
+    minted = mint(client, bearer(seed.viewer_token), paths)
+
+    assert minted.status_code == 200, minted.text
+    for grant in minted.json()["grants"]:
+        served = client.get(grant["url"])
+        assert served.status_code == 200, (grant["path"], served.status_code, served.text)
+        assert served.headers["content-type"] == "image/png", grant["path"]
+
+
+def test_a_dotted_asset_id_mints_and_serves(client: TestClient, seed: Seed, isolated_storage: Path) -> None:
+    """A dot in the id is part of the ID; the grant's `p` claim must agree.
+
+    The template's id group is greedy (`[^/]+`), so `a.b.png` is id `a.b` with
+    suffix `.png` on both the mint and the route. A non-greedy or
+    suffix-splitting pattern would bind one and serve the other, which is a 401
+    on a grant that was just minted.
+    """
+    asset_id = f"{uuid4().hex[:8]}.{uuid4().hex[:8]}"
+    with Session(engine) as session:
+        session.add(Asset(id=asset_id, name="dotted", filename="dotted.stl", mime="model/stl", size=1))
+        session.commit()
+    (isolated_storage / "thumbs" / f"{asset_id}.png").write_bytes(png_bytes())
+    path = f"/thumb/{asset_id}.png"
+
+    minted = mint(client, bearer(seed.viewer_token), [path])
+
+    assert minted.status_code == 200, minted.text
+    grant = minted.json()["grants"][0]
+    assert grant["path"] == path
+    served = client.get(grant["url"])
+    assert served.status_code == 200, served.text
+    assert served.headers["content-type"] == "image/png"

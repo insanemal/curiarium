@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse, Response
 from sqlmodel import Session
 from starlette.requests import ClientDisconnect
 
+import asset_service
 import audit
 import auth
 import db
@@ -246,16 +247,49 @@ def remove_prepared_print(
     return to_out(delete_prepared_file(asset_id, audit_ctx=audit.context_for(request, context)))
 
 
-@router.get("/thumb/{asset_id}.jpg")
-def get_thumb(asset_id: str, _: Optional[AuthContext] = Depends(require_file_read)):
-    p = db.THUMBS / f"{asset_id}.jpg"
-    if not p.exists():
+# The two extensions `/thumb/` accepts as a REQUEST, and the media type each
+# stored artifact is actually served as. Two maps on purpose: an old client still
+# asks for `.jpg` while the file it gets back is the PNG this build writes, so
+# the request and the response are different questions. `ext` is a plain string,
+# not an enum, so an unaccepted suffix is a 404 rather than a 422 about a request
+# shape the client never meant to make.
+THUMB_REQUEST_EXTENSIONS = frozenset({"png", "jpg"})
+THUMB_MEDIA_TYPES_BY_SUFFIX = {".png": "image/png", ".jpg": "image/jpeg"}
+
+
+@router.get("/thumb/{asset_id}.{ext}")
+def get_thumb(
+    asset_id: str,
+    ext: str,
+    _: Optional[AuthContext] = Depends(require_file_read),
+):
+    """Serve a generated preview, PNG-first, whatever extension was asked for.
+
+    One route carries both suffixes so a client's cached `/thumb/<id>.jpg` keeps
+    working after this build started writing PNG: `ext` merely has to be a
+    thumbnail suffix, and resolution then probes PNG before JPEG. Serving the
+    file that exists is what keeps a restored library (all JPEGs, no writer run
+    yet) visible - renaming or re-encoding on read would be a write behind a
+    GET.
+
+    Everything about the response (media type, ETag, Last-Modified) comes from
+    the file that was OPENED, via an explicit suffix map, never from the
+    requested extension and never from a byte sniff: a `.jpg` request answered
+    with PNG bytes must say `image/png`, or a browser decodes by the header and
+    shows nothing.
+    """
+    if ext not in THUMB_REQUEST_EXTENSIONS:
         raise HTTPException(404)
-    return FileResponse(
-        p,
-        media_type="image/jpeg",
-        headers={"Cache-Control": "private, max-age=31536000, immutable"},
-    )
+    for suffix in asset_service.THUMB_SUFFIXES:
+        p = db.THUMBS / f"{asset_id}{suffix}"
+        if not p.exists():
+            continue
+        return FileResponse(
+            p,
+            media_type=THUMB_MEDIA_TYPES_BY_SUFFIX[suffix],
+            headers={"Cache-Control": "private, max-age=31536000, immutable"},
+        )
+    raise HTTPException(404)
 
 
 FILE_GRANT_MAX_PATHS = 50
@@ -270,7 +304,7 @@ FILE_GRANT_PREPARED_PRINT = "prepared-print"
 _FILE_GRANT_TEMPLATES = (
     (FILE_GRANT_FILE, re.compile(r"^/file/(?P<asset_id>[^/]+)/(?P<name>[^/]+)$")),
     (FILE_GRANT_SUPPORTING_FILE, re.compile(r"^/asset/(?P<asset_id>[^/]+)/files/(?P<file_id>[^/]+)$")),
-    (FILE_GRANT_THUMB, re.compile(r"^/thumb/(?P<asset_id>[^/]+)\.jpg$")),
+    (FILE_GRANT_THUMB, re.compile(r"^/thumb/(?P<asset_id>[^/]+)\.(?:jpg|png)$")),
     (FILE_GRANT_PREPARED_PRINT, re.compile(r"^/asset/(?P<asset_id>[^/]+)/prepared-print$")),
 )
 

@@ -1503,7 +1503,7 @@ _STEP_BODIES = {
     # inside this step.
     "scan": _scan,
     # The thumbnail fill is the `regenerate-thumbs` workflow's whole write: it
-    # re-encodes only a `thumbs/*.jpg` that is missing, one image at a time.
+    # re-encodes only a `thumbs/*.png` that is missing, one image at a time.
     "regenerate-thumbs": _regenerate_thumbs,
     # `mount-import` is the boot-submitted workflow's whole write, and the same
     # fold: the deleted startup thread is this step's body now.

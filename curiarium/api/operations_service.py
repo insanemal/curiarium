@@ -64,12 +64,12 @@ existing rule for an archive that became a folder.
 `regenerate-thumbs` is the missing half of a restored library: `library-scan`
 skips an already-registered file by contract, so a thumbnail a copy did not bring
 can never come back on its own - the row exists, so the scan passes it by, and
-only an operation that starts from the rows can fill the `thumbs/*.jpg` the
+only an operation that starts from the rows can fill the `thumbs/*.png` the
 backup left out. Its target is a library SCOPE, normalised by the scan's own
 `normalise_scope`, so `''` is the whole library and a folder names exactly what a
 folder scan would walk. Its `members` is a DOCUMENTED semantic borrow: it means
 "rows this run would write now", not "files to adopt", so a review of 0 means
-nothing to do. It writes only `thumbs/*.jpg` - no library file is touched, no row
+nothing to do. It writes only `thumbs/*.png` - no library file is touched, no row
 is created - which is why it has no undo: there is nothing to fold back.
 """
 
@@ -181,7 +181,7 @@ WORKFLOW_LEVELS: dict[str, str] = {
     "relocate": permissions.CONTRIBUTE,
     "library-scan": permissions.CONTRIBUTE,
     # The rubric's answer again (Mf-ywky): a thumbnail fill removes nothing - it
-    # writes only a `thumbs/*.jpg` it found missing, and, in `regenerate-stale`,
+    # writes only a `thumbs/*.png` it found missing, and, in `regenerate-stale`,
     # only re-encodes a thumb stored below the current preview ceiling. Its
     # whole-library case is bounded by the folder scope, not a cooldown: a fill is
     # idempotent, so a second one is a zero-step plan.
@@ -256,7 +256,7 @@ UNDO_SUPERSEDED = "superseded"
 # Workflows whose undo nobody owns, so it is never advertised (Mf-i9ko). A mount
 # import's undo would have to delete the rows AND the copied bytes a run wrote - a
 # delete workflow at WRITE that no ticket owns, the same answer `library-scan`
-# gets. A thumbnail fill's undo would have to delete the `thumbs/*.jpg` files it
+# gets. A thumbnail fill's undo would have to delete the `thumbs/*.png` files it
 # wrote, which is derived data nobody wants an undo to remove. The set is the seam
 # a later ticket adds a workflow to. Only a workflow that CANNOT be undone belongs
 # here: an undoable one (`relocate`, the splits, the creates) deliberately stays

@@ -4,6 +4,86 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.28.0] — 2026-12-13
+
+`Mf-97xo` — **a saved model preview wore a white square in the dark theme.**
+A generated preview is a transparent canvas render, and JPEG has no alpha channel, so
+the writer flattened it onto `(248, 250, 252)` before encoding. Every card and cover
+that showed a stored preview carried that light square in the dark theme. Compositing
+the current theme instead was rejected: it bakes ONE theme into the stored file, and
+the library offers five palettes. PNG always is the owner's decision — no
+JPEG, no theme compositing, no size exception — so the alpha is kept and the card's
+own surface shows through in all five palettes.
+
+### Fixed
+
+- **The writer publishes `THUMBS/<asset_id>.png`** (`asset_service.save_thumb_image`).
+  `RGBA`/`LA` and palette-with-`transparency` stay `RGBA` with alpha preserved;
+  `RGB`/`L` are already storable; a mode PNG cannot carry becomes `RGB`. Encoding is
+  PNG at `compress_level=6`, `optimize=False`, published atomically — a temp file
+  inside `THUMBS/` then `Path.replace` — and only then is `thumb_version` bumped. The
+  legacy JPEG is unlinked best-effort afterwards: PNG always wins, a successful
+  cleanup normally leaves exactly one artifact, and an unlink failure leaves two, never
+  zero. `THUMB_JPEG_QUALITY` is gone; `THUMB_PNG_COMPRESS_LEVEL = 6` replaces it.
+- **One route serves both suffixes: `GET /thumb/{asset_id}.{ext}`.** `ext` must be
+  `png` or `jpg`; anything else — `.webp`, an uppercase `.PNG`, a bare `/thumb/<id>` —
+  is a 404. Resolution is PNG-first **regardless of the requested extension**, then
+  JPEG, so an old client's cached `/thumb/<id>.jpg` keeps working. `Content-Type`,
+  `ETag` and `Last-Modified` all come from the file actually opened through an
+  explicit suffix map, never from the requested extension and never from a byte sniff.
+  The file-grant template is `^/thumb/(?P<asset_id>[^/]+)\.(?:jpg|png)$`.
+- **Every sweep is PNG-first and both-extension**, deduped by asset id:
+  `ensure_model_thumbnail`, `backfill_embedded_thumbnails`,
+  `reconcile_thumb_versions`, `thumb_regenerate.thumb_path` / `thumb_exists` /
+  `stored_thumbs`, both `trash_service` delete paths, `cleanup_asset`, and
+  `routers/uploads.py::delete_asset_row_only`.
+- **`docs/THUMBNAILS.md` is new**, writing down the media type, the reason for PNG,
+  the legacy-JPEG story and the measurement below.
+
+### Storage cost
+
+Measured on 100 synthetic representative previews (transparent-background RGBA, a
+model-like silhouette with hard facets, soft feathered edges and a drop shadow,
+downsampled once to the 1024 px ceiling with identical pixels handed to both arms;
+mean subject coverage 58.3%):
+
+| Arm | Mean | Total |
+|---|---|---|
+| PNG, `compress_level=6`, `optimize=False`, alpha kept | 40.66 KiB | 3.97 MiB (4065.52 KiB) |
+| legacy JPEG@90 of the same pixels, composited onto `(248, 250, 252)` | 21.50 KiB | 2.10 MiB (2150.43 KiB) |
+
+That is **1.89×** / **+89.1%** (+1915.1 KiB, +1.87 MiB per 100 previews), and mean
+encode time goes from 1.73 ms to 16.58 ms (+14.85 ms per preview). The ratio depends on
+how smooth the render is: an earlier variant with smoother shading measured 2.63×, so it
+is about 1.9× on this mix and rises toward about 2.6× with smoother gradients.
+
+These are synthetic renders, not the library. A separate N=689 photographic pairing
+against the recorded reference baseline was **not reproduced here** — this checkout's
+`storage/thumbs/` is empty and no library bytes are present — and that baseline
+(512/q88 = 19.14 MiB → 1024/q90 = 40.55 MiB, mean 60.3 KiB) is a JPEG → JPEG comparison,
+not comparable to PNG vs JPEG.
+
+### Not a migration
+
+Re-encoding a stored JPEG as PNG would yield a PNG with the white square still in its
+pixels: the flattened background is unrecoverable. An image or 3MF preview re-encodes
+from the source bytes and gains alpha the next time it is generated; a browser-generated
+model preview needs a **fresh browser render**. Existing previews therefore keep serving
+as `image/jpeg` with no rename and no rewrite on read — a GET must never write — until
+each asset's next write, which publishes the PNG and best-effort unlinks the JPEG.
+
+**No schema change: schema stays 22, no migration.** The route total stays 109 and the
+level counts are unchanged; the OpenAPI fixtures carry the new path and `info.version`,
+which is 6.28.0 across the source and its four mirrors.
+
+### Upgrade notes
+
+Nothing on disk is rewritten by the upgrade. A restored library whose `THUMBS/` holds
+only JPEGs keeps serving them through `GET /thumb/{asset_id}.{ext}` (PNG-first resolution
+falls through to the JPEG) until each asset's next write publishes `<id>.png` and removes
+the `.jpg` best-effort. A browser-generated preview stays white-squared until it is
+re-rendered; an image or 3MF preview regains alpha when it is next generated.
+
 ## [6.27.0] — 2026-12-13
 
 `Mf-hjl5` — **Makers & Systems had no way to ask for suggestions.** `GET

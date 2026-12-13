@@ -70,6 +70,7 @@ from sqlalchemy import delete, exists
 from sqlalchemy.orm import aliased
 from sqlmodel import Session, select
 
+import asset_service
 import audit
 import db
 import file_utils
@@ -691,10 +692,11 @@ def trash_folder(session: Session, folder: Folder, *, audit_ctx: Optional[audit.
     # `trash_asset` below.
     thumb_root = thumbs_root()
     for asset_id in asset_ids:
-        try:
-            (thumb_root / f"{asset_id}.jpg").unlink(missing_ok=True)
-        except OSError:
-            pass
+        for suffix in asset_service.THUMB_SUFFIXES:
+            try:
+                (thumb_root / f"{asset_id}{suffix}").unlink(missing_ok=True)
+            except OSError:
+                pass
     _prune_emptied_directories(session, empty_after_move, audit_ctx=audit_ctx)
 
     return {
@@ -808,10 +810,11 @@ def trash_asset(session: Session, asset: Asset, *, audit_ctx: Optional[audit.Aud
             ) from error
         raise HTTPException(status_code=500, detail="Asset delete failed; no rows were changed") from error
 
-    try:
-        (thumbs_root() / f"{asset_id}.jpg").unlink(missing_ok=True)
-    except OSError:
-        pass
+    for suffix in asset_service.THUMB_SUFFIXES:
+        try:
+            (thumbs_root() / f"{asset_id}{suffix}").unlink(missing_ok=True)
+        except OSError:
+            pass
     _prune_emptied_directories(session, empty_after_move, audit_ctx=audit_ctx)
 
     return {"trash_path": _relative_to_storage(entry), "files": file_count, "bytes": asset_bytes}

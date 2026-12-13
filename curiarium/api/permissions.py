@@ -254,7 +254,7 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     ("GET", "/asset/{asset_id}/files/{file_id}"): READ,
     ("GET", "/asset/{asset_id}/files/limits"): READ,
     ("GET", "/asset/{asset_id}/prepared-print"): READ,
-    ("GET", "/thumb/{asset_id}.jpg"): READ,
+    ("GET", "/thumb/{asset_id}.{ext}"): READ,
     # mints a short-lived read-only grant; nothing mutates.
     ("POST", "/file-grants"): READ,
     ("GET", "/assets"): READ,

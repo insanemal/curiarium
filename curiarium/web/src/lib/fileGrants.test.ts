@@ -54,6 +54,8 @@ describe("isGrantable", () => {
   it("accepts the four paths the server signs", () => {
     expect(isGrantable("/file/a1/model.stl")).toBe(true);
     expect(isGrantable("/asset/a1/files/sf1")).toBe(true);
+    // Generated previews are PNG now; the legacy JPEG is still served.
+    expect(isGrantable("/thumb/a1.png")).toBe(true);
     expect(isGrantable("/thumb/a1.jpg")).toBe(true);
     expect(isGrantable("/asset/a1/prepared-print")).toBe(true);
   });
@@ -69,7 +71,9 @@ describe("isGrantable", () => {
   it("rejects every other shape", () => {
     expect(isGrantable("/asset/a1/download")).toBe(false);
     expect(isGrantable("/files/a1/x")).toBe(false);
-    expect(isGrantable("/thumb/a1.png")).toBe(false);
+    expect(isGrantable("/thumb/a1.webp")).toBe(false);
+    expect(isGrantable("/thumb/a1.PNG")).toBe(false);
+    expect(isGrantable("/thumb/a1")).toBe(false);
     expect(isGrantable("/file/a1")).toBe(false);
     expect(isGrantable("https://example.com/x.png")).toBe(false);
     expect(isGrantable("/api/file/a1/model.stl")).toBe(false);
@@ -121,11 +125,15 @@ describe("primeGrants", () => {
       "/asset/a1/download",
       "https://example.com/x.png",
       "/file/a1/logo.png?token=attacker",
+      // A PNG thumb survives; a shape the server cannot sign does not.
       "/thumb/a1.png",
+      "/thumb/a1.webp",
       "/asset/a1/prepared-print",
     ]);
 
-    expect(minterCalls).toEqual([["/file/a1/logo.png", "/asset/a1/prepared-print"]]);
+    expect(minterCalls).toEqual([
+      ["/file/a1/logo.png", "/thumb/a1.png", "/asset/a1/prepared-print"],
+    ]);
   });
 
   it("does not re-mint a path whose grant is still fresh", async () => {
