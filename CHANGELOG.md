@@ -15,6 +15,38 @@ the library offers five palettes. PNG always is the owner's decision — no
 JPEG, no theme compositing, no size exception — so the alpha is kept and the card's
 own surface shows through in all five palettes.
 
+`Mf-argm` — **a booting API and a dead API looked the same from the shell.**
+The API now has a readiness state. `/health` answers **503** with a reason while the
+process is booting, and every other route answers 503 with `Retry-After` until it is
+ready; a ready API answers 200 as before. A shell that is **already open** renders a
+`starting up: <reason>` line and retries `/health` on a single-flight ~2.5 s GET poll,
+so it recovers on its own without a reload. A **fresh** browser during boot is still
+served the shell by the web image, as always; every `/api` call but `/api/health`
+answers 503, so an already-signed-in shell opens on the `starting up: <reason>` line and
+a signed-out one is told the API is starting (the sign-in screen states that, without
+the reason), and either recovers without a reload. A boot that
+fails still exits the process rather than answering "starting" forever. The copy rule
+is unchanged where it matters: a 500 stays "we made a mistake" (the caller's message),
+a 503 means "not now" and shows the server's own sentence.
+
+### API readiness
+
+- **`apiHealth()` no longer collapses both failures to `null`.** `unreachable` means no
+  usable answer (nothing is listening, or `/health` answered something that is neither
+  the ready 200 nor the not-ready 503); `starting` means the API answered 503 with a
+  reason. The busy 503 (an exhausted SQLite write lock) is unchanged, byte for byte.
+- **The starting 503 is recognised by its own header, not by `Retry-After`.** The
+  readiness gate mirrors its state and sentence into `X-API-State` / `X-API-Reason`,
+  because `assertOk` is synchronous and cannot read a body — and the busy path sends
+  `Retry-After` too, so that header cannot tell them apart. `ServerStartingError` is its
+  own class with its own sentence; the busy message and the one-shot busy retry are
+  untouched.
+- **The bar, the login screen and the main-area banner state the three states apart.**
+  `API unreachable` / the danger banner only when nothing answered; `API starting up` /
+  the warning `starting up: <reason>` only for the 503; nothing once ready. The poll
+  lives in `App`, not in the API client, because the App-level suites replace the API
+  barrel wholesale.
+
 ### Fixed
 
 - **The writer publishes `THUMBS/<asset_id>.png`** (`asset_service.save_thumb_image`).

@@ -75,7 +75,7 @@ function renderBar(overrides: Partial<StatusBarProps> = {}) {
     kind: "password",
     themeId: "purple",
     onThemeChange: () => undefined,
-    apiUp: true,
+    apiUp: "ready",
     activeWork: makeWorkState(),
     narrow: false,
     drawerOpen: false,
@@ -174,7 +174,7 @@ describe("StatusBar", () => {
     // Catches the warning rendered before the brand (it is a status, not an
     // entry point) or after the account control (where it reads as a session
     // surface).
-    renderBar({ apiUp: false });
+    renderBar({ apiUp: "unreachable" });
 
     expect(barOrder()).toEqual(["brand", "api", "spacer", "work", "account"]);
   });
@@ -201,22 +201,33 @@ describe("StatusBar", () => {
     expect(within(brand).queryAllByRole("img")).toHaveLength(0);
   });
 
-  it("says API unreachable only when /health failed", () => {
-    // Catches the warning shown before /health answers (`null`) or after it
-    // recovers (`true`).
-    renderBar({ apiUp: false });
+  it("says API unreachable only when nothing answered /health", () => {
+    // Catches the warning shown before /health answers (`unknown`) or after it
+    // recovers (`ready`).
+    renderBar({ apiUp: "unreachable" });
     expect(screen.getByText("API unreachable")).toBeTruthy();
     expect(barOrder()).toContain("api");
 
     cleanup();
-    renderBar({ apiUp: true });
+    renderBar({ apiUp: "ready" });
     expect(screen.queryByText("API unreachable")).toBeNull();
     expect(barOrder()).not.toContain("api");
 
     cleanup();
-    renderBar({ apiUp: null });
+    renderBar({ apiUp: "unknown" });
     expect(screen.queryByText("API unreachable")).toBeNull();
     expect(barOrder()).not.toContain("api");
+  });
+
+  it("says API starting up for a 503 in the same slot, and never unreachable", () => {
+    // Catches a booting API reported as dead: the readiness gate answered, so
+    // the bar must not claim nothing is listening. The slot is the same one,
+    // between the brand and the spacer, so the two states never stack.
+    renderBar({ apiUp: "starting" });
+
+    expect(screen.getByText("API starting up")).toBeTruthy();
+    expect(screen.queryByText("API unreachable")).toBeNull();
+    expect(barOrder()).toEqual(["brand", "api", "spacer", "work", "account"]);
   });
 
   it("carries one work control, idle and named `No work running`", () => {

@@ -25,7 +25,12 @@ def disabled_client(monkeypatch: pytest.MonkeyPatch):
 
 
 def test_health_reports_auth_is_off(disabled_client: TestClient) -> None:
-    assert disabled_client.get("/health").json() == {"ok": True, "auth_required": False, "version": __version__}
+    assert disabled_client.get("/health").json() == {
+        "ok": True,
+        "state": "ready",
+        "auth_required": False,
+        "version": __version__,
+    }
 
 
 @pytest.mark.parametrize("path", ["/login", "/refresh", "/logout"])

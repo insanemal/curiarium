@@ -27,8 +27,15 @@ import {
 // The 503's sentence comes from the transport that raises it, so the notice and
 // the error cannot drift apart. Imported from the domain module, not the barrel:
 // the App-level suites replace `../lib/api` with a fixed object (see the note on
-// `../lib/api/auth` below).
-import { SERVER_BUSY_MESSAGE } from "../lib/api/http";
+// `../lib/api/auth` below). `ApiState` is a type (erased at runtime), and the
+// readiness sentence/class are values imported here for the same reason as the
+// busy sentence.
+import {
+  SERVER_BUSY_MESSAGE,
+  SERVER_STARTING_MESSAGE,
+  ServerStartingError,
+  type ApiState,
+} from "../lib/api/http";
 import { notifyError } from "../lib/toast";
 import ConfirmDialog from "./ConfirmDialog";
 import Banner from "./primitives/Banner";
@@ -96,14 +103,31 @@ const DEFAULT_REFRESH_SECONDS = 900; // 15 minutes: the access token lifetime
 const BUSY_RETRY_MS = 2_000;
 
 /**
- * What a refresh attempt learned. Only `unauthorized` may clear the tokens: a
- * busy server (503) or a network failure leaves a refresh token that is still
- * unspent and valid.
+ * How often a starting server is dialled again. At or above the server's own
+ * `Retry-After: 2`, so the poll never outruns the readiness gate's advice.
  */
-type RefreshOutcome = "ok" | "unauthorized" | "busy";
+const HEALTH_POLL_MS = 2_500;
+
+/**
+ * What a refresh attempt learned. Only `unauthorized` may clear the tokens: a
+ * busy or still-starting server (both 503) or a network failure leaves a
+ * refresh token that is still unspent and valid.
+ */
+type RefreshOutcome = "ok" | "unauthorized" | "busy" | "starting";
 
 /** The rail's DOM id: the status bar's toggle points `aria-controls` at it. */
 const RAIL_ID = "app-rail";
+
+/**
+ * What the settings footer may say about the API. Its three facts are up,
+ * unreachable and unknown, so a booting API is claimed as neither: the bar and
+ * the main-area banner carry the starting sentence, where a footer line cannot.
+ */
+function settingsApiFact(state: ApiState): boolean | null {
+  if (state === "ready") return true;
+  if (state === "unreachable") return false;
+  return null;
+}
 
 // Settings is not needed to render the library, so it is fetched on demand and
 // lands in its own chunk.
@@ -269,6 +293,10 @@ export default function App() {
   // The one pending retry after the server answered "busy". The ref is the
   // guard: a run of busy answers schedules a single retry, never a loop.
   const busyRetryTimer = React.useRef<number | null>(null);
+  // The one pending health poll, scheduled only once a previous answer landed.
+  const healthPollTimer = React.useRef<number | null>(null);
+  // The readiness gate's own sentence when it is the reason a refresh failed.
+  const startingNotice = React.useRef<string>(SERVER_STARTING_MESSAGE);
   const resolvedTheme = React.useMemo(
     () => resolveTheme(settings.theme.selected),
     [settings.theme.selected]
@@ -289,11 +317,44 @@ export default function App() {
   React.useEffect(() => {
     drawerOpenRef.current = drawerOpen;
   }, [drawerOpen]);
-  React.useEffect(() => { (async ()=> setHealth(await apiHealth()))(); }, [settings.network.publicUrl]);
+  // One dial, then another only while the server says it is still starting.
+  //
+  // The chain lives HERE and not inside `apiHealth()` because the App-level
+  // suites replace `../lib/api` with a fixed object: a poll hidden in the lib
+  // would be mocked away and the shell could never recover without a reload.
+  // It is single-flight by construction - the next dial is scheduled only after
+  // the previous answer landed, and only one timer is ever pending - and it is
+  // GET-only (`apiHealth` reads `/health`), so it can never submit a mutation.
+  React.useEffect(() => {
+    let live = true;
+    const dial = async () => {
+      healthPollTimer.current = null;
+      const answer = await apiHealth();
+      if (!live) return;
+      setHealth(answer);
+      // Stops once ready: the only reason to dial again is a server that said
+      // it is still starting.
+      if (answer.state === "starting") {
+        healthPollTimer.current = window.setTimeout(() => {
+          void dial();
+        }, HEALTH_POLL_MS);
+      }
+    };
+    void dial();
+    return () => {
+      live = false;
+      if (healthPollTimer.current !== null) {
+        window.clearTimeout(healthPollTimer.current);
+        healthPollTimer.current = null;
+      }
+    };
+  }, [settings.network.publicUrl]);
   React.useEffect(() => {
     saveSettings(settings);
   }, [settings]);
-  const apiUp = health?.ok ?? null;
+  // `unknown` until the first answer; an answer is always one of the other
+  // three.
+  const apiState: ApiState = health?.state ?? "unknown";
   const authRequired = health?.auth_required ?? true;
 
   // Stable identity so the SSO effect can depend on it without re-running on
@@ -752,9 +813,16 @@ export default function App() {
       setTokenTtl(res.expires_in);
       return "ok";
     } catch (err) {
-      // Anything that is not a 401 is a reason to try again later, not a reason
-      // to sign out: 503 (ServerBusyError), any other 5xx, or the network.
-      return err instanceof UnauthorizedError ? "unauthorized" : "busy";
+      if (err instanceof UnauthorizedError) return "unauthorized";
+      // A readiness 503 is "not now", not "the database is busy": keep the
+      // server's own sentence so the notice says which one this was.
+      if (err instanceof ServerStartingError) {
+        startingNotice.current = err.message;
+        return "starting";
+      }
+      // Anything else is a reason to try again later, not a reason to sign out:
+      // 503 busy (ServerBusyError), any other 5xx, or the network.
+      return "busy";
     }
   }, []);
 
@@ -785,6 +853,13 @@ export default function App() {
     (outcome: RefreshOutcome) => {
       if (outcome === "unauthorized") {
         handleUnauthorized();
+        return;
+      }
+      if (outcome === "starting") {
+        // "Not now", in the readiness gate's own words - and no retry armed:
+        // the busy timer and its sentence stay the busy path's alone, and the
+        // health poll is what notices this gate opening.
+        notifyError(startingNotice.current);
         return;
       }
       if (outcome === "busy") {
@@ -895,7 +970,7 @@ export default function App() {
     }
     return (
       <div className="min-h-screen flex items-center justify-center">
-        <Login onSuccess={handleLogin} apiUp={apiUp} ssoError={ssoError} />
+        <Login onSuccess={handleLogin} apiUp={apiState} ssoError={ssoError} />
       </div>
     );
   }
@@ -917,7 +992,7 @@ export default function App() {
         kind={identity.kind}
         themeId={settings.theme.selected}
         onThemeChange={handleThemeChange}
-        apiUp={apiUp}
+        apiUp={apiState}
         activeWork={activeWork}
         narrow={narrow}
         drawerOpen={drawerOpen}
@@ -950,7 +1025,12 @@ export default function App() {
         </FolderDrawer>
         {/* The asset grid's virtualizer compensates row-height changes itself (see useVirtualRows), so native scroll anchoring must not apply a second adjustment. */}
         <main ref={mainScrollRef} className="min-h-0 flex-1 p-4 overflow-auto" style={{ overflowAnchor: "none" }}>
-          {apiUp === false && (
+          {apiState === "starting" && (
+            <Banner tone="warning" className="mb-3">
+              <>starting up: {health?.reason ?? SERVER_STARTING_MESSAGE}</>
+            </Banner>
+          )}
+          {apiState === "unreachable" && (
             <Banner
               tone="danger"
               className="mb-3"
@@ -1084,7 +1164,10 @@ export default function App() {
                   // account sections state it instead of calling an API that
                   // answers 503, and the index footer reports it.
                   authRequired={authRequired}
-                  apiUp={apiUp}
+                  // The footer states up / unreachable / unknown, so a starting
+                  // API is not claimed as either (the bar and the banner carry
+                  // the starting sentence).
+                  apiUp={settingsApiFact(apiState)}
                   // The section is the URL. `Settings` asks for the root with a
                   // `replace` when the token is not a section it knows, so a
                   // stale bookmark lands on `/settings` instead of a blank pane.

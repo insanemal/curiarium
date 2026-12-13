@@ -10,6 +10,7 @@ import {
   type FirstRunStatus,
   type MfaChallenge,
 } from "../lib/api";
+import type { ApiState } from "../lib/api/http";
 import Banner from "./primitives/Banner";
 import Button from "./primitives/Button";
 import Field from "./primitives/Field";
@@ -18,7 +19,7 @@ import Wordmark from "./Wordmark";
 
 type Props = {
   onSuccess: (token: string, expires_in: number, refresh_token: string) => void;
-  apiUp: boolean | null;
+  apiUp: ApiState;
   /** A frozen `sso_error` value from the redirect fragment, or null. */
   ssoError?: string | null;
 };
@@ -228,9 +229,14 @@ export default function Login({ onSuccess, apiUp, ssoError }: Props) {
         </div>
         <p className="text-sm text-muted">{headerCopy}</p>
       </div>
-      {apiUp === false && (
+      {apiUp === "unreachable" && (
         <Banner tone="danger" className="mb-4">
           API appears offline. Ensure the API service is running.
+        </Banner>
+      )}
+      {apiUp === "starting" && (
+        <Banner tone="warning" className="mb-4">
+          The API is starting up. Signing in will work as soon as it is ready.
         </Banner>
       )}
       {error && (

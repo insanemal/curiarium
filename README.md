@@ -441,6 +441,9 @@ file.
 
 - [CHANGELOG.md](CHANGELOG.md) — what each release changed, with the upgrade notes, so a
   deployment that skipped a version can see what it is getting before it pulls.
+- [docs/THUMBNAILS.md](docs/THUMBNAILS.md) — how a generated model preview is stored and
+  served: PNG so the alpha survives, one read route for both suffixes, and the sweeps
+  that keep the files and their `thumb_version` in step.
 - [curiarium/docs/README.md](curiarium/docs/README.md) — the documentation index: what is
   authoritative, what is historical, and what to read when.
 - [curiarium/docs/ARCHITECTURE_RUNBOOK.md](curiarium/docs/ARCHITECTURE_RUNBOOK.md) — how the

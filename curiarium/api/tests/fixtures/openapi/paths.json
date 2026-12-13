@@ -2721,6 +2721,7 @@
   },
   "/health": {
     "get": {
+      "description": "The one route the readiness gate never blocks.\n\nBecause it IS the answer to \"why can nothing else answer\", it has to answer\nwhile starting: it reports the reason from ``readiness.snapshot()`` and\ntouches no database.",
       "operationId": "health_health_get",
       "responses": {
         "200": {
@@ -2730,6 +2731,9 @@
             }
           },
           "description": "Successful Response"
+        },
+        "503": {
+          "description": "The API is starting up: the database is not ready yet."
         }
       },
       "summary": "Health"

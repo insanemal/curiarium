@@ -1,5 +1,6 @@
 import type { ReactElement, Ref } from "react";
 
+import type { ApiState } from "../lib/api/http";
 import type { Role } from "../lib/auth";
 import type { ThemeId } from "../lib/settings";
 import AccountControl from "./AccountControl";
@@ -14,8 +15,9 @@ type Props = {
   kind: string | null;
   themeId: ThemeId;
   onThemeChange: (id: ThemeId) => void;
-  /** `null` until `/health` answers; `false` renders "API unreachable". */
-  apiUp: boolean | null;
+  /** `unknown` before `/health` answers; `unreachable` means nothing answered;
+   *  `starting` means the API answered 503 and is still booting; `ready`. */
+  apiUp: ApiState;
   activeWork: ActiveWorkState;
   narrow: boolean;
   drawerOpen: boolean;
@@ -109,7 +111,8 @@ export default function StatusBar(props: Props): ReactElement {
         </button>
       )}
       <Wordmark />
-      {apiUp === false && <span className="status-bar-api">API unreachable</span>}
+      {apiUp === "unreachable" && <span className="status-bar-api">API unreachable</span>}
+      {apiUp === "starting" && <span className="status-bar-api">API starting up</span>}
       <span className="topbar-spacer" aria-hidden="true" />
       {showWorkCluster && (
         <div className="status-bar-work">

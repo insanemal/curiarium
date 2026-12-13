@@ -100,3 +100,11 @@ if owns_database:
 import operations_runner  # noqa: E402  (after the environment above)
 
 operations_runner.BACKGROUND_ENABLED = False
+
+# The ~377 `with TestClient(app)` sites assert today's inline boot byte-for-byte: a
+# threaded boot would let the first request race `run_migrations`. Pin it as a
+# module constant, not an env var, so a developer's shell cannot flip it and no new
+# operator-tunable config key appears (see tests/test_deploy_manifest_env.py).
+import readiness  # noqa: E402  (after the environment above)
+
+readiness.BOOT_INLINE = True

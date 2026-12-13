@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 // App's own imports from the barrel, as a fixed object. Every queue hook
 // reaches the API through a domain module (mocked separately below), so a new
@@ -9,7 +9,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 vi.mock("../lib/api", () => ({
   UnauthorizedError: class UnauthorizedError extends Error {},
   FORBIDDEN_MESSAGE: "Your role does not allow this action.",
-  apiHealth: vi.fn(async () => ({ ok: true, auth_required: true })),
+  apiHealth: vi.fn(async () => ({ ok: true, state: "ready", reason: null, auth_required: true })),
   fileUrl: vi.fn((rel: string) => rel),
   getApiBase: vi.fn(() => "http://localhost:8000"),
   getAssetCounts: vi.fn(async () => ({ total: 0, unfiled: 0, missing: 0 })),
@@ -156,7 +156,9 @@ vi.mock("./operations/OperationsQueue", async () => {
 });
 
 import App from "./App";
-import { getMe, type Me } from "../lib/api";
+import { apiHealth, getMe, type Me } from "../lib/api";
+import type { HealthInfo } from "../lib/api/http";
+import appSource from "./App.tsx?raw";
 import { getBundleReport, type BundleReport } from "../lib/api/bundles";
 import {
   getLibraryScanStatus,
@@ -171,6 +173,7 @@ import type { ReviewQueueKey } from "../lib/route";
 import { THEME_OPTIONS } from "../lib/settings";
 
 const getMeMock = vi.mocked(getMe);
+const apiHealthMock = vi.mocked(apiHealth);
 const getBundleReportMock = vi.mocked(getBundleReport);
 const getMountImportStatusMock = vi.mocked(getMountImportStatus);
 const getLibraryScanStatusMock = vi.mocked(getLibraryScanStatus);
@@ -345,6 +348,23 @@ const FINISHED_SCAN: LibraryScanStatus = {
 };
 
 const EMPTY_TRASH: TrashList = { entries: [], total_size: 0 };
+
+/** `/health` answers: the three facts the shell tells apart. Written out so a
+ *  cell says which state it means rather than inheriting a cheerful default. */
+const READY_HEALTH: HealthInfo = { ok: true, state: "ready", reason: null, auth_required: true };
+const STARTING_SENTENCE = "The API is starting up: the database is not ready yet.";
+const STARTING_HEALTH: HealthInfo = {
+  ok: false,
+  state: "starting",
+  reason: STARTING_SENTENCE,
+  auth_required: true,
+};
+const UNREACHABLE_HEALTH: HealthInfo = {
+  ok: false,
+  state: "unreachable",
+  reason: null,
+  auth_required: true,
+};
 
 function me(role: Role): Me {
   return { id: "u1", username: role, email: null, role, disabled: false, kind: "local" };
@@ -591,6 +611,8 @@ beforeEach(() => {
   getLibraryScanStatusMock.mockResolvedValue(FINISHED_SCAN);
   getTrashMock.mockReset();
   getTrashMock.mockResolvedValue(EMPTY_TRASH);
+  apiHealthMock.mockReset();
+  apiHealthMock.mockResolvedValue(READY_HEALTH);
 });
 
 afterEach(() => {
@@ -966,5 +988,212 @@ describe("App review destination lifecycle (AC-3, AC-6)", () => {
     expect(main.classList.contains("min-h-0")).toBe(true);
     expect(main.classList.contains("flex-1")).toBe(true);
     expect(main.classList.contains("overflow-auto")).toBe(true);
+  });
+});
+
+/**
+ * The API's three states at the shell's level: nothing listening
+ * (`unreachable`), listening but still booting (`starting`, a 503), and
+ * `ready`. The old one-shot `/health` collapsed the first two, so a booting API
+ * was reported as dead - or, worse, a dead one was waited on forever.
+ *
+ * Fake timers throughout this block, because the point is the poll's cadence:
+ * real timers would make "one dial per answer" a race. The App-level suite
+ * renders `<App />` directly rather than through `renderApp`, because RTL's
+ * `findBy`/`waitFor` advance fake timers themselves and would fire polls the
+ * call counts below are about. Every settle is an explicit `act` + advance.
+ */
+describe("API readiness", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** Renders the shell at `/audit` and flushes the first answers without moving
+   *  the clock: the mount dial happens now, its 2.5 s follow-up does not. */
+  async function renderShell(): Promise<HTMLElement> {
+    startAt("/audit");
+    getMeMock.mockResolvedValue(me("admin"));
+    const { container } = render(<App />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    return container;
+  }
+
+  it("recovers from starting to ready without a reload", async () => {
+    // The whole point of the poll: the operator who already has the shell open
+    // when the API finishes booting is not told to reload. Delete the
+    // `state === "starting"` re-arm in App and the second answer below never
+    // happens; drop the banner and the operator is told nothing at all.
+    apiHealthMock.mockResolvedValue(STARTING_HEALTH);
+    const container = await renderShell();
+
+    const startingBanner = container.querySelector<HTMLElement>(".banner");
+    expect(
+      startingBanner?.textContent,
+      "a booting API states its own sentence, not a generic failure",
+    ).toContain(`starting up: ${STARTING_SENTENCE}`);
+    expect(
+      startingBanner?.classList.contains("banner-warning"),
+      "starting is a caution, not a failure: the API answered",
+    ).toBe(true);
+    expect(
+      document.body.textContent,
+      "a starting API is never reported as unreachable",
+    ).not.toContain("API unreachable");
+    expect(
+      document.body.textContent,
+      "and a starting API is never reported as offline either",
+    ).not.toContain("API appears offline");
+
+    // The mounted-instance instrument, borrowed from App.review.test.tsx: a
+    // reload replaces every node in the document, so the same `<main>` and the
+    // same document across the transition is the difference between recovering
+    // and being told.
+    const mainBefore = container.querySelector("main");
+    const bodyBefore = document.body;
+    expect(mainBefore, "the shell rendered a <main> to hold on to").not.toBeNull();
+
+    apiHealthMock.mockResolvedValue(READY_HEALTH);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_500);
+    });
+
+    expect(
+      document.body.textContent,
+      "once ready, the starting line is gone rather than left stale",
+    ).not.toContain("starting up:");
+    expect(container.querySelector("main"), "the same mounted instance").toBe(mainBefore);
+    expect(document.body, "and the same document: no reload happened").toBe(bodyBefore);
+    expect(
+      apiHealthMock,
+      "one dial at mount and one poll: the chain stops once ready",
+    ).toHaveBeenCalledTimes(2);
+    // jsdom will not let a test redefine `location.reload`, so the static pin
+    // says what the DOM identity above can only observe after the fact: the
+    // shell's recovery path never reaches for a reload.
+    expect(
+      appSource,
+      "App's recovery path never reloads the page",
+    ).not.toMatch(/location\.reload/);
+  });
+
+  it("polls on a bounded chain while starting, and stops the moment it is ready", async () => {
+    // One dial per answer, never a pile: the next dial is scheduled only after
+    // the previous one landed. Two intervals of 2.5 s therefore mean three
+    // calls (mount + 2.5 s + 5 s) and not four.
+    apiHealthMock.mockResolvedValue(STARTING_HEALTH);
+    await renderShell();
+    expect(apiHealthMock, "the mount dial").toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_500 * 2);
+    });
+    expect(
+      apiHealthMock,
+      "one dial plus two polls over 5 s - a pile-up would read higher",
+    ).toHaveBeenCalledTimes(3);
+
+    // The poll scheduled by the third starting answer is already in flight, so
+    // it lands once and says ready; from then on nothing is scheduled.
+    apiHealthMock.mockResolvedValue(READY_HEALTH);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_500);
+    });
+    expect(
+      apiHealthMock,
+      "the one already-scheduled poll lands and sees a ready API",
+    ).toHaveBeenCalledTimes(4);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_500 * 5);
+    });
+    expect(
+      apiHealthMock,
+      "ready ends the chain: five more intervals add no dial",
+    ).toHaveBeenCalledTimes(4);
+
+    cleanup();
+    expect(vi.getTimerCount(), "unmount leaves no timer behind").toBe(0);
+  });
+
+  it("is single-flight: a pending dial is never doubled up", async () => {
+    // An in-flight `/health` that has not answered must not be joined by a
+    // second one. Without the "schedule only after the answer" ordering, each
+    // effect run would stack a timer and a slow API would be dialled N times.
+    let release: ((health: HealthInfo) => void) | null = null;
+    apiHealthMock.mockImplementation(
+      () =>
+        new Promise<HealthInfo>(resolve => {
+          release = resolve;
+        }),
+    );
+
+    await renderShell();
+    expect(apiHealthMock, "the first dial is in flight").toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_500 * 10);
+    });
+    expect(
+      apiHealthMock,
+      "no answer yet, so no second dial: a lot of clock changes nothing",
+    ).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      release?.(STARTING_HEALTH);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(
+      document.querySelector(".banner-warning")?.textContent,
+      "the answer that landed is the one rendered",
+    ).toContain(`starting up: ${STARTING_SENTENCE}`);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_500);
+    });
+    expect(
+      apiHealthMock,
+      "the answer landed, so exactly one follow-up dial is now in flight",
+    ).toHaveBeenCalledTimes(2);
+  });
+
+  it("says a 503 is 'not now' and an unreachable API is a failure, in different tones", async () => {
+    // The copy rule the ticket states: 500 = "we made a mistake" (the caller's
+    // message), 503 = "not now" (the server's sentence). Here the contrast is
+    // between the two /health failures: silence is a danger, a booting gate is a
+    // caution, and the busy lock's sentence must never stand in for readiness.
+    apiHealthMock.mockResolvedValue(UNREACHABLE_HEALTH);
+    const first = await renderShell();
+    const unreachableBanner = first.querySelector(".banner");
+    expect(
+      unreachableBanner?.textContent,
+      "nothing answered, so the danger banner names the address",
+    ).toContain("API unreachable at");
+    expect(
+      unreachableBanner?.classList.contains("banner-danger"),
+      "an unreachable API is a failure, not a caution",
+    ).toBe(true);
+
+    cleanup();
+    apiHealthMock.mockResolvedValue(STARTING_HEALTH);
+    const second = await renderShell();
+    const startingBanner = second.querySelector(".banner");
+    expect(
+      startingBanner?.classList.contains("banner-warning"),
+      "the booting gate answered, so its notice is a warning",
+    ).toBe(true);
+    expect(
+      second.querySelector(".banner")?.textContent,
+      "and the sentence is the server's own",
+    ).toContain(STARTING_SENTENCE);
+    expect(
+      second.querySelector(".banner")?.textContent,
+      "never the busy lock's message: a different 503 means a different thing",
+    ).not.toContain("The server is busy right now");
   });
 });

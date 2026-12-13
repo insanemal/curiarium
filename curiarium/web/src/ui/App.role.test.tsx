@@ -180,7 +180,7 @@ beforeEach(() => {
   storeToken("access-token");
   startAt("/library");
   apiHealthMock.mockReset();
-  apiHealthMock.mockResolvedValue({ ok: true, auth_required: true });
+  apiHealthMock.mockResolvedValue({ ok: true, state: "ready", reason: null, auth_required: true });
   getMeMock.mockReset();
   listOperationsMock.mockReset();
   listOperationsMock.mockResolvedValue([]);
@@ -268,7 +268,7 @@ describe("App /audit deep link by role (AC-3)", () => {
     // With auth off every route is open and `/me` answers 503, so the shell
     // reports admin without asking: no token, no identity call.
     window.localStorage.clear();
-    apiHealthMock.mockResolvedValue({ ok: true, auth_required: false });
+    apiHealthMock.mockResolvedValue({ ok: true, state: "ready", reason: null, auth_required: false });
     startAt("/audit");
 
     render(<App />);

@@ -33,7 +33,7 @@ const assignMock = vi.fn<(url: string) => void>();
 
 function renderLogin(ssoError?: string | null) {
   const onSuccess = vi.fn();
-  render(<Login onSuccess={onSuccess} apiUp={true} ssoError={ssoError} />);
+  render(<Login onSuccess={onSuccess} apiUp="ready" ssoError={ssoError} />);
   return { onSuccess };
 }
 
@@ -166,7 +166,7 @@ describe("Login SSO error copy", () => {
 
     for (const [code, copy] of cases) {
       const { unmount } = render(
-        <Login onSuccess={vi.fn()} apiUp={true} ssoError={code} />,
+        <Login onSuccess={vi.fn()} apiUp="ready" ssoError={code} />,
       );
       expect(await screen.findByText(copy)).toBeTruthy();
       unmount();
@@ -191,7 +191,7 @@ describe("Login SSO error copy", () => {
 
 describe("Login brand wordmark", () => {
   it("shows the wordmark and no per-theme image", async () => {
-    const { container } = render(<Login onSuccess={vi.fn()} apiUp={true} ssoError={null} />);
+    const { container } = render(<Login onSuccess={vi.fn()} apiUp="ready" ssoError={null} />);
 
     // One link home, named by the visible word; the per-theme raster lockups
     // are gone, so no image and no `.png` may be anywhere in the card.

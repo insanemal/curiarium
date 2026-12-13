@@ -3,6 +3,19 @@
 The routes live in `routers/` now (Mf-x9dx split them out of this module); what
 stays here is the FastAPI app, the lifespan boot checks, the CORS/request-id
 middleware and the compatibility re-exports described below.
+
+Why the database tail boots on a thread (Mf-argm): plain uvicorn
+(uvicorn[standard]==0.52.1) runs `lifespan.startup()` BEFORE `loop.create_server`,
+so a request is never served before boot finishes and the API has no
+"listening but not ready" window. `api/Dockerfile:95` relies on that ordering: it
+runs `uvicorn main:app` with no pre-bound socket. Booting the database tail on
+the `boot` daemon thread (the shipped default, `readiness.BOOT_INLINE = False`)
+is what creates the window - the socket binds while migrations run - and the
+readiness middleware is what makes it safe, because nothing reaches a route
+until it is `ready`. This is a module constant, not an env flag: a new
+operator-tunable key would have to be forwarded by the Dockerfile and pinned by
+`tests/test_deploy_manifest_env.py`, and an env default with no Dockerfile `ENV`
+would make the feature dead code in production.
 """
 
 import logging
@@ -26,6 +39,7 @@ import first_run
 import login_throttle as login_throttle_module
 import oidc
 import permissions
+import readiness
 from asset_file_service import backfill_prepared_print_metadata
 from asset_service import backfill_embedded_thumbnails, reconcile_thumb_versions
 from auth import validate_auth_configuration
@@ -48,6 +62,7 @@ from library_scan import scan_status, start_scan
 from logging_setup import configure_logging
 from migrations import run_migrations
 from mount_import import mount_import_should_run
+from readiness import ReadinessMiddleware
 from request_id import RequestIDMiddleware
 from routers import (
     asset_files,
@@ -144,6 +159,32 @@ async def lifespan(_app: FastAPI):
     login_throttle_module.limiter.reset()
     login_throttle_module.mfa_limiter.reset()
     login_throttle_module.first_run_limiter.reset()
+    # Both events are created here, BEFORE the boot thread exists, so the
+    # post-`yield` `.set()` calls can never race their creation.
+    operations_stop = threading.Event()
+    session_prune_stop = threading.Event()
+    if readiness.BOOT_INLINE:
+        # The tests' pinned path, and today's behaviour: an exception here
+        # propagates and stops the boot. Never `os._exit` on this path, it would
+        # kill the pytest process.
+        _boot_database(operations_stop, session_prune_stop)
+    else:
+        readiness.mark_starting(readiness.STARTING_REASON)
+        threading.Thread(
+            target=_boot_database_thread,
+            args=(operations_stop, session_prune_stop),
+            name="boot",
+            daemon=True,
+        ).start()
+    yield
+    # The snapshot scheduler leaks its event, so its thread lives until process
+    # exit; this one is held precisely so shutdown can stop it.
+    session_prune_stop.set()
+    operations_stop.set()
+
+
+def _boot_database(operations_stop: threading.Event, session_prune_stop: threading.Event) -> None:
+    """Everything that needs the database, in boot order, ending in `mark_ready()`."""
     run_migrations(engine)
     # After the migrations, because the answer needs the users table. One line, and
     # only when the flag is on: an operator who opened the window has to be able to
@@ -165,14 +206,11 @@ async def lifespan(_app: FastAPI):
     import operations_runner
 
     operations_runner.resume_on_startup()
-    operations_stop = None
     if operations_runner.should_run():
-        operations_stop = threading.Event()
-        threading.Thread(
-            target=operations_runner.run_forever, args=(operations_stop,), daemon=True
-        ).start()
-    # Runs before the server accepts connections, so a single-process deployment
-    # cannot have an in-flight upload for the sweep to race.
+        threading.Thread(target=operations_runner.run_forever, args=(operations_stop,), daemon=True).start()
+    # Runs after `run_migrations` and before the readiness gate opens, so a
+    # single-process deployment cannot have an in-flight upload for the sweep to
+    # race.
     asset_service.sweep_staging_dir()
     threading.Thread(target=backfill_embedded_thumbnails, daemon=True).start()
     # The counter has to be repaired for pre-v13 rows before listings stop
@@ -194,7 +232,6 @@ async def lifespan(_app: FastAPI):
     # exits on shutdown instead of leaking for the process lifetime.
     import session_prune
 
-    session_prune_stop = threading.Event()
     threading.Thread(target=session_prune.run_forever, args=(session_prune_stop,), daemon=True).start()
     # Last in the boot sequence on purpose: the scheduled-snapshot thread is
     # provably started after migrations and after both boot guards, and the
@@ -204,12 +241,22 @@ async def lifespan(_app: FastAPI):
 
     if snapshot_schedule.should_run():
         threading.Thread(target=snapshot_schedule.run_forever, args=(threading.Event(),), daemon=True).start()
-    yield
-    # The snapshot scheduler leaks its event, so its thread lives until process
-    # exit; this one is held precisely so shutdown can stop it.
-    session_prune_stop.set()
-    if operations_stop is not None:
-        operations_stop.set()
+    # LAST line of the boot: only now may the readiness middleware let a request
+    # through to a database that is fully migrated and guarded.
+    readiness.mark_ready()
+
+
+def _boot_database_thread(operations_stop: threading.Event, session_prune_stop: threading.Event) -> None:
+    """Run the database boot on the `boot` thread, dying loudly if it cannot finish."""
+    try:
+        _boot_database(operations_stop, session_prune_stop)
+    except BaseException:
+        # A boot thread that cannot finish must never leave the API answering
+        # "starting" forever: today's fail-fast/crash-loop contract is preserved
+        # (`os._exit` and not `SystemExit`, because the loop is already serving
+        # and a raise here would not stop uvicorn).
+        log.exception("boot failed; exiting so the container restarts")
+        os._exit(1)
 
 
 app = FastAPI(title="Curiarium API", version=__version__, lifespan=lifespan)
@@ -245,13 +292,26 @@ def resolve_cors_origins() -> str:
 
 origins_env = resolve_cors_origins()
 origins = [o.strip() for o in origins_env.split(",") if o.strip()] or ["*"]
+# Register readiness BEFORE CORS: `add_middleware` prepends, so the last one
+# added is the outermost. The stack is ServerError -> RequestID -> CORS ->
+# Readiness -> ExceptionMiddleware, i.e. Readiness sits INSIDE CORS - a 503
+# without CORS headers is a 503 the browser cannot show the user. The two
+# readiness header names are exposed below so the browser can read them
+# cross-origin.
+app.add_middleware(ReadinessMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["X-Has-More", "X-Next-Offset", "X-Request-ID"],
+    expose_headers=[
+        "X-Has-More",
+        "X-Next-Offset",
+        "X-Request-ID",
+        readiness.STATE_HEADER,
+        readiness.REASON_HEADER,
+    ],
 )
 app.add_middleware(RequestIDMiddleware)
 
