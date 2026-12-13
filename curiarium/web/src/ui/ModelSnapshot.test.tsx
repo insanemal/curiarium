@@ -2,13 +2,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
 
-const uploadThumbnailSpy = vi.hoisted(() => vi.fn());
-
-vi.mock("../lib/api", async importOriginal => {
-  const actual = await importOriginal<typeof import("../lib/api")>();
-  return { ...actual, uploadGeneratedThumbnail: uploadThumbnailSpy };
-});
-
 import type { Asset } from "../lib/api";
 import { PREVIEW_MAX_ATTEMPTS, PREVIEW_RETRY_MS, PREVIEW_SETTLE_MS, PreviewQueue } from "../lib/previewQueue";
 import { snapshotCache } from "../lib/snapshotCache";
@@ -107,7 +100,6 @@ beforeEach(() => {
   observers.length = 0;
   // The snapshot cache is a module-level singleton shared across tests.
   snapshotCache.clear();
-  uploadThumbnailSpy.mockReset();
   vi.useFakeTimers();
   vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
 });
@@ -362,6 +354,11 @@ describe("ModelSnapshot dropped-card recovery", () => {
 });
 
 describe("ModelSnapshot thumbnail persistence", () => {
+  /** A real 1x1 PNG (69 bytes): the server's image check accepts these bytes,
+   *  so the upload can be asserted byte-for-byte instead of `size > 0`. */
+  const PNG_1X1_BASE64 =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mP4z8AAAAMBAQD3A0FDAAAAAElFTkSuQmCC";
+
   const savedAsset = {
     id: "a1",
     filename: "x.stl",
@@ -370,15 +367,60 @@ describe("ModelSnapshot thumbnail persistence", () => {
     tags: [],
   } as unknown as Asset;
 
-  /** jsdom will not fetch a `data:` URL, so stand in for the image response. */
-  function stubImageFetch() {
-    vi.stubGlobal("fetch", async () => ({
-      blob: async () => new Blob(["png-bytes"], { type: "image/png" }),
-    }));
+  type TransportCall = { url: string; method: string; body: FormData | null };
+
+  /** The fixture's bytes, derived from the same constant rather than retyped. */
+  function decode(base64: string): Uint8Array {
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  }
+
+  function expectBytes(actual: Uint8Array, expected: Uint8Array): void {
+    expect(actual.length).toBe(expected.length);
+    for (let i = 0; i < expected.length; i += 1) {
+      expect(actual[i]).toBe(expected[i]);
+    }
+  }
+
+  /** jsdom's `Blob` has no `arrayBuffer()`, so the bytes are read its way. */
+  function readBytes(blob: Blob): Promise<Uint8Array> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsArrayBuffer(blob);
+    });
+  }
+
+  /** An in-memory API that records every request. The REAL
+   *  `uploadGeneratedThumbnail` runs on top of it, so the request inspected
+   *  below is the production one - a mocked barrel never reached the transport,
+   *  which is exactly why a data-URL `fetch` used to pass unnoticed. */
+  function stubThumbnailTransport(status: number, payload: unknown): TransportCall[] {
+    const calls: TransportCall[] = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const body = init?.body instanceof FormData ? init.body : null;
+      calls.push({ url, method: (init?.method ?? "GET").toUpperCase(), body });
+      return {
+        ok: status >= 200 && status < 300,
+        status,
+        json: async () => payload,
+        text: async () => (typeof payload === "string" ? payload : JSON.stringify(payload)),
+      } as Response;
+    });
+    return calls;
+  }
+
+  /** The regression pin: the render's own URL must never become a request. */
+  function dataUrlCalls(calls: TransportCall[]): TransportCall[] {
+    return calls.filter(call => call.url.startsWith("data:"));
   }
 
   function renderPersistingSnapshot(onSaved: (asset: Asset) => void) {
-    const jobSpy = vi.fn(async () => "data:image/png;base64,AA==");
+    const jobSpy = vi.fn(async () => `data:image/png;base64,${PNG_1X1_BASE64}`);
     return render(
       <ModelSnapshot
         url="/api/assets/a1/file"
@@ -399,25 +441,33 @@ describe("ModelSnapshot thumbnail persistence", () => {
     });
   }
 
-  it("uploads the generated snapshot and hands the persisted asset back", async () => {
-    uploadThumbnailSpy.mockResolvedValue(savedAsset);
-    stubImageFetch();
+  it("saves the decoded render as an image/png upload and hands the asset back", async () => {
+    const calls = stubThumbnailTransport(200, savedAsset);
     const onSaved = vi.fn();
 
     renderPersistingSnapshot(onSaved);
     await settleSnapshot();
 
-    expect(uploadThumbnailSpy).toHaveBeenCalledTimes(1);
-    const [assetId, blob] = uploadThumbnailSpy.mock.calls[0] as [string, Blob];
-    expect(assetId).toBe("a1");
-    expect(blob).toBeInstanceOf(Blob);
-    expect(blob.size).toBeGreaterThan(0);
+    expect(calls).toHaveLength(1);
+    const [call] = calls;
+    expect(call.url).toMatch(/\/asset\/a1\/thumbnail-generated$/);
+    expect(call.method).toBe("POST");
+    expect(dataUrlCalls(calls)).toEqual([]);
+
+    const file = call.body?.get("file");
+    expect(file).toBeInstanceOf(Blob);
+    const blob = file as Blob;
+    expect(blob.type).toBe("image/png");
+    // jsdom delivers the `FileReader` result on a real timer, and the preview
+    // work is finished by now, so fake time can be handed back here.
+    vi.useRealTimers();
+    expectBytes(await readBytes(blob), decode(PNG_1X1_BASE64));
+
     expect(onSaved).toHaveBeenCalledWith(savedAsset);
   });
 
   it("keeps the rendered snapshot and evicts the cache when the persist fails", async () => {
-    uploadThumbnailSpy.mockRejectedValue(new Error("offline"));
-    stubImageFetch();
+    const calls = stubThumbnailTransport(500, { detail: "Thumbnail is not an image" });
     const consoleWarn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const onSaved = vi.fn();
 
@@ -427,6 +477,7 @@ describe("ModelSnapshot thumbnail persistence", () => {
     expect(screen.getByAltText("Preview")).toBeTruthy();
     expect(consoleWarn).toHaveBeenCalledWith(expect.stringContaining("could not be persisted"), expect.anything());
     expect(onSaved).not.toHaveBeenCalled();
+    expect(dataUrlCalls(calls)).toEqual([]);
     // A cached preview would skip `load()` on remount, so the failed persist evicts it.
     expect(snapshotCache.has("asset:a1")).toBe(false);
   });

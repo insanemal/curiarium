@@ -10,6 +10,7 @@ import type { BundleDetectItem } from "../../lib/api/bundles";
 import { uploadGeneratedThumbnail } from "../../lib/api/upload";
 import { primeGrants } from "../../lib/fileGrants";
 import { previewQueue } from "../../lib/previewQueue";
+import { snapshotDataUrlToBlob } from "../../lib/snapshotDataUrl";
 import { generateModelSnapshot, type SnapshotJob } from "../ModelViewer";
 
 /** The DESIRED **DEVICE** long edge of a persisted cover. Not a CSS size: the
@@ -93,7 +94,7 @@ export async function primeModelCovers(
       // `null` means no result will ever arrive (budget spent, job dropped or
       // timed out): nothing to persist, and retrying would only burn the budget.
       if (image === null) continue;
-      const blob = await fetch(image).then(response => response.blob());
+      const blob = snapshotDataUrlToBlob(image);
       await save(assetId, blob);
       saved += 1;
     } catch (err) {
