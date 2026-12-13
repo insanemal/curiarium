@@ -189,6 +189,13 @@ MAX_REPORTED_FAILURES = 100
 # model, while no slicer opens one - the two questions have deliberately
 # different answers.
 MODEL_SUFFIXES = frozenset(extension_policy.MODEL_SUFFIXES)
+# The archive class, projected from `extension_policy`'s `archive` role, so the
+# census answers for every container this build declares a backend for rather than
+# for the one suffix the reader once happened to open: a `.7z`/`.rar`/`.tar`/`.gz`/
+# `.tgz` is an `ARCHIVE` member exactly as a `.zip` is. The suffix says what the
+# entry IS; whether THIS host can open it is a separate question
+# (`proposal_engine.archive_backend_for`) and is never asked here.
+ARCHIVE_SUFFIXES = frozenset(extension_policy.ARCHIVE_SUFFIXES)
 # Prose that can carry provenance, projected from `extension_policy`'s `text` role.
 # This is the BUNDLE-MEMBER text set, narrower than any document set on purpose:
 # every extension here is one a vendor ships beside a model, and no import door
@@ -292,9 +299,14 @@ def classify_entry(rel_path: str, size: int) -> str:
     ``size`` is accepted for signature symmetry with the callers that already
     hold it; it never changes the answer. The stem is never consulted: two files
     sharing a stem are two files, and a role is a property of the path.
+
+    An archive is decided by the DECLARED vocabulary (``ARCHIVE_SUFFIXES``), not by
+    the one suffix a scanner once singled out: a `.7z`/`.rar`/`.tar`/`.gz`/`.tgz`
+    plays the same role as a `.zip`. Whether this host can OPEN it is a different
+    question, asked by the reader seam and never by the census.
     """
     suffix = PurePath(rel_path).suffix.lower()
-    if suffix == ".zip":
+    if suffix in ARCHIVE_SUFFIXES:
         return ARCHIVE
     if suffix in MODEL_SUFFIXES:
         return MODEL

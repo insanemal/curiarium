@@ -38,6 +38,12 @@ export function guessMimeType(name: string) {
   return MIME_BY_EXT[ext] || "";
 }
 
+/** Whether a picked FILE's name is a zip. DELIBERATELY ZIP-ONLY, and not the
+ *  vocabulary's archive role: this answers the upload/download-import door, which
+ *  unpacks a zip and nothing else. A library archive (`.7z`, `.rar`, `.tar`, `.gz`,
+ *  `.tgz`) reaches the library through the queue's extract door, never through
+ *  this one, so widening this predicate would promise an unpack the door cannot
+ *  do. The archive role question lives in `extensionTable.ARCHIVE_SUFFIXES`. */
 export function isZipFile(name: string) {
   return (name || "").toLowerCase().endsWith(".zip");
 }

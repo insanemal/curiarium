@@ -4,10 +4,10 @@
 an operator who `rsync`ed 169 vendor archives into ``import/`` had no door at
 all: bundle detection reported every one of them `archive_only` forever. This
 module is that door, and it writes into the same place the vendor would have:
-``<parent>/<stem>`` next to ``<parent>/<stem>.zip``, which is exactly the pair
-``proposal_engine.twin_key`` already recognises. The detector therefore needs no
-change - once the files exist and a scan registers them, the same bundle becomes
-`ready`.
+``<parent>/<stem>`` next to ``<parent>/<stem>.<archive suffix>``, which is exactly
+the pair ``proposal_engine.twin_key`` already recognises. The detector therefore
+needs no change - once the files exist and a scan registers them, the same bundle
+becomes `ready`.
 
 Containment is S2's, not a second implementation: ``snapshots.assert_library_path``
 confines the request's path and every target, and its ``SnapshotPathError`` is
@@ -41,9 +41,9 @@ Three properties make this safe to run over a live library:
   selection that cannot be written at all - one member that is another member's
   directory, or one whose rendered path segment is ``.`` or ``..`` - refuses with
   400 naming it, before anything is staged.
-* **Staged, then published.** The bytes land in a dot-directory beside the zip,
-  which ``library_scan._walk_storage`` prunes, so neither the scan nor bundle
-  detection can ever see a half-extracted tree. Publication uses
+* **Staged, then published.** The bytes land in a dot-directory beside the
+  archive, which ``library_scan._walk_storage`` prunes, so neither the scan nor
+  bundle detection can ever see a half-extracted tree. Publication uses
   ``asset_service._move_without_clobber`` - the existing no-clobber arbiter - and
   *any* failure while publishing (a collision, a directory made impossible after
   the preflight, an I/O error) rolls back every file this request already
@@ -63,7 +63,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, List, NamedTuple, Optional, Sequence, Tuple
 from uuid import uuid4
-from zipfile import BadZipFile, ZipFile
+from zipfile import BadZipFile
 
 from fastapi import HTTPException
 
@@ -83,7 +83,11 @@ from asset_service import _move_without_clobber
 from file_utils import is_model_path
 from schemas import ArchiveExtractOut
 
-ARCHIVE_SUFFIX = ".zip"
+# This door extracts every DECLARED archive suffix whose streaming backend this
+# host has. The vocabulary is `proposal_engine.ARCHIVE_EXTS`, a projection of
+# `extension_policy`'s archive rows, so the door cannot accept a container the
+# engine never reads and cannot refuse one it does.
+ARCHIVE_SUFFIXES = proposal_engine.ARCHIVE_EXTS
 FINGERPRINT_CHARS = 16
 
 
@@ -147,9 +151,9 @@ def extract_out(
 
     ``entries is None`` means every member the archive holds, normalised and
     de-duplicated: two raw members can normalise to one path, which can only be
-    extracted once. The destination is the zip's own parent plus the sanitised
+    extracted once. The destination is the archive's own parent plus the sanitised
     stem, refused at 400 when that would be empty, hidden, or would not pair with
-    the zip under bundle detection: a hidden twin is pruned by the scan and an
+    the archive under bundle detection: a hidden twin is pruned by the scan and an
     unpaired one never becomes a bundle, so either would exist on disk and
     nowhere else.
 
@@ -163,8 +167,8 @@ def extract_out(
     source = source_archive(normalized)
     twin_rel = twin_rel_for(normalized)
     try:
-        with ZipFile(source) as zf:
-            plan = entry_policy.plan_selection(zf, entries)
+        with proposal_engine.open_archive_stream(str(source)) as reader:
+            plan = entry_policy.plan_selection(reader, entries)
             refuse_unusable_plan(plan)
             if not plan.writable:
                 # The other nothing-written outcome: no twin directory, no scan
@@ -206,7 +210,7 @@ def extract_out(
                     staged.parent.mkdir(parents=True, exist_ok=True)
                     try:
                         written = entry_policy.stream_entry(
-                            zf,
+                            reader,
                             plan.members[name],
                             staged,
                             spent_bytes=written,
@@ -223,7 +227,7 @@ def extract_out(
                         raise HTTPException(
                             status_code=413,
                             detail=(
-                                f"Selected zip entries expand beyond {error.total_written} bytes; "
+                                f"Selected archive entries expand beyond {error.total_written} bytes; "
                                 f"the limit is {entry_policy.IMPORT_ZIP_MAX_BYTES} bytes (IMPORT_ZIP_MAX_MB)"
                             ),
                         ) from error
@@ -262,6 +266,12 @@ def extract_out(
                         continue
     except BadZipFile:
         raise HTTPException(status_code=400, detail="Invalid zip file") from None
+    except proposal_engine.ArchiveReadError as error:
+        # The engine's own refusal, including one raised mid-stream (a killed
+        # `bsdtar`, a member that produced more bytes than it declared). The
+        # staging directory is already gone: the inner `finally` runs before this
+        # handler, so nothing published and nothing staged survives.
+        raise HTTPException(status_code=400, detail=_archive_read_refusal(normalized, error)) from None
 
     # Never raise when a scan is already running: the bytes are written by now,
     # so `False` is the honest answer rather than a refusal to report success.
@@ -320,22 +330,92 @@ def _assert_library_path(rel: str) -> Path:
 
 
 def source_archive(normalized: str) -> Path:
-    """The archive a request names: must exist, be a file, and be a zip."""
+    """The archive a request names: a file, of a declared archive format, streamable here.
+
+    Three outcomes, in this order, each naming what was actually checked: a path that
+    is not a file (404), a suffix outside the declared archive vocabulary (415), and a
+    declared format this HOST has no streaming backend for (415 naming the tool an
+    operator would install). The check is the vocabulary and the probe, never "is it a
+    zip".
+    """
     source = _assert_library_path(normalized)
     if not source.is_file():
         raise HTTPException(status_code=404, detail=f"{normalized!r} is not a file in the library")
-    if source.suffix.lower() != ARCHIVE_SUFFIX:
-        # The zip-import door says "Imported file is not a zip"; nothing was
-        # imported here, so this door says what it actually checked.
-        raise HTTPException(status_code=415, detail="Library file is not a zip")
+    ext = source.suffix.lower()
+    if ext not in ARCHIVE_SUFFIXES:
+        # Names the DECLARED vocabulary, not one container: the old sentence said
+        # "not a zip", which was true only while `.zip` was the whole set.
+        raise HTTPException(
+            status_code=415,
+            detail=(
+                f"Library file is not an archive this door extracts: {ext or 'no suffix'} is not one "
+                f"of the {len(ARCHIVE_SUFFIXES)} declared archive formats"
+            ),
+        )
+    if not proposal_engine.archive_extractable(ext):
+        # A declared format this host cannot STREAM: name the format and the
+        # backends it is missing, so the refusal is something to act on.
+        raise HTTPException(
+            status_code=415,
+            detail=(
+                f"{ext} archives cannot be extracted on this host: no installed backend can stream one "
+                f"({_declared_and_missing_backends(ext)})"
+            ),
+        )
     return source
 
 
+def _missing_backends(ext: str) -> Tuple[str, ...]:
+    """The declared backends for ``ext`` that this host does NOT have.
+
+    ``proposal_engine.reader_capability`` is the DECLARED list (static: what this
+    build knows how to ask) and ``proposal_engine.archive_backend_available`` is the
+    per-backend probe, so the answer is exactly the ones to install: with `py7zr`
+    installed and no `bsdtar` a `.7z` is ``("bsdtar",)`` and not both.
+
+    A present-but-unstreamable backend is NOT reported as missing. `py7zr` lists a
+    `.7z` and cannot hand one member out as a stream, but calling a package an
+    operator already has ``missing`` is a lie, and believing it costs an hour of
+    reinstalling something that is there. The operator's next move is to install the
+    backend that can STREAM, so this names only what is genuinely absent.
+    """
+    return tuple(
+        backend
+        for backend in proposal_engine.reader_capability(ext)
+        if not proposal_engine.archive_backend_available(backend)
+    )
+
+
+def _declared_and_missing_backends(ext: str) -> str:
+    """The parenthetical naming what this host would need for ``ext``."""
+    return (
+        f"declared backends: {', '.join(proposal_engine.reader_capability(ext))}; "
+        f"missing: {', '.join(_missing_backends(ext))}"
+    )
+
+
+def _archive_read_refusal(normalized: str, error: proposal_engine.ArchiveReadError) -> str:
+    """The door's 400 sentence for an engine refusal: the format, the reason, the detail.
+
+    ``ArchiveReadError.reason`` is the engine's own word from ``_HARVEST_SKIPS``, so
+    this repeats it instead of inventing a second vocabulary. A ``no-backend`` refusal
+    - a stale cache row naming a format this host lost the package for - also names
+    the backends that are missing, because that sentence is the operator's next move.
+    """
+    ext = posixpath.splitext(normalized)[1].lower()
+    sentence = f"{ext} archive could not be read: {error.reason}"
+    if error.detail:
+        sentence += f" ({error.detail})"
+    if error.reason == "no-backend" and _missing_backends(ext):
+        sentence += f"; this host has no backend that can stream one ({_declared_and_missing_backends(ext)})"
+    return sentence
+
+
 def twin_rel_for(normalized: str) -> str:
-    """``<parent>/<sanitised stem>``: the directory a twin detector pairs with the zip.
+    """``<parent>/<sanitised stem>``: the directory a twin detector pairs with the archive.
 
     Building a plausible name is not enough: the whole point is that
-    ``proposal_engine.twin_key`` pairs the zip with this directory, so the key it
+    ``proposal_engine.twin_key`` pairs the archive with this directory, so the key it
     would compute for the twin must equal the key it computes for the archive.
     Sanitising agrees for clean names and disagrees for a trailing space, a
     whitespace-only stem or a doubled suffix - and a twin that never pairs would
@@ -500,7 +580,7 @@ def refuse_unusable_plan(plan: entry_policy.EntryPlan) -> None:
         raise HTTPException(
             status_code=413,
             detail=(
-                "Selected zip entries declare more than the per-file limit of "
+                "Selected archive entries declare more than the per-file limit of "
                 f"{entry_policy.IMPORT_MAX_BYTES} bytes (IMPORT_MAX_MB): "
                 + ", ".join(sorted(plan.oversized))
             ),
@@ -514,24 +594,28 @@ def plan_extraction(
 
     ``twin`` exists for exactly one caller: a re-plan after the archive was filed
     under its twin's ``_source``. Its bytes now live at
-    ``<twin>/_source/<archive>.zip``, the listing is read from there, and the
+    ``<twin>/_source/<archive>``, the listing is read from there, and the
     destinations are still the original twin's - so the caller hands the twin it
     recorded rather than letting ``dirname`` recompute a directory inside
     ``_source``.
 
     Raises what the extractor raises: 400/413 from `refuse_unusable_plan`, 404
-    for a path that is not a file, 415 for a non-zip, 400 for a member whose
-    rendered segment would escape the twin. It opens the zip for its LISTING
-    only and writes nothing.
+    for a path that is not a file, 415 for a suffix outside the declared archive
+    vocabulary or one this host cannot stream, 400 for a container the engine cannot
+    read, and 400 for a member whose rendered segment would escape the twin. It opens
+    the archive through `proposal_engine.open_archive_stream` for its LISTING only
+    and writes nothing.
     """
     normalized = normalise(path)
     source = source_archive(normalized)
     twin_rel = twin if twin is not None else twin_rel_for(normalized)
     try:
-        with ZipFile(source) as zf:
-            selection = entry_policy.plan_selection(zf, entries)
+        with proposal_engine.open_archive_stream(str(source)) as reader:
+            selection = entry_policy.plan_selection(reader, entries)
     except BadZipFile:
         raise HTTPException(status_code=400, detail="Invalid zip file") from None
+    except proposal_engine.ArchiveReadError as error:
+        raise HTTPException(status_code=400, detail=_archive_read_refusal(normalized, error)) from None
     refuse_unusable_plan(selection)
     planned, excluded = planned_entries(selection, twin_rel)
     common_root = listing_root(entry.entry for entry in planned)

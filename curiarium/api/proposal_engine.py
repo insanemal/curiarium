@@ -287,7 +287,12 @@ IMAGE_EXTS = set(extension_policy.IMAGE_SUFFIXES)
 # The model suffixes a browser can render as a preview when no image exists.
 PREVIEW_EXTS = set(extension_policy.COVER_PREVIEW_SUFFIXES)
 DOC_EXTS = {".pdf", ".txt", ".md", ".html", ".htm", ".rtf", ".doc", ".docx"}
-ARCHIVE_EXTS = {".zip", ".rar", ".7z", ".tar", ".gz", ".tgz"}
+# The archive suffixes are a PROJECTION of `extension_policy` now, like the three
+# tables above: the vocabulary declares each archive once, with its driver and its
+# ordered backends, and this is the membership half of that declaration. It must
+# stay `['.7z', '.gz', '.rar', '.tar', '.tgz', '.zip']` because `sorted(ARCHIVE_EXTS)`
+# is what enters `rule_set_tables()`, and that digest is pinned.
+ARCHIVE_EXTS = set(extension_policy.ARCHIVE_SUFFIXES)
 
 # App-owned directories are not content and are never proposed on.
 APP_OWNED = {"thumbs", ".incoming", ".trash", "recovered", ".snapshots"}
@@ -1848,15 +1853,19 @@ def is_macosx_artifact(rel_path: str) -> bool:
 
 
 def twin_key(name: str) -> str:
-    """The identity a folder and a `.zip` share: casefolded, one `.zip` off.
+    """The identity a folder and its archive share: casefolded, one archive suffix off.
 
     THE one definition (Mf-1agz): the archive pairing in `bundle_service` and the
-    twin verification below both read it, so a folder and its zip cannot be keyed
-    two ways.
+    twin verification below both read it, so a folder and its archive cannot be
+    keyed two ways. Any declared archive suffix is stripped - longest first, so a
+    `.tgz` is one suffix and not a `.gz` with a stray `t` - which is what makes a
+    `.7z` twin pair with its folder exactly as a `.zip` does. A name that is not an
+    archive keeps every character.
     """
     key = (name or "").strip().casefold()
-    if key.endswith(".zip"):
-        key = key[: -len(".zip")]
+    for suffix in sorted(ARCHIVE_EXTS, key=len, reverse=True):
+        if key.endswith(suffix):
+            return key[: -len(suffix)]
     return key
 
 
@@ -1979,12 +1988,18 @@ def _folder_listing(directory: str, max_entries: int) -> Tuple[set, int, bool]:
 
 
 def _zip_payload(path: str) -> Tuple[Optional[List[Tuple[str, int]]], Optional[str]]:
-    """An archive's read-only payload, or `(None, reason)` when it cannot be read."""
-    import zipfile
+    """An archive's read-only payload, or `(None, reason)` when it cannot be read.
+
+    One member list `(name, declared size)` through the extract seam
+    (`open_archive_stream`), so the twin check reads a `.7z`, `.rar` or `.tar` twin
+    exactly as it reads a `.zip` one. The suffix decides which backend, not whether
+    there is a payload: a host with no reader for the format refuses it rather than
+    pretending the archive is empty.
+    """
     try:
         if os.path.getsize(path) > TWIN_MAX_BYTES:
             return None, f"archive larger than TWIN_MAX_BYTES ({TWIN_MAX_BYTES})"
-        with zipfile.ZipFile(path) as archive:
+        with open_archive_stream(path) as archive:
             infos = [info for info in archive.infolist() if not info.is_dir()]
             if len(infos) > TWIN_MAX_ENTRIES:
                 return None, f"more than TWIN_MAX_ENTRIES ({TWIN_MAX_ENTRIES}) entries"
@@ -1995,13 +2010,20 @@ def _zip_payload(path: str) -> Tuple[Optional[List[Tuple[str, int]]], Optional[s
                     continue
                 payload.append((name, info.file_size))
         return payload, None
-    except (OSError, Exception):
+    except Exception:
+        # `ArchiveReadError` from the seam, `BadZipFile` from the zip itself and
+        # `OSError` from the filesystem all mean one thing to a twin check.
         return None, "archive could not be read"
 
 
 def _verify_pair(archive_rel: str, folder_rel: str, archive_path: str,
                  folder_path: str) -> Tuple[dict, Optional[dict]]:
-    """Compare one archive against one folder; return (pair, unverified-or-None)."""
+    """Compare one ARCHIVE against one folder; return (pair, unverified-or-None).
+
+    Format-agnostic: the archive's payload comes from `_zip_payload`, which reads any
+    declared archive suffix through the extract seam. The declared sizes are header
+    fields, so this decides pairing and is never an integrity claim.
+    """
     payload, problem = _zip_payload(archive_path)
     if payload is None:
         pair = {
@@ -2043,10 +2065,11 @@ def _build_twin(facts: Facts) -> dict:
 
     Two candidate layouts, one predicate: a root archive whose stem matches a child
     directory (`Facts.twin_archives()`), and the case where the candidate IS the
-    wrapper whose zip sits one level up (`_own_wrapper_archive`). Verified by
-    opening the zip read-only and comparing its payload against the paired folder;
-    the declared sizes are archive header fields, so this decides pairing and is
-    never an integrity claim.
+    wrapper whose archive sits one level up (`_own_wrapper_archive`). Verified by
+    opening the archive read-only and comparing its payload against the paired
+    folder; the declared sizes are archive header fields, so this decides pairing and
+    is never an integrity claim. The format is whatever the suffix declares, not
+    `.zip` by assumption.
     """
     pairs: List[dict] = []
     unverified: List[dict] = []
@@ -3696,6 +3719,13 @@ PLACEMENT_ARCHIVE_MEMBER_MAX = 16 * 1024 * 1024
 # in TIME as well as bytes; a handle that spends the budget is recorded
 # `skipped: "time-budget"` instead of pinning a pass.
 PLACEMENT_ARCHIVE_TIME_SECONDS = 20
+# Wall clock for ONE streamed member on the EXTRACT door. Ten minutes, not the
+# twenty seconds above, because the two budgets answer different questions: the one
+# above bounds a READ for evidence, while this one bounds writing a member a user
+# asked for. One member may take ten minutes of wall clock on a slow container, and
+# the extract door's own staging rollback is what makes an abandoned member free of
+# consequence.
+ARCHIVE_STREAM_TIME_SECONDS = 600
 # Largest member SPILLED to the curator's scratch directory instead of being
 # refused, for when the caller handed the harvest a scratch object. A member over
 # `PLACEMENT_ARCHIVE_MEMBER_MAX` cannot be held in memory, so the choice is to
@@ -5510,11 +5540,12 @@ _HARVEST_SKIPS = ("cap-member", "too-large", "no-reader", "disabled", "unreadabl
 # the same way instead of three times differently.
 #
 # Two questions are kept apart on purpose. `READER_CAPABILITY` is STATIC: what this
-# BUILD knows how to ask, in priority order, so a surface digest can see it. Whether
-# that backend is PRESENT is probed at call time (`archive_backend_for`), because
-# `bsdtar` is a system package while `py7zr` is an optional import: the same engine on
-# two hosts must report `no-backend` on one and a real census on the other, and only
-# the per-archive record can say which happened.
+# BUILD knows how to ask, in priority order, so a surface digest can see it. The
+# archive rows of `extension_policy` declare it and this table is their projection.
+# Whether that backend is PRESENT is probed at call time (`archive_backend_for`),
+# because `bsdtar` is a system package while `py7zr` is an optional import: the same
+# engine on two hosts must report `no-backend` on one and a real census on the other,
+# and only the per-archive record can say which happened.
 #
 # Subprocess discipline: the ONLY binary this module ever runs is the absolute path
 # `shutil.which("bsdtar")` returns. Never `shell=True`, never `7z`, never `unrar` - a
@@ -5527,14 +5558,16 @@ READER_TAR = "tarfile"
 READER_BSDTAR = "bsdtar"
 READER_PY7ZR = "py7zr"
 
-# Static capability: the backends this BUILD knows how to ask, in priority order.
+# Static capability: the backends this BUILD knows how to ask, in priority order. A
+# PROJECTION of the archive rows, not a second hand-written table
+# (`extension_policy.ROW_FIELDS` names the column). Whether a backend is PRESENT is
+# still a runtime question - see `archive_backend_for` below.
 READER_CAPABILITY = {
-    ".zip": (READER_ZIP,),
-    ".tar": (READER_TAR,),
-    ".tgz": (READER_TAR,),
-    ".gz": (READER_TAR,),
-    ".7z": (READER_BSDTAR, READER_PY7ZR),
-    ".rar": (READER_BSDTAR,),
+    row[extension_policy.ROW_FIELDS.index("suffix")]: tuple(
+        row[extension_policy.ROW_FIELDS.index("archive_backends")]
+    )
+    for row in extension_policy.SUFFIX_ROWS
+    if row[extension_policy.ROW_FIELDS.index("role")] == extension_policy.ARCHIVE
 }
 # Formats whose READING ability arrived at a given DOC_READER_VERSION. Used by the
 # peek gate so a reader bump re-peeks only archives whose capability changed.
@@ -5579,6 +5612,28 @@ def _py7zr_available() -> bool:
     return True
 
 
+def archive_backend_available(backend: str) -> bool:
+    """Whether THIS host has the one named backend.
+
+    The three availability rules in one place, so a caller can ask about a backend
+    by name instead of re-deriving them: `zipfile`/`tarfile` are properties of the
+    BUILD and always available, `bsdtar` is a system package found on PATH, and
+    `py7zr` an optional import. An unknown ID is not available - a name this build
+    knows nothing about cannot be a backend this host has.
+
+    `archive_backend_for` and `archive_stream_backend_for` ask THIS, and so does the
+    extract door, which needs the answer per declared backend to name what to
+    install rather than the whole declared list.
+    """
+    if backend in (READER_ZIP, READER_TAR):
+        return True
+    if backend == READER_BSDTAR:
+        return bool(_bsdtar_binary())
+    if backend == READER_PY7ZR:
+        return _py7zr_available()
+    return False
+
+
 def archive_backend_for(ext: str) -> Optional[str]:
     """First AVAILABLE backend for `ext`, or None.
 
@@ -5588,11 +5643,7 @@ def archive_backend_for(ext: str) -> Optional[str]:
     availability a property of the BUILD rather than of the host.
     """
     for backend in reader_capability(ext):
-        if backend in (READER_ZIP, READER_TAR):
-            return backend
-        if backend == READER_BSDTAR and _bsdtar_binary():
-            return backend
-        if backend == READER_PY7ZR and _py7zr_available():
+        if archive_backend_available(backend):
             return backend
     return None
 
@@ -5600,6 +5651,43 @@ def archive_backend_for(ext: str) -> Optional[str]:
 def archive_peekable(ext: str) -> bool:
     """Whether this host can open one archive of `ext` at all, without opening one."""
     return archive_backend_for(ext) is not None
+
+
+def archive_stream_backend_for(ext: str) -> Optional[str]:
+    """First AVAILABLE backend that can STREAM one member's bytes for `ext`, or None.
+
+    A SEPARATE question from `archive_backend_for`, because a backend can be able to
+    LIST a container without being able to hand out one member as a stream: the
+    capability table says which is which (`extension_policy.
+    ARCHIVE_BACKEND_CAPABILITIES`). Every backend in `reader_capability(ext)` is
+    scanned, not just the first - `.7z` names `bsdtar` then `py7zr` and the second is
+    skipped on capability before its presence is even asked - and each surviving
+    candidate is availability-probed exactly as `archive_backend_for` does it.
+    `zipfile`/`tarfile` are properties of the BUILD and always available; `bsdtar` is
+    a system package and `py7zr` an optional import.
+
+    On a host with `py7zr` but no `bsdtar`, `.7z` READS (`archive_backend_for`,
+    `archive_peekable`) and does not EXTRACT: `archive_stream_backend_for(".7z")` is
+    None because `py7zr` decrypts a member into memory and cannot stream one.
+    """
+    capabilities = extension_policy.ARCHIVE_BACKEND_CAPABILITIES
+    for backend in reader_capability(ext):
+        if "stream" not in capabilities.get(backend, ()):
+            continue
+        if archive_backend_available(backend):
+            return backend
+    return None
+
+
+def archive_extractable(ext: str) -> bool:
+    """Whether an AVAILABLE backend for `ext` can stream an extract, so a door can exist.
+
+    The reading half and the extracting half are two questions: on a host with
+    `py7zr` but no `bsdtar`, `archive_peekable(".7z")` is True (the listing is
+    readable) while this is False (there is no door to open), which is why the
+    extract route asks THIS one and the census asks the other.
+    """
+    return archive_stream_backend_for(ext) is not None
 
 
 def reader_upgrade_exts(recorded, current) -> frozenset:
@@ -5638,9 +5726,13 @@ class ArchiveReadError(Exception):
 class _Member:
     """One entry inside an archive, as that backend's listing reported it.
 
-    `size` is None when the backend cannot state a member's size before reading it
-    (`bsdtar -tf` lists names alone), so a caller treats unknown as "read it, capped"
-    rather than as zero.
+    `size` is a real number for every backend that states one before the bytes are
+    read - `zipfile` and `tarfile` from their own headers, `bsdtar` from the long
+    listing (`_parse_long_listing`) - and None only when a backend can state nothing
+    at all, so a caller treats unknown as "read it, capped" rather than as zero.
+    Only regular files are ever listed: a directory, symlink or device member is
+    dropped by the backend's own listing, so no member here hands out somebody
+    else's bytes.
     """
 
     __slots__ = ("filename", "size")
@@ -5894,31 +5986,67 @@ def _bsdtar_run(path: str, args: Sequence[str], max_bytes: int, deadline: float)
             _kill(process)
 
 
+def _parse_long_listing(text: str, path: str) -> List[Tuple[str, int]]:
+    """`(name, size)` for every REGULAR file in one `bsdtar -tvf` listing, in order.
+
+    The long form is the only one bsdtar prints a size in, and it prints the same
+    shape for `.7z` and `.rar`:
+    `-rw-r--r--  0 0      0         126 Dec 14 05:19 models/part.stl`. Splitting on
+    whitespace with a limit of 8 gives exactly nine fields - mode, links, owner,
+    group, size, month, day, time, name - so a name with spaces survives intact.
+
+    Only regular files are kept: `d`/`l`/`b`/`c`/`p`/`s` are dropped, because a
+    symlink or device member would hand out somebody else's bytes. A line that does
+    not parse is an `ArchiveReadError`, never a zero size and never a silent skip - a
+    listing this process cannot read is a listing it must not guess at.
+
+    The residual, stated rather than hidden: a member whose NAME begins with
+    whitespace is the one shape a whitespace-split listing cannot round-trip (the
+    leading run is consumed by the split). The parse is a text contract with
+    libarchive's `-tvf` format, not with an archive header field.
+    """
+    members: List[Tuple[str, int]] = []
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        fields = line.split(None, 8)
+        if (
+            len(fields) != 9
+            or fields[0][0] not in "-dlbcps"
+            or not fields[4].isdigit()
+        ):
+            raise ArchiveReadError("unreadable", f"{path}: unparsable listing line {line!r}")
+        if fields[0][0] != "-":
+            continue
+        members.append((fields[8], int(fields[4])))
+    return members
+
+
 class _BsdtarHandle(_ArchiveHandle):
     """A `.7z`/`.rar` through the `bsdtar` binary, one subprocess per answer.
 
-    `bsdtar -tf` lists NAMES only, so `_Member.size` is None for every entry here: the
-    byte cap still bites during the read, but it cannot be predicted from the listing,
-    which is why the caller's "read it and see" path is the one an unknown size takes.
-    Every invocation uses the resolved absolute binary and an argument list, and the
-    member name is passed after `--` so a member named `-rf` is a path, not an option.
+    `bsdtar -tvf` prints the LONG listing for both `.7z` and `.rar`, so `_Member.size`
+    is a real number here rather than None: `_parse_long_listing` reads it and drops
+    every non-regular member on the way. Every invocation uses the resolved absolute
+    binary and an argument list, and the member name is passed after `--` so a member
+    named `-rf` is a path, not an option (the extract seam adds the measured escaping
+    on top - see `_bsdtar_member_pattern`).
     """
 
     backend = READER_BSDTAR
 
     def _list_members(self) -> List[_Member]:
-        # A name listing is bounded by the SPILL cap rather than the member cap: names
-        # are small and a container with more listing than a spill could ever hold is
-        # not going to be read member by member anyway.
+        # A listing is bounded by the SPILL cap rather than the member cap: names are
+        # small and a container with more listing than a spill could ever hold is not
+        # going to be read member by member anyway.
         listing = _bsdtar_run(
-            self.path, ["-tf", self.path], PLACEMENT_ARCHIVE_SPILL_MAX, self.deadline,
+            self.path, ["-tvf", self.path], PLACEMENT_ARCHIVE_SPILL_MAX, self.deadline,
         )
         return [
-            _Member(name, None)
-            for name in (
-                line.strip() for line in listing.decode("utf-8", errors="replace").splitlines()
+            _Member(name, size)
+            for name, size in _parse_long_listing(
+                listing.decode("utf-8", errors="replace"), self.path
             )
-            if name and not name.endswith("/")
         ]
 
     def read(self, member: _Member, max_bytes: int) -> bytes:
@@ -6065,6 +6193,357 @@ def open_archive(path: str, *, deadline: Optional[float] = None) -> _ArchiveHand
         handle.close()
         raise
     return handle
+
+
+# --- the extract seam: one archive, listed and STREAMED (Mf-cme8) -----------
+#
+# `open_archive()` above answers a CENSUS: a member listing and one bounded member
+# read, with the bytes in memory because a 16 MiB cap is what the harvest may hold.
+# The extract door answers a different question - write this member to disk - and a
+# 512 MiB `IMPORT_MAX_MB` member read through `_ArchiveHandle.read()` would be a
+# 512 MiB ALLOCATION with the caps checked afterwards. So this seam hands out one
+# member at a time as a byte STREAM, and the caps are enforced by the CALLER on the
+# bytes as they arrive (`entry_policy.stream_entry`).
+#
+# A member here answers what `entry_policy.plan_selection`/`stream_entry` ask of a
+# `ZipInfo` - `filename`, `file_size`, `is_dir()` - so a `.zip`'s own `ZipInfo` IS the
+# member type for the zip backend and nothing is wrapped.
+
+
+class _StreamMember:
+    """One member of one archive, as the EXTRACT seam reports it.
+
+    `filename`, `file_size` and `is_dir()` are the three attributes
+    `entry_policy.plan_selection` and `stream_entry` ask a member for, so a `.zip`'s
+    own `ZipInfo` satisfies this shape too - which is why `open_archive_stream()`
+    hands the `ZipFile` itself back for `.zip` instead of wrapping it.
+    """
+
+    __slots__ = ("filename", "file_size")
+
+    def __init__(self, filename: str, file_size: int):
+        self.filename = filename
+        self.file_size = file_size
+
+    def is_dir(self) -> bool:
+        """Always False: a directory member is never listed by this seam."""
+        return False
+
+
+class _TarStreamReader:
+    """A `.tar`/`.tgz`/`.gz` opened for STREAMED member reads, through `tarfile`.
+
+    The same `r:*` decision as `_TarHandle`, but the member is handed out as an
+    `extractfile` stream rather than read into memory. Only REGULAR files are
+    listed: a symlink or device member would make `extractfile` answer with somebody
+    else's bytes.
+
+    A plain single-file `.gz` is NOT a tar: `tarfile.open` refuses it and that
+    refusal is recorded as `unreadable`, never guessed at as a one-member archive.
+    """
+
+    backend = READER_TAR
+
+    def __init__(self, path: str, *, deadline: float):
+        self.path = path
+        self.deadline = deadline
+        self._members: Optional[Dict[str, _StreamMember]] = None
+        self._infos: Dict[str, tarfile.TarInfo] = {}
+        self.tar: Optional[tarfile.TarFile] = None
+
+    def infolist(self) -> List[_StreamMember]:
+        """The regular-file members, read once and remembered for this reader."""
+        if self._members is None:
+            self._members = self._list_members()
+        return list(self._members.values())
+
+    def _list_members(self) -> Dict[str, _StreamMember]:
+        try:
+            self.tar = tarfile.open(self.path, "r:*")
+            infos = self.tar.getmembers()
+        except (OSError, tarfile.TarError) as exc:
+            raise ArchiveReadError("unreadable", str(exc)) from exc
+        members: Dict[str, _StreamMember] = {}
+        for info in infos:
+            if not info.isfile():
+                continue
+            self._infos[info.name] = info
+            members[info.name] = _StreamMember(info.name, int(info.size))
+        return members
+
+    def open(self, member: _StreamMember):
+        """A context-managed binary stream of ONE member's bytes."""
+        info = self._infos.get(member.filename)
+        if info is None:
+            raise ArchiveReadError("unreadable", f"{member.filename} is not in the listing")
+        try:
+            handle = self.tar.extractfile(info)
+        except (OSError, tarfile.TarError) as exc:
+            raise ArchiveReadError("unreadable", str(exc)) from exc
+        if handle is None:
+            raise ArchiveReadError("unreadable", f"{member.filename} has no payload")
+        return handle
+
+    def close(self) -> None:
+        try:
+            if self.tar is not None:
+                self.tar.close()
+        finally:
+            self.tar = None
+            self._infos = {}
+            self._members = None
+
+    def __enter__(self) -> "_TarStreamReader":
+        return self
+
+    def __exit__(self, exc_type, exc, traceback) -> bool:
+        self.close()
+        return False
+
+
+def _bsdtar_member_pattern(name: str) -> str:
+    """A member name as a bsdtar operand that matches ONLY that member.
+
+    Member operands are fnmatch PATTERNS, measured on bsdtar 3.8.11: `-xOf a.7z --
+    'star*.txt'` concatenated two members, and `-- 'a[1].stl'` returned `a1.stl`'s
+    bytes rather than `a[1].stl`'s. Backslash-escaping makes an operand literal, also
+    measured: with a tar holding `a[1].stl`, `a1.stl`, `star*.txt` and `starlight.txt`,
+    `-- 'a\\[1\\].stl'` returned only `a[1].stl`'s bytes and `-- 'star\\*.txt'` only
+    `star*.txt`'s. So each of `\\`, `*`, `?` and `[` is prefixed by a backslash.
+
+    A name whose escaped form still begins with `-` is REFUSED: `--` ends option
+    parsing but does not make the operand literal, and the leading-dash refusal is
+    defence in depth behind a rule whose actual bound is `--`.
+    """
+    pattern = "".join("\\" + char if char in "\\*?[" else char for char in name)
+    if pattern.startswith("-"):
+        raise ArchiveReadError("unreadable", f"{name!r} looks like an option, not a member")
+    return pattern
+
+
+class _BsdtarStream:
+    """ONE member's bytes as a bounded stream, from one `bsdtar -x -O` child.
+
+    Never materialised: the child writes the member to stdout and this class hands
+    back `read1` chunks, so a 512 MiB member is 512 MiB written, never 512 MiB held.
+    `_ArchiveHandle.read()` must NOT be used for an extract: it is bounded in memory
+    for the 16 MiB census cap, so the same member would be one 512 MiB allocation
+    with the caps checked afterwards.
+
+    Bounded while it runs, by the caller and by this class: the caller enforces its
+    own byte caps on the chunks as they arrive (`entry_policy.stream_entry`), while
+    this class bounds the CHILD - a deadline on every wait, a kill on expiry, and a
+    `received > declared` stop. A child reaching stdout EOF is not success: `_finish()`
+    insists on exit 0 AND the declared byte count, so a member bsdtar could not find
+    (exit 1, `Not found in archive`) or a pattern that matched two identically-named
+    members (concatenated, so too many bytes) is a refusal rather than a short file.
+    """
+
+    CHUNK_MAX = 1024 * 1024
+
+    def __init__(self, path: str, member: _StreamMember, deadline: float):
+        self.path = path
+        self.member = member
+        self.deadline = deadline
+        self.process: Optional[subprocess.Popen] = None
+        self.received = 0
+        self._decided = False
+
+    def __enter__(self) -> "_BsdtarStream":
+        binary = _bsdtar_binary()
+        if not binary:
+            raise ArchiveReadError("no-backend", "bsdtar is not installed")
+        try:
+            self.process = subprocess.Popen(
+                [binary, "-x", "-O", "-f", self.path, "--",
+                 _bsdtar_member_pattern(self.member.filename)],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=False,
+            )
+        except OSError as exc:
+            raise ArchiveReadError("unreadable", f"{self.path}: {exc}") from exc
+        return self
+
+    def read(self, size: int = -1) -> bytes:
+        """The next chunk of this member, `b""` at EOF after the child is validated."""
+        if self._decided or self.process is None or self.process.stdout is None:
+            return b""
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            self._kill_child()
+            raise ArchiveReadError("time-budget", f"bsdtar on {self.path} outlived its deadline")
+        ready, _writable, _failed = select.select([self.process.stdout], [], [], remaining)
+        if not ready:
+            self._kill_child()
+            raise ArchiveReadError("time-budget", f"bsdtar on {self.path} outlived its deadline")
+        chunk = self.process.stdout.read1(min(size if size and size > 0 else self.CHUNK_MAX,
+                                              self.CHUNK_MAX))
+        if not chunk:
+            self._finish()
+            return b""
+        self.received += len(chunk)
+        if self.received > self.member.file_size:
+            self._kill_child()
+            raise ArchiveReadError(
+                "unreadable",
+                f"{self.path}!{self.member.filename} produced more than its declared "
+                f"{self.member.file_size} bytes",
+            )
+        return chunk
+
+    def _finish(self) -> None:
+        """Decide the child's answer: exit 0 AND exactly the declared bytes, or raise.
+
+        Called once at stdout EOF and once by a clean early `close()` that has
+        already seen every declared byte; `_decided` makes the second call a no-op.
+        """
+        if self._decided or self.process is None:
+            return
+        self._decided = True
+        try:
+            code = self.process.wait(timeout=max(0.0, self.deadline - time.monotonic()))
+        except subprocess.TimeoutExpired as exc:
+            self._kill_child()
+            raise ArchiveReadError(
+                "time-budget", f"bsdtar on {self.path} did not exit"
+            ) from exc
+        stderr = b""
+        if self.process.stderr is not None:
+            try:
+                stderr = self.process.stderr.read()
+            except OSError:
+                stderr = b""
+        if code != 0:
+            detail = stderr.decode("utf-8", errors="replace").strip() or f"exit {code}"
+            raise ArchiveReadError(_bsdtar_reason(stderr), detail)
+        if self.received != self.member.file_size:
+            raise ArchiveReadError(
+                "unreadable",
+                f"{self.path}!{self.member.filename} produced {self.received} bytes, "
+                f"its listing declared {self.member.file_size}",
+            )
+
+    def _kill_child(self) -> None:
+        """Stop the child and close both pipes. Never raises: the reason is decided."""
+        if self.process is not None:
+            if self.process.poll() is None:
+                _kill(self.process)
+            for stream in (self.process.stdout, self.process.stderr):
+                if stream is None:
+                    continue
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+        self._decided = True
+
+    def close(self) -> None:
+        """Close the stream, deciding the child's answer only when fully drained.
+
+        A close BEFORE the last declared byte is an abandonment: the child is
+        killed, both pipes are closed and nothing is claimed about the member. A
+        close after every declared byte but before the final EOF `read()` asks the
+        child's own answer through `_finish()`, so a short exit-0 child cannot be
+        closed away silently either.
+        """
+        try:
+            if not self._decided and self.received >= self.member.file_size:
+                self._finish()
+        finally:
+            self._kill_child()
+
+    def __exit__(self, exc_type, exc, traceback) -> bool:
+        self._kill_child()
+        return False
+
+
+class _BsdtarStreamReader:
+    """A `.7z`/`.rar` opened for STREAMED member reads, through one `bsdtar` child.
+
+    The listing is one `-tvf` run parsed by `_parse_long_listing`, so `file_size` is
+    the size bsdtar states; each member then gets a `_BsdtarStream` of its own.
+
+    A name listed TWICE is remembered as such and refused by `open()`: bsdtar's
+    operand is a pattern, so both identically-named members are candidates for it and
+    an extractor cannot say which bytes it would receive. Refusing up front is the
+    only answer that is the same on every bsdtar that might be installed.
+    """
+
+    backend = READER_BSDTAR
+
+    def __init__(self, path: str, *, deadline: float):
+        self.path = path
+        self.deadline = deadline
+        self._members: Optional[Dict[str, _StreamMember]] = None
+        self._duplicates: set = set()
+
+    def infolist(self) -> List[_StreamMember]:
+        """The regular-file members, read once and remembered for this reader."""
+        if self._members is None:
+            listing = _bsdtar_run(
+                self.path, ["-tvf", self.path], PLACEMENT_ARCHIVE_SPILL_MAX, self.deadline,
+            )
+            text = listing.decode("utf-8", errors="replace")
+            members: Dict[str, _StreamMember] = {}
+            for name, size in _parse_long_listing(text, self.path):
+                if name in members:
+                    self._duplicates.add(name)
+                members[name] = _StreamMember(name, size)
+            self._members = members
+        return list(self._members.values())
+
+    def open(self, member: _StreamMember) -> _BsdtarStream:
+        """An unentered `_BsdtarStream`: `with` starts the child, `close()` ends it."""
+        if member.filename in self._duplicates:
+            raise ArchiveReadError(
+                "unreadable",
+                f"{self.path}!{member.filename} is listed more than once, and an "
+                "extract cannot say which member it would receive",
+            )
+        return _BsdtarStream(self.path, member, self.deadline)
+
+    def close(self) -> None:
+        self._members = None
+        self._duplicates = set()
+
+    def __enter__(self) -> "_BsdtarStreamReader":
+        return self
+
+    def __exit__(self, exc_type, exc, traceback) -> bool:
+        self.close()
+        return False
+
+
+def open_archive_stream(path: str, *, deadline: Optional[float] = None):
+    """One archive opened for LISTING and STREAMED member reads, for the extract door.
+
+    `.zip` returns the `zipfile.ZipFile` object ITSELF, unwrapped: it is unchanged by
+    construction, so its `infolist()`/`open()` ARE the seam for that backend and the
+    library archive door's `.zip` behaviour cannot drift from the zip-import door's.
+    For that reason `BadZipFile`/`OSError` propagate UNCHANGED rather than becoming an
+    `ArchiveReadError`: the door answers `400 "Invalid zip file"` for them, and that
+    string must stay byte-identical to the one the zip-import route gives.
+
+    Every other backend answers the same three calls - `infolist()`, `open(member)`,
+    `close()` - as a context manager. `no-backend` is this host having no streaming
+    reader for the suffix at all (`archive_stream_backend_for` decides), which is a
+    fact about the host and not about the archive.
+
+    `deadline` defaults to one `ARCHIVE_STREAM_TIME_SECONDS` from now, and covers the
+    listing and every streamed member on this reader.
+    """
+    ext = os.path.splitext(path)[1].lower()
+    backend = archive_stream_backend_for(ext)
+    if backend is None:
+        raise ArchiveReadError("no-backend", f"no streaming reader for {ext or 'a suffix-less file'}")
+    if deadline is None:
+        deadline = time.monotonic() + ARCHIVE_STREAM_TIME_SECONDS
+    if backend == READER_ZIP:
+        return zipfile.ZipFile(path)
+    if backend == READER_TAR:
+        return _TarStreamReader(path, deadline=deadline)
+    if backend == READER_BSDTAR:
+        return _BsdtarStreamReader(path, deadline=deadline)
+    raise ArchiveReadError("no-backend", f"unknown backend {backend!r}")
 
 
 def _archive_paths(target: str) -> List[str]:
@@ -6512,9 +6991,9 @@ def _harvest_documents(
                 if spilled is not None:
                     scratch.release(spilled)
             record["read"] = True
-            # `bsdtar -tf` states no size, so the declared value is 0 until the bytes
-            # arrive. Record what was actually read so the pass's byte budget and the
-            # artefact both count it.
+            # The DECLARED size is a header field and may lie (a `.7z` through
+            # `py7zr` reports 0), so what the byte budget and the artefact count is
+            # what was actually read.
             record["bytes"] = len(data)
             docs_read += 1
             members_read += 1

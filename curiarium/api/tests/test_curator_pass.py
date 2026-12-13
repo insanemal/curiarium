@@ -7,6 +7,7 @@ the next run continues without re-measuring what the first one committed.
 """
 
 import json
+import shutil
 import sqlite3
 import zipfile
 from pathlib import Path
@@ -352,10 +353,13 @@ def test_an_archive_row_is_peeked_for_its_own_evidence(isolated_storage: Path) -
 def test_coverage_has_four_honest_buckets(isolated_storage: Path) -> None:
     """The four buckets are disjoint and the message states all of them.
 
-    `payload.7z` is corrupt but PEEKABLE since `Mf-s1e4` (this host ships a reader),
-    so it is a normal `not_yet_visited` archive rather than an unpeekable one. The
-    archive budget is zero, so BOTH archives are held back and `skipped_budget` is 2
-    - the honest cost of a pass that stopped before its first peek.
+    `payload.7z` is corrupt, so which bucket it lands in is a fact about THIS HOST
+    and not about the archive: with a reader installed (`Mf-s1e4` opened the format)
+    it is a normal archive the zero budget held back, and with no reader at all it is
+    `unpeekable`. The two counts below are therefore read off the probe rather than
+    pinned, because pinning them pins the developer's machine - the bucket itself is
+    what this test is for, and `test_coverage_counts_a_format_with_no_backend_as_
+    unpeekable` is the sibling that pins the no-reader case deliberately.
     """
     root = bundle(isolated_storage, "Maker Bundle")
     zip_with_doc(root / "instructions.zip")
@@ -372,12 +376,15 @@ def test_coverage_has_four_honest_buckets(isolated_storage: Path) -> None:
         "opened", "skipped_budget", "not_yet_visited", "unpeekable",
         "archives_total", "in_flight", "message",
     }
-    assert coverage["unpeekable"] == 0, (
-        "a .7z is peekable when the host has a reader; Mf-s1e4 opened the format"
+    peekable = proposal_engine.archive_peekable(".7z")
+    assert coverage["unpeekable"] == (0 if peekable else 1), (
+        "the bucket states whether THIS host has a reader: Mf-s1e4 opened the format "
+        f"and the probe answers {peekable!r}"
     )
     assert coverage["opened"] == 0
     assert coverage["skipped_budget"] == 2, (
-        "both the .zip and the now-peekable .7z were held back by the archive budget"
+        "both archives were held back by the zero budget, whatever this host can "
+        "read: the budget is counted before any peek is attempted"
     )
     assert coverage["in_flight"] is True
     assert "of" in coverage["message"]
@@ -423,16 +430,13 @@ def test_a_reader_bump_repeeks_only_the_newly_readable_archives(
     Mutation: judge staleness row-wide and every `.zip` in a 41-archive row is read
     again because one `.7z` became readable.
     """
-    py7zr = pytest.importorskip("py7zr", reason="the .7z fixture is built with py7zr")
     if proposal_engine._bsdtar_binary() is None:
         pytest.skip("the reader bump is only observable on a host with bsdtar (Mf-s1e4)")
     from test_archive_readers import rar4_bytes
 
     root = bundle(isolated_storage, "Maker Bundle")
     zip_with_doc(root / "instructions.zip")
-    with py7zr.SevenZipFile(str(root / "payload.7z"), "w") as archive:
-        archive.writestr(b"Created by Grimhollow Forge.\n", "README.txt")
-        archive.writestr(b"solid\n", "a.stl")
+    write_7z(root / "payload.7z")
     (root / "payload.rar").write_bytes(
         rar4_bytes([("README.txt", b"Created by Grimhollow Forge.\n")])
     )
@@ -837,3 +841,304 @@ def test_a_checkpoint_between_two_upserts_leaves_one_row(isolated_storage: Path)
         ).one()
     assert row[0] == 1, "one row, updated - not a second INSERT"
     assert row[1] == current, "and it carries the new doc_reader_version"
+
+
+# --- the archive class and the DOOR, not just `.zip` (Mf-cme8 chunk 4b) -------
+#
+# An archive row's only doors are extract-based, so a row is offered only when THIS
+# HOST has a streaming backend for its format. Two facts that used to collapse into
+# `unreadable-archive` are named apart - `no-backend` is about the host, and the
+# operator fixes it by installing `libarchive-tools`/`bsdtar` - and the streaming
+# backend is part of the archive's identity, so installing or removing it re-decides
+# the row even when the LISTING probe cannot see the change (a listing reader and
+# `bsdtar` both LIST a `.7z`; only a streaming backend can hand out one member).
+
+ARCHIVE_FIXTURES = Path(__file__).parent / "fixtures" / "archives"
+SEVEN_ZIP_FIXTURE = ARCHIVE_FIXTURES / "sample-7z.7z"
+
+
+def write_7z(path: Path) -> None:
+    """A real `.7z` at ``path``: the committed fixture, copied.
+
+    `fixtures/archives/sample-7z.7z` is checked in (see that directory's README)
+    and read only through `proposal_engine`, so this pass is testable on a host
+    with no optional reader. Its own members are `README.txt`, `models/part.stl`
+    and `__MACOSX/._part.stl` - asserted from the archive itself, never from a
+    shape this helper invented.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not SEVEN_ZIP_FIXTURE.exists():
+        pytest.skip("missing curiarium/api/tests/fixtures/archives/sample-7z.7z (Mf-cme8 chunk 6)")
+    shutil.copyfile(SEVEN_ZIP_FIXTURE, path)
+
+
+def archive_door_required(*suffixes: str):
+    """Skip a test when this host cannot EXTRACT any of these formats."""
+    missing = [suffix for suffix in suffixes if not proposal_engine.archive_extractable(suffix)]
+    return pytest.mark.skipif(
+        bool(missing),
+        reason=f"this host has no streaming backend for {missing} (Mf-cme8)",
+    )
+
+
+seven_zip_door_required = archive_door_required(".7z")
+
+
+@pytest.fixture(autouse=True)
+def _fresh_backend_probe():
+    """Never inherit a probed backend answer, before or after a test."""
+    proposal_engine.reset_backend_probe()
+    yield
+    proposal_engine.reset_backend_probe()
+
+
+def archive_decision(path: str) -> dict:
+    """The cached decision for one archive row, parsed."""
+    with Session(engine) as session:
+        row = curator_cache.get_measure(session, path)
+    assert row is not None and row["decision_json"], f"{path} has no cached decision"
+    return json.loads(row["decision_json"])
+
+
+def archive_row(path: str) -> dict:
+    with Session(engine) as session:
+        row = curator_cache.get_archive(session, path)
+    assert row is not None, f"{path} has no archive identity row"
+    return row
+
+
+@seven_zip_door_required
+def test_a_seven_zip_in_the_storage_is_a_cached_archive_candidate(
+    isolated_storage: Path,
+) -> None:
+    """A `.7z` at the top level is a ROW of its own with a door this host can run.
+
+    Mutation: gate the row on `ext == ".zip"` (the old census) and this archive is
+    never measured, never cached, and never offered - an archive the library holds
+    with no row to act on. `is_archive` is what routes it to the create's archive
+    shapes instead of the folder door.
+    """
+    write_7z(isolated_storage / "Vase.7z")
+
+    result = curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+
+    assert result["archives_total"] >= 1, result
+    decision = archive_decision("Vase.7z")
+    assert decision["kind"] == "archive"
+    assert decision["reading"] != bundle_service.REFUSAL_NO_BACKEND, decision["reading"]
+    candidate = curator_pass.candidate_from_decision(decision)
+    assert candidate is not None, decision
+    assert candidate.is_archive is True
+    assert candidate.key == "Vase.7z", "an archive's key IS its path"
+    assert archive_row("Vase.7z")["ext"] == ".7z"
+
+
+def test_a_seven_zip_with_no_streaming_backend_is_no_backend_not_unreadable(
+    isolated_storage: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A host with no streaming backend states a HOST fact, and offers no row.
+
+    Mutation: record `unreadable-archive` here and the operator is told their
+    archive is broken when the tool is what is missing; offer the row and they get
+    an Extract that cannot run.
+    """
+    write_7z(isolated_storage / "Vase.7z")
+    monkeypatch.setattr(proposal_engine, "_bsdtar_binary", lambda: None)
+
+    result = curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+
+    decision = archive_decision("Vase.7z")
+    assert decision["reading"] == bundle_service.REFUSAL_NO_BACKEND, decision
+    assert decision["reading"] != bundle_service.REFUSAL_UNREADABLE_ARCHIVE
+    assert curator_pass.candidate_from_decision(decision) is None
+    assert result["archives_total"] >= 1, result
+
+
+def test_a_seven_zip_that_reads_but_cannot_extract_is_still_no_backend(
+    isolated_storage: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The listing-without-a-door host: `peekable` is True all along, and no door.
+
+    A reader that LISTS a `.7z` but cannot stream one member's bytes leaves
+    `archive_peekable` True and `archive_extractable` False. The row is refused
+    `no-backend` - not a candidate with a frozen door, and not `unreadable`.
+    Mutation: derive the door from the listing probe and this row is offered an
+    Extract whose every member is one whole-member allocation.
+    """
+    write_7z(isolated_storage / "Vase.7z")
+    monkeypatch.setattr(proposal_engine, "_bsdtar_binary", lambda: None)
+    monkeypatch.setattr(proposal_engine, "archive_peekable", lambda ext: True)
+
+    assert proposal_engine.archive_peekable(".7z") is True, "the listing is readable"
+    assert proposal_engine.archive_extractable(".7z") is False, "there is no extract door"
+
+    result = curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+
+    decision = archive_decision("Vase.7z")
+    assert decision["reading"] == bundle_service.REFUSAL_NO_BACKEND, decision
+    assert curator_pass.candidate_from_decision(decision) is None
+    assert archive_row("Vase.7z")["read_at"] is None, "a row with no door is never peeked"
+    assert result["archives_total"] >= 1, result
+
+
+@seven_zip_door_required
+def test_installing_a_streaming_backend_promotes_a_refused_archive(
+    isolated_storage: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A listing-only host -> a streaming backend installed: the `.7z` becomes a row.
+
+    `peekable` stays 1 across both passes - both hosts can LIST a `.7z` - so the
+    only thing that moves is the streaming backend, and it MUST move the identity:
+    mutation: fingerprint on the listing probe alone and the second pass replays the
+    cached `no-backend` refusal forever, on a host that can now extract the archive.
+    """
+    write_7z(isolated_storage / "Vase.7z")
+    real_bsdtar = proposal_engine._bsdtar_binary
+    monkeypatch.setattr(proposal_engine, "archive_peekable", lambda ext: True)
+    monkeypatch.setattr(proposal_engine, "_bsdtar_binary", lambda: None)
+
+    curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+
+    first = archive_decision("Vase.7z")
+    first_identity = archive_row("Vase.7z")
+    with Session(engine) as session:
+        first_fingerprint = curator_cache.get_measure(session, "Vase.7z")["fingerprint"]
+    assert first["reading"] == bundle_service.REFUSAL_NO_BACKEND, first
+    assert first_identity["peekable"] == 1, "the listing reader can open it"
+
+    monkeypatch.setattr(proposal_engine, "_bsdtar_binary", real_bsdtar)
+    curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+
+    second = archive_decision("Vase.7z")
+    second_identity = archive_row("Vase.7z")
+    with Session(engine) as session:
+        second_fingerprint = curator_cache.get_measure(session, "Vase.7z")["fingerprint"]
+    candidate = curator_pass.candidate_from_decision(second)
+    assert candidate is not None, second
+    assert candidate.is_archive is True
+    assert second_identity["peekable"] == 1, "and bsdtar can list it too - unchanged"
+
+    # The fingerprint moved, and it moved on `stream_backend` alone: both are
+    # computed from the SAME size/mtime/central directory of an untouched file.
+    stable = {
+        "size": second_identity["size"],
+        "mtime_ns": second_identity["mtime_ns"],
+        "central_directory_digest": second_identity["central_directory_digest"],
+    }
+    assert first_fingerprint != second_fingerprint, "the identity moved between the passes"
+    assert first_fingerprint == curator_pass._archive_fingerprint(
+        {**stable, "stream_backend": ""}
+    ), "the first pass ran with no streaming backend"
+    assert second_fingerprint == curator_pass._archive_fingerprint(
+        {**stable, "stream_backend": "bsdtar"}
+    ), "and the second with bsdtar - the only key that differs"
+
+
+@seven_zip_door_required
+def test_the_cached_duplicate_exemption_is_zip_only_in_the_curator_pass(
+    isolated_storage: Path,
+) -> None:
+    """The CACHED half of the deliberate paired exemption (the Oracle's #3).
+
+    `curator_pass._duplicate_groups` groups by `central_directory_digest`, a zip-only
+    concept, so two byte-identical `.7z` files are BOTH rows and no group names
+    either, while two byte-identical `.zip` files are one row plus exactly one group
+    naming both paths. The pass exposes neither its group list nor its suppressed set
+    directly, so the surface read here is `bundle_service.build_report`'s cached door:
+    `bundles` is the pass's own row set, `duplicates` its `_duplicate_groups`
+    projection, and `refused` the ledger it wrote.
+
+    Mutation: bucket the cache by size alone (or share one digest rule across
+    suffixes) and the two `.7z` copies collapse into a single row with a reclaimable
+    group no door can honour.
+    """
+    write_7z(isolated_storage / "Widget.7z")
+    shutil.copyfile(isolated_storage / "Widget.7z", isolated_storage / "Widget copy.7z")
+    with zipfile.ZipFile(isolated_storage / "Gadget.zip", "w") as archive:
+        archive.writestr("models/part.stl", STL)
+        archive.writestr("README.txt", "print at 0.2mm\n")
+    shutil.copyfile(isolated_storage / "Gadget.zip", isolated_storage / "Gadget copy.zip")
+
+    curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+
+    report = bundle_service.build_report(limit=100)
+    keys = {row["key"] for row in report["bundles"]}
+    assert {"Widget.7z", "Widget copy.7z"} <= keys, (
+        "a non-zip duplicate is offered twice: the cached grouping is zip-only on purpose"
+    )
+    assert not any(
+        {"Widget.7z", "Widget copy.7z"} & set(group["paths"]) for group in report["duplicates"]
+    ), f"a non-zip pair must never form a group: {report['duplicates']}"
+
+    assert "Gadget.zip" in keys, "the authoritative zip copy stays a row"
+    assert "Gadget copy.zip" not in keys, "the zip duplicate is suppressed, as today"
+    assert [tuple(group["paths"]) for group in report["duplicates"]] == [
+        ("Gadget.zip", "Gadget copy.zip")
+    ], report["duplicates"]
+    refused = {item["rel_path"]: item["rule"] for item in report["refused"]}
+    assert refused["Gadget copy.zip"] == bundle_service.REFUSAL_DUPLICATE, refused
+
+
+@seven_zip_door_required
+def test_removing_the_streaming_backend_unseats_a_cached_candidate(
+    isolated_storage: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A candidate must not be replayed once its door is gone.
+
+    The first pass makes the `.7z` a candidate. The streaming backend then
+    disappears, leaving a listing reader (so `peekable` never moves and the cached
+    decision would look reusable). Mutation: let `_reuse_archives` replay the
+    candidate and the report offers an Extract this host can no longer run, forever.
+    """
+    write_7z(isolated_storage / "Vase.7z")
+
+    curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+    first = archive_decision("Vase.7z")
+    assert curator_pass.candidate_from_decision(first) is not None, first
+
+    monkeypatch.setattr(proposal_engine, "_bsdtar_binary", lambda: None)
+    # A listing reader outlives the stream: `peekable` never moves.
+    monkeypatch.setattr(proposal_engine, "archive_peekable", lambda ext: True)
+    assert archive_row("Vase.7z")["peekable"] == 1, "the peekable bit does not move"
+
+    curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+
+    second = archive_decision("Vase.7z")
+    assert second["reading"] == bundle_service.REFUSAL_NO_BACKEND, second
+    assert curator_pass.candidate_from_decision(second) is None, (
+        "a cached candidate whose door is gone must not be served"
+    )
+
+
+def test_a_cached_archive_row_without_is_archive_is_still_an_archive(
+    isolated_storage: Path,
+) -> None:
+    """A payload written before `is_archive` existed is not an unresolved directory.
+
+    Mutation: default `is_archive` to False and a legacy cache row sends an archive
+    through the folder door - the create then offers "scan this folder" for a file.
+    """
+    root = bundle(isolated_storage, "Maker Bundle")
+    facts = proposal_engine.measure(str(root), "Maker Bundle")
+    legacy = {
+        "kind": "archive",
+        "facts": curator_cache.facts_to_json(facts),
+        "options": [],
+        "candidate": {
+            "key": "Vase.7z",
+            "rel": "Vase.7z",
+            "files": [],
+            "archive_path": None,
+            "entry_root": None,
+            "twin_verified": None,
+        },
+    }
+
+    candidate = curator_pass.candidate_from_decision(legacy)
+    assert candidate is not None
+    assert candidate.is_archive is True
+
+    legacy["kind"] = "directory"
+    folder = curator_pass.candidate_from_decision(legacy)
+    assert folder is not None
+    assert folder.is_archive is False, "a directory row stays a directory row"

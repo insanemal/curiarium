@@ -40,6 +40,7 @@ import entry_policy
 import library_scan
 import main
 import operations_runner
+import proposal_engine
 import settings_service
 from db import engine
 from migrations import run_migrations
@@ -724,7 +725,9 @@ def test_an_understated_entry_is_refused_after_streaming(
     monkeypatch.setattr(entry_policy, "IMPORT_ZIP_MAX_BYTES", 15)
     # Every member declares one byte and serves ten: the preflight passes and the
     # running total is what refuses the request, after the bytes have been read.
-    monkeypatch.setattr(archive_service, "ZipFile", ShrunkSizeZipFile)
+    monkeypatch.setattr(
+        proposal_engine, "open_archive_stream", lambda path, deadline=None: ShrunkSizeZipFile(Path(path))
+    )
     headers = auth_header(client)
     before = tree(storage)
 
@@ -767,7 +770,9 @@ def test_an_entry_that_outgrows_the_per_file_cap_while_streaming_is_refused(
     monkeypatch.setattr(entry_policy, "IMPORT_MAX_BYTES", 5)
     monkeypatch.setattr(entry_policy, "IMPORT_ZIP_MAX_BYTES", 1000)
     # Declares one byte and serves ten: only the streamed size can refuse it.
-    monkeypatch.setattr(archive_service, "ZipFile", ShrunkSizeZipFile)
+    monkeypatch.setattr(
+        proposal_engine, "open_archive_stream", lambda path, deadline=None: ShrunkSizeZipFile(Path(path))
+    )
     headers = auth_header(client)
     before = tree(storage)
 

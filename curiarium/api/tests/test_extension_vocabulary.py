@@ -16,8 +16,10 @@ through it, so this module asserts the PROJECTIONS, not the vocabulary again:
   AC-1: re-pin any one table by hand and at least one of these differences goes
   non-empty, which is a red that names the drift instead of the symptom;
 * importable arithmetic is stated, not tautological: 25 == 15 model + 9 image +
-  1 archive, while the scan's accept-set is 24 because a `.zip` is the archive
-  door's container;
+  1 `.zip`, while the scan's accept-set is 24 because a `.zip` is the archive
+  door's container. The archive role is NOT a payload role: the five other
+  archives are library archives the extract door and the detector read, and no
+  import door accepts them - capability is not acceptance;
 * CAPABILITY is not ACCEPTANCE. The `viewer`, `cover_preview` and `inline` axes
   are asserted as distinct on purpose: `.obj` is importable, viewable and never a
   cover (`OBJLoader` has no `MTLLoader`, `Mf-c86d`), and `.svg` is importable and
@@ -99,6 +101,10 @@ def test_library_scan_projects_the_role_tables() -> None:
     assert len(library_scan.NAMING_EXTS) == 25
     assert library_scan.BUNDLE_TEXT_EXTS == policy.TEXT_SUFFIXES
     assert len(library_scan.BUNDLE_TEXT_EXTS) == 6
+    assert library_scan.ARCHIVE_SUFFIXES == frozenset(policy.ARCHIVE_SUFFIXES)
+    assert len(library_scan.ARCHIVE_SUFFIXES) == 6, (
+        "the census counts every declared container, not only the `.zip` a reader once opened"
+    )
 
 
 def test_proposal_engine_projects_its_three_tables() -> None:
@@ -144,28 +150,45 @@ def test_the_doors_and_the_census_do_not_disagree() -> None:
 # --- AC-2: the importable arithmetic, stated rather than assumed ------------
 
 
-def test_importable_is_the_three_payload_roles() -> None:
-    """25 = 15 model + 9 image + 1 archive, and the scan's accept-set is 24.
+def test_importable_is_the_payload_roles_plus_one_archive() -> None:
+    """25 = 15 model + 9 image + 1 `.zip`, and the scan's accept-set is 24.
 
-    Mutation: mark `.zip` importable-but-unsupported, or make a text suffix
-    importable, and one of these numbers moves. The scan's 24 is not an accident:
-    a `.zip` is a container the archive door owns, so it is importable and never a
-    scan-accepted member file - which is exactly why the web's `SCAN_EXTS` is 24
-    while `UPLOAD_ACCEPT` is 25.
+    Mutation: mark a second archive importable, or make a text suffix importable,
+    and one of these numbers moves. The archive role is NOT a payload role: only
+    `.zip` is importable because the upload, mount and URL doors unpack exactly a
+    `.zip`, and the five library archives are read by the extract door and the
+    detector without any door accepting them as a payload. The scan's 24 is the
+    same subtraction: a `.zip` is a container the archive door owns, so it is
+    importable and never a scan-accepted member file - which is why the web's
+    `SCAN_EXTS` is 24 while `UPLOAD_ACCEPT` is 25.
     """
     assert len(policy.IMPORTABLE_SUFFIXES) == 25 == 15 + 9 + 1, (
-        "15 model suffixes + 9 image suffixes + 1 archive suffix"
+        "15 model suffixes + 9 image suffixes + 1 archive suffix, the `.zip` - the "
+        "other five archives are library archives no door imports"
     )
     assert policy.IMPORTABLE_SUFFIXES == (
-        policy.MODEL_SUFFIXES | policy.IMAGE_SUFFIXES | policy.ARCHIVE_SUFFIXES
-    ), "importable is exactly model OR image OR archive; text and other are never a payload"
+        policy.MODEL_SUFFIXES | policy.IMAGE_SUFFIXES | {".zip"}
+    ), (
+        "importable is exactly model OR image OR the one `.zip`; text and other are "
+        "never a payload, and the five library archives are no door's format"
+    )
     assert len(policy.MODEL_SUFFIXES) == 15
     assert len(policy.IMAGE_SUFFIXES) == 9
-    assert len(policy.ARCHIVE_SUFFIXES) == 1
+    assert len(policy.ARCHIVE_SUFFIXES) == 6, (
+        "six archives are READ by this tree: `.zip` plus the five library archives"
+    )
 
     scanned = library_scan.MODEL_SUFFIXES | library_scan.IMAGE_SUFFIXES
     assert len(scanned) == 24, "the scan's accept-set is 24: the images are members now too"
     assert ".zip" not in scanned, "a `.zip` is the archive door's container, never a member file"
+    for suffix in (".7z", ".rar", ".tar", ".gz", ".tgz"):
+        assert suffix not in scanned, (
+            f"{suffix} is a library archive, never a scan-accepted member file"
+        )
+        assert suffix not in config.IMPORT_ALLOWED_EXTS, (
+            f"{suffix} is read by the extract door and refused by every import door: "
+            "capability is not acceptance"
+        )
     assert scanned < config.IMPORT_ALLOWED_EXTS
 
 
@@ -240,7 +263,7 @@ def test_every_suffix_is_a_suffix() -> None:
         assert "/" not in suffix and "\\" not in suffix, f"{suffix!r} carries a path separator"
         assert suffix == suffix.lower(), f"{suffix!r} must be lowercase"
     assert len(set(suffixes)) == len(suffixes), "one row per suffix, or the projections disagree"
-    assert len(suffixes) == 42
+    assert len(suffixes) == 47
 
     names = (
         set(proposal_engine.JUNK_NAMES)
@@ -313,8 +336,9 @@ def test_the_viewer_driver_table_is_clean() -> None:
     outside `UP_AXES` or is opened by a role that is not a model turns
     `make verify-version` red instead of silently disappearing from the viewer.
     """
-    assert len(policy._row(".zzz", policy.MODEL)) == 12, (
-        "a row carries twelve fields: the ten the projections read plus the driver and its axis"
+    assert len(policy._row(".zzz", policy.MODEL)) == 14, (
+        "a row carries fourteen fields: the ten the projections read plus the viewer "
+        "driver and its axis plus the archive driver and its backends"
     )
     assert policy.viewer_driver_errors() == (), (
         "the committed table declares no capability it cannot honour"
@@ -504,3 +528,239 @@ def test_cardinality_reds_on_an_extra_viewer_and_driver() -> None:
     assert any(
         "5 viewer driver IDs" in error and "expected 4" in error for error in errors
     ), f"a new driver ID must be counted against the expectation: {errors}"
+
+
+# --- the archive driver capability (Mf-cme8) -------------------------------
+
+
+def _table_with(suffix: str, rows: tuple | None = None, **changes) -> tuple:
+    """The real table with one row restated, through the public row helper.
+
+    `changes` names only the fields the mutation touches; every other committed
+    value is carried over, so a test cannot silently drop an unrelated column and
+    pass because the row it meant to break became something else. `rows` restates
+    one row of an already-mutated table, for a conflict that needs two rows.
+    """
+    source = policy.SUFFIX_ROWS if rows is None else rows
+    for row in source:
+        if row[0] != suffix:
+            continue
+        restated = dict(zip(policy.ROW_FIELDS, row, strict=True))
+        restated.pop("suffix")
+        role = restated.pop("role")
+        restated.update(changes)
+        replacement = policy._row(suffix, role, **restated)
+        return tuple(replacement if entry[0] == suffix else entry for entry in source)
+    raise AssertionError(f"{suffix} is not in the vocabulary")
+
+
+def test_the_archive_driver_table_is_clean() -> None:
+    """Mutation: drop a reader, reorder a fallback or invent a backend and the boot guard reds.
+
+    The six archive rows promise a reader this tree can run, and that promise is a
+    driver ID plus an ordered list of backends. The guard is the revert-proof: a
+    container that loses its driver or its backends, a backend the policy cannot
+    name, a driver whose two declarations disagree, or a wrong count turns
+    `make verify-version` red instead of silently leaving a format unreadable.
+    """
+    assert policy.archive_driver_errors() == (), (
+        "the committed table declares no archive capability it cannot honour"
+    )
+    assert policy.ARCHIVE_DRIVER_IDS == ("zipfile", "sevenzip", "rar", "tar"), (
+        "declaration order, deduplicated: `.zip` leads, and `.tar`/`.tgz`/`.gz` are ONE `tar`"
+    )
+    assert len(policy.ARCHIVE_SUFFIXES) == 6
+    assert len(policy.ARCHIVE_DRIVER_IDS) == 4
+
+
+def test_an_archive_suffix_with_no_driver_reds() -> None:
+    """Mutation: declare a container and skip the reader that opens it.
+
+    Today's table would pass every projection equality with such a row - it adds a
+    suffix to `ARCHIVE_SUFFIXES` and no other set notices - so the reader the row
+    promises would simply not exist and nothing would say so.
+    """
+    errors = policy.archive_driver_errors(_table_with(".7z", archive_driver=None))
+    assert any(
+        ".7z" in error and "declares no archive driver" in error for error in errors
+    ), f"an archive format with no driver names nothing to run: {errors}"
+
+
+def test_an_archive_suffix_with_no_backend_reds() -> None:
+    """Mutation: name a driver and leave the backend list empty.
+
+    A driver with no backends is a reader that cannot be asked anything: the
+    listing and the member read have no implementation behind them, so the row
+    claims a capability with nothing to run.
+    """
+    errors = policy.archive_driver_errors(_table_with(".rar", archive_backends=()))
+    assert any(
+        ".rar" in error and "declares no archive backends" in error for error in errors
+    ), f"an archive format with no backend names a driver with nothing behind it: {errors}"
+
+
+def test_a_non_archive_row_carrying_a_driver_reds() -> None:
+    """Mutation: leave an archive driver on a row that is not an archive.
+
+    Such a row is an orphan: it names a reader no role can reach, so a consumer
+    that trusted `archiveDriver` alone would offer to open a model as a container.
+    Delete the orphan clause and this row produces zero reds.
+    """
+    errors = policy.archive_driver_errors(_table_with(".svg", archive_driver="zipfile"))
+    assert any(
+        ".svg" in error
+        and "'zipfile'" in error
+        and "not an archive" in error
+        and "orphan" in error
+        for error in errors
+    ), f"a driver on a non-archive row is a capability nothing can reach: {errors}"
+
+
+def test_a_non_archive_row_carrying_backends_reds() -> None:
+    """Mutation: leave an archive backend list on a row that is not an archive.
+
+    The backends are the second half of the same orphan: a row that opens nothing
+    but names what would open it is a capability with no door, and the guard has
+    to name the offending VALUE, not just the suffix.
+    """
+    errors = policy.archive_driver_errors(_table_with(".svg", archive_backends=("zipfile",)))
+    assert any(
+        ".svg" in error
+        and "(" in error
+        and "zipfile" in error
+        and "not an archive" in error
+        and "orphan" in error
+        for error in errors
+    ), f"backends on a non-archive row are a capability nothing can reach: {errors}"
+
+
+def test_one_driver_declared_with_two_different_backend_lists_reds() -> None:
+    """Mutation: give `.7z` and a second `sevenzip` row reordered fallbacks.
+
+    A backend list is an ORDER: `bsdtar` first and `py7zr` as the fallback is a
+    different reader from the reverse. Two declarations for one driver that
+    disagree - including the reordered form, where the strings are the same and
+    only the priority moved - is a contradiction no caller can resolve, and the
+    message names every `suffix as (backend, ...)` declaration.
+    """
+    rows = _table_with(".7z", archive_backends=("py7zr", "bsdtar"))
+    rows = _table_with(
+        ".rar", rows=rows, archive_driver="sevenzip", archive_backends=("bsdtar", "py7zr")
+    )
+    errors = policy.archive_driver_errors(rows)
+    conflicts = [error for error in errors if "different backend lists" in error]
+    assert len(conflicts) == 1, f"one conflicting driver is one sentence: {errors}"
+    conflict = conflicts[0]
+    assert all(
+        token in conflict
+        for token in ("sevenzip", ".7z as (py7zr, bsdtar)", ".rar as (bsdtar, py7zr)")
+    ), f"the conflict must name its driver and both declarations: {conflict}"
+
+
+def test_rows_sharing_one_identical_backend_list_are_legal() -> None:
+    """The negative control: a repeated driver with the SAME list is not a duplicate.
+
+    `.tar`, `.tgz` and `.gz` are one format under three suffixes, so they share the
+    `tar` driver with the identical tuple. The repeated declaration is the ID being
+    a driver and not a suffix; the conflict clause is about two different lists,
+    and restating one of them explicitly must stay silent - if it ever reds, the
+    guard has started reading the suffix again.
+    """
+    assert policy.archive_driver_errors() == (), (
+        "`.tar`/`.tgz`/`.gz` at one backend list is the committed, legal case"
+    )
+    assert policy.archive_driver_errors(_table_with(".tgz", archive_backends=("tarfile",))) == (), (
+        "restating the shared driver explicitly must not read as a duplicate"
+    )
+
+
+def test_a_backend_outside_the_capability_table_reds() -> None:
+    """Mutation: name a backend the policy has no capabilities for.
+
+    `ARCHIVE_BACKEND_CAPABILITIES` is the only place a backend is declared, so a
+    name outside it is a reader with no implementation and no capability row. The
+    guard names the suffix, the offending backend and the allowed set, because the
+    fix is a typo or a missing table row and the message has to say which.
+    """
+    errors = policy.archive_driver_errors(_table_with(".rar", archive_backends=("7z",)))
+    assert any(
+        ".rar" in error and "'7z'" in error and "allowed set" in error and "'bsdtar'" in error
+        for error in errors
+    ), f"a backend outside the capability table is a reader that cannot exist: {errors}"
+
+
+def test_a_backend_repeated_inside_one_row_reds() -> None:
+    """Mutation: list the same backend twice in one row's ordered fallbacks.
+
+    A repeat is a fallback that can never be reached and a capability counted
+    twice: the list says "try this, then this" about one implementation. The
+    message names the suffix, the backend and the list it appears in.
+    """
+    errors = policy.archive_driver_errors(_table_with(".7z", archive_backends=("bsdtar", "bsdtar")))
+    assert any(
+        ".7z" in error and "'bsdtar'" in error and "twice" in error and "('bsdtar', 'bsdtar')" in error
+        for error in errors
+    ), f"a backend repeated in one row is a fallback that cannot fall: {errors}"
+
+
+def test_cardinality_reds_when_an_archive_row_is_dropped() -> None:
+    """Mutation: delete the `.rar` row and the library quietly loses a container.
+
+    A smaller set is not an error to any consumer - it just refuses a format
+    quietly - so the guard states what "all of them" means and counts both the
+    archive suffixes and the distinct driver IDs from the rows it was handed.
+    """
+    rows = tuple(row for row in policy.SUFFIX_ROWS if row[0] != ".rar")
+    errors = policy.archive_driver_errors(rows)
+    assert any(
+        "5 archive suffixes" in error and "expected 6" in error for error in errors
+    ), f"a dropped archive suffix is a format the app lost silently: {errors}"
+    assert any(
+        "3 archive driver IDs" in error and "expected 4" in error for error in errors
+    ), f"dropping `.rar` also drops its driver, and the count says so: {errors}"
+
+
+def test_cardinality_reds_on_an_extra_archive_and_driver() -> None:
+    """Mutation: grow the archive table without agreeing what "all of them" is.
+
+    An extra archive suffix with its own driver is a container nothing else in the
+    tree recognises, so both cardinalities move and the guard names the expected
+    sizes rather than the literal 6 and 4.
+    """
+    rows = policy.SUFFIX_ROWS + (
+        policy._row(
+            ".zzz", policy.ARCHIVE,
+            archive_driver="zzz", archive_backends=("zipfile",),
+        ),
+    )
+    errors = policy.archive_driver_errors(rows)
+    assert any(
+        "7 archive suffixes" in error and "expected 6" in error for error in errors
+    ), f"a new archive suffix must be counted: {errors}"
+    assert any(
+        "5 archive driver IDs" in error and "expected 4" in error for error in errors
+    ), f"a new archive driver ID must be counted against the expectation: {errors}"
+
+
+def test_the_archive_vocabulary_matches_the_engine() -> None:
+    """Mutation: let `proposal_engine` keep its own archive list and the two drift.
+
+    The engine's `ARCHIVE_EXTS` and its per-format `READER_CAPABILITY` are what the
+    extract door and the detector actually ask, so the vocabulary has to be the
+    same six suffixes and the same ordered backends. A suffix the engine opens and
+    the table does not name is a format the web cannot describe; a backend order
+    that differs is a different reader than the one the digest reports.
+    """
+    assert set(policy.ARCHIVE_SUFFIXES) == proposal_engine.ARCHIVE_EXTS, (
+        "the engine reads exactly the six suffixes the vocabulary declares"
+    )
+    field = policy.ROW_FIELDS.index
+    for row in policy.SUFFIX_ROWS:
+        if row[field("role")] != policy.ARCHIVE:
+            continue
+        assert row[field("archive_backends")] == proposal_engine.READER_CAPABILITY[row[0]], (
+            f"{row[0]} declares an ordered backend list the engine's reader does not have"
+        )
+    assert policy.ARCHIVE_DRIVER_IDS == ("zipfile", "sevenzip", "rar", "tar"), (
+        "declaration order, deduplicated: the order the archive block is written in"
+    )

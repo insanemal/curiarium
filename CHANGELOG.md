@@ -4,6 +4,103 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.30.0] — 2026-12-14
+
+`Mf-cme8` — **a `.7z` reached the review queue as a folder with a "Scan this
+folder" door that could not plan, because the web app decided "is this an archive"
+with a `.zip` literal.** Five sites across the API had been making that same
+decision with the same literal — `bundle_service`'s archive passes,
+`library_scan.classify_entry`, `proposal_engine.twin_key` and `_zip_payload`,
+`curator_pass._reconcile`, and `archive_service`'s door — which is the third time
+this vocabulary was forked, after the import allow-list, the role census and the
+bundle rows. The operator's row came from the WEB half, though, and the server was
+right: it shipped `blocked_reason: "archive_only"`, `archive: null` and
+`rel_path: "… Bandits (44-59).7z"`, and `bundleRows.isArchivePath()` was
+`endsWith(".zip")`, so the row fell through to "not scanned" and drew the folder
+door over an archive. A cache row that had just been decided afresh rendered the
+same way, which is what proved the defect was in the wire mapping and not in a
+stale cache.
+
+**There is one table for this now.** `curiarium/api/extension_policy.py` declares
+all six archive suffixes — `.zip`, `.7z`, `.rar`, `.tar`, `.gz`, `.tgz` — with two
+columns that had no analogue before: `archive_driver`, the stable logical ID of the
+reader, and `archive_backends`, an ORDERED tuple of the backends that driver may
+run. There are four drivers: `zipfile` for `.zip`, `sevenzip` for `.7z`
+(`bsdtar` then `py7zr`), `rar` for `.rar` (`bsdtar`), and `tar` for `.tar`,
+`.tgz` and `.gz` (`tarfile`). The three tar suffixes share one driver for the same
+reason `.step` and `.stp` share `step`: the ID names the reader, and a suffix is
+only how the file happened to be named. `ARCHIVE_BACKEND_CAPABILITIES` declares
+which backends can `list` and which can `stream`, and `py7zr` can list but not
+stream — which is why `.7z` EXTRACTION depends on `bsdtar` while `.7z` READING
+does not. `IMPORTABLE_SUFFIXES` is still 25 (15 model, 9 image and `.zip`): the
+upload, mount and URL doors unpack exactly a zip and were deliberately not
+widened, so the six archive rows are read by the detector and the extract door
+without any door accepting them as a payload. `proposal_engine.ARCHIVE_EXTS` and
+`READER_CAPABILITY` became projections rather than their own copies, so
+`sorted(ARCHIVE_EXTS)` and `rule_set_tables()` are byte-identical to before and no
+digest moved.
+
+**A missing backend is a runtime state, never a boot failure.** A host with no
+backend still boots, still declares `.7z`, and records `no-backend` — never
+`unreadable` and never absent. An archive row's only door is extract-based, so a
+row is offered only for a format this host can extract (`archive_extractable`); a
+readable-but-not-extractable archive is a `no-backend` ledger refusal — the ledger
+carries a rule, not prose — and the door answers 415 naming the format and the
+backend an operator would install. Both
+candidate paths are gated — the live walk and the Curator pass — and a cached
+candidate whose streaming backend has disappeared is invalidated rather than
+replayed.
+
+**The extract door was widened, and the cost is measured.** The decision was to
+widen rather than keep it zip-only, because the ticket's evidence requires a
+`.7z`, a `.rar` and a `.tar` row each to have a door whose plan is produced.
+`.zip` behaviour is unchanged BY CONSTRUCTION: the seam hands the existing
+`zipfile.ZipFile` object itself to the caller, same `infolist()`, same `open()`,
+same `400 "Invalid zip file"`, and zero subprocesses. `.tar`, `.tgz` and `.gz` go
+through one `tarfile` adapter. `.7z` and `.rar` run ONE `bsdtar` child per member
+(`-x -O -f <archive> -- <member>`) and one `-tvf` per listing, in 1 MiB chunks,
+with the child killed on close, on any exception and when a byte cap trips, and
+with the member accepted only on exit 0 AND exactly the declared byte count.
+`_ArchiveHandle.read()` is deliberately NOT used: it is bounded in memory for the
+16 MiB census cap, so routing a 512 MiB `IMPORT_MAX_MB` member through it would be
+a 512 MiB allocation with the caps checked afterwards. Two measured facts made the
+`.7z` path safe. `bsdtar` member operands are fnmatch PATTERNS, so an unescaped
+`star*.txt` concatenated two members and an unescaped `a[1].stl` returned a1.stl's
+bytes; backslash-escaping makes them literal. The three defences are therefore the
+escaping, a refusal of an option-looking name, and the
+streamed-length-equals-declared-size check.
+
+**Every clause of the new guard has a red-then-green.**
+`extension_policy.archive_driver_errors()` is pure and zero-import and reports
+EVERY complaint it finds — an archive row with no driver, an archive row with no
+backends, an orphan driver, orphan backends, one driver declared with two different
+(including reordered) backend lists, a backend outside the capability table, a
+backend repeated in one list, and both cardinalities (six suffixes, four drivers).
+`gen_extension_table.py` refuses to render in both its write and `--check` modes and
+`check_model_table.py` exits 1 on the same say-so, exactly as
+`viewer_driver_errors` already was, so `make verify-version` is where a lie reds.
+
+Some gaps remain, and they are named rather than papered over. A plain single-file
+`.gz` that is not a tar is still refused by the reader as `unreadable`: it was never a
+container this library could unpack, and guessing at it would be a new format. What
+changed about it is only that the census now classifies it, so the walk records that
+refusal where before it said nothing at all. `.7z` and
+`.rar` extraction needs `bsdtar`, so a py7zr-only host can read a `.7z` and has no
+door for it. Duplicate detection is deliberately zip-only on both paths — the
+cached identity is a central-directory digest and a non-zip equivalent would be a
+second digest design — so an identical `.7z` twice is offered twice. A cache row
+written on a host that could extract, then served where the backend is gone, still
+shows the door; the door then refuses with a 415 naming the format and the missing
+backend, and closing that would need a sixth row state, which would change the
+queue's arithmetic. Text extraction (`.rtf`, `.doc` and `.docx` are selectable
+documents with no reader) is a separate gap and stays one. Three web archive
+mirrors stay zip-only or were moved only where the server's own classifier claims
+to be mirrored: `ui/archive/archivePlan.ts` still counts only zips as nested
+archives, because that is a displayed count this slice did not measure.
+`entry_policy`'s two 413 sentences still say "zip entries", deliberately: existing
+clients depend on those strings. The schema stays 22 — no migration, no route and
+no permission change — so a 6.29.0 database is read as it was written.
+
 ## [6.29.0] — 2026-12-13
 
 `Mf-akdr` — **a viewer format now names the loader that opens it and the way that
@@ -32,7 +129,9 @@ than derivations for the same reason the guard exists at all: a projection that
 silently shrinks is not an error to any consumer, it just loses a format quietly.
 The `curiarium/docs/DEVELOPMENT.md` recipe for adding a format — declare it, add
 a driver ID, implement the driver, run the generator — belongs to phase 3, when
-the registry itself lands.
+the registry itself lands; the archive half of that registry is 6.30.0
+(`Mf-cme8`), and that release rewrites the recipe to name the backend list and
+the extract door's own backend as well.
 
 ## [6.28.0] — 2026-12-13
 

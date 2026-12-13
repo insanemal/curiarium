@@ -42,11 +42,15 @@ forgotten.
 ## Decision
 
 `curiarium/api/extension_policy.py` declares every known suffix **once**, as one
-frozen row of ten fields: `suffix`, `role` (`model`/`image`/`text`/`archive`/
-`other`), `media_type`, and the capabilities `viewer`, `cover_preview`, `thumb`,
-`inline`, `importable`, `mime_override`, `wire_rank`. Forty-two rows cover the 25
-importable suffixes (15 model + 9 image + 1 archive), the 6 `text` suffixes and
-the 11 `other` suffixes.
+frozen row of fourteen fields: `suffix`, `role` (`model`/`image`/`text`/`archive`/
+`other`), `media_type`, the capabilities `viewer`, `cover_preview`, `thumb`,
+`inline`, `importable`, `mime_override`, `wire_rank`, and the four registry columns
+`viewer_driver`, `up_axis`, `archive_driver`, `archive_backends`. Forty-seven rows
+cover the 25 importable suffixes (15 model + 9 image + 1 archive), the 6 `text`
+suffixes, the 11 `other` suffixes and the five further archive suffixes. The two
+archive columns, and the importability exception that keeps the archive role out
+of the owner's "supported in one place is supported everywhere" rule, are decided
+in [ADR 0020](0020-archive-drivers-and-backends.md).
 
 Everything else is a projection of it:
 

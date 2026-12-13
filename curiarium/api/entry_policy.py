@@ -78,8 +78,7 @@ a junk member is not in it.
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import FrozenSet, List, Optional, Tuple
-from zipfile import ZipFile, ZipInfo
+from typing import BinaryIO, ContextManager, Dict, FrozenSet, List, Optional, Protocol, Tuple
 
 from fastapi import HTTPException
 
@@ -227,6 +226,45 @@ def ingest_segments(name: str) -> List[str]:
     return entry_member_segments(normalized)
 
 
+class ArchiveMember(Protocol):
+    """One member of a container, as an extractor is allowed to see it.
+
+    The three things ``plan_selection`` and ``stream_entry`` ask a member for and
+    nothing else: the name the container spells it, the size it declares, and
+    whether it is a directory. This is deliberately not ``zipfile.ZipInfo``: the
+    stdlib's member type satisfies this shape as it stands (which is why a ``.zip``
+    is unchanged by construction), and so does the engine's own streamed member for
+    the other five declared archive formats.
+    """
+
+    filename: str
+    file_size: int
+
+    def is_dir(self) -> bool: ...
+
+
+class ArchiveReader(Protocol):
+    """One open container, as an extractor is allowed to touch it.
+
+    ``infolist()`` and ``open(member)`` are the WHOLE contract an extractor has
+    with a container: a listing to plan from, and one member's bytes as a chunked
+    stream that ``stream_entry`` reads a megabyte at a time. That is what lets both
+    caps be measured on the bytes rather than on the declaration, so a 512 MiB
+    member is 512 MiB written and never 512 MiB held.
+
+    ``zipfile.ZipFile`` satisfies this protocol as it stands - the ``.zip`` door is
+    unchanged by construction - and ``proposal_engine.open_archive_stream``
+    satisfies it for the other five suffixes this engine reads. The protocol is
+    deliberately not ``zipfile``'s types so this module knows nothing about
+    archives, engines or subprocesses: a backend may be a stdlib reader, an
+    optional import, or a child process handing out its stdout.
+    """
+
+    def infolist(self) -> List[ArchiveMember]: ...
+
+    def open(self, info: ArchiveMember) -> ContextManager[BinaryIO]: ...
+
+
 @dataclass(frozen=True)
 class EntryPlan:
     """What one entry selection resolves to, before a single byte is decompressed.
@@ -249,7 +287,7 @@ class EntryPlan:
     every non-writable pick in its ``failed`` list.
     """
 
-    members: dict[str, ZipInfo]
+    members: Dict[str, ArchiveMember]
     requested: Tuple[str, ...]
     writable: Tuple[str, ...]
     junk: FrozenSet[str]
@@ -257,7 +295,7 @@ class EntryPlan:
     missing: FrozenSet[str]
 
 
-def _requested_names(members: dict[str, ZipInfo], selections: Optional[List[str]]) -> Tuple[str, ...]:
+def _requested_names(members: Dict[str, ArchiveMember], selections: Optional[List[str]]) -> Tuple[str, ...]:
     """The request's picks, normalised and de-duplicated, in request order.
 
     ``selections is None`` means every member, in archive order. De-duplication
@@ -279,7 +317,7 @@ def _requested_names(members: dict[str, ZipInfo], selections: Optional[List[str]
     return tuple(requested)
 
 
-def plan_selection(zf: ZipFile, selections: Optional[List[str]]) -> EntryPlan:
+def plan_selection(zf: ArchiveReader, selections: Optional[List[str]]) -> EntryPlan:
     """Resolve one request's entries and refuse an empty or over-budget selection.
 
     Shared by both extractors so the two doors cannot disagree about what a
@@ -291,7 +329,7 @@ def plan_selection(zf: ZipFile, selections: Optional[List[str]]) -> EntryPlan:
     is refused whatever its size, so an oversized junk member can neither refuse
     the request nor spend a byte of the budget.
     """
-    members: dict[str, ZipInfo] = {}
+    members: Dict[str, ArchiveMember] = {}
     for info in zf.infolist():
         name = normalize_zip_entry_path(info.filename)
         if not name:
@@ -363,7 +401,7 @@ class BudgetExceeded(Exception):
 STREAM_CHUNK_BYTES = 1024 * 1024
 
 
-def stream_entry(zf: ZipFile, info: ZipInfo, dest: Path, *, spent_bytes: int) -> int:
+def stream_entry(zf: ArchiveReader, info: ArchiveMember, dest: Path, *, spent_bytes: int) -> int:
     """Stream one member into ``dest`` and return the selection's new total.
 
     Both caps are enforced on the bytes, never on the declaration: the member's

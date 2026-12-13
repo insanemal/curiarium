@@ -16,6 +16,14 @@
  * `MEMBER_MODEL_EXTS` is the ROLE table (15 suffixes a `.ctb` belongs to) while
  * `VIEWER_EXTS` is the same table's `viewer` column (5 the 3D viewer can load).
  * Capability is not acceptance, and the two questions must stay apart.
+ *
+ * The archive role is not the payload role. `ARCHIVE_SUFFIXES` is all 6 container
+ * suffixes this tree can READ (`.zip` plus the five library archives), while
+ * `IMPORTABLE_SUFFIXES` holds only the `.zip` among them: the upload, mount and
+ * URL doors unpack exactly a `.zip`, and the rest arrive inside one or through the
+ * extract door. `archiveBackends` says what the reader may ask for, in priority
+ * order; which of those is installed is a fact about the server, not about the
+ * format, so nothing here decides whether an archive can be opened.
  */
 import {
   EXTENSION_ROWS,
@@ -83,3 +91,9 @@ export const MEMBER_IMAGE_EXTS: readonly string[] = dotless(
 
 /** The 6 member `text` suffixes, dotless for the classifier. */
 export const TEXT_SUFFIXES: readonly string[] = dotless(suffixesWhere(row => row.role === "text"));
+
+/** The 6 member `archive` suffixes, dotted. */
+export const ARCHIVE_SUFFIXES: readonly string[] = suffixesWhere(row => row.role === "archive");
+
+/** The same list without its leading dots, for the caller that strips them. */
+export const MEMBER_ARCHIVE_EXTS: readonly string[] = dotless(ARCHIVE_SUFFIXES);

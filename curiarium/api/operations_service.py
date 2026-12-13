@@ -53,12 +53,12 @@ that run itself wrote.
 deleted one-call `POST /import/archive/project`: `archive_service.plan_extraction`
 reads the archive's listing once and names every file the run would write (and
 every member it would leave out), `archive_service.extract_out` writes them, the
-`move` step moves the archive under `<twin>/_source/<archive>.zip`, a `register`
+`move` step moves the archive under `<twin>/_source/<archive>`, a `register`
 step registers EXACTLY the planned paths and refuses a partial result naming
 every miss, and the `create-project` step creates the project from the register
 step's verified set. The
 archive's new home is `_source`, not the review queue, because the review row for
-a `.zip` is how the door is offered; moving it beside its twin is the owner's
+an archive is how the door is offered; moving it beside its twin is the owner's
 existing rule for an archive that became a folder.
 
 `regenerate-thumbs` is the missing half of a restored library: `library-scan`
@@ -1772,10 +1772,32 @@ EXTRACT_PAYLOAD_RESIDUE = (
 # --- extract-and-create -------------------------------------------------------
 
 
+def _archive_listing(selection) -> List[dict]:
+    """The archive's own member list for a review, or a plan-time 400 naming the format.
+
+    This is the listing the deleted ``GET /import/archive/entries`` served, restored
+    onto both extract reviews: read through the engine's streaming seam, so a `.7z`
+    or a `.rar` shows its members and the workflow is offerable at all.
+
+    A listing that cannot be read is a REFUSAL, never a 500: ``ArchiveReadError``
+    carries the engine's own ``reason`` word (``no-backend`` is a fact about this
+    host), and the sentence names the format so the operator knows which archive
+    the plan refused.
+    """
+    try:
+        return zip_service.list_archive_entries(archive_service.source_archive(selection.path))
+    except proposal_engine.ArchiveReadError as error:
+        ext = posixpath.splitext(selection.path)[1].lower()
+        detail = f"{ext} archive could not be read: {error.reason}"
+        if error.detail:
+            detail += f" ({error.detail})"
+        raise HTTPException(status_code=400, detail=detail) from None
+
+
 def _plan_extract_and_create(
     session: Session, target: str, params: dict
 ) -> Tuple[list, dict, List[str]]:
-    """The `extract-and-create` planner: a `.zip` in, extract + move + register + create out.
+    """The `extract-and-create` planner: an archive in, extract + move + register + create out.
 
     This is the workflow that replaced `POST /import/archive/project`. The order
     below is the contract:
@@ -1837,11 +1859,11 @@ def _plan_extract_and_create(
     if existing is None:
         # The SECOND identity this door holds, and the one Mf-yhjo built this dedupe
         # for: a folder the detection door already made into a project carries the
-        # twin as its marker key, so the `.zip` beside it answers already-created
+        # twin as its marker key, so the archive beside it answers already-created
         # rather than becoming a second product with a second name. The archive
         # leg is asked first because it is the one that survives the archive's own
         # move and deletion; the twin leg needs only a name, so neither opens the
-        # zip.
+        # archive.
         try:
             twin_rel = archive_service.twin_rel_for(archive)
         except HTTPException:
@@ -1999,8 +2021,9 @@ def _plan_extract_and_create(
     # The archive's own listing, restored onto the review: this is what the
     # deleted `GET /import/archive/entries` served, sizes included. It is read from
     # the archive the plan actually opened - the filed copy under `_source` for a
-    # re-plan - from the same central directory, and it writes nothing.
-    listing = zip_service.list_zip_entries(archive_service.source_archive(selection.path))
+    # re-plan - through the engine's seam, so every declared format lists, and it
+    # writes nothing.
+    listing = _archive_listing(selection)
     review = {
         "workflow": "extract-and-create",
         "target": archive,
@@ -2283,11 +2306,11 @@ def _plan_extract(session: Session, target: str, params: dict) -> Tuple[list, di
     review's `excluded` is exactly the listing the deleted GET served.
 
     That deleted listing is restored ONTO this review, sizes included: `entries`
-    is the archive's whole member list (`zip_service.list_zip_entries`, the same
-    central directory and the same `junk` verdict, sorted by path), so the entry
-    picker a client restores has a source without a second route. The listing is
-    deliberately NOT narrowed by the selection: an operator who planned a narrow
-    review must still be able to widen it.
+    is the archive's whole member list (`zip_service.list_archive_entries`, the
+    engine's streaming seam and the same `junk` verdict, sorted by path), so the
+    entry picker a client restores has a source without a second route. The
+    listing is deliberately NOT narrowed by the selection: an operator who planned
+    a narrow review must still be able to widen it.
 
     The extract step writes the CALLER'S SELECTION - `params["entries"]` when it
     is a list, else the whole archive - which is the write set the deleted door
@@ -2388,8 +2411,8 @@ def _plan_extract(session: Session, target: str, params: dict) -> Tuple[list, di
     # The archive's own listing, restored onto the review: this is what the
     # deleted `GET /import/archive/entries` served, sizes included. It is read from
     # the same archive the planner just opened - the filed copy under `_source` for
-    # a re-plan - from the same central directory, and it writes nothing.
-    listing = zip_service.list_zip_entries(archive_service.source_archive(selection.path))
+    # a re-plan - through the engine's seam, and it writes nothing.
+    listing = _archive_listing(selection)
     review = {
         "workflow": "extract",
         "target": archive,

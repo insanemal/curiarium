@@ -2,12 +2,18 @@ import { describe, expect, it } from "vitest";
 
 import type { BundleDetectCounts, BundleDetectItem } from "../../lib/api/bundles";
 import {
+  BLOCKED_REASON_LABELS,
   ROW_STATE_CREATED,
   ROW_STATE_IN_PROJECT,
+  blockedReasonLabel,
+  extractPathFor,
+  isArchiveOnly,
   needsDecision,
+  needsStorageScan,
   refusedButOnDisk,
   rowStateChip,
 } from "./bundleRows";
+import { PRIMARY_LABELS } from "./bundleQueueCopy";
 import {
   SEGMENTS,
   STATE_LABELS,
@@ -516,5 +522,138 @@ describe("rowStatusWords width guard", () => {
     for (const row of alreadyProjects) {
       expect(rowStatusWords(row).title).toBe(rowStateChip(row).title);
     }
+  });
+});
+
+/**
+ * Mf-j9o5: the operator's own row, served by production as `status: "blocked"`,
+ * `blocked_reason: "archive_only"`, `archive: null`, with the archive at its own
+ * key. The bug was not a stale cache: a FRESH row still read "Not scanned",
+ * because the client asked whether the path ends `.zip` instead of whether the
+ * key is an archive.
+ */
+function operatorArchiveRow(rel_path: string): BundleDetectItem {
+  return makeRow({
+    key: rel_path,
+    rel_path,
+    status: "blocked",
+    blocked_reason: "archive_only",
+    archive: null,
+  });
+}
+
+/** The door `rowState` is handing the operator, from the one map the row's own
+ *  button and the segment bar both read. */
+function primaryDoor(row: BundleDetectItem): string | null {
+  return PRIMARY_LABELS[rowState(row)];
+}
+
+const SCAN_FOLDER_DOOR = PRIMARY_LABELS["not-scanned"];
+
+describe("an archive key is never a folder to scan (Mf-j9o5)", () => {
+  const OPERATOR_PATH =
+    "import/Cast N Play/Cast N Play - 201906 - Bandits (44-59).7z";
+
+  it("gives the operator's exact row the extract state, door and label", () => {
+    const row = operatorArchiveRow(OPERATOR_PATH);
+
+    expect(rowState(row)).toBe("extract-first");
+    expect(segmentOf(row)).toBe("extract");
+    expect(extractPathFor(row)).toBe(row.rel_path);
+    expect(STATE_LABELS[rowState(row)]).toBe("Extract first");
+    expect(blockedReasonLabel(row)).toBe(BLOCKED_REASON_LABELS.archive_only);
+    // THE BUG'S OWN SYMPTOM: "Scan this folder" is a folder scan of a FILE, which
+    // the server refuses at press time ("no folder ... in the library").
+    expect(primaryDoor(row)).not.toBe(SCAN_FOLDER_DOOR);
+    expect(primaryDoor(row)).toBe("Extract and create project");
+    expect(needsStorageScan(row)).toBe(false);
+  });
+
+  it("gives every other archive format the same door", () => {
+    for (const suffix of ["rar", "tar", "gz", "tgz"]) {
+      const row = operatorArchiveRow(`import/Cast N Play/Bandits.${suffix}`);
+      expect(rowState(row), `.${suffix}`).toBe("extract-first");
+      expect(extractPathFor(row)).toBe(row.rel_path);
+      expect(primaryDoor(row), `.${suffix}`).not.toBe(SCAN_FOLDER_DOOR);
+    }
+  });
+
+  it("keeps the zip control's behaviour, which was already passing", () => {
+    const row = operatorArchiveRow("import/01_Fates End - Wizard Tower.zip");
+    expect(rowState(row)).toBe("extract-first");
+    expect(extractPathFor(row)).toBe(row.rel_path);
+    expect(primaryDoor(row)).not.toBe(SCAN_FOLDER_DOOR);
+  });
+
+  it("still reads Not scanned for a folder the server could not register", () => {
+    // `unresolved_directory` is the server saying the KEY is a folder it could
+    // not register, whatever the folder is named: the storage scan is the one
+    // action that can change that verdict, so it must keep its door.
+    const row = makeRow({
+      key: "import/Bandits.7z",
+      rel_path: "import/Bandits.7z",
+      status: "blocked",
+      blocked_reason: "unresolved_directory",
+      archive: null,
+    });
+
+    expect(rowState(row)).toBe("not-scanned");
+    expect(primaryDoor(row)).toBe(SCAN_FOLDER_DOOR);
+    expect(needsStorageScan(row)).toBe(true);
+  });
+
+  it("does not shadow a directory row whose twin archive is the door's target", () => {
+    // The `archive` field's one meaning is "the archive of this DIRECTORY
+    // bundle", so a key ending `.zip` with a twin attached is still a directory:
+    // the door extracts the TWIN, never the key.
+    const row = makeRow({
+      key: "import/endorphin.zip",
+      rel_path: "import/endorphin.zip",
+      status: "blocked",
+      blocked_reason: "archive_only",
+      archive: { rel_path: "import/endorphin.zip", twin_verified: true },
+    });
+
+    expect(isArchiveOnly(row)).toBe(true);
+    expect(rowState(row)).toBe("extract-first");
+    expect(extractPathFor(row)).toBe("import/endorphin.zip");
+  });
+});
+
+describe("the archive-keyed belt sits below every settled state", () => {
+  const OPERATOR_PATH =
+    "import/Cast N Play/Cast N Play - 201906 - Bandits (44-59).7z";
+
+  it("leaves a dismissed archive-keyed row dismissed", () => {
+    const row = makeRow({ ...operatorArchiveRow(OPERATOR_PATH), dismissed: true });
+    expect(rowState(row)).toBe("dismissed");
+    expect(primaryDoor(row)).toBeNull();
+  });
+
+  it("leaves a ready archive-keyed row ready", () => {
+    const row = makeRow({
+      key: OPERATOR_PATH,
+      rel_path: OPERATOR_PATH,
+      status: "ready",
+      blocked_reason: null,
+      archive: null,
+    });
+    expect(rowState(row)).toBe("ready");
+    expect(primaryDoor(row)).toBe("Create project");
+  });
+
+  it("leaves an archive-keyed row that is already a project alone", () => {
+    const row = makeRow({
+      key: OPERATOR_PATH,
+      rel_path: OPERATOR_PATH,
+      status: "blocked",
+      blocked_reason: null,
+      archive: null,
+      existing_project_id: "project-archive",
+      existing_project_name: "Bandits",
+      existing_project_match: "marker",
+    });
+    expect(rowState(row)).toBe("already-project");
+    expect(primaryDoor(row)).toBeNull();
   });
 });

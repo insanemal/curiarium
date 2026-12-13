@@ -51,6 +51,7 @@ import {
   hasThingSource,
   importMatches,
   importShapes,
+  isArchiveKeyedRow,
   isArchiveOnly,
   isArrangable,
   isBlocked,
@@ -785,10 +786,10 @@ describe("statusLine", () => {
     expect(recommendedMatch(row)?.shape).toBe("archive-project");
     expect(recommendationEnactable(row)).toBe(true);
     expect(statusLine(row)).toBe(
-      "zip only - extract the archive in place first",
+      "an archive - extract it in place first",
     );
     expect(statusLine(row)).not.toContain("Blocked");
-    expect(statusLine(row)).toContain("zip only");
+    expect(statusLine(row)).toContain("an archive");
   });
 
   it("calls an archive-leave zip blocked, because no door can enact it", () => {
@@ -819,7 +820,7 @@ describe("statusLine", () => {
     expect(recommendedMatch(row)?.shape).toBe("archive-leave");
     expect(recommendationEnactable(row)).toBe(false);
     expect(statusLine(row)).toBe(
-      "Blocked - zip only - extract the archive in place first",
+      "Blocked - an archive - extract it in place first",
     );
   });
 
@@ -876,7 +877,10 @@ describe("statusLine", () => {
 describe("blockedReasonLabel", () => {
   // Written out rather than imported, so a rename of the label in `bundleRows.ts`
   // fails here instead of moving both sides of the comparison together.
-  const ZIP_SENTENCE = "zip only - extract the archive in place first";
+  // REPINNED with Mf-j9o5: the sentence said "zip only" when the class held one
+  // suffix; it now names no format, because a row may be any of the six the
+  // reader opens.
+  const ARCHIVE_SENTENCE = "an archive - extract it in place first";
   const zipRow = (rel_path: string) =>
     makeBundle({
       key: rel_path,
@@ -886,24 +890,24 @@ describe("blockedReasonLabel", () => {
       archive: null,
     });
 
-  it("keeps the zip sentence byte for byte for a row that IS an archive", () => {
-    // The shape the zip sentence was written for: the server builds a zip-only
-    // candidate with `archive: null`, so the row's own path is the archive and
-    // "extract the archive in place" is true of the thing on disk.
+  it("keeps the archive sentence byte for byte for a row that IS an archive", () => {
+    // The shape the sentence was written for: the server builds a candidate with
+    // `archive: null`, so the row's own path is the archive and "extract it in
+    // place" is true of the thing on disk.
     const row = zipRow("import/01_Fates End - Wizard Tower.zip");
-    expect(blockedReasonLabel(row)).toBe(ZIP_SENTENCE);
+    expect(blockedReasonLabel(row)).toBe(ARCHIVE_SENTENCE);
     // No prefix: the row's served recommendation is enactable, so the Extract
     // door beside this sentence is the door the words follow.
-    expect(statusLine(row)).toBe(ZIP_SENTENCE);
+    expect(statusLine(row)).toBe(ARCHIVE_SENTENCE);
   });
 
   it("reads the same suffix predicate the door reads, case included", () => {
-    // `Foo.ZIP` is a zip to the server's walk and to `extractPathFor`, so the
-    // sentence must call it a zip too. Both sides ask `isArchivePath`, which is
+    // `Foo.ZIP` is an archive to the server's walk and to `extractPathFor`, so
+    // the sentence must call it one too. Both sides ask `isArchivePath`, which is
     // the whole point: a badge and a sentence that cannot disagree.
     const row = zipRow("import/Moai.ZIP");
     expect(isArchiveOnly(row)).toBe(true);
-    expect(blockedReasonLabel(row)).toBe(ZIP_SENTENCE);
+    expect(blockedReasonLabel(row)).toBe(ARCHIVE_SENTENCE);
   });
 
   it("refuses to call the ticket's directory row a zip", () => {
@@ -920,7 +924,7 @@ describe("blockedReasonLabel", () => {
     expect(isArchiveOnly(folder)).toBe(true);
     expect(blockedReasonLabel(folder)).toBe(ARCHIVE_ONLY_FOLDER_LABEL);
     expect(statusLine(folder)).toBe(ARCHIVE_ONLY_FOLDER_LABEL);
-    expect(statusLine(folder)).not.toBe(`Blocked - ${ZIP_SENTENCE}`);
+    expect(statusLine(folder)).not.toBe(`Blocked - ${ARCHIVE_SENTENCE}`);
     // No count is claimed in a status cell: the en dash belongs to the one count
     // formatter, and an unknown number must never become a false zero here.
     expect(ARCHIVE_ONLY_FOLDER_LABEL).not.toMatch(/\d/);
@@ -2811,3 +2815,118 @@ describe("METADATA_FIELDS", () => {
   });
 });
 
+/** The operator's own row (Mf-j9o5), byte for byte as production serves it: the
+ *  key is a `.7z`, the server calls it `archive_only`, and the wire carries no
+ *  twin - so `extractPathFor` finds the archive at the row's own path. */
+const OPERATOR_ARCHIVE_ROW = {
+  rel_path: "import/Cast N Play/Cast N Play - 201906 - Bandits (44-59).7z",
+  status: "blocked",
+  blocked_reason: BLOCKED_REASON_ARCHIVE_ONLY,
+  archive: null,
+} as const;
+
+function archiveRow(rel_path: string): BundleDetectItem {
+  return makeBundle({
+    key: rel_path,
+    rel_path,
+    status: "blocked",
+    blocked_reason: BLOCKED_REASON_ARCHIVE_ONLY,
+    archive: null,
+  });
+}
+
+describe("the archive vocabulary is the generated table's, not a literal", () => {
+  it("gives every archive suffix the extract door the operator's row needs", () => {
+    // The five library archives plus the zip: the whole `archive` role of
+    // `lib/extensionTable`, in one table-driven line, so the next format the
+    // reader learns cannot be forgotten here.
+    for (const suffix of ["7z", "rar", "tar", "gz", "tgz", "zip"]) {
+      const row = archiveRow(`import/Cast N Play/Bandits.${suffix}`);
+      expect(isArchiveOnly(row), `.${suffix} is an archive`).toBe(true);
+      expect(extractPathFor(row)).toBe(row.rel_path);
+      expect(blockedReasonLabel(row)).toBe(BLOCKED_REASON_LABELS.archive_only);
+    }
+  });
+
+  it("keeps a non-archive key outside the class", () => {
+    // Nothing about the new rule may mint a door for a key that is not an
+    // archive: an `archive_only` directory with no twin still has none.
+    const directory = makeBundle({
+      key: "import/Cast N Play/Bandits",
+      rel_path: "import/Cast N Play/Bandits",
+      status: "blocked",
+      blocked_reason: BLOCKED_REASON_ARCHIVE_ONLY,
+      archive: null,
+    });
+    expect(isArchiveOnly(directory)).toBe(false);
+    expect(extractPathFor(directory)).toBeNull();
+    expect(blockedReasonLabel(directory)).toBe(ARCHIVE_ONLY_FOLDER_LABEL);
+    // A file literally named `.zip` has a name, not a suffix.
+    expect(isArchiveOnly(archiveRow("import/.zip"))).toBe(false);
+  });
+});
+
+describe("isArchiveKeyedRow", () => {
+  it("recognises a row the server called archive_only but whose suffix it dropped", () => {
+    // THE BUG: the row is a `.7z` and the server's own `archive: null` shape
+    // covers it, so nothing but the suffix answers "is this an archive?".
+    const row = makeBundle(OPERATOR_ARCHIVE_ROW);
+    expect(isArchiveKeyedRow(row)).toBe(true);
+  });
+
+  it("answers for a blocked reason the client has never heard of, and for none", () => {
+    // The rule is about the KEY: a newer server's reason is not a folder claim,
+    // and a row with no reason has made no claim at all.
+    expect(isArchiveKeyedRow(makeBundle({ ...OPERATOR_ARCHIVE_ROW, blocked_reason: "quantum_flux" }))).toBe(true);
+    expect(isArchiveKeyedRow(makeBundle({ ...OPERATOR_ARCHIVE_ROW, blocked_reason: null }))).toBe(true);
+  });
+
+  it("refuses a non-archive key and a key with no suffix", () => {
+    expect(isArchiveKeyedRow(makeBundle())).toBe(false);
+    expect(
+      isArchiveKeyedRow(
+        makeBundle({ rel_path: "import/Cast N Play/Bandits", status: "blocked", blocked_reason: "not_scanned" }),
+      ),
+    ).toBe(false);
+    expect(
+      isArchiveKeyedRow(makeBundle({ rel_path: "import/.7z", status: "blocked", blocked_reason: "not_scanned" })),
+    ).toBe(false);
+  });
+
+  it("refuses a row whose archive twin is attached, because its key is a FOLDER", () => {
+    // The twin field's one meaning: "the archive of this DIRECTORY bundle". A
+    // directory named `x.7z` with a twin is still a directory.
+    const pairOnly = makeBundle({
+      rel_path: "import/Cast N Play/Bandits.7z",
+      status: "blocked",
+      blocked_reason: BLOCKED_REASON_ARCHIVE_ONLY,
+      archive: { rel_path: "import/Cast N Play/Bandits.zip", twin_verified: true },
+    });
+    expect(isArchiveKeyedRow(pairOnly)).toBe(false);
+  });
+
+  it("refuses an unresolved directory, which keeps its storage scan", () => {
+    const unresolved = makeBundle({
+      rel_path: "import/Cast N Play/Bandits.7z",
+      status: "blocked",
+      blocked_reason: BLOCKED_REASON_UNRESOLVED,
+    });
+    expect(isArchiveKeyedRow(unresolved)).toBe(false);
+    expect(needsStorageScan(unresolved)).toBe(true);
+  });
+
+  it("is a display rule only: it mints no write target", () => {
+    // The row's own refusal reason is not `archive_only`, so the door stays shut
+    // even though the key is an archive. A heuristic must never become an
+    // extraction target.
+    const row = makeBundle({
+      rel_path: "import/Cast N Play/Bandits.7z",
+      status: "blocked",
+      blocked_reason: "not_scanned",
+    });
+    expect(isArchiveKeyedRow(row)).toBe(true);
+    expect(extractPathFor(row)).toBeNull();
+    expect(isArchiveOnly(row)).toBe(false);
+    expect(canExtractAndCreate(row)).toBe(false);
+  });
+});

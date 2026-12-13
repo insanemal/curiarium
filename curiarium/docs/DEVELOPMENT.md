@@ -424,10 +424,14 @@ replay needs the mounted library, so it is unchanged.
 
 Host development needs `bsdtar` (Debian/Ubuntu: `apt install libarchive-tools`) for
 `.7z`/`.rar` fixtures and real-archive work. The `.7z` reader falls back to the
-pip-installed `py7zr`, but `.rar` has no fallback, so a host without libarchive
-records `no-backend` for RAR rather than failing. The API image ships
-`libarchive-tools` in its `base` stage, next to `git`, so the test stages see it
-(`curiarium/api/tests/test_archive_readers_image.py`).
+pip-installed `py7zr`, but `py7zr` can only LIST and read one member into memory:
+it cannot stream an extract, so a py7zr-only host has no `.7z` door, records
+`no-backend` for it and still boots and still declares the format. `bsdtar` is what
+makes `.7z`/`.rar` EXTRACTABLE as well as readable, and `.rar` has no fallback at
+all. A plain single-file `.gz` that is not a tar is refused as `unreadable` rather
+than guessed at: it was never a container this library could unpack. The API image
+ships `libarchive-tools` in its `base` stage, next to `git`, so the test stages see
+it (`curiarium/api/tests/test_archive_readers_image.py`).
 
 The engine's `MODEL_EXTS` used to be a DELIBERATE superset of the API's table: a
 proposal may name a payload no importer accepts, which is what these proposals
@@ -437,15 +441,23 @@ are both projections of `curiarium/api/extension_policy.py`. `check_model_table.
 is still not pointed at `proposal_engine.MODEL_EXTS` - that script pins the
 vocabulary, the generated web artifact and the absence of a second hand-written
 copy - so the equality lives in the test
-(`curiarium/api/tests/test_extension_vocabulary.py`) beside the sentence that a
-new format is one row in `extension_policy.py` and nothing else. `MODEL_EXTS` is
+(`curiarium/api/tests/test_extension_vocabulary.py`). That sentence - a new format
+is one row in `extension_policy.py` and nothing else - is true only for a format
+whose DRIVER already exists. When no existing driver can open it - the archive
+case - the row is the first of six things: a driver ID, an ORDERED backend list, a
+row in `ARCHIVE_BACKEND_CAPABILITIES` saying whether each backend can `list` and
+`stream`, an implementation behind `proposal_engine.open_archive` and
+`open_archive_stream`, and the extract door's own backend, because every format
+this host can read is not automatically one it can extract.
+`curiarium/docs/adr/0020-archive-drivers-and-backends.md` is the long form of that
+recipe. `MODEL_EXTS` is
 no longer where an engine-only suffix is expressed: `viewer`, `cover_preview`,
 `thumb` and `inline` are the capability flags, and a suffix can be importable,
 counted a model and drawable by none of them.
 
 Since `Mf-1agz` the engine is also the ONLY thing that ranks the review queue:
 `bundle_detect` is deleted, `bundle_service` asks `proposal_engine.propose()` about
-every row (folder or `.zip`) and serves its option list as `matches`, and the
+every row (folder or archive) and serves its option list as `matches`, and the
 invariant is pinned by `curiarium/api/tests/test_bundle_report_engine.py` - for
 every synthetic row the report's recommendation must equal
 `propose(...)[0].shape`, with `engine:<shape>` as every match's rule. Three things
@@ -573,25 +585,29 @@ sibling count alone is how `Orkaz Boss Rider` (3 siblings, no maker) becomes a
 top-level folder.
 
 Archive work is TWO mechanisms, deliberately separate. The CONTENT CENSUS is cheap
-and total: it opens every `.zip` at the row's or container's own level and reads the
-CENTRAL DIRECTORY only - no member is decompressed, nothing is parsed - so the report
-can say what a container actually holds. `.7z`, `.rar`, `.tar`, `.gz` and `.tgz` are
-never opened (there is no stdlib reader and no new dependency is allowed) and are
-recorded `format-unread` per archive with their count, so a container whose `models`
-is 0 can print `unread` right beside the zero: a measurement gap must never read as
-measured emptiness. The census must NOT feed `facts.models` or the detect stamp. The
-RECORDED DOCUMENT HARVEST is expensive and lazy: one level only, filename-ranked
-(`instr`/`readme`/`licen`/`manual` first, then PDFs, then short names), at most 12
-documents per row and 24 candidates per archive, 48 pages per PDF
+and total: it opens every archive at the row's or container's own level through
+`open_archive()` and reads the MEMBER LISTING only - no member is decompressed,
+nothing is parsed - so the report can say what a container actually holds. The
+backend is whatever this host has for the format, so `.zip` is read from its
+central directory, `.tar`/`.tgz`/`.gz` through `tarfile`, and `.7z`/`.rar` through
+`bsdtar` (with the pip-installed `py7zr` as the `.7z` fallback). A host with no
+reader for a format records `no-backend` per archive with its count, so a container
+whose `models` is 0 can print the reason right beside the zero: a measurement gap
+must never read as measured emptiness. `format-unread` survives in the recorded
+vocabulary and is no longer produced. The census must NOT feed `facts.models` or the
+detect stamp. The RECORDED DOCUMENT HARVEST is expensive and lazy: one level only,
+filename-ranked (`instr`/`readme`/`licen`/`manual` first, then PDFs, then short
+names), at most 12 documents per row and 24 candidates per archive, 48 pages per PDF
 (`PLACEMENT_MAKER_PDF_PAGES`, INDEPENDENT of and not alongside `PDF_MAX_PAGES == 4`),
-16 MiB per member, `io.BytesIO` only and nothing extracted to disk. Every member read
-is recorded with what it cost, and a skipped member says why. The measured yield of a
-`.7z` is zero and the live `.7z` containers are already `ancestor-maker` with 0
-moves, which is why that format is reported and never opened.
+16 MiB per member in memory and a member up to 64 MiB spilled to the curator's
+scratch directory instead of held whole (`Mf-s1e4`). Every member read is recorded
+with what it cost, and a skipped member says why. The measured yield of a `.7z` is
+zero and the live `.7z` containers are already `ancestor-maker` with 0 moves, which
+is why that format was reported and never opened before `Mf-s1e4` gave it a reader.
 
 The policy is TWO PASSES. Pass 1 walks once, builds one vocabulary, measures every
 row and decides with NO archive evidence. Pass 2 harvests only the rows that landed
-on `site`, `top-level` or `system-hold` AND own a `.zip`; rows already placed by an
+on `site`, `top-level` or `system-hold` AND own an archive; rows already placed by an
 ancestor, a document, a name or a creator pay NOTHING for evidence they do not need.
 The makers those documents named become `documented`, the vocabulary is rebuilt with
 it, and every row is re-decided when that changes anything (or only the harvested
@@ -967,7 +983,7 @@ fixture.
 
 **Archive rows are not a special case, they are a consequence.** `propose_archive`
 never assigns a band, so every archive option keeps the `Option` default `low`.
-AUTO therefore never runs on a `.zip`; its door stays the `extract` operation,
+AUTO therefore never runs on an archive; its door stays the `extract` operation,
 and the `create-project` plan refuses an archive row with `archive_only` - the
 honest reading of that, and nobody should "fix" it by inventing a band in the
 client.

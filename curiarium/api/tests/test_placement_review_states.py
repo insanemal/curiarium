@@ -350,11 +350,15 @@ def test_every_refusal_rule_is_classified_deliberately() -> None:
 
     The set is deliberately exhaustive against `bundle_service.REFUSAL_RULES`, so
     a rule added there without a decision here is a red rather than a row that
-    lands in the wrong state. The two exclusions are the two the states name.
+    lands in the wrong state. The three exclusions are the readings the states
+    name: `truncated` is not a state of its own, and the TWO readings that are
+    real faults - `unreadable-archive` and `no-backend` - are answered by
+    `STATE_UNREADABLE`, so neither may be listed as a non-candidate.
     """
     deliberately_excluded = {
         bundle_service.REFUSAL_TRUNCATED,
         bundle_service.REFUSAL_UNREADABLE_ARCHIVE,
+        bundle_service.REFUSAL_NO_BACKEND,
     }
 
     assert deliberately_excluded - placement_service.NOT_CANDIDATE_READINGS == deliberately_excluded
@@ -362,6 +366,35 @@ def test_every_refusal_rule_is_classified_deliberately() -> None:
         placement_service.NOT_CANDIDATE_READINGS | deliberately_excluded
         == bundle_service.REFUSAL_RULES
     ), "a refusal rule this module has not classified"
+
+
+def test_a_no_backend_archive_row_is_a_fault_with_its_own_sentence(storage: Path) -> None:
+    """A `.7z` this host cannot extract is UNREADABLE, not a non-candidate.
+
+    The pass records `no-backend` on a row the library really holds; the host is
+    what is missing the tool. Mutation: drop the `no-backend` arm (or put the
+    reading in `NOT_CANDIDATE_READINGS`) and the row is served as
+    `not-candidate` - the review then claims the library never meant to read an
+    archive it is holding, and the operator is never told to install a backend.
+    The two faults must also stay distinguishable: their sentences differ.
+    """
+    plant("import/Vault.7z", reading=bundle_service.REFUSAL_NO_BACKEND, kind="archive")
+    plant("import/Broken.zip", reading=bundle_service.REFUSAL_UNREADABLE_ARCHIVE, kind="archive")
+
+    with Session(engine) as session:
+        answers = placement_service.decisions(session)
+
+    missing_tool = answers["import/Vault.7z"]
+    broken_bytes = answers["import/Broken.zip"]
+
+    for answer in (missing_tool, broken_bytes):
+        assert answer.state == placement_service.STATE_UNREADABLE, answer
+        assert answer.error, f"{answer.path} is a fault and must say why"
+    assert missing_tool.state != placement_service.STATE_NOT_CANDIDATE
+    assert missing_tool.error != broken_bytes.error, (
+        "a fact about the host and a fact about the archive must not share a sentence"
+    )
+    assert "backend" in missing_tool.error.lower(), missing_tool.error
 
 
 def test_the_four_states_partition_the_cache(storage: Path) -> None:

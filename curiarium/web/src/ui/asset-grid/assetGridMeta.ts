@@ -7,7 +7,7 @@ import {
   listProjectAssets,
 } from "../../lib/api";
 import { isImageAsset } from "../../lib/assetKinds";
-import { VIEWER_EXTS, dotless } from "../../lib/extensionTable";
+import { ARCHIVE_SUFFIXES, VIEWER_EXTS, dotless } from "../../lib/extensionTable";
 import type { FolderPathSegment } from "../../lib/folderTree";
 import { colsForWidth } from "../../lib/virtualGrid";
 
@@ -75,6 +75,12 @@ export function extOf(name: string) {
 /** The suffixes the 3D viewer can load: the vocabulary's `viewer` capability. */
 export const MODEL_EXTS = new Set(dotless(VIEWER_EXTS));
 
+/** The vocabulary's `archive` role, dotless: the six containers the reader opens
+ *  (`7z`, `gz`, `rar`, `tar`, `tgz`, `zip`). Derived from the generated table so
+ *  an archive's own glyph cannot fall behind the formats the server can open - a
+ *  `.7z` reads as an archive here exactly as `classifyMemberRole` calls it one. */
+const ARCHIVE_EXTS = new Set(dotless(ARCHIVE_SUFFIXES));
+
 /** A LightBurn PREVIEW affordance, not a vocabulary capability: `.lbrn`/`.lbrn2`
  *  are role-`model` rows with no `viewer`/`cover_preview` flag, and this set
  *  exists so the tile can say a render is pending. Keep it literal; deriving it
@@ -123,7 +129,7 @@ export function previewTile(asset: Asset): PreviewTileSpec {
 function kindIcon(ext: string, couldHave: boolean): LucideIcon {
   if (MODEL_EXTS.has(ext) || LIGHTBURN_EXTS.has(ext)) return Box;
   if (couldHave) return Image;
-  if (ext === "zip") return Archive;
+  if (ARCHIVE_EXTS.has(ext)) return Archive;
   return ext ? FileText : File;
 }
 

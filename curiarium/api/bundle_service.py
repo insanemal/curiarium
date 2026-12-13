@@ -14,13 +14,14 @@ vocabulary, is stated once at ``_build_candidates``: walk top-down; a `leave` or
 split reading is a row and descent stops, because the split's children ARE the
 split. The app's ``import/`` area is transparent - it is the drop zone the import
 doors write into, so a row for it would offer the whole inbox and hide the
-products inside it. A ``.zip`` is a row of its own through
-``proposal_engine.measure_archive``/``propose_archive``, unless it is a duplicate,
-a member of an offered folder, or one of those folders' provenance.
+products inside it. An archive - any suffix in ``proposal_engine.ARCHIVE_EXTS`` -
+is a row of its own through ``proposal_engine.measure_archive``/``propose_archive``,
+unless it is a duplicate, a member of an offered folder, or one of those folders'
+provenance.
 
 **The report is recomputed from disk on every read.** There is no cache, no
 stored candidate table and no migration: a directory added by ``rsync``, a folder
-renamed by hand or a zip dropped next to its twin changes the very next
+renamed by hand or an archive dropped next to its twin changes the very next
 ``GET``/``build_report`` response. That is the whole reason detection can be
 trusted on a box someone else administers. The walk costs more than it used to -
 one engine measurement per row, and a bounded git probe inside the GET (below) -
@@ -35,16 +36,16 @@ This reverses Mf-yitm's ``probe_git=False`` default for the API on the record
 (ADR 0010, Decision 18 amendment); the bound is what keeps a hung checkout from
 costing a GET the engine's own 120 s budget.
 
-**The folder is the truth; a twin zip is provenance only.** When a directory and
-a ``<name>.zip`` sit side by side, the directory is the bundle and the archive
-attaches no files. ``twin_verified`` says what the pairing evidence is: for a stem
+**The folder is the truth; a twin archive is provenance only.** When a directory and
+an archive named after it sit side by side, the directory is the bundle and the
+archive attaches no files. ``twin_verified`` says what the pairing evidence is: for a stem
 twin it is the names-only comparison (the operator paired them, so a mismatch is
 information rather than an assertion), and for an entry-root pairing it is a
 re-verified containment - a ``False`` there means the bytes changed since the
 scan. The one containment predicate for both routes is
 ``proposal_engine.archive_payload_contained``.
 
-**A nested archive is a member, never a candidate.** A ``.zip`` strictly below a
+**A nested archive is a member, never a candidate.** An archive strictly below a
 row belongs to that row (``file_utils.is_bundle_member``): it never becomes a
 second row, never pairs a sibling directory, and never supplies a model that would
 make the enclosing folder something else. Its central directory may still be
@@ -62,14 +63,23 @@ opened. The report never deletes, renames or moves anything: it only renders tex
 hides anything carrying ``existing_project_id`` behind its "show created" toggle
 (``ui/review/bundleRows.ts`` ``matchesVisibility``).
 
-A ``.zip`` row is always ``blocked``/``archive_only``, because creation happens
+An archive row is always ``blocked``/``archive_only``, because creation happens
 from registered assets and its door is extraction. That string is not a verdict -
 it is the NAME of the only door, and the client keys the Extract action off it
 (``extractPathFor``); whether that door is actionable comes from the engine, in
 ``matches[0].creatable``. The extraction/registration door used to be
 ``POST /import/archive`` (Mf-1zmd); it is the ``extract`` operation now (Mf-y2u3):
-it extracts the zip in place, its ``register`` step writes the rows, and the
+it extracts the archive in place, its ``register`` step writes the rows, and the
 folder it produced becomes a row of its own.
+
+**An archive row's only doors are extract-based, so a row exists only for a format
+this host can EXTRACT.** ``proposal_engine.archive_extractable`` asks whether a
+STREAMING backend is present - a different question from ``archive_peekable``,
+because a `.7z` on a host with `py7zr` and no `bsdtar` can be listed and cannot be
+streamed - so an archive no door could open is refused in the ledger as
+``no-backend``, naming the missing tool, rather than offered with a door that
+cannot run. Read vs extract is two questions, and this is the row-building half of
+that split.
 
 **Why ``_folder_index`` keys on ``Folder.storage_path``.** A bundle is only
 creatable when its directory is a *registered* directory, meaning a ``Folder``
@@ -163,10 +173,10 @@ TRANSPARENT_DIRS = frozenset({IMPORT_AREA})
 # to import in this folder itself, so the answer may be one of its children.
 DESCEND_SHAPES = frozenset({"leave", "archive-only"})
 # The shapes a create can enact, split by row kind. A directory row is creatable
-# exactly when the engine reads it as one project (`one-project`/`git-project`); a
-# `.zip` row exactly when the archive engine reads it as something to unpack. A
+# exactly when the engine reads it as one project (`one-project`/`git-project`); an
+# archive row exactly when the archive engine reads it as something to unpack. A
 # split, an `add-to-project` or an `archive-leave` is an honest offer the create
-# path refuses with `needs-arrange` (or, for the zip, the Extract door).
+# path refuses with `needs-arrange` (or, for an archive, the Extract door).
 DIRECTORY_CREATABLE_SHAPES = frozenset(proposal_engine.ONE_PROJECT_SHAPES)
 ARCHIVE_CREATABLE_SHAPES = frozenset({"archive-project", "archive-split"})
 # The shapes AUTO runs on: small, explicit, and only the two the create door can
@@ -190,7 +200,7 @@ MAX_SCAN_ENTRIES = 200_000
 # that needs every row (a create pass) asks for more than the walk can produce.
 DEFAULT_LIMIT = 200
 # Duplicate detection reads an archive in bounded chunks, never one whole file
-# into memory: a multi-gigabyte zip is hashed at this cost, not doubled.
+# into memory: a multi-gigabyte archive is hashed at this cost, not doubled.
 HASH_CHUNK_BYTES = 1024 * 1024
 # One enrich request names a working set, not a library: every key is a page
 # fetch, so the click is bounded the way a dismiss batch is.
@@ -257,12 +267,17 @@ REFUSAL_NESTED_MEMBER = "nested-member"
 REFUSAL_TWIN_CONSUMED = "twin-consumed"
 REFUSAL_TWIN_UNVERIFIED = "twin-unverified"
 REFUSAL_UNREADABLE_ARCHIVE = "unreadable-archive"
+# A format this HOST has no STREAMING backend for. That is a fact about the host,
+# not about the archive, so it must never read as `unreadable-archive` and must
+# never read as absent: the word is the engine's own `no-backend` from
+# `_HARVEST_SKIPS`, reused rather than invented.
+REFUSAL_NO_BACKEND = "no-backend"
 REFUSAL_MEMBER_OF_BUNDLE = "member-of-bundle"
 # The engine's own no-row readings, used verbatim so the ledger and the ranking
 # speak one vocabulary: nothing to import here. `leave` is what a folder answers
 # when it holds neither models nor archives; `archive-only` is what it answers when
-# it holds archives and no models (its zips are their own rows); `archive-leave` is
-# the archive engine's word for a `.zip` with nothing unpackable inside it.
+# it holds archives and no models (its archives are their own rows); `archive-leave`
+# is the archive engine's word for an archive with nothing unpackable inside it.
 REFUSAL_LEAVE = "leave"
 REFUSAL_ARCHIVE_ONLY = "archive-only"
 REFUSAL_ARCHIVE_LEAVE = "archive-leave"
@@ -281,6 +296,7 @@ REFUSAL_RULES = frozenset(
         REFUSAL_TWIN_CONSUMED,
         REFUSAL_TWIN_UNVERIFIED,
         REFUSAL_UNREADABLE_ARCHIVE,
+        REFUSAL_NO_BACKEND,
         REFUSAL_MEMBER_OF_BUNDLE,
         REFUSAL_LEAVE,
         REFUSAL_ARCHIVE_ONLY,
@@ -293,7 +309,7 @@ REFUSAL_RULES = frozenset(
 
 @dataclass(frozen=True)
 class BundleCandidate:
-    """One row: a folder or a `.zip`, and the engine's own reading of it.
+    """One row: a folder or an archive, and the engine's own reading of it.
 
     Since Mf-1agz the ENGINE decides which paths are rows and what each row
     recommends; this service only resolves a row against the database, renders it
@@ -306,7 +322,7 @@ class BundleCandidate:
     against). ``files`` is the row's OWN subtree listing at scan time -
     bundle-relative ``(path, size)`` - captured by the walk that already had it, so
     twin verification and the create's ownership question never re-read the disk.
-    ``archive_path``/``entry_root`` name the `.zip` that is this folder's
+    ``archive_path``/``entry_root`` name the archive that is this folder's
     provenance, and which pairing route found it.
     """
 
@@ -461,16 +477,17 @@ def _walk_tree(root: Path) -> Tuple[Dict[str, List[Tuple[str, int]]], Dict[str, 
 #
 #   * a `leave` reading (nothing to import here) descends: the answer may be one of
 #     the children. An `archive-only` reading - no models, but archives - descends
-#     for the same reason: the zips below it are their own rows.
+#     for the same reason: the archives below it are their own rows.
 #   * a CLAIMING reading (`one-project`/`git-project`/`add-to-project`) is a row and
 #     descent STOPS: the folder is the product, and its children are parts of it.
 #   * a SPLIT reading (`split-top-folders`/`split-model-folders`) is a row and
 #     descent stops too: the split's children ARE the split, so a row per child
 #     would offer the same files twice.
 #   * the app's `import/` area is transparent: never a row, never absorbing.
-#   * a `.zip` is a row of its own through `measure_archive`/`propose_archive`,
-#     unless it is a duplicate, a member of an offered folder, or one of those
-#     folders' provenance (the twin).
+#   * an archive of ANY declared suffix is a row of its own through
+#     `measure_archive`/`propose_archive`, unless it is a duplicate, a member of an
+#     offered folder, or one of those folders' provenance (the twin), or its format
+#     has no extract door on this host.
 #
 # Measured over the live tree: 175 rows (154 one-project, 5 split, 16 zip). The
 # derivation, the row-level before/after and the 73 dropped members are recorded in
@@ -560,21 +577,35 @@ def _directory_rows(
 def _archive_row(
     root: Path, rel_path: str, refusals: Dict[str, str], *, scope: str
 ) -> Optional[BundleCandidate]:
-    """One `.zip` as its own row, through the archive engine.
+    """One archive of any declared suffix as its own row, through the archive engine.
 
-    An unreadable archive is named, never an exception on a read route. A zip the
-    archive engine reads as `archive-leave` (nothing inside) is refused with that
-    word: there is no project to make from it.
+    Gated on a door this host can actually RUN, because an archive row's only doors
+    are extract-based. Two refusals are therefore DIFFERENT facts and are named
+    apart: ``no-backend`` when this host has no streaming backend for the format
+    (``archive_extractable``; the row is never offered, because a door that cannot
+    run is not a door), and ``unreadable-archive`` when a backend exists and the
+    bytes will not open. An archive the engine reads as `archive-leave` (nothing
+    inside) is refused with that word: there is no project to make from it.
     """
-    zip_path = Path(root) / rel_path
+    archive_path = Path(root) / rel_path
+    ext = _suffix(rel_path)
+    if not proposal_engine.archive_extractable(ext):
+        _refuse(refusals, rel_path, REFUSAL_NO_BACKEND)
+        return None
     try:
-        zip_service.list_zip_entries(zip_path)
-    except (BadZipFile, OSError):
-        _refuse(refusals, rel_path, REFUSAL_UNREADABLE_ARCHIVE)
+        # Opening WARMES the listing (`open_archive` lists on open), so this is one
+        # open rather than a probe and then a parse of the same bytes.
+        proposal_engine.open_archive(str(archive_path)).close()
+    except proposal_engine.ArchiveReadError as error:
+        _refuse(
+            refusals,
+            rel_path,
+            REFUSAL_NO_BACKEND if error.reason == "no-backend" else REFUSAL_UNREADABLE_ARCHIVE,
+        )
         return None
     library, _tunables = vocabulary_service.current()
     facts = proposal_engine.measure_archive(
-        str(zip_path), _row_rel(scope, rel_path), library=library
+        str(archive_path), _row_rel(scope, rel_path), library=library
     )
     options, _reasons = proposal_engine.propose_archive(facts)
     top = options[0] if options else None
@@ -587,7 +618,7 @@ def _archive_row(
 
 
 def _attach_archive(
-    candidate: BundleCandidate, zip_rel: str, *, entry_root: Optional[str]
+    candidate: BundleCandidate, archive_rel: str, *, entry_root: Optional[str]
 ) -> BundleCandidate:
     """One row's provenance archive: the shortest name wins, deterministically.
 
@@ -598,7 +629,7 @@ def _attach_archive(
     pairs: List[Tuple[str, Optional[str]]] = []
     if candidate.archive_path:
         pairs.append((candidate.archive_path, candidate.entry_root))
-    pairs.append((zip_rel, entry_root))
+    pairs.append((archive_rel, entry_root))
     archive_path, chosen_root = _paired_archive(pairs)
     return replace(candidate, archive_path=archive_path, entry_root=chosen_root)
 
@@ -632,13 +663,13 @@ def _build_candidates(
     by_key: Dict[str, BundleCandidate] = {candidate.key: candidate for candidate in rows}
     offered_dirs = frozenset(by_key)
     archives: List[BundleCandidate] = []
-    for rel_path in sorted(_zip_files(files_by_dir), key=lambda item: (item.casefold(), item)):
+    for rel_path in sorted(_archive_files(files_by_dir), key=lambda item: (item.casefold(), item)):
         if rel_path in suppressed:
             _refuse(refusals, rel_path, REFUSAL_DUPLICATE)
             continue
         if file_utils.is_bundle_member(rel_path, offered_dirs):
-            # A zip strictly below a row is a supporting file of that row: never a
-            # second row and never a pairing (the nested-member rule, Mf-74x5).
+            # An archive strictly below a row is a supporting file of that row:
+            # never a second row and never a pairing (the nested-member rule, Mf-74x5).
             _refuse(refusals, rel_path, REFUSAL_NESTED_MEMBER)
             continue
         twin = _twin_directory(rel_path, dirs_by_parent)
@@ -761,7 +792,7 @@ def _reconcile_refusals(
     offered_keys = {candidate.key for candidate in candidates}
     offered_dirs = {candidate.key for candidate in candidates if not candidate.is_archive}
     attached = {candidate.archive_path for candidate in candidates if candidate.archive_path}
-    all_zips = set(_zip_files(files_by_dir))
+    all_archives = set(_archive_files(files_by_dir))
     # Every strict ancestor of every row, computed once: "does this folder hold a
     # row" is then a set membership rather than a prefix scan per directory.
     ancestors: set = set()
@@ -771,7 +802,7 @@ def _reconcile_refusals(
             ancestors.add(parent)
             parent = _parent(parent)
 
-    for rel_path in all_zips:
+    for rel_path in all_archives:
         if rel_path in offered_keys:
             refusals.pop(rel_path, None)
         elif rel_path in nested:
@@ -782,7 +813,7 @@ def _reconcile_refusals(
             refusals[rel_path] = REFUSAL_TWIN_CONSUMED
 
     for rel_path in sorted(files_by_dir, key=lambda item: (item.casefold(), item)):
-        if not rel_path or rel_path in all_zips:
+        if not rel_path or rel_path in all_archives:
             continue
         if rel_path in offered_keys:
             refusals.pop(rel_path, None)
@@ -800,7 +831,7 @@ def _reconcile_refusals(
         BundleRefusal(
             rel_path=rel_path,
             rule=refusals[rel_path],
-            kind="archive" if rel_path in all_zips else "directory",
+            kind="archive" if rel_path in all_archives else "directory",
         )
         for rel_path in sorted(refusals, key=lambda path: (path.casefold(), path))
     )
@@ -816,18 +847,24 @@ def iter_bundle_candidates(root: Path) -> Tuple[List[BundleCandidate], bool]:
     return scan.candidates, scan.truncated
 
 
-def _zip_entries(files_by_dir: Mapping[str, Sequence[Tuple[str, int]]]) -> List[Tuple[str, int]]:
-    """Every archive in the walk as ``(storage-relative path, size)``."""
+def _archive_entries(files_by_dir: Mapping[str, Sequence[Tuple[str, int]]]) -> List[Tuple[str, int]]:
+    """Every archive in the walk as ``(storage-relative path, size)``.
+
+    Every archive, whatever its declared suffix: ``proposal_engine.ARCHIVE_EXTS``
+    is the one vocabulary, so a `.7z`, `.rar`, `.tar`, `.tgz` or `.gz` beside a
+    `.zip` is a member of the same class here. The only pass that narrows this to
+    ``.zip`` is ``duplicate_archives``, which says why it does.
+    """
     return [
         (f"{rel_dir}/{name}" if rel_dir else name, size)
         for rel_dir, files in files_by_dir.items()
         for name, size in files
-        if _suffix(name) == ".zip"
+        if _suffix(name) in proposal_engine.ARCHIVE_EXTS
     ]
 
 
-def _zip_files(files_by_dir: Mapping[str, Sequence[Tuple[str, int]]]) -> List[str]:
-    return [rel_path for rel_path, _size in _zip_entries(files_by_dir)]
+def _archive_files(files_by_dir: Mapping[str, Sequence[Tuple[str, int]]]) -> List[str]:
+    return [rel_path for rel_path, _size in _archive_entries(files_by_dir)]
 
 
 def _nested_archives(
@@ -844,7 +881,7 @@ def _nested_archives(
         return set()
     return {
         rel_path
-        for rel_path in _zip_files(files_by_dir)
+        for rel_path in _archive_files(files_by_dir)
         if file_utils.is_bundle_member(rel_path, bundle_dirs)
     }
 
@@ -858,9 +895,21 @@ def duplicate_archives(
     an archive whose size occurs once is never opened. The worst case is a library
     where every archive is the same size - then each archive is read exactly once,
     never more. An unreadable archive contributes no identity and no group.
+
+    ZIP-ONLY, deliberately and with its paired exemption stated: this is the LIVE
+    duplicate detector (sha256 over the file bytes) while
+    ``curator_pass._duplicate_groups`` is the CACHED one, keyed by
+    ``central_directory_digest`` - a zip-only concept. Making the two agree on a
+    non-zip archive would need a second digest design, which is not this slice, so
+    an identical `.7z` (or `.tar`, ...) twice is offered TWICE, on both paths.
     """
+    entries = [
+        (rel_path, size)
+        for rel_path, size in _archive_entries(files_by_dir)
+        if _suffix(rel_path) == ".zip"
+    ]
     identities: List[library_scan.ArchiveIdentity] = []
-    for size, paths in library_scan.equal_size_archive_groups(_zip_entries(files_by_dir)):
+    for size, paths in library_scan.equal_size_archive_groups(entries):
         for rel_path in paths:
             digest = _content_digest(Path(root) / rel_path)
             if digest is not None:
@@ -905,7 +954,7 @@ def _twin_archive(rel_dir: str, files_by_dir: Mapping[str, Sequence[Tuple[str, i
     parent = _parent(rel_dir)
     wanted = proposal_engine.twin_key(_basename(rel_dir))
     for name, _size in sorted(files_by_dir.get(parent, ())):
-        if _suffix(name) != ".zip":
+        if _suffix(name) not in proposal_engine.ARCHIVE_EXTS:
             continue
         if proposal_engine.twin_key(name) == wanted:
             return f"{parent}/{name}" if parent else name
@@ -928,10 +977,10 @@ def _entry_root_pair(
     (the name says nothing about which thing the archive holds), and any read
     failure is ``None`` - never an exception on a read route.
     """
-    zip_path = Path(root) / rel_path
+    archive_path = Path(root) / rel_path
     try:
-        entries = zip_service.list_zip_entries(zip_path)
-    except (BadZipFile, OSError):
+        entries = zip_service.list_archive_entries(archive_path)
+    except (proposal_engine.ArchiveReadError, BadZipFile, OSError):
         return None
     entry_root = proposal_engine.common_entry_root([str(entry["path"]) for entry in entries])
     if entry_root is None or file_utils.is_generic_container_root(entry_root):
@@ -945,13 +994,13 @@ def _entry_root_pair(
         row = rows_by_key.get(folder)
         if row is None:
             continue
-        if entry_root_verified(zip_path, entry_root, row.files):
+        if entry_root_verified(archive_path, entry_root, row.files):
             return folder, entry_root
     return None
 
 
 def _paired_archive(pairs: Sequence[Tuple[str, Optional[str]]]) -> Tuple[str, Optional[str]]:
-    """``(zip_rel, entry_root)`` to report for one directory.
+    """``(archive_rel, entry_root)`` to report for one directory.
 
     The shortest name wins, ties by (casefold, raw): a browser's `` (1)``
     duplicate convention only ever appends characters, so the shortest name is the
@@ -1337,23 +1386,23 @@ def _claimed_assets(
     return [asset for asset in assets if claims.get(asset.path, key) == key]
 
 
-def twin_verified(zip_path: Path, folder_files: Sequence[Tuple[str, int]]) -> bool:
+def twin_verified(archive_path: Path, folder_files: Sequence[Tuple[str, int]]) -> bool:
     """Whether the archive's entry basenames match the folder's, casefolded.
 
-    Names only: the archive attaches nothing, so this is a provenance remark, not
-    an integrity check. Any read failure is ``False`` - never an exception on a
-    read route.
+    Names only, whatever the archive's format: the archive attaches nothing, so
+    this is a provenance remark, not an integrity check. Any read failure is
+    ``False`` - never an exception on a read route.
     """
     try:
-        entries = zip_service.list_zip_entries(Path(zip_path))
-    except (BadZipFile, OSError):
+        entries = zip_service.list_archive_entries(Path(archive_path))
+    except (proposal_engine.ArchiveReadError, BadZipFile, OSError):
         return False
     archive_names = sorted({PurePath(entry["path"]).name.casefold() for entry in entries})
     folder_names = sorted({PurePath(rel_path).name.casefold() for rel_path, _size in folder_files})
     return archive_names == folder_names
 
 
-def _stem_pair_verified(zip_path: Path, folder_files: Sequence[Tuple[str, int]]) -> bool:
+def _stem_pair_verified(archive_path: Path, folder_files: Sequence[Tuple[str, int]]) -> bool:
     """Whether an archive verifies as the twin of the directory beside it.
 
     The operator's names agree, so they are not the evidence - the payload has to
@@ -1364,8 +1413,8 @@ def _stem_pair_verified(zip_path: Path, folder_files: Sequence[Tuple[str, int]])
     evidence and never an integrity claim. Any read failure is ``False``.
     """
     try:
-        entries = zip_service.list_zip_entries(Path(zip_path))
-    except (BadZipFile, OSError):
+        entries = zip_service.list_archive_entries(Path(archive_path))
+    except (proposal_engine.ArchiveReadError, BadZipFile, OSError):
         return False
     return proposal_engine.archive_payload_contained(
         ((str(entry["path"]), int(entry["size"])) for entry in entries),
@@ -1374,7 +1423,7 @@ def _stem_pair_verified(zip_path: Path, folder_files: Sequence[Tuple[str, int]])
 
 
 def entry_root_verified(
-    zip_path: Path,
+    archive_path: Path,
     entry_root: str,
     folder_files: Sequence[Tuple[str, int]],
 ) -> bool:
@@ -1383,13 +1432,13 @@ def entry_root_verified(
     Strict strip-and-compare on this route: the root was named before the check, so
     the caller already decided which wrapper to strip. Containment, not equality
     (a lived-in directory legitimately holds more than the archive that shipped
-    it), and declared size comes from the archive's header, so this decides which
-    directory an archive belongs to and is never an integrity claim. Any read
+    it), and declared size comes from the archive's own listing, so this decides
+    which directory an archive belongs to and is never an integrity claim. Any read
     failure is ``False`` - never an exception on a read route.
     """
     try:
-        entries = zip_service.list_zip_entries(Path(zip_path))
-    except (BadZipFile, OSError):
+        entries = zip_service.list_archive_entries(Path(archive_path))
+    except (proposal_engine.ArchiveReadError, BadZipFile, OSError):
         return False
     return proposal_engine.archive_payload_contained(
         ((str(entry["path"]), int(entry["size"])) for entry in entries),
@@ -1587,8 +1636,8 @@ def _without_owned_subtrees(
     built from a directory's folded subtree (``_subtree``): dropping the children
     outright would leave a project key reading zero models and offer a row that
     disagrees with the project it names. Archives are the exception - they are
-    dropped rather than folded in, so no ``.zip`` inside a project can ever reach
-    the pairing or zip-only passes as a candidate or a duplicate.
+    dropped rather than folded in, so no archive inside a project can ever reach
+    the pairing or archive passes as a candidate or a duplicate.
 
     A scope that sits at or below a project key (``"" in owned``) is entirely
     owned, so its walk is empty and the report answers no rows at all.
@@ -1604,7 +1653,7 @@ def _without_owned_subtrees(
             kept_files[rel_dir] = [
                 (rel_path, size)
                 for rel_path, size in folded.get(rel_dir, ())
-                if _suffix(rel_path) != ".zip"
+                if _suffix(rel_path) not in proposal_engine.ARCHIVE_EXTS
             ]
             continue
         kept_files[rel_dir] = list(files)
@@ -1775,7 +1824,7 @@ def cover_for_registered(
     a cover.
 
     This function IS the one rule both doors ask: the detection create path
-    through ``_cover``, and the zip-as-project door directly. ``allow_model_preview``
+    through ``_cover``, and the extract-and-create door directly. ``allow_model_preview``
     is the single knob a door may use to refuse the model leg; passing an empty
     ``cover_entry`` is how a door that ran no walk kills the unregistered leg by
     construction.
@@ -1807,8 +1856,8 @@ def _cover_entry(facts) -> Optional[str]:
 
     `Facts.cover` carries the reason beside the pick, and only the image reason is
     a face the report can name without a registered asset: the `model-preview` leg
-    is `cover_for_registered`'s own, applied to the registered rows, and a
-    `.zip`'s facts carry no cover at all.
+    is `cover_for_registered`'s own, applied to the registered rows, and an
+    archive's facts carry no cover at all.
     """
     cover = getattr(facts, "cover", None) or {}
     chosen = cover.get("chosen") or {}
@@ -1873,9 +1922,9 @@ def _claim_owners(candidates: Sequence[BundleCandidate], *, scope: str) -> Dict[
       the map is silent about stays with the row that named it instead of going to
       nobody.
 
-    ``is_archive`` rows are skipped: no registered file can live under a
-    ``<x>.zip/`` prefix, so an archive row is never an owner - it is only ever
-    provenance, and letting one claim a path would make the real row read
+    ``is_archive`` rows are skipped: no registered file can live under an
+    archive's own path as a prefix, so an archive row is never an owner - it is
+    only ever provenance, and letting one claim a path would make the real row read
     ``not_scanned``.
     """
     claims: Dict[str, str] = {}
@@ -1965,7 +2014,7 @@ def _systems_suggestions(facts) -> List[dict]:
 
 
 def _provenance_out(facts) -> Optional[dict]:
-    """The engine's provider-URL ledger, or None for a `.zip`'s facts."""
+    """The engine's provider-URL ledger, or None for an archive's facts."""
     prov = getattr(facts, "provenance", None)
     if not isinstance(prov, dict):
         return None
@@ -2025,13 +2074,13 @@ def _row_facts(candidate: BundleCandidate) -> dict:
     """The display fields a row renders, read off the engine's fact sheet.
 
     A directory's facts are ``proposal_engine.Facts`` (metadata, provenance,
-    groups, twin, cover); a `.zip`'s are ``ArchiveFacts``, which measures the
+    groups, twin, cover); an archive's are ``ArchiveFacts``, which measures the
     archive's payload and nothing else - so an archive row's title is the product
     name its filename carries and its other fields are honestly empty.
     """
     # `ArchiveFacts` carries no fact sheet, so its fields read as absent rather than
     # needing a branch: the only difference the caller sees is the name the fallback
-    # uses (the zip's stem, not the directory's).
+    # uses (the archive's stem, not the directory's).
     metadata = getattr(candidate.facts, "metadata", {}) or {}
     name = Path(candidate.rel).stem if candidate.is_archive else _basename(candidate.rel)
     title = _metadata_value(metadata, "title") or proposal_engine.product_title(
@@ -2072,7 +2121,7 @@ def _match_row(option: proposal_engine.Option, candidate: BundleCandidate) -> di
         "image_count": int(facts.images),
         "text_count": int(facts.docs),
         "other_count": int(facts.others),
-        # An archive's facts carry no groups: its payload is one thing inside a zip.
+        # An archive's facts carry no groups: its payload is one thing inside it.
         "groups": [] if candidate.is_archive else wire_groups(facts.groups),
         "note": note,
         "creatable": creatable,
@@ -2123,8 +2172,8 @@ def _report_row(
         status, blocked_reason = READY, None
     elif candidate.is_archive:
         # The Extract door (``ui/review/bundleRows.ts`` ``extractPathFor``) opens only
-        # on ``blocked_reason === "archive_only"``, so a zip row keeps that value as
-        # the NAME of its one door. What the engine recommends decides whether that
+        # on ``blocked_reason === "archive_only"``, so an archive row keeps that value
+        # as the NAME of its one door. What the engine recommends decides whether that
         # door is actionable, and that is ``matches[0].creatable`` - never this field.
         status, blocked_reason = BLOCKED, ARCHIVE_ONLY
     elif key.casefold() not in folders:
@@ -3132,7 +3181,7 @@ def resolve_create(
         return CreateResolution(key=key, refusal=cover_refusal)
     # ``blocked`` still means database readiness (Mf-um7x) and the Extract door
     # still keys on ``archive_only`` - but a shape or scan mismatch is not a
-    # refusal. A `.zip` row is blocked/archive_only because its only door is
+    # refusal. An archive row is blocked/archive_only because its only door is
     # Extract: the create was never going to make a project from an archive.
     if row["blocked_reason"] == ARCHIVE_ONLY:
         return CreateResolution(key=key, refusal=row["blocked_reason"] or ARCHIVE_ONLY)
@@ -3327,7 +3376,7 @@ def resolve_create(
         # One dedupe, one write, one transaction. The primitive asks
         # `find_existing_project` with the identities THIS door holds - the bundle
         # key, the twin archive this row pairs with (so a project the Extract door
-        # already made from that `.zip` is seen from here), the vendor URL and the
+        # already made from that archive is seen from here), the vendor URL and the
         # name - and then writes the project and every member in the SAME commit.
         dedupe=project_create_service.Dedupe(
             key=key,

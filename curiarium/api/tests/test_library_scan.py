@@ -1839,6 +1839,12 @@ def test_the_suffix_tables_are_the_shared_ones() -> None:
         ("part.step", library_scan.MODEL),
         ("bundle.zip", library_scan.ARCHIVE),
         ("bundle.ZIP", library_scan.ARCHIVE),
+        ("bundle.7z", library_scan.ARCHIVE),
+        ("bundle.7Z", library_scan.ARCHIVE),
+        ("bundle.rar", library_scan.ARCHIVE),
+        ("bundle.tar", library_scan.ARCHIVE),
+        ("bundle.gz", library_scan.ARCHIVE),
+        ("bundle.tgz", library_scan.ARCHIVE),
         ("notes.txt", library_scan.TEXT),
         ("guide.md", library_scan.TEXT),
         ("manual.pdf", library_scan.TEXT),
@@ -1847,12 +1853,29 @@ def test_the_suffix_tables_are_the_shared_ones() -> None:
         ("preview.PNG", library_scan.IMAGE),
         ("preview.webp", library_scan.IMAGE),
         ("README", library_scan.OTHER),
-        ("archive.7z", library_scan.OTHER),
         ("", library_scan.OTHER),
     ],
 )
 def test_classify_entry_reads_the_suffix_only(rel_path: str, role: str) -> None:
     assert library_scan.classify_entry(rel_path, 0) == role
+
+
+def test_the_archive_role_is_the_declared_vocabulary_not_the_one_zip() -> None:
+    """A `.7z`/`.rar`/`.tar`/`.gz`/`.tgz` is an ARCHIVE member exactly as a `.zip` is.
+
+    Mutation: keep `suffix == ".zip"` in `classify_entry` and every non-zip archive
+    the engine has read since 6.17.0 is counted as `other` - a `.7z` is then not
+    census-visible, and a bundle holding one loses it from its role tally. Whether
+    THIS host can open the format is a reader question, never a role question.
+    """
+    assert library_scan.ARCHIVE_SUFFIXES == policy.ARCHIVE_SUFFIXES
+    for suffix in (".zip", ".7z", ".rar", ".tar", ".gz", ".tgz"):
+        assert library_scan.classify_entry(f"bundle{suffix}", 0) == library_scan.ARCHIVE, suffix
+    # The neighbours are untouched: a suffix outside the archive role keeps its own.
+    assert library_scan.classify_entry("part.stl", 0) == library_scan.MODEL
+    assert library_scan.classify_entry("preview.png", 0) == library_scan.IMAGE
+    assert library_scan.classify_entry("notes.txt", 0) == library_scan.TEXT
+    assert library_scan.classify_entry("part.stlbak", 0) == library_scan.OTHER
 
 
 def test_display_name_strips_the_ordinal_and_the_underscores() -> None:

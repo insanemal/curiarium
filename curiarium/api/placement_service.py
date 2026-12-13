@@ -37,9 +37,9 @@ import vocabulary_service
 # What a cached row with no usable facts actually is. Four states, and only the
 # last is a fault: a row inside its own bundle's tree is not a placement
 # candidate at all, a row the pass never measured (or cut off at a budget) is
-# waiting for a pass, and only a stored payload this module cannot read is
-# broken. `operations_service` owns every sentence; these names are the
-# discriminator it branches on.
+# waiting for a pass, and a stored payload this module cannot read - or an archive
+# this host has no tool to open - is broken. `operations_service` owns every
+# sentence; these names are the discriminator it branches on.
 STATE_DECIDED = "decided"
 STATE_NOT_CANDIDATE = "not-candidate"
 STATE_NEVER_MEASURED = "never-measured"
@@ -49,7 +49,9 @@ STATE_UNREADABLE = "unreadable"
 # candidate: a member of a bundle's tree, a nested duplicate, a container rule
 # row, the app's own drop zone, and the archive shapes whose zips are their own
 # rows. `truncated` is NOT here (the pass stopped before measuring) and neither
-# is `unreadable-archive` (the one reading that is a real fault).
+# are the TWO readings that are real faults: `unreadable-archive` (a backend
+# exists and the bytes will not open) and `no-backend` (an archive this library
+# holds that no installed tool can extract).
 NOT_CANDIDATE_READINGS = frozenset(
     {
         bundle_service.REFUSAL_MEMBER_OF_BUNDLE,
@@ -268,7 +270,8 @@ class CachedDecision:
       own bundle's tree, a container rule row, the import area, an archive;
     * `STATE_NEVER_MEASURED` - the pass stored no facts for the row, or stopped at
       a budget before measuring it;
-    * `STATE_UNREADABLE` - a stored payload this module cannot read.
+    * `STATE_UNREADABLE` - a stored payload this module cannot read, or an archive
+      this host has no tool to read.
 
     Only `STATE_UNREADABLE` sets `error`, and only it is a fault; `reading` is the
     pass's own word for the row, kept so a caller can tell the states apart
@@ -290,13 +293,26 @@ class CachedDecision:
 
 
 def _refused_state(decision: dict, reading: Optional[str]) -> Tuple[str, Optional[str]]:
-    """NO usable facts: not a candidate, never measured, or genuinely unreadable."""
+    """NO usable facts: not a candidate, never measured, or genuinely unreadable.
+
+    Two readings are FAULTS and each says its own sentence, because they are
+    different facts and only one of them is the operator's to fix: `unreadable`
+    when a backend exists and the bytes will not open, and `no-backend` when this
+    LIBRARY holds an archive and this HOST has no tool to open it. The second is a
+    fault and not a non-candidate on purpose - the row is an archive the library
+    holds, so "install libarchive-tools/bsdtar" is actionable, while
+    "not a candidate" would claim the library never meant to read it.
+    """
     # The READING is checked before the archive kind: a `.zip` no reader could open
     # is stored as an archive row with `unreadable-archive` and no facts, and that
-    # row is the one genuine fault here - not an ordinary archive that is simply
-    # not a placement candidate.
+    # row is a genuine fault here - not an ordinary archive that is simply not a
+    # placement candidate. `no-backend` sits beside it and BEFORE the archive-kind
+    # arm for the same reason: without it an archive row is swallowed into
+    # `STATE_NOT_CANDIDATE` and the missing tool is never named.
     if reading == bundle_service.REFUSAL_UNREADABLE_ARCHIVE:
         return STATE_UNREADABLE, "the archive could not be read"
+    if reading == bundle_service.REFUSAL_NO_BACKEND:
+        return STATE_UNREADABLE, "no installed archive backend can read this archive"
     if decision.get("archive_only") or decision.get("kind") == "archive":
         return STATE_NOT_CANDIDATE, None
     if reading in NOT_CANDIDATE_READINGS:

@@ -480,15 +480,17 @@ def test_a_partially_colliding_extract_refuses_as_a_failed_step_with_the_doors_s
 # --- 5: plan-time refusals keep the primitive's status and sentence ---------
 
 
-def test_a_non_zip_or_missing_archive_is_refused_at_plan_time(
+def test_a_non_archive_or_missing_archive_is_refused_at_plan_time(
     client: TestClient, storage: Path
 ) -> None:
     """The plan opens the archive for its listing, so the primitive refuses there."""
-    (storage / "notes.txt").write_text("not a zip", encoding="utf-8")
+    (storage / "notes.txt").write_text("not an archive", encoding="utf-8")
 
     status, detail = refused_plan(client, "notes.txt")
     assert status == 415, detail
-    assert detail == "Library file is not a zip"
+    assert detail == (
+        "Library file is not an archive this door extracts: .txt is not one of the 6 declared archive formats"
+    )
 
     status, detail = refused_plan(client, "missing.zip")
     assert status == 404, detail

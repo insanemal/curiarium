@@ -300,7 +300,13 @@ def _zip_project_facts(
 
 
 def import_into_project(url: str, body: ImportProjectRequest, *, origin: Optional[AssetOrigin] = None) -> ImportOutcome:
-    """Import `url` (already normalised) and attach the result to a project."""
+    """Import `url` (already normalised) and attach the result to a project.
+
+    ZIP-ONLY ON PURPOSE on the zip branch: `body.entries` names members of the zip
+    this module just asked the server to DOWNLOAD, not of a library archive the
+    operator holds, so it reads through `zipfile` alone and never through the
+    six-format archive vocabulary.
+    """
     if body.project_id:
         project_service.require_project(body.project_id)
     wants_zip = body.entries is not None

@@ -6,7 +6,7 @@
 // `report.counts`, whose totals describe the walk rather than these rows.
 
 import type { BundleDetectItem } from "../../lib/api/bundles";
-import { isArchiveOnly, refusedButOnDisk, rowStateChip } from "./bundleRows";
+import { isArchiveKeyedRow, isArchiveOnly, refusedButOnDisk, rowStateChip } from "./bundleRows";
 
 /** The five states a report row can be in, and the whole of its state: every
  *  row belongs to exactly one of these. */
@@ -42,13 +42,16 @@ export type SegmentId =
  * The order is: a dismissal outranks everything (the operator put it away); a
  * project the row's files were NOT matched to by `refusedButOnDisk` was not
  * refused to a create, so it is settled; a ready row is ready; an archive-only
- * row offers extraction; everything else has not been scanned.
+ * row offers extraction; an archive-keyed row the server did not call an archive
+ * also offers extraction, because a file can never be "scanned" as a folder;
+ * everything else has not been scanned.
  */
 export function rowState(row: BundleDetectItem): RowState {
   if (row.dismissed) return "dismissed";
   if (row.existing_project_id && !refusedButOnDisk(row)) return "already-project";
   if (row.status === "ready") return "ready";
   if (isArchiveOnly(row)) return "extract-first";
+  if (isArchiveKeyedRow(row)) return "extract-first";
   return "not-scanned";
 }
 

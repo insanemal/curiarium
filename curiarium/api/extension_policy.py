@@ -23,7 +23,10 @@ This module is the single answer. One frozen row per known suffix, carrying:
 * ``mime_override`` - ``media_type`` corrects a stdlib row the library refuses;
 * ``wire_rank`` - ``score_download_url``'s order, 0 highest, None when unranked;
 * ``viewer_driver`` - the STABLE viewer driver ID, or None when no viewer opens it;
-* ``up_axis`` - which way that driver's own coordinates point up: "y" or "z".
+* ``up_axis`` - which way that driver's own coordinates point up: "y" or "z";
+* ``archive_driver`` - the STABLE archive reader driver ID, or None when nothing reads it;
+* ``archive_backends`` - the ordered BACKEND IDs that driver may run, highest
+  priority first, empty when no reader exists.
 
 A VIEWER FORMAT DECLARES ITS DRIVER, NOT ITS SUFFIX. `viewer_driver` is the stable
 ID of the loader the web app implements, and `.step`/`.stp` share one driver
@@ -34,6 +37,18 @@ disagree about which way is up. The web's composition root
 `curiarium/web/src/lib/viewerDrivers.ts` is keyed by these IDs: one explicit map,
 no second handwritten mirror, and `viewer_driver_errors` below refuses a row that
 claims a capability the tree cannot honour.
+
+AN ARCHIVE FORMAT DECLARES ITS DRIVER AND ITS ORDERED BACKENDS. `archive_driver`
+is the stable ID of the reader that opens a container (`.tar`/`.tgz`/`.gz` share
+`"tar"` for the same reason `.step`/`.stp` share `"step"`), and `archive_backends`
+is the ordered list of backends that driver may run, highest priority first - an
+order, because a fallback that ran second when the first was present would be a
+different reader. Whether a backend is PRESENT is a runtime fact
+(`proposal_engine.archive_backend_for` probes it: `bsdtar` is a system package,
+`py7zr` an optional import), never a boot failure - so a host without one still
+declares the format and records `no-backend` for it. `archive_driver_errors`
+below refuses a declaration the tree cannot honour, which is a different question
+from what this host happens to have installed.
 
 Every table elsewhere is a PROJECTION of this one: ``config``'s allowed, blocked,
 priority and mount-default sets, ``file_utils``'s mime table and overrides,
@@ -46,8 +61,11 @@ asserts every projection equals its derivation.
 
 CAPABILITY IS NOT ACCEPTANCE. The owner's rule is that a format supported by one
 door is supported by all of them - so the seven engine-only model suffixes and
-the six mount-only image suffixes are importable now, 25 in all. The ONE axis
-that deliberately stays separate is rendering: `.html`, `.htm` and `.svg` are
+the six mount-only image suffixes are importable now, 25 in all. The archives are
+the one role that rule does not widen: `.zip` is a container the upload, mount and
+URL doors unpack, and the five library archives are read by the extract door and
+the detector without any door accepting them as a payload. The ONE axis that
+deliberately stays separate is rendering: `.html`, `.htm` and `.svg` are
 never served inline (same-origin stored XSS, `asset_file_service.
 MARKUP_MEDIA_TYPES`), and `.obj` has a viewer loader but no cover renderer
 because `OBJLoader` has no `MTLLoader` and `.mtl` is not mount-imported
@@ -94,6 +112,8 @@ ROW_FIELDS = (
     "wire_rank",
     "viewer_driver",
     "up_axis",
+    "archive_driver",
+    "archive_backends",
 )
 
 
@@ -111,6 +131,8 @@ def _row(
     wire_rank=None,
     viewer_driver=None,
     up_axis=None,
+    archive_driver=None,
+    archive_backends=(),
 ):
     """One frozen row. Keyword-only beyond the suffix, so a column cannot drift."""
     return (
@@ -126,7 +148,31 @@ def _row(
         wire_rank,
         viewer_driver,
         up_axis,
+        archive_driver,
+        tuple(archive_backends),
     )
+
+
+# --- the archive backends --------------------------------------------------
+# A BACKEND is one reader this tree can run; a DRIVER is the stable ID of the
+# reader a format declares, and the two are not the same word because `.7z` has
+# two backends behind one driver. `list` means the backend can answer a member
+# listing; `stream` means it can hand out a member's bytes through a chunked
+# reader without materialising the whole member first. `py7zr` lists and decrypts
+# one member into memory but cannot stream an extract, which is why `.7z`
+# EXTRACTION depends on `bsdtar` being present at runtime while `.7z` READING
+# does not: the listing and the bytes are two capabilities, not one.
+#
+# A table of STRINGS is deliberate. This module imports nothing, so a backend is
+# a name here and an implementation in `proposal_engine`; the names are the
+# contract between the two, and `archive_driver_errors` refuses a row that names
+# one this table does not know.
+ARCHIVE_BACKEND_CAPABILITIES = {
+    "zipfile": ("list", "stream"),
+    "tarfile": ("list", "stream"),
+    "bsdtar": ("list", "stream"),
+    "py7zr": ("list",),
+}
 
 
 # --- the vocabulary --------------------------------------------------------
@@ -181,10 +227,38 @@ SUFFIX_ROWS = (
     _row(".sl1", MODEL, importable=True, wire_rank=12),
     _row(".sl1s", MODEL, importable=True, wire_rank=13),
     _row(".scad", MODEL, importable=True, wire_rank=14),
-    # The archive. Ranked below every model on purpose: a page offering both a
-    # model link and a `.zip` that merely CONTAINS the model must pick the model.
-    # Ranked above every image for the same reason in reverse.
-    _row(".zip", ARCHIVE, media_type="application/zip", importable=True, wire_rank=15),
+    # The archives. `.zip` is the ONE importable among them: the upload, mount and
+    # URL doors unpack exactly a `.zip`, and the other five are library archives
+    # the extract door and the detector handle. Capability is not acceptance, so
+    # being readable by the engine's archive seam does not make a format a payload
+    # a door accepts.
+    #
+    # Ranked below every model on purpose: a page offering both a model link and a
+    # `.zip` that merely CONTAINS the model must pick the model. Ranked above every
+    # image for the same reason in reverse - and `.zip` alone is ranked, because
+    # `score_download_url` ranks what a page OFFERS and no page offers a `.7z` or
+    # a `.tar` as this library's payload.
+    _row(
+        ".zip", ARCHIVE,
+        media_type="application/zip", importable=True, wire_rank=15,
+        archive_driver="zipfile", archive_backends=("zipfile",),
+    ),
+    # `.tar`/`.tgz`/`.gz` share ONE driver (`"tar"`) exactly as `.step`/`.stp`
+    # share `"step"`: the ID names the driver, not the suffix. `.7z` has one driver
+    # and two BACKENDS, in priority order - `bsdtar` first, `py7zr` only when it is
+    # absent. `.gz` and `.tgz` are tar-compression aliases read through the same
+    # `tarfile` driver; a plain single-file `.gz` is not a tar and is refused by
+    # that reader rather than guessed at.
+    #
+    # No media type and no wire rank, deliberately: nothing in this tree consumes
+    # an archive media type, so a value here would be a claim no projection reads
+    # (`.zip`'s `application/zip` predates this and stays), and a rank would say a
+    # page offers a format it never links.
+    _row(".7z", ARCHIVE, archive_driver="sevenzip", archive_backends=("bsdtar", "py7zr")),
+    _row(".rar", ARCHIVE, archive_driver="rar", archive_backends=("bsdtar",)),
+    _row(".tar", ARCHIVE, archive_driver="tar", archive_backends=("tarfile",)),
+    _row(".gz", ARCHIVE, archive_driver="tar", archive_backends=("tarfile",)),
+    _row(".tgz", ARCHIVE, archive_driver="tar", archive_backends=("tarfile",)),
     # The nine image suffixes. All importable; eight are thumbnailable (PIL
     # cannot rasterise SVG) and six are inline-renderable (`image/tiff` is not a
     # type `asset_file_service.PREVIEW_IMAGE_TYPES` will serve as a frame).
@@ -342,11 +416,20 @@ VIEWER_DRIVER_IDS = tuple(
     dict.fromkeys(row[10] for row in SUFFIX_ROWS if row[10] is not None)
 )
 
+# The archive driver IDs, derived the same way: declaration order, deduplicated,
+# so `.tar`/`.tgz`/`.gz` contribute one `"tar"`. `.zip` precedes `.7z` in the
+# table, which is why `"zipfile"` leads.
+ARCHIVE_DRIVER_IDS = tuple(
+    dict.fromkeys(row[12] for row in SUFFIX_ROWS if row[12] is not None)
+)
+
 # The expected cardinalities, stated as literals rather than derived from the
 # rows: a projection that silently shrinks is not an error to any consumer, so
 # the guard has to be told what "all of them" means.
 EXPECTED_VIEWER_SUFFIXES = 5
 EXPECTED_VIEWER_DRIVERS = 4
+EXPECTED_ARCHIVE_SUFFIXES = 6
+EXPECTED_ARCHIVE_DRIVERS = 4
 
 
 # --- the viewer driver guard -----------------------------------------------
@@ -440,6 +523,120 @@ def viewer_driver_errors(rows=SUFFIX_ROWS):
         errors.append(
             f"the vocabulary declares {len(declarations)} viewer driver IDs, "
             f"expected {EXPECTED_VIEWER_DRIVERS}"
+        )
+
+    return tuple(errors)
+
+
+# --- the archive driver guard ----------------------------------------------
+
+
+def archive_driver_errors(rows=SUFFIX_ROWS):
+    """Every way an archive declaration can lie about its capability, or () when none can.
+
+    An archive row promises that some reader in this tree can open the format, and
+    that promise has two halves the table can get wrong on its own: the driver has
+    to be named, and the backends behind it have to be REAL names in an order the
+    caller can fall back through. Whether a backend is installed is a fact about
+    the host and is never asked here - a host without `bsdtar` records
+    `no-backend` and must still boot. Six clauses, one per way the table can claim
+    a reader it cannot honour:
+
+    (i) a `role=archive` row with no driver, or with no backend - a format that
+        names nothing to run, or names a driver with nothing behind it;
+    (ii) an ORPHAN: a row that is not an archive yet carries a driver or backends -
+        a capability no door can reach, because nothing opens it;
+    (iii) one driver declared with two DIFFERENT backend lists. `.tar`/`.tgz`/`.gz`
+        all at `("tarfile",)` are legal and required: the repeated declaration is
+        the ID being a driver and not a suffix. A REORDERED list is a conflict too,
+        because the order is the priority a fallback runs in;
+    (iv) a backend ID outside ``ARCHIVE_BACKEND_CAPABILITIES`` - a name the policy
+        cannot promise an implementation for;
+    (v) a backend repeated inside one row's ordered list - a fallback that cannot
+        fall anywhere, and a listing capability counted twice;
+    (vi) a wrong cardinality - more or fewer archive suffixes or driver IDs than the
+        vocabulary is expected to declare. ``EXPECTED_*`` are literals on purpose:
+        a projection that silently shrinks breaks no consumer, it just stops
+        opening a format, so the guard must be told what "all of them" means.
+
+    Returns every complaint as ``()`` or a tuple of human-readable sentences, in a
+    deterministic order: row-order clauses first, then duplicate messages sorted by
+    driver ID, then the cardinalities. Never raises on the first problem - a table
+    with four lies should read as four lines, not one.
+    """
+    suffix_at = ROW_FIELDS.index("suffix")
+    role_at = ROW_FIELDS.index("role")
+    driver_at = ROW_FIELDS.index("archive_driver")
+    backends_at = ROW_FIELDS.index("archive_backends")
+    allowed = tuple(ARCHIVE_BACKEND_CAPABILITIES)
+
+    errors = []
+    archive_suffixes = 0
+    declarations = {}
+
+    for row in rows:
+        suffix = row[suffix_at]
+        driver = row[driver_at]
+        backends = tuple(row[backends_at])
+        if row[role_at] != ARCHIVE:
+            if driver is not None:
+                errors.append(
+                    f"{suffix!r} is not an archive but declares driver {driver!r}: "
+                    "an orphan no capability can reach"
+                )
+            if backends:
+                errors.append(
+                    f"{suffix!r} is not an archive but declares backends {backends!r}: "
+                    "an orphan no capability can reach"
+                )
+            continue
+        archive_suffixes += 1
+        if driver is None:
+            errors.append(
+                f"{suffix!r} is declared as an archive but declares no archive driver"
+            )
+        else:
+            declarations.setdefault(driver, []).append((suffix, backends))
+        if not backends:
+            errors.append(
+                f"{suffix!r} is declared as an archive but declares no archive backends"
+            )
+        for backend in backends:
+            if backend not in ARCHIVE_BACKEND_CAPABILITIES:
+                errors.append(
+                    f"{suffix!r} declares archive backend {backend!r}, "
+                    f"which is not in the allowed set {allowed!r}"
+                )
+        seen = set()
+        for backend in backends:
+            if backend in seen:
+                errors.append(
+                    f"{suffix!r} lists archive backend {backend!r} twice in {backends!r}"
+                )
+            seen.add(backend)
+
+    for driver in sorted(declarations):
+        declared = declarations[driver]
+        orders = {backends for _, backends in declared}
+        if len(orders) > 1:
+            spelled = "two" if len(orders) == 2 else str(len(orders))
+            pairs = ", ".join(
+                f"{suffix} as ({', '.join(backends)})" for suffix, backends in declared
+            )
+            errors.append(
+                f"driver {driver!r} is declared with {spelled} different backend "
+                f"lists: {pairs}"
+            )
+
+    if archive_suffixes != EXPECTED_ARCHIVE_SUFFIXES:
+        errors.append(
+            f"the vocabulary declares {archive_suffixes} archive suffixes, "
+            f"expected {EXPECTED_ARCHIVE_SUFFIXES}"
+        )
+    if len(declarations) != EXPECTED_ARCHIVE_DRIVERS:
+        errors.append(
+            f"the vocabulary declares {len(declarations)} archive driver IDs, "
+            f"expected {EXPECTED_ARCHIVE_DRIVERS}"
         )
 
     return tuple(errors)

@@ -46,6 +46,9 @@ def inspect_import_link(body: ImportRequest, _: Optional[AuthContext] = Depends(
 
 @router.post("/import/zip/entries", response_model=ImportZipEntriesOut)
 def list_import_zip_entries(body: ImportZipEntriesRequest, _: Optional[AuthContext] = Depends(require_contribute)):
+    # ZIP-ONLY ON PURPOSE: this lists the members of a zip the server just DOWNLOADED
+    # from `body.url`, so the operator can pick which files to import - not a library
+    # archive already on disk, which is `archive_service`'s six-format door.
     refuse_paid_or_gated(body.url)
     url = seams.normalize_import_url(body.url)
     tmp_path, filename, _ = seams.download_import_to_temp(url, body)

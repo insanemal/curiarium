@@ -62,6 +62,8 @@ ROW_FIELDS = (
     "wire_rank",
     "viewer_driver",
     "up_axis",
+    "archive_driver",
+    "archive_backends",
 )
 
 # The generated artifact's key for each row field, in the row's declared order.
@@ -78,6 +80,8 @@ TS_KEYS = {
     "wire_rank": "wireRank",
     "viewer_driver": "viewerDriver",
     "up_axis": "upAxis",
+    "archive_driver": "archiveDriver",
+    "archive_backends": "archiveBackends",
 }
 
 API_TABLE_MARKER = "MODEL_MIME_BY_SUFFIX"
@@ -148,6 +152,21 @@ def load_policy():
             f"{label(POLICY)}: viewer_driver_errors is gone - a renamed guard is not "
             "an agreement"
         )
+    if not hasattr(module, "ARCHIVE_DRIVER_IDS"):
+        raise SystemExit(
+            f"{label(POLICY)}: ARCHIVE_DRIVER_IDS is gone - a renamed projection is not "
+            "an agreement"
+        )
+    if not hasattr(module, "ARCHIVE_BACKEND_CAPABILITIES"):
+        raise SystemExit(
+            f"{label(POLICY)}: ARCHIVE_BACKEND_CAPABILITIES is gone - a renamed table is "
+            "not an agreement"
+        )
+    if not hasattr(module, "archive_driver_errors"):
+        raise SystemExit(
+            f"{label(POLICY)}: archive_driver_errors is gone - a renamed guard is not "
+            "an agreement"
+        )
     return module
 
 
@@ -213,6 +232,16 @@ def assert_no_literal(path: Path, text: str, marker: str, what: str) -> None:
         )
 
 
+def _row_value(value):
+    """A parsed JSON value in the shape the policy's column holds.
+
+    `archive_backends` is a tuple in the policy and a JSON array in the artifact,
+    so the compare is by VALUE and not by container: a list that differs from the
+    declared tuple anywhere still reds, and an empty one compares as `()`.
+    """
+    return tuple(value) if isinstance(value, list) else value
+
+
 def read_artifact_rows(path: Path) -> list[tuple]:
     """The committed artifact's rows, in `ROW_FIELDS` order, parsed as JSON lines."""
     text = read_source(path, ARTIFACT_MARKER)
@@ -235,7 +264,7 @@ def read_artifact_rows(path: Path) -> list[tuple]:
         missing = [field for field in TS_KEYS.values() if field not in row]
         if missing:
             raise SystemExit(f"{label(path)}: a row is missing {missing}: {entry}")
-        rows.append(tuple(row[TS_KEYS[field]] for field in ROW_FIELDS))
+        rows.append(tuple(_row_value(row[TS_KEYS[field]]) for field in ROW_FIELDS))
     if not rows:
         raise SystemExit(f"{label(path)}: `{ARTIFACT_MARKER}` parsed to no rows")
     return rows
@@ -259,7 +288,7 @@ def main(argv: Sequence[str]) -> int:
         raise SystemExit("check_model_table.py takes no arguments")
     policy = load_policy()
     canonical = canonical_model_mimes(policy)
-    canonical_rows = [tuple(row) for row in policy.SUFFIX_ROWS]
+    canonical_rows = [tuple(_row_value(value) for value in row) for row in policy.SUFFIX_ROWS]
     if not canonical_rows:
         raise SystemExit(f"{label(POLICY)}: SUFFIX_ROWS parsed to no rows")
 
@@ -316,6 +345,11 @@ def main(argv: Sequence[str]) -> int:
     print(f"{label(ASSET_KINDS)}: no literal model-suffix `new Set`, derives from ./extensionTable")
     print(f"{label(GRID_META)}: no literal model-suffix `new Set`, derives from ../lib/extensionTable")
     print(f"{label(POLICY)} {viewer_driver_report(policy)}")
+    drivers = ", ".join(policy.ARCHIVE_DRIVER_IDS)
+    print(
+        f"{label(POLICY)} {len(policy.ARCHIVE_SUFFIXES)} archive suffixes over "
+        f"{len(policy.ARCHIVE_DRIVER_IDS)} archive drivers: {drivers}"
+    )
 
     # A viewer declaration the tree cannot honour is a broken vocabulary, not a
     # stale mirror: refuse it before comparing copies that would merely agree.
@@ -324,6 +358,20 @@ def main(argv: Sequence[str]) -> int:
         sys.stdout.flush()  # keep the listing above the error when both are piped
         print(
             "extension vocabulary declares a viewer capability it cannot honour: "
+            f"{label(POLICY)}",
+            file=sys.stderr,
+        )
+        for complaint in complaints:
+            print(f"  {complaint}", file=sys.stderr)
+        return 1
+
+    # The same refusal for the archive declarations, as its OWN block: a reader has
+    # to be able to tell which guard spoke, and merging the lists would hide that.
+    complaints = policy.archive_driver_errors()
+    if complaints:
+        sys.stdout.flush()  # keep the listing above the error when both are piped
+        print(
+            "extension vocabulary declares an archive capability it cannot honour: "
             f"{label(POLICY)}",
             file=sys.stderr,
         )

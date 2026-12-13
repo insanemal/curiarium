@@ -1334,6 +1334,10 @@ def _fetch_zip(operation_id: str, step_index: int, args: dict) -> dict:
     archive and project doors call - the policy it executes is `entry_policy`'s,
     not a copy.
 
+    ZIP-ONLY ON PURPOSE: the container here is the zip the server just DOWNLOADED
+    for this import, not a library archive the operator holds, so it never widens to
+    the six-format archive vocabulary `archive_service` reads.
+
     `created_folders` is measured with two id sets around the extract, so the undo
     knows exactly which mirror rows this run created and never touches a folder
     that already existed.
@@ -1396,6 +1400,9 @@ def _attach_project(operation_id: str, step_index: int, args: dict) -> dict:
     `origin` names the link door here; the primitive re-stamps every zip member's
     row `zip-import` itself (`_zip_assets`), so a zip selection inside a project is
     attributed honestly without this body branching.
+
+    ZIP-ONLY ON PURPOSE, for the same reason as `fetch-zip`: this attaches the zip
+    the server just DOWNLOADED for the import, not a library archive.
 
     A door refusal becomes the step's own sentence, without its status prefix.
     `_scrub_cookies` sits between the request object and the call for the same

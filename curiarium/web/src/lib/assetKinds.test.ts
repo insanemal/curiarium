@@ -334,6 +334,27 @@ describe("classifyMemberRole", () => {
     expect(roleOf("scan.obj")).toBe("model");
   });
 
+  it("calls every container suffix the vocabulary's archive role an archive", () => {
+    // MIRRORS `library_scan.classify_entry`, which calls the whole archive role
+    // `archive` since the reader learned five more formats. A `.7z` member is an
+    // archive on the page exactly as the row it came from was.
+    for (const filename of [
+      "picture.7z",
+      "picture.gz",
+      "picture.rar",
+      "picture.tar",
+      "picture.tgz",
+      "picture.zip",
+    ]) {
+      expect(roleOf(filename), `${filename} is a member archive`).toBe("archive");
+      expect(roleOf(filename.toUpperCase()), `${filename} in caps`).toBe("archive");
+    }
+    // A name that only LOOKS like an archive suffix is not one: the classifier is
+    // suffix-only, and `.zip` as a whole name is a dotfile.
+    expect(roleOf(".zip")).toBe("other");
+    expect(roleOf("picture.zip.png")).toBe("image");
+  });
+
   it("decides by extension, case-insensitively, and never by mime", () => {
     expect(roleOf("MODEL.STL")).toBe("model");
     expect(roleOf("SCAN.OBJ")).toBe("model");

@@ -17,11 +17,14 @@ regenerates it in memory and exits 1 when the committed copy differs, naming bot
 sides; `make verify-version` runs the `--check` form and refuses a stale copy. It
 never writes in that mode.
 
-Both modes first ask the policy's own `viewer_driver_errors()` whether the viewer
-declarations can be honoured, and refuse the whole artifact when they cannot: a
-viewer suffix with no driver, an axis outside the pair a rotation can reach, an
-orphaned driver on a row nothing opens, or the wrong number of either is a broken
-build, not a file to render.
+Both modes first ask the policy's own `viewer_driver_errors()` and
+`archive_driver_errors()` whether the declared capabilities can be honoured, and
+refuse the whole artifact when they cannot: a viewer suffix with no driver, an
+axis outside the pair a rotation can reach, an orphaned driver on a row nothing
+opens, an archive with no driver or no backend, a backend the policy does not
+know, one driver declared with two different backend lists, or the wrong number of
+any of them is a broken build, not a file to render. The complaint names the guard
+that spoke, because a row can lie about a loader and a container independently.
 
 Loaded with `importlib.util.spec_from_file_location`, not `import extension_policy`:
 the api package is not on this script's path, and importing it would drag a package
@@ -63,6 +66,8 @@ ROW_FIELDS = (
     "wire_rank",
     "viewer_driver",
     "up_axis",
+    "archive_driver",
+    "archive_backends",
 )
 
 # Python field name -> the TypeScript key, in the row's declared order.
@@ -79,6 +84,8 @@ TS_KEYS = {
     "wire_rank": "wireRank",
     "viewer_driver": "viewerDriver",
     "up_axis": "upAxis",
+    "archive_driver": "archiveDriver",
+    "archive_backends": "archiveBackends",
 }
 
 HEADER = """// GENERATED FILE - do not edit by hand.
@@ -88,14 +95,19 @@ HEADER = """// GENERATED FILE - do not edit by hand.
 // `--check` and refuses a stale copy. `.ts` and not `.json` because the web
 // tsconfig has no `resolveJsonModule` and the tree has no `@types/node` - nothing
 // here reads a file at build time. The table is the single vocabulary: a role, a
-// media type, four capabilities and a viewer driver per suffix, from which
-// `lib/extensionTable.ts` derives every set this app uses. `suffix` carries its
-// leading dot. `viewerDriver` is a STABLE driver ID and not a suffix -
+// media type, four capabilities, a viewer driver, and an archive driver with its
+// backends, per suffix, from which `lib/extensionTable.ts` derives every set this
+// app uses. `suffix` carries its leading dot. `viewerDriver` is a STABLE driver ID and not a suffix -
 // `.step`/`.stp` share `step` - and `upAxis` is that driver's OWN coordinate
 // system, not the world's: a loader and the axis it points up travel together,
 // so the two cannot disagree. Those IDs are the keys of the web composition root
 // `curiarium/web/src/lib/viewerDrivers.ts`, one explicit map and no second
-// handwritten mirror.
+// handwritten mirror. `archiveDriver` is the same kind of ID for the archive
+// reader that opens a container - `.tar`/`.tgz`/`.gz` share `tar` - and
+// `archiveBackends` is that driver's ordered backend IDs, highest priority first
+// (`[]` when no reader exists). The backend list is STATIC capability: whether a
+// backend is installed is a runtime fact about the host, never something this
+// artifact can say.
 
 export type ExtensionRole = "model" | "image" | "text" | "archive" | "other";
 """
@@ -114,6 +126,8 @@ export interface ExtensionRow {
   readonly wireRank: number | null;
   readonly viewerDriver: ViewerDriverId | null;
   readonly upAxis: UpAxis | null;
+  readonly archiveDriver: ArchiveDriverId | null;
+  readonly archiveBackends: readonly ArchiveBackendId[];
 }
 
 export const EXTENSION_ROWS: readonly ExtensionRow[] = [
@@ -155,6 +169,21 @@ def load_policy():
             f"{label(POLICY)}: viewer_driver_errors is gone - a renamed guard is not "
             "an agreement"
         )
+    if not hasattr(module, "ARCHIVE_DRIVER_IDS"):
+        raise SystemExit(
+            f"{label(POLICY)}: ARCHIVE_DRIVER_IDS is gone - a renamed projection is not "
+            "an agreement"
+        )
+    if not hasattr(module, "ARCHIVE_BACKEND_CAPABILITIES"):
+        raise SystemExit(
+            f"{label(POLICY)}: ARCHIVE_BACKEND_CAPABILITIES is gone - a renamed table is "
+            "not an agreement"
+        )
+    if not hasattr(module, "archive_driver_errors"):
+        raise SystemExit(
+            f"{label(POLICY)}: archive_driver_errors is gone - a renamed guard is not "
+            "an agreement"
+        )
     return module
 
 
@@ -165,11 +194,13 @@ def rows_of(policy) -> list[tuple]:
         raise SystemExit(
             f"{label(POLICY)}: ROW_FIELDS is {field_names!r}, expected {ROW_FIELDS!r}"
         )
-    complaints = policy.viewer_driver_errors()
+    complaints = []
+    for guard_name in ("viewer_driver_errors", "archive_driver_errors"):
+        complaints.extend(f"{guard_name}: {complaint}" for complaint in getattr(policy, guard_name)())
     if complaints:
         detail = "\n".join(f"  {complaint}" for complaint in complaints)
         raise SystemExit(
-            f"{label(POLICY)}: the vocabulary declares a viewer capability it cannot "
+            f"{label(POLICY)}: the vocabulary declares a capability it cannot "
             f"honour; {label(ARTIFACT)} is NOT being written:\n{detail}"
         )
     rows = list(policy.SUFFIX_ROWS)
@@ -214,6 +245,25 @@ def render_viewer_types(policy) -> str:
     )
 
 
+def render_archive_types(policy) -> str:
+    """The archive driver and backend ID types, sorted so the output never churns."""
+    drivers = sorted(policy.ARCHIVE_DRIVER_IDS)
+    backends = sorted(policy.ARCHIVE_BACKEND_CAPABILITIES)
+    driver_union = " | ".join(json.dumps(driver) for driver in drivers)
+    driver_literals = ", ".join(json.dumps(driver) for driver in drivers)
+    backend_union = " | ".join(json.dumps(backend) for backend in backends)
+    return "\n".join(
+        (
+            "",
+            f"export type ArchiveDriverId = {driver_union};",
+            "",
+            f"export type ArchiveBackendId = {backend_union};",
+            "",
+            f"export const ARCHIVE_DRIVER_IDS: readonly ArchiveDriverId[] = [{driver_literals}];",
+        )
+    )
+
+
 def render_row(row: tuple) -> str:
     """One JSON-style object per line, keys in `ROW_FIELDS` order."""
     pairs = []
@@ -243,6 +293,7 @@ def render(policy, rows: Sequence[tuple]) -> str:
     parts = [
         HEADER.rstrip("\n"),
         render_viewer_types(policy),
+        render_archive_types(policy),
         ROW_INTERFACE.rstrip("\n"),
         *[render_row(row) for row in rows],
         "];",

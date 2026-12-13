@@ -22,10 +22,11 @@ import shutil
 import socket
 import subprocess
 import sys
+import tarfile
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
-from typing import Dict, List, Mapping, Optional, Tuple
+from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 from uuid import uuid4
 from zipfile import ZipFile
 
@@ -36,6 +37,7 @@ from PIL import Image
 from sqlalchemy import event
 from sqlmodel import Session, select
 
+import archive_service
 import asset_file_service
 import asset_service
 import audit
@@ -52,6 +54,7 @@ import operations_runner
 import operations_service
 import project_create_service
 import project_service
+import proposal_engine
 import settings_service
 import zip_service
 from db import engine
@@ -9092,3 +9095,287 @@ def test_row_for_key_answers_the_row_the_detect_route_reports(
 
     assert bundle_service.row_for_key("No Such Folder") is None
     assert bundle_service.row_for_key("") is None
+
+
+# --- the archive class, not just `.zip` (Mf-cme8 chunk 4a) --------------------
+#
+# The engine has read six formats since 6.17.0 and `proposal_engine.ARCHIVE_EXTS`
+# is that one vocabulary. These tests pin the places `bundle_service` still forked
+# it: a top-level `.7z` is a ROW (not a file the web calls "not scanned"), a twin
+# archive of any declared suffix pairs with its folder, a format this host cannot
+# extract is refused as `no-backend` rather than as unreadable, a nested archive of
+# any suffix is a member, and the duplicate detector stays zip-only ON PURPOSE.
+
+ARCHIVE_FIXTURES = Path(__file__).parent / "fixtures" / "archives"
+SEVEN_ZIP_FIXTURE = ARCHIVE_FIXTURES / "sample-7z.7z"
+RAR_FIXTURE = ARCHIVE_FIXTURES / "sample-rar5.rar"
+
+
+def write_7z(path: Path) -> None:
+    """A real `.7z` at ``path``: the committed fixture, copied.
+
+    `fixtures/archives/sample-7z.7z` is checked in (see that directory's README)
+    and read only through `proposal_engine`, so the `.7z` path is testable on a
+    host with no optional reader. Its own members are `README.txt`,
+    `models/part.stl` and the AppleDouble cruft `__MACOSX/._part.stl`, and every
+    assertion below reads them back through the archive's own listing rather than
+    naming a shape this helper invented.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not SEVEN_ZIP_FIXTURE.exists():
+        pytest.skip("missing curiarium/api/tests/fixtures/archives/sample-7z.7z (Mf-cme8 chunk 6)")
+    shutil.copyfile(SEVEN_ZIP_FIXTURE, path)
+
+
+def write_tar(path: Path, entries: Mapping[str, bytes]) -> None:
+    """A real uncompressed tar holding exactly these members."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(path, "w") as archive:
+        for name, payload in entries.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(payload)
+            archive.addfile(info, BytesIO(payload))
+
+
+def archive_members(path: Path) -> List[Tuple[str, int]]:
+    """Every listed member of one archive as ``(path, size)``, through the seam."""
+    return [(entry["path"], int(entry["size"])) for entry in zip_service.list_archive_entries(path)]
+
+
+def write_twin_folder(path: Path, members: Sequence[Tuple[str, int]]) -> None:
+    """A directory beside an archive holding the same member names AND sizes."""
+    for rel_path, size in members:
+        write_file(path / rel_path, b"x" * size)
+
+
+def archive_door_required(*suffixes: str):
+    """Skip a test when this host cannot EXTRACT any of these formats."""
+    missing = [suffix for suffix in suffixes if not proposal_engine.archive_extractable(suffix)]
+    return pytest.mark.skipif(
+        bool(missing),
+        reason=f"this host has no streaming backend for {missing} (Mf-cme8)",
+    )
+
+
+def door_refusal(entry) -> Tuple[int, str]:
+    """The `(status, detail)` one `archive_service` door call answered with."""
+    with pytest.raises(HTTPException) as caught:
+        entry()
+    return caught.value.status_code, caught.value.detail
+
+
+seven_zip_door_required = archive_door_required(".7z")
+
+
+@seven_zip_door_required
+def test_a_top_level_seven_zip_is_an_archive_row_not_an_unresolved_directory(
+    isolated_storage: Path,
+) -> None:
+    """The operator's row: a `.7z` at the top level is an ARCHIVE row with a door.
+
+    Mutation: classify archives by their PATH (the literal `.zip`) and this file is
+    never an archive candidate; its key is then no folder, so the report says
+    ``blocked``/``unresolved_directory`` - "not scanned", whose door is "Scan this
+    folder", a folder scan of a file.
+    """
+    write_7z(isolated_storage / "Vase.7z")
+    scan()
+
+    candidates, truncated = bundle_service.iter_bundle_candidates(isolated_storage)
+
+    assert truncated is False
+    matches = [candidate for candidate in candidates if candidate.key == "Vase.7z"]
+    assert len(matches) == 1, f"a top-level .7z is a row of its own: {[c.key for c in candidates]}"
+    candidate = matches[0]
+    assert candidate.is_archive is True
+    assert candidate.key == candidate.rel == "Vase.7z", "an archive's key IS its path"
+
+    row = row_for(bundle_service.build_report(limit=1000), "Vase.7z")
+    assert row["status"] == "blocked"
+    assert row["blocked_reason"] == "archive_only", (
+        "an archive's only door is Extract, never the folder-scan door an unresolved "
+        "directory offers"
+    )
+    assert row["matches"][0]["shape"] in {"archive-project", "archive-split"}
+
+
+@seven_zip_door_required
+def test_a_seven_zip_twin_pairs_with_its_extracted_folder(isolated_storage: Path) -> None:
+    """A `.7z` beside a folder of its own stem is that folder's provenance, not a row.
+
+    Mutation: keep the `.zip`-only twin filter and a `.7z` twin neither pairs nor
+    reports ``twin-consumed`` - the folder and its archive become two rows.
+    """
+    archive = isolated_storage / "Puzzle.7z"
+    write_7z(archive)
+    write_twin_folder(isolated_storage / "Puzzle", archive_members(archive))
+
+    scan = bundle_service.scan_bundles(isolated_storage)
+
+    keys = {candidate.key for candidate in scan.candidates}
+    assert keys == {"Puzzle"}, f"the archive is provenance, not a second row: {keys}"
+    folder_row = next(candidate for candidate in scan.candidates if candidate.key == "Puzzle")
+    assert folder_row.archive_path == "Puzzle.7z"
+    assert {refusal.rel_path: refusal.rule for refusal in scan.refusals}["Puzzle.7z"] == (
+        bundle_service.REFUSAL_TWIN_CONSUMED
+    )
+
+
+def test_a_tar_twin_pairs_with_its_extracted_folder(isolated_storage: Path) -> None:
+    """The same pairing for a `.tar`: the suffix vocabulary is the engine's, not `.zip`'s.
+
+    Mutation: a `.zip`-only twin filter leaves the tar pairing on the entry-root route
+    only, so a tar with no common wrapper root becomes a row of its own.
+    """
+    archive = isolated_storage / "Lantern.tar"
+    entries = {"part.stl": STL_BYTES, "preview.jpg": b"j" * 50}
+    write_tar(archive, entries)
+    write_twin_folder(isolated_storage / "Lantern", archive_members(archive))
+
+    scan = bundle_service.scan_bundles(isolated_storage)
+
+    keys = {candidate.key for candidate in scan.candidates}
+    assert keys == {"Lantern"}, f"the archive is provenance, not a second row: {keys}"
+    folder_row = next(candidate for candidate in scan.candidates if candidate.key == "Lantern")
+    assert folder_row.archive_path == "Lantern.tar"
+    assert {refusal.rel_path: refusal.rule for refusal in scan.refusals}["Lantern.tar"] == (
+        bundle_service.REFUSAL_TWIN_CONSUMED
+    )
+
+
+def test_a_format_this_host_cannot_extract_is_withheld_as_no_backend(
+    isolated_storage: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`no-backend` is a fact about the HOST, and must never read as unreadable.
+
+    Mutation: withhold the row with ``unreadable-archive`` (or offer no ledger rule
+    at all) and the operator is told the archive is broken when the truth is that
+    this box lacks the tool - the exact confusion `_HARVEST_SKIPS` keeps apart.
+    """
+    monkeypatch.setattr(proposal_engine, "_bsdtar_binary", lambda: None)
+    proposal_engine.reset_backend_probe()
+    try:
+        shutil.copyfile(RAR_FIXTURE, isolated_storage / "Bracket.rar")
+
+        scan = bundle_service.scan_bundles(isolated_storage)
+
+        assert "Bracket.rar" not in {candidate.key for candidate in scan.candidates}, (
+            "an archive row's only doors are extract-based, so a format with no "
+            "streaming backend must not be offered at all"
+        )
+        rules = {refusal.rel_path: refusal.rule for refusal in scan.refusals}
+        assert "Bracket.rar" in rules, "the absence is named, never silent"
+        rule = rules["Bracket.rar"]
+        assert rule == bundle_service.REFUSAL_NO_BACKEND
+        assert rule != bundle_service.REFUSAL_UNREADABLE_ARCHIVE, (
+            "a missing tool is not a broken archive"
+        )
+    finally:
+        proposal_engine.reset_backend_probe()
+
+
+def test_a_seven_zip_that_cannot_stream_is_no_backend_on_the_live_walk(
+    isolated_storage: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The live-walk twin of the Curator cell: a LISTING-only `.7z` is still no door.
+
+    With `py7zr` installed and no `bsdtar`, `archive_peekable(".7z")` is True and
+    `archive_extractable(".7z")` is False - the reader can list the container and
+    cannot hand one member out as a stream. The walk must refuse the row on the
+    STREAMING question and say `no-backend`, never `unreadable-archive`, and both
+    door halves must name `.7z` and the one name an operator can install.
+
+    Mutation: gate the row on `archive_peekable` and this `.7z` is offered an
+    Extract whose every member is a whole-member allocation; record the refusal as
+    `unreadable-archive` and the operator is told their archive is broken when the
+    truth is that no installed backend can stream it.
+    """
+    monkeypatch.setattr(proposal_engine, "_bsdtar_binary", lambda: None)
+    monkeypatch.setattr(proposal_engine, "_py7zr_available", lambda: True)
+    proposal_engine.reset_backend_probe()
+    try:
+        write_7z(isolated_storage / "Vase.7z")
+
+        assert proposal_engine.archive_peekable(".7z") is True, "py7zr lists the container"
+        assert proposal_engine.archive_extractable(".7z") is False, "py7zr cannot stream a member"
+
+        scan = bundle_service.scan_bundles(isolated_storage)
+
+        assert "Vase.7z" not in {candidate.key for candidate in scan.candidates}, (
+            "a row whose only door cannot run must not be offered"
+        )
+        rules = {refusal.rel_path: refusal.rule for refusal in scan.refusals}
+        assert "Vase.7z" in rules, "the absence is named, never silent"
+        assert rules["Vase.7z"] == bundle_service.REFUSAL_NO_BACKEND, rules
+        assert rules["Vase.7z"] != bundle_service.REFUSAL_UNREADABLE_ARCHIVE, (
+            "an installed reader that cannot stream is not a broken archive"
+        )
+
+        expected = (
+            ".7z archives cannot be extracted on this host: no installed backend can stream one "
+            "(declared backends: bsdtar, py7zr; missing: bsdtar)"
+        )
+        assert door_refusal(lambda: archive_service.plan_extraction("Vase.7z", None)) == (
+            415,
+            expected,
+        )
+        assert door_refusal(
+            lambda: archive_service.extract_out("Vase.7z", None, ctx=object())
+        ) == (415, expected)
+        assert not (isolated_storage / "Vase").exists(), "a refused door writes nothing"
+    finally:
+        proposal_engine.reset_backend_probe()
+
+
+@seven_zip_door_required
+def test_the_duplicate_exemption_stays_zip_only_on_the_live_path(isolated_storage: Path) -> None:
+    """Two identical `.7z` files are BOTH offered; two identical `.zip` files are not.
+
+    The deliberate paired exemption: `duplicate_archives` is the LIVE detector (one
+    sha256 per file) while the cached pass groups by `central_directory_digest`, a
+    zip-only concept. Making the two agree on a non-zip archive needs a second
+    digest design, so a byte-identical `.7z` twice is offered twice - on both paths.
+    This test pins that pair so the exemption is stated rather than accidental.
+    """
+    write_7z(isolated_storage / "Widget.7z")
+    shutil.copyfile(isolated_storage / "Widget.7z", isolated_storage / "Widget copy.7z")
+    write_zip(isolated_storage / "Gadget.zip", {"part.stl": STL_BYTES, "notes.txt": b"n" * 20})
+    shutil.copyfile(isolated_storage / "Gadget.zip", isolated_storage / "Gadget copy.zip")
+
+    scan = bundle_service.scan_bundles(isolated_storage)
+
+    keys = {candidate.key for candidate in scan.candidates}
+    assert {"Widget.7z", "Widget copy.7z"} <= keys, (
+        "a non-zip duplicate is offered twice: the live detector is zip-only on purpose"
+    )
+    assert "Gadget.zip" in keys, "the authoritative zip copy stays a row"
+    assert "Gadget copy.zip" not in keys, "a zip duplicate is suppressed, as today"
+    assert [group.paths for group in scan.duplicates] == [("Gadget.zip", "Gadget copy.zip")], (
+        "only the zip pair forms a duplicate group"
+    )
+    assert {refusal.rel_path: refusal.rule for refusal in scan.refusals}["Gadget copy.zip"] == (
+        bundle_service.REFUSAL_DUPLICATE
+    )
+
+
+def test_a_nested_archive_of_any_suffix_is_a_member_never_a_row(isolated_storage: Path) -> None:
+    """A `.tar` inside a bundle directory is payload, exactly as a nested zip is.
+
+    Mutation: scan nested archives through a `.zip`-only filter and this tar is a
+    row of its own while also being a file of the bundle that holds it.
+    """
+    bundle = isolated_storage / "import" / "Clockwork"
+    write_file(bundle / "part.stl", STL_BYTES)
+    write_file(bundle / "render.png", b"p" * 40)
+    write_text(bundle / "notes.txt", "print at 0.2mm\n")
+    write_tar(bundle / "Clockwork_v1.8.tar", {"inner/part.stl": STL_BYTES})
+
+    scan = bundle_service.scan_bundles(isolated_storage)
+
+    assert "import/Clockwork" in {candidate.key for candidate in scan.candidates}
+    assert "import/Clockwork/Clockwork_v1.8.tar" not in {
+        candidate.key for candidate in scan.candidates
+    }, "a nested archive is never a row"
+    assert {refusal.rel_path: refusal.rule for refusal in scan.refusals}[
+        "import/Clockwork/Clockwork_v1.8.tar"
+    ] == bundle_service.REFUSAL_NESTED_MEMBER

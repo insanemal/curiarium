@@ -12,6 +12,7 @@
  */
 import type { Asset } from "./api";
 import {
+  MEMBER_ARCHIVE_EXTS as MEMBER_ARCHIVE_SUFFIXES,
   MEMBER_IMAGE_EXTS as MEMBER_IMAGE_SUFFIXES,
   MEMBER_MODEL_EXTS as MEMBER_MODEL_SUFFIXES,
   TEXT_SUFFIXES,
@@ -86,13 +87,20 @@ export const MEMBER_MODEL_EXTS: ReadonlySet<string> = new Set(MEMBER_MODEL_SUFFI
  *  `avif` is not a door-accepted suffix. */
 export const MEMBER_IMAGE_EXTS: ReadonlySet<string> = new Set(MEMBER_IMAGE_SUFFIXES);
 
+/** The vocabulary's `archive` role (6): the container suffixes the reader opens,
+ *  `.zip` plus the five library archives. The same projection
+ *  `library_scan.classify_entry` makes, so a `.7z` member is called an archive on
+ *  the page exactly as the row it was created from was. */
+export const MEMBER_ARCHIVE_EXTS: ReadonlySet<string> = new Set(MEMBER_ARCHIVE_SUFFIXES);
+
 /** The role `library_scan.classify_entry` gives one member. */
 export type MemberRole = "model" | "image" | "text" | "other" | "archive";
 
 /**
  * The backend's role for a member, decided by extension and nothing else.
  *
- * MIRRORS `library_scan.classify_entry`, in its order: archive (`.zip`), model,
+ * MIRRORS `library_scan.classify_entry`, in its order: archive (the vocabulary's
+ * six archive suffixes - `.7z`, `.gz`, `.rar`, `.tar`, `.tgz`, `.zip`), model,
  * image, text, other. Suffix-only on purpose - never the mime type - because
  * that is how the backend decides, and a page that disagreed with the rows the
  * same project was created from would be the one lie this classification exists
@@ -100,7 +108,7 @@ export type MemberRole = "model" | "image" | "text" | "other" | "archive";
  */
 export function classifyMemberRole(asset: AssetKindSource): MemberRole {
   const ext = extOf(asset.filename);
-  if (ext === "zip") return "archive";
+  if (MEMBER_ARCHIVE_EXTS.has(ext)) return "archive";
   if (MEMBER_MODEL_EXTS.has(ext)) return "model";
   if (MEMBER_IMAGE_EXTS.has(ext)) return "image";
   if (DOCUMENT_EXTS.has(ext)) return "text";

@@ -8,7 +8,11 @@ import type { UploadEntry } from "../../lib/uploadTree";
  *  `.svg`. */
 export const UPLOAD_ACCEPT = IMPORTABLE_SUFFIXES.join(",");
 
-/** A zip-only picker: the member choice happens in the shared prompt. */
+/** A zip-only picker: the member choice happens in the shared prompt. Zip-only
+ *  and not the vocabulary's archive role: this is the upload door, which unpacks a
+ *  zip and nothing else. A library archive (`.7z`, `.rar`, `.tar`, `.gz`, `.tgz`)
+ *  arrives through the queue's extract door instead, so listing those here would
+ *  offer a file this picker cannot read. */
 export const ZIP_ACCEPT = ".zip";
 
 /**

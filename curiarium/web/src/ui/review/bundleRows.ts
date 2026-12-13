@@ -8,6 +8,7 @@ import {
   type BundleMatch,
   type BundleSuggestion,
 } from "../../lib/api/bundles";
+import { ARCHIVE_SUFFIXES } from "../../lib/extensionTable";
 import { DRIFT_KNOWN, DRIFT_NOT_APPLICABLE } from "../projectBundleDrift";
 // Declaration-only import cycles, proved green by these suites: this module
 // imports the count formatter from `useReviewCounts`, which imports
@@ -24,8 +25,10 @@ export const BLOCKED_REASON_LABELS: Record<string, string> = {
   not_scanned: "no model file registered by a scan",
   // The remedy is the row's next step, said plainly: the badge beside this
   // sentence already reads "Extract first", so the sentence repeats no
-  // mechanism and claims nothing about what happens after the extract.
-  archive_only: "zip only - extract the archive in place first",
+  // mechanism and claims nothing about what happens after the extract. It names
+  // no count and no format: the row is one of six archive suffixes, and the cell
+  // has room for one short clause.
+  archive_only: "an archive - extract it in place first",
 };
 
 export function isBlocked(row: BundleDetectItem): boolean {
@@ -256,28 +259,42 @@ export function needsStorageScan(row: BundleDetectItem): boolean {
 /** The one blocked reason that is a claim about what a scan registered. */
 const NOT_SCANNED = "not_scanned";
 
-/** Whether a row's path is an archive on disk. Case-insensitive on purpose: the
- *  server's own walk lowercases the suffix before comparing it
- *  (`bundle_service._suffix`), so `Foo.ZIP` is a zip row, and the extract door
- *  accepts it case-insensitively too. Deliberately not `isZipFile` from
- *  `lib/zipUtils`, which applies the same suffix to a picked File's NAME on the
- *  upload path: a queue predicate should not take its vocabulary from the upload
- *  path, and this one is judged against the server's rule rather than a local
- *  picker's. The two residuals a suffix test cannot see - a DIRECTORY named
+/** The suffix of `path` WITH its leading dot, lower-cased, or "" when the name
+ *  has none: no dot at all, or a dot that is the first character of the
+ *  basename, so a file literally named `.zip` has a name and not a suffix. */
+function extOf(path: string): string {
+  const dot = path.lastIndexOf(".");
+  if (dot <= 0) return "";
+  if (dot === path.lastIndexOf("/") + 1) return "";
+  return path.slice(dot).toLowerCase();
+}
+
+/** Whether a row's path is an archive on disk. The vocabulary is the generated
+ *  table's `archive` role (`ARCHIVE_SUFFIXES`: `.zip` plus the five library
+ *  archives), not a literal, because that is the same table the server's walk
+ *  and the extract door read - so this predicate cannot fall behind the formats
+ *  the reader can actually open. Case-insensitive on purpose: the server's own
+ *  walk lowercases the suffix before comparing it (`bundle_service._suffix`), so
+ *  `Foo.ZIP` is an archive row, and the extract door accepts it
+ *  case-insensitively too. Deliberately NOT `isZipFile` from `lib/zipUtils`,
+ *  which applies a suffix rule to a picked File's NAME on the upload path: a
+ *  queue predicate should not take its vocabulary from the upload path, and that
+ *  one is deliberately zip-only because the upload door unpacks a zip and
+ *  nothing else. The two residuals a suffix test cannot see - a DIRECTORY named
  *  `Foo.zip`, and a file literally named `.zip` - are refused server-side. */
 function isArchivePath(path: string): boolean {
-  return path.toLowerCase().endsWith(".zip");
+  return ARCHIVE_SUFFIXES.includes(extOf(path));
 }
 
 /** The archive this row can extract in place, or null when it offers no such
  *  door. Two real wire shapes reach it, and only one of them has a twin:
  *
- *  - a row that IS an archive. The server builds a zip-only candidate with
+ *  - a row that IS an archive. The server builds a candidate with
  *    `archive_path=None`, so such a row ships `archive: null` and its own
- *    `rel_path` ends `.zip`;
+ *    `rel_path` ends in one of the archive suffixes;
  *  - a `pair_only` row: a directory the container rule refuses, which ships its
- *    twin zip in `archive` - the field's one meaning is "the twin of a DIRECTORY
- *    bundle", and that row really is one.
+ *    twin archive in `archive` - the field's one meaning is "the twin of a
+ *    DIRECTORY bundle", and that row really is one.
  *
  *  So the twin is asked first and the row's own path is the fallback. The
  *  blocked reason is asked before either, because the twin is attached whatever
@@ -290,6 +307,32 @@ export function extractPathFor(row: BundleDetectItem): string | null {
   const twin = row.archive?.rel_path;
   if (twin) return twin;
   return isArchivePath(row.rel_path) ? row.rel_path : null;
+}
+
+/** Whether the row's KEY is an archive on disk, for a row the server did not call
+ *  an archive itself. A DISPLAY rule only: nothing here mints a door or a write
+ *  target, so a row this answers true for still has whatever doors
+ *  `extractPathFor`/`isCreatable` give it. It exists because a file can never be
+ *  "scanned" as a folder: a queue row whose key ends in an archive suffix is an
+ *  archive whatever the badge says, and "Not scanned" beside "Scan this folder"
+ *  is two lies about one row.
+ *
+ *  Each exclusion is a fact about the key, not a way of softening the rule:
+ *
+ *  - an `archive` twin means the row is a DIRECTORY whose provenance archive was
+ *    attached, so its key is a folder whatever the folder is named;
+ *  - `unresolved_directory` is the server saying the key is a folder it could not
+ *    register, and that row must keep its "Scan this folder" door.
+ *
+ *  The residual, stated plainly: a row whose `blocked_reason` is wrong for an
+ *  archive file, and a REGISTERED directory literally named `x.7z` that holds no
+ *  models, both read `extract-first` while `extractPathFor` is null and no
+ *  primary action renders. Closing that needs a file/directory discriminator on
+ *  the wire, which this slice does not add. */
+export function isArchiveKeyedRow(row: BundleDetectItem): boolean {
+  if (!isArchivePath(row.rel_path)) return false;
+  if (row.archive) return false;
+  return row.blocked_reason !== BLOCKED_REASON_UNRESOLVED;
 }
 
 /** Whether the row offers the in-place extraction door. It reads `extractPathFor`
@@ -306,9 +349,10 @@ export function isArchiveOnly(row: BundleDetectItem): boolean {
 export const EXTRACT_AND_CREATE_ROW_TITLE =
   "Extract this archive in place (Enter). The detail panel's extract-and-create door does the whole job: extract, register the files, then create the project.";
 
-/** A row the extract-and-create door may run on: the zip-only row, and not one
- *  that already became a project. The server's zero-step plan is the real belt;
- *  this is the pre-flight that keeps the panel off a finished row. */
+/** A row the extract-and-create door may run on: the archive-backed row (one
+ *  whose key IS an archive, or a refused pair whose twin is), and not one that
+ *  already became a project. The server's zero-step plan is the real belt; this
+ *  is the pre-flight that keeps the panel off a finished row. */
 export function canExtractAndCreate(row: BundleDetectItem): boolean {
   return isArchiveOnly(row) && !row.existing_project_id;
 }
@@ -444,14 +488,14 @@ export const NOT_SCANNED_REGISTERED_LABEL =
 
 /** The blocked reason's words for THIS row. `archive_only` is read through
  *  `isArchivePath` - the very predicate `extractPathFor` reads - so the door and
- *  the sentence cannot disagree about whether the row is a zip: a row the badge
- *  calls a zip is the only row the sentence calls a zip. Every other reason keeps
- *  the plain lookup, an unknown one still reads as its own name, and a row with
- *  no reason at all says `blocked` rather than nothing. `not_scanned` is read
- *  through `payloadOnDisk` - the very predicate the door offers read - so the
- *  sentence cannot call a row the report calls non-empty an unscanned one: a row
- *  with registered files gets the sentence that says so, and a row with none
- *  keeps the plain lookup byte for byte. */
+ *  the sentence cannot disagree about whether the row is an archive: a row the
+ *  badge calls an archive is the only row the sentence calls an archive. Every
+ *  other reason keeps the plain lookup, an unknown one still reads as its own
+ *  name, and a row with no reason at all says `blocked` rather than nothing.
+ *  `not_scanned` is read through `payloadOnDisk` - the very predicate the door
+ *  offers read - so the sentence cannot call a row the report calls non-empty an
+ *  unscanned one: a row with registered files gets the sentence that says so,
+ *  and a row with none keeps the plain lookup byte for byte. */
 export function blockedReasonLabel(row: BundleDetectItem): string {
   if (row.blocked_reason === BLOCKED_REASON_ARCHIVE_ONLY) {
     return isArchivePath(row.rel_path)

@@ -51,6 +51,12 @@ from db import engine
 
 BATCH_SIZE = 25
 
+# The one key of an archive's identity that is MEMORY-ONLY. It is folded into the
+# fingerprint, so a door appearing or vanishing marks that archive changed, but
+# `curator_archive` has no column for it: the fingerprint is the only thing that
+# reads it, and it is recomputed from the host on every pass rather than stored.
+STREAM_BACKEND_KEY = "stream_backend"
+
 
 @dataclass
 class Budget:
@@ -191,14 +197,23 @@ def _zip_identity(path: Path) -> Tuple[int, int, str]:
 
 
 def _archive_fingerprint(identity: dict) -> str:
-    """The archive fingerprint: size + mtime_ns + central-directory digest.
+    """The archive fingerprint: size + mtime_ns + CD digest + streaming backend.
 
     size and mtime_ns are the gate the ticket chose; the CD digest is folded in
     because it is already computed and makes an exact copy stable. It never causes
-    a re-read on its own.
+    a re-read on its own. ``stream_backend`` is folded in because the DOOR an
+    archive row needs is a fact about the host: installing `bsdtar` beside an
+    installed `py7zr` changes nothing about the bytes or the `peekable` bit (both
+    read `.7z`) and yet makes an extract possible, so the fingerprint is where that
+    transition becomes visible (`_finish_archives`' door gate, `_reuse_archives`).
     """
     canonical = json.dumps(
-        [identity.get("size", 0), identity.get("mtime_ns", 0), identity.get("central_directory_digest", "")],
+        [
+            identity.get("size", 0),
+            identity.get("mtime_ns", 0),
+            identity.get("central_directory_digest", ""),
+            identity.get("stream_backend", ""),
+        ],
         separators=(",", ":"),
     )
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -239,7 +254,14 @@ def _candidate_payload(candidate: bundle_service.BundleCandidate, *, twin_verifi
 
 
 def candidate_from_decision(decision: dict) -> Optional[bundle_service.BundleCandidate]:
-    """The report's read half: a candidate from a cached decision, never the disk."""
+    """The report's read half: a candidate from a cached decision, never the disk.
+
+    ``is_archive`` is derived from the decision itself, because a row written before
+    the payload carried that key is still an archive row (``kind == "archive"``) and
+    reading it as a directory would put an archive through the folder door. Every
+    other field keeps its plain default; a missing ``key``/``rel`` is a broken row,
+    not a guess this function is allowed to make.
+    """
     payload = (decision or {}).get("candidate")
     if not payload:
         return None
@@ -252,7 +274,7 @@ def candidate_from_decision(decision: dict) -> Optional[bundle_service.BundleCan
         rel=str(payload.get("rel") or ""),
         facts=facts,
         options=options,
-        is_archive=bool(payload.get("is_archive")),
+        is_archive=bool(payload.get("is_archive")) or (decision or {}).get("kind") == "archive",
         files=tuple(tuple(item) for item in payload.get("files") or ()),
         archive_path=payload.get("archive_path"),
         entry_root=payload.get("entry_root"),
@@ -627,6 +649,15 @@ class _Pass:
         cache - so no write transaction may be open across it. The identity dicts and
         the memory-only state are computed in the same order as before, and the
         writes that follow cannot change any of it.
+
+        The identity carries the STREAMING backend this host would use
+        (``stream_backend``), not just ``peekable``, because a row's door is
+        extract-based and `peekable` cannot see the py7zr-only -> bsdtar-installed
+        transition: both hosts read a `.7z`, only one can extract it. Folding it
+        into the fingerprint means every archive re-decides ONCE after this build is
+        deployed (its fingerprint gains a key). That is the price of never serving a
+        door this host cannot run; the alternative - a sixth row state - would change
+        the queue's arithmetic and is out of scope for this slice.
         """
         self._checkpoint(session)
         surveyed: List[Tuple[str, dict]] = []
@@ -662,6 +693,12 @@ class _Pass:
                     "mtime_ns": current_mtime,
                     "central_directory_digest": digest,
                     "peekable": 1 if proposal_engine.archive_peekable(ext) else 0,
+                    # The door, named. `peekable` answers "can this host LIST it" and
+                    # is unchanged by a `bsdtar` install beside an installed `py7zr`;
+                    # this answers "can this host EXTRACT it", which is what an
+                    # archive ROW needs. Empty string, never None: it goes into a JSON
+                    # fingerprint.
+                    "stream_backend": proposal_engine.archive_stream_backend_for(ext) or "",
                 }
                 self._archive_rows[storage_path] = identity
                 cached = self._cache.get(storage_path)
@@ -682,7 +719,11 @@ class _Pass:
                     self.stats.unpeekable += 1
                 surveyed.append((storage_path, identity))
         for storage_path, identity in surveyed:
-            curator_cache.upsert_archive(session, path=storage_path, **identity)
+            curator_cache.upsert_archive(
+                session,
+                path=storage_path,
+                **{key: value for key, value in identity.items() if key != STREAM_BACKEND_KEY},
+            )
             self._pending += 1
 
     def _stamp_archive_versions(self, session: Session) -> None:
@@ -725,6 +766,11 @@ class _Pass:
         A member of a live bundle is excluded BEFORE the head is chosen: a member is
         never offered for deletion, and letting it be the head would make the
         group's surviving copy depend on a name it must not compete for.
+
+        ZIP-ONLY on purpose, on BOTH paths in this slice (paired with
+        `bundle_service.duplicate_archives`): the cached identity here is a
+        central-directory digest, and a non-zip equivalent would be a second digest
+        design. So a `.7z` is an archive ROW and is never grouped as a duplicate.
         """
         buckets: Dict[Tuple[int, str], List[str]] = {}
         for path, payload in self._archive_rows.items():
@@ -934,12 +980,38 @@ class _Pass:
         self.stats.seconds = time.monotonic() - self._started
         return self.stats
 
+    def _row_is_extractable(self, storage_path: str) -> bool:
+        """Whether THIS host has a streaming backend - a door - for one archive row.
+
+        Read from the row's own surveyed suffix, falling back to the path, so a row
+        the survey did not see cannot inherit another format's answer.
+        """
+        payload = self._archive_rows.get(storage_path) or {}
+        ext = str(payload.get("ext") or os.path.splitext(storage_path)[1].lower())
+        return proposal_engine.archive_extractable(ext)
+
     def _reuse_archives(self, session: Session, stat: curator_cache.TreeStat) -> bool:
         """Reuse every archive decision when nothing about an archive moved.
 
         This is what makes a nightly pass cheap: an unchanged `.zip` is one stat,
         no open, and the cached pairing/candidate/refusal is reused. A version-only
         change re-decides an archive ROW from its cached facts (no bytes read).
+
+        Two transitions are NOT nothing, because they are facts about this HOST and
+        a replay would serve a door it cannot run: a cached candidate whose
+        streaming backend is gone, and a cached `no-backend` refusal whose backend
+        arrived. The first is refused here by name (a fingerprint written by an
+        older build carries no `stream_backend` key at all, so the belt is checked
+        even when the braces did not move); both are marks in `_archive_changed`,
+        because `stream_backend` is part of the archive's identity and therefore of
+        its fingerprint (`_prepare_archives`). The installed-backend case is the one
+        `peekable` cannot see - `py7zr` and `bsdtar` both LIST a `.7z`, only the
+        second can extract one - which is why the fingerprint grew the key.
+
+        The price is stated once, here and in `_prepare_archives`: every archive
+        re-decides ONCE after this build is deployed, because its fingerprint gains
+        a key. The alternative - a sixth row state for "the door is gone" - would
+        change the queue's arithmetic and is out of scope for this slice.
         """
         vanished = set()
         for path, row in self._cache.items():
@@ -984,6 +1056,14 @@ class _Pass:
             except (TypeError, ValueError):
                 return False
             candidate = candidate_from_decision(decision)
+            if candidate is not None and not self._row_is_extractable(storage_path):
+                # A candidate whose door this host can no longer run must not be
+                # replayed: the row is an archive this library holds, and offering
+                # it offers an Extract that cannot happen. Mark it changed (the
+                # fingerprint already did, when this build wrote it) and let the
+                # full re-decide below record `no-backend` instead.
+                self._archive_changed.add(storage_path)
+                return False
             if candidate is not None:
                 # Mf-53i2: `key=rel` ONLY. The MEASURE path (`_finish_archives`)
                 # stores `rel` walk-relative, so qualifying it here wrote the SAME
@@ -1024,7 +1104,8 @@ class _Pass:
         if self._reuse_archives(session, stat):
             return
         offered_dirs = frozenset(self._row_by_key)
-        # A zip strictly below a row is a member, never a second row.
+        # An archive of any declared suffix strictly below a row is a member,
+        # never a second row.
         nested = {
             _unqualify(self.scope, path) for path in self._archive_rows
             if bundle_service.file_utils.is_bundle_member(_unqualify(self.scope, path), offered_dirs)
@@ -1084,6 +1165,16 @@ class _Pass:
                 self._rewrite_candidate(session, stat, folder_rel, updated, verified)
                 continue
             absolute = Path(bundle_service.STORAGE) / storage_path
+            # The DOOR gate, before the opener probe: an archive row's only doors are
+            # extract-based, so a format this host can only LIST (`py7zr`, no
+            # `bsdtar`) gets `no-backend` rather than a candidate whose Extract can
+            # never run. This is a fact about the HOST, and it is recorded as its own
+            # word - never as `unreadable-archive`, which is a fact about the bytes.
+            if not self._row_is_extractable(storage_path):
+                rule = bundle_service.REFUSAL_NO_BACKEND
+                self._refusals[rel] = rule
+                self._archive_decision(session, rel=rel, stat=stat, reading=rule)
+                continue
             # The unreadability gate goes through the SAME opener the census and
             # harvest use (`Mf-s1e4`). A `.7z`/`.rar` this host can read is a real
             # candidate now; only a container the backend REFUSES is `unreadable`.
@@ -1092,9 +1183,19 @@ class _Pass:
             try:
                 probe = proposal_engine.open_archive(str(absolute))
                 probe.close()
-            except proposal_engine.ArchiveReadError:
-                self._refusals[rel] = bundle_service.REFUSAL_UNREADABLE_ARCHIVE
-                self._archive_decision(session, rel=rel, stat=stat, reading=bundle_service.REFUSAL_UNREADABLE_ARCHIVE)
+            except proposal_engine.ArchiveReadError as error:
+                # The reason is PRESERVED, not flattened: `no-backend` out of the
+                # opener is still a fact about this host (a backend vanished between
+                # the gate above and this open), and only anything else is
+                # `unreadable-archive`. Collapsing both into `unreadable-archive`
+                # told the operator their archive was broken when their host was.
+                rule = (
+                    bundle_service.REFUSAL_NO_BACKEND
+                    if error.reason == "no-backend"
+                    else bundle_service.REFUSAL_UNREADABLE_ARCHIVE
+                )
+                self._refusals[rel] = rule
+                self._archive_decision(session, rel=rel, stat=stat, reading=rule)
                 continue
             facts = proposal_engine.measure_archive(
                 str(absolute), _qualify(self.scope, rel), library=self.library
@@ -1135,10 +1236,10 @@ class _Pass:
         offered = {candidate.key for candidate in self._rows}
         offered_dirs = {candidate.key for candidate in self._rows if not candidate.is_archive}
         attached = {candidate.archive_path for candidate in self._rows if candidate.archive_path}
-        all_zips = {
+        all_archives = {
             _unqualify(self.scope, path)
             for path, payload in self._archive_rows.items()
-            if payload["ext"] == ".zip"
+            if payload["ext"] in proposal_engine.ARCHIVE_EXTS
         }
         ancestors: set = set()
         for key in offered:
@@ -1146,7 +1247,7 @@ class _Pass:
             while parent:
                 ancestors.add(parent)
                 parent = bundle_service._parent(parent)
-        for rel in all_zips:
+        for rel in all_archives:
             if rel in offered:
                 self._refusals.pop(rel, None)
             elif rel in self._suppressed:
@@ -1154,7 +1255,7 @@ class _Pass:
             elif rel in attached:
                 self._refusals[rel] = bundle_service.REFUSAL_TWIN_CONSUMED
         for rel in sorted(stat.files, key=lambda item: (item.casefold(), item)):
-            if not rel or rel in all_zips:
+            if not rel or rel in all_archives:
                 continue
             if bundle_service._strictly_inside_any(rel, self._excluded):
                 continue
@@ -1328,8 +1429,8 @@ class _Pass:
         opened = 0
         not_yet = 0
         unpeekable = 0
-        # Only archives a ROW owns count: its own level, or a zip that is a row
-        # itself. An archive deeper inside a row's subtree is payload, not the
+        # Only archives a ROW owns count: its own level, or an archive that is a
+        # row itself. An archive deeper inside a row's subtree is payload, not the
         # row's evidence, and `harvest_documents` deliberately never reads it.
         row_keys = {candidate.key if not self.scope else _qualify(self.scope, candidate.key)
                     for candidate in self._rows}

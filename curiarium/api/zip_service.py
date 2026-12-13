@@ -8,6 +8,7 @@ from fastapi.responses import FileResponse
 from sqlmodel import Session, select
 
 import entry_policy
+import proposal_engine
 from asset_file_service import managed_asset_file_path
 from asset_service import (
     AssetOrigin,
@@ -69,6 +70,9 @@ def read_zip_text_entry(zip_path: Path, entry_path: str, max_bytes: int) -> Opti
     return payload.decode("utf-8", errors="replace")
 
 
+# Zip-only on purpose: this is the listing of a file the server just fetched for
+# the zip-IMPORT door, whose bytes are a `zipfile.ZipFile` by construction. A
+# listing of any declared archive is `list_archive_entries` below.
 def list_zip_entries(zip_path: Path) -> List[dict]:
     entries: List[dict] = []
     with ZipFile(zip_path) as zf:
@@ -77,6 +81,36 @@ def list_zip_entries(zip_path: Path) -> List[dict]:
             if not name:
                 continue
             entries.append({"path": name, "size": int(info.file_size or 0), "junk": entry_policy.is_junk_entry(name)})
+    entries.sort(key=lambda entry: entry["path"])
+    return entries
+
+
+def list_archive_entries(archive_path: Path) -> List[dict]:
+    """Every regular member of ANY declared archive, through the engine's streaming seam.
+
+    The same ``{"path", "size", "junk"}`` shape `list_zip_entries` serves, for
+    every suffix in ``proposal_engine.ARCHIVE_EXTS``: `open_archive_stream` picks
+    the backend (and each backend states a real size before the bytes are read),
+    so a listing is no longer a zip-only answer.
+
+    What it raises is the seam's own family, and a caller must catch both: an
+    archive nobody can read raises ``proposal_engine.ArchiveReadError`` (whose
+    ``reason`` says whether this HOST lacked a backend or the bytes were
+    unreadable), while a ``.zip`` propagates ``zipfile.BadZipFile`` unchanged,
+    exactly as ``open_archive_stream`` does - that string is the zip-import
+    door's ``400 "Invalid zip file"``.
+    """
+    entries: List[dict] = []
+    with proposal_engine.open_archive_stream(str(archive_path)) as reader:
+        for info in reader.infolist():
+            name = normalize_zip_entry_path(info.filename)
+            if not name:
+                continue
+            entries.append({
+                "path": name,
+                "size": int(info.file_size or 0),
+                "junk": entry_policy.is_junk_entry(name),
+            })
     entries.sort(key=lambda entry: entry["path"])
     return entries
 
@@ -120,6 +154,9 @@ def extract_zip_entries_to_assets(
     *,
     origin: Optional[AssetOrigin] = None,
 ) -> tuple[List[Asset], List[str]]:
+    # ZIP-ONLY ON PURPOSE: this unpacks a zip the server just DOWNLOADED for an
+    # import, not a library archive the operator holds, so it answers to `zipfile`
+    # alone and not to the six-format archive vocabulary `archive_service` reads.
     assets: List[Asset] = []
     failed: List[str] = []
     created_ids: List[str] = []

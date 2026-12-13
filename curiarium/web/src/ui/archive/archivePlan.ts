@@ -162,6 +162,12 @@ export function planArchive(entries: readonly ArchiveEntry[]): ArchivePlan {
     }
     // A nested archive is an archive first: it is one file the extraction
     // releases whole, and counting its `.zip` as a document too would double it.
+    // ZIP-ONLY ON PURPOSE. The vocabulary's archive role is six suffixes
+    // (`MEMBER_ARCHIVE_EXTS`), but this counter feeds the extraction review's own
+    // arithmetic (`nestedArchives`, `modelsOnlyInsideNestedArchive`), so widening
+    // the set here would change a displayed count this slice did not measure. A
+    // later slice moves it to `MEMBER_ARCHIVE_EXTS` together with a measured
+    // before/after on the review sentences.
     if (isZipFile(path)) {
       nestedArchivePaths.push(path);
     } else if (isModelAsset({ filename: path, mime: "" })) {
