@@ -23,11 +23,17 @@ export function showsActiveWork(state: ActiveWorkState): boolean {
 
 /**
  * The chip. It renders whenever the read succeeded - idle included, because the
- * Operations queue is always a door - and renders NOTHING when the read failed:
- * a failed read must not invent a status.
+ * Operations queue is always a door - and renders NOTHING on a failed read, or
+ * on a busy answer that is the FIRST answer ever: neither is an authority on how
+ * much work there is.
+ *
+ * A busy answer after a paint is different: it is late, not different, so the
+ * chip keeps its last-known text and shape with a ` (stale)` mark. Text and shape
+ * carry the mark, never colour alone. Still no disclosure, no spinner, no title.
  *
  * The visible text IS the accessible name (`No work running`,
- * `Extracting · 2 of 4`, `1 failed`), so there is no `aria-label` on top of it.
+ * `Extracting · 2 of 4`, `1 failed`, and their ` (stale)` forms), so there is no
+ * `aria-label` on top of it.
  *
  * It is a `Link` to `reviewHref("operations")`: one click from any destination
  * lands on the queue, which is where work is actioned. It carries no
@@ -37,15 +43,20 @@ export function showsActiveWork(state: ActiveWorkState): boolean {
 export default function ActiveWorkChip(props: { state: ActiveWorkState }): ReactElement | null {
   const { state } = props;
   if (state.error !== null) return null;
+  // A busy answer as the first answer of the mount has no last-known truth to
+  // keep, so it invents nothing.
+  if (state.stale && !state.answered) return null;
 
   const operation = state.active[0] ?? null;
   const tone = workChipTone(operation, state.failedCount);
-  const chipClass = tone === "idle" ? "work-chip" : `work-chip is-${tone}`;
+  const toneClass = tone === "idle" ? "work-chip" : `work-chip is-${tone}`;
+  const chipClass = state.stale ? `${toneClass} is-stale` : toneClass;
+  const text = workChipText(operation, state.failedCount);
 
   return (
     <Link to={reviewHref("operations")} className={chipClass}>
       <span className="dot" aria-hidden="true" />
-      {workChipText(operation, state.failedCount)}
+      {state.stale ? `${text} (stale)` : text}
     </Link>
   );
 }

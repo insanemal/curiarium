@@ -61,6 +61,8 @@ function makeWorkState(overrides: Partial<ActiveWorkState> = {}): ActiveWorkStat
     failedCount: 0,
     busy: false,
     error: null,
+    stale: false,
+    answered: false,
     refresh: () => undefined,
     ...overrides,
   };
@@ -239,6 +241,19 @@ describe("StatusBar", () => {
     const cluster = bar().querySelector(".status-bar-work");
     const chip = within(cluster as HTMLElement).getByRole("link", { name: "Extracting · 2 of 4" });
     expect(chip.className).toBe("work-chip is-running");
+  });
+
+  it("mounts the cluster on a stale kept row", () => {
+    // A 503 must not remove the one work control from the bar: the row is late,
+    // not gone, and the chip says so in its own text.
+    renderBar({ activeWork: makeWorkState({ active: [extracting()], stale: true, answered: true }) });
+
+    const cluster = bar().querySelector(".status-bar-work");
+    expect(cluster).not.toBeNull();
+    const chip = within(cluster as HTMLElement).getByRole("link", {
+      name: "Extracting · 2 of 4 (stale)",
+    });
+    expect(chip.className).toBe("work-chip is-running is-stale");
   });
 
   it("carries no separate Operations link anywhere in the bar", () => {
