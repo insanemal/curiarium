@@ -208,19 +208,25 @@ def vocabulary_queue(
 def vocabulary_proposals(_: Optional[AuthContext] = Depends(require_read)):
     """Pairs of suggested names that look like the same name, and what a merge would move.
 
-    It reads this library's rows and ONE settings list, and walks nothing: opening the
-    panel costs one query per kind plus ONE `prepare_impact` batch for both kinds, on any
-    size of library, because the batch decides the library once and previews every name
-    against it.
+    It reads this library's rows, ONE settings list and one stamp: opening the panel
+    costs two row reads plus one settings list and computes NOTHING, on any size of
+    library. Each pair's numbers are the two rows' STORED measurements summed, with
+    `would_move_as_of` the earlier moment the two rows were measured and
+    `would_move_stale` saying whether they still hold. A pair whose rows were never
+    measured answers `0`/`0` with `would_move_as_of` null - the honest "not measured",
+    not a claim that a merge moves nothing.
+
+    The one computing preview door in this module is still `GET /curator/vocabulary/impact`;
+    it is untouched and out of scope here.
 
     A pair is a QUESTION. Accepting it posts a `merge`; refusing it posts
     `reject_pair`; neither happens here, and this route writes nothing.
 
     The answer is never a placement change either. A proposal that is accepted merges
     the two ROWS, and that merge is undoable with `POST /curator/vocabulary/undo`. The
-    two move counts are the ones a CONFIRM of each name would produce, computed from
-    cached facts - `would_move` for the files, `would_move_rows` for the catalogue rows
-    - so the panel can say "would move N rows" before anyone clicks.
+    two move counts are the ones a CONFIRM of each name would produce - `would_move`
+    for the files, `would_move_rows` for the catalogue rows - so the panel can say
+    "would move N rows" before anyone clicks.
 
     A refused pair is stored in `curator.rejected_name_pairs`, which is capped at 1000
     and FIFO-PRUNED: on a library that accumulates more than a thousand refusals the
@@ -229,35 +235,7 @@ def vocabulary_proposals(_: Optional[AuthContext] = Depends(require_read)):
     does not hold absolutely.
     """
     with Session(engine) as session:
-        answer = vocabulary_service.proposals(session)
-        # The impact seam lives HERE, not in the service: `placement_service` imports
-        # `vocabulary_service`, so asking for an impact from inside it would be an
-        # import cycle. ONE batch for both kinds: `prepare_impact` decides the library
-        # once (the measured cost is 12.9 s at live scale), and a batch per kind would
-        # pay that twice for the same answer. Mutation: call `impact_map` per kind and
-        # the panel holds the GIL for 2x the time no operator asked for.
-        names_by_kind: dict = {}
-        for pair in answer["pairs"]:
-            names = names_by_kind.setdefault(pair["kind"], [])
-            for name in pair["names"]:
-                if name not in names:
-                    names.append(name)
-        batch = placement_service.prepare_impact(session)
-        impacts = {
-            kind: {
-                proposal_engine.fold_name(entry["name"]): entry
-                for entry in batch.impact(kind, names)
-            }
-            for kind, names in names_by_kind.items()
-        }
-        for pair in answer["pairs"]:
-            measured = impacts.get(pair["kind"], {})
-            entries = [
-                measured.get(proposal_engine.fold_name(name)) or {} for name in pair["names"]
-            ]
-            pair["would_move"] = sum(int(entry.get("moves") or 0) for entry in entries)
-            pair["would_move_rows"] = sum(int(entry.get("rows") or 0) for entry in entries)
-        return answer
+        return vocabulary_service.proposals(session)
 
 
 @router.get("/curator/vocabulary/impact", response_model=VocabularyImpactOut)

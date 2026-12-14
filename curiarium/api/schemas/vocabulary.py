@@ -229,6 +229,13 @@ class VocabularyProposalOut(BaseModel):
   two names, so accepting the pair can name them without a second read; `names` are
   the spellings a person is deciding about, and `why` is the sentence that says what
   the two have in common.
+
+  `would_move`/`would_move_rows` are the two rows' STORED impact numbers summed, never
+  a fresh measurement. `would_move_as_of` is the EARLIER of the two moments the rows
+  were measured, and null means the pair is NOT measured: at least one row has never
+  had an impact stored, so the sum is a placeholder rather than a claim.
+  `would_move_stale` says the pair no longer describes today's library, either because
+  one of the two rows' four stamps moved or because it was never measured at all.
   """
 
   kind: str
@@ -242,6 +249,8 @@ class VocabularyProposalOut(BaseModel):
   both_witnessed_disjoint: bool = False
   would_move: int = 0
   would_move_rows: int = 0
+  would_move_as_of: Optional[str] = None
+  would_move_stale: bool = False
   why: str = ""
 
 

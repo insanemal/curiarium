@@ -37,6 +37,10 @@ function makePair(overrides: Partial<VocabularyProposal> = {}): VocabularyPropos
     both_witnessed_disjoint: false,
     would_move: 2,
     would_move_rows: 5,
+    // A measured, current pair: the default every other test reads, so only the
+    // tests about the measurement states have to say anything about them.
+    would_move_as_of: "2026-01-02T03:04:05Z",
+    would_move_stale: false,
     why: "Moth Studio and MOTH Studios are spelled almost the same and share moth.",
     ...overrides,
   };
@@ -106,6 +110,60 @@ describe("VocabularyProposals", () => {
     expect(
       screen.getByText("Confirming both would propose 5 rows and move 2 files."),
     ).toBeTruthy();
+  });
+
+  it("shows the measured numbers alone while the measurement is current", async () => {
+    renderPanel([makePair()]);
+
+    expect(
+      await screen.findByText("Confirming both would propose 5 rows and move 2 files."),
+    ).toBeTruthy();
+    expect(screen.queryByText(/Last measured/)).toBeNull();
+  });
+
+  it("prints the numbers and the date together when the measurement has moved on", async () => {
+    const asOf = "2026-01-02T03:04:05Z";
+    renderPanel([makePair({ would_move_as_of: asOf, would_move_stale: true })]);
+
+    expect(
+      await screen.findByText(
+        `Confirming both would propose 5 rows and move 2 files. Last measured ${new Date(asOf).toLocaleString()}; it is not current any more.`,
+      ),
+    ).toBeTruthy();
+  });
+
+  it("does not call an unmeasured 0 / 0 nothing, because that zero is unknown", async () => {
+    renderPanel([
+      makePair({
+        would_move: 0,
+        would_move_rows: 0,
+        would_move_as_of: null,
+        would_move_stale: true,
+      }),
+    ]);
+
+    expect(
+      await screen.findByText("Not measured yet: the next suggestion run measures these names."),
+    ).toBeTruthy();
+    expect(screen.queryByText("Confirming both would change nothing.")).toBeNull();
+  });
+
+  it("keeps the last stored sum out of the sentence when nothing was ever measured", async () => {
+    renderPanel([
+      makePair({
+        would_move: 2,
+        would_move_rows: 5,
+        would_move_as_of: null,
+        would_move_stale: true,
+      }),
+    ]);
+
+    expect(
+      await screen.findByText("Not measured yet: the next suggestion run measures these names."),
+    ).toBeTruthy();
+    expect(
+      screen.queryByText("Confirming both would propose 5 rows and move 2 files."),
+    ).toBeNull();
   });
 
   it("tells the queue when a decision landed, so the rows beneath re-read", async () => {

@@ -18,13 +18,15 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 import curator_cache
 import db
 import library_scan
 import main
 import models
+import operations_runner
+import operations_service
 import proposal_engine
 import vocabulary_service
 from db import engine
@@ -376,6 +378,34 @@ def _suggest(client: TestClient) -> None:
     assert response.status_code == 200, response.text
 
 
+def _drain_impact() -> None:
+    """Make the rows' impact a FACT: submit the refresh the route would, then run it.
+
+    `_refresh_impact` is best-effort and `operations_runner.should_run()` is False in
+    the suite, so the `POST /curator/vocabulary/suggest` above queues nothing by
+    itself. This submits the SAME whole-library refresh the route asks for on a real
+    box and drives every queued invocation, chain included, through `run_operation` -
+    so the panel's numbers are the ones the real writer stored. A panel read before
+    this drain answers `0/0` with `would_move_as_of` null, which is the honest "not
+    measured", not a measurement.
+    """
+    operations_service.submit_vocabulary_impact("")
+    for _ in range(10):
+        with Session(engine) as session:
+            operation = session.exec(
+                select(models.Operation)
+                .where(
+                    models.Operation.workflow == "vocabulary-impact",
+                    models.Operation.status == operations_service.STATUS_QUEUED,
+                )
+                .order_by(models.Operation.created_at, models.Operation.id)
+            ).first()
+        if operation is None:
+            return
+        operations_runner.run_operation(operation.id)
+    raise AssertionError("the impact chain did not settle in 10 invocations")
+
+
 def _proposals(client: TestClient) -> list[dict]:
     response = client.get("/curator/vocabulary/proposals", headers=headers(client))
     assert response.status_code == 200, response.text
@@ -385,11 +415,13 @@ def _proposals(client: TestClient) -> list[dict]:
 def test_the_proposals_show_both_spellings_and_what_a_merge_would_move(client: TestClient) -> None:
     """AC-12: the panel shows BOTH spellings, both witness counts, and a real number.
 
-    Six cached drops, three per spelling. `would_move` is the files a CONFIRM of each
-    name would move, summed for the pair: three drops under `Moth Studio` and three
-    under `MOTH Studios`, each one level, so 6 files and 6 rows - genuinely non-zero
-    because the tree it is computed from is genuinely there. A zero here would mean
-    the panel was asking the operator to accept a change it could not describe.
+    Six cached drops, three per spelling. `would_move` is the STORED number the
+    `vocabulary-impact` operation wrote for each row, summed for the pair: three drops
+    under `Moth Studio` and three under `MOTH Studios`, each one level, so 6 files and
+    6 rows - genuinely non-zero because the tree it was measured against is genuinely
+    there. A panel opened BEFORE that operation ran answers `0/0` with
+    `would_move_as_of` null, which is the honest "not measured" rather than a claim
+    that a merge moves nothing.
 
     Mutation: compute the answer from the walk instead of the cache and this test's
     monkeypatched-walk sibling fails; return only the surviving spelling and the
@@ -397,6 +429,7 @@ def test_the_proposals_show_both_spellings_and_what_a_merge_would_move(client: T
     """
     _cached_drops()
     _suggest(client)
+    _drain_impact()
 
     pairs = _proposals(client)
     assert len(pairs) == 1, "one pair, because the queue found one name typed two ways"
@@ -405,8 +438,10 @@ def test_the_proposals_show_both_spellings_and_what_a_merge_would_move(client: T
     assert set(pair["names"]) == {STUDIO, STUDIOS}
     assert sorted(pair["witnesses"]) == [3, 3], "both witness counts, not just the winner's"
     assert pair["why"] and pair["why"].endswith("."), "the sentence is what a person reads first"
-    assert pair["would_move"] == 6, "three cached drops per spelling, one level each"
+    assert pair["would_move"] == 6, "the STORED number: three cached drops per spelling"
     assert pair["would_move_rows"] == 6
+    assert pair["would_move_as_of"] is not None, "the impact operation measured both rows"
+    assert pair["would_move_stale"] is False
     assert pair["both_witnessed_disjoint"] is False, (
         "both spellings were witnessed in the same folder, so each side is not its own"
     )
@@ -457,17 +492,20 @@ def test_the_proposals_are_computed_without_walking_the_library(
 ) -> None:
     """AC-15: opening the panel reads ROWS, so it cannot walk - and here it cannot.
 
-    Both walks are made to raise: the engine's bounded name walk (`scan_levels`, which
-    a suggestion run uses) and the library scan's own directory iterator, which is how
-    a route would reach the disk if someone ever "improved" this answer by re-deciding
-    the tree. The panel still answers 200 with its pair, because every number on it was
-    computed from rows that were already stored.
+    The impact chain is drained FIRST: the `vocabulary-impact` operation reads cached
+    rows and never walks, so the numbers exist before the walks are made to raise.
+    Then both walks are armed - the engine's bounded name walk (`scan_levels`, which a
+    suggestion run uses) and the library scan's own directory iterator, which is how a
+    route would reach the disk if someone ever "improved" this answer by re-deciding
+    the tree. The panel still answers 200 with its pair, because every number on it is
+    READ from rows that were already stored, never measured here.
 
     Mutation: walk the library in this route and it 500s here - and on a real mount it
     costs a full scan to open a panel.
     """
     _cached_drops()
     _suggest(client)
+    _drain_impact()
     assert len(_proposals(client)) == 1
 
     def refuse(*_args, **_kwargs):
@@ -479,7 +517,9 @@ def test_the_proposals_are_computed_without_walking_the_library(
 
     pairs = _proposals(client)
     assert [pair["kind"] for pair in pairs] == ["maker"]
-    assert pairs[0]["would_move"] == 6, "the impact seam reads cached facts only"
+    assert pairs[0]["would_move"] == 6, "READ, never measured here: the row's stored number"
+    assert pairs[0]["would_move_as_of"] is not None
+    assert pairs[0]["would_move_stale"] is False
 
 
 # --- durable suggestion-run state (Mf-hjl5) ----------------------------------

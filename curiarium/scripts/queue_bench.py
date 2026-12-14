@@ -40,6 +40,26 @@ invocation and previews every name.
 `warm_open` is the same `GET /curator/vocabulary` after that refresh, with the
 stored numbers present and current (`impact.as_of` non-null, `stale: false`).
 
+`proposals_open` is `GET /curator/vocabulary/proposals` on that same current library -
+the panel an operator opens after a refresh, not before one. Before this change the
+route built ONE `placement_service.prepare_impact` batch inside the request to answer
+"what would a confirm move", which is ~13 s at live scale; the change this bench gates
+deleted that batch and lets the answer ride in the rows. 1 s is the budget, which is
+~10 ms of real work plus every allowance; the budget is the half that enforces the
+fix, because the before/after numbers only describe it. The pair count is recorded
+beside the clock (`state.proposals_pairs`) and the probe RAISES when it is zero: a
+timing over zero pairs is not a measurement, so it fails the run instead of quoting
+one. `state.proposals_dated_pairs` counts the pairs whose `would_move_as_of` is dated,
+read with `.get()` so the same probe works against the UNFIXED route, which answers
+neither field; `state.proposals_moving_pairs` counts the pairs whose `would_move` is
+non-zero, likewise `.get()`-read, because the unfixed route does answer `would_move`.
+It reports 0 here, and that is the fixture's SHAPE rather than a defect: every maker in
+this bench lives in its own `<Maker>/` folder with its parts beneath it, so confirming
+the name proposes rows and moves no FILE (measured: `rows: 5, moves: 0`, where a
+drop-family under `import/` answers `rows: 4, moves: 4`). The pair is still measured,
+stamped and dated; the probe needs PAIRS to measure, not big numbers, so the zero is
+printed rather than elided.
+
 `bundles_detect` is `GET /bundles/detect?limit=200` at 808 candidates / 55,178
 assets / 7,323 folders - the report that used to be O(candidates x assets).
 
@@ -66,9 +86,31 @@ names carry each word and hundreds of rows CONTAIN it in an ancestor folder. Thi
 what a real library looks like. It is the default because a fixture whose every token
 is unique cannot see an affected-row set that grows with the number of names, and
 that shape is exactly what the 887 s / 11-operation refresh was made of.
-* `--distinct-tokens`: every token unique across the whole fixture. This is the
-EARLIER, flattering iteration, kept as an isolation control: the difference between
+* `--distinct-tokens`: every GENERATED token unique across the whole fixture. This is
+the EARLIER, flattering iteration, kept as an isolation control: the difference between
 the two runs is the cost of the shared words and nothing else.
+
+NEITHER name generator can produce a PAIR, which is why `PROPOSAL_CLUSTER` exists.
+Every generated spelling is distinct by construction - the suggestion run has nothing to
+mine, that is the point - so `/curator/vocabulary/proposals` would answer zero pairs on
+this fixture, and a timing over zero pairs is not a measurement. Four names are seeded
+instead of four generated ones: two prefix/plural pairs, the shape
+`curiarium/api/tests/test_vocabulary_routes.py` pins (`Aardenmoor Studio` /
+`AARDENMOOR Studios`, the case-and-plural respelling, and `Aarwold Forge` /
+`Aarwold Forges`, the plural one). They REPLACE four generated names rather than being
+appended, so `makers_suggested` is still 1,283 and the live-scale claim above stays
+honest, and they ride the ordinary suggested loop, so each gets its own
+`<Maker>/<part>/model.stl` rows and therefore a real stored impact: a pair of zeros is
+as uninformative as no pair. Both fixture arms carry the same four overrides, so
+`--distinct-tokens` still differs from the default in the shared house words and
+nothing else.
+
+The spellings start with `Aar` for a MEASURED reason, not for flavour:
+`name_similarity.PAIR_CAP` stops the pair walk after 5,000 comparisons, this fixture's
+1,279 generated names fill that cap before the bucket `glim`, and a cluster that sorts
+after it is never compared at all - `Moth Studio` / `Grimhollow Forge`, the live box's
+shapes, propose exactly zero pairs on this library. `Aard` and `Aarw` are the first
+buckets, and `Aardenmoor`/`Aarwold` are as invented as every other name here.
 
 The measurement budget forbids a real 55k-file library: the ASSET ROWS are what the
 report scans, so their `storage_path` values are plausible paths whose bytes were
@@ -160,6 +202,7 @@ BUDGETS: dict[str, float] = {
     "refresh_total": 0.0,  # reported only
     "health_max_refresh": 2.0,
     "warm_open": 1.0,
+    "proposals_open": 1.0,
     "bundles_detect": 5.0,
     "unfiltered_open": 0.0,  # reported only
 }
@@ -199,6 +242,24 @@ HOUSE_WORDS = (
     "Studios", "Forge", "Works", "Miniatures", "Foundry", "Designs", "Collective", "Printing",
 )
 PART_NAMES = ("Base", "Arms", "Torso", "Legs", "Head", "Gear", "Mount", "Wings")
+
+# The two spelling-variant PAIRS the fixture seeds, mirroring the live box's two.
+#
+# A pair is prefix/plural spellings of ONE name - the shape the vocabulary tests pin -
+# so `proposal_engine.name_pair_proposals` proposes it through its structural branch
+# and not by accident of a score. Four names, seeded INSTEAD OF four generated ones so
+# the fixture's 1,283 suggested makers stay 1,283.
+#
+# They start with `Aar` because the pair walk is CAPPED: `name_similarity.PAIR_CAP`
+# stops after 5,000 comparisons, the generated names fill that cap before the bucket
+# `glim`, and the live box's own shapes (`Moth Studio` / `Grimhollow Forge`) sit after
+# it - they propose nothing here. Mutation: move these spellings later in the alphabet
+# and the proposals probe measures zero pairs and refuses the run, which is the honest
+# answer but not a measurement.
+PROPOSAL_CLUSTER = (
+    ("Aardenmoor Studio", "AARDENMOOR Studios"),
+    ("Aarwold Forge", "Aarwold Forges"),
+)
 
 # Word-index namespaces, so no two spellings ever collide.
 MAKER_SECOND_WORD_BASE = 3_000
@@ -381,12 +442,22 @@ def _seed(target: dict[str, int], *, distinct_tokens: bool = False) -> dict[str,
     storage.mkdir(parents=True, exist_ok=True)
     run_migrations(engine)
     now = datetime.now(UTC).isoformat()
-    suggested = _maker_names(target["suggested"], distinct_tokens=distinct_tokens)
+    # The pair cluster is part of the SUGGESTED list, replacing four generated names
+    # rather than being appended: 1,283 stays 1,283, and the cluster rides the same
+    # loop below, so each of its names is measured and stamped like any other row.
+    # Its stored `would_move` is 0 while `impact_rows` is not - these makers already
+    # sit in their own folder, so a confirm proposes rows and moves no file - which
+    # `state.proposals_moving_pairs` reports instead of hiding: the probe needs PAIRS
+    # to measure, not big numbers.
+    cluster = [name for pair in PROPOSAL_CLUSTER for name in pair]
+    suggested = _maker_names(target["suggested"] - len(cluster), distinct_tokens=distinct_tokens)
+    suggested.extend(cluster)
     confirmed = _maker_names(
         target["confirmed"], start=target["suggested"], distinct_tokens=distinct_tokens
     )
     seeded: dict[str, object] = {}
     seeded["name_fixture"] = "distinct-tokens" if distinct_tokens else "shared-house-words"
+    seeded["proposal_pairs_seeded"] = len(PROPOSAL_CLUSTER)
 
     with Session(engine) as session:
         session.add_all([
@@ -764,6 +835,29 @@ def _measure(base: str, token: str, limit: int) -> tuple[list[tuple[str, float]]
     facts["warm_impact_total"] = envelope.get("total")
     facts["warm_impact_pending"] = envelope.get("pending")
     facts["warm_impact_stale_reasons"] = ",".join(envelope.get("stale_reasons") or [])
+
+    # The proposals panel, on the library the refresh just left current - the state an
+    # operator opens it in. It answers about PAIRS, and the count is recorded because a
+    # timing over zero pairs is not a measurement: the route still pays its
+    # `prepare_impact` batch for a question with no subject, and the run fails rather
+    # than quote that number. `would_move_as_of` is the fix's own field and is read with
+    # `.get()`, so the same probe measures the UNFIXED route, which does not answer it.
+    started = time.monotonic()
+    proposals = _checked(base, "/curator/vocabulary/proposals", token=token)
+    results.append(("proposals_open", time.monotonic() - started))
+    pairs = proposals.get("pairs") or []
+    facts["proposals_pairs"] = len(pairs)
+    facts["proposals_dated_pairs"] = sum(
+        1 for pair in pairs if (pair or {}).get("would_move_as_of") is not None
+    )
+    facts["proposals_moving_pairs"] = sum(
+        1 for pair in pairs if int((pair or {}).get("would_move") or 0) > 0
+    )
+    if not pairs:
+        raise RuntimeError(
+            "the proposals probe measured nothing: the fixture seeded no pair, and a "
+            "timing over zero pairs is not a measurement"
+        )
 
     started = time.monotonic()
     report = _checked(base, "/bundles/detect?limit=200", token=token)

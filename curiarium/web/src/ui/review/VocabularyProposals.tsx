@@ -1,5 +1,6 @@
 import React from "react";
 
+import type { VocabularyProposal } from "../../lib/api/vocabulary";
 import Panel from "../primitives/Panel";
 import Button from "../primitives/Button";
 import { disabledWithReason } from "../primitives/disabled";
@@ -25,16 +26,33 @@ function carriedLine(count: number): string {
 
 /** What deciding this pair would change, as the server measured it.
  *
- * Two numbers, never one: `rows` is how many catalogue rows a confirm would
- * propose a place for and `moves` is how many files would actually move. They
- * are not the same fact, and calling the file count a row count would overstate
- * what a merge does - a merge moves nothing at all, which is why the sentence
- * names the confirm it stands in for. */
-function wouldMoveLine(rows: number, moves: number): string {
-  if (rows === 0 && moves === 0) return "Confirming both would change nothing.";
-  const rowWord = rows === 1 ? "row" : "rows";
-  const fileWord = moves === 1 ? "file" : "files";
-  return `Confirming both would propose ${rows} ${rowWord} and move ${moves} ${fileWord}.`;
+ * Two numbers, never one: `would_move_rows` is how many catalogue rows a confirm
+ * would propose a place for and `would_move` is how many files would actually
+ * move. They are not the same fact, and calling the file count a row count would
+ * overstate what a merge does - a merge moves nothing at all, which is why the
+ * sentence names the confirm it stands in for.
+ *
+ * The two numbers are the sum of the pair's two STORED impact numbers, so on
+ * their own they cannot be read as a promise. A pair that was never measured has
+ * no date to quote, which the wire says with `as_of: null`; its numbers are
+ * placeholders, so `0 / 0` there means "unknown", not "nothing would change",
+ * and printing the current sentence would be a lie. A measured pair whose stamps
+ * have moved shows its numbers and the date together, because the date is part
+ * of the fact and not a footnote to it. A current pair is just the numbers. */
+function wouldMoveLine(pair: VocabularyProposal): string {
+  if (pair.would_move_as_of === null) {
+    return "Not measured yet: the next suggestion run measures these names.";
+  }
+  let measured: string;
+  if (pair.would_move_rows === 0 && pair.would_move === 0) {
+    measured = "Confirming both would change nothing.";
+  } else {
+    const rowWord = pair.would_move_rows === 1 ? "row" : "rows";
+    const fileWord = pair.would_move === 1 ? "file" : "files";
+    measured = `Confirming both would propose ${pair.would_move_rows} ${rowWord} and move ${pair.would_move} ${fileWord}.`;
+  }
+  if (!pair.would_move_stale) return measured;
+  return `${measured} Last measured ${new Date(pair.would_move_as_of).toLocaleString()}; it is not current any more.`;
 }
 
 /**
@@ -113,7 +131,7 @@ export default function VocabularyProposals({
             )}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs text-subtle">
-                {wouldMoveLine(pair.would_move_rows, pair.would_move)}
+                {wouldMoveLine(pair)}
               </span>
               {canContribute && (
                 <div className="flex flex-wrap gap-2">

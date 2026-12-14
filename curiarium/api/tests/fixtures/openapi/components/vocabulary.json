@@ -497,7 +497,7 @@
     "type": "object"
   },
   "VocabularyProposalOut": {
-    "description": "One pair of suggested names that look like the same name, and what it would move.\n\nNothing here is applied. It is the question the panel asks a person, and every\nnumber on it was computed from rows already stored. `ids` are the ROWS behind the\ntwo names, so accepting the pair can name them without a second read; `names` are\nthe spellings a person is deciding about, and `why` is the sentence that says what\nthe two have in common.",
+    "description": "One pair of suggested names that look like the same name, and what it would move.\n\nNothing here is applied. It is the question the panel asks a person, and every\nnumber on it was computed from rows already stored. `ids` are the ROWS behind the\ntwo names, so accepting the pair can name them without a second read; `names` are\nthe spellings a person is deciding about, and `why` is the sentence that says what\nthe two have in common.\n\n`would_move`/`would_move_rows` are the two rows' STORED impact numbers summed, never\na fresh measurement. `would_move_as_of` is the EARLIER of the two moments the rows\nwere measured, and null means the pair is NOT measured: at least one row has never\nhad an impact stored, so the sum is a placeholder rather than a claim.\n`would_move_stale` says the pair no longer describes today's library, either because\none of the two rows' four stamps moved or because it was never measured at all.",
     "properties": {
       "both_witnessed_disjoint": {
         "default": false,
@@ -568,10 +568,26 @@
         "title": "Would Move",
         "type": "integer"
       },
+      "would_move_as_of": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Would Move As Of"
+      },
       "would_move_rows": {
         "default": 0,
         "title": "Would Move Rows",
         "type": "integer"
+      },
+      "would_move_stale": {
+        "default": false,
+        "title": "Would Move Stale",
+        "type": "boolean"
       }
     },
     "required": [

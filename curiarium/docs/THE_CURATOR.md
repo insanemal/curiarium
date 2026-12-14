@@ -306,6 +306,20 @@ and the next run refreshes it. Nothing on `GET /curator/vocabulary` calls
 replacing all four impact doors with functions that raise and paging the queue anyway —
 then moving a stamp and watching `stale` flip with nothing computed.
 
+**The possible-duplicates panel obeys the same rule, one pair at a time.** A pair's
+`would_move` and `would_move_rows` are the two rows' STORED impact numbers summed —
+read, never measured on the read path — so opening the panel costs two row reads,
+one settings list and one stamp instead of a `prepare_impact` batch. The sum is dated
+conservatively: `would_move_as_of` is the EARLIER of the two rows' `impact_as_of`,
+because a sum is only as current as its oldest half, and it is null while either row
+is unmeasured, because a sum containing a placeholder zero cannot be dated.
+`would_move_stale` is true when either row's four stamps no longer hold, or when
+either row was never measured at all. So a pair whose rows were never measured
+answers `0`/`0` with a null date, which is "not measured" and not "moves nothing":
+the integers are never nulled or sentinelled, and the panel reads its three states
+from the two flags beside them — not measured yet, last measured at a date it names,
+or current.
+
 **The review queue's own numbers, measured at library scale.** A stored impact number
 is what makes the queue affordable, and `curiarium/scripts/queue_bench.py` measures it
 over HTTP against a real single-worker uvicorn process and a real SQLite database at
@@ -321,12 +335,24 @@ the shape of the box this was reported from — 1,283 suggested + 50 confirmed m
 - the full 1,333-name impact refresh, now off the request path: **19.1 s in one
   operation**
 - per-name marginal cost of an impact preview: **0.23 s → ~4.8 ms**
+- the possible-duplicates panel, 2 pairs: **13.182 s → 0.125 s**
 
 The 297 s is the number that made two panels hang at once. The API is ONE uvicorn
 worker, so a sync CPU-bound endpoint that recomputes a quarter of the library
 saturates the interpreter and every other request — `/health`, the bundles report, the
 shell's own reads — queues behind it. Moving the work off the request path is what
-fixed both panels; the 0.156 s is the same measurement taken while it runs.
+fixed both panels; the 0.156 s is the same measurement taken while it runs. The
+proposals probe records the pair count beside the clock and refuses to report a
+timing it took over zero pairs, which is why the bench fixture seeds two documented
+spelling-variant pairs instead of leaving its generated names, which are all
+distinct: a timing over zero pairs is not a measurement.
+
+One computing preview door is deliberately still open, and it is named rather than
+implied. `GET /curator/vocabulary/impact` still builds a preview from cached facts on
+the request thread; it is a one-name, explicitly requested, `hypothetical` preview
+that is never stored, and it is out of scope for the proposals read. Everything else
+above — the queue, the impact column, the possible-duplicates panel — is a read of
+stored numbers.
 
 Now the numbers from the measurement cache, from one measured warm/cold pair:
 `Mf-nogz`, a real mount, read-only, default budget. The cold pass covered 7 paths,

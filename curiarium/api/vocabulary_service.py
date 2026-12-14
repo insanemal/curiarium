@@ -1472,16 +1472,31 @@ def proposals(session: Session) -> dict:
     to avoid. A row whose key is empty is skipped rather than proposed as the empty
     name.
 
-    `would_move`/`would_move_rows` are returned as zeros and left for the ROUTER to
-    fill: `placement_service` imports this module, so importing it back to compute an
-    impact here would be an import cycle. Do not "tidy" that into a local import; the
-    seam is the point, and it is what keeps this function a pure read of rows.
+    `would_move`/`would_move_rows` are the two rows' STORED impact scalars summed, which
+    is equivalent BY CONSTRUCTION to the preview the panel used to compute:
+    `operations_runner._vocabulary_impact` calls
+    `prepare_impact(session, yield_hook=_yield_to_the_loop)` - the SAME defaults the
+    route used (`scope=""`, `with_suggestions=False`), the hook being only the
+    interpreter-yield that keeps `/health` answering, not a different measurement -
+    and then `batch.impact(kind, names)`, then `record_impact` per name, so the stored
+    scalar IS the route's number. Both rows of a pair are `suggested`, both are in that
+    operation's work list, and the fold is injective over distinct `vocab_key`s, so the
+    two rows can never collapse into one.
+    Nothing is recomputed here and nothing is nulled: the integers stay the last stored
+    sum, and the two fields beside them say how much to trust it. `would_move_as_of` is
+    the CONSERVATIVE MINIMUM of the two rows' `impact_as_of`, because a sum is only as
+    current as its oldest half, and it is null while either row is unmeasured: a sum
+    containing a placeholder zero cannot be dated. `would_move_stale` is true when
+    either row's four stamps no longer hold.
 
     A proposal is a QUESTION. Accepting one posts a `merge`, refusing one posts
     `reject_pair`, and neither happens here.
     """
     hints = effective_signposts()
     rejected = set(rejected_pairs())
+    # Read ONCE for the whole panel, like `list_rows` does: every pair's staleness is
+    # compared against this one era, so two pairs cannot be dated against two worlds.
+    stamps = current_stamps(session)
     pairs: List[dict] = []
     for kind in KINDS:
         rows = session.exec(
@@ -1504,6 +1519,7 @@ def proposals(session: Session) -> dict:
                 continue
             left_row = by_key[left]
             right_row = by_key[right]
+            measured = [row.impact_as_of for row in (left_row, right_row) if row.impact_as_of]
             pairs.append({
                 "kind": kind,
                 "ids": [int(left_row.id or 0), int(right_row.id or 0)],
@@ -1514,13 +1530,18 @@ def proposals(session: Session) -> dict:
                 "prefix": bool(verdict["prefix"]),
                 "extra_tokens": list(verdict.get("extra_tokens") or []),
                 "both_witnessed_disjoint": _witnesses_disjoint(left_row, right_row),
-                "would_move": 0,
-                "would_move_rows": 0,
+                "would_move": int(left_row.impact_moves or 0) + int(right_row.impact_moves or 0),
+                "would_move_rows": int(left_row.impact_rows or 0) + int(right_row.impact_rows or 0),
+                "would_move_as_of": min(measured) if len(measured) == 2 else None,
+                "would_move_stale": (
+                    row_staleness(left_row, stamps)[0]
+                    or row_staleness(right_row, stamps)[0]
+                ),
                 "why": _why(verdict, left_row.canonical_name, right_row.canonical_name),
             })
     # Witnesses before names: the pair standing on the most evidence is the one worth
-    # reading first, and the router does not re-sort - it only fills the two numbers it
-    # can measure, so the order a caller sees is the order computed here.
+    # reading first, and the router does not re-sort - every number on a pair is read
+    # from its two rows here, so the order a caller sees is the order computed here.
     pairs.sort(key=lambda pair: (pair["kind"], -sum(pair["witnesses"]),
                                  pair["names"][0].casefold()))
     return {"revision": revision(session), "pairs": pairs}

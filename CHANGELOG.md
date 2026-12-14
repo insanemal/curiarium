@@ -4,6 +4,96 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [Unreleased]
+
+`Mf-gbur` — **the possible-duplicates panel built a whole-library `prepare_impact`
+batch on the request thread to say what confirming each pair would move, and that
+batch was 13.182 s for 2 pairs — the last on-read compute on the Curator's review
+surface.** It is the same shape `Mf-hzk7` removed from the queue, still waiting inside
+a `GET`: the panel only had to read two rows, and it decided the library rather than
+reading them. The claim being refuted is the handler's own docstring: "opening the
+panel costs one query per kind plus ONE `prepare_impact` batch for both kinds, on any
+size of library, because the batch decides the library once and previews every name
+against it." The batch was irrelevant to the answer, because both rows of a pair are
+`suggested` rows the `vocabulary-impact` operation had already measured and stamped,
+so their previews were sitting on them.
+
+**The fix reads, and never measures.** `vocabulary_service.proposals()` now sums the
+two rows' stored `impact_moves` / `impact_rows` — the numbers the `vocabulary-impact`
+operation writes onto every row with its four stamps — so the route computes nothing
+at any size of library. Two fields were added to the pair schema so the sum cannot be
+mistaken for a measurement: `would_move_as_of` is the EARLIER of the two rows'
+`impact_as_of`, because a sum is only as current as its oldest half, and it is null
+while either row is unmeasured, because a sum containing a placeholder zero cannot be
+dated; `would_move_stale` is true when either row's four stamps no longer hold, or
+when either row was never measured. The integers are never nulled or sentinelled:
+they stay the last stored sum, and `as_of: null` plus `stale: true` is what says
+"this is not a measurement".
+
+**The panel has three states instead of treating `0 / 0` as "nothing would change".**
+`VocabularyProposals.tsx` answers a pair with no date with "Not measured yet: the
+next suggestion run measures these names.", shows the numbers plus "Last measured
+<when>; it is not current any more." when they are stale, and keeps the existing
+sentence when the pair is current. A merge that would genuinely move nothing and a
+pair nothing has measured no longer read identically, which is the point of the
+ticket.
+
+**The bench fixture had to change for the measurement to exist.** The default
+fixture's maker names are all distinct — each generated spelling is one or two edits
+from nothing — and the pair walk stops at `name_similarity.PAIR_CAP` after 5,000
+comparisons, so the unfixed route was measured over ZERO pairs: a timing over zero
+pairs is not a measurement, it is the cost of a question with no subject. The fixture
+now seeds a small, documented cluster of two spelling-variant pairs — `Aardenmoor
+Studio` / `AARDENMOOR Studios` and `Aarwold Forge` / `Aarwold Forges`, the
+prefix/plural shape the vocabulary tests pin — REPLACING four generated names so the
+suggested count stays exactly 1,283 and the live box's 2 pairs are mirrored, and each
+cluster name is measured and stamped like any other row. Its stored `would_move` is 0
+while its `impact_rows` is not — this fixture's makers already sit in their own
+`<Maker>/` folder with their parts beneath it, so a confirm proposes rows and moves no
+file — which the probe prints (`state.proposals_moving_pairs`) rather than elides: it
+needs PAIRS to measure, not big numbers. The `proposals_open` probe also records the
+pair count beside the clock and RAISES when it is zero, because the run would
+otherwise quote a number about nothing.
+
+Measured with `curiarium/scripts/queue_bench.py`, both runs the same command —
+`.venv/bin/python curiarium/scripts/queue_bench.py --keep` — against a real
+single-worker uvicorn process and a real SQLite database at the live box's shape:
+1,283 suggested + 50 confirmed makers, 8,600 measured rows, 55,178 assets, 7,323
+folders, 808 bundle candidates, a 50 ms `/health` poller.
+
+- `proposals_open`, 2 pairs: **13.182 s → 0.125 s**
+- for context from the same two runs: cold queue open **0.154 s → 0.172 s**, warm
+  open **0.031 s → 0.034 s**, `/health` max during the refresh **0.146 s → 0.169 s**,
+  and the full 1,333-name impact refresh **19.289 s → 20.079 s**, unchanged as
+  expected because nothing about the writer moved
+
+**Two tests were pinning the bug.** `test_vocabulary_routes.py` asserted
+`would_move == 6` on rows whose impact had never been stored, and 6 could only come
+from the request-thread compute this ticket deletes, so the test pinned the defect as
+the contract. Each of the two now runs the real `vocabulary-impact` operation first
+and asserts 6 PLUS a non-null `would_move_as_of` and `would_move_stale == false`; a
+third test in `test_vocabulary_impact_workflow.py` pins the cold state — `0`/`0`,
+`as_of` null, `stale: true` — so "unknown" is pinned as loudly as the number. The
+proposals-panel test in that file that used to count ONE `prepare_impact` batch
+(`Mf-hzk7`'s shape) now expects NO call at all, because the batch is gone.
+
+**One computing preview door is deliberately still open, and it is named rather than
+implied.** `GET /curator/vocabulary/impact` still builds a preview from cached facts
+on the request thread. It is a one-name, explicitly requested, `hypothetical` preview
+that is never stored, and it is OUT OF SCOPE for this ticket: this entry says the
+proposals panel reads stored numbers, not that the Curator's read surface no longer
+computes anywhere.
+
+**Exactness is proved, not argued.** `tests/test_vocabulary_proposals_impact.py`
+drives the real writer and compares each row's stored `(rows, moves, bytes)` against
+`placement_service._impact_reference()` item for item, then arms all four
+`placement_service` impact doors to raise and shows the route still answers the
+correct sums — so a red names which half, writer or reader, broke.
+
+`curiarium/api/tests/fixtures/openapi/paths.json` changed only because the handler
+docstring is served as the OpenAPI operation description: it is one line, no route or
+schema of the path itself changed.
+
 ## [6.31.0] — 2026-12-14
 
 `Mf-hzk7` — **the vocabulary queue computed what confirming each name would move,

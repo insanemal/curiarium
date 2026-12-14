@@ -826,7 +826,12 @@ def test_accepting_a_proposal_merges_and_undo_restores_the_prior_vocabulary_and_
         pairs = vocabulary_service.proposals(session)["pairs"]
     assert len(pairs) == 1
     assert pairs[0]["names"] == ["Grim Hollow Forge", "Grimhollow"]
-    assert pairs[0]["would_move"] == 0, "the service leaves the impact numbers to the router"
+    assert pairs[0]["would_move"] == 0, (
+        "no impact has been stored for these rows, so the pair answers zero - "
+        "the service never computes one"
+    )
+    assert pairs[0]["would_move_as_of"] is None, "an unmeasured pair cannot be dated"
+    assert pairs[0]["would_move_stale"] is True, "unmeasured is stale by definition"
 
     _decide({"action": "confirm", "kind": "maker", "ids": list(pairs[0]["ids"])})
     before = _placement_makers(root)

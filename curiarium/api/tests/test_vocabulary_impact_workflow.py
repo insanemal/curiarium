@@ -956,27 +956,19 @@ def test_a_scoped_trigger_plans_a_whole_library_operation(isolated: Path) -> Non
     assert len(_impact_operations()) == 1, "one operation, not two passes over the same rows"
 
 
-# --- 8: the proposals panel builds ONE batch ---------------------------------
+# --- 8: the proposals panel computes NOTHING -------------------------------
 
 
-def test_the_proposals_panel_builds_one_batch_for_both_kinds(
-    isolated: Path, monkeypatch: pytest.MonkeyPatch, client: TestClient
-) -> None:
-    """One `prepare_impact` per panel open, and the numbers do not change.
+def _seed_moth_pair(root: Path) -> None:
+    """Two spellings of one name, three one-level drops each, both rows `suggested`.
 
-    `prepare_impact` decides the library once (12.9 s measured at live scale), so a
-    batch PER KIND is 2x the GIL hold for the same answer. The pinned pair is the
-    other half of the claim: the same `would_move`/`would_move_rows` as before, six
-    moves for the six one-level drops (three per spelling), the numbers
-    `test_vocabulary_routes` pins through the real route.
-
-    Mutation: build one batch per kind and the count below is 2; return a different
-    keying for the batch's entries and the pinned numbers go to zero.
+    Six cached drops is what makes the pinned number 6 rather than a zero that would
+    look the same if nothing had been measured at all.
     """
     for spelling in ("Moth Studio", "MOTH Studios"):
         for product in ("Ruins", "Bridge", "Tower"):
-            _drop(isolated, f"import/{spelling} - {product}")
-            _cache(isolated, f"import/{spelling} - {product}")
+            _drop(root, f"import/{spelling} - {product}")
+            _cache(root, f"import/{spelling} - {product}")
     with Session(engine) as session:
         for name in ("Moth Studio", "MOTH Studios"):
             session.add(
@@ -988,14 +980,36 @@ def test_the_proposals_panel_builds_one_batch_for_both_kinds(
     curator_cache.invalidate_vocab_revision()
     curator_cache.invalidate_facts_fingerprint()
 
+
+def test_the_proposals_panel_computes_nothing_and_serves_the_stored_numbers(
+    isolated: Path, monkeypatch: pytest.MonkeyPatch, client: TestClient
+) -> None:
+    """Mf-gbur SUPERSEDES the one-batch shape: the batch is gone from the read path.
+
+    `vocabulary-impact` is the only thing that ever measures, and it stores each name's
+    preview on its row. The panel then opens with `prepare_impact` armed to raise and
+    still answers the pinned 6/6 - three cached drops per spelling, one level each -
+    because both numbers were already in the rows. `would_move_as_of` is the earliest
+    moment the pair was measured and `would_move_stale` is False while the four stamps
+    still hold.
+
+    Mutation: let any per-pair measurement back onto the read path and the calls count
+    below is 1 instead of 0; return a different pair of rows and the pinned numbers go
+    to zero.
+    """
+    _seed_moth_pair(isolated)
+
+    operation, created = _submit()
+    assert created is True
+    _drive(operation.id)
+
     calls: list[str] = []
-    real = placement_service.prepare_impact
 
-    def counting(session, **kwargs):
-        calls.append(kwargs.get("scope") or "")
-        return real(session, **kwargs)
+    def refuse(*_args, **_kwargs):
+        calls.append("prepare_impact")
+        raise AssertionError("the proposals read path called placement_service.prepare_impact")
 
-    monkeypatch.setattr(placement_service, "prepare_impact", counting)
+    monkeypatch.setattr(placement_service, "prepare_impact", refuse)
 
     response = client.get("/curator/vocabulary/proposals")
     assert response.status_code == 200, response.text
@@ -1003,4 +1017,32 @@ def test_the_proposals_panel_builds_one_batch_for_both_kinds(
     assert len(pairs) == 1
     assert pairs[0]["would_move"] == 6, "three cached drops per spelling, one level each"
     assert pairs[0]["would_move_rows"] == 6
-    assert calls == [""], "ONE whole-library batch for both kinds, never one per kind"
+    assert pairs[0]["would_move_as_of"] is not None
+    assert pairs[0]["would_move_stale"] is False
+    assert calls == [], "the batch is gone entirely: nothing measures on the read path"
+
+
+def test_a_cold_panel_answers_an_honest_unknown_not_a_zero_claim(
+    isolated: Path, client: TestClient
+) -> None:
+    """A pair whose rows exist and whose impact was never stored is PINNED as unknown.
+
+    `_reset_impact_columns()` is exactly what a migrated install looks like on its
+    first read, because migration 23 ships no backfill. The panel answers `0`/`0` with
+    `would_move_as_of` null and `would_move_stale` True: it says it does not know what
+    a merge would move, which is a different sentence from "it moves nothing".
+
+    Mutation: serve the integers alone and a never-measured pair reads as a measured
+    zero - the bug this ticket deletes.
+    """
+    _seed_moth_pair(isolated)
+    _reset_impact_columns()
+
+    response = client.get("/curator/vocabulary/proposals")
+    assert response.status_code == 200, response.text
+    pairs = response.json()["pairs"]
+    assert len(pairs) == 1
+    assert pairs[0]["would_move"] == 0
+    assert pairs[0]["would_move_rows"] == 0
+    assert pairs[0]["would_move_as_of"] is None, "never measured, so it cannot be dated"
+    assert pairs[0]["would_move_stale"] is True, "unmeasured is stale by definition"

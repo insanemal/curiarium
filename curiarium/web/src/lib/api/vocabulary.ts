@@ -185,7 +185,15 @@ export type VocabularyList = {
  *  person is deciding about, `ids` the rows behind them (so accepting the pair
  *  can name the merge without a second read), and `why` is the server's own
  *  sentence. Every number here came from rows already stored; nothing was
- *  measured for the question. */
+ *  measured for the question: `would_move` and `would_move_rows` are the sum of
+ *  the two rows' STORED impact numbers, so a zero can mean "nothing would change"
+ *  or "never measured" depending on the two flags below.
+ *
+ * `would_move_as_of` is the earliest moment the pair's numbers were measured, and
+ *  `would_move_stale` is true when either row's stored measurement no longer holds
+ *  or either row was never measured. `as_of: null` with `stale: true` is how the
+ *  wire says the sum is not a measurement at all - there is no date to quote for
+ *  a placeholder zero. */
 export type VocabularyProposal = {
   kind: VocabularyKind;
   ids: number[];
@@ -198,6 +206,12 @@ export type VocabularyProposal = {
   both_witnessed_disjoint: boolean;
   would_move: number;
   would_move_rows: number;
+  /** The earliest moment the pair's numbers were measured, or null when either
+   *  row has never been measured. */
+  would_move_as_of: string | null;
+  /** True when either row's measurement no longer holds, or either row was never
+   *  measured. */
+  would_move_stale: boolean;
   why: string;
 };
 
