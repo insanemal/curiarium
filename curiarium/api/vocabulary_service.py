@@ -49,7 +49,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import AbstractSet, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from sqlalchemy import and_, func, text
 from sqlmodel import Session, select
@@ -916,6 +916,12 @@ def _cached_levels(
     them. `curator_measure` rows arrive as archives (files) or measured folders
     (directories), which is why a cached archive counts once even when an Asset row
     names the same file.
+
+    A directory deeper than `max_depth` is DROPPED, and that is a documented BOUND
+    rather than a truncated run: every real library has one, so nothing may read it as
+    "this run did not finish". The withdrawal `Mf-994l` adds does not: it asks, per
+    row, whether every place the row's own stored evidence names is a level this walk
+    covered - see `suggest()`.
     """
     root = scope.strip("/")
     prefix = f"{root}/" if root else ""
@@ -1108,12 +1114,8 @@ def _upsert_suggestion(session: Session, kind: str, name: str, *, evidence: List
     for row in matches:
         spellings.update(_spellings(row))
         highest = max(highest, int(row.witness_rows or 0))
-        for entry in _evidence(row):
-            if entry not in merged:
-                merged.append(entry)
-    for entry in evidence:
-        if entry not in merged:
-            merged.append(entry)
+        merged = _merge_evidence(merged, _evidence(row))
+    merged = _merge_evidence(merged, evidence)
     # The absorbed rows go FIRST and are flushed: `canonical_name` carries a NOCASE
     # unique index, and the survivor is about to take the incoming spelling, which one
     # of the duplicates may still be holding. Flushing the deletes first is what keeps
@@ -1128,6 +1130,122 @@ def _upsert_suggestion(session: Session, kind: str, name: str, *, evidence: List
     survivor.witness_rows = highest
     session.add(survivor)
     return False
+
+
+def _merge_evidence(existing: Iterable[dict], incoming: Iterable[dict]) -> List[dict]:
+    """One entry per PLACE, merged on `(kind, where)`; never a second entry.
+
+    The identity of a witness is the place it was seen, and `Mf-994l` added two keys
+    to each entry - `source` (which rule admitted the name: a document, an ancestor
+    folder, a shared project run, the project itself) and `projects` (how many project
+    roots stand behind it) - that describe WHY, not WHERE, it was seen. Merging on the
+    whole dict, as this queue did before those keys existed, would append a duplicate
+    of every place on the FIRST upgrade run, because the stored dict has no `source`
+    and the incoming one does: each of the library's rows would then carry its
+    evidence twice, and a second run would not repair it. So the key is
+    `(kind, where)`, the newer run's `detail`/`source` OVERWRITE, and `projects` keeps
+    the larger count - an upgrade refreshes the reason and adds no place.
+
+    Order is preserved (a stored row's own order first), so a re-run cannot reshuffle
+    the evidence the operator is reading.
+    """
+    merged: List[dict] = []
+    index: Dict[Tuple[str, str], dict] = {}
+    for entry in list(existing) + list(incoming):
+        if not isinstance(entry, dict):
+            continue
+        key = (str(entry.get("kind") or ""), str(entry.get("where") or ""))
+        current = index.get(key)
+        if current is None:
+            copy = dict(entry)
+            index[key] = copy
+            merged.append(copy)
+            continue
+        for field in ("detail", "source"):
+            if entry.get(field):
+                current[field] = entry[field]
+        if entry.get("projects") is not None:
+            current["projects"] = max(
+                int(current.get("projects") or 0), int(entry["projects"] or 0)
+            )
+    return merged
+
+
+def _suggestion_evidence(record: dict) -> List[dict]:
+    """Where ONE suggestion came from, in the row's own words.
+
+    A thin door onto `proposal_engine.suggestion_evidence`, kept here because this is
+    the module the product calls: the rule lives in the engine so the CLI's `--root`
+    mode - which may not import an app module - reads the SAME implementation, and
+    the harness and the queue cannot drift about why a row is in the list.
+    """
+    return proposal_engine.suggestion_evidence(record)
+
+def _project_roots(session: Session, scope: str = "") -> Optional[frozenset]:
+    """The walk-relative subtree each PROJECT's bundle marker names, or `None`.
+
+    `None` and the empty set mean different things and only one of them is safe:
+    `None` is "this library names no project inside this scope, so the suggestion
+    queue is not entitled to assume a project topology" and leaves PROJECT-SOURCE
+    admission OFF, exactly as it was before `Mf-994l` - a fresh install, or a library
+    whose projects were all made by hand, must not lose its whole queue to a rule
+    about project scopes. An EMPTY set would refuse every entry.
+
+    `bundle_service` is imported HERE, lazily, because it imports this module at
+    module scope; the walk-root rule itself is `bundle_drift.walk_root`'s and the
+    marker reader is `project_service.bundle_marker_of`'s, so the suggester cannot
+    disagree with the drift notice about where a project's folder is.
+    """
+    import bundle_service  # imported here: bundle_service imports THIS module
+
+    tree = bundle_service.project_walk_roots(session, scope)
+    return frozenset(tree) if tree else None
+
+
+def _cached_maker_statements(
+    session: Session, scope: str = "", places: Optional[AbstractSet[str]] = None,
+) -> List[dict]:
+    """The maker statements the CACHED fact bags hold - never a document opened.
+
+    The facts are `curator_measure.facts_json`, exactly the rows the Curator already
+    measured, restored through `curator_cache.facts_from_json`; `document_statements`
+    then reads `metadata`/`provenance` out of them. That is the whole contract: a
+    suggestion run may not open a file, and the monkeypatched readers in
+    `test_vocabulary_service.py` fail the run if one is touched.
+
+    `places` is the set of level paths this walk will look at, and it is a RELEVANCE
+    bound as much as a cost one: a statement from a folder the queue cannot propose is
+    evidence about nothing, and parsing every `facts_json` in a large library to throw
+    most of the answers away is a cost paid on every pass. `None` reads them all, which
+    only a caller that wants the whole library (the CLI's own report) should ask for.
+    """
+    root = scope.strip("/")
+    prefix = f"{root}/" if root else ""
+    statements: List[dict] = []
+    seen = set()
+    rows = session.execute(text(
+        "SELECT path, facts_json FROM curator_measure WHERE facts_json IS NOT NULL"
+    )).fetchall()
+    for path, facts_json in rows:
+        cleaned = (path or "").strip("/")
+        if not cleaned:
+            continue
+        if root and cleaned != root and not cleaned.startswith(prefix):
+            continue
+        if places is not None and cleaned not in places:
+            continue
+        try:
+            payload = json.loads(facts_json or "null")
+        except (TypeError, ValueError):
+            continue
+        facts = curator_cache.facts_from_json(payload)
+        for item in proposal_engine.document_statements([facts]):
+            key = (item["name"], item["where"], item["kind"])
+            if key in seen:
+                continue
+            seen.add(key)
+            statements.append(item)
+    return statements
 
 
 def suggest(
@@ -1151,10 +1269,16 @@ def suggest(
     and it is the only place a system name can come from without guessing at
     capitalised words. Everything else is the operator's own `add`.
 
-    `suggest()` is UPSERT-ONLY: a name the collapsed list stops proposing keeps its
-    existing `suggested` row until the operator rejects it, so an upgrade never
+    `suggest()` is UPSERT-ONLY for every name the gates still ADMIT: a name the
+    collapsed list stops proposing keeps its existing `suggested` row until the
+    operator rejects it, so a rule change that merely ranks a name lower never
     silently shrinks the queue - and that is why this door is safe to run on every
-    pass.
+    pass. `Mf-994l` adds the ONE exception, stated rather than hidden: a stored
+    `suggested` row whose own NAME the current gates REFUSE is WITHDRAWN: on a
+    whole-library run, only if every place the row's stored evidence names is a level
+    that run covered, never if a system points at it, and reversibly (the audit entry
+    is an ordinary `before` snapshot, so `undo()` puts it back). The queue the owner sees WILL shrink the first time this build runs; that
+    is the ticket's purpose, not a side effect.
 
     Two rejection spaces meet here and they are deliberately different:
 
@@ -1173,8 +1297,17 @@ def suggest(
     # Read ONCE: `maker_vocabulary` ranks with it and the rank pass below stamps with
     # it, so two reads could disagree about the lexicon one run used.
     hints = effective_signposts()
+    # The two `Mf-994l` inputs, both read from ROWS: which entries are project scopes
+    # (from the bundle markers) and what a document states about a maker (from the
+    # cached fact bags). Neither opens a file, and `projects=None` - no project names a
+    # subtree here - leaves scope admission off rather than refusing everything.
+    projects = _project_roots(session, scope)
+    statements = _cached_maker_statements(
+        session, scope, places={level["path"] for level in walk},
+    )
     vocabulary = proposal_engine.maker_vocabulary(
-        walk, library=library, tunables=tunables(session), signposts=hints
+        walk, projects=projects, statements=statements,
+        library=library, tunables=tunables(session), signposts=hints,
     )
     rejected_names = set()
     for row in session.exec(select(models.VocabularyMaker)).all():
@@ -1192,13 +1325,7 @@ def suggest(
     for key, record in vocabulary.get("suggestions", {}).items():
         if vocab_key(key) in rejected_names:
             continue
-        detail = record.get("evidence") or (
-            f"{record.get('count', 0)} distinct drop(s) share this name"
-        )
-        evidence = [
-            {"kind": "folder", "where": place, "detail": detail}
-            for place in _witness_places(record)
-        ]
+        evidence = _suggestion_evidence(record)
         canonical = record.get("canonical") or key
         # The OTHER spellings the collapse found ride the row as aliases, so the queue
         # can say "(N spellings)" without a column and without a second read. The
@@ -1253,6 +1380,81 @@ def suggest(
             row.rank_stamp = rank_stamp
             session.add(row)
 
+    # The queue's SECOND answer, and the one `Mf-994l` adds: a stored `suggested` row
+    # whose NAME the current gates refuse is withdrawn. Four guards, and each one is a
+    # different question:
+    #
+    # 1. WHOLE-LIBRARY - "no token window survives" is a claim about every level, so a
+    #    scoped run makes no such claim;
+    # 2. THE ROW WAS SEEN - every FOLDER its own stored evidence names must be a level
+    #    this walk covered. A document or a handle names a file or an identity, not a
+    #    place the scan visits, so it neither qualifies nor disqualifies the row. `PLACEMENT_SCAN_DEPTH` drops a deeper directory from every
+    #    real library, so this is asked PER ROW rather than as one "was the walk
+    #    complete" flag: a depth bound is a documented bound, and a guard on it would
+    #    mean the withdrawal never fires at all;
+    # 3. NEVER A DECIDED ROW - only `status == "suggested"`;
+    # 4. NEVER ONE A SYSTEM POINTS AT - `system.maker_id` has no `ON DELETE`, so a
+    #    refused deletion would fail the whole batch.
+    #
+    # It is journalled as ordinary `before` snapshots, so the existing `undo()` replays
+    # it with no change at all - the reprieve is a real reprieve, and the next run
+    # withdraws again, which the CHANGELOG states.
+    withdrawn: List[int] = []
+    withdrawal_batch = ""
+    if not scope.strip("/"):
+        # Guard 2 compares a STORED label against a WALK path, and the two spell the
+        # library root differently: `_witness_places` and `suggestion_evidence` write
+        # "the library root", a walk level writes "." or "". Both spellings are
+        # accepted in both directions, because a row witnessed at the root is the most
+        # ordinary row there is and silently exempting all of them would be a hole
+        # from the first post-upgrade run onward.
+        root_labels = {"", ".", "the library root"}
+        walked = {level["path"] for level in walk} | root_labels
+        journal: List[dict] = []
+        for row in session.exec(select(models.VocabularyMaker)).all():
+            if row.status != "suggested":
+                continue
+            if proposal_engine.suggestion_refusal(row.canonical_name, hints) is None:
+                continue
+            # Only a row this run actually SAW: every place its stored evidence names
+            # must be a level the walk covered. `PLACEMENT_SCAN_DEPTH` is a documented
+            # bound, not a truncated run, so a library with a deep path must still lose
+            # its noise - but a row whose evidence sits BELOW the bound is one the run
+            # cannot speak for, and a refusal it cannot justify is not performed.
+            # Only FOLDER witnesses are PLACES in this walk, and a row that names NO
+            # folder is not disqualified by that: a document's `where` is a file
+            # (`flyer.pdf p2`) and a handle's is `@name`, neither of which is a level
+            # the scan visits, so counting them would exempt every document-witnessed
+            # row for ever. "Every folder it names was covered" is VACUOUSLY true for a
+            # row that names none, which is the right answer: the refusal is a claim
+            # about the NAME, and the walk question is only ever "is there a place I
+            # did not look at that might change this". An empty `evidence_json` is the
+            # same case - no place claims, no place to check.
+            places = {
+                str(entry.get("where") or "")
+                for entry in _evidence(row)
+                if isinstance(entry, dict) and str(entry.get("kind") or "") == "folder"
+            }
+            if places and not places <= walked:
+                continue
+            if _systems_pointing_at(session, int(row.id or 0)):
+                continue
+            journal.append({"action": "delete", "before": _snapshot("maker", row)})
+            session.delete(row)
+            withdrawn.append(int(row.id or 0))
+        if journal:
+            withdrawal_batch = uuid.uuid4().hex
+            audit.stage(
+                session,
+                ctx,
+                audit.Event(
+                    audit.VOCABULARY_DECISION,
+                    "withdraw:.",
+                    {"batch": withdrawal_batch, "action": "withdraw", "kind": "maker",
+                     "actor": actor, "scope": scope, "rows": journal},
+                ),
+            )
+
     # A suggestion run is a mutation of the review queue (it can add rows), and the
     # audit sweep requires every mutating route to write one of its actions. The
     # event names how many candidates it added, so "where did this row come from" is
@@ -1264,7 +1466,7 @@ def suggest(
             audit.VOCABULARY_DECISION,
             f"suggest:{scope or '.'}",
             {"batch": "", "action": "suggest", "kind": "maker", "actor": actor,
-             "scope": scope, "suggested": added},
+             "scope": scope, "suggested": added, "withdrawn": len(withdrawn)},
         ),
     )
     if not scope.strip("/"):
@@ -1280,7 +1482,12 @@ def suggest(
     session.commit()
     invalidate_current()
     curator_cache.invalidate_vocab_revision()
-    return {"suggested": added, "revision": revision(session)}
+    return {
+        "suggested": added,
+        "revision": revision(session),
+        "withdrawn": len(withdrawn),
+        "withdrawn_batch": withdrawal_batch,
+    }
 
 
 # --- decisions ---------------------------------------------------------------

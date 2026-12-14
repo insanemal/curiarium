@@ -10,6 +10,7 @@ import {
   bulkSummary,
   evidenceKindSentence,
   evidenceSentence,
+  evidenceSourceSentence,
   groupByStatus,
   impactMeasuredSentence,
   impactSentence,
@@ -232,6 +233,86 @@ describe("evidence sentences", () => {
 
     expect(evidenceSentence(row)).toBe(
       "Evidence: a folder name: Models/Forge; a document inside an archive: readme.txt.",
+    );
+  });
+
+  it.each<[string, VocabularyEvidence, string]>([
+    [
+      "documented",
+      { kind: "document", where: "terms.pdf p2", detail: "", source: "documented" },
+      "a document that names the maker",
+    ],
+    [
+      "documented handle",
+      { kind: "handle", where: "@aHandle", detail: "", source: "documented" },
+      "a handle a document states",
+    ],
+    [
+      "ancestor one",
+      { kind: "folder", where: "Vendor Name", detail: "", source: "ancestor", projects: 1 },
+      "an ancestor folder of 1 project",
+    ],
+    [
+      "ancestor many",
+      { kind: "folder", where: "Vendor Name", detail: "", source: "ancestor", projects: 5 },
+      "an ancestor folder of 5 projects",
+    ],
+    [
+      "ancestor unknown count",
+      { kind: "folder", where: "Vendor Name", detail: "", source: "ancestor" },
+      "a folder above the projects",
+    ],
+    [
+      "sibling",
+      { kind: "folder", where: "the library root", detail: "", source: "sibling", projects: 3 },
+      "3 project names share this",
+    ],
+    [
+      "sibling without corroboration",
+      { kind: "folder", where: "the library root", detail: "", source: "sibling" },
+      "a project name",
+    ],
+    [
+      "tree",
+      { kind: "folder", where: "Vendor Name", detail: "", source: "tree" },
+      "a project folder's own name",
+    ],
+  ])("words a %s witness's source as one phrase", (_label, evidence, expected) => {
+    expect(evidenceSourceSentence(evidence)).toBe(expected);
+  });
+
+  it("says nothing when the engine knows no project topology", () => {
+    // `name` is the engine's answer for a library that names no project (a fresh
+    // install): no project rule admitted the row, so no project sentence describes it.
+    const evidence: VocabularyEvidence = {
+      kind: "folder", where: "Models/Forge", detail: "", source: "name",
+    };
+    expect(evidenceSourceSentence(evidence)).toBe("");
+    expect(evidenceSentence(makeRow({ evidence: [evidence] }))).toBe(
+      "Evidence: a folder name: Models/Forge.",
+    );
+  });
+
+  it("says nothing about the source of a row stored before the field existed", () => {
+    // `source` is optional on purpose: a row queued by an older build carries no
+    // reason, and guessing "tree" for it would be the screen inventing evidence.
+    const evidence: VocabularyEvidence = { kind: "folder", where: "Models/Forge", detail: "" };
+    expect(evidenceSourceSentence(evidence)).toBe("");
+    expect(
+      evidenceSentence(makeRow({ evidence: [evidence] })),
+    ).toBe("Evidence: a folder name: Models/Forge.");
+  });
+
+  it("joins the source and the kind when a row knows both", () => {
+    const row = makeRow({
+      evidence: [
+        { kind: "folder", where: "Vendor Name", detail: "", source: "ancestor", projects: 4 },
+        { kind: "handle", where: "@aHandle", detail: "", source: "documented" },
+      ],
+    });
+    expect(evidenceSentence(row)).toBe(
+      "Evidence: an ancestor folder of 4 projects (a folder name: Vendor Name); " +
+        "a handle a document states (a provider handle: @aHandle).",
     );
   });
 

@@ -180,6 +180,179 @@ green. It is deliberately not part of `check_version.py`: `document.json` is a g
 artifact whose `info.version` follows `version.py`, and adding it to the guard would
 fail the gate before anyone could regenerate it.
 
+`Mf-994l` — **the maker suggester proposed PARTS as companies — `Hand L` and `Hand R`,
+`Mountain A` through `Mountain D` — and never proposed the one maker a document in the
+library actually named.** A suggestion run walks NAMES, and a name walk cannot tell a
+vendor folder from a part folder: `Hand L` and `Hand R` are two drops inside one
+project, `Mountain A`..`D` four more, and every 2..4 token window of both is a run the
+tree demonstrated, so the queue ranked them like companies. The other half is the
+worse one, because noise at the top of a list is visible and a real vendor is not: the
+PDF that stated a maker, its name and its `@handle` on page 2, was proposed by
+nothing. The queue's `documented` tier was dormant by construction — `suggest()`
+passed no `documented=` set — so a documented name was `placement()`'s business and
+never the queue's.
+
+**The repair is admission by PROJECT SCOPE, per ENTRY, on the suggested half only.**
+`suggestion_admission()` answers with a tier or with NOTHING, and the nothing is the
+new part: an entry strictly INSIDE a project root is a component of that project and
+is admitted by nothing (which is what `Hand L` and `Mountain A` are); an entry that IS
+a project root is the `tree` tier; a strict ANCESTOR of one or more project roots is
+the `ancestor` tier. The ancestor tier is load-bearing, because it is the only rule here
+that can find a maker whose drops share no token with each other:
+`Artisan Guild - Arverian Woodkeepers` and `Artisan Guild - Sunken Kingdom` share
+`Artisan Guild` and nothing else, and a vendor folder above its drops is a fact about
+the folder rather than about any one drop's name. A run shared by two or more project
+roots is `sibling` evidence: it adds rank and a project count and does NOT bypass the
+witness floor, because two project names are still two witnesses and the floor exists
+to keep a coincidence out. The floor bypass belongs to `ancestor` — whose acceptance
+case has exactly ONE witness — and to a document HANDLE.
+
+The project scopes come from `bundle_service.project_walk_roots()`, which reads each
+project's marker through `project_service.bundle_marker_of` and its folder through
+`bundle_drift.walk_root` — the ONE marker reader and the ONE walk-root rule — so the
+queue cannot decide a folder is a project while the drift banner an operator is
+looking at says there is no walk root at all. `projects=None` (no project names a
+subtree in this scope) turns scope admission OFF rather than refusing every entry: a
+fresh install, or one whose projects were all made by hand, must not lose its whole
+queue to a rule about project scopes.
+
+**Document evidence reaches the queue now, and from CACHED FACTS ONLY.**
+`_cached_maker_statements()` reads `curator_measure.facts_json` and restores each bag
+through `curator_cache.facts_from_json`; `document_statements()` then reads `metadata`
+and `provenance`, the two fields the readers already fill. So a suggestion run opens
+no document, parses nothing and cannot fail on a mount that went away — and
+`tests/test_vocabulary_service.py`'s monkeypatched readers fail the run if one is
+touched. A maker a PDF names is proposed with its FILE, its PAGE and its `@handle` as
+the row's evidence. A handle may ADMIT a name below the floor; a bare `creator` may
+only CORROBORATE, because one PDF's Author must not become a maker the library does
+not have. The `@name` and the provider profile URL are mined from text the reader
+already held, inside the page loop that was already running (the `_note_systems`
+precedent, `Mf-e2ro`), so nothing is read twice and `DOC_READER_VERSION` does not
+move.
+
+**The ticket's part words went into the signpost lexicon and NOT into the stopword
+table, and that choice is this ticket's safety argument.** Sixteen words joined
+`maker_signposts.MAKER_NEGATIVE_SIGNPOSTS` — `hand`, `hands`, `lid`, `top`, `bottom`,
+`inner`, `outer`, `left`, `right`, `front`, `back`, `side`, `spine`, `insert`, `tray`,
+`plate`; the ticket's other three, `arm`, `arms` and `base`, were already there.
+`MAKER_STOPWORDS` looked like the tidier home and is the wrong one: the stopword table
+is captured in `placement_tables()` and reaches placement through `_maker_token_ok` →
+`_sibling_run`/`_ancestor_maker`, so ONE word there would move
+`PLACEMENT_RULE_SET_STAMP`, the parent, the rule and the moves of every cached row —
+for a tidier list. The signpost list is in no stamp, which is why it is the only place
+a queue word can go.
+
+**The gates are name-shaped, they run in a stated order, and they run BEFORE the best
+run is picked.** `SUGGESTION_GATES` is `no-token-window`, `numeric-token`,
+`packaging-word`, `single-letter`, `bare-qualifier`, `part-words`, `no-vendor-prefix`,
+in that order, because a report counting "how many went by which gate" has to be
+reproducible. `part-words` is the silent drop the ticket asked for: recorded in the
+ledger the harness prints, and queued for nobody's rejection. The gate is applied to
+EVERY run of an entry before `best_run`, and that ordering is the repair rather than a
+detail — `best_run` prefers the SHORTER run, so gating afterwards would degrade a
+three-token company name to the two-token run inside it, which ends in a single
+letter, exactly the shape the gate refuses. `_entry_run_name()` mines a FILE's STEM,
+so `Chosen.zip` is no longer a maker called `Chosen Zip`. There is deliberately no
+digit-LEADING gate: `3D Studios` is a name and `28mm Gaming` is not, and no rule on
+the shape of the first token tells them apart, so that family stays in the queue and
+is recorded as a refused-by-decision residual. A name that IS a declared system is
+never proposed as a maker either: a system is a catalogue, not a company.
+
+**The queue the owner sees WILL shrink, and this is the ONE exception to upsert-only —
+stated here, not only in the ticket.** Every rule change before this one re-ranked: a
+name the run stopped proposing kept its `suggested` row until a person decided it, and
+that is why a run was safe on every pass. A stored `suggested` row whose own NAME the
+current gates refuse is now WITHDRAWN, and the deletion is guarded four ways. The run
+must be WHOLE-LIBRARY (`scope == ""`), because "no token window survives" is a claim
+about every level and a scoped run makes no such claim. Every FOLDER the ROW'S OWN
+stored evidence names must be a level that run covered (a document witness names a
+file and a handle witness an identity, neither a place the scan visits): asked per row, not as one "did
+the walk finish" flag, because `PLACEMENT_SCAN_DEPTH` drops a deeper directory from
+every real library - a flag would mean the withdrawal never fired at all - and because
+a run may only refuse a name it can speak for. Only UNDECIDED rows are touched
+(`status == "suggested"`; a confirmed or rejected row is the operator's). And a row a
+SYSTEM points at is kept, because `system.maker_id` has no `ON DELETE` and the batch
+would fail rather than the row. It is reversible: the withdrawal is journalled as
+ordinary `before` snapshots under its own batch id, so `POST /curator/vocabulary/undo`
+puts the rows back with no new code — and the next run withdraws them again, which is
+the honest behaviour rather than a bug, since the name is still a part. The API's
+answer says so: `VocabularySuggestOut` gained `withdrawn` and `withdrawn_batch`,
+because an upgrade that shrinks the queue must say it in the answer and not in a log
+nobody opens.
+
+**The size of that shrink was measured before it shipped.** Offline, from the stored
+artefact and the new engine's own predicate, over the 1,283 suggested rows:
+**143 are refused by name (11.1%)** and 1,140 survive — 109 by `single-letter`
+(`Arbalest R`, `Axe L`), 33 by `bare-qualifier` (`AFAM LEFT`, `Behir right`), 1 by
+`part-words` (`Outer Wall`). The empty buckets are information rather than an
+omission: `numeric-token` and `packaging-word` are PRE-gates that `maker_tokens()`
+already applies, so no stored suggestion can reach them. No `--db` run had been made
+when that was written, so the live-first shrink is the one number this entry does not
+quote.
+
+**`curiarium/scripts/suggest_vocabulary.py` is new, because "the harness and the
+product agree" should be a command.** `--root PATH` is app-free — argparse plus the
+engine, no FastAPI and no database — and walks a tree to print the queue with each
+row's evidence. `--db` copies a database into a temp directory through SQLite's own
+`.backup()` with the source opened `mode=ro`, runs the product's own `suggest()`
+against the COPY, and proves the source did not move with a sha256 over the main
+database and its `-wal`. `--diff PATH` compares a run with a previous `--json`
+artefact and prints what appeared and disappeared by name, and that `--json` shape —
+`{source, count, rows[]}` with `name`, `witness_rows`, `spellings` and
+`evidence[].{kind,where,detail}` — is the same one the owner's before-artefact has, so
+a `--diff` against it is a real before/after rather than a fresh baseline. `--explain
+NAME` dumps every gate for one name and exits 0 whether the name is proposed or
+absent: a name that cannot be explained is the next invisible bug.
+
+**`rank_stamp` moved and the versions did not.** The lexicon widened, so
+`signpost_stamp()`'s digest of the effective positive+negative lists changed and the
+first suggestion run after this build re-ranks every row; until it does, `order=rank`
+serves the stored `rank_points` and the rank envelope reports `computed: 0` for the
+new stamp. `CURATOR_VERSION`, `DOC_READER_VERSION`, `PLACEMENT_VERSION`,
+`PLACEMENT_RULE_SET_STAMP` and `RULE_SET_STAMP` are all unchanged, because none of
+this reaches `placement()`: `groups`, `makers` and `candidates` are byte-identical
+with and without `projects=`, `statements=` and the wider lexicon, which
+`tests/test_placement_policy.py` asserts as three equalities rather than a claim. The
+four impact stamps therefore still hold and no cached row is re-measured.
+
+**Evidence entries gained `source` and `projects` as ADDITIVE keys, and the queue now
+merges on the PLACE.** `source` names the rule that admitted a name (`documented`,
+`ancestor`, `sibling`, `tree`) and `projects` counts the project roots behind it,
+because the operator's judgement is the only backstop there is and it cannot judge a
+row that does not say where it came from. `_merge_evidence()` merges on
+`(kind, where)`: merging on the whole dict, as the queue did before these keys
+existed, would append a duplicate of every place on the FIRST run of this build (the
+stored entry has no `source`, the incoming one does) and a second run would not
+repair it. The newer `detail`/`source` overwrite, `projects` keeps the larger count,
+and the stored order is preserved so a re-run cannot reshuffle what the operator is
+reading.
+
+**The guided panel's field list became an allowlist for a related reason.** The engine
+now records `handle` — a maker handle a document states — and that is evidence for the
+queue, not a field a create can write: `METADATA_FIELDS` would refuse it.
+`_LABEL_METADATA_FIELDS` offers `title`, `creator`, `source_url`, `description`,
+`licence` and `licence_url` and nothing else, as an allowlist rather than a denylist,
+so the next evidence-only field the engine adds is not silently offered either.
+
+**Tests.** The ticket's own tree is a fixture: `test_maker_signposts.py` builds
+`Arid Hills Gaming` with five drops and a PDF stating the maker and its `@handle`,
+asserts that name is proposed with the document in its evidence, and asserts the
+reported components (`Hand L`, `Hand R`, `Mountain A`..`D`) are absent AND explained —
+plus the pair that keeps the rule honest: the same name below a project is a component
+and above it is a maker. `test_placement_policy.py` pins the byte-identities above and
+makes the Artisan Guild 55-rows/0-moves figure executable instead of prose.
+`test_vocabulary_service.py` withdraws a refused row and undoes it, and pins that an
+upgraded row gains the reason and never a second place. `test_suggest_vocabulary_cli.py`
+pins that the shim contains no write call, imports the one engine module, and leaves
+the `--db` source byte-identical.
+
+The OpenAPI component fixture was **regenerated, not hand-edited** —
+`CURIARIUM_WRITE_OPENAPI_FIXTURES=1 python -m pytest tests/test_openapi_contract.py`
+(which skips the byte-compare by design), then the same test re-run WITHOUT the
+variable and green. `components/vocabulary.json` changed because `VocabularyEvidenceOut`
+gained `source`/`projects` and `VocabularySuggestOut` gained
+`withdrawn`/`withdrawn_batch`: additive keys with defaults, so no client breaks.
+
 ## [6.31.0] — 2026-12-14
 
 `Mf-hzk7` — **the vocabulary queue computed what confirming each name would move,

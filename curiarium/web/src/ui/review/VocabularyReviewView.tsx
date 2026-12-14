@@ -23,7 +23,6 @@ import VocabularyProposals from "./VocabularyProposals";
 import { describeQueueCount } from "./useReviewCounts";
 import { VOCABULARY_PAGE_SIZE, useVocabulary, type VocabularyState } from "./useVocabulary";
 import {
-  evidenceKindSentence,
   impactMeasuredSentence,
   impactSentence,
   rangeLine,
@@ -34,6 +33,7 @@ import {
   staleReasonWords,
   toggle,
   visibleRows,
+  witnessSentence,
 } from "./vocabularyRows";
 
 type Props = {
@@ -572,7 +572,7 @@ function VocabularyQueueBody({
                 <td className="is-wrap">
                   <ul className="list-none">
                     {row.evidence.map((evidence, index) => (
-                      <li key={`${evidence.kind}-${index}`}>{evidenceKindSentence(evidence)}</li>
+                      <li key={`${evidence.kind}-${index}`}>{witnessSentence(evidence)}</li>
                     ))}
                   </ul>
                 </td>

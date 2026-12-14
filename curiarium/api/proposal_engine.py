@@ -1350,6 +1350,11 @@ def _parse_vendor_text(text: str, where: str, meta: dict, prov: dict) -> None:
     body = (text or "")[:DOC_CHAR_CAP]
     if not body:
         return
+    # A maker HANDLE beside the maker's name (`<maker> ... @aHandle`) is the
+    # strongest ownership statement a document makes, and it is mined from the text
+    # this function already holds - no second read, which is why the reader's own
+    # version does not move for it (Mf-994l, the `_note_systems` precedent).
+    _note_handle(body, where, meta)
     for match in README_MARKERS.finditer(body):
         if match.group("creator"):
             _offer(meta, "creator", _trim(match.group("creator")), where, "high")
@@ -4059,6 +4064,283 @@ def maker_tokens(name: str) -> List[dict]:
     return found
 
 
+# --- the SUGGESTION surface's own gates (Mf-994l, queue only) ----------------
+#
+# Everything between here and `maker_vocabulary_groups()` sits on the SUGGESTED
+# half of the vocabulary and nowhere else. `groups`/`makers`/`candidates` - the
+# three maps `placement()` decides from - are still built from `MAKER_STOPWORDS`
+# and `maker_tokens()` exactly as they were, so no rule below can move a file.
+# That separation is the REASON the ticket's part words went into
+# `maker_signposts.MAKER_NEGATIVE_SIGNPOSTS` and not into `MAKER_STOPWORDS`:
+# the stopword table reaches placement through `_maker_token_ok` ->
+# `maker_tokens` -> `_sibling_run`/`_ancestor_maker` and is captured in
+# `placement_tables()`, so widening it would move `PLACEMENT_RULE_SET_STAMP`, the
+# parent, the rule and the moves of every cached row - for a queue tidy-up.
+
+#: Tokens that QUALIFY a name instead of naming anything: a roman numeral or a
+#: side. `l`, `r` and the rest of the alphabet are caught by the single-letter
+#: rule below, so this list holds only the multi-character ones. A run carrying
+#: one of these is a variant of something else (`Crate Left`, `Watchtower v2`),
+#: never a company, and it is refused rather than ranked low - the ticket's
+#: complaint is that noise at the TOP of a list is worse than a shorter list.
+MAKER_QUALIFIER_TOKENS = frozenset({"ii", "iii", "iv", "left", "right", "v1", "v2"})
+
+#: The reason codes `suggestion_refusal()` and `suggestion_gate()` return, in the
+#: order they are asked, so two reports of the same name cannot disagree about
+#: which gate killed it. `part-words` is the one SILENT drop (the ticket: "a
+#: component and is dropped silently (not queued for rejection)") - it is
+#: recorded in the ledger the CLI prints and added to no list anywhere.
+SUGGESTION_GATES = (
+    "no-token-window",
+    "numeric-token",
+    "packaging-word",
+    "single-letter",
+    "bare-qualifier",
+    "part-words",
+    "no-vendor-prefix",
+)
+
+
+def _entry_run_name(entry: dict) -> str:
+    """The name a suggestion run is mined from: a file's STEM, never its extension.
+
+    `Chosen.zip` is not a maker called `Chosen Zip`, and mining the extension let
+    it be one; a directory keeps its whole name because it has no extension to
+    mine. This is a rule about the SUGGESTION half only - `groups` reads the walk
+    record verbatim, and changing that would change placement.
+    """
+    name = entry.get("name") or ""
+    if entry.get("kind") == "file":
+        return os.path.splitext(name)[0]
+    return name
+
+
+def suggestion_refusal(name: str, signposts=None) -> Optional[str]:
+    """Why this NAME may not be proposed at all, or `None` when it may.
+
+    A pure function of the name, and that is the point: it is the gate the scan
+    applies, the answer `--explain` gives for a name that is ABSENT (a name that
+    cannot be explained is the next invisible bug), and the predicate a stored
+    queue row is withdrawn by. The name must be a RUN display - what the tree
+    spells - never a whole drop name, because these gates are about the words a
+    maker is called and a drop's name carries its product too.
+
+    The order is `SUGGESTION_GATES`' order and is part of the answer, so a report
+    counting "how many went by which gate" is reproducible. `numeric-token` and
+    `packaging-word` are PRE-gates: `_maker_token_ok` already refuses those runs
+    inside `maker_tokens()`, which is why they are asked first here - a bucket
+    must not claim a name the older rule already removed.
+
+    There is deliberately NO digit-LEADING gate. A studio can be called `3D ...` and a
+    scale can be written `28mm ...`, and no rule on the shape of the FIRST TOKEN tells
+    the two apart, so the digit-leading family is left in the queue and recorded as a
+    refused-by-decision residual instead of being guessed at.
+    """
+    resolved = maker_signposts.DEFAULT_SIGNPOSTS if signposts is None else signposts
+    tokens = [token.replace("'", "") for token in re.findall(r"[A-Za-z0-9']+", name or "")]
+    if len(tokens) < 2:
+        return "no-token-window"
+    if any(not any(char.isalpha() for char in token) for token in tokens):
+        return "numeric-token"
+    if any(token.lower() in MAKER_STOPWORDS for token in tokens):
+        return "packaging-word"
+    folded = [token.lower() for token in tokens]
+    for index, token in enumerate(folded):
+        if len(token) == 1 and token.isalpha() and (len(folded) == 2 or index == len(folded) - 1):
+            return "single-letter"
+    if any(token in MAKER_QUALIFIER_TOKENS for token in folded):
+        return "bare-qualifier"
+    if all(token in resolved.negative for token in folded):
+        return "part-words"
+    if vendor_prefix(name) is None:
+        return "no-vendor-prefix"
+    return None
+
+
+def suggestion_gate(runs: Sequence[dict], signposts=None) -> Tuple[List[dict], List[dict]]:
+    """The runs that may be PROPOSED, and one ledger entry for each refused one.
+
+    Applied to EVERY run of an entry BEFORE `best_run`, and that ordering is the
+    whole repair: `best_run` picks the highest `points` and `points` rewards the
+    SHORTER run, so gating AFTERWARDS would degrade a three-token company name to the
+    two-token run inside it - and that shorter run ends in a single letter, which is
+    exactly the shape this gate refuses. Gate first: the surviving set is ranked, and
+    the longer run the tree actually spells then wins.
+
+    Returns `(kept, refused)` where `refused` is `[{"display", "key",
+    "reason"}]` - a DIAGNOSTIC ledger. Nothing is written from it and no name is
+    queued for rejection from it; `part-words` in particular is the ticket's
+    "dropped silently", and silence means the operator is not asked to refuse a
+    component, not that the reason is unknowable.
+    """
+    resolved = maker_signposts.DEFAULT_SIGNPOSTS if signposts is None else signposts
+    kept: List[dict] = []
+    refused: List[dict] = []
+    for run in runs:
+        tokens = [token for token in run["key"].split() if token]
+        reason: Optional[str] = None
+        for index, token in enumerate(tokens):
+            if len(token) == 1 and token.isalpha() and (
+                len(tokens) == 2 or index == len(tokens) - 1
+            ):
+                reason = "single-letter"
+                break
+        if reason is None and any(token in MAKER_QUALIFIER_TOKENS for token in tokens):
+            reason = "bare-qualifier"
+        if reason is None and tokens and all(token in resolved.negative for token in tokens):
+            reason = "part-words"
+        if reason is None:
+            kept.append(run)
+            continue
+        refused.append({"display": run["display"], "key": run["key"], "reason": reason})
+    return kept, refused
+
+
+def _strict_ancestors(path: str) -> List[str]:
+    """Every proper ancestor of a walk-relative path, shallowest first."""
+    parts = [part for part in (path or "").split("/") if part]
+    return ["/".join(parts[:index]) for index in range(1, len(parts))]
+
+
+def suggestion_admission(entry_path: str, projects) -> Optional[str]:
+    """Which project-scope tier admits one ENTRY, or `None` when none does.
+
+    Admission is per ENTRY, and the three answers are the ticket's A(2)/(3):
+
+    * `"tree"` - the entry IS a project root;
+    * `"ancestor"` - the entry is a STRICT ancestor of at least one project root
+      and is not itself one. This is the vendor-folder case and the reason
+      can be proposed from a SINGLE witness at all;
+    * `None` - anything else, including every entry strictly INSIDE a project
+      root. A name in a project's own subtree is a component of that project
+      (`Hand L`, `Hand R`), and a level that holds no project at all is not
+      evidence of a maker either.
+
+    `projects` is `None` when the caller knows no topology - a bare
+    `maker_vocabulary()` call, a fresh install, the engine's own unit tests -
+    and then admission is OFF and every entry may be proposed, exactly as
+    before this ticket. That is a SEPARATE switch from the token gates above,
+    which always run.
+    """
+    if projects is None:
+        return "tree"
+    roots = {root for root in projects if root}
+    if entry_path in roots:
+        return "tree"
+    if any(entry_path.startswith(root + "/") for root in roots):
+        return None
+    if any(root.startswith(entry_path + "/") for root in roots):
+        return "ancestor"
+    return None
+
+
+def _compact(value: str) -> str:
+    """A name with everything but letters and digits removed, lowercased.
+
+    The comparison a DOCUMENT and a FOLDER are matched by: a PDF that writes a
+    company's name with no spaces, and its `@handle`, documents a FOLDER that spells
+    the same name with spaces, and nothing short of a separator-blind comparison says
+    so. The same compaction `_handle_key` already uses, so the
+    handle space and the document space agree about what one name is.
+    """
+    return re.sub(r"[^a-z0-9]+", "", (value or "").lower())
+
+
+def document_statements(facts_list: Sequence[object]) -> List[dict]:
+    """Every maker a CACHED fact bag states a document named, and where.
+
+    Reads `metadata` and `provenance` only - the two fields the readers already
+    fill - so it opens no document, parses nothing and cannot fail on a mount
+    that went away. That is a hard contract, not an optimisation: `suggest()`
+    runs on every pass and `test_vocabulary_service.py`'s monkeypatch bomb fails
+    the run if any live reader is touched.
+
+    Two kinds, and their STRENGTH differs on purpose:
+
+    * `handle` - a provider profile URL (`provenance.unresolved`, which
+      `_offer_provenance` already records) or an `@name` the text states
+      (`metadata.handle`). A handle is a CLAIM ABOUT OWNERSHIP, so it may ADMIT
+      a name;
+    * `creator` - a document's Author or a `created by` line. A creator is
+      ATTRIBUTION, and one PDF's Author must not become a maker the library does
+      not have, so it may only CORROBORATE a name the tree already demonstrates.
+
+    `where` is the reader's own location string, which already carries the page
+    (`flyer.pdf p2`) because that is what `_parse_vendor_text` was handed.
+    """
+    statements: List[dict] = []
+    seen = set()
+    for facts in facts_list:
+        if facts is None:
+            continue
+        metadata = getattr(facts, "metadata", None) or {}
+        handle = metadata.get("handle") or {}
+        if handle.get("value"):
+            item = {"name": str(handle["value"]), "kind": "handle",
+                    "where": str(handle.get("where") or ""), "admits": True}
+            if _compact(item["name"]) and (_compact(item["name"]), item["where"]) not in seen:
+                seen.add((_compact(item["name"]), item["where"]))
+                statements.append(item)
+        creator = metadata.get("creator") or {}
+        if creator.get("value"):
+            item = {"name": str(creator["value"]), "kind": "creator",
+                    "where": str(creator.get("where") or ""), "admits": False}
+            if _compact(item["name"]) and (_compact(item["name"]), item["where"]) not in seen:
+                seen.add((_compact(item["name"]), item["where"]))
+                statements.append(item)
+        provenance = getattr(facts, "provenance", None) or {}
+        for entry in provenance.get("unresolved") or []:
+            if not isinstance(entry, dict):
+                continue
+            match = _HANDLE_PATH.search(str(entry.get("text") or ""))
+            if match is None:
+                continue
+            item = {"name": match.group("handle"), "kind": "handle",
+                    "where": str(entry.get("where") or ""), "admits": True}
+            if not _compact(item["name"]) or (_compact(item["name"]), item["where"]) in seen:
+                continue
+            seen.add((_compact(item["name"]), item["where"]))
+            statements.append(item)
+    return statements
+
+
+def _documented_for(key: str, statements: Sequence[dict]) -> List[dict]:
+    """The statements that name this folded key, compact-matched on both sides."""
+    compact = _compact(key)
+    if not compact:
+        return []
+    return [item for item in statements if _compact(item.get("name")) == compact]
+
+
+def _note_handle(text: str, where: str, meta: dict) -> None:
+    """Record a maker HANDLE the document states, from text the reader already has.
+
+    Mined inside the page/text loop that was already running, exactly as
+    `_note_systems` is (`Mf-e2ro`'s precedent), so no new document is opened and
+    `DOC_READER_VERSION` does not move: what is read is unchanged, only what is
+    noted. Two shapes are taken - an `@name` mention and a provider profile URL -
+    and an email address is refused by the lookbehind, because `author@example.com`
+    names a mailbox and `@gmail` is not a maker.
+    """
+    body = text or ""
+    for match in _HANDLE_MENTION.finditer(body):
+        _offer(meta, "handle", match.group("handle"), where, "high")
+    for url in _iter_urls(body):
+        if _handle_url(url) is not None:
+            handle = _HANDLE_PATH.search(urlparse(url if "://" in url else f"https://{url}").path
+                                         or "")
+            if handle is not None:
+                _offer(meta, "handle", handle.group("handle"), where, "high")
+
+
+#: An `@name` a document states. The lookbehind is what keeps an email address out:
+#: in `author@example.com` the character before the `@` is a word character, and a
+#: maker's handle is written after a space, a bracket or nothing at all.
+_HANDLE_MENTION = re.compile(
+    r"(?<![A-Za-z0-9_.])@(?P<handle>[A-Za-z0-9](?:[A-Za-z0-9_.-]{1,38}))"
+)
+
+
 def signpost_points(tokens, signposts=None) -> int:
     """The engine's ONE door onto the signpost lexicon; `tokens` are FOLDED already.
 
@@ -4196,13 +4478,18 @@ def _twin_archive(entry: dict, directory_names: AbstractSet[str]) -> bool:
 
 
 # `documented` before `tree`: a name a document states is a real maker even when the
-# tree demonstrates it only weakly, so it is proposed first.  NOTE the tier only
-# fires when the CALLER passed `documented=`; `suggest()` does not, so in the queue
-# this tier is dormant and the order is points-then-witnesses.  That is deliberate -
-# `suggest()` proposes, `placement()` decides, and a documented name is `placement()`'s
-# business.  `tests/test_maker_signposts.py::
-# test_a_documented_name_outranks_a_signposted_one` is what keeps the tier honest.
-_SUGGESTION_TIER = {"documented": 0, "tree": 1}
+# tree demonstrates it only weakly, so it is proposed first.  In the QUEUE this tier
+# now fires: `suggest()` passes the document statements the cached fact bags hold
+# (`document_statements`), so a maker a PDF names outranks one the tree merely
+# repeats - which is what puts a document-named vendor in the list at all.
+# `ancestor` next (a vendor folder ABOVE the projects it holds), then `sibling` (two
+# project names sharing the run), then `tree` (the entry IS one project). `name` is
+# the no-topology answer - a bare `maker_vocabulary()` call, a fresh install - and
+# it ranks exactly where `tree` did before this ticket, so no caller that knows no
+# projects sees a reordering.  `tests/test_maker_signposts.py::
+# test_a_documented_name_outranks_a_signposted_one` is what keeps the first tier
+# honest.
+_SUGGESTION_TIER = {"documented": 0, "ancestor": 1, "sibling": 2, "tree": 3, "name": 3}
 
 
 def _suggested_canonical(spellings: Dict[str, int]) -> str:
@@ -4250,10 +4537,123 @@ def _suggestion_order(item: Tuple[str, dict]) -> tuple:
     )
 
 
+def _sibling_counts(project_roots: AbstractSet[str], signposts) -> Dict[str, int]:
+    """How many PROJECT ROOTS spell each gated maker run, by folded key.
+
+    The ticket's A(3) low tier, read strictly: a run shared by TWO OR MORE project
+    names is corroboration - one project called `Some Maker - A` is that project's
+    name, two called `Some Maker - A` and `Some Maker - B` are a body of work. It
+    adds evidence and rank and it does NOT bypass the floor, because two names are
+    still two witnesses and the floor exists to keep a coincidence out.
+
+    Counted over the roots' BASENAMES through the same gates as everything else, so
+    a project called `Hand L` cannot corroborate a maker by being a component.
+    """
+    counts: Dict[str, int] = {}
+    for root in sorted(project_roots):
+        name = os.path.splitext(root.rsplit("/", 1)[-1])[0]
+        kept, _refused = suggestion_gate(maker_tokens(name), signposts)
+        for run in kept:
+            counts[run["key"]] = counts.get(run["key"], 0) + 1
+    return counts
+
+
+def _project_tier(
+    entry_path: str, project_roots: Optional[AbstractSet[str]]
+) -> Tuple[Optional[str], int]:
+    """The admission tier for one entry and how many project roots stand behind it."""
+    tier = suggestion_admission(entry_path, project_roots)
+    if tier is None:
+        return None, 0
+    if project_roots is None:
+        # NO TOPOLOGY: this library names no project inside the scope, so the entry is
+        # not "one project" and saying so would be a claim the caller cannot make. The
+        # tier ranks where `tree` does (`_SUGGESTION_TIER`), so a fresh install keeps
+        # exactly the order it had before this ticket.
+        return "name", 0
+    if tier == "tree":
+        return "tree", 1
+    return "ancestor", sum(1 for root in project_roots if root.startswith(entry_path + "/"))
+
+
+def _suggested_entry(
+    entry: dict,
+    level_path: str,
+    *,
+    project_roots: Optional[AbstractSet[str]],
+    sibling_counts: Mapping[str, int],
+    signposts,
+    statements: Sequence[dict],
+) -> Optional[dict]:
+    """What ONE entry is allowed to witness on the suggestion half, or `None`.
+
+    The single place the three new rules meet, so the scan, `explain_suggestion()`
+    and the CLI cannot disagree about a name: admission by project scope
+    (`suggestion_admission`), the token-shape gates (`suggestion_gate`) and the
+    document statements the cached facts state. Everything it decides is returned,
+    never appended to a shared structure, because the caller still has to do the
+    floor and twin accounting over the whole level.
+
+    The canonical spelling is `vendor_prefix()`, NOT the best run's display: a
+    container called `Vendor Name Here` ranks `Vendor Name` as its best two-token run
+    and `best_run` prefers the shorter one, so proposing that would queue half a
+    company name.
+    """
+    entry_path = entry["name"] if level_path in ("", ".") else f"{level_path}/{entry['name']}"
+    tier, projects_behind = _project_tier(entry_path, project_roots)
+    if tier is None:
+        return None
+    name = _entry_run_name(entry)
+    if tier == "ancestor":
+        # A level the library OWNS, or one the scan itself treats as a container, is
+        # not a vendor folder: `thumbs`, the app's own roots, the `import` belt and a
+        # site folder are structures, and naming one would file projects under
+        # `thumbs`.
+        if (
+            entry["name"] in APP_OWNED
+            or name.casefold() in SITE_FOLDERS
+            or _vendor_key(name) in {_vendor_key(value) for value in PLACEMENT_SPLIT_CONTAINERS}
+        ):
+            return None
+    kept, _refused = suggestion_gate(maker_tokens(name), signposts)
+    prefix = vendor_prefix(name)
+    prefix_key = _vendor_key(prefix) if prefix else ""
+    # The PREFIX wins when the tree spells it and the gates let it through: a drop
+    # called `Vendor Name Here` ranks `Vendor Name` and `Name Here` above the
+    # three-token run on length alone, and proposing half a company name is the defect
+    # this ticket exists to remove. When the prefix is not itself a surviving
+    # run - a maker that sits in the MIDDLE or at the END of a name, or a project
+    # root whose first separator is a `_` - the run's own display is used, so the
+    # middle-maker rule `maker_tokens()` documents is not lost.
+    chosen = next(
+        (run for run in kept if run["key"] == prefix_key), None
+    ) if prefix_key else None
+    best = chosen or signpost_best_run(kept, signposts)
+    if best is None:
+        return None
+    canonical = prefix if chosen is not None else best["display"]
+    documents = _documented_for(best["key"], statements) or _documented_for(canonical, statements)
+    if tier == "tree" and project_roots is not None:
+        if sibling_counts.get(best["key"], 0) >= 2:
+            tier = "sibling"
+    return {
+        "key": best["key"],
+        "display": best["display"],
+        "canonical": canonical,
+        "best": best,
+        "tier": "documented" if documents else tier,
+        "behind": max(projects_behind, sibling_counts.get(best["key"], 0)),
+        "documents": documents,
+        "bypass": tier == "ancestor" or any(item.get("admits") for item in documents),
+    }
+
+
 def maker_vocabulary_groups(
     levels: Sequence[dict],
     *,
     documented: frozenset = frozenset(),
+    projects: Optional[AbstractSet[str]] = None,
+    statements: Sequence[dict] = (),
     tunables: PlacementTunables = DEFAULT_TUNABLES,
     signposts: Optional[maker_signposts.Signposts] = None,
 ) -> Dict[str, object]:
@@ -4267,11 +4667,19 @@ def maker_vocabulary_groups(
     impact batch does not walk the whole listing for every candidate name, which
     measured ~170 ms per name at library scale).
 
-    `documented` is read here because the FLOOR BYPASS it grants is a decision about
-    which level runs enter `suggested_groups`, not a display question: a documented
-    run keeps its witnesses below `tunables.min_siblings`, and that has to be decided
-    while the per-level slots still exist. `maker_vocabulary()` passes it to both
-    halves for that reason.
+    `documented` and `statements` are read here because the FLOOR BYPASS they grant
+    is a decision about which level runs enter `suggested_groups`, not a display
+    question: a documented run keeps its witnesses below `tunables.min_siblings`,
+    and that has to be decided while the per-level slots still exist.
+    `maker_vocabulary()` passes both to both halves for that reason.
+
+    `projects` is the walk-relative set of PROJECT ROOTS, or `None` when the caller
+    knows no topology. It is read by the SUGGESTED half only: `groups` is built
+    below from `per_level`, which this argument never touches, so `makers`,
+    `candidates` and every placement decision are byte-identical with and without
+    it (`test_placement_policy.py` asserts exactly that). `None` therefore turns off
+    PROJECT-SOURCE admission and nothing else - the token gates are name rules and
+    always run.
 
     `tunables.effective()` runs ONCE, here, and the clamped object and its floor ride
     the accumulator: a resolve that re-clamped its own argument would let the two
@@ -4280,6 +4688,8 @@ def maker_vocabulary_groups(
     effective = tunables.effective()
     floor = effective.min_siblings
     resolved_signposts = maker_signposts.DEFAULT_SIGNPOSTS if signposts is None else signposts
+    project_roots = None if projects is None else frozenset(projects)
+    sibling_counts = _sibling_counts(project_roots or frozenset(), resolved_signposts)
     groups: Dict[str, Dict[str, dict]] = {}
     twins_ignored: Dict[str, int] = {}
     places: Dict[str, List[str]] = {}
@@ -4290,25 +4700,43 @@ def maker_vocabulary_groups(
             entry["name"].casefold() for entry in level["entries"] if entry["kind"] == "dir"
         }
         per_level: Dict[Tuple[str, str], dict] = {}
-        best_runs: Dict[str, dict] = {}
+        suggested_here: Dict[str, dict] = {}
         for entry in level["entries"]:
             # One twin query per ENTRY, not per token: a name can carry several runs
             # and the answer does not depend on the run.
             twin = _twin_archive(entry, directory_names)
-            runs = maker_tokens(entry["name"])
-            best = signpost_best_run(runs, resolved_signposts)
-            if best is not None:
-                slot = best_runs.setdefault(
-                    best["key"],
-                    {"count": 0, "twins": 0, "spellings": {}, "best": best},
+            # --- the SUGGESTED half's own reading of this entry (Mf-994l) -------
+            # Separate accumulator, separate rules, and the only change to what this
+            # loop produced before: `per_level` below is untouched, so `groups` is.
+            admitted = _suggested_entry(
+                entry, level["path"],
+                project_roots=project_roots, sibling_counts=sibling_counts,
+                signposts=resolved_signposts, statements=statements,
+            )
+            if admitted is not None:
+                slot = suggested_here.setdefault(
+                    admitted["key"],
+                    {"count": 0, "twins": 0, "spellings": {}, "best": admitted["best"],
+                     "canonical": admitted["canonical"], "tier": admitted["tier"],
+                     "behind": 0, "documents": [], "bypass": False},
                 )
+                if admitted["tier"] == "documented":
+                    slot["tier"] = "documented"
+                elif _SUGGESTION_TIER[admitted["tier"]] < _SUGGESTION_TIER[slot["tier"]]:
+                    slot["tier"] = admitted["tier"]
+                slot["behind"] = max(slot["behind"], admitted["behind"])
+                slot["bypass"] = slot["bypass"] or admitted["bypass"]
+                for item in admitted["documents"]:
+                    if item not in slot["documents"]:
+                        slot["documents"].append(item)
                 if twin:
                     slot["twins"] += 1
                 else:
                     slot["count"] += 1
-                    slot["spellings"][best["display"]] = (
-                        slot["spellings"].get(best["display"], 0) + 1
+                    slot["spellings"][admitted["display"]] = (
+                        slot["spellings"].get(admitted["display"], 0) + 1
                     )
+            runs = maker_tokens(entry["name"])
             for token in runs:
                 slot = per_level.setdefault(
                     (token["key"], token["position"]),
@@ -4338,20 +4766,31 @@ def maker_vocabulary_groups(
                 seen_levels.append(level["path"])
         # The SAME floor and twin accounting for the collapsed view, in a separate loop
         # so the two accumulators cannot touch: `makers`/`candidates` must stay
-        # byte-identical or `placement()` moves a file. A DOCUMENTED run keeps its
-        # witnesses below the floor, because the floor exists to keep a COINCIDENCE
-        # out and a document is not a coincidence - this is the one tier a ranking can
-        # state that a witness count cannot. It fires only when the caller passed
-        # `documented=`, and `suggest()` does not; the queue therefore never proposes
-        # below the floor, which is what `suggest()` passing no `documented` MEANS.
-        for key, slot in best_runs.items():
-            if slot["count"] < floor and key not in documented:
+        # byte-identical or `placement()` moves a file. A run admitted by a DOCUMENT or
+        # by the ANCESTOR tier keeps its witnesses below the floor, because the floor
+        # exists to keep a COINCIDENCE out and a document or a vendor folder above five
+        # projects is not a coincidence, and the ancestor tier's acceptance case has
+        # exactly ONE witness. `sibling` deliberately does NOT bypass it: two project
+        # names are two witnesses.
+        for key, slot in suggested_here.items():
+            if slot["count"] < floor and not slot["bypass"] and key not in documented:
                 continue
             record = suggested_groups.setdefault(
-                key, {"count": 0, "twins": 0, "spellings": {}, "best": slot["best"]}
+                key, {"count": 0, "twins": 0, "spellings": {}, "best": slot["best"],
+                      "canonical": slot["canonical"], "tier": slot["tier"],
+                      "behind": 0, "documents": [], "bypass": False},
             )
             record["count"] += slot["count"]
             record["twins"] += slot["twins"]
+            record["behind"] = max(record["behind"], slot["behind"])
+            record["bypass"] = record["bypass"] or slot["bypass"]
+            if slot["tier"] == "documented" or (
+                _SUGGESTION_TIER[slot["tier"]] < _SUGGESTION_TIER[record["tier"]]
+            ):
+                record["tier"] = slot["tier"]
+            for item in slot["documents"]:
+                if item not in record["documents"]:
+                    record["documents"].append(item)
             for spelling, seen in slot["spellings"].items():
                 record["spellings"][spelling] = record["spellings"].get(spelling, 0) + seen
             seen_levels = suggested_places.setdefault(key, [])
@@ -4457,6 +4896,10 @@ def maker_vocabulary_resolve(
     for key in sorted(suggested_groups):
         if key in library.rejected:
             continue
+        # A declared SYSTEM is a catalogue, not a company, so it is never proposed as a
+        # maker however many drops spell it (`Mf-994l`: "excluding declared systems").
+        if library.system_key(key):
+            continue
         record = suggested_groups[key]
         annotation = signpost_annotation(key.split(), signposts)
         if annotation["category"]:
@@ -4464,7 +4907,7 @@ def maker_vocabulary_resolve(
         suggested_records[key] = {
             "record": record,
             "annotation": annotation,
-            "tier": "documented" if key in documented else "tree",
+            "tier": "documented" if key in documented else record.get("tier", "tree"),
         }
     # Step 2: collapse those by `vocab_key`, ONE output record per name a person would
     # call one name. `v3llm00r forge` and `vellmoor forge` are two vendor keys and one
@@ -4480,12 +4923,24 @@ def maker_vocabulary_resolve(
         twins = 0
         where: List[str] = []
         documented_member = False
+        canonical = ""
+        tier = "tree"
+        behind = 0
+        documents: List[dict] = []
         for key in members:
             item = suggested_records[key]
-            count += item["record"]["count"]
-            twins += item["record"]["twins"]
+            record = item["record"]
+            count += record["count"]
+            twins += record["twins"]
             documented_member = documented_member or item["tier"] == "documented"
-            for spelling, seen in item["record"]["spellings"].items():
+            canonical = canonical or str(record.get("canonical") or "")
+            if _SUGGESTION_TIER[item["tier"]] < _SUGGESTION_TIER[tier]:
+                tier = item["tier"]
+            behind = max(behind, int(record.get("behind") or 0))
+            for entry in record.get("documents") or []:
+                if entry not in documents:
+                    documents.append(entry)
+            for spelling, seen in record["spellings"].items():
                 spellings[spelling] = spellings.get(spelling, 0) + seen
             for path in suggested_places.get(key, []):
                 if path not in where and len(where) < 5:
@@ -4511,11 +4966,18 @@ def maker_vocabulary_resolve(
                 f"{annotation['points']}"
             )
         suggestions[name_key] = {
-            "canonical": display or _suggested_canonical(spellings) or name_key,
+            "canonical": display or canonical or _suggested_canonical(spellings) or name_key,
             "count": count,
             "twins_ignored": twins,
             "where": where,
-            "tier": "documented" if documented_member else "tree",
+            "tier": "documented" if documented_member else tier,
+            # Which rule ADMITTED this name, and how many project roots stand behind
+            # it: the two things the queue row's evidence has to say out loud, because
+            # the operator's judgement is the only backstop (`Mf-994l` D). They ride
+            # the record, never the accumulator, so placement reads none of this.
+            "source": "documented" if documented_member else tier,
+            "projects": behind,
+            "documents": documents,
             "signpost": annotation,
             "evidence": evidence,
             "vendor_keys": list(members),
@@ -4529,6 +4991,8 @@ def maker_vocabulary(
     levels: Sequence[dict],
     *,
     documented: frozenset = frozenset(),
+    projects: Optional[AbstractSet[str]] = None,
+    statements: Sequence[dict] = (),
     library: LibraryVocabulary = EMPTY_VOCABULARY,
     tunables: PlacementTunables = DEFAULT_TUNABLES,
     signposts: Optional[maker_signposts.Signposts] = None,
@@ -4581,22 +5045,227 @@ def maker_vocabulary(
     `_container_half`/`placement()` start reading a scored list; collapse in FOLD space
     and a placement key gains a `1 -> l` fold the folder tree does not have.
 
+    `projects` and `statements` are `Mf-994l`'s two new inputs and they reach the
+    SUGGESTION half only. `projects` is the set of walk-relative PROJECT ROOTS (or
+    `None` when the caller knows no topology): an entry strictly inside one is a
+    component and is not proposed, an entry that IS one is the `tree` tier, and an
+    entry that is a STRICT ANCESTOR of one is the `ancestor` tier - the vendor folder
+    above its drops, which is the only rule that can find a maker whose drops share no
+    token with each other. `statements` is what
+    `document_statements()` read out of cached facts: it makes a name `documented`,
+    adds the document to its evidence, and lets a HANDLE bypass the floor, while a
+    bare `creator` only corroborates. Both default to the no-topology answer, so every
+    existing caller keeps its old contract, and neither can change `makers` or
+    `candidates` - `test_placement_policy.py` asserts that equality directly.
+
     Every suggestion is a run this tree SHOWED, under the spelling the tree used.
     Record fields are `canonical`, `count`, `twins_ignored`, `where`, `tier`
-    (`documented`/`tree`), `signpost` (the annotation PARTS, never a sentence),
-    `evidence`, `vendor_keys` (the fold-space keys this record collapsed) and
-    `spellings` (spelling -> witness count, summed across the group). A run the
-    caller's `documented` set names is kept below the floor - one of the two things a
-    document buys here, the other being its tier - because the floor keeps a
-    COINCIDENCE out and a document is not one.
+    (`documented`/`ancestor`/`sibling`/`tree`), `source` (which rule admitted it, for
+    the row's own sentence), `projects` (how many project roots stand behind it),
+    `documents` (the cached document statements that name it), `signpost` (the
+    annotation PARTS, never a sentence), `evidence`, `vendor_keys` (the fold-space keys
+    this record collapsed) and `spellings` (spelling -> witness count, summed across
+    the group). A run the caller's `documented` set names is kept below the floor - one
+    of the two things a document buys here, the other being its tier - because the
+    floor keeps a COINCIDENCE out and a document is not one.
     """
     return maker_vocabulary_resolve(
-        maker_vocabulary_groups(levels, documented=documented, tunables=tunables, signposts=signposts),
+        maker_vocabulary_groups(
+            levels, documented=documented, projects=projects, statements=statements,
+            tunables=tunables, signposts=signposts,
+        ),
         documented=documented,
         library=library,
         tunables=tunables,
         signposts=signposts,
     )
+
+
+def _token_windows(name: str) -> List[dict]:
+    """Every 2..4 token window of a name, WITH the filter's verdict on each.
+
+    `maker_tokens()` returns only the windows that survive `_maker_token_ok`, which
+    is right for a scan and useless for an explanation: the ticket's acceptance
+    requires `Mountain A` to be answerable as "no token window survives the
+    packaging filter", and that sentence cannot be printed by a function that has
+    already discarded the window. This is the same arithmetic with the verdict
+    kept, so the two cannot disagree about a name.
+    """
+    raw = re.findall(r"[A-Za-z0-9']+", name or "")
+    tokens = [token.replace("'", "") for token in raw]
+    total = len(tokens)
+    windows: List[dict] = []
+    for size in range(2, 5):
+        for start in range(total - size + 1):
+            run = tokens[start:start + size]
+            display = " ".join(part for part in raw[start:start + size])
+            reason: Optional[str] = None
+            for token in run:
+                if not any(char.isalpha() for char in token):
+                    reason = "numeric-token"
+                    break
+                if token.lower() in MAKER_STOPWORDS:
+                    reason = "packaging-word"
+                    break
+            windows.append({
+                "display": display,
+                "key": _vendor_key(display),
+                "position": "prefix" if start == 0 else (
+                    "suffix" if start + size == total else "middle"
+                ),
+                "tokens": list(run),
+                "refused": reason,
+            })
+    return windows
+
+
+def suggestion_evidence(record: dict) -> List[dict]:
+    """Where ONE suggestion came from, as the row's evidence entries.
+
+    The ONE implementation, shared by the product's `suggest()` and by the CLI's
+    `--root` mode, because the harness and the queue must agree about why a row is
+    there - that agreement is the whole reason `Mf-994l` has a harness. `kind`,
+    `where` and `detail` are the three fields a stored row already carries, so an
+    upgraded row keeps one entry per place; `source` and `projects` are additive and
+    the queue merges on `(kind, where)`, which is what stops them duplicating a place
+    on the first run after an upgrade.
+
+    The ticket's D is the requirement: "an ancestor folder of 3 projects" vs "a
+    document: terms.pdf p2" vs "2 project names share this". The operator's judgement
+    is the only backstop there is, and it cannot judge a row that does not say where
+    it came from.
+    """
+    source = str(record.get("source") or record.get("tier") or "tree")
+    behind = int(record.get("projects") or 0)
+    detail = record.get("evidence") or (
+        f"{record.get('count', 0)} distinct drop(s) share this name"
+    )
+    paths = [path for path in (record.get("where") or []) if isinstance(path, str)]
+    evidence: List[dict] = []
+    seen: List[str] = []
+    for path in paths:
+        if path in ("", ".") or path in seen:
+            continue
+        seen.append(path)
+        if len(seen) == 3:
+            break
+    for path in seen:
+        evidence.append({"kind": "folder", "where": path, "detail": detail,
+                         "source": source, "projects": behind})
+    if any(path in ("", ".") for path in paths):
+        evidence.insert(0, {"kind": "folder", "where": "the library root", "detail": detail,
+                            "source": source, "projects": behind})
+    for item in record.get("documents") or []:
+        if not isinstance(item, dict):
+            continue
+        if item.get("kind") == "handle":
+            evidence.append({
+                "kind": "handle",
+                "where": f"@{item.get('name') or ''}",
+                "detail": f"a document states this handle, at {item.get('where') or '?'}",
+                "source": "document",
+                "projects": behind,
+            })
+        else:
+            evidence.append({
+                "kind": "document",
+                "where": str(item.get("where") or ""),
+                "detail": f"the document names the maker '{item.get('name') or ''}'",
+                "source": "document",
+                "projects": behind,
+            })
+    return evidence
+
+
+def explain_suggestion(
+    name: str,
+    levels: Sequence[dict],
+    *,
+    projects: Optional[AbstractSet[str]] = None,
+    statements: Sequence[dict] = (),
+    documented: frozenset = frozenset(),
+    library: LibraryVocabulary = EMPTY_VOCABULARY,
+    tunables: PlacementTunables = DEFAULT_TUNABLES,
+    signposts: Optional[maker_signposts.Signposts] = None,
+) -> dict:
+    """Every rule that fired for ONE name, in the order it fired, and why it stopped.
+
+    Diagnostics only: it reads the same helpers the scan reads - `suggestion_admission`,
+    `suggestion_gate`, `_suggested_entry`, `suggestion_refusal` - and writes nothing.
+    That is the point of putting it here rather than in the CLI: a second
+    implementation of a gate would answer a different question the day one of them
+    changed, and the operator would have no way to tell which one lied.
+
+    It answers BOTH directions. For a name that is proposed it names the tier that
+    admitted it (`ancestor`, `documented`, `sibling`, `tree`) and the documents behind
+    it. For a name that is ABSENT it names the gate that refused it - including the
+    pre-gate death the ticket's `Mountain A` needs, which happens before any gate runs
+    because `_maker_token_ok` drops the window inside `maker_tokens()`.
+
+    Returned keys: `name`, `folded`, `refusal` (the name-shape verdict),
+    `entries` (one block per entry whose windows mention this name, with each window's
+    verdict, the admission tier and the gates' own verdicts), `proposed`, `record`
+    (the final suggestion, or None) and `rank` (its 1-based position in the ordered
+    queue, or None).
+    """
+    resolved = maker_signposts.DEFAULT_SIGNPOSTS if signposts is None else signposts
+    folded = _vendor_key(name)
+    compact = _compact(name)
+    project_roots = None if projects is None else frozenset(projects)
+    sibling_counts = _sibling_counts(project_roots or frozenset(), resolved)
+    entries: List[dict] = []
+    for level in levels:
+        for entry in level["entries"]:
+            windows = _token_windows(_entry_run_name(entry))
+            relevant = [window for window in windows if window["key"] == folded]
+            if not relevant and _compact(_entry_run_name(entry)) != compact:
+                continue
+            entry_path = (
+                entry["name"] if level["path"] in ("", ".") else f"{level['path']}/{entry['name']}"
+            )
+            tier, behind = _project_tier(entry_path, project_roots)
+            runs = maker_tokens(_entry_run_name(entry))
+            kept, refused = suggestion_gate(runs, resolved)
+            admitted = _suggested_entry(
+                entry, level["path"], project_roots=project_roots,
+                sibling_counts=sibling_counts, signposts=resolved, statements=statements,
+            )
+            entries.append({
+                "entry": entry_path,
+                "kind": entry["kind"],
+                "admission": tier,
+                "projects_behind": behind,
+                "vendor_prefix": vendor_prefix(_entry_run_name(entry)),
+                "windows": [
+                    {key: value for key, value in window.items() if key != "tokens"}
+                    for window in windows
+                ],
+                "runs": [run["display"] for run in runs],
+                "kept": [run["display"] for run in kept],
+                "refused": refused,
+                "witnesses": admitted is not None,
+                "tier": admitted["tier"] if admitted else None,
+                "documents": admitted["documents"] if admitted else [],
+            })
+    vocabulary = maker_vocabulary(
+        levels, documented=documented, projects=projects, statements=statements,
+        library=library, tunables=tunables, signposts=signposts,
+    )
+    record = None
+    rank = None
+    for position, (key, item) in enumerate(vocabulary.get("suggestions", {}).items(), start=1):
+        if _compact(item.get("canonical") or "") == compact or key == folded:
+            record, rank = item, position
+            break
+    return {
+        "name": name,
+        "folded": folded,
+        "refusal": suggestion_refusal(name, resolved),
+        "entries": entries,
+        "proposed": record is not None,
+        "record": record,
+        "rank": rank,
+    }
 
 
 def _edit_distance(left: str, right: str, limit: int = 2) -> int:

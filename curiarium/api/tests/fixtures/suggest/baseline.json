@@ -1,0 +1,39 @@
+{
+ "count": 3,
+ "rows": [
+  {
+   "evidence": [
+    {
+     "detail": "3 distinct drop(s) share this run; the signpost score is 2",
+     "kind": "folder",
+     "where": "the library root"
+    }
+   ],
+   "name": "Artisan Guild",
+   "witness_rows": 3
+  },
+  {
+   "evidence": [
+    {
+     "detail": "3 distinct drop(s) share this run; the signpost score is 0",
+     "kind": "folder",
+     "where": "the library root"
+    }
+   ],
+   "name": "Hand L",
+   "witness_rows": 3
+  },
+  {
+   "evidence": [
+    {
+     "detail": "3 distinct drop(s) share this run; the signpost score is 0",
+     "kind": "folder",
+     "where": "the library root"
+    }
+   ],
+   "name": "Hand Tray",
+   "witness_rows": 3
+  }
+ ],
+ "source": "HEAD 241ae180 maker_vocabulary() over the fixture, no projects and no document statements"
+}

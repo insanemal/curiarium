@@ -123,11 +123,54 @@ export function evidenceKindSentence(evidence: VocabularyEvidence): string {
   }
 }
 
+/** Where a witness came from, in the operator's words - or "" for a row stored
+ *  before the field existed.
+ *
+ *  `kind` says what the witness IS; this says which rule let the name in, which is
+ *  the thing the operator can act on. A component inside a project and a vendor
+ *  folder above it are both `folder` witnesses, and telling them apart is the whole
+ *  point of the ticket: one is noise, the other is a maker.
+ */
+export function evidenceSourceSentence(evidence: VocabularyEvidence): string {
+  const projects = evidence.projects ?? 0;
+  switch (evidence.source) {
+    case "documented":
+      if (evidence.kind === "handle") return "a handle a document states";
+      if (evidence.kind === "document") return "a document that names the maker";
+      return "a maker a document names";
+    case "ancestor":
+      if (projects <= 0) return "a folder above the projects";
+      return projects === 1
+        ? "an ancestor folder of 1 project"
+        : `an ancestor folder of ${projects} projects`;
+    case "sibling":
+      return projects >= 2
+        ? `${projects} project names share this`
+        : "a project name";
+    case "tree":
+      return "a project folder's own name";
+    default:
+      // `name` - the engine knows no project topology here - and an absent source
+      // both answer nothing: a row that was not admitted by a project rule must not
+      // be described by one.
+      return "";
+  }
+}
+
+/** ONE witness as one phrase: the rule that admitted the name, then what the
+ *  witness is. The one place that composition lives, so the table cell and the
+ *  sentence cannot word the same row two ways. */
+export function witnessSentence(evidence: VocabularyEvidence): string {
+  const source = evidenceSourceSentence(evidence);
+  const kind = evidenceKindSentence(evidence);
+  return source === "" ? kind : `${source} (${kind})`;
+}
+
 /** Every witness behind a row, as one sentence. A row the engine proposed
  *  without recording why says that rather than rendering a blank line. */
 export function evidenceSentence(row: VocabularyRow): string {
   if (row.evidence.length === 0) return "No evidence recorded.";
-  return `Evidence: ${row.evidence.map(evidenceKindSentence).join("; ")}.`;
+  return `Evidence: ${row.evidence.map(witnessSentence).join("; ")}.`;
 }
 
 /** The rows grouped by status, each group in the list's own order. */

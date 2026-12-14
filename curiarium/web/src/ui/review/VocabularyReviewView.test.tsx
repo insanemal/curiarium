@@ -310,6 +310,25 @@ describe("VocabularyReviewView", () => {
     expect(byName.setQuery).toHaveBeenCalledWith({ order: "name" });
   });
 
+  it("says where a name came from when the row knows the rule", () => {
+    // The ticket's D: "an ancestor folder of 3 projects" is a different claim from
+    // "a folder name", and the operator's judgement is the only backstop there is.
+    renderView(makeState({
+      list: {
+        ...LIST,
+        makers: [
+          makeRow({
+            evidence: [
+              { kind: "folder", where: "Vendor Name", detail: "", source: "ancestor", projects: 5 },
+            ],
+          }),
+        ],
+      },
+    }));
+
+    expect(screen.getByText(/an ancestor folder of 5 projects/)).toBeTruthy();
+  });
+
   it("shows the evidence and impact sentences on each row", () => {
     renderView();
 

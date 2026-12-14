@@ -422,6 +422,52 @@ note-free creatable row, because a git shape that only the host CLI can score is
 a shape CI cannot defend. The real library's labels stay host-CLI-only: that
 replay needs the mounted library, so it is unchanged.
 
+### The suggestion queue's own harness
+
+`curiarium/scripts/suggest_vocabulary.py` (`Mf-994l`) is the same tight loop for the
+SUGGESTION half: it prints the queue `maker_vocabulary()` produces, one row per name,
+with each row's evidence and the record's own sentence. It has two modes, and they
+answer one question from two sides.
+
+`--root PATH` is app-free — argparse plus `proposal_engine`, no FastAPI, no database —
+so it needs nothing but the tree. It walks with `scan_levels()`, derives the project
+scopes from the engine's own `placement_rows()` report, measures a live fact bag per
+project for document evidence, and prints the queue. `--db` is the live read-only
+half: it copies the source database into a temp directory through SQLite's own
+`.backup()` (the source opened `mode=ro`, through `as_uri()` so a `#` or `?` in a path
+cannot truncate the URI and open a writable file at the truncated path), points
+`DB_URL` and `FILE_STORAGE` at the copy, and runs `vocabulary_service.suggest()`
+against the COPY, so every write lands in the temp directory. It then proves the
+source did not move by comparing a sha256 over the main database and its `-wal`
+before and after — never the `-shm`, which SQLite maps and may touch on a read-only
+open — prints `source unchanged: yes`, and exits 1 when it changed.
+
+```bash
+python3 curiarium/scripts/suggest_vocabulary.py --root /mnt/ceph/3D_models --top 20
+python3 curiarium/scripts/suggest_vocabulary.py --db --source /srv/curiarium/app.db
+python3 curiarium/scripts/suggest_vocabulary.py --root /mnt/ceph/3D_models --json --diff .plans/measurements/Mf-994l/suggestions-before.json
+python3 curiarium/scripts/suggest_vocabulary.py --root /mnt/ceph/3D_models --explain "Some Name"
+```
+
+`--json` writes `{source, count, rows[]}`, the same shape the owner's before-artefact
+has, and `--diff PATH` compares a run with such an artefact and prints what APPEARED
+and what DISAPPEARED, matched by name; it reads that file and never writes one.
+`--explain NAME` dumps every stage for one name — the entries whose token runs yield
+it, every run of those entries, why each run was refused, and its rank in the final
+list — and it EXITS 0 whether the name is proposed or absent. That is deliberate: a
+name that cannot be explained is the next invisible bug, and a non-zero exit would
+turn the answer into a usage error. `--no-projects` passes `projects=None`, which
+turns project-scope admission off and leaves the token gates running, because the two
+switches are separate on purpose.
+
+**The harness and the product must agree, and that is what makes it worth running.**
+Both modes print the same row shape and both take their evidence from
+`proposal_engine.suggestion_evidence()` — the one implementation `suggest()` writes
+with, not a second copy in the script — so the `--diff` of a `--root` run and a `--db`
+run over the same tree should be EMPTY in names, even though one walks a tree and the
+other reads cached rows. A name that appears on one side only is the bug, not a
+difference of opinion between two implementations.
+
 Host development needs `bsdtar` (Debian/Ubuntu: `apt install libarchive-tools`) for
 `.7z`/`.rar` fixtures and real-archive work. The `.7z` reader falls back to the
 pip-installed `py7zr`, but `py7zr` can only LIST and read one member into memory:
@@ -534,7 +580,12 @@ lexicon imports nothing and that the engine's only app imports are `extension_po
 emits a third accumulator, `suggestions`, beside `makers` and `candidates`, and
 `placement()` never reads it. `suggest()` writes from the collapsed list and is
 upsert-only, so a name it stops proposing keeps its `suggested` row until the operator
-rejects it.
+rejects it. Since `Mf-994l` there is one exception, and it is about a row's own NAME
+rather than its rank: a stored `suggested` row whose name the queue's gates refuse is
+withdrawn on a whole-library run whose walk covered every FOLDER the row's own stored
+evidence names, reversibly, and never if a system points at it or if the row has been
+decided. Only folder witnesses count as places: a document names a file and a handle an
+identity, and the scan visits neither.
 
 The similarity arithmetic is the second zero-import sibling, `curiarium/api/name_similarity.py`:
 Jaro-Winkler, token overlap, the structural prefix test and the blocked pair walk are

@@ -11,12 +11,28 @@ export type VocabularyKind = "maker" | "system";
 export type VocabularyStatus = "suggested" | "confirmed" | "rejected";
 export type VocabularyEvidenceKind = "document" | "folder" | "handle" | "name" | "operator";
 
+/** Which rule admitted a name into the queue: a document that names it, a vendor
+ *  folder above the projects it holds, project names sharing the run, or the entry
+ *  being one project. `name` is the engine's "no project topology" answer: it is not a
+ *  claim about a project at all, so the screen says nothing for it. `undefined` means
+ *  the row was stored before the field existed, which is also "not known" and never
+ *  "tree". */
+export type VocabularyEvidenceSource = "documented" | "ancestor" | "sibling" | "tree" | "name";
+
 /** One reason the engine (or an operator) believes a name: the kind of witness
- *  and the place it was found, with the server's own detail line. */
+ *  and the place it was found, with the server's own detail line.
+ *
+ *  `source` and `projects` are additive (Mf-994l): the queue can say WHERE a name
+ *  came from and how many project roots stand behind it, which is the difference
+ *  between "an ancestor folder of 5 projects" and "a component in one". Both are
+ *  optional because a row stored by an older build carries neither, and the screen
+ *  says nothing rather than guessing. */
 export type VocabularyEvidence = {
   kind: VocabularyEvidenceKind;
   where: string;
   detail: string;
+  source?: VocabularyEvidenceSource;
+  projects?: number;
 };
 
 /** What confirming one name would do to the library, and how old that number is.
@@ -249,6 +265,11 @@ export type VocabularyImpactList = {
 export type VocabularySuggestionResult = {
   suggested: number;
   revision: string;
+  /** How many stored `suggested` rows the run withdrew because the current gates
+   *  refuse their NAME (Mf-994l). An upgrade may shrink the queue, so it says so. */
+  withdrawn: number;
+  /** The batch id `undoVocabulary` takes to put those rows back; "" when none went. */
+  withdrawn_batch: string;
 };
 
 export type VocabularyDecisionResult = {

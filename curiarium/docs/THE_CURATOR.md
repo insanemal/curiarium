@@ -177,11 +177,33 @@ each other, from evidence it can name — and it does not guess. The ladder is
 confirms nothing.** That is a placement claim: `_MAKER_RANK` puts `document` above
 `name-token`, and a signpost is only ever a hint. The queue asks a different
 question, and the suggestion order there sorts by signpost points, then witnesses,
-then fewest tokens, then name. The ordering key does carry a tier
-(`_SUGGESTION_TIER = {"documented": 0, "tree": 1}`, `documented` before `tree`),
-but that tier is dormant in the queue: `suggest()` passes no `documented=` set, so
-every suggestion is tier `tree`, and a documented name is `placement()`'s
-business, not the queue's.
+then fewest tokens, then name. The ordering key carries a tier too — since `Mf-994l`
+`_SUGGESTION_TIER` is `documented`, `ancestor`, `sibling`, `tree`, `name` — and in the
+queue it now fires: `suggest()` passes the document statements the cached fact bags
+hold, so a maker a document names is proposed and outranks one the tree merely
+repeats. No document is opened for it; the statements are read out of facts a pass
+already stored.
+
+**The queue says WHERE each name came from, because your judgement is the only
+backstop.** Every row's evidence carries a `source` and a count of the project roots
+behind it, so a row you cannot place is a row you can question:
+
+| `source` | what it means | what the row shows you |
+| --- | --- | --- |
+| `documented` | a document a pass already read names it | the file, its page, and its `@handle` if it states one |
+| `ancestor` | the entry is a folder ABOVE the projects it holds | an ancestor folder of N projects |
+| `sibling` | N project names spell the same run | N project names share this run |
+| `tree` | the entry IS a project folder | that project's own name |
+
+That is a deliberate check on the queue's own cleverness. The suggestion run admits
+names per ENTRY, so an entry strictly inside a project is a component of that project
+— `Hand L` and `Mountain A` are parts of the collection above them, not companies —
+and it is dropped silently rather than queued for you to reject. A name above a
+project, or in a document, is the other case. The two keys were added to evidence
+entries without changing their identity: a stored row keeps one entry per place, so
+the first run of a new build refreshes the reason and adds no second copy of a folder.
+A row queued by an older build carries neither key, and a blank means "older row",
+never `tree`.
 
 **A name that is only signposts is a category, not a maker, and is not proposed.**
 `Miniatures` and `Studio Miniatures` are the examples: they are English words doing
@@ -207,6 +229,22 @@ exception and it is worth stating honestly: rejected *pairs*. That list is cappe
 (`REJECTED_PAIRS_MAX = 1000` in `vocabulary_service.py`) and pruned first-in,
 first-out, so on a library that accumulates more than a thousand refusals the
 oldest ones can be asked about once more.
+
+**A suggestion run does not shrink the queue — with one exception, and it is the only
+one.** Every other rule change re-ranks: a name the run stops proposing keeps its
+`suggested` row until you decide it, so a run is safe to make on every pass. A stored
+`suggested` row whose own NAME the current gates refuse — `Hand L`, `Axe R` — is
+WITHDRAWN, which is a deletion you did not ask for, so it has four guards. The run is
+WHOLE-LIBRARY (no scope), because "no token window survives" is a claim about every
+level. It SAW THE ROW: every FOLDER that row's own stored evidence names must be a
+level the run covered — a folder deeper than the scan's depth bound is not something a
+run can refuse a name for, so that row is left alone and the rest of the queue is still
+tidied. (A document witness names a file and a handle witness an identity; neither is a
+place the scan visits, so neither counts against the row.) Only UNDECIDED rows are touched; a confirmed or rejected row is yours. And a
+row a system points at is kept. It is reversible — the withdrawal is journalled like
+any other batch, so undo puts the rows back — and the next run withdraws them again,
+because the name is still a part. Expect the queue to get shorter the first time this
+build runs.
 
 **The seven vocabulary decisions** are `confirm`, `rename`, `merge`, `split`,
 `reject`, `add` and `reject_pair` (`_DECISIONS` in `vocabulary_service.py`). A
@@ -311,6 +349,17 @@ that went stale on a word edit would re-measure every name to reorder a list.
 `decided_at` and `decided_by` are out because when a person decided changes no
 decision. `placement_maker_pdf_pages` is out because it is evidence-time — it changes
 what a pass READS, and the impact answer is computed from facts already read.
+
+**These four stamps do not move when the queue's vocabulary widens, but the queue's
+own stamp does.** The signpost lexicon is out of the four for the reason above, and
+`Mf-994l` is the case that proves it: sixteen part words joined
+`MAKER_NEGATIVE_SIGNPOSTS`, every stamp above still held, and no cached row was
+re-measured. The queue keeps a stamp of its own, `rank_stamp` — the `signpost_stamp()`
+digest of the effective positive and negative lexicon — and that one MOVES when the
+lexicon widens. So the first suggestion run after an upgrade re-ranks every row; until it has
+run, `order=rank` serves the stored `rank_points` and the rank envelope says so
+(`computed: 0` against the new stamp). Ranking is the only thing a word edit touches,
+by design: none of this reaches `placement()`.
 
 The rule that makes this a cache instead of a promise: **the read path never repairs a
 stamp.** A row whose stamps no longer match is served with the number it last measured,

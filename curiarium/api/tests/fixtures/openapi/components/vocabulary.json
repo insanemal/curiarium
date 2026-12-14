@@ -266,7 +266,7 @@
     "type": "object"
   },
   "VocabularyEvidenceOut": {
-    "description": "One witness: a document inside an archive, a folder name, a provider handle.",
+    "description": "One witness: a document inside an archive, a folder name, a provider handle.\n\n`source` and `projects` were added by `Mf-994l` as ADDITIVE keys and answer the\nquestion the operator can act on and the place cannot: WHICH rule admitted the name\n- `documented`, `ancestor` (a vendor folder above the projects it holds), `sibling`\n(project names sharing the run) or `tree` (the entry IS one project) - and how many\nproject roots stand behind it. A row queued before this build carries neither and\nthe client reads the blank as \"older row\", never as `tree`. Because the place is\nstill `(kind, where)`, an `evidence_json` upgrade MERGES on that pair and does not\nduplicate a place: only the reason is refreshed.",
     "properties": {
       "detail": {
         "title": "Detail",
@@ -274,6 +274,16 @@
       },
       "kind": {
         "title": "Kind",
+        "type": "string"
+      },
+      "projects": {
+        "default": 0,
+        "title": "Projects",
+        "type": "integer"
+      },
+      "source": {
+        "default": "",
+        "title": "Source",
         "type": "string"
       },
       "where": {
@@ -804,6 +814,7 @@
     "type": "object"
   },
   "VocabularySuggestOut": {
+    "description": "What one suggestion run changed: rows added, rows WITHDRAWN, and the revision.\n\n`withdrawn`/`withdrawn_batch` are `Mf-994l`'s, and they are on the wire rather than\nin a log because an upgrade that shrinks the queue must say so in the answer the\nscreen already reads. `withdrawn_batch` is the id `POST /curator/vocabulary/undo`\ntakes to put those rows back, and the empty string means nothing was withdrawn.",
     "properties": {
       "revision": {
         "title": "Revision",
@@ -813,6 +824,16 @@
         "default": 0,
         "title": "Suggested",
         "type": "integer"
+      },
+      "withdrawn": {
+        "default": 0,
+        "title": "Withdrawn",
+        "type": "integer"
+      },
+      "withdrawn_batch": {
+        "default": "",
+        "title": "Withdrawn Batch",
+        "type": "string"
       }
     },
     "required": [

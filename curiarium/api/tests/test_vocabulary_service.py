@@ -1231,10 +1231,24 @@ def test_suggest_rebuilds_bounded_ordered_levels_from_cached_rows_only(
         return refuse
 
     monkeypatch.setattr(proposal_engine, "maker_vocabulary", capture)
+    # `Mf-994l` extends the bomb over the two doors the DOCUMENT evidence could
+    # otherwise arrive through: `measure()` walks and reads, and `harvest_documents()`
+    # opens archives. Neither may run inside a suggestion pass - the evidence is the
+    # CACHED fact bags and nothing else - so both are poisoned beside the walkers.
     for reader in (
-        "scan_levels", "read_dir", "_read_text_suggestions", "_pdf_suggestions", "open_archive",
+        "scan_levels", "read_dir", "_read_text_suggestions", "_pdf_suggestions",
+        "open_archive", "measure", "harvest_documents",
     ):
         monkeypatch.setattr(proposal_engine, reader, refuse_live_read(reader))
+    # ... and the new call is CAPTURED so this test proves it was exercised rather
+    # than skipped: a reader list that forbids a function nothing calls proves nothing.
+    real_statements = vocabulary_service._cached_maker_statements
+
+    def capture_statements(session, scope="", places=None):
+        captured["statements"] = real_statements(session, scope, places=places)
+        return captured["statements"]
+
+    monkeypatch.setattr(vocabulary_service, "_cached_maker_statements", capture_statements)
 
     with Session(engine) as session:
         vocabulary_service.suggest(session, scope="library")
@@ -1281,6 +1295,205 @@ def test_suggest_rebuilds_bounded_ordered_levels_from_cached_rows_only(
     assert maker["witness_rows"] == 5
     assert [entry["where"] for entry in maker["evidence"]] == ["the library root"]
     assert [row["canonical_name"] for row in rows["systems"]] == [GRID]
+    # The evidence path RAN, and it ran over the cached bags: an empty list here would
+    # mean this fixture seeds no document at all, which is the honest answer for it -
+    # the point is that the call happened with every live reader poisoned.
+    assert captured["statements"] == [], (
+        "no cached fact bag in this fixture states a maker, so no statement may appear"
+    )
+
+
+def _pre_ticket_row(name: str, where: str) -> int:
+    """A `suggested` maker as the PRE-ticket build stored it: three keys, no `source`.
+
+    `Mf-994l`'s two keys are ADDITIVE, so an upgrade run meets the same PLACE spelled
+    two ways. Returns the row id.
+    """
+    with Session(engine) as session:
+        row = models.VocabularyMaker(
+            name=name, canonical_name=name, status="suggested", witness_rows=1,
+            evidence_json=json.dumps(
+                [{"kind": "folder", "where": where, "detail": "1 drop in the old build"}]
+            ),
+        )
+        session.add(row)
+        session.commit()
+        row_id = int(row.id or 0)
+    curator_cache.invalidate_vocab_revision()
+    return row_id
+
+
+def test_an_upgraded_queue_gains_the_reason_and_never_a_second_place() -> None:
+    """AC-10: the first run of this build refreshes an old row's WHY, adds no WHERE.
+
+    The stored entry and the incoming one are two different dicts about ONE place, so
+    whole-dict comparison sees a new place where there is only a new reason.
+
+    Mutation: compare whole dicts in `_merge_evidence` (`if entry not in merged`) and
+    this row ends the run with two entries for `library`, because the stored dict has
+    no `source` and the incoming one does.
+    """
+    with Session(engine) as session:
+        _seed_cached_suggestion_levels(session)
+    _pre_ticket_row(GRIMHOLLOW, "library")
+    _suggest()
+
+    with Session(engine) as session:
+        stored = session.exec(select(models.VocabularyMaker).where(
+            models.VocabularyMaker.canonical_name == GRIMHOLLOW)).all()
+    assert len(stored) == 1, "the run refreshed the stored row, it did not add one"
+    evidence = json.loads(stored[0].evidence_json)
+    assert len(evidence) == 1, "one place, however the two builds spell the reason"
+    entry = evidence[0]
+    assert (entry["kind"], entry["where"]) == ("folder", "library")
+    assert entry["source"] == "tree"
+    assert entry["projects"] == 0
+    # The RUN's sentence, not the pre-ticket row's: the reason is what an upgrade adds.
+    assert entry["detail"] == "5 distinct drop(s) share this run; the signpost score is 2"
+
+
+def test_watermarked_noise_is_withdrawn_from_the_queue_and_the_undo_puts_it_back() -> None:
+    """AC-2: a refused name leaves the queue - reversibly, and only where the walk saw it.
+
+    Each row answers for itself: `Hand L` is refused (`single-letter`) and goes; the
+    admitted `Grimhollow Forge` stays, because withdrawal is not a re-rank; and
+    `Mountain B` is SKIPPED, because a `system` row points at it. Three guards are
+    asserted rather than described, and the first is the one that keeps this honest:
+
+    * a refused row whose stored evidence names a place the walk did NOT cover is left
+      alone - `PLACEMENT_SCAN_DEPTH` is a documented bound rather than a truncated run,
+      so a deep library still loses its noise, but a run may only refuse a row it can
+      speak for;
+    * the scoped run at the end withdraws nothing, because "no token window survives"
+      is a claim about every level;
+    * the FK guard turns a refused deletion into a skip instead of an
+      `IntegrityError` inside `suggest()`'s own commit.
+
+    Mutation: withdraw a row whose evidence is outside the walk and one unscanned
+    folder's silence deletes a name the operator can still see elsewhere; drop the
+    `_systems_pointing_at` guard and `suggest()` dies inside its own commit with
+    `FOREIGN KEY constraint failed`, outside any per-row guard; journal anything but a
+    plain `before` snapshot and `undo()` has nothing to replay.
+    """
+    with Session(engine) as session:
+        _seed_cached_suggestion_levels(session)
+    _seed_rows([("maker", GRIMHOLLOW, "suggested", 3), ("maker", "Mountain B", "suggested", 1)])
+    _pre_ticket_row("Hand L", "library")
+    guarded = _row_id("maker", "Mountain B")
+    with Session(engine) as session:
+        session.add(models.VocabularySystem(
+            name="Mountain B Rig", canonical_name="Mountain B Rig",
+            status="suggested", maker_id=guarded))
+        session.commit()
+
+    # A place the walk never visited: the row is refused by the gates and still stays,
+    # because this run cannot speak for where it was seen.
+    with Session(engine) as session:
+        row = session.exec(
+            select(models.VocabularyMaker).where(
+                models.VocabularyMaker.canonical_name == "Hand L"
+            )
+        ).first()
+        row.evidence_json = json.dumps([
+            {"kind": "folder", "where": "a/folder/this/walk/never/saw",
+             "detail": "stored by an older run"},
+        ], sort_keys=True)
+        session.add(row)
+        session.commit()
+        curator_cache.invalidate_vocab_revision()
+    assert _suggest()["withdrawn"] == 0, "a run may only refuse a row it can speak for"
+    assert "Hand L" in _maker_names()
+
+    # Put it back inside the walk and the same library answers "yes".
+    with Session(engine) as session:
+        row = session.exec(
+            select(models.VocabularyMaker).where(
+                models.VocabularyMaker.canonical_name == "Hand L"
+            )
+        ).first()
+        row.evidence_json = json.dumps([
+            {"kind": "folder", "where": "library", "detail": "stored by an older run"},
+        ], sort_keys=True)
+        session.add(row)
+        session.commit()
+        curator_cache.invalidate_vocab_revision()
+
+    run = _suggest()
+    batch = run["withdrawn_batch"]
+    assert run["withdrawn"] == 1
+    assert len(batch) == 32 and set(batch) <= set("0123456789abcdef")
+    assert sorted(_maker_names()) == [GRIMHOLLOW, "Mountain B"]
+
+    # The journal is read the way `undo()` reads it, so this is the undo's own key.
+    with Session(engine) as session:
+        events = [json.loads(row[0]) for row in session.execute(
+            text("SELECT detail_json FROM audit_events WHERE action = :action "
+                 "AND json_extract(detail_json, '$.batch') = :batch"),
+            {"action": audit.VOCABULARY_DECISION, "batch": batch}).fetchall()]
+    assert len(events) == 1, "one batch, one event, however many rows it moved"
+    assert events[0]["action"] == "withdraw"
+    assert [row["before"]["canonical_name"] for row in events[0]["rows"]] == ["Hand L"]
+
+    with Session(engine) as session:
+        undone = vocabulary_service.undo(session, _ctx(), batch, actor="operator")
+        back = [row for row in vocabulary_service.list_rows(session)["makers"]
+                if row["canonical_name"] == "Hand L"]
+    assert undone == {"restored": 1, "skipped": []}
+    assert [(row["status"], row["evidence"][0]["where"]) for row in back] == [
+        ("suggested", "library")
+    ], "the row comes back as it went out, evidence and all"
+
+    # A reprieve, not a pardon: the gates still refuse the name, so the very next
+    # whole-library run withdraws it again. That is the documented behaviour - this
+    # line is not the undo failing.
+    assert _suggest()["withdrawn"] == 1
+    assert "Hand L" not in _maker_names()
+
+    # A row witnessed at the LIBRARY ROOT is the most ordinary row there is, and its
+    # stored evidence says "the library root" while a walk level says "." - two
+    # spellings of one place. A guard that compared them literally would exempt every
+    # root-witnessed row from withdrawal forever, silently, so this asserts the
+    # normalisation rather than describing it.
+    _pre_ticket_row("Hand L", "the library root")
+    assert _suggest()["withdrawn"] == 1, "the root's two spellings are one place"
+    assert "Hand L" not in _maker_names()
+
+    # A row whose evidence names NO FOLDER - a document witness, a handle witness, or
+    # no evidence at all - is still withdrawn. "Every folder it names was covered" is
+    # vacuously true there, and the refusal is a claim about the NAME: if the guard
+    # skipped these, every document-witnessed row would be exempt for ever, which is
+    # exactly the rows this ticket values most. One table, so a later filter that reads
+    # `kind` again has to keep saying what it does about the empty case.
+    for label, evidence in (
+        ("a document witness", [{"kind": "document", "where": "flyer.pdf p2", "detail": ""}]),
+        ("a handle witness", [{"kind": "handle", "where": "@aHandle", "detail": ""}]),
+        ("a folder and a document",
+         [{"kind": "folder", "where": "library", "detail": ""},
+          {"kind": "document", "where": "flyer.pdf p2", "detail": ""}]),
+        ("no evidence at all", []),
+    ):
+        _pre_ticket_row("Hand L", "library")
+        with Session(engine) as session:
+            row = session.exec(
+                select(models.VocabularyMaker).where(
+                    models.VocabularyMaker.canonical_name == "Hand L"
+                )
+            ).first()
+            row.evidence_json = json.dumps(evidence, sort_keys=True)
+            session.add(row)
+            session.commit()
+            curator_cache.invalidate_vocab_revision()
+        assert _suggest()["withdrawn"] == 1, label
+        assert "Hand L" not in _maker_names(), label
+
+    # And the SCOPE guard: the same refused row survives a run that only saw `library`.
+    _pre_ticket_row("Hand L", "library")
+    with Session(engine) as session:
+        scoped = vocabulary_service.suggest(
+            session, _ctx(), scope="library", actor="operator"
+        )
+    assert (scoped["withdrawn"], scoped["withdrawn_batch"]) == (0, "")
+    assert "Hand L" in _maker_names()
 
 
 # --- the stored queue: SQL window, SQL order, and the two envelopes (Mf-hzk7) -----
@@ -1579,3 +1792,5 @@ def test_a_stamp_move_flips_stale_without_computing_anything(
     assert served["impact"]["stale"] is True
     assert served["impact"]["rows"] == 7, "the last measurement is still served"
     assert served["impact"]["computed_at"] == "2026-02-01T00:00:00+00:00"
+
+

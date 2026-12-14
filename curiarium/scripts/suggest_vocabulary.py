@@ -1,0 +1,899 @@
+#!/usr/bin/env python3
+"""Suggest the makers a library demonstrates, and say why a name is or is not proposed.
+
+An offline tight-loop tool for the maker SUGGESTER. It runs the engine's own
+`maker_vocabulary()` over a real storage tree and prints the queue that comes out,
+per name: the canonical spelling, the other spellings the collapse found, the
+witness count, the evidence, and the record's own evidence sentence. The point is to
+argue about the *suggestions* against real data without rebuilding the app.
+
+This module contains no write path at all - no rename, no link, no unlink, no mkdir,
+no write-file. It opens directories for reading, files only as sqlite databases or
+as a previous JSON artefact, and every scratch file lives in one
+`tempfile.TemporaryDirectory()` that is deleted on exit. That is why it is safe to
+point at a live CephFS mount.
+
+    python3 curiarium/scripts/suggest_vocabulary.py --root /mnt/ceph/3D_models --top 20
+    python3 curiarium/scripts/suggest_vocabulary.py --root /mnt/ceph/3D_models --explain "Some Maker"
+    python3 curiarium/scripts/suggest_vocabulary.py --root /mnt/ceph/3D_models --json > /tmp/sug.json
+    python3 curiarium/scripts/suggest_vocabulary.py --json --diff /tmp/sug-before.json
+    python3 curiarium/scripts/suggest_vocabulary.py --db --source /srv/curiarium/app.db
+
+TWO MODES, and they answer the same question from two sides:
+
+* `--root PATH` (default: `$CURIARIUM_STORAGE`, else `/mnt/ceph/3D_models`) is
+  OFFLINE and app-free. It imports `proposal_engine` and nothing else, walks the tree
+  with `scan_levels()`, derives the project scopes from the engine's own
+  `placement_rows()` report, measures a live `Facts` bag per project (document
+  evidence), and prints `maker_vocabulary()`'s queue. No database, no FastAPI.
+* `--db` is the LIVE READ-ONLY half. It copies the source database into a temp
+  directory through SQLite's own `.backup()` - the source is opened `mode=ro` on the
+  `as_uri()` form, which is load-bearing: a `#` or `?` in a path truncates an
+  f-string URI and would open a READWRITE file at the truncated path - points
+  `DB_URL` and `FILE_STORAGE` at that copy, imports the app against it, and runs
+  `vocabulary_service.suggest()` there. Every write lands in the copy. The run then
+  proves the source did not move: sha256 of the database and its `-wal` (never its
+  `-shm`, which SQLite may touch on a read-only open) before and after, printed as
+  `source unchanged: yes/no`, exit 1 when it changed.
+
+The harness and the product must AGREE, and that is what makes this file worth
+running: `--root` and `--db` are two doors onto one rule set, so a name the walk
+proposes and the queue does not (or the reverse) is the bug the operator needs to
+see, not a difference of opinion between two implementations.
+
+`--diff PATH` loads a previous `--json` artefact and prints what APPEARED and what
+DISAPPEARED, matched by name - it reads that file, never writes one. `--explain NAME`
+dumps every stage for one name, proposed or absent, and EXITS 0 either way: the entry
+names whose token runs produce it, every run of those entries, why each run was
+refused (the pre-gate `_maker_token_ok` reasons, plus the queue-only gate ledger when
+`proposal_engine.suggestion_refusal` exists in this build), and its rank in the final
+list.
+
+WHAT THIS FILE IS, since Mf-yitm: measurements and interpretations live in
+`curiarium/api/proposal_engine.py`, an app-free module (no FastAPI, no database), so
+the API can call the same rules a route needs without a subprocess or a second copy.
+The engine is app-free, not stdlib-only: it uses `pypdf` for PDF text and document
+info, so run this harness under the repo virtualenv (`.venv/bin/python`, which
+installs `curiarium/api/requirements*.lock`). What is left here is argv, the sys.path
+bootstrap that lets that interpreter find the engine, and the rendering - which is
+why nothing below defines a rule, and why a `def suggest` in this file would be a fork
+of the engine rather than a fix to it.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import sqlite3
+import sys
+import tempfile
+from collections import Counter
+from pathlib import Path
+from typing import Dict, List, Optional, Sequence
+
+ENGINE_DIR = Path(__file__).resolve().parents[1] / "api"
+if str(ENGINE_DIR) not in sys.path:
+    sys.path.insert(0, str(ENGINE_DIR))
+
+import proposal_engine  # noqa: E402  (after the sys.path bootstrap, by construction)
+
+DEFAULT_ROOT = "/mnt/ceph/3D_models"
+
+# `scan_levels()` calls the library root `"."`; a row written before that was true can
+# carry `""`. Neither is a place an operator has, so the root is labelled once.
+ROOT_PLACES = ("", ".")
+MAX_EVIDENCE_PLACES = 5
+
+# The sha256 of zero bytes: the state of a `-wal` that holds nothing, whether it is
+# absent or was created empty by a read-only open (see `source_digests`).
+EMPTY_DIGEST = hashlib.sha256(b"").hexdigest()
+
+
+# --- rendering the queue -----------------------------------------------------
+
+
+def witness_places(record: dict) -> List[str]:
+    """Where in the tree this name was witnessed, in the operator's words.
+
+    `maker_vocabulary`'s `where` holds level PATHS from the walk, and the root is
+    named once as `the library root` because a bare `.` says nothing in a report. A
+    name seen at the root and in `import` came from both, and printing only one of
+    them is a half-truth. The folder names are capped because one row is a row, not a
+    listing. Rendering only: which paths are in `where` is the engine's answer.
+    """
+    paths = [path for path in (record.get("where") or []) if isinstance(path, str)]
+    places: List[str] = []
+    for path in paths:
+        if path in ROOT_PLACES or path in places:
+            continue
+        places.append(path)
+        if len(places) == MAX_EVIDENCE_PLACES:
+            break
+    if any(path in ROOT_PLACES for path in paths):
+        places.insert(0, "the library root")
+    return places
+
+
+def suggestion_rows(vocabulary: dict) -> List[dict]:
+    """`maker_vocabulary()`'s `suggestions` as queue rows, in the engine's rank order.
+
+    Rendering only: the collapse, the spelling that wins, the rank and the evidence
+    sentence are all the engine's. This reshapes them so one renderer reads a
+    `--root` run and a `--db` run alike.
+    """
+    rows: List[dict] = []
+    for key, record in (vocabulary.get("suggestions") or {}).items():
+        name = str(record.get("canonical") or key)
+        sentence = str(record.get("evidence") or "")
+        rows.append({
+            "name": name,
+            "witness_rows": int(record.get("count") or 0),
+            "spellings": [s for s in (record.get("spellings") or {}) if s != name],
+            # The PRODUCT's evidence builder, not a second one: `--root` and `--db`
+            # must agree on why a row is in the list, and a copy here is how the two
+            # surfaces start disagreeing about it.
+            "evidence": proposal_engine.suggestion_evidence(record),
+            "sentence": sentence,
+            "tier": str(record.get("tier") or ""),
+            "source": str(record.get("source") or ""),
+            "projects": int(record.get("projects") or 0),
+        })
+    return rows
+
+
+def queue_rows(page: dict) -> List[dict]:
+    """`vocabulary_service.list_rows()`' maker rows, in the same row shape.
+
+    The evidence entries are the product's own (`kind`, `where`, `detail`), so the
+    `--db` output is the same document as the `--root` output and the two can be
+    diffed name by name. `rank_points` is the STORED rank the queue sorts by.
+    """
+    rows: List[dict] = []
+    for item in page.get("makers") or []:
+        name = str(item.get("canonical_name") or item.get("name") or "")
+        evidence = [
+            {
+                "kind": str(entry.get("kind") or ""),
+                "where": str(entry.get("where") or ""),
+                "detail": str(entry.get("detail") or ""),
+            }
+            for entry in item.get("evidence") or []
+            if isinstance(entry, dict)
+        ]
+        rows.append({
+            "name": name,
+            "witness_rows": int(item.get("witness_rows") or 0),
+            "spellings": [str(alias) for alias in item.get("aliases") or [] if str(alias) != name],
+            "evidence": evidence,
+            "sentence": evidence[0]["detail"] if evidence else "",
+            "tier": "suggested",
+            "rank_points": int(item.get("rank_points") or 0),
+        })
+    return rows
+
+
+def render_suggestion(row: dict) -> str:
+    """One suggestion: the name, its spellings, its witnesses, then its evidence.
+
+    The record's own `evidence` sentence prints only when no evidence entry already
+    carries it, because in this build the product writes that sentence as every
+    entry's `detail` - reading it twice would make one fact look like two.
+    """
+    spellings = [row["name"]] + list(row["spellings"])
+    head = row["name"] if len(row["name"]) <= 52 else "..." + row["name"][-49:]
+    listing = f"spellings {len(spellings)}: {', '.join(spellings)}"
+    out = [f"{head:<52} witnesses {row['witness_rows']:>4}   {listing}"]
+    for item in row["evidence"]:
+        out.append(f"  evidence  {item['kind']:<8} {item['where']}")
+        out.append(f"            detail   {item['detail']}")
+    details = {item["detail"] for item in row["evidence"]}
+    if row["sentence"] and row["sentence"] not in details:
+        out.append(f"  record    {row['sentence']}")
+    return "\n".join(out)
+
+
+def render_header(lines: Sequence[str], rows: Sequence[dict], total: int) -> str:
+    """The run's statement of itself: what was read, and what it is about to print."""
+    out = list(lines)
+    out.append(f"proposing {len(rows)} of {total} suggestions")
+    return "\n".join(out)
+
+
+def payload(source: str, rows: Sequence[dict]) -> dict:
+    """The `--json` document: `{source, count, rows[]}`, the shape a previous run has.
+
+    `source` says WHICH door produced it (`suggest_vocabulary --root <path>` or the
+    database URL), so two artefacts that disagree can be told apart before anyone
+    argues about a name. Additive keys are allowed; `name`, `witness_rows` and
+    `evidence[].{kind,where,detail}` are not optional.
+    """
+    return {
+        "source": source,
+        "count": len(rows),
+        "rows": [
+            {
+                "name": row["name"],
+                "witness_rows": row["witness_rows"],
+                "spellings": list(row["spellings"]),
+                "evidence": [
+                    {"kind": item["kind"], "where": item["where"], "detail": item["detail"]}
+                    for item in row["evidence"]
+                ],
+            }
+            for row in rows
+        ],
+    }
+
+
+def render_summary(rows: Sequence[dict], total: int, tally: Counter,
+                   gate_available: bool) -> str:
+    """The two censuses: what evidence each row carries, and what the gate refused.
+
+    The gate census is a count of RUNS, not of names - a refused run is a window of
+    tokens the tree spelled and the suggester declined, and the pre-gate two
+    (`numeric-token`, `packaging-word`) are the ones `maker_tokens()` discards without
+    a ledger, so the harness names them by the engine's own labels rather than by a
+    second opinion of its own.
+    """
+    out = ["summary"]
+    witnesses = sum(row["witness_rows"] for row in rows)
+    spellings = sum(len(row["spellings"]) for row in rows)
+    out.append(
+        f"  suggestions {len(rows)} of {total}   witnesses {witnesses}   "
+        f"aliases {spellings}"
+    )
+    out.append("  evidence")
+    if rows:
+        for kind, count in sorted(Counter(
+            item["kind"] for row in rows for item in row["evidence"]
+        ).items()):
+            out.append(f"    {kind or '(none)':<22} {count}")
+    else:
+        out.append("    (no suggestion to read evidence from)")
+    out.append("  rejected at the gate")
+    if tally:
+        for reason, count in sorted(tally.items(), key=lambda item: (-item[1], item[0])):
+            out.append(f"    {reason:<22} {count}")
+    else:
+        out.append("    (nothing was refused)")
+    if not gate_available:
+        out.append("  gate ledger unavailable in this build "
+                   "(proposal_engine.suggestion_refusal)")
+    return "\n".join(out)
+
+
+def render_diff(diff: dict, limit: int = 0) -> str:
+    """The `--diff` text: what appeared, what disappeared, and the count line.
+
+    Rendering only - both lists are `diff_payload()`'s. `limit` caps each list the way
+    `--top` caps the queue, so a thousand-name change is still one screen.
+    """
+    counts = (
+        f"diff   before {diff['before']['count']}  after {diff['after']['count']}  "
+        f"appeared {len(diff['appeared'])}  disappeared {len(diff['disappeared'])}  "
+        f"unchanged {diff['unchanged']}"
+    )
+    out = [
+        counts,
+        f"  before source {diff['before']['source']}",
+        f"  after  source {diff['after']['source']}",
+        "",
+        "appeared",
+    ]
+    for name in diff["appeared"][:limit or None]:
+        out.append(f"  + {name}")
+    if not diff["appeared"]:
+        out.append("  (none)")
+    out.append("")
+    out.append("disappeared")
+    for name in diff["disappeared"][:limit or None]:
+        out.append(f"  - {name}")
+    if not diff["disappeared"]:
+        out.append("  (none)")
+    shown = len(diff["appeared"][:limit or None]) + len(diff["disappeared"][:limit or None])
+    hidden = len(diff["appeared"]) + len(diff["disappeared"]) - shown
+    out.append("")
+    out.append(
+        f"  changed {len(diff['appeared']) + len(diff['disappeared'])} "
+        f"(appeared {len(diff['appeared'])}, disappeared {len(diff['disappeared'])}, "
+        f"unchanged {diff['unchanged']})"
+        + (f"; {hidden} not printed (--top {limit})" if hidden else "")
+    )
+    return "\n".join(out)
+
+
+def diff_payload(previous: Optional[dict], source: str, rows: Sequence[dict]) -> dict:
+    """What this run proposes that the previous artefact did not, and the reverse.
+
+    Matched by `name`, which is the one field both artefacts must carry. A previous
+    run that printed `--top 5` declared `count 1283` and carried five rows; the count
+    line therefore repeats each artefact's DECLARED count and the lists are what the
+    rows themselves say, so a truncated comparison is visible rather than silently
+    short.
+    """
+    earlier = previous if isinstance(previous, dict) else {}
+    before = [
+        str(item.get("name") or "")
+        for item in earlier.get("rows") or []
+        if isinstance(item, dict) and item.get("name")
+    ]
+    after = [row["name"] for row in rows]
+    before_set, after_set = set(before), set(after)
+    return {
+        "before": {
+            "source": earlier.get("source"),
+            "count": int(earlier.get("count") or len(before)),
+        },
+        "after": {"source": source, "count": len(after)},
+        "appeared": [name for name in after if name not in before_set],
+        "disappeared": [name for name in before if name not in after_set],
+        "unchanged": len(before_set & after_set),
+    }
+
+
+# --- the gate, read one run at a time ---------------------------------------
+
+
+def entry_text(entry: dict) -> str:
+    """The text the engine mines a name from: a FILE's stem, a directory's whole name.
+
+    `proposal_engine._entry_run_name` is the one implementation - including the rule
+    that a file's EXTENSION is never mined, so `Chosen.zip` cannot become a maker
+    called `Chosen Zip` - and this delegates to it. A copy here would search different
+    names from the scan, which is how `--explain` starts answering about a name the
+    queue never saw.
+    """
+    return proposal_engine._entry_run_name(entry)
+
+
+def _windows(name: str) -> List[dict]:
+    """Every 2..4 token window of `name`, WITH the engine's verdict on each.
+
+    `proposal_engine._token_windows` is the ONE implementation and this is the door
+    onto it. A copy here would answer a different question from the scan the day one
+    of them changed - the plan's own round-1 veto - and `--explain` exists precisely
+    because a name that cannot be explained is the next invisible bug.
+    """
+    return proposal_engine._token_windows(name)
+
+
+def _pre_gate_reason(window: dict) -> Optional[str]:
+    """Why the engine's own window record says this window never became a run.
+
+    `_token_windows` keeps the verdict `_maker_token_ok` reached (`numeric-token` or
+    `packaging-word`), so the answer is READ rather than re-derived: the engine's
+    labels, decided by the engine's rules.
+    """
+    return window.get("refused")
+
+
+def refusal_ledger(name: str) -> List[dict]:
+    """Every token run of `name` with the engine's verdict: kept, or why not.
+
+    The ACCEPTED set is `maker_tokens()`'s - the harness asks and does not decide -
+    and a window missing from it is labelled with `_pre_gate_reason()`. A window that
+    passes both pre-gates and still is not reported is labelled
+    `already-reported-run`, which is what two overlapping spellings of one run look
+    like (the engine de-duplicates by key and position).
+    """
+    accepted = {
+        (run["key"], run["position"]) for run in proposal_engine.maker_tokens(name)
+    }
+    ledger: List[dict] = []
+    for window in _windows(name):
+        verdict: Optional[str] = None
+        if (window["key"], window["position"]) not in accepted:
+            verdict = _pre_gate_reason(window) or "already-reported-run"
+        ledger.append({
+            "display": window["display"],
+            "key": window["key"],
+            "position": window["position"],
+            "verdict": verdict,
+        })
+    return ledger
+
+
+def gate_verdict(name: str) -> Optional[str]:
+    """The queue-only gate's answer for one run, or None when the build lacks it.
+
+    `suggestion_refusal` is newer than this harness in some builds, so it is asked
+    through `getattr` and a build without it says so instead of pretending the gate
+    passed. `None` ALSO means the gate passed; `gate_available()` tells the two apart.
+    """
+    refusal = getattr(proposal_engine, "suggestion_refusal", None)
+    if refusal is None:
+        return None
+    return refusal(name)
+
+
+def gate_available() -> bool:
+    """Whether this build of the engine exposes the queue-only gate ledger."""
+    return getattr(proposal_engine, "suggestion_refusal", None) is not None
+
+
+def gate_tally(levels: Sequence[dict]) -> Counter:
+    """Every run the walk produced, counted by the reason it was not proposed.
+
+    A RUN, not a name: a refused run is one window of tokens the tree spelled and the
+    suggester declined, and counting names would hide a drop that spelled three bad
+    windows behind one row. The pre-gate refusals are the harness's reading (the
+    engine discards those silently), and every kept run is then put to the queue gate
+    when this build has one.
+    """
+    tally: Counter = Counter()
+    for level in levels:
+        for entry in level["entries"]:
+            for item in refusal_ledger(entry_text(entry)):
+                if item["verdict"]:
+                    tally[item["verdict"]] += 1
+                    continue
+                reason = gate_verdict(item["display"])
+                if reason:
+                    tally[reason] += 1
+    return tally
+
+
+# --- `--explain` ------------------------------------------------------------
+
+
+def explain_report(
+    name: str,
+    levels: Sequence[dict],
+    vocabulary: dict,
+    projects: Optional[frozenset] = None,
+    statements: Sequence[dict] = (),
+) -> str:
+    """Every stage for one name, proposed or absent. Always exit 0: an absent name
+    that cannot be explained is the next invisible bug, not a usage error.
+
+    (a) the entry names whose token runs yield this name; (b) each run of each such
+    entry, with the ADMISSION verdict of the entry it came from - `ancestor`, `tree`,
+    `name`, or nothing at all, which is the answer for a name that is only a folder
+    inside a project; (b) also carries each window's PRE-gate verdict, and (c) the
+    runs `suggestion_gate()` refused after the pre-gates (`suggestion_refusal()`'s own
+    verdicts print under "queue gate" in the same block, one stage further on). (d) is the
+    tier that admitted it and its rank. Stage (a)-(c) is
+    `proposal_engine.explain_suggestion()`'s own answer: the harness renders it and
+    decides nothing.
+    """
+    key = proposal_engine.vocab_key(name)
+    folded = proposal_engine.fold_name(name)
+    explained = proposal_engine.explain_suggestion(
+        name, levels, projects=projects, statements=statements,
+    )
+    out = [
+        f"explain {name}",
+        f"  vocab key {key!r}   folded {folded!r}",
+        f"  name-shape verdict {explained['refusal'] or 'passes every gate'}",
+        "",
+    ]
+    for entry in explained["entries"]:
+        admitted = entry["admission"] or "NONE (a component of a project, or a folder holding none)"
+        out.append(f"  admission {admitted}   entry {entry['entry']}")
+        out.append(
+            f"  tier {entry['tier'] or '-'}   witnesses {entry['witnesses']}   "
+            f"vendor prefix {entry['vendor_prefix'] or '-'}"
+        )
+        for item in entry["documents"]:
+            out.append(f"  document {item['kind']:<8} {item['name']} at {item['where']}")
+        out.append("")
+
+    # (a)-(c) are `explain_suggestion()`'s OWN entries, rendered - never re-selected
+    # here. The engine picks an entry by the window key PLUS a separator-blind compact
+    # fallback (`VendorNameHere` documents `Vendor Name Here`), so a membership rule in
+    # this file would disagree with the block above it on one screen. The engine
+    # already reports every window, its pre-gate verdict and the gates' own verdicts,
+    # so there is nothing left for the harness to decide.
+    out.append(f"(a) entry names whose token runs yield this name: {len(explained['entries'])}")
+    for entry in explained["entries"]:
+        out.append(f"    {entry['entry']}")
+    if not explained["entries"]:
+        out.append("    (none: no entry in this walk spells this name)")
+
+    for index, entry in enumerate(explained["entries"], 1):
+        out.append("")
+        out.append(f"  entry {index}: {entry['entry']}  ({entry['kind']})")
+        out.append("  (b) windows of this entry, and the engine's verdict on each")
+        if not entry["windows"]:
+            out.append("      (no 2-4 token window at all)")
+        for item in entry["windows"]:
+            state = f"refused {item['refused']}" if item.get("refused") else "passes pre-gate"
+            out.append(
+                f"      {item['position']:<7} {item['display']:<38} "
+                f"key {item['key']:<28} {state}"
+            )
+        # A window the pre-gates passed, the engine DISCARDED from the run list (two
+        # overlapping spellings of one run de-duplicate by key and position), and the
+        # queue-only gates then decide. This is the engine's `runs` list, so the
+        # printed "kept" set is exactly the set the scan fed to `best_run`.
+        out.append(
+            f"  (c) kept by the scan: {len(entry['kept'])}   "
+            f"refused by a gate AFTER the pre-gates: {len(entry['refused'])}"
+        )
+        for item in entry["refused"]:
+            out.append(f"      refused {item['display']:<34} {item['reason']}")
+        if not entry["refused"]:
+            # "(none)" here means none was refused BY THIS STAGE - not that nothing was
+            # refused at all: a window the pre-gates killed is reported in (b), one line
+            # above, with its own reason. Saying which stage is silent is the whole
+            # point of an explanation.
+            out.append("      (none at this stage; see (b) for the pre-gate verdicts)")
+        if not gate_available():
+            out.append(
+                "      gate ledger unavailable in this build "
+                "(proposal_engine.suggestion_refusal)"
+            )
+        else:
+            out.append("      queue gate (proposal_engine.suggestion_refusal)")
+            for display in entry["kept"]:
+                out.append(
+                    f"      {display:<38} {gate_verdict(display) or 'passes'}"
+                )
+
+        out.append("(d) in the final suggestions")
+    suggestions = vocabulary.get("suggestions") or {}
+    record: Optional[dict] = None
+    position = 0
+    for index, (suggest_key, item) in enumerate(suggestions.items(), 1):
+        if suggest_key == key or proposal_engine.vocab_key(item.get("canonical") or "") == key:
+            position, record = index, item
+            break
+    if record is None:
+        out.append(f"    no: none of this build's {len(suggestions)} suggestions is this name")
+        for candidate_key in (vocabulary.get("candidates") or {}):
+            if candidate_key == folded or proposal_engine.vocab_key(candidate_key) == key:
+                out.append(
+                    f"    it IS a candidate in fold space ({candidate_key!r}), so the run "
+                    "was mined and the collapsed list dropped or outranked it"
+                )
+                break
+        else:
+            out.append("    and no candidate carries it either")
+    else:
+        out.append(f"    yes: rank {position} of {len(suggestions)}   tier {record.get('tier')}")
+        out.append(f"    canonical {record.get('canonical')}   witnesses {record.get('count')}")
+        out.append(f"    spellings {json.dumps(record.get('spellings') or {}, sort_keys=True)}")
+        out.append(f"    vendor keys {record.get('vendor_keys')}")
+        out.append(f"    evidence {record.get('evidence')}")
+    return "\n".join(out)
+
+
+# --- `--db`: a temp copy, the product's own run, and a proof ---------------
+
+
+def _digest(path: Path) -> Optional[str]:
+    """sha256 of one file's bytes, or None when the file is not there.
+
+    `None` is an answer, not a gap: the caller decides whether an absent sidecar is
+    the same state as an empty one (`source_digests()` does, and says why).
+    """
+    if not path.exists():
+        return None
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def source_digests(source: Path) -> Dict[str, Optional[str]]:
+    """The source database and its `-wal`, and deliberately NOT its `-shm`.
+
+    The `-shm` is a shared-memory index SQLite maps and may touch on a read-only open,
+    so its bytes are not a claim about this run. The database and its write-ahead log
+    are: if either moved, this harness wrote to the source and the run failed.
+
+    A ZERO-LENGTH `-wal` reads as the same state as no `-wal` at all, and that is
+    measured rather than assumed: SQLite creates an EMPTY `-wal` beside a WAL-mode
+    database when a reader opens it with no `-shm` to reuse, so the file appearing is
+    the lock protocol, not a write. An empty log holds no rows and the database's own
+    digest still covers its content - while a `-wal` that HAD bytes and lost them is a
+    checkpoint, which is a change and still fails.
+    """
+    return {"db": _digest(source), "wal": _digest(Path(f"{source}-wal")) or EMPTY_DIGEST}
+
+
+def default_source() -> Optional[Path]:
+    """The database `--db` measures when `--source` is not given.
+
+    `$DB_URL` first (`sqlite:///<path>` is the app's own form), else the API's own
+    file, which is where a dev boot leaves the queue it was looking at.
+    """
+    url = os.environ.get("DB_URL", "")
+    prefix = "sqlite:///"
+    if url.startswith(prefix) and url[len(prefix):]:
+        return Path(url[len(prefix):])
+    return ENGINE_DIR / "app.db"
+
+
+def copy_database(source: Path, target: Path) -> None:
+    """Back `source` up into `target` through SQLite, never through the filesystem.
+
+    `mode=ro` on the URI is what makes the source genuinely read-only, and `as_uri()`
+    is what makes the URI correct: a `#` or `?` in a path truncates a hand-built
+    f-string URI, and the truncated path would be OPENED READWRITE. `.backup()` is
+    used rather than a file copy because a WAL database's file alone is not the
+    database - the log holds the rows the queue cares about.
+
+    SQLite may leave an EMPTY `-wal` (and its `-shm`) beside a WAL-mode source when a
+    reader opens it and there is no existing shared memory to reuse. Neither file
+    holds a row, and the source database's own bytes are what the digest proof
+    compares - `source_digests()` says so in the same words.
+    """
+    uri = Path(source).resolve().as_uri() + "?mode=ro"
+    origin = sqlite3.connect(uri, uri=True)
+    try:
+        copy = sqlite3.connect(str(target))
+        try:
+            origin.backup(copy)
+        finally:
+            copy.close()
+    finally:
+        origin.close()
+
+
+def export_environment(copy_path: Path, storage: Path) -> None:
+    """Point the app at the COPY, and switch off everything that runs behind it.
+
+    The same environment the suite boots with, for the same reasons: the published
+    sample credentials are the break-glass admin while the users table is empty, and
+    nothing optional (snapshots, mount import) may start a thread behind the answer.
+    The dispatcher submits a whole-library curator pass on its first tick when none
+    has ever run, and that pass PRUNES every measured path whose bytes are not on disk
+    - zero is the documented "off", so this measures the queue and not a background
+    walk.
+    """
+    os.environ["DB_URL"] = f"sqlite:///{copy_path}"
+    os.environ["FILE_STORAGE"] = str(storage)
+    os.environ["AUTH_MODE"] = "auto"
+    os.environ["AUTH_ALLOW_INSECURE_DEFAULTS"] = "1"
+    os.environ["AUTH_FIRST_RUN_SETUP"] = "false"
+    os.environ["SNAPSHOT_SCHEDULE_ENABLED"] = "false"
+    os.environ["IMPORT_MOUNT_ON_STARTUP"] = "false"
+    os.environ["CURATOR_NIGHTLY_INTERVAL_SECONDS"] = "0"
+
+
+def app_modules():
+    """The API's own modules, imported only AFTER `export_environment()`.
+
+    `db.engine` binds `DB_URL` at import time, so hoisting these to the module top
+    would point the whole run at a database outside the temp directory - and would
+    make `--help` import FastAPI. The block spans first-party modules from a directory
+    the api's isort root does not know, which is what the ordering noqa is for.
+    """
+    if str(ENGINE_DIR) not in sys.path:
+        sys.path.insert(0, str(ENGINE_DIR))
+    import vocabulary_service  # noqa: E402, I001
+    from db import engine  # noqa: E402
+    from migrations import run_migrations  # noqa: E402
+    from sqlmodel import Session  # noqa: E402
+
+    return engine, Session, run_migrations, vocabulary_service
+
+
+def run_db(args) -> int:
+    """The live read-only half: copy, run the product's `suggest()`, prove, report."""
+    source = Path(args.source).expanduser() if args.source else default_source()
+    if source is None or not source.is_file():
+        print(f"no such database: {source}", file=sys.stderr)
+        return 2
+    before = source_digests(source)
+    label = f"sqlite:///{source.resolve()}"
+    with tempfile.TemporaryDirectory(prefix="suggest-vocabulary-") as scratch:
+        copy_path = Path(scratch) / "queue.db"
+        copy_database(source, copy_path)
+        export_environment(copy_path, Path(scratch) / "storage")
+        engine, Session, run_migrations, vocabulary_service = app_modules()
+        # The COPY is brought up to this build's schema, never the source: a dev box's
+        # database can lag the checkout by several migrations and a stale schema would
+        # read as "the queue is empty" rather than as "this file is old". This is the
+        # only migration step in this file and it writes to the temp copy.
+        schema = run_migrations(engine)
+        session = Session(engine)
+        try:
+            result = vocabulary_service.suggest(session)
+            page = vocabulary_service.list_rows(session, status="suggested", kind="maker")
+        finally:
+            session.close()
+            engine.dispose()
+        rows = queue_rows(page)
+        unchanged = source_digests(source) == before
+    note = (
+        f"suggesting makers in {label}   (read-only: a temp COPY is written, the source "
+        "is opened mode=ro)"
+    )
+    lines = [
+        note,
+        f"source {label}",
+        (
+            f"run    suggest() added {result.get('suggested')} row(s), "
+            f"revision {result.get('revision')}   schema {schema}"
+        ),
+        f"queue  {len(rows)} suggested maker(s) read back from the copy",
+    ]
+    status = f"source unchanged: {'yes' if unchanged else 'NO'}"
+    if args.json:
+        print(status, file=sys.stderr)
+    else:
+        lines.append(status)
+    code = emit(args, label, lines, rows, rows, Counter())
+    if code != 0:
+        return code
+    return 0 if unchanged else 1
+
+
+# --- `--root` ---------------------------------------------------------------
+
+
+def _scope(only: Sequence[str], root: str) -> List[str]:
+    """The `--only` prefixes as walk-relative paths, absolute ones made relative."""
+    prefixes: List[str] = []
+    for item in only:
+        relative = os.path.relpath(item, root) if os.path.isabs(item) else item
+        relative = relative.strip("/")
+        prefixes.append("" if relative == "." else relative)
+    return prefixes
+
+
+def _under(rel: str, prefixes: Sequence[str]) -> bool:
+    """Whether a walk-relative path sits in one of the `--only` subtrees."""
+    if not prefixes:
+        return True
+    return any(rel == prefix or rel.startswith(prefix + "/") for prefix in prefixes)
+
+
+def run_root(args) -> int:
+    """The offline half: one walk, one vocabulary, one queue. Nothing is written."""
+    root = args.root
+    if not os.path.isdir(root):
+        print(f"root does not exist: {root}", file=sys.stderr)
+        return 2
+    missing = [
+        item for item in args.only
+        if not os.path.isdir(item if os.path.isabs(item) else os.path.join(root, item))
+    ]
+    if missing:
+        # A path that does not exist must fail loudly: silently walking nothing
+        # produced a confident report about a tree that was not where the caller said.
+        for item in missing:
+            print(f"no such folder: {item}", file=sys.stderr)
+        return 2
+    prefixes = _scope(args.only, root)
+
+    levels = [
+        level for level in proposal_engine.scan_levels(root)
+        if _under("" if level["path"] in ROOT_PLACES else level["path"], prefixes)
+    ]
+
+    projects: Optional[frozenset] = None
+    if not args.no_projects:
+        report = proposal_engine.placement_rows(root)
+        projects = frozenset(
+            row["current"] for row in report["rows"] if _under(row["current"], prefixes)
+        )
+
+    # Live Facts, one bag per project folder: the document evidence the engine gains
+    # a keyword for. `--top` bounds the loop because a live mount holds thousands of
+    # projects and reading a PDF per folder is minutes, not seconds.
+    facts = []
+    if projects:
+        for rel in sorted(projects):
+            if args.top and len(facts) >= args.top:
+                break
+            path = os.path.join(root, rel)
+            if os.path.isdir(path):
+                facts.append(proposal_engine.measure(path, rel))
+
+    # The two inputs the queue and this harness must agree about, read the same way
+    # the product reads them: `projects` is what the engine's own placement decided a
+    # project IS (the coupling the rework introduces, which is why the harness
+    # exercises it), and `statements` is what the live fact bags say a document named.
+    # `--no-projects` passes None, which turns SCOPE admission off and leaves the
+    # token gates running - the two switches are separate on purpose.
+    statements = proposal_engine.document_statements(facts)
+    vocabulary = proposal_engine.maker_vocabulary(
+        levels, projects=projects, statements=statements,
+    )
+    all_rows = suggestion_rows(vocabulary)
+
+    label = f"suggest_vocabulary --root {root}"
+    lines = [
+        f"suggesting makers in {root}   (read-only: nothing is written, no folder is renamed)",
+        f"source {label}",
+        f"walk   {len(levels)} levels"
+        + (f"   scope {', '.join(prefixes)} (witness counts are this subtree's only)"
+           if prefixes else ""),
+        f"scopes {len(projects) if projects is not None else 0} project folders"
+        + (" (--no-projects: the engine sees a bare walk)" if projects is None else ""),
+        f"facts  {len(facts)} project fact bags measured, {len(statements)} maker "
+        f"statement(s) in them",
+    ]
+    if args.explain:
+        print(explain_report(args.explain, levels, vocabulary, projects, statements))
+        return 0
+    return emit(args, label, lines, all_rows[:args.top or None], all_rows,
+                gate_tally(levels))
+
+
+# --- the one door both modes print through ----------------------------------
+
+
+def emit(args, source: str, lines: Sequence[str], rows: Sequence[dict],
+         all_rows: Sequence[dict], tally: Counter) -> int:
+    """Print (or JSON-dump) one run, then its summary and optional diff.
+
+    One door, because the two modes must be comparable: `--db` passes the rows the
+    product stored and an empty tally (it walks no tree), `--root` passes the engine's
+    own list and the gate census. A `--json` run IS the artefact - one object, the
+    diff as an additive key - while the text run is the header, the rows, the summary.
+    """
+    previous = None
+    if args.diff:
+        try:
+            with open(args.diff, encoding="utf-8") as handle:
+                previous = json.load(handle)
+        except (OSError, ValueError) as error:
+            print(f"cannot read {args.diff}: {error}", file=sys.stderr)
+            return 2
+    diff = diff_payload(previous, source, rows) if args.diff else None
+
+    if args.json:
+        document = payload(source, rows)
+        if diff is not None:
+            document["diff"] = diff
+        json.dump(document, sys.stdout, indent=1)
+        sys.stdout.write("\n")
+        return 0
+
+    print(render_header(lines, rows, len(all_rows)))
+    print()
+    if not rows:
+        print("(no suggestion: the tree demonstrates no name this build may propose)")
+    for row in rows:
+        print(render_suggestion(row))
+        print()
+    print(render_summary(rows, len(all_rows), tally, gate_available()))
+    if diff is not None:
+        print()
+        print(render_diff(diff, args.top))
+    return 0
+
+
+def main(argv: Sequence[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--root", default=os.environ.get("CURIARIUM_STORAGE", DEFAULT_ROOT),
+                        help="storage root to walk (offline mode)")
+    parser.add_argument("--only", action="append", default=[],
+                        help="relative (or absolute) folder; repeatable")
+    parser.add_argument("--top", type=int, default=0,
+                        help="limit how many suggestions print (and how many projects are measured)")
+    parser.add_argument("--json", action="store_true", help="machine-readable, for diffing")
+    parser.add_argument("--diff", metavar="PATH",
+                        help="compare with a previous --json artefact: names that appeared and "
+                             "disappeared. Reads that file, never writes one")
+    parser.add_argument("--explain", metavar="NAME",
+                        help="dump every stage for one name (offline only): the entries, their "
+                             "runs, why each was refused, and its rank. Exits 0 either way")
+    parser.add_argument("--no-projects", action="store_true",
+                        help="skip the placement report, so the engine sees a bare walk with "
+                             "no project scopes")
+    parser.add_argument("--db", action="store_true",
+                        help="live read-only: run the queue's own suggest() against a TEMP COPY "
+                             "of a database and prove the source did not change")
+    parser.add_argument("--source", metavar="PATH",
+                        help="the database --db copies (default: $DB_URL's sqlite path, else "
+                             "curiarium/api/app.db)")
+    args = parser.parse_args(list(argv))
+
+    if args.source and not args.db:
+        parser.error("--source only means something with --db (offline mode reads --root)")
+    if args.explain and args.db:
+        parser.error("--explain walks a tree, so it is offline only: use it with --root, not "
+                     "with --db")
+    if args.db:
+        return run_db(args)
+    return run_root(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

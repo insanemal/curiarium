@@ -41,11 +41,23 @@ __all__ = [
 
 
 class VocabularyEvidenceOut(BaseModel):
-  """One witness: a document inside an archive, a folder name, a provider handle."""
+  """One witness: a document inside an archive, a folder name, a provider handle.
+
+  `source` and `projects` were added by `Mf-994l` as ADDITIVE keys and answer the
+  question the operator can act on and the place cannot: WHICH rule admitted the name
+  - `documented`, `ancestor` (a vendor folder above the projects it holds), `sibling`
+  (project names sharing the run) or `tree` (the entry IS one project) - and how many
+  project roots stand behind it. A row queued before this build carries neither and
+  the client reads the blank as "older row", never as `tree`. Because the place is
+  still `(kind, where)`, an `evidence_json` upgrade MERGES on that pair and does not
+  duplicate a place: only the reason is refreshed.
+  """
 
   kind: str
   where: str
   detail: str
+  source: str = ""
+  projects: int = 0
 
 
 class VocabularyImpactEntryOut(BaseModel):
@@ -266,8 +278,18 @@ class VocabularySuggestIn(BaseModel):
 
 
 class VocabularySuggestOut(BaseModel):
+  """What one suggestion run changed: rows added, rows WITHDRAWN, and the revision.
+
+  `withdrawn`/`withdrawn_batch` are `Mf-994l`'s, and they are on the wire rather than
+  in a log because an upgrade that shrinks the queue must say so in the answer the
+  screen already reads. `withdrawn_batch` is the id `POST /curator/vocabulary/undo`
+  takes to put those rows back, and the empty string means nothing was withdrawn.
+  """
+
   suggested: int = 0
   revision: str
+  withdrawn: int = 0
+  withdrawn_batch: str = ""
 
 
 class VocabularyDecisionIn(BaseModel):

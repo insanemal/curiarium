@@ -1809,3 +1809,155 @@ def test_boilerplate_is_not_an_unlisted_maker(tmp_path: Path) -> None:
                  "Designs and Patents Act", "Designs", "Trademarks", "All rights reserved"):
         assert junk not in names, junk
     assert not [row for row in report["rows"] if "Orbis Forge" in row["proposed"]]
+
+
+# --- Mf-994l: the queue-only proof ------------------------------------------
+#
+# The ticket's whole premise is that a SUGGESTION rule change cannot move a file.
+# The tests below are what make that a proof and not a claim: they compare the maps
+# `placement()` actually reads, with and without every input this ticket added, and
+# then show that the ONLY thing that moved is the queue's own ranking stamp.
+
+
+def test_fifty_five_drops_under_one_container_are_fifty_five_rows_and_no_moves(
+    tmp_path: Path,
+) -> None:
+    """AC-5: the Artisan Guild 55 rows / 0 moves figure, as a real fixture.
+
+    Until this test the number was PROSE in a docstring (mutation (iii) above); it is
+    now executable, so a rule change that turns those 55 rows into 55 moves reds on
+    the way past instead of being discovered on the live mount. Zero moves is right
+    because a container nobody has confirmed may not name a folder (`Mf-1ifv`), so
+    each drop stays in the container it is already in.
+
+    Mutation: propose `parent=""` with the top-level story - the ticket's own literal
+    fix direction - and all 55 rows report one move each.
+    """
+    container = tmp_path / "Artisan Guild"
+    for index in range(55):
+        write_models(container / f"Artisan Guild - Drop {index:02d}")
+    report = proposal_engine.placement_rows(str(tmp_path))
+    rows = report["rows"]
+    assert len(rows) == 55, [row["current"] for row in rows][:3]
+    assert all(row["moves"] == 0 for row in rows)
+    assert all(row["parent"] == "Artisan Guild" for row in rows), (
+        "each drop stays under the container it is already in"
+    )
+    assert all(row["proposed"] == row["current"] for row in rows)
+    assert all(row["rule"] == "ancestor-maker" for row in rows)
+
+
+def test_the_suggestion_inputs_cannot_change_a_placement_decision(tmp_path: Path) -> None:
+    """AC-6, the load-bearing one: `groups`/`makers`/`candidates` are BYTE-IDENTICAL.
+
+    Two switches are added by the ticket and each is compared on its own, because they
+    fail differently:
+
+    * `projects=` (project-scope admission) and `statements=` (document evidence) -
+      the two the queue passes and `placement()` never does;
+    * the widened signpost lexicon - the ticket's part words, which change what the
+      queue calls a component.
+
+    `suggestions` is allowed to differ and that is the point: it is the one map no
+    placement rule reads (`_container_half` reads `makers`, `_named_vendors` reads
+    `candidates`). Mutation: move the gate into `MAKER_STOPWORDS` or apply admission
+    to `per_level` and one of these three equalities reds.
+    """
+    for drop in ("Drop One", "Drop Two", "Drop Three"):
+        write_models(tmp_path / "Grimhollow Forge" / f"Grimhollow Forge - {drop}")
+    levels = proposal_engine.scan_levels(str(tmp_path))
+    wide = proposal_engine.maker_vocabulary(levels)
+    narrow = proposal_engine.maker_vocabulary(
+        levels,
+        signposts=narrow_signposts(),
+    )
+    scoped = proposal_engine.maker_vocabulary(
+        levels,
+        projects=frozenset(["Grimhollow Forge/Drop One"]),
+        statements=[{"name": "Grimhollow Forge", "kind": "handle",
+                     "where": "readme.txt", "admits": True}],
+    )
+    for other, label in ((narrow, "a narrower lexicon"), (scoped, "project scopes")):
+        assert other["makers"] == wide["makers"], label
+        assert other["candidates"] == wide["candidates"], label
+    # `groups` is the map `placement()` actually pairs on, and the comparison above is
+    # not vacuous: the RIGHT-hand side carries a populated `projects=` and a document
+    # statement, and the left-hand side carries neither. Comparing two default calls
+    # would prove nothing, which is what this assertion replaces.
+    for other, label in (({"signposts": narrow_signposts()}, "a narrower lexicon"),
+                         ({"projects": frozenset(["Grimhollow Forge/Drop One"]),
+                           "statements": [{"name": "Grimhollow Forge", "kind": "handle",
+                                           "where": "readme.txt", "admits": True}]},
+                          "project scopes and a document")):
+        assert proposal_engine.maker_vocabulary_groups(levels, **other)["groups"] == (
+            proposal_engine.maker_vocabulary_groups(levels)["groups"]
+        ), label
+    assert wide["suggestions"] or wide["candidates"], "the fixture demonstrates a run"
+
+
+def narrow_signposts():
+    """The shipped lexicon with the ticket's part words taken back out.
+
+    Built by subtraction rather than listed, so the test cannot drift from the module:
+    whatever `Mf-994l` added is what is removed.
+    """
+    words = set(proposal_engine.maker_signposts.MAKER_NEGATIVE_SIGNPOSTS) - set(
+        TICKET_PART_WORDS
+    )
+    return proposal_engine.maker_signposts.Signposts(negative=frozenset(words))
+
+
+#: The words `Mf-994l` added to the QUEUE-only negative lexicon (`arm`, `arms` and
+#: `base` were already there, which is why this list is shorter than the ticket's).
+TICKET_PART_WORDS = (
+    "hand", "hands", "lid", "top", "bottom", "inner", "outer", "left", "right",
+    "front", "back", "side", "spine", "insert", "tray", "plate",
+)
+
+
+def test_no_placement_or_reader_stamp_moved_and_only_the_rank_stamp_did() -> None:
+    """AC-7: the four stamps and the two pin sets, asserted rather than asserted-at.
+
+    A queue-only change that provably cannot move a placement decision moves NO stamp,
+    and this is where that claim is checked against the literals a previous release
+    pinned:
+
+    * `CURATOR_VERSION` 6 and `DOC_READER_VERSION` 2 - the two re-measure/re-decide
+      keys, neither of which this ticket may move (a bump would re-run the whole
+      impact batch, ~297 s at 1283 rows, for a change that moves no file);
+    * `PLACEMENT_VERSION` "4" and both rule-set stamps, byte-identical;
+    * the pin sets stay `{1..6}` and `{1,2}`, so no new surface version was slipped in.
+
+    And the one stamp that DOES move: `rank_stamp`, because the lexicon widened. That
+    is the honest half - the queue's own staleness signal - and `THE_CURATOR.md` says
+    so in as many words.
+
+    Mutation: put one ticket word in `MAKER_STOPWORDS` (it is in `placement_tables()`)
+    and every literal here reds.
+    """
+    assert proposal_engine.CURATOR_VERSION == 6
+    assert proposal_engine.DOC_READER_VERSION == 2
+    assert proposal_engine.PLACEMENT_VERSION == "4"
+    assert proposal_engine.PLACEMENT_RULE_SET_STAMP == (
+        "d5af5770cd88816576f4d47575df16a78db2e4cbee8b3c7b8b328d3bda487394"
+    )
+    assert proposal_engine.RULE_SET_STAMP == (
+        "426f0e786d1ed62b972457a5b1bda28446c14bc50e78e74040504058f705629b"
+    )
+    assert set(proposal_engine.CURATOR_SURFACE_PINS) == set(
+        range(1, proposal_engine.CURATOR_VERSION + 1)
+    )
+    assert set(proposal_engine.DOC_READER_SURFACE_PINS) == set(
+        range(1, proposal_engine.DOC_READER_VERSION + 1)
+    )
+    # The ticket words are NOT in the table `placement_tables()` captures.
+    assert not (set(TICKET_PART_WORDS) & set(proposal_engine.MAKER_STOPWORDS))
+    assert set(TICKET_PART_WORDS) <= set(
+        proposal_engine.maker_signposts.MAKER_NEGATIVE_SIGNPOSTS
+    )
+    # ... and the rank stamp is the one that moved, because it digests the lexicon.
+    import vocabulary_service
+
+    assert vocabulary_service.signpost_stamp(
+        proposal_engine.maker_signposts.DEFAULT_SIGNPOSTS
+    ) != vocabulary_service.signpost_stamp(narrow_signposts())

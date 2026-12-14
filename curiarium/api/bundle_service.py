@@ -1641,6 +1641,49 @@ def known_project_keys(session: Session) -> FrozenSet[str]:
     return frozenset(keys)
 
 
+def project_walk_roots(
+    session: Session,
+    scope: str = "",
+    *,
+    markers: Optional[Sequence[dict]] = None,
+) -> FrozenSet[str]:
+    """The WALK-relative subtree each Project's bundle marker names, inside `scope`.
+
+    The suggester's `Mf-994l` question, and it is asked here for one reason: a project
+    scope is already defined in this codebase and this is where the two key spaces
+    meet. `project_service.bundle_marker_of` is the ONE marker reader and
+    `bundle_drift.walk_root` is the ONE walk-root rule, so the queue cannot decide a
+    subtree is a project while the drift notice an operator is looking at says there
+    is no walk root at all.
+
+    Candidate paths are STORAGE-relative and the queue's levels are WALK-relative, so
+    `_unqualify` is the same translation `_excluded_keys` uses - and it answers `None`
+    for a marker outside `scope`, which is dropped rather than passed through: a
+    top-level project key must never collide with a same-named walk key under a scope.
+    The scope's own root is dropped too (it is `""`), because the walk root is not an
+    entry the queue can propose.
+
+    `markers` lets a caller that already read them pass them in; without it this reads
+    every project once. An empty result is the honest answer for a library with no
+    bundles, and the caller decides what that means - the suggester reads it as "no
+    topology", never as "no projects exist".
+    """
+    if markers is None:
+        markers = [
+            project_service.bundle_marker_of(project.metadata_json)
+            for project in session.exec(select(Project)).all()
+        ]
+    roots = set()
+    for marker in markers:
+        root = bundle_drift.walk_root(marker)
+        if not root:
+            continue
+        relative = _unqualify(scope.strip("/"), root)
+        if relative:
+            roots.add(relative)
+    return frozenset(roots)
+
+
 def _excluded_keys(scope: str, *, known: Optional[AbstractSet[str]] = None) -> FrozenSet[str]:
     """The marker keys under ``scope``, expressed as WALK-relative subtrees.
 
@@ -2017,6 +2060,17 @@ def _name_source_url(name: str) -> Optional[str]:
     return THINGIVERSE_THING_URL.format(thing_id)
 
 
+#: The metadata fields the guided panel offers, and ONLY these. The engine also
+#: records `handle` (Mf-994l) - a maker handle a document states - which is EVIDENCE
+#: for the suggestion queue and not a field a create can write: offering it beside
+#: `creator` would invite an operator to save a value `METADATA_FIELDS` then refuses.
+#: An allowlist rather than a denylist, so the next evidence-only field the engine
+#: adds is not silently offered either.
+_LABEL_METADATA_FIELDS = (
+    "title", "creator", "source_url", "description", "licence", "licence_url",
+)
+
+
 def _metadata_suggestions(facts) -> List[dict]:
     """Every value the engine mined, sorted by field, with its source.
 
@@ -2029,7 +2083,7 @@ def _metadata_suggestions(facts) -> List[dict]:
         {"field": field, "value": str(entry.get("value")), "where": str(entry.get("where") or ""),
          "confidence": str(entry.get("confidence") or "low")}
         for field, entry in sorted(metadata.items())
-        if (entry or {}).get("value")
+        if field in _LABEL_METADATA_FIELDS and (entry or {}).get("value")
     ]
 
 
