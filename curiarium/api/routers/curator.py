@@ -16,6 +16,7 @@ The queue reads the CACHE; this router is what a person does beside it:
 """
 
 import json
+import logging
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -25,6 +26,7 @@ import audit
 import config
 import curator_cache
 import library_scan
+import operations_runner
 import operations_service
 import placement_service
 import proposal_engine
@@ -49,6 +51,8 @@ from schemas import (
 )
 
 router = APIRouter()
+
+log = logging.getLogger(__name__)
 
 
 @router.get("/curator/status", response_model=CuratorStatusOut)
@@ -130,12 +134,59 @@ def _actor(context: Optional[AuthContext]) -> str:
     return getattr(context, "username", None) or "system"
 
 
+def _refresh_impact(scope: str, reason: str) -> None:
+    """Ask for the stored-impact refresh after a write that moved the vocabulary.
+
+    A confirm, rename, merge, split, suggestion run or undo moves what the engine may
+    propose, so every stored impact number is stale - and the queue serves stored
+    numbers. The refresh is an OPERATION through `submit_vocabulary_impact`, exactly
+    like the measure -> suggest chain: the same ledger, path lock, cancel and resume,
+    never a bespoke thread.
+
+    `scope` is the trigger's own scope, and only narration: the refresh is a
+    WHOLE-LIBRARY pass whatever it says, because the number a queue row shows is a
+    library-wide fact (see `operations_service._plan_vocabulary_impact`). A scoped
+    suggestion run therefore still re-measures every row; passing the scope along
+    keeps the trigger's own comment honest without narrowing what is written.
+
+    Best-effort by design: the write that just committed is the record, so a refresh
+    that could not be queued is logged and the request still answers. Raising here
+    would turn a successful decision into a 500 the operator retries - and re-decides.
+    """
+    if not operations_runner.should_run():
+        return
+    try:
+        operations_service.submit_vocabulary_impact(scope)
+    except Exception:
+        log.exception("vocabulary impact after %s was not submitted", reason)
+
+
 @router.get("/curator/vocabulary", response_model=VocabularyListOut)
 def vocabulary_queue(
     status: Optional[str] = None,
+    kind: Optional[str] = None,
+    order: str = Query("rank"),
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     _: Optional[AuthContext] = Depends(require_read),
 ):
-    """This library's maker and system rows, with the counts the tabs show.
+    """One page of this library's maker and system rows, and the counts beside it.
+
+    A PLAIN SQL READ. The status filter, the ORDER BY and the LIMIT/OFFSET all happen in
+    the database, over migration 23's indexes; the route calls `list_rows` and nothing
+    else. The `impact` on each row is the number the `vocabulary-impact` run STORED
+    (it is fed by the suggestion run and its chained refresh), together with the moment
+    it was measured (`computed_at`) and whether its four stamps still match (`stale`).
+    A cold or stale queue therefore serves the last number with its age instead of
+    computing a fresh one while the operator waits, and opening the queue costs a page
+    of SQL rather than one `placement` preview per name.
+
+    `order=rank` sorts by the STORED `rank_points`, which is the value this route
+    returns on the row; the `signpost` annotation stays LIVE, so a lexicon edit
+    reorders the queue at the next run. Rank order drops `_suggestion_order`'s tier and
+    "fewest tokens" tie-breaks: those are PROPOSAL-SELECTION rules (which run the
+    engine would propose as a name) and were never a queue order. The other two orders
+    are the numbers an operator can see - impact moved/rows, then name.
 
     `revision` is the sha256 the cache keys freshness on, so the UI can say whether
     what it is showing is still what the pass would decide. It is NOT the product
@@ -143,23 +194,14 @@ def vocabulary_queue(
     """
     if status is not None and status not in vocabulary_service.STATUSES:
         raise HTTPException(status_code=422, detail=f"status must be one of {vocabulary_service.STATUSES}")
+    if kind is not None and kind not in vocabulary_service.KINDS:
+        raise HTTPException(status_code=422, detail=f"kind must be one of {vocabulary_service.KINDS}")
+    if order not in vocabulary_service.ORDERS:
+        raise HTTPException(status_code=422, detail=f"order must be one of {vocabulary_service.ORDERS}")
     with Session(engine) as session:
-        rows = vocabulary_service.list_rows(session, status=status)
-        # The queue's DEFAULT order is by impact, so the number has to be on the row
-        # before anything sorts it. It is computed from the cached facts in one batch
-        # (one baseline decision, one preview per name) - no document is read and no
-        # archive opened, which is what makes this affordable on every queue open.
-        for kind, key in (("maker", "makers"), ("system", "systems")):
-            names = [row["canonical_name"] for row in rows[key]]
-            if not names:
-                continue
-            impacts = placement_service.impact_map(session, kind=kind, names=names)
-            for row in rows[key]:
-                row["impact"] = impacts.get(
-                    proposal_engine.fold_name(row["canonical_name"]),
-                    row["impact"],
-                )
-        return rows
+        return vocabulary_service.list_rows(
+            session, status=status, kind=kind, order=order, limit=limit, offset=offset
+        )
 
 
 @router.get("/curator/vocabulary/proposals", response_model=VocabularyProposalsOut)
@@ -167,8 +209,8 @@ def vocabulary_proposals(_: Optional[AuthContext] = Depends(require_read)):
     """Pairs of suggested names that look like the same name, and what a merge would move.
 
     It reads this library's rows and ONE settings list, and walks nothing: opening the
-    panel costs one query per kind plus one BATCHED impact per kind, on any size of
-    library, because `impact_map` decides the library once and previews every name
+    panel costs one query per kind plus ONE `prepare_impact` batch for both kinds, on any
+    size of library, because the batch decides the library once and previews every name
     against it.
 
     A pair is a QUESTION. Accepting it posts a `merge`; refusing it posts
@@ -190,16 +232,22 @@ def vocabulary_proposals(_: Optional[AuthContext] = Depends(require_read)):
         answer = vocabulary_service.proposals(session)
         # The impact seam lives HERE, not in the service: `placement_service` imports
         # `vocabulary_service`, so asking for an impact from inside it would be an
-        # import cycle. One batch call per kind, because `impact_map` decides the
-        # library once and previews each name against it.
+        # import cycle. ONE batch for both kinds: `prepare_impact` decides the library
+        # once (the measured cost is 12.9 s at live scale), and a batch per kind would
+        # pay that twice for the same answer. Mutation: call `impact_map` per kind and
+        # the panel holds the GIL for 2x the time no operator asked for.
         names_by_kind: dict = {}
         for pair in answer["pairs"]:
             names = names_by_kind.setdefault(pair["kind"], [])
             for name in pair["names"]:
                 if name not in names:
                     names.append(name)
+        batch = placement_service.prepare_impact(session)
         impacts = {
-            kind: placement_service.impact_map(session, kind=kind, names=names)
+            kind: {
+                proposal_engine.fold_name(entry["name"]): entry
+                for entry in batch.impact(kind, names)
+            }
             for kind, names in names_by_kind.items()
         }
         for pair in answer["pairs"]:
@@ -215,7 +263,7 @@ def vocabulary_proposals(_: Optional[AuthContext] = Depends(require_read)):
 @router.get("/curator/vocabulary/impact", response_model=VocabularyImpactOut)
 def vocabulary_impact(
     kind: str = Query("maker"),
-    name: List[str] = Query(default=[]),
+    name: List[str] = Query(default=[], max_length=200),
     with_suggestions: bool = Query(False),
     _: Optional[AuthContext] = Depends(require_read),
 ):
@@ -255,6 +303,10 @@ def vocabulary_suggest(
             session, audit.context_for(request, context), scope=scope,
             actor=_actor(context),
         )
+    # The run CREATED the rows whose impact nobody has computed; the refresh is what
+    # fills them in, off the request path. It is a whole-library refresh even when this
+    # run read one folder: an impact number is measured against the whole library.
+    _refresh_impact(scope, "suggest")
     return result
 
 
@@ -274,7 +326,7 @@ def vocabulary_decision(
     """
     try:
         with Session(engine) as session:
-            return vocabulary_service.apply_decision(
+            answer = vocabulary_service.apply_decision(
                 session,
                 audit.context_for(request, context),
                 body.model_dump(),
@@ -282,6 +334,10 @@ def vocabulary_decision(
             )
     except vocabulary_service.VocabularyError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
+    # A decision that landed moved the vocabulary itself, so every stored number is
+    # stale library-wide: the refresh is asked for the whole library, not a scope.
+    _refresh_impact("", "decision")
+    return answer
 
 
 @router.post("/curator/vocabulary/undo", response_model=VocabularyUndoOut)
@@ -299,7 +355,7 @@ def vocabulary_undo(
     """
     try:
         with Session(engine) as session:
-            return vocabulary_service.undo(
+            answer = vocabulary_service.undo(
                 session,
                 audit.context_for(request, context),
                 body.batch,
@@ -307,3 +363,8 @@ def vocabulary_undo(
             )
     except vocabulary_service.VocabularyError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
+    # An undo restores rows, so it moves the vocabulary exactly as the decision did; the
+    # stored impact of the rows it touched (and of every row that paired with them) is
+    # stale again and the whole library is re-measured.
+    _refresh_impact("", "undo")
+    return answer

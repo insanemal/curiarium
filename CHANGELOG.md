@@ -4,6 +4,94 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.31.0] — 2026-12-14
+
+`Mf-hzk7` — **the vocabulary queue computed what confirming each name would move,
+for every name, on every open, and that number was ~297 s at 1,283 suggestions, so
+the panel never returned and every other request in the process queued behind it.**
+This is a hotfix for a release-blocking regression in 6.30.0, and the operator's
+report names both halves of it: "Now Makers & Systems just says 'Loading the
+Curator's vocabulary' and never returns. Bundles to confirm just has a constant
+spinner and never returns… It looks like it goes haywire when the Makers & Systems
+count is >0." The 6.30.0 claim being refuted is written in `routers/curator.py`:
+"The queue's DEFAULT order is by impact, so the number has to be on the row before
+anything sorts it; it is computed from the cached facts in one batch (one baseline
+decision, one preview per name)… which is what makes this affordable on every queue
+open." It was not affordable. The measured marginal cost was ~0.23 s per name, so
+the "one batch" was a quarter of an hour's work spread over a four-minute request,
+and a `GET` that recomputes a quarter of the queue is not a batch — it is the same
+O(N) work the read path was supposed to stop doing.
+
+**Both hung panels were ONE cause plus one slow thing.** The API is a single uvicorn
+worker, and `GET /curator/vocabulary` is a sync, CPU-bound endpoint: while it burned
+297 s of one core the GIL was saturated, so `/bundles/detect` (28.9 s of its own at
+808 candidates), `/health`, and the shell's active-work reads all queued behind it.
+The Bundles spinner was not a second defect; it was the same one. And "it worked,
+then everything stopped" is exactly right: the suggestion run is what created the
+1,283 rows whose impact the queue then insisted on computing, which is why the
+symptom appeared when the count was > 0.
+
+**The shape of the fix is the shape the rest of the system already uses: compute
+once, store, and serve honestly.** Impact is now computed INSIDE the suggestion run
+and its chained refresh, and STORED on the vocabulary row together with the four
+stamps it was computed under (`impact_vocab_revision`,
+`impact_system_vocab_revision`, `impact_rule_stamp`, `impact_facts_fingerprint`).
+`GET /curator/vocabulary` is a plain SQL read — `limit`/`offset`/`total`, with the
+`ORDER BY` in the database over three new per-table indexes — so opening the queue
+costs one page, never one `placement()` preview per name. A cold or stale queue
+serves the last number it has, with `as_of` and `stale` saying so; the read path
+never repairs a stamp and never computes inline. The refresh is a
+`vocabulary-impact` operation (contribute level, no undo, one step, an integer
+cursor, at most one retry), which is what keeps it off the request path.
+
+**The per-name cost itself is gone, not hidden.** `proposal_engine.maker_vocabulary`
+split into `maker_vocabulary_groups` + `maker_vocabulary_resolve` (one levels walk,
+per-name resolve) and `placement_variants_index`/`placement_variants_with` replace a
+full pair scan per name with one index and one name's incidence, so a full refresh
+makes 50,208 `maker_tokens()` calls where 6.30.0 made 3,720,688. Exactness is proved
+rather than argued: 6.30.0's per-name implementation is kept verbatim as
+`_impact_reference()`, and `tests/test_placement_vocabulary.py` compares the batch
+with it ITEM FOR ITEM across thirteen fixture names, including a top-level casing pair
+whose partner owns a subtree, a pair suppressed by a new system name, a canonical
+flip whose members are neither the added key, an alias-to-existing-key, a rejected
+maker, a rejected system, a handle-only row, a one-token maker, a leet twin and a
+three-level subtree. `/bundles/detect`'s two per-candidate full-table scans are also
+gone: the report-wide asset index is bucketised as a SUBTREE index (a dict lookup
+where `registered_assets()` used to be a scan per candidate) and the two Project
+walks per candidate hoist into one prebuilt marker/source index, so the report is
+O(candidates + assets + projects).
+
+Measured with `curiarium/scripts/queue_bench.py` against a real single-worker uvicorn
+process and a real SQLite database at the live box's shape — 1,283 suggested + 50
+confirmed makers, 8,600 `curator_measure` rows, 55,178 assets, 7,323 folders, 808
+bundle candidates, a 50 ms `/health` poller:
+
+- cold queue open: **297 s → 0.151 s**
+- warm queue open: **n/a → 0.080 s** (`impact.as_of` set, `stale: false`)
+- `/health` max during the cold open: **n/a → 0.041 s**
+- `/health` max during the refresh: **n/a → 0.156 s** (383 samples; the old panel
+  hang was this number being minutes)
+- `/bundles/detect?limit=200`: **28.9 s → 0.749 s**
+- the full 1,333-name impact refresh, now off the request path: **19.1 s in ONE
+  operation**
+- per-name marginal cost of an impact preview: **0.23 s → ~4.8 ms**
+
+The schema goes **22 → 23**: migration 23 appends `impact_cache` columns and the
+three order indexes to `maker` and `system`. There is deliberately NO BACKFILL —
+every existing row reads "never computed" (`impact_as_of IS NULL`) and is refreshed
+by the next suggestion run, the same honest stale-exactly-once answer migration 22
+gave `system_vocab_revision`. Three INTEGER scalars rather than a JSON blob, because
+a blob cannot be ordered or paged in SQL without loading and parsing every row, which
+is the read this release deletes.
+
+Two consequences are stated rather than discovered later. `order=rank` sorts by the
+STORED `rank_points`, so it drops `_suggestion_order`'s tier and "fewest tokens"
+tie-breaks: those are PROPOSAL-SELECTION rules (which run the engine would propose as
+a name) and were never a queue order. And a lexicon edit reorders at the next run,
+not on the next read — the `signpost` annotation stays live while the stored rank is
+the one the page was sorted by. A queue whose stamps no longer hold says so with
+`stale`, and its rows keep the age of the number beside them.
+
 ## [6.30.0] — 2026-12-14
 
 `Mf-cme8` — **a `.7z` reached the review queue as a folder with a "Scan this

@@ -51,7 +51,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
-from sqlalchemy import text
+from sqlalchemy import and_, func, text
 from sqlmodel import Session, select
 
 import audit
@@ -63,6 +63,12 @@ import settings_service
 
 KINDS: Tuple[str, ...] = ("maker", "system")
 STATUSES: Tuple[str, ...] = ("suggested", "confirmed", "rejected")
+# The three orders the queue accepts, and the only ones `list_rows` will build a
+# statement for. `rank` is the default because it is the queue's own question ("which
+# name is most likely a maker, and the most evidenced of those first"); the other two
+# exist because the operator sorts by the number they are staring at. The ROUTE refuses
+# anything else with a 422; this module does not repeat that guard.
+ORDERS: Tuple[str, ...] = ("rank", "impact", "name")
 
 # The pairs an operator has said are NOT the same name. ONE settings row, a JSON list
 # of "kind|key_a|key_b" with the two vocab keys sorted, oldest first. It is a settings
@@ -360,16 +366,115 @@ def system_revision_number(session: Session) -> int:
     return _number(_digest(_revision_payload(session, ("system",), with_tunables=True)))
 
 
+# --- the impact stamps -------------------------------------------------------
+#
+# A stored impact answer is a number plus the FOUR keys it was measured under. The four
+# are the contract from the ticket's `invalidation` field, verbatim: a maker/tunables
+# revision, a system revision, a rule/engine stamp, and a fingerprint of the cached
+# facts the decision was made from. A read COMPARES them and never repairs them; the
+# `vocabulary-impact` run is the only writer, and `IMPACT_STAMP_KEYS` is the ordered list
+# it iterates to copy `current_stamps()` onto each row - one list, so a fifth key can
+# never be added to the reader and forgotten by the writer. Mutation: add the signpost
+# lexicon here and a cosmetic word edit throws away every measured number, which is the
+# one thing `effective_signposts` deliberately keeps out of `revision()`.
+IMPACT_STAMP_KEYS: Tuple[str, ...] = (
+    "impact_vocab_revision",
+    "impact_system_vocab_revision",
+    "impact_rule_stamp",
+    "impact_facts_fingerprint",
+)
+
+
+def current_stamps(session: Optional[Session] = None) -> dict:
+    """The four keys a stored impact answer must carry to still hold for this library.
+
+    One seam, because the reader and the writer have to ask the same question: the
+    review queue compares a row's stamps against these, and the `vocabulary-impact`
+    run writes these onto every row it refreshes. Two copies of the expression would
+    be two chances to change one of them.
+
+    The values are read through `curator_cache`, which memoises all three of the
+    expensive halves per process, so asking per REQUEST (as the queue does) is cheap.
+    """
+    return {
+        "impact_vocab_revision": int(curator_cache.vocab_revision(session)),
+        "impact_system_vocab_revision": int(curator_cache.system_vocab_revision(session)),
+        "impact_rule_stamp": f"{proposal_engine.CURATOR_VERSION}:{proposal_engine.PLACEMENT_RULE_SET_STAMP}",
+        "impact_facts_fingerprint": str(curator_cache.facts_fingerprint(session)),
+    }
+
+
+def row_staleness(row, stamps: dict) -> Tuple[bool, List[str]]:
+    """Whether one row's stored impact still holds, and WHY not - never a repair.
+
+    The five reason codes are closed, because the wire carries them: `never-computed`
+    (no `impact_as_of`, i.e. every row on the first read after migration 23),
+    `vocabulary-changed`, `system-vocabulary-changed`, `rules-changed`,
+    `facts-changed`. A never-computed row names ONLY `never-computed`: it was measured
+    under no stamps at all, so listing four "changed" reasons beside it would describe
+    a comparison nobody made and make the banner say five things when it means one.
+
+    Reads attributes and compares integers. No query, no write, no call into
+    `placement_service`: that is Oracle condition 6, and `list_rows` is proved against
+    it by a test that makes every `placement_service.impact*` entry point raise.
+    """
+    if not row.impact_as_of:
+        return True, ["never-computed"]
+    reasons: List[str] = []
+    if int(row.impact_vocab_revision or 0) != int(stamps["impact_vocab_revision"]):
+        reasons.append("vocabulary-changed")
+    if int(row.impact_system_vocab_revision or 0) != int(stamps["impact_system_vocab_revision"]):
+        reasons.append("system-vocabulary-changed")
+    if str(row.impact_rule_stamp or "") != str(stamps["impact_rule_stamp"]):
+        reasons.append("rules-changed")
+    if str(row.impact_facts_fingerprint or "") != str(stamps["impact_facts_fingerprint"]):
+        reasons.append("facts-changed")
+    return bool(reasons), reasons
+
+
+def rank_points_for(
+    canonical_name: str,
+    signposts: Optional[maker_signposts.Signposts] = None,
+) -> int:
+    """One name's signpost score: the rank the queue SORTS by, from the name alone.
+
+    The ONE expression for it. `row_out` renders it and `suggest()` stores it, so the
+    `order=rank` page and the annotation beside it cannot disagree; a second copy is
+    how `W0RKS Lantern` gets one number here and another there. The tokens are the
+    SUGGESTION key's (`vocab_key`), which is the row's own identity - see `row_out`.
+    """
+    hints = effective_signposts() if signposts is None else signposts
+    return int(proposal_engine.signpost_annotation(vocab_key(canonical_name).split(), hints)["points"])
+
+
+def signpost_stamp(signposts: maker_signposts.Signposts) -> str:
+    """A short stable digest of the EFFECTIVE lexicon (`rank_stamp`).
+
+    A lexicon edit re-ranks at the next run, and that is exactly what this stamp says:
+    the stored `rank_points` are current for this word list. It is deliberately NOT
+    `revision()`: `effective_signposts`'s docstring states why a word list sits outside
+    the decision revision (a cosmetic edit must not throw away cached DECISIONS), and a
+    rank stamp taken from `revision()` would either drag the lexicon in with it or
+    never move when a word was added.
+
+    Sixteen hex characters: the collision margin of a sha256 prefix, and short enough
+    to read in a diagnostic. Sorted on both sides, because a frozenset has no order and
+    two processes must stamp the same lexicon the same way.
+    """
+    payload = {"positive": sorted(signposts.positive), "negative": sorted(signposts.negative)}
+    return _digest(payload)[:16]
+
+
 # --- the wire rows -----------------------------------------------------------
 
 
 def row_out(
     kind: str,
     row,
-    impact: Optional[dict] = None,
     *,
     makers_by_id: Optional[Dict[int, str]] = None,
     signposts: Optional[maker_signposts.Signposts] = None,
+    stamps: Optional[dict] = None,
 ) -> dict:
     """One review row, as the UI reads it.
 
@@ -379,17 +484,28 @@ def row_out(
     and never see it again. `makers_by_id` is passed in by `list_rows` (one query per
     list) and omitted by the decision path, which re-reads nothing.
 
-    The `signpost` annotation is computed ON READ from the row's SUGGESTION key -
-    `vocab_key(canonical_name)` - and the EFFECTIVE lexicon, so there is no column, no
-    migration and no walk; a word list change is visible on the next GET without
-    touching a row. The key is the row's own IDENTITY (a suggestion row is keyed by
-    `vocab_key`), and that is what keeps one name to one score: annotating in fold
-    space instead gave `W0RKS Lantern` a `0` here while the engine ranked the very same
-    name `starts_with: works`, so the queue's default `Rank` order contradicted the
-    order `suggest()` wrote. A rank is a fact about the NAME, not about the spelling
-    that won the witness count.
+    `impact` is rebuilt FROM THE STORED SCALARS - `impact_rows`/`impact_moves`/
+    `impact_bytes`/`impact_as_of` plus the row's staleness against `stamps` - and never
+    from `placement_service`. The number is the LAST MEASUREMENT, `computed_at` is when
+    it was taken, and `stale` says whether the four stamps still match; the route
+    serves that sentence instead of computing a fresh one while the operator waits.
+    `stamps` is passed in ONCE per list (never recomputed per row), because the whole
+    point of a page is that it costs one stamp read, not one per name.
+
+    `rank_points` is the STORED rank - the value `order=rank` was sorted by - while
+    `signpost` stays LIVE: under the rank order the screen renders the stored number
+    beside the live words, and a lexicon edit therefore reorders at the next run, not
+    on the next read. `signpost` is computed here from the row's SUGGESTION key -
+    `vocab_key(canonical_name)` - so there is no column, no migration and no walk; a
+    word list change is visible on the next GET without touching a row. The key is the
+    row's own IDENTITY (a suggestion row is keyed by `vocab_key`), and that is what
+    keeps one name to one score: annotating in fold space instead gave `W0RKS Lantern`
+    a `0` here while the engine ranked the very same name `starts_with: works`. A rank
+    is a fact about the NAME, not about the spelling that won the witness count.
     """
     hints = effective_signposts() if signposts is None else signposts
+    current = current_stamps() if stamps is None else stamps
+    stale, _reasons = row_staleness(row, current)
     maker_name: Optional[str] = None
     if kind == "system" and row.maker_id and makers_by_id:
         maker_name = makers_by_id.get(int(row.maker_id))
@@ -402,11 +518,20 @@ def row_out(
         "status": row.status,
         "evidence": _evidence(row),
         "witness_rows": int(row.witness_rows or 0),
+        "rank_points": int(row.rank_points or 0),
         "maker": maker_name,
         "decided_by": row.decided_by,
         "decided_at": row.decided_at,
-        "impact": impact or {"kind": kind, "name": row.canonical_name,
-                             "rows": 0, "moves": 0, "bytes": 0},
+        "impact": {
+            "kind": kind,
+            "name": row.canonical_name,
+            "rows": int(row.impact_rows or 0),
+            "moves": int(row.impact_moves or 0),
+            "bytes": int(row.impact_bytes or 0),
+            "computed_at": row.impact_as_of,
+            "stale": stale,
+            "hypothetical": False,
+        },
         "signpost": proposal_engine.signpost_annotation(
             vocab_key(row.canonical_name).split(), hints
         ),
@@ -416,23 +541,311 @@ def row_out(
     return payload
 
 
-def list_rows(session: Session, *, status: Optional[str] = None) -> dict:
-    """Every row, grouped by kind, with the counts the queue's tabs show."""
-    makers = session.exec(select(models.VocabularyMaker).order_by(models.VocabularyMaker.id)).all()
-    systems = session.exec(select(models.VocabularySystem).order_by(models.VocabularySystem.id)).all()
-    counts = {state: sum(1 for row in (*makers, *systems) if row.status == state)
-              for state in STATUSES}
-    makers_by_id = {int(row.id or 0): row.canonical_name for row in makers}
-    # Resolved ONCE for the list: the annotation is per row, the lexicon is not.
+def record_impact(
+    session: Session,
+    kind: str,
+    name: str,
+    entry: dict,
+    stamps: dict,
+    signposts: Optional[maker_signposts.Signposts] = None,
+) -> bool:
+    """Write ONE row's stored impact. The only writer of the `impact_*` columns.
+
+    `suggest()` is the other writer of the rank (`rank_points`/`rank_stamp`), which it
+    rewrites for every row by design; this function stamps the rank of the row whose
+    impact it just stored.
+
+    The read path only ever COMPARES these columns: `row_out` renders them,
+    `row_staleness` names why one no longer holds, `list_rows` pages in SQL over them.
+    Keeping the write in one function is what makes "the number and the stamp on it"
+    a single fact - a second writer is how a row ends up carrying today's count under
+    yesterday's revision, which reads as current and is wrong.
+
+    It stamps the values it was given, never "now": `entry` is the preview the batch
+    COMPUTED for this name and `stamps` are the four keys captured when the
+    `vocabulary-impact` run STARTED, so a vocabulary or facts move mid-run is recorded
+    as "this was measured under those" and the next read says stale instead of serving
+    a number from two different worlds. `impact_as_of` is the write moment - the age of
+    the measurement is the one thing that is genuinely about now.
+
+    Does NOT commit: the run's chunk commit does, so a chunk is one transaction and a
+    crash leaves whole chunks, never half a row's answer.
+
+    Returns False when no row carries this name any more (a merge or a rename landed
+    between the work list and the write). Nothing is invented for it: the next run
+    measures whatever the row is now.
+    """
+    model = _model(kind)
+    # The work list is read from these rows, so the exact spelling normally hits the
+    # NOCASE unique index. The fold scan behind it is the honest fallback for the case
+    # the index cannot answer - the same name spelled differently - and it is keyed in
+    # VOCAB space, which is this module's row identity.
+    row = session.exec(
+        select(model).where(model.canonical_name.collate("NOCASE") == name)
+    ).first()
+    if row is None:
+        key = vocab_key(name)
+        row = next(
+            (
+                candidate
+                for candidate in session.exec(select(model)).all()
+                if vocab_key(candidate.canonical_name) == key
+            ),
+            None,
+        )
+    if row is None:
+        return False
+    hints = effective_signposts() if signposts is None else signposts
+    row.impact_rows = int(entry.get("rows") or 0)
+    row.impact_moves = int(entry.get("moves") or 0)
+    row.impact_bytes = int(entry.get("bytes") or 0)
+    row.impact_as_of = _now()
+    for stamp_key in IMPACT_STAMP_KEYS:
+        value = stamps[stamp_key]
+        # Two of the four are integers and two are digests; the ints are cast because a
+        # string in an INTEGER column compares as text and every row would read stale.
+        setattr(row, stamp_key, int(value) if stamp_key.endswith("_revision") else str(value))
+    row.rank_points = rank_points_for(row.canonical_name, hints)
+    row.rank_stamp = signpost_stamp(hints)
+    session.add(row)
+    return True
+
+
+def _status_counts(session: Session, kind: str) -> Dict[str, int]:
+    """One table's rows per status, in SQL: `GROUP BY status`, one tiny query.
+
+    Every count the queue shows comes from here, and none of them loads a row: the old
+    shape counted a fully-materialised list, which on 1,283 rows is 1,283 objects to
+    answer three integers. Unknown statuses are ignored rather than added to the shape:
+    the wire model has three fields and a fourth key would be dropped silently anyway.
+    """
+    model = _MODEL[kind]
+    counts = {state: 0 for state in STATUSES}
+    for state, total in session.execute(
+        select(model.status, func.count()).group_by(model.status)
+    ).all():
+        if state in counts:
+            counts[state] += int(total)
+    return counts
+
+
+def _scoped_total(counts: Dict[str, int], status: Optional[str]) -> int:
+    """How many rows of ONE kind the request's status filter pages through."""
+    if status is None:
+        return sum(counts.values())
+    return counts.get(status, 0)
+
+
+def _order_by(model, order: str, *, ranked: bool) -> tuple:
+    """The ORDER BY for one table, one branch per `order`, every column indexed.
+
+    `ranked=False` is the `order=rank` fallback Oracle condition 6 requires: while a
+    table has no `rank_stamp` at all (every install immediately after migration 23) the
+    order is the pre-existing documented suggestion sort, so a migrated install's
+    default page is bit-identical to today's until the first suggestion run stamps it.
+
+    The trailing `canonical_name COLLATE NOCASE` is also the tie-break that makes paging
+    total: `canonical_name` carries a NOCASE unique index, so no two rows of one table
+    can compare equal here and a page boundary can never drop or repeat a row.
+    """
+    name = model.canonical_name.collate("NOCASE")
+    if order == "impact":
+        return (
+            model.status,
+            model.impact_moves.desc(),
+            model.impact_rows.desc(),
+            model.witness_rows.desc(),
+            name,
+        )
+    if order == "name":
+        return (model.status, name)
+    if ranked:
+        return (model.status, model.rank_points.desc(), model.witness_rows.desc(), name)
+    return (model.status, model.witness_rows.desc(), name)
+
+
+def _has_rank_stamps(session: Session, model) -> bool:
+    """Whether ANY row of this table has been ranked by a run (one `count(*)`)."""
+    return bool(session.execute(
+        select(func.count()).select_from(model).where(model.rank_stamp != "")
+    ).scalar_one())
+
+
+def _impact_reason_counts(session: Session, model, stamps: dict) -> Dict[str, int]:
+    """How many rows of one table went stale for each reason - five aggregates.
+
+    Never the rows themselves: the envelope names the reasons, and loading 1,283 rows
+    to collect five words is exactly the read this ticket deletes. The four stamp
+    predicates are guarded by `impact_as_of IS NOT NULL` so an envelope reason and a
+    row's own `row_staleness` reason can never disagree: a never-computed row counts as
+    `never-computed` and nothing else. Mutation: drop the guard and a fresh install
+    reports five reasons for a queue that has simply never been measured.
+    """
+    present = model.impact_as_of.is_not(None)
+    conditions = (
+        ("never-computed", model.impact_as_of.is_(None)),
+        ("vocabulary-changed",
+         and_(present, model.impact_vocab_revision != int(stamps["impact_vocab_revision"]))),
+        ("system-vocabulary-changed",
+         and_(present, model.impact_system_vocab_revision != int(stamps["impact_system_vocab_revision"]))),
+        ("rules-changed",
+         and_(present, model.impact_rule_stamp != str(stamps["impact_rule_stamp"]))),
+        ("facts-changed",
+         and_(present, model.impact_facts_fingerprint != str(stamps["impact_facts_fingerprint"]))),
+    )
+    return {
+        reason: int(session.execute(
+            select(func.count()).select_from(model).where(condition)
+        ).scalar_one())
+        for reason, condition in conditions
+    }
+
+
+def _impact_envelope(session: Session, kinds: Sequence[str], stamps: dict, scope: dict) -> dict:
+    """The queue's one impact sentence: how many rows are current, and as of when.
+
+    `scope` is every row of the SERVED kind(s) whatever its STATUS - the refresh
+    computes a rejected row like any other, and the `status` filter is the operator
+    paging, not the run's work - and `computed` is how many of those carry all four
+    current stamps. Mutation: take the status-filtered `totals` here and a filtered
+    queue reports "current" for a library the run has never finished.
+
+    `as_of` is the MINIMUM `impact_as_of` across the scope and is `null` while
+    `computed < total`: a minimum over a mix of measurements describes none of them, so
+    the sentence falls back to "not current" rather than quoting the newest or the
+    oldest. It is deliberately the SCOPE's minimum and not the PAGE's: the envelope
+    describes the queue, and an operator paging through it must not watch the date
+    move.
+    """
+    total = sum(scope.values())
+    computed = 0
+    measured: List[str] = []
+    reasons: List[str] = []
+    for kind in kinds:
+        model = _MODEL[kind]
+        computed += int(session.execute(
+            select(func.count()).select_from(model).where(
+                model.impact_as_of.is_not(None),
+                model.impact_vocab_revision == int(stamps["impact_vocab_revision"]),
+                model.impact_system_vocab_revision == int(stamps["impact_system_vocab_revision"]),
+                model.impact_rule_stamp == str(stamps["impact_rule_stamp"]),
+                model.impact_facts_fingerprint == str(stamps["impact_facts_fingerprint"]),
+            )
+        ).scalar_one())
+        earliest = session.execute(select(func.min(model.impact_as_of))).scalar()
+        if earliest is not None:
+            measured.append(str(earliest))
+        for reason, hits in _impact_reason_counts(session, model, stamps).items():
+            if hits and reason not in reasons:
+                reasons.append(reason)
+    pending = total - computed
+    return {
+        "as_of": min(measured) if measured and pending == 0 else None,
+        "stale": pending > 0,
+        "stale_reasons": reasons,
+        "computed": computed,
+        "total": total,
+        "pending": pending,
+    }
+
+
+def _rank_envelope(session: Session, kinds: Sequence[str], stamp: str) -> dict:
+    """The rank's one sentence: which lexicon the stored ranks belong to, how many have it.
+
+    `computed` counts rows whose stored `rank_stamp` IS the current lexicon's, in SQL.
+    A zero is what `order=rank` falls back from (per table, see `_order_by`), so the
+    screen can say "the next suggestion run will re-rank this queue" honestly.
+    """
+    return {
+        "stamp": stamp,
+        "computed": sum(
+            int(session.execute(
+                select(func.count()).select_from(_MODEL[kind]).where(
+                    _MODEL[kind].rank_stamp == stamp
+                )
+            ).scalar_one())
+            for kind in kinds
+        ),
+    }
+
+
+def list_rows(
+    session: Session,
+    *,
+    status: Optional[str] = None,
+    kind: Optional[str] = None,
+    order: str = "rank",
+    limit: Optional[int] = None,
+    offset: int = 0,
+) -> dict:
+    """One page of the review queue, with the counts and the two sentences beside it.
+
+    A PLAIN SQL READ. `status`, the ORDER BY and the LIMIT/OFFSET all happen in the
+    database, over migration 23's three indexes, so the cost of opening the queue is
+    the cost of one page and not of the library - and `curator_measure` is never
+    touched, so no `placement_service` decision is made while the operator waits.
+
+    `kind` restricts which array is filled (the other stays `[]`) and what `totals`
+    counts. It is NOT validated here: the route refuses an unknown kind with a 422, and
+    this function is also called by tests and by the impact run, which pass a real one.
+
+    `limit=None` means NO WINDOW, so the service stays usable by callers that want the
+    whole list (the existing tests do); the ROUTE always passes a bound. `offset` is
+    only meaningful with a limit, and with none the answer starts at the first row.
+    `limit`/`offset` are echoed as 0 in that case - "no window" - never as null.
+
+    `counts` stays the KIND-BLIND by-status shape the tabs have always read
+    (back-compat); `kind_counts` splits it per kind; `totals` is the pager's
+    denominator - the rows the STATUS AND KIND filter pages through, so a pager built
+    on it can never offer a page the filter emptied.
+    """
+    served = KINDS if kind is None else (kind,)
+    stamps = current_stamps(session)
     hints = effective_signposts()
+    rank_stamp = signpost_stamp(hints)
+    kind_counts = {each: _status_counts(session, each) for each in KINDS}
+    counts = {state: sum(kind_counts[each][state] for each in KINDS) for state in STATUSES}
+    totals = {
+        "makers": _scoped_total(kind_counts["maker"], status) if "maker" in served else 0,
+        "systems": _scoped_total(kind_counts["system"], status) if "system" in served else 0,
+    }
+    # The STATUS-BLIND scope the two envelopes are about: the run computes every row of
+    # the served kind(s), so a filtered page must not describe the run's progress.
+    scope = {each: sum(kind_counts[each].values()) for each in served}
+    # ONE query, and only when a system is served: a system row's `maker` is a display
+    # name resolved from `maker_id`, and the makers being PAGED means the page cannot
+    # be its source any more.
+    makers_by_id: Optional[Dict[int, str]] = None
+    if "system" in served:
+        makers_by_id = {
+            int(row.id or 0): row.canonical_name
+            for row in session.exec(select(models.VocabularyMaker)).all()
+        }
+    page: Dict[str, list] = {}
+    for each in served:
+        model = _MODEL[each]
+        statement = select(model)
+        if status is not None:
+            statement = statement.where(model.status == status)
+        ranked = order != "rank" or _has_rank_stamps(session, model)
+        statement = statement.order_by(*_order_by(model, order, ranked=ranked))
+        if limit is not None:
+            statement = statement.limit(int(limit)).offset(int(offset))
+        page[each] = session.exec(statement).all()
     return {
         "revision": revision(session),
         "counts": counts,
         "suggestion_run": suggestion_run(session),
-        "makers": [row_out("maker", row, signposts=hints) for row in makers
-                   if status is None or row.status == status],
-        "systems": [row_out("system", row, makers_by_id=makers_by_id, signposts=hints)
-                    for row in systems if status is None or row.status == status],
+        "limit": int(limit) if limit is not None else 0,
+        "offset": int(offset) if limit is not None else 0,
+        "totals": totals,
+        "kind_counts": kind_counts,
+        "impact": _impact_envelope(session, served, stamps, scope),
+        "rank": _rank_envelope(session, served, rank_stamp),
+        "makers": [row_out("maker", row, signposts=hints, stamps=stamps)
+                   for row in page.get("maker", ())],
+        "systems": [row_out("system", row, makers_by_id=makers_by_id, signposts=hints, stamps=stamps)
+                    for row in page.get("system", ())],
     }
 
 
@@ -757,8 +1170,11 @@ def suggest(
     """
     library = load(session)
     walk = _cached_levels(session, scope)
+    # Read ONCE: `maker_vocabulary` ranks with it and the rank pass below stamps with
+    # it, so two reads could disagree about the lexicon one run used.
+    hints = effective_signposts()
     vocabulary = proposal_engine.maker_vocabulary(
-        walk, library=library, tunables=tunables(session), signposts=effective_signposts()
+        walk, library=library, tunables=tunables(session), signposts=hints
     )
     rejected_names = set()
     for row in session.exec(select(models.VocabularyMaker)).all():
@@ -821,6 +1237,21 @@ def suggest(
             if _upsert_suggestion(session, "system", entry.strip(),
                                   evidence=[evidence], witness_rows=1):
                 added += 1
+
+    # The queue's DEFAULT order is the STORED `rank_points`, so this run stamps EVERY
+    # row of BOTH kinds - not only the ones it just upserted. The stored rank IS the
+    # `order=rank` order, so a row left unranked is a row the queue cannot sort: the
+    # route only falls back to the witness sort while a whole table has no stamp at
+    # all, and one stale row would pin the rest of that table to the wrong date. One
+    # pass over two tables, inside this run's transaction, so no reader sees half a
+    # ranking; assigning an unchanged value is free (SQLAlchemy only writes the dirty
+    # ones) and a lexicon edit therefore re-ranks at THIS run, as documented.
+    rank_stamp = signpost_stamp(hints)
+    for each in KINDS:
+        for row in session.exec(select(_MODEL[each])).all():  # type: ignore[attr-defined]
+            row.rank_points = rank_points_for(row.canonical_name, hints)
+            row.rank_stamp = rank_stamp
+            session.add(row)
 
     # A suggestion run is a mutation of the review queue (it can add rows), and the
     # audit sweep requires every mutating route to write one of its actions. The
@@ -1331,10 +1762,14 @@ def apply_decision(
             int(maker.id or 0): maker.canonical_name
             for maker in session.exec(select(models.VocabularyMaker)).all()
         }
+    # The stamps are read ONCE for the batch, and the impact served here is whatever is
+    # STORED: a decision moves names, not files, so it neither computes an impact nor
+    # repairs a stamp - the next `vocabulary-impact` run does both.
+    stamps = current_stamps(session)
     return {
         "batch": batch,
         "changed": [
-            row_out(kind, row, makers_by_id=makers_by_id)
+            row_out(kind, row, makers_by_id=makers_by_id, stamps=stamps)
             for row in changed if getattr(row, "id", None) is not None
         ],
     }

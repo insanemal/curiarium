@@ -92,9 +92,19 @@ split is real and the files stay exactly where they are.
 Then the surfaces a person actually meets.
 
 `/review/vocabulary` is where you confirm makers and systems. Its queue is labelled
-"Makers & Systems", and it sorts by rank, impact or name —
-`rank | impact | name` on the tab's order, with rank the default on the suggested
-tab (`VocabularyReviewView.tsx`).
+"Makers & Systems", it is **paged** (`limit`/`offset`, with the unpaged `total` on the
+wire so the screen can say "Showing 1-100 of 1,283"), and it sorts by rank, impact or
+name — `rank | impact | name` on the tab's order, with rank the default on the
+suggested tab (`VocabularyReviewView.tsx`). Asking for one `kind` fills one array,
+which is what the place dialog's "is there a confirmed maker" question uses.
+
+The impact column is a **stored** number, not one computed for the visit. What
+confirming a name would move is measured by the suggestion run and by the refresh it
+chains, written onto the row with the four stamps below, and read back by a plain SQL
+page; a cold or stale queue shows the last number it has, with its age, instead of
+making you wait for a fresh one. `order=impact` and `order=rank` sort in SQL over
+those stored columns, so opening the queue costs a page and never a `placement`
+preview per name.
 
 The placement review is an operation, not a page. Its action label is **"Move under
 makers"**, and its review sentence is generated so the counts and the reason cannot
@@ -263,17 +273,91 @@ the five, and the invalidation matrix follows from that:
 appears on a bundle or a placement row; both are exposed only on
 `GET /curator/status`. `rule_set_stamp` is a stamp, not a version.
 
-Now the numbers, from one measured warm/cold pair: `Mf-nogz`, a real mount,
-read-only, default budget. The cold pass covered 7 paths, opened 60 archives, read
-12,119,817 bytes and took 1.056 s. The warm pass was 7 cache hits, 0 measured, 0
-archives, 0 bytes, 0.013 s. A `CURATOR_VERSION` bump re-decided 67 rows with 0
-archive peeks and 0 bytes read, and a `VOCAB_REVISION` bump was identical. Those
-numbers give arithmetic, not expected performance: ≈150.9 ms per measured directory
+That is the cache a MEASURED row lives in. The impact number the review queue shows is
+a second cache with its own stamps, and it is the one that decides whether opening the
+queue re-decides anything (it does not — see below).
+
+## The four stamps under a stored impact number
+
+A row's impact — what confirming that name would move — is measured once and STORED on
+the row (`impact_rows`, `impact_moves`, `impact_bytes`), together with the moment it
+was measured (`impact_as_of`, `NULL` for never) and four stamps. The number still
+holds only while all four still hold, and each one keys on something different:
+
+| stamp | what it keys on | which writer moves it |
+| --- | --- | --- |
+| `impact_vocab_revision` | the maker revision, `maker_revision_number()` — a sha256 over every `maker` row plus the three decide-time tunables (`min_siblings`, `creator_corroboration`, `dominance_threshold`), which move `maker_vocabulary`'s promotion floor and the dominance/sibling rules | any maker write — a confirm, rename, merge, split, reject, add, undo, or a suggestion run that adds a row — and an edit to those three tunables |
+| `impact_system_vocab_revision` | the system revision, `system_revision_number()` — a **separate** key, because `load()` builds makers, aliases, rejected names and `system_makers` from BOTH tables, and a system's spelling or `maker_id` moves `_system_key`, `_nearest_system` and the system-default maker claim | any `system` write |
+| `impact_rule_stamp` | `f"{CURATOR_VERSION}:{PLACEMENT_RULE_SET_STAMP}"` | an engine or rule change: identical facts re-decided by different rules, which no revision covers |
+| `impact_facts_fingerprint` | a sha256 over the sorted `(path, decision_digest)` pairs of every `curator_measure` row with `decision_json NOT NULL` — exactly the set the run reads | any measurement: a pass that measures, re-decides or prunes a cached row |
+
+Three things are deliberately **not** stamps, each for a stated reason. The signpost
+lexicon is out because it ranks suggestions and never reaches `placement()`: a queue
+that went stale on a word edit would re-measure every name to reorder a list.
+`decided_at` and `decided_by` are out because when a person decided changes no
+decision. `placement_maker_pdf_pages` is out because it is evidence-time — it changes
+what a pass READS, and the impact answer is computed from facts already read.
+
+The rule that makes this a cache instead of a promise: **the read path never repairs a
+stamp.** A row whose stamps no longer match is served with the number it last measured,
+the moment it measured it (`computed_at`, and `as_of` for the page) and `stale: true`,
+and the next run refreshes it. Nothing on `GET /curator/vocabulary` calls
+`placement_service` at all, which `tests/test_z_vocabulary_scale.py` proves by
+replacing all four impact doors with functions that raise and paging the queue anyway —
+then moving a stamp and watching `stale` flip with nothing computed.
+
+**The review queue's own numbers, measured at library scale.** A stored impact number
+is what makes the queue affordable, and `curiarium/scripts/queue_bench.py` measures it
+over HTTP against a real single-worker uvicorn process and a real SQLite database at
+the shape of the box this was reported from — 1,283 suggested + 50 confirmed makers,
+8,600 measured rows, 55,178 assets, 7,323 folders, 808 bundle candidates, a 50 ms
+`/health` poller:
+
+- cold queue open (nothing measured yet): **297 s → 0.151 s**
+- warm queue open (`impact.as_of` set, `stale: false`): **0.080 s**
+- `/health` max during that cold open: **0.041 s**
+- `/health` max during a refresh: **0.156 s**, over 383 samples
+- `/bundles/detect?limit=200`: **28.9 s → 0.749 s**
+- the full 1,333-name impact refresh, now off the request path: **19.1 s in one
+  operation**
+- per-name marginal cost of an impact preview: **0.23 s → ~4.8 ms**
+
+The 297 s is the number that made two panels hang at once. The API is ONE uvicorn
+worker, so a sync CPU-bound endpoint that recomputes a quarter of the library
+saturates the interpreter and every other request — `/health`, the bundles report, the
+shell's own reads — queues behind it. Moving the work off the request path is what
+fixed both panels; the 0.156 s is the same measurement taken while it runs.
+
+Now the numbers from the measurement cache, from one measured warm/cold pair:
+`Mf-nogz`, a real mount, read-only, default budget. The cold pass covered 7 paths,
+opened 60 archives, read 12,119,817 bytes and took 1.056 s. The warm pass was 7 cache
+hits, 0 measured, 0 archives, 0 bytes, 0.013 s. A `CURATOR_VERSION` bump re-decided
+67 rows with 0 archive peeks and 0 bytes read, and a `VOCAB_REVISION` bump was
+identical. Those numbers give arithmetic, not expected performance: ≈150.9 ms per measured directory
 row and ≈56.8 archives/s, so 722 rows is roughly 109 s of row measurement plus the
 peeks. The caveat belongs in the same breath: the sample was 1.8 GB, and a 3 TB
 first pass is dominated by I/O and was not measured.
 
 ## Limits, plainly
+
+**A refresh costs about 19 s at 1.3 thousand names, and it runs in chunks of 25 rows.**
+That is what keeps `/health` answering while it works, and the chunk boundary is the
+cancel granularity: a cancel finishes the chunk it is in and stops. A library with far
+more names pays proportionally, and it is the suggestion run that pays — not your
+screen. The queue serves what it has while the refresh runs.
+
+**A cold or stale queue shows the LAST measured number, with its age.** Migration 23
+backfills nothing, so every row of an upgraded library reads "never computed"
+(`as_of: null`, `stale: true`, reason `never-computed`) until the next suggestion run
+measures it. It is not a zero dressed up as a measurement, and the screen says which
+of the two it is.
+
+**`order=rank` sorts by the stored rank, and it drops two tie-breaks.** The stored
+`rank_points` is the score the page was sorted by, while the `signpost` annotation
+beside it stays live — so a lexicon edit reorders the queue at the next run, not on the
+next read. Rank order also drops `_suggestion_order`'s tier and "fewest tokens"
+tie-breaks: those are PROPOSAL-SELECTION rules (which run the engine would propose as
+a name) and were never a queue order.
 
 **`.3dm` has no viewer at all.** It is importable and listed, and that is it.
 

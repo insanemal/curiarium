@@ -79,6 +79,12 @@ def _clean() -> None:
                 {"key": key},
             )
         session.commit()
+    # A raw DELETE bypasses the writers that clear the process memos, so the fixture
+    # clears them itself: otherwise the next test's first `vocab_revision()`/`row_out`
+    # would answer from a revision computed while these rows still existed.
+    curator_cache.invalidate_vocab_revision()
+    curator_cache.invalidate_facts_fingerprint()
+    vocabulary_service.invalidate_current()
 
 
 def headers(client: TestClient) -> dict:
@@ -540,3 +546,176 @@ def test_scoped_and_failed_suggestion_runs_leave_no_completion_marker(
     after_failure = client.get("/curator/vocabulary", headers=headers(client))
     assert after_failure.status_code == 200, after_failure.text
     assert after_failure.json()["suggestion_run"] is None
+
+
+# --- the paged queue and its two envelopes (Mf-hzk7) ------------------------------
+#
+# Opening the queue used to compute a placement preview per name on the request
+# thread. The route now reads a PAGE of stored rows, and these tests pin the wire
+# shape that replacement promises - including, executably, that it computes nothing.
+
+
+def _add(client: TestClient, kind: str, name: str) -> None:
+    decide(client, {"action": "add", "kind": kind, "canonical_name": name})
+
+
+def test_the_queue_serves_a_page_totals_and_both_envelopes(client: TestClient) -> None:
+    """The paged response shape, end to end: window, totals, impact, rank."""
+    for index in range(3):
+        _add(client, "maker", f"Kestrel Drop {index}")
+    _add(client, "system", "Kestrel Grid")
+
+    body = client.get(
+        "/curator/vocabulary", params={"limit": 2, "offset": 1}, headers=headers(client)
+    ).json()
+    assert body["limit"] == 2 and body["offset"] == 1
+    assert [row["canonical_name"] for row in body["makers"]] == [
+        "Kestrel Drop 1", "Kestrel Drop 2",
+    ]
+    assert body["totals"] == {"makers": 3, "systems": 1}
+    assert body["kind_counts"]["maker"] == {"suggested": 0, "confirmed": 3, "rejected": 0}
+    assert body["kind_counts"]["system"] == {"suggested": 0, "confirmed": 1, "rejected": 0}
+    # Nothing has been measured or ranked yet: the honest answer is "never computed",
+    # NOT a number and NOT a date. A row still carries the last stored numbers.
+    assert body["impact"] == {
+        "as_of": None,
+        "stale": True,
+        "stale_reasons": ["never-computed"],
+        "computed": 0,
+        "total": 4,
+        "pending": 4,
+    }
+    assert body["rank"]["computed"] == 0
+    assert len(body["rank"]["stamp"]) == 16, "a short digest of the lexicon"
+    row = body["makers"][0]
+    assert row["impact"]["stale"] is True
+    assert row["impact"]["computed_at"] is None
+    assert row["impact"]["hypothetical"] is False
+    assert "rank_points" in row, "the value `order=rank` sorted by is on the row"
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"kind": "kit"},
+        {"order": "witness"},
+        {"limit": 0},
+        {"limit": 501},
+        {"offset": -1},
+    ],
+)
+def test_the_queue_refuses_a_bad_kind_order_or_window(
+    client: TestClient, params: dict
+) -> None:
+    response = client.get("/curator/vocabulary", params=params, headers=headers(client))
+    assert response.status_code == 422
+
+
+def test_place_dialog_asks_for_one_confirmed_maker(client: TestClient) -> None:
+    """`PlaceDialog` asks exactly this: is there a confirmed MAKER, and its count.
+
+    The dialog has one question, so it must not page a library to answer it: `kind`
+    fills one array, `limit=1` bounds the page, and `kind_counts.maker.confirmed` is
+    the number the same request already carries.
+    """
+    _add(client, "maker", GRIMHOLLOW)
+    _add(client, "maker", MOTH)
+    # An undecided row and a system the same request must not page: `status=confirmed`
+    # bounds `totals`, while the impact envelope is about the WORK (every maker).
+    with Session(engine) as session:
+        session.add(models.VocabularyMaker(
+            name="Kestrel Models", canonical_name="Kestrel Models",
+            status="suggested", witness_rows=2,
+        ))
+        session.add(models.VocabularySystem(
+            name="Kestrel Grid", canonical_name="Kestrel Grid",
+            status="confirmed", witness_rows=1,
+        ))
+        session.commit()
+
+    body = client.get(
+        "/curator/vocabulary",
+        params={"kind": "maker", "status": "confirmed", "limit": 1},
+        headers=headers(client),
+    ).json()
+    assert len(body["makers"]) == 1
+    assert body["systems"] == []
+    assert body["totals"] == {"makers": 2, "systems": 0}
+    assert body["kind_counts"]["maker"] == {"suggested": 1, "confirmed": 2, "rejected": 0}
+    assert body["kind_counts"]["system"]["confirmed"] == 1
+    assert body["impact"]["total"] == 3, "every MAKER is the run's scope, whatever the filter"
+    assert body["impact"]["pending"] == 3
+
+
+def test_the_queue_route_never_calls_placement_service(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Oracle condition 6 at the door: a queue open computes NO preview, ever.
+
+    Every `placement_service` entry point that could compute one raises, so a route
+    that reached for an impact would fail here instead of costing the operator minutes
+    in production. The response is still a full page: the numbers are stored.
+    """
+    import placement_service
+
+    _add(client, "maker", GRIMHOLLOW)
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("GET /curator/vocabulary called placement_service")
+
+    for entry in ("impact", "impact_map", "prepare_impact", "_impact_reference"):
+        monkeypatch.setattr(placement_service, entry, refuse)
+
+    response = client.get(
+        "/curator/vocabulary", params={"limit": 1}, headers=headers(client)
+    )
+    assert response.status_code == 200, response.text
+    assert [row["canonical_name"] for row in response.json()["makers"]] == [GRIMHOLLOW]
+
+
+def test_a_stored_impact_is_served_with_its_as_of_and_stale_flag(client: TestClient) -> None:
+    """The read path serves the STORED number; a stamp move only changes the flag."""
+    _add(client, "maker", GRIMHOLLOW)
+    with Session(engine) as session:
+        stamps = vocabulary_service.current_stamps(session)
+        row = session.execute(
+            text("SELECT id FROM maker WHERE canonical_name = :name"),
+            {"name": GRIMHOLLOW},
+        ).one()
+        session.execute(
+            text(
+                "UPDATE maker SET impact_rows = 12, impact_moves = 3, impact_bytes = 99, "
+                "impact_as_of = :as_of, impact_vocab_revision = :vocab, "
+                "impact_system_vocab_revision = :system, impact_rule_stamp = :rules, "
+                "impact_facts_fingerprint = :facts WHERE id = :id"
+            ),
+            {
+                "as_of": "2026-02-01T00:00:00+00:00",
+                "vocab": stamps["impact_vocab_revision"],
+                "system": stamps["impact_system_vocab_revision"],
+                "rules": stamps["impact_rule_stamp"],
+                "facts": stamps["impact_facts_fingerprint"],
+                "id": row[0],
+            },
+        )
+        session.commit()
+
+    body = client.get("/curator/vocabulary", headers=headers(client)).json()
+    served = body["makers"][0]["impact"]
+    assert (served["rows"], served["moves"], served["bytes"]) == (12, 3, 99)
+    assert served["computed_at"] == "2026-02-01T00:00:00+00:00"
+    assert served["stale"] is False
+    assert body["impact"]["as_of"] == "2026-02-01T00:00:00+00:00"
+    assert body["impact"]["stale"] is False
+    assert body["impact"]["pending"] == 0
+
+    # A vocabulary edit moves the stamp. The GET still answers, still serves the last
+    # number, and only the flag/date change: the route never recomputes.
+    _add(client, "maker", MOTH)
+    after = client.get("/curator/vocabulary", headers=headers(client)).json()
+    stale_row = next(row for row in after["makers"] if row["canonical_name"] == GRIMHOLLOW)
+    assert stale_row["impact"]["stale"] is True
+    assert stale_row["impact"]["rows"] == 12
+    assert after["impact"]["stale"] is True
+    assert after["impact"]["as_of"] is None
+    assert "vocabulary-changed" in after["impact"]["stale_reasons"]

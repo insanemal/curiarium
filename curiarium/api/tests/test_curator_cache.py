@@ -172,3 +172,99 @@ def test_a_decision_digest_is_order_independent() -> None:
     right = {"a": {"x": 2, "y": 1}, "b": 2}
     assert curator_cache.decision_digest(left) == curator_cache.decision_digest(right)
     assert curator_cache.decision_digest(left) != curator_cache.decision_digest({"a": 1})
+
+
+# --- the facts fingerprint: the fourth impact stamp (Mf-hzk7) ----------------------
+#
+# A stored impact answer is only current while the FACTS it was measured from are the
+# same facts. The fingerprint names that set, and it is memoised per process - so every
+# writer of `curator_measure` must clear the memo. A writer that forgot would let the
+# queue report "computed, current" for an answer measured from facts that no longer
+# exist; this test is that guarantee, one writer per statement.
+
+
+def test_every_curator_measure_writer_clears_the_facts_fingerprint(tmp_path: Path) -> None:
+    from sqlalchemy import text
+    from sqlmodel import Session
+
+    from db import engine
+    from migrations import run_migrations
+
+    run_migrations()
+    with Session(engine) as session:
+        session.execute(text("DELETE FROM curator_measure"))
+        session.execute(text("DELETE FROM curator_archive"))
+        session.commit()
+
+        first = curator_cache.facts_fingerprint(session)
+        assert len(first) == 64
+        assert curator_cache._FACTS_CACHE["fingerprint"] == first, "the accessor memoises"
+
+        # 1. INSERT - a facts row that did not exist.
+        curator_cache.upsert_measure(session, path="a", decision_json='{"kind": "facts"}')
+        session.commit()
+        assert curator_cache._FACTS_CACHE["fingerprint"] is None, "the INSERT branch clears"
+        second = curator_cache.facts_fingerprint(session)
+        assert second != first
+
+        # 2. UPDATE - the same row, decided differently.
+        curator_cache.upsert_measure(session, path="a", decision_digest="d" * 64)
+        session.commit()
+        assert curator_cache._FACTS_CACHE["fingerprint"] is None, "the UPDATE branch clears"
+        third = curator_cache.facts_fingerprint(session)
+        assert third != second
+
+        # 3. The journal append that travels with a measure write in one transaction.
+        curator_cache.append_assessment(
+            session,
+            path="a",
+            stamps=STAMPS,
+            fingerprint_value="fp",
+            decision={"kind": "facts"},
+            digest="e" * 64,
+            decided_at="2026-01-01T00:00:00+00:00",
+            run_id=None,
+        )
+        assert curator_cache._FACTS_CACHE["fingerprint"] is None, "the journal append clears"
+        assert curator_cache.facts_fingerprint(session) == third, "and no fact actually moved"
+
+        # 4. DELETE - a row whose path is gone.
+        assert curator_cache.prune_vanished(session, tmp_path) == 1
+        session.commit()
+        assert curator_cache._FACTS_CACHE["fingerprint"] is None, "the DELETE clears"
+        assert curator_cache.facts_fingerprint(session) != third
+
+
+def test_the_facts_fingerprint_scope_is_the_decided_rows_and_falls_back_to_the_json() -> None:
+    """Exactly the rows the impact pass reads: `decision_json NOT NULL`.
+
+    A stat-walk stub carries no decision, so adding one changes nothing the engine
+    would decide from. A row whose `decision_digest` was never stored still carries a
+    decision, so its JSON text is what the fingerprint folds instead - mutation: skip a
+    NULL digest and a re-decided row keeps a fingerprint that predates it.
+    """
+    from sqlalchemy import text
+    from sqlmodel import Session
+
+    from db import engine
+    from migrations import run_migrations
+
+    run_migrations()
+    with Session(engine) as session:
+        session.execute(text("DELETE FROM curator_measure"))
+        session.commit()
+        curator_cache.upsert_measure(
+            session, path="a", decision_json='{"kind": "facts", "reading": "bundle"}'
+        )
+        session.commit()
+        decided = curator_cache.facts_fingerprint(session)
+
+        curator_cache.upsert_measure(session, path="stub", fingerprint="fp")
+        session.commit()
+        assert curator_cache.facts_fingerprint(session) == decided, "a stub decides nothing"
+
+        curator_cache.upsert_measure(
+            session, path="a", decision_json='{"kind": "facts", "reading": "archive"}'
+        )
+        session.commit()
+        assert curator_cache.facts_fingerprint(session) != decided, "the JSON is the fallback digest"

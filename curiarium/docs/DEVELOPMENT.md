@@ -510,10 +510,11 @@ The rows live in `maker` and `system` (migration 22, seeded with NOTHING) and ar
 owned by `curiarium/api/vocabulary_service.py`: `load`, `revision`, `suggest`, and the
 seven decisions `confirm`/`rename`/`merge`/`split`/`reject`/`add`/`reject_pair`, each
 one an audited batch with a `before`/`after` per row so `undo` is a replay. The review
-queue is `GET /curator/vocabulary` + `.../impact` (a preview computed from CACHED facts,
-marked `hypothetical`, never handed to a pass) + `.../proposals` (pairs of suggested
-names that look like one name, each a QUESTION with both spellings and both witness
-counts) + the three mutating doors.
+queue is `GET /curator/vocabulary` (since `Mf-hzk7` a PAGED SQL read of STORED impact
+numbers — `limit`/`offset`/`total`, `order` in rank/impact/name — plus `.../impact`, the
+one-name preview computed from CACHED facts, marked `hypothetical`, never handed to a
+pass) + `.../proposals` (pairs of suggested names that look like one name, each a
+QUESTION with both spellings and both witness counts) + the three mutating doors.
 
 What stays in the engine, because it is generic LANGUAGE knowledge rather than a
 library's contents: `MAKER_STOPWORDS` (packaging words like `Supported`, `Bonus Set`,
@@ -656,6 +657,36 @@ and every vocabulary/tunables writer invalidates the memo, and the tests prove
 PEEK axis instead, so raising it cannot silently do nothing. A reader-cap edit moves
 `PLACEMENT_RULE_SET_STAMP` and `DOC_READER_VERSION` and not `CURATOR_VERSION`, which
 is the safe direction: a moved stamp can force more recomputation, never less.
+
+**A stored impact number is its own cache, with its own four stamps (`Mf-hzk7`).** The
+`maker` and `system` rows carry what confirming the name would move
+(`impact_rows`/`impact_moves`/`impact_bytes`), when it was measured (`impact_as_of`,
+NULL = never) and the four stamps it was measured under, all appended by migration 23:
+`impact_vocab_revision` (the maker revision, the three decide-time tunables folded in),
+`impact_system_vocab_revision` (a SEPARATE key, because `load()` builds the alias map,
+the rejected set and `system_makers` from BOTH tables), `impact_rule_stamp`
+(`f"{CURATOR_VERSION}:{PLACEMENT_RULE_SET_STAMP}"`) and `impact_facts_fingerprint`
+(a sha256 over the sorted `(path, decision_digest)` pairs of every `curator_measure`
+row carrying a decision). The reader never repairs one: a mismatch serves the last
+number with its `computed_at` and `stale`, and `tests/test_z_vocabulary_scale.py` is
+that rule made executable — it replaces `impact`/`impact_map`/`prepare_impact`/
+`_impact_reference` with functions that raise, pages the queue anyway, then moves a
+stamp and watches `stale` flip with nothing computed.
+
+NO writer recomputes anything itself. The refresh is ONE `vocabulary-impact` operation
+— contribute level, no undo, one step, an integer `cursor` into the work list and a
+`retry_depth` the planner refuses above 1 — submitted by the suggestion run's own step
+body (`_vocabulary_suggest`), by the manual `POST /curator/vocabulary/suggest` route,
+and by every decision and undo (`_refresh_impact` in `routers/curator.py`). When an
+invocation stops on its budget, or finds the stamps moved while it worked,
+`_curator_after_finish` submits the next cursor (or the single retry) exactly the way
+the measure -> suggest chain already does. The step body builds the batch ONCE per
+invocation — levels, baseline decisions, pair index — then processes chunks of 25 rows,
+committing each and yielding the interpreter between them so `/health` is still
+scheduled; every row is stamped with the era captured at the start, so a vocabulary or
+facts move DURING a run is detected and retried once rather than half-applied. A writer
+that moves the vocabulary therefore does NOT re-measure anything and does not block:
+it commits its own rows and asks for the run.
 `RULE_SET_STAMP` is, and remains, an INCOMPLETE digest of the detect decision surface
 - it is NOT "the tables half of `CURATOR_VERSION`", because `rule_set_tables()` also
 holds the reader caps (`DOC_EXTS`, `PDF_MAX_PAGES`, `DOCS_MAX_PER_FOLDER`,

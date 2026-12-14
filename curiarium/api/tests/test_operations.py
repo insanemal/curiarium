@@ -1700,6 +1700,7 @@ def test_a_client_cannot_plan_the_mount_import(client: TestClient) -> None:
         "regenerate-thumbs",
         "curator-measure",
         "vocabulary-suggest",
+        "vocabulary-impact",
     }
 
 
@@ -2027,6 +2028,9 @@ def test_the_workflow_level_table_is_the_owner_rubric() -> None:
         # A suggestion run reads cached rows and upserts `suggested` rows: it
         # removes nothing (Mf-hjl5).
         "vocabulary-suggest": permissions.CONTRIBUTE,
+        # The impact refresh computes a preview and writes only its own derived
+        # columns on this library's vocabulary rows: nothing is removed (Mf-hzk7).
+        "vocabulary-impact": permissions.CONTRIBUTE,
     }
 
 
@@ -2077,6 +2081,7 @@ def test_a_declared_workflow_without_a_planner_yet_resolves_to_contribute() -> N
         "regenerate-thumbs",
         "curator-measure",
         "vocabulary-suggest",
+        "vocabulary-impact",
     }
     for workflow in ("import-folder",):
         assert workflow not in operations_service.WORKFLOWS, (

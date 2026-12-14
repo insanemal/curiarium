@@ -11,14 +11,15 @@ import {
   evidenceKindSentence,
   evidenceSentence,
   groupByStatus,
+  impactMeasuredSentence,
   impactSentence,
+  rangeLine,
   selectAll,
   signpostHint,
-  sortByHint,
-  sortByImpact,
-  sortByName,
   spellingCount,
   spellingSentence,
+  staleNotice,
+  staleReasonWords,
   toggle,
   visibleRows,
 } from "./vocabularyRows";
@@ -49,14 +50,23 @@ function makeRow(overrides: Partial<VocabularyRow> = {}): VocabularyRow {
     maker: null,
     decided_by: null,
     decided_at: null,
-    impact: { kind: "maker", name, rows: 0, moves: 0, bytes: 0 },
+    rank_points: 0,
+    impact: { kind: "maker", name, rows: 0, moves: 0, bytes: 0, computed_at: null, stale: false },
     signpost: makeSignpost(),
     ...overrides,
   };
 }
 
 function withImpact(moves: number, rows = 0, bytes = 0): VocabularyRow["impact"] {
-  return { kind: "maker", name: "Grimhollow Forge", rows, moves, bytes };
+  return {
+    kind: "maker",
+    name: "Grimhollow Forge",
+    rows,
+    moves,
+    bytes,
+    computed_at: null,
+    stale: false,
+  };
 }
 
 function makeList(overrides: Partial<VocabularyList> = {}): VocabularyList {
@@ -65,119 +75,18 @@ function makeList(overrides: Partial<VocabularyList> = {}): VocabularyList {
     makers: [],
     systems: [],
     counts: { suggested: 0, confirmed: 0, rejected: 0 },
+    limit: 100,
+    offset: 0,
+    totals: { makers: 0, systems: 0 },
+    kind_counts: {
+      maker: { suggested: 0, confirmed: 0, rejected: 0 },
+      system: { suggested: 0, confirmed: 0, rejected: 0 },
+    },
+    impact: { as_of: null, stale: false, stale_reasons: [], computed: 0, total: 0, pending: 0 },
+    rank: { stamp: "abc123", computed: 0 },
     ...overrides,
   };
 }
-
-describe("sortByImpact", () => {
-  it("puts the name that would move the most rows first", () => {
-    const rows = [
-      makeRow({ id: 1, name: "Alpha", impact: withImpact(0) }),
-      makeRow({ id: 2, name: "Zulu", impact: withImpact(400) }),
-      makeRow({ id: 3, name: "Mike", impact: withImpact(7) }),
-    ];
-
-    expect(sortByImpact(rows).map(row => row.name)).toEqual(["Zulu", "Mike", "Alpha"]);
-  });
-
-  it("breaks a moves tie on rows, then bytes, then the casefolded name", () => {
-    const rows = [
-      makeRow({ id: 1, name: "b", impact: withImpact(1, 2, 100) }),
-      makeRow({ id: 2, name: "A", impact: withImpact(1, 2, 100) }),
-      makeRow({ id: 3, name: "c", impact: withImpact(1, 2, 900) }),
-      makeRow({ id: 4, name: "d", impact: withImpact(1, 5, 1) }),
-    ];
-
-    expect(sortByImpact(rows).map(row => row.name)).toEqual(["d", "c", "A", "b"]);
-  });
-
-  it("does not reorder the caller's array", () => {
-    const rows = [makeRow({ id: 1, impact: withImpact(0) }), makeRow({ id: 2, impact: withImpact(5) })];
-
-    sortByImpact(rows);
-
-    expect(rows.map(row => row.id)).toEqual([1, 2]);
-  });
-});
-
-describe("sortByName", () => {
-  it("orders alphabetically, casefolded, with the id as the last tie-break", () => {
-    const rows = [
-      makeRow({ id: 3, name: "zeta" }),
-      makeRow({ id: 2, name: "Alpha" }),
-      makeRow({ id: 1, name: "beta" }),
-      makeRow({ id: 4, name: "Alpha" }),
-    ];
-
-    expect(sortByName(rows).map(row => row.id)).toEqual([2, 4, 1, 3]);
-  });
-});
-
-describe("sortByHint", () => {
-  it("puts the higher server score first, whatever the name looks like", () => {
-    const rows = [
-      makeRow({ id: 1, name: "Grimhollow Terrain", signpost: makeSignpost({ points: -3 }) }),
-      makeRow({ id: 2, name: "Grimhollow Forge", signpost: makeSignpost({ points: 0 }) }),
-      makeRow({ id: 3, name: "Kestrel Works", signpost: makeSignpost({ points: 2 }) }),
-    ];
-
-    expect(sortByHint(rows).map(row => row.name)).toEqual([
-      "Kestrel Works",
-      "Grimhollow Forge",
-      "Grimhollow Terrain",
-    ]);
-  });
-
-  it("breaks a points tie on the witness count", () => {
-    const rows = [
-      makeRow({ id: 1, name: "Grimhollow", witness_rows: 1 }),
-      makeRow({ id: 2, name: "Kestrel Works", witness_rows: 9 }),
-      makeRow({ id: 3, name: "MOTH Studios", witness_rows: 4 }),
-    ];
-
-    expect(sortByHint(rows).map(row => row.name)).toEqual([
-      "Kestrel Works",
-      "MOTH Studios",
-      "Grimhollow",
-    ]);
-  });
-
-  it("breaks the next tie on the fewest words, because the shorter name is the likelier maker", () => {
-    const rows = [
-      makeRow({ id: 1, name: "Grimhollow Terrain Works", witness_rows: 2 }),
-      makeRow({ id: 2, name: "Kestrel Works", witness_rows: 2 }),
-      makeRow({ id: 3, name: "Grimhollow", witness_rows: 2 }),
-    ];
-
-    expect(sortByHint(rows).map(row => row.name)).toEqual([
-      "Grimhollow",
-      "Kestrel Works",
-      "Grimhollow Terrain Works",
-    ]);
-  });
-
-  it("ends on the casefolded name, then the id, so the order is total", () => {
-    const rows = [
-      makeRow({ id: 4, name: "Quiet Name" }),
-      makeRow({ id: 2, name: "Quiet Name" }),
-      makeRow({ id: 3, name: "Kestrel Works" }),
-      makeRow({ id: 1, name: "Grimhollow Forge" }),
-    ];
-
-    expect(sortByHint(rows).map(row => row.id)).toEqual([1, 3, 2, 4]);
-  });
-
-  it("does not reorder the caller's array", () => {
-    const rows = [
-      makeRow({ id: 1, signpost: makeSignpost({ points: -3 }) }),
-      makeRow({ id: 2, signpost: makeSignpost({ points: 2 }) }),
-    ];
-
-    sortByHint(rows);
-
-    expect(rows.map(row => row.id)).toEqual([1, 2]);
-  });
-});
 
 describe("impactSentence", () => {
   it("states what confirming the name would propose and move", () => {
@@ -392,15 +301,215 @@ describe("selection", () => {
 });
 
 describe("visibleRows", () => {
-  it("reads the named kind and filters by status", () => {
+  it("reads the named kind and keeps the server's order", () => {
     const list = makeList({
-      makers: [makeRow({ id: 1, status: "suggested" }), makeRow({ id: 2, status: "confirmed" })],
-      systems: [makeRow({ id: 3, kind: "system", status: "suggested" })],
+      makers: [makeRow({ id: 1 }), makeRow({ id: 2 })],
+      systems: [makeRow({ id: 3, kind: "system" })],
     });
 
-    expect(visibleRows(list, "maker", "suggested").map(row => row.id)).toEqual([1]);
-    expect(visibleRows(list, "maker", "confirmed").map(row => row.id)).toEqual([2]);
-    expect(visibleRows(list, "system", "suggested").map(row => row.id)).toEqual([3]);
-    expect(visibleRows(list, "system", "rejected")).toEqual([]);
+    expect(visibleRows(list, "maker").map(row => row.id)).toEqual([1, 2]);
+    expect(visibleRows(list, "system").map(row => row.id)).toEqual([3]);
+  });
+
+  it("does not drop a row whose status differs from the filter", () => {
+    // The route filtered in SQL before serving this page, so a row of another
+    // status here is a row the PAGER counted - hiding it would print "Showing 1–3
+    // of 412" above a table of one row, and the operator would page to the end of
+    // a queue they cannot see. The status is not an argument any more, so this
+    // filter cannot come back by accident.
+    const list = makeList({
+      makers: [
+        makeRow({ id: 1, status: "suggested" }),
+        makeRow({ id: 2, status: "confirmed" }),
+        makeRow({ id: 3, status: "rejected" }),
+      ],
+      totals: { makers: 3, systems: 0 },
+    });
+
+    expect(visibleRows(list, "maker").map(row => row.id)).toEqual([1, 2, 3]);
+    expect(rangeLine(list, "maker").text).toBe("Showing 1\u20133 of 3");
+  });
+});
+
+describe("rangeLine", () => {
+  it("states the range the page actually holds, out of the server's total", () => {
+    const list = makeList({
+      makers: [makeRow({ id: 1 }), makeRow({ id: 2 })],
+      offset: 100,
+      totals: { makers: 1283, systems: 0 },
+    });
+
+    expect(rangeLine(list, "maker")).toEqual({ text: "Showing 101\u2013102 of 1283" });
+  });
+
+  it("counts the served kind only, never both kinds' totals", () => {
+    const list = makeList({
+      systems: [makeRow({ id: 9, kind: "system" })],
+      totals: { makers: 900, systems: 4 },
+    });
+
+    expect(rangeLine(list, "system").text).toBe("Showing 1\u20131 of 4");
+  });
+
+  it("says No entries when the filtered total is zero", () => {
+    // "0–0 of 0" claims a range the table does not have.
+    expect(rangeLine(makeList({ totals: { makers: 0, systems: 0 } }), "maker")).toEqual({
+      text: "No entries",
+    });
+  });
+
+  it("is an en dash with a reason when the page holds no rows but the total is not zero", () => {
+    const list = makeList({ offset: 400, totals: { makers: 12, systems: 0 } });
+
+    expect(rangeLine(list, "maker")).toEqual({
+      text: "\u2013",
+      title: "This page of the queue holds no rows.",
+    });
+  });
+
+  it("is an en dash with a reason before the queue has loaded", () => {
+    expect(rangeLine(null, "maker")).toEqual({
+      text: "\u2013",
+      title: "The range is unknown until the queue loads.",
+    });
+  });
+});
+
+describe("staleNotice", () => {
+  const neverMeasured = makeList({
+    impact: {
+      as_of: null,
+      stale: true,
+      stale_reasons: ["never-computed"],
+      computed: 0,
+      total: 12,
+      pending: 12,
+    },
+  });
+
+  it("says a fresh library has never been measured, and when it will be", () => {
+    expect(staleNotice(neverMeasured)).toBe(
+      "What confirming each name would move has not been measured yet on this library; " +
+        "it is measured after the next suggestion run.",
+    );
+  });
+
+  it("dates a stale queue from the envelope's as_of", () => {
+    const list = makeList({
+      impact: {
+        as_of: "2026-01-02T03:04:05Z",
+        stale: true,
+        stale_reasons: ["vocabulary-changed"],
+        computed: 4,
+        total: 4,
+        pending: 0,
+      },
+    });
+
+    expect(staleNotice(list)).toBe(
+      "What confirming each name would move was last computed at 2026-01-02T03:04:05Z; " +
+        "it refreshes after the next suggestion run.",
+    );
+  });
+
+  it("falls back to the oldest measurement on the page while as_of is null", () => {
+    // A part-measured library sends `as_of: null`, so the sentence quotes the
+    // oldest stamp the rows in front of the operator actually carry.
+    const list = makeList({
+      makers: [
+        makeRow({
+          id: 1,
+          impact: {
+            ...withImpact(1, 1, 10),
+            computed_at: "2026-02-01T00:00:00Z",
+            stale: true,
+          },
+        }),
+        makeRow({
+          id: 2,
+          impact: {
+            ...withImpact(1, 1, 10),
+            computed_at: "2026-01-01T00:00:00Z",
+            stale: true,
+          },
+        }),
+      ],
+      impact: {
+        as_of: null,
+        stale: true,
+        stale_reasons: ["facts-changed"],
+        computed: 2,
+        total: 5,
+        pending: 3,
+      },
+    });
+
+    expect(staleNotice(list)).toContain("was last computed at 2026-01-01T00:00:00Z");
+  });
+
+  it("says nothing when the stored numbers still hold", () => {
+    expect(
+      staleNotice(
+        makeList({
+          impact: {
+            as_of: "2026-01-02T03:04:05Z",
+            stale: false,
+            stale_reasons: [],
+            computed: 4,
+            total: 4,
+            pending: 0,
+          },
+        }),
+      ),
+    ).toBeNull();
+  });
+
+  it("keeps the reason words out of the sentence and puts them in the title", () => {
+    // One line the operator reads, the why one hover away.
+    const sentence = staleNotice(neverMeasured) ?? "";
+    expect(sentence).not.toContain("never-computed");
+    expect(staleReasonWords(neverMeasured.impact.stale_reasons)).toBe(
+      "Why the numbers are not current: nothing has been measured yet.",
+    );
+    expect(staleReasonWords(["vocabulary-changed", "facts-changed"])).toBe(
+      "Why the numbers are not current: the maker vocabulary changed; " +
+        "the library's cached facts changed.",
+    );
+    // An unknown code is shown as itself rather than dropped: a new server reason
+    // must be visible here, not silently missing.
+    expect(staleReasonWords(["gadget-changed"])).toContain("gadget-changed");
+  });
+});
+
+describe("impactMeasuredSentence", () => {
+  it("says nothing about a current measurement", () => {
+    const row = makeRow({
+      impact: {
+        ...withImpact(2, 1, 10),
+        computed_at: "2026-01-02T03:04:05Z",
+        stale: false,
+      },
+    });
+
+    expect(impactMeasuredSentence(row)).toBeNull();
+  });
+
+  it("names a never-measured row rather than dating a measurement nobody took", () => {
+    expect(impactMeasuredSentence(makeRow())).toBe(
+      "Not measured yet: the next suggestion run measures this name.",
+    );
+  });
+
+  it("dates a stale row's last measurement", () => {
+    const row = makeRow({
+      impact: {
+        ...withImpact(2, 1, 10),
+        computed_at: "2026-01-02T03:04:05Z",
+        stale: true,
+      },
+    });
+
+    expect(impactMeasuredSentence(row)).toContain("Last measured ");
+    expect(impactMeasuredSentence(row)).toContain("not current");
   });
 });

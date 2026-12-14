@@ -47,6 +47,7 @@ import library_scan
 import mount_import
 import move_service
 import operations_service
+import placement_service
 import project_create_service
 import project_import
 import project_service
@@ -57,7 +58,16 @@ import vocabulary_service
 import zip_service
 from db import engine
 from file_utils import is_model_path
-from models import Folder, Operation, OperationLock, OperationStep, Project, ProjectAsset
+from models import (
+    Folder,
+    Operation,
+    OperationLock,
+    OperationStep,
+    Project,
+    ProjectAsset,
+    VocabularyMaker,
+    VocabularySystem,
+)
 
 log = logging.getLogger(__name__)
 
@@ -349,8 +359,28 @@ def _step_result(operation_id: str, step_index: int = 0) -> dict:
     return parsed if isinstance(parsed, dict) else {}
 
 
+def _planned_param(operation_id: str, name: str, default):
+    """One value out of an operation's stored plan params (`retry_depth`, here).
+
+    A continuation has to know how many passes a moved stamp has already chained, and
+    the only place that is written down is the plan the row was submitted with. A row
+    with no readable plan answers the default, which is the first pass's depth - the
+    safe direction, because the planner refuses the depth above one rather than
+    spinning.
+    """
+    with Session(engine) as session:
+        operation = session.get(Operation, operation_id)
+    if operation is None or not operation.plan_json:
+        return default
+    try:
+        intent = (json.loads(operation.plan_json) or {}).get("intent") or {}
+    except (TypeError, ValueError):
+        return default
+    return (intent.get("params") or {}).get(name, default)
+
+
 def _curator_after_finish(operation_id: str, workflow: str, target: str, status: str) -> None:
-    """The two server-side triggers: after a scan, and a continuation.
+    """The server-side triggers: after a scan, after a pass, and the impact chain.
 
     Failures are LOGGED, never raised: the operation that just finished is the
     record, and a curator trigger failing must not turn a DONE scan into a FAILED
@@ -388,6 +418,26 @@ def _curator_after_finish(operation_id: str, workflow: str, target: str, status:
             operations_service.submit_vocabulary_suggest(target or "", anchor=operation_id)
         except Exception:
             log.exception("suggestion run after %s was not submitted", operation_id)
+    if workflow == "vocabulary-impact":
+        result = _step_result(operation_id)
+        retry = bool(result.get("retry"))
+        if result.get("exhausted") and not retry:
+            # Every row is measured under stamps that still hold: the run is complete,
+            # and a second delivery would recompute the same numbers.
+            return
+        depth = int(_planned_param(operation_id, "retry_depth", 0) or 0)
+        try:
+            # A moved stamp restarts the list (the numbers it computed are keyed on an
+            # era that is gone), at the next depth - which is exactly why the planner
+            # refuses depth 2: one more pass, then it is reported, never looped. A run
+            # that stopped on its budget or a cancel continues from its own cursor.
+            operations_service.submit_vocabulary_impact(
+                target or "",
+                cursor=0 if retry else int(result.get("cursor") or 0),
+                retry_depth=depth + 1 if retry else depth,
+            )
+        except Exception:
+            log.exception("vocabulary impact continuation after %s was not submitted", operation_id)
 
 
 def _finish(session: Session, operation: Operation, status: str) -> None:
@@ -1111,13 +1161,171 @@ def _vocabulary_suggest(operation_id: str, step_index: int, args: dict) -> dict:
 
     The step result is that dict VERBATIM. The whole-library completion marker is
     written inside `suggest`, not here: a scoped run must not claim the whole library
-    has been looked at.
+    has been looked at. The impact refresh is asked for HERE, because this run is what
+    created the rows nobody has measured yet - and it is a WHOLE-LIBRARY refresh
+    whatever `scope` this run read: the number a queue row shows is a library-wide
+    fact, so a scoped trigger still measures every row (see `_plan_vocabulary_impact`).
     """
     scope = args.get("scope") or ""
     with Session(engine) as session:
-        return vocabulary_service.suggest(
+        result = vocabulary_service.suggest(
             session, audit.runner_context(), scope=scope, actor="system"
         )
+    # The run that just finished is what CREATED the rows whose impact nobody has
+    # computed, so this is the primary trigger for the refresh. It goes through
+    # `submit_vocabulary_impact` like every other server trigger - the same ledger, the
+    # same cancel - never a bespoke thread. A failure here must not fail the step whose
+    # own work is already committed, exactly like the measure -> suggest chain.
+    if should_run():
+        try:
+            operations_service.submit_vocabulary_impact(scope)
+        except Exception:
+            log.exception("vocabulary impact after suggestion run %s was not submitted", operation_id)
+    return result
+
+
+def _yield_to_the_loop() -> None:
+    """Hand the interpreter back to the other request threads (`time.sleep(0)`).
+
+    A GIL hand-off, not a delay: the impact batch's baseline pass is a solid stretch of
+    pure Python, and a single-worker API has to keep answering `/health` while it runs.
+    The hook is passed into `prepare_impact` by the `vocabulary-impact` workflow only;
+    the request path never asks for it.
+    """
+    time.sleep(0)
+
+
+def _cancelled(operation_id: str) -> bool:
+    """Whether a cancel arrived; the same row the dispatcher reads between steps.
+
+    A step that can run for a minute (the impact refresh) checks this BETWEEN chunks -
+    the documented cancel granularity: the step finishes the chunk it is in, commits it
+    and stops. Mutation: check only between steps and a cancel waits for the whole
+    1,283-name list, which from the operator's seat is a hung button.
+    """
+    with Session(engine) as session:
+        operation = session.get(Operation, operation_id)
+    return operation is not None and operation.status in (
+        operations_service.STATUS_CANCELLING,
+        operations_service.STATUS_CANCELLED,
+    )
+
+
+# The two tables an impact refresh walks, in this order, ORDER BY kind, id. The work
+# list is NOT append-only: an INSERT appends (a new row gets a higher id and lands at
+# the END, so a resuming `cursor` offset still addresses the row it named), but a
+# DELETE shifts every id above it down. There are exactly three delete sites: a merge
+# (the rows it absorbed), the undo of a create (the row it added) and the suggestion
+# run's absorb (the rows a new name replaced). A `kind="system"` merge deletes SYSTEM
+# rows and a maker merge deletes maker rows - so either way a revision moves,
+# `impact_system_vocab_revision` or `impact_vocab_revision` - and the very trigger that
+# deleted the rows starts a NEW era whose pass covers every row. A continuation can
+# therefore skip up to as many rows as a merge removed, and those rows belong to an era
+# whose stamps are already stale: the miss is bounded, self-healing at the trigger that
+# caused it, and never served as current.
+_IMPACT_KINDS = ("maker", "system")
+_IMPACT_MODEL = {"maker": VocabularyMaker, "system": VocabularySystem}
+
+
+def _impact_work(session: Session) -> List[tuple]:
+    """The refresh's whole work list: every maker row, then every system row.
+
+    Read ONCE per invocation and carried as `(kind, canonical_name)` pairs, so the
+    cursor is an integer offset into the list this invocation read. It is NOT an
+    append-only list (see `_IMPACT_KINDS`): a merge, the undo of a create or the
+    suggestion run's absorb between two invocations can shift rows down past a cursor,
+    and the era that delete starts re-covers every row. Rejected rows are in it like
+    any other: `placement_service` decides them from the same facts, and a rejected
+    name has an impact answer too (nothing, usually - but computed, never assumed).
+    """
+    work: List[tuple] = []
+    for kind in _IMPACT_KINDS:
+        model = _IMPACT_MODEL[kind]
+        for row in session.exec(select(model).order_by(model.id)).all():
+            work.append((kind, row.canonical_name))
+    return work
+
+
+def _vocabulary_impact(operation_id: str, step_index: int, args: dict) -> dict:
+    """The `vocabulary-impact` step body: store what confirming each name would move.
+
+    The batch is built ONCE per invocation - levels, the baseline decisions and the
+    pair index are per-LIBRARY facts - and reused for both kinds and every chunk. That
+    is Oracle condition 4 and the whole performance story: rebuilding per name is the
+    ~0.23 s/name this ticket deletes, and rebuilding per CHUNK would pay the 5.83 s
+    pair scan fifty times over.
+
+    Every row is written with the five stored columns plus the FOUR STAMPS captured at
+    the START of this invocation, so a vocabulary or facts move DURING the run is
+    detected (`retry`) rather than half-applied: the rows carry the era they were
+    measured in and the next read says stale. The budget clock starts after
+    `prepare_impact` returns, so the setup is not charged to the chunk loop; the
+    constant is a runaway bound, not the expected cost.
+
+    The batch is built UNSCOPED, because the stored number is a LIBRARY-WIDE fact: the
+    queue is library-wide and `impact()`'s `scope` has always meant "the rows
+    considered", never "rows to store". `_impact_work()` already returns every row, so
+    a scoped batch would measure the rows the scope does not hold against an empty
+    affected set and stamp those zeros as today's answer. Mutation: pass the trigger's
+    scope here and every row outside it is served as a fresh, current "moves nothing".
+
+    The result is the cursor the next invocation resumes at, whether the list was
+    finished, and what it cost: `{"cursor", "exhausted", "retry", "computed",
+    "seconds"}`. `_curator_after_finish` reads it to submit the next pass.
+    """
+    cursor = int(args.get("cursor") or 0)
+    retry_depth = int(args.get("retry_depth") or 0)
+    with Session(engine) as session:
+        # The era of THIS invocation. Captured before any row is written: the stamps on
+        # a row are the ones the answer was computed under, not the ones that happen to
+        # hold when the chunk commits.
+        stamps = vocabulary_service.current_stamps(session)
+        # Read once, not per row: `rank_points_for` and `signpost_stamp` both take it,
+        # and two reads could disagree about the lexicon one run used.
+        hints = vocabulary_service.effective_signposts()
+        # Unscoped on purpose: see the docstring. Every row `_impact_work` names below
+        # has to be measured against the same whole-library facts.
+        batch = placement_service.prepare_impact(session, yield_hook=_yield_to_the_loop)
+        work = _impact_work(session)
+    started = time.monotonic()
+    processed = min(cursor, len(work))
+    computed = 0
+    while processed < len(work):
+        chunk = work[processed: processed + operations_service.IMPACT_CHUNK_ROWS]
+        for kind in _IMPACT_KINDS:
+            names = [name for each, name in chunk if each == kind]
+            if not names:
+                continue
+            entries = batch.impact(kind, names)
+            # One transaction per kind per chunk: a crash between chunks leaves whole
+            # chunks written and the cursor naming the next one, never half a chunk.
+            with Session(engine) as session:
+                for entry in entries:
+                    if vocabulary_service.record_impact(
+                        session, kind, entry["name"], entry, stamps, signposts=hints
+                    ):
+                        computed += 1
+                session.commit()
+        processed += len(chunk)
+        if _cancelled(operation_id):
+            break
+        if time.monotonic() - started >= operations_service.IMPACT_STEP_BUDGET_SECONDS:
+            break
+    exhausted = processed >= len(work)
+    with Session(engine) as session:
+        end_stamps = vocabulary_service.current_stamps(session)
+    moved = any(
+        end_stamps[key] != stamps[key] for key in vocabulary_service.IMPACT_STAMP_KEYS
+    )
+    return {
+        "cursor": processed,
+        "exhausted": exhausted,
+        # A move is reported only while a retry is still allowed; at depth 1 the same
+        # sentence would ask for a pass the planner refuses by name.
+        "retry": bool(moved and retry_depth < operations_service.MAX_IMPACT_RETRY_DEPTH),
+        "computed": computed,
+        "seconds": round(time.monotonic() - started, 3),
+    }
 
 
 def _regenerate_thumbs(operation_id: str, step_index: int, args: dict) -> dict:
@@ -1530,6 +1738,8 @@ _STEP_BODIES = {
     "curator-measure": _curator_measure,
     # A suggestion run is the `vocabulary-suggest` workflow's whole write.
     "vocabulary-suggest": _vocabulary_suggest,
+    # The impact refresh is the `vocabulary-impact` workflow's whole write.
+    "vocabulary-impact": _vocabulary_impact,
 }
 
 

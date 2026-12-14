@@ -19,15 +19,27 @@ export type VocabularyEvidence = {
   detail: string;
 };
 
-/** What confirming one name would do to the library. `hypothetical` on a row is
- *  the server saying the numbers were computed for the question, not measured
- *  from a stored pass. */
+/** What confirming one name would do to the library, and how old that number is.
+ *
+ * The number is the LAST MEASUREMENT, never a fresh one: `computed_at` is the
+ * moment the server's impact run wrote it, and `stale` says whether the four
+ * stamps it was measured under (the maker and system vocabularies, the rules, the
+ * cached facts) still match this library. The server never computes one while the
+ * operator waits, so a cold or stale queue serves the previous number with its
+ * age instead of blocking on a whole-library pass.
+ *
+ * `hypothetical` is the server saying the numbers were computed for the question
+ * rather than measured from a stored pass; a stored answer never sets it. */
 export type VocabularyImpact = {
   kind: VocabularyKind;
   name: string;
   rows: number;
   moves: number;
   bytes: number;
+  /** When this number was measured. `null` = never measured on this library. */
+  computed_at: string | null;
+  /** True when the stamps it was measured under no longer match the library. */
+  stale: boolean;
   hypothetical?: boolean;
 };
 
@@ -62,6 +74,11 @@ export type VocabularyRow = {
   status: VocabularyStatus;
   evidence: VocabularyEvidence[];
   witness_rows: number;
+  /** The STORED signpost score, and the value `order=rank` was sorted by. The
+   *  live `signpost` annotation below is a different number on purpose: a lexicon
+   *  edit re-ranks at the next run, so the screen shows the rank the page is
+   *  actually in beside the words this build would score the name with. */
+  rank_points: number;
   maker: string | null;
   decided_by: string | null;
   decided_at: string | null;
@@ -69,11 +86,93 @@ export type VocabularyRow = {
   signpost: VocabularySignpost;
 };
 
+/** One kind's rows per status. The wire model's three fields, named once. */
+export type VocabularyCounts = {
+  suggested: number;
+  confirmed: number;
+  rejected: number;
+};
+
+/** How many rows the CURRENT status and kind filter pages through, per kind.
+ *
+ * The pager's denominator, and NOT `counts`: `counts` is kind-blind and by
+ * status, so a pager built on it would offer pages the filter had emptied. When
+ * the request restricts `kind`, the other total is 0 - that array is not served. */
+export type VocabularyTotals = {
+  makers: number;
+  systems: number;
+};
+
+/** The status counts of EACH kind, whole library and unfiltered by status, so a
+ *  tab's badge and a dialog's one question are asked of one read. */
+export type VocabularyKindCounts = {
+  maker: VocabularyCounts;
+  system: VocabularyCounts;
+};
+
+/** The queue's stored-impact sentence: how current the numbers are, and as of when.
+ *
+ * `total` is every row of the served kind(s) whatever its status, `computed` is
+ * how many of those carry all four current stamps, and `pending = total - computed`
+ * is what the next run has left to do. `as_of` is the MINIMUM measurement time
+ * across that scope and is `null` while `computed < total`: a minimum over a mix of
+ * measurements describes none of them, so the banner says "not current" rather
+ * than quoting a date nobody measured. `stale_reasons` names why, in the server's
+ * closed codes (`never-computed`, `vocabulary-changed`,
+ * `system-vocabulary-changed`, `rules-changed`, `facts-changed`). */
+export type VocabularyImpactStatus = {
+  as_of: string | null;
+  stale: boolean;
+  stale_reasons: string[];
+  computed: number;
+  total: number;
+  pending: number;
+};
+
+/** Which lexicon the stored ranks belong to, and how many rows carry it. Below
+ *  the whole served scope, `order=rank` serves the documented witness fallback and
+ *  the screen can say the next suggestion run will re-rank the queue. */
+export type VocabularyRankStatus = {
+  stamp: string;
+  computed: number;
+};
+
+/** The three orders the route accepts, and the only ones it will sort by. */
+export type VocabularyOrder = "rank" | "impact" | "name";
+
+/** What one page of the queue asks for. Every field is optional here because the
+ *  route defaults all five; `fetchVocabulary` sends only what it is given. */
+export type VocabularyQuery = {
+  kind?: VocabularyKind;
+  status?: VocabularyStatus;
+  order?: VocabularyOrder;
+  limit?: number;
+  offset?: number;
+};
+
+/**
+ * One PAGE of the queue, with the counts and stamps that frame it.
+ *
+ * Every field is REQUIRED, deliberately: a fixture that forgets one must fail
+ * loudly rather than render an empty pager or a silent "current".
+ *
+ * `counts` is kind-blind and by status (what the tabs have always read);
+ * `kind_counts` splits it per kind (what one tab's badge and `PlaceDialog`'s "is
+ * there a confirmed maker" ask); `totals` is the pager's denominator. `impact` and
+ * `rank` are the two one-line sentences about the stored numbers, and
+ * `limit`/`offset` echo the window this answer was cut with.
+ */
 export type VocabularyList = {
   revision: string;
   makers: VocabularyRow[];
   systems: VocabularyRow[];
-  counts: { suggested: number; confirmed: number; rejected: number };
+  counts: VocabularyCounts;
+  limit: number;
+  offset: number;
+  totals: VocabularyTotals;
+  kind_counts: VocabularyKindCounts;
+  impact: VocabularyImpactStatus;
+  rank: VocabularyRankStatus;
   /** The last completed whole-library suggestion pass, or null before one.
    *  Optional while older servers and cached fixtures predate the marker. */
   suggestion_run?: { completed_at: string } | null;
@@ -148,9 +247,24 @@ export type VocabularyUndoResult = {
   skipped: { id: number; reason: string }[];
 };
 
-/** The whole queue: both kinds and the counts a tab's badge reads. */
-export async function fetchVocabulary(): Promise<VocabularyList> {
-  const res = await fetch(`${apiBase()}/curator/vocabulary`, { headers: authHeaders() });
+/**
+ * One page of the queue, plus the counts and stamps that frame it.
+ *
+ * The query string carries ONLY the fields that were given: the route defaults
+ * every one of them, so a `limit=undefined` would be this client inventing a
+ * request the caller never made (and the server answering a 422 for it).
+ */
+export async function fetchVocabulary(query: VocabularyQuery = {}): Promise<VocabularyList> {
+  const params = new URLSearchParams();
+  if (query.kind !== undefined) params.set("kind", query.kind);
+  if (query.status !== undefined) params.set("status", query.status);
+  if (query.order !== undefined) params.set("order", query.order);
+  if (query.limit !== undefined) params.set("limit", String(query.limit));
+  if (query.offset !== undefined) params.set("offset", String(query.offset));
+  const search = params.toString();
+  const res = await fetch(`${apiBase()}/curator/vocabulary${search === "" ? "" : `?${search}`}`, {
+    headers: authHeaders(),
+  });
   assertOk(res, "Failed to load the vocabulary queue");
   return res.json();
 }

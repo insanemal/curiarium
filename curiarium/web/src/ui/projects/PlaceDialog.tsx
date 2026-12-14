@@ -59,9 +59,16 @@ const PREFLIGHT_FALLBACK = "Failed to load the vocabulary queue";
 
 /** Whether this library has a maker placement can move files under. Confirmed
  *  MAKERS only: a confirmed system names a folder shape, not a maker folder, and
- *  a suggested maker is exactly the decision the server is not allowed to take. */
+ *  a suggested maker is exactly the decision the server is not allowed to take.
+ *
+ *  The answer comes from `kind_counts`, the server's own per-kind tally, and NOT
+ *  from `list.makers.some(...)`: the read asks for ONE row of one kind, so the page
+ *  it gets back cannot answer "is there a confirmed maker" by inspection - an empty
+ *  `makers` array is a one-row page that happened to be empty, not a library with
+ *  no makers.
+ */
 function hasConfirmedMaker(list: VocabularyList): boolean {
-  return list.makers.some(row => row.status === "confirmed");
+  return list.kind_counts.maker.confirmed > 0;
 }
 
 export default function PlaceDialog({ target, canContribute, onClose }: Props): ReactElement {
@@ -76,7 +83,10 @@ export default function PlaceDialog({ target, canContribute, onClose }: Props): 
     if (!canContribute) return undefined;
     let live = true;
     setPreflight({ state: "reading" });
-    void fetchVocabulary()
+    // The narrow question: the cheapest request that answers it. One kind and one
+    // status, so the pager's totals are that kind's confirmed count, and one row,
+    // because nothing here reads a row - only `kind_counts.maker.confirmed`.
+    void fetchVocabulary({ kind: "maker", status: "confirmed", limit: 1 })
       .then(list => {
         if (!live) return;
         setPreflight({ state: hasConfirmedMaker(list) ? "confirmed" : "none" });

@@ -290,12 +290,23 @@
     "type": "object"
   },
   "VocabularyImpactEntryOut": {
-    "description": "What confirming one name would change, computed from cached facts only.",
+    "description": "What confirming one name would change, and when that number was last measured.\n\nThe number is the LAST MEASUREMENT, never a fresh one: `computed_at` is the moment\nthe `vocabulary-impact` run wrote it and `stale` says whether its four stamps still\nmatch this library. The route never computes while the operator waits, so a cold or\nstale queue serves the previous number with its age rather than blocking.",
     "properties": {
       "bytes": {
         "default": 0,
         "title": "Bytes",
         "type": "integer"
+      },
+      "computed_at": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Computed At"
       },
       "hypothetical": {
         "default": false,
@@ -319,6 +330,11 @@
         "default": 0,
         "title": "Rows",
         "type": "integer"
+      },
+      "stale": {
+        "default": false,
+        "title": "Stale",
+        "type": "boolean"
       }
     },
     "required": [
@@ -347,10 +363,84 @@
     "title": "VocabularyImpactOut",
     "type": "object"
   },
+  "VocabularyImpactStatusOut": {
+    "description": "The queue's stored-impact sentence: how current the numbers are, and as of when.\n\n`total` is every row of the served kind(s) whatever its status (the refresh computes\na rejected row like any other), `computed` is how many of those carry all four\ncurrent stamps, and `pending = total - computed` is what the next run has left to do.\n`as_of` is the MINIMUM measurement time across that scope and is `null` while\n`computed < total` - a minimum over a mix of measurements describes none of them, so\nthe sentence says \"not current\" instead of quoting a date nobody measured.\n`stale_reasons` names why, in the closed codes `never-computed`,\n`vocabulary-changed`, `system-vocabulary-changed`, `rules-changed`, `facts-changed`.",
+    "properties": {
+      "as_of": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "As Of"
+      },
+      "computed": {
+        "default": 0,
+        "title": "Computed",
+        "type": "integer"
+      },
+      "pending": {
+        "default": 0,
+        "title": "Pending",
+        "type": "integer"
+      },
+      "stale": {
+        "default": false,
+        "title": "Stale",
+        "type": "boolean"
+      },
+      "stale_reasons": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "title": "Stale Reasons",
+        "type": "array"
+      },
+      "total": {
+        "default": 0,
+        "title": "Total",
+        "type": "integer"
+      }
+    },
+    "title": "VocabularyImpactStatusOut",
+    "type": "object"
+  },
+  "VocabularyKindCountsOut": {
+    "description": "The status counts of EACH kind, so a tab badge and a dialog share one read.",
+    "properties": {
+      "maker": {
+        "$ref": "#/components/schemas/VocabularyCountsOut"
+      },
+      "system": {
+        "$ref": "#/components/schemas/VocabularyCountsOut"
+      }
+    },
+    "required": [
+      "maker",
+      "system"
+    ],
+    "title": "VocabularyKindCountsOut",
+    "type": "object"
+  },
   "VocabularyListOut": {
+    "description": "One PAGE of the review queue, with the counts and stamps that frame it.\n\nEvery field is REQUIRED, deliberately: a fixture (or a client) that forgets one\nshould fail loudly rather than render an empty pager or a silent \"current\".\n\n`counts` is kind-blind and by status (what the tabs have always read); `kind_counts`\nsplits it per kind (what one tab's badge and `PlaceDialog`'s \"is there a confirmed\nmaker\" ask); `totals` is the pager's denominator - the rows the CURRENT status and\nkind filter pages through. `impact`/`rank` are the two one-line sentences about the\nstored numbers: how many rows are current, as of when, and which lexicon the ranks\nbelong to. `limit`/`offset` echo the window the answer was cut with.\n\nThere is no `impact` computation behind this model: `makers`/`systems` carry the last\nstored numbers with `computed_at` and `stale`, so the queue opens in the time a page\nof SQL takes.",
     "properties": {
       "counts": {
         "$ref": "#/components/schemas/VocabularyCountsOut"
+      },
+      "impact": {
+        "$ref": "#/components/schemas/VocabularyImpactStatusOut"
+      },
+      "kind_counts": {
+        "$ref": "#/components/schemas/VocabularyKindCountsOut"
+      },
+      "limit": {
+        "title": "Limit",
+        "type": "integer"
       },
       "makers": {
         "default": [],
@@ -359,6 +449,13 @@
         },
         "title": "Makers",
         "type": "array"
+      },
+      "offset": {
+        "title": "Offset",
+        "type": "integer"
+      },
+      "rank": {
+        "$ref": "#/components/schemas/VocabularyRankStatusOut"
       },
       "revision": {
         "title": "Revision",
@@ -381,11 +478,20 @@
         },
         "title": "Systems",
         "type": "array"
+      },
+      "totals": {
+        "$ref": "#/components/schemas/VocabularyTotalsOut"
       }
     },
     "required": [
       "revision",
-      "counts"
+      "counts",
+      "limit",
+      "offset",
+      "totals",
+      "kind_counts",
+      "impact",
+      "rank"
     ],
     "title": "VocabularyListOut",
     "type": "object"
@@ -495,6 +601,25 @@
     "title": "VocabularyProposalsOut",
     "type": "object"
   },
+  "VocabularyRankStatusOut": {
+    "description": "Which lexicon the stored ranks belong to, and how many rows carry it.\n\n`stamp` is a digest of the EFFECTIVE word list (`positive` + `negative`, sorted).\n`computed` counts rows whose stored `rank_stamp` is that digest; below the whole\nserved scope, `order=rank` serves the documented witness fallback and the screen can\nsay the next suggestion run will re-rank the queue.",
+    "properties": {
+      "computed": {
+        "default": 0,
+        "title": "Computed",
+        "type": "integer"
+      },
+      "stamp": {
+        "title": "Stamp",
+        "type": "string"
+      }
+    },
+    "required": [
+      "stamp"
+    ],
+    "title": "VocabularyRankStatusOut",
+    "type": "object"
+  },
   "VocabularyRowOut": {
     "properties": {
       "aliases": {
@@ -564,6 +689,11 @@
       "name": {
         "title": "Name",
         "type": "string"
+      },
+      "rank_points": {
+        "default": 0,
+        "title": "Rank Points",
+        "type": "integer"
       },
       "signpost": {
         "$ref": "#/components/schemas/VocabularySignpostOut"
@@ -687,6 +817,23 @@
       "completed_at"
     ],
     "title": "VocabularySuggestionRunOut",
+    "type": "object"
+  },
+  "VocabularyTotalsOut": {
+    "description": "How many rows the current filter pages through, per kind.\n\nThe pager's denominator, and NOT `counts`: `counts` is kind-blind and by status, and\na pager built on it would offer pages the filter had emptied. When the request\nrestricts `kind`, the other total is 0 - that array is not being served.",
+    "properties": {
+      "makers": {
+        "default": 0,
+        "title": "Makers",
+        "type": "integer"
+      },
+      "systems": {
+        "default": 0,
+        "title": "Systems",
+        "type": "integer"
+      }
+    },
+    "title": "VocabularyTotalsOut",
     "type": "object"
   },
   "VocabularyUndoIn": {

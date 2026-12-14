@@ -18,6 +18,15 @@ vi.mock("../../lib/api/operations", async importOriginal => ({
   listOperations: operationsApi.listOperations,
 }));
 
+// The self-loading entry point owns the hook, so the domain module's read is the
+// one seam that shows what the queue ASKS for: the page, the filter and the order
+// are all request fields now, and nothing on this screen re-derives them.
+const vocabularyApi = vi.hoisted(() => ({ fetchVocabulary: vi.fn() }));
+vi.mock("../../lib/api/vocabulary", async importOriginal => ({
+  ...(await importOriginal<typeof import("../../lib/api/vocabulary")>()),
+  fetchVocabulary: vocabularyApi.fetchVocabulary,
+}));
+
 import type { OperationPlan } from "../../lib/api/operations";
 import type {
   VocabularyList,
@@ -25,7 +34,7 @@ import type {
   VocabularySignpost,
 } from "../../lib/api/vocabulary";
 import VocabularyReviewView from "./VocabularyReviewView";
-import type { VocabularyState } from "./useVocabulary";
+import { DEFAULT_VOCABULARY_QUERY, type VocabularyState } from "./useVocabulary";
 
 function makeSignpost(overrides: Partial<VocabularySignpost> = {}): VocabularySignpost {
   return {
@@ -50,21 +59,45 @@ function makeRow(overrides: Partial<VocabularyRow> = {}): VocabularyRow {
     status: "suggested",
     evidence: [{ kind: "folder", where: "Models/Forge", detail: "" }],
     witness_rows: 2,
+    rank_points: 0,
     maker: null,
     decided_by: null,
     decided_at: null,
-    impact: { kind: "maker", name, rows: 2, moves: 3, bytes: 2048 },
+    impact: {
+      kind: "maker",
+      name,
+      rows: 2,
+      moves: 3,
+      bytes: 2048,
+      computed_at: null,
+      stale: false,
+    },
     signpost: makeSignpost(),
     ...overrides,
   };
 }
 
+function counts(suggested = 0, confirmed = 0, rejected = 0) {
+  return { suggested, confirmed, rejected };
+}
+
+/** The page the server served: rows already in the served order, the window echoed,
+ *  and the counts that frame it. Nothing in the view sorts or filters these. */
 const MAKERS = [
   makeRow({ id: 1, name: "Grimhollow Forge" }),
   makeRow({
     id: 2,
     name: "Kestrel Works",
-    impact: { kind: "maker", name: "Kestrel Works", rows: 0, moves: 0, bytes: 0 },
+    rank_points: 2,
+    impact: {
+      kind: "maker",
+      name: "Kestrel Works",
+      rows: 0,
+      moves: 0,
+      bytes: 0,
+      computed_at: null,
+      stale: false,
+    },
     signpost: makeSignpost({ points: 2, ends_with: "works" }),
   }),
 ];
@@ -80,17 +113,33 @@ const LIST: VocabularyList = {
       evidence: [{ kind: "document", where: "readme.txt", detail: "" }],
     }),
   ],
-  counts: { suggested: 3, confirmed: 0, rejected: 0 },
+  counts: counts(3, 0, 0),
+  limit: 100,
+  offset: 0,
+  totals: { makers: 2, systems: 1 },
+  kind_counts: { maker: counts(2, 0, 0), system: counts(1, 0, 0) },
+  impact: {
+    as_of: "2026-01-01T00:00:00Z",
+    stale: false,
+    stale_reasons: [],
+    computed: 3,
+    total: 3,
+    pending: 0,
+  },
+  rank: { stamp: "rank-1", computed: 3 },
 };
 
 function emptyList(completedAt: string | null): VocabularyList {
   return {
-    revision: "r1",
+    ...LIST,
     makers: [],
     systems: [],
-    counts: { suggested: 0, confirmed: 0, rejected: 0 },
+    counts: counts(),
+    totals: { makers: 0, systems: 0 },
+    kind_counts: { maker: counts(), system: counts() },
+    impact: { as_of: null, stale: false, stale_reasons: [], computed: 0, total: 0, pending: 0 },
     suggestion_run: completedAt === null ? null : { completed_at: completedAt },
-  } as VocabularyList;
+  };
 }
 
 const SUGGESTION_PLAN: OperationPlan = {
@@ -119,6 +168,7 @@ const SUGGESTION_PLAN: OperationPlan = {
 function makeState(overrides: Partial<VocabularyState> = {}): VocabularyState {
   return {
     list: LIST,
+    query: DEFAULT_VOCABULARY_QUERY,
     loading: false,
     refreshing: false,
     error: null,
@@ -128,6 +178,7 @@ function makeState(overrides: Partial<VocabularyState> = {}): VocabularyState {
     undoResult: null,
     lastRefreshedAt: null,
     refresh: vi.fn(async () => {}),
+    setQuery: vi.fn(),
     decide: vi.fn(async () => true),
     undo: vi.fn(async () => true),
     ...overrides,
@@ -136,6 +187,18 @@ function makeState(overrides: Partial<VocabularyState> = {}): VocabularyState {
 
 function renderView(state: VocabularyState = makeState(), canContribute = true) {
   return render(<VocabularyReviewView state={state} canContribute={canContribute} />);
+}
+
+/** The pager's range sentence, as printed. */
+function rangeLineText(): string {
+  return document.querySelector("[data-vocabulary-pager] span")?.textContent ?? "";
+}
+
+/** One pager button, by its label. */
+function pagerButton(name: "Previous" | "Next"): HTMLButtonElement {
+  const pager = document.querySelector("[data-vocabulary-pager]");
+  if (!pager) throw new Error("no pager");
+  return within(pager as HTMLElement).getByRole("button", { name }) as HTMLButtonElement;
 }
 
 function row(name: string): HTMLElement {
@@ -173,6 +236,7 @@ afterEach(() => {
  * about the QUEUE, so an empty pair list is the whole answer it needs.
  */
 beforeEach(() => {
+  vocabularyApi.fetchVocabulary.mockReset();
   operationsApi.planOperation.mockReset();
   operationsApi.submitOperation.mockReset();
   operationsApi.getOperation.mockReset();
@@ -200,31 +264,50 @@ describe("VocabularyReviewView", () => {
     expect(container.querySelector(".review-queue-count")?.textContent).toBe("3 awaiting");
   });
 
-  it("defaults a suggested row's order to Rank and shows its hint", () => {
+  /** The Name column, in the order the table prints it. */
+  function shownNames(): Array<string | null> {
+    return Array.from(document.querySelectorAll("[data-vocabulary-row] .n")).map(
+      node => node.textContent,
+    );
+  }
+
+  it("defaults the order to Rank, prints the served order, and shows the stored rank", () => {
     renderView();
 
-    // Rank is the SUGGESTED tab's default: its score, not impact, decides which
-    // name the operator reads first, and the hint says why in English.
+    // Rank is the SUGGESTED tab's default, and the page arrives already in it:
+    // Grimhollow (0 points) is served before Kestrel (2 points), which a client
+    // sort would reverse. Printing that order untouched is the assertion - the
+    // server sorted and windowed the page, and re-sorting a page here could only
+    // reorder the hundred rows this screen happens to hold.
     const order = screen.getByRole("radiogroup", { name: "Order" });
     expect(within(order).getByRole("radio", { name: "Rank" }).getAttribute("aria-checked")).toBe(
       "true",
     );
-    const names = Array.from(document.querySelectorAll("[data-vocabulary-row] .n")).map(
-      node => node.textContent,
-    );
-    expect(names).toEqual(["Kestrel Works", "Grimhollow Forge"]);
+    expect(shownNames()).toEqual(["Grimhollow Forge", "Kestrel Works"]);
+    // The rank printed is the STORED value the page was sorted by, and the words
+    // beside it stay the live annotation.
+    expect(
+      within(row("Kestrel Works")).getByText("Rank 2").getAttribute("data-vocabulary-rank"),
+    ).toBe("2");
     expect(within(row("Kestrel Works")).getByText('ends in "works" (+2).')).toBeTruthy();
+    expect(within(row("Grimhollow Forge")).getByText("Rank 0")).toBeTruthy();
   });
 
-  it("orders rows by the impact a decision would have once Impact is chosen", () => {
-    renderView();
-
+  it("drives the request order from the control instead of re-sorting the page", () => {
+    // Impact and Name are the server's orders: the control sets `order` on the
+    // request, the answer comes back sorted and windowed, and the rows keep the
+    // order they were served in.
+    const impact = makeState();
+    const { unmount } = renderView(impact);
     fireEvent.click(screen.getByRole("radio", { name: "Impact" }));
+    expect(impact.setQuery).toHaveBeenCalledWith({ order: "impact" });
+    expect(shownNames()).toEqual(["Grimhollow Forge", "Kestrel Works"]);
+    unmount();
 
-    const names = Array.from(document.querySelectorAll("[data-vocabulary-row] .n")).map(
-      node => node.textContent,
-    );
-    expect(names).toEqual(["Grimhollow Forge", "Kestrel Works"]);
+    const byName = makeState();
+    renderView(byName);
+    fireEvent.click(screen.getByRole("radio", { name: "Name" }));
+    expect(byName.setQuery).toHaveBeenCalledWith({ order: "name" });
   });
 
   it("shows the evidence and impact sentences on each row", () => {
@@ -373,13 +456,23 @@ describe("VocabularyReviewView", () => {
     });
   });
 
-  it("switches to the systems kind", () => {
-    renderView();
+  it("asks the server for the other kind, with that kind's own count on the tab", () => {
+    const state = makeState();
+    renderView(state);
 
-    fireEvent.click(screen.getByRole("radio", { name: "Systems" }));
+    // The tab's badge is that kind's waiting count from `kind_counts`, so the two
+    // tabs' pills add up to the header's kind-blind pill.
+    fireEvent.click(screen.getByRole("radio", { name: "Systems: 1" }));
+
+    expect(state.setQuery).toHaveBeenCalledWith({ kind: "system" });
+  });
+
+  it("renders the served page of whichever kind was asked for", () => {
+    renderView(makeState({ query: { ...DEFAULT_VOCABULARY_QUERY, kind: "system" } }));
 
     expect(screen.getByText("Forge MK2")).toBeTruthy();
     expect(screen.queryByText("Grimhollow Forge")).toBeNull();
+    expect(rangeLineText()).toBe("Showing 1\u20131 of 1");
   });
 
   it("gives a viewer no decision controls", () => {
@@ -396,7 +489,7 @@ describe("VocabularyReviewView", () => {
 
   it("shows how many spellings a name already covers in the Name cell", () => {
     const list: VocabularyList = {
-      revision: "r1",
+      ...LIST,
       makers: [
         makeRow({
           id: 7,
@@ -406,7 +499,9 @@ describe("VocabularyReviewView", () => {
         }),
       ],
       systems: [],
-      counts: { suggested: 1, confirmed: 0, rejected: 0 },
+      counts: counts(1, 0, 0),
+      totals: { makers: 1, systems: 0 },
+      kind_counts: { maker: counts(1, 0, 0), system: counts() },
     };
     renderView(makeState({ list }));
 
@@ -414,13 +509,27 @@ describe("VocabularyReviewView", () => {
   });
 
   it("mounts the possible-duplicates panel on the suggested tab only", () => {
-    renderView();
-
+    const { unmount } = render(<VocabularyReviewView state={makeState()} canContribute />);
     expect(screen.getByRole("region", { name: "Possible duplicate names" })).toBeTruthy();
+    unmount();
+
+    render(
+      <VocabularyReviewView
+        state={makeState({ query: { ...DEFAULT_VOCABULARY_QUERY, status: "confirmed" } })}
+        canContribute
+      />,
+    );
+
+    expect(screen.queryByRole("region", { name: "Possible duplicate names" })).toBeNull();
+  });
+
+  it("drives the request status from the control", () => {
+    const state = makeState();
+    renderView(state);
 
     fireEvent.click(screen.getByRole("radio", { name: "Confirmed" }));
 
-    expect(screen.queryByRole("region", { name: "Possible duplicate names" })).toBeNull();
+    expect(state.setQuery).toHaveBeenCalledWith({ status: "confirmed" });
   });
 
   it("says a failed decision out loud without blaming the rows", () => {
@@ -500,14 +609,246 @@ describe("VocabularyReviewView", () => {
     expect(operationsApi.listOperations).not.toHaveBeenCalled();
   });
 
-  it("counts the currently waiting rows rather than an operation's added count", () => {
-    const list = {
+  it("takes the awaiting pill from the per-kind counts, never from counts.suggested", () => {
+    // The two numbers are made to DISAGREE, because that is the case the old
+    // `counts.suggested` read got wrong: a page cannot count a library, and the
+    // kind-blind `counts` tally is a second answer that drifts. The pill is the sum
+    // of the two per-kind suggested counts - what the tabs' pagers add up to - so
+    // the tab pills above it and the pill itself are one arithmetic.
+    const list: VocabularyList = {
       ...LIST,
-      counts: { ...LIST.counts, suggested: 41 },
+      counts: counts(41, 0, 0),
+      kind_counts: { maker: counts(2, 0, 0), system: counts(1, 0, 0) },
       suggestion_run: { completed_at: "2026-01-01T00:00:00Z" },
-    } as VocabularyList;
+    };
     const { container } = renderView(makeState({ list }));
 
     expect(container.querySelector(".review-queue-count")?.textContent).toBe("3 awaiting");
+    expect(screen.getByRole("radio", { name: "Makers: 2" })).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "Systems: 1" })).toBeTruthy();
+  });
+
+  it("states the range it holds from the server's total", () => {
+    // 100 rows of 1,283, starting at page two: the sentence is the WINDOW plus the
+    // server's `totals.makers`, never a recount of the rows in hand.
+    const list: VocabularyList = {
+      ...LIST,
+      makers: Array.from({ length: 100 }, (_unused, index) =>
+        makeRow({ id: index + 101, name: `Maker ${index + 101}` }),
+      ),
+      offset: 100,
+      totals: { makers: 1283, systems: 0 },
+    };
+    renderView(makeState({ list }));
+
+    expect(rangeLineText()).toBe("Showing 101\u2013200 of 1283");
+  });
+
+  it("says No entries rather than claiming a range of zero", () => {
+    renderView(makeState({ list: emptyList("2026-01-01T00:00:00Z") }));
+
+    expect(rangeLineText()).toBe("No entries");
+    expect(screen.queryByText(/Showing/)).toBeNull();
+  });
+
+  it("pages with the server's window, and the ends say which end they are", () => {
+    const rows100 = Array.from({ length: 100 }, (_unused, index) =>
+      makeRow({ id: index + 1, name: `Maker ${index + 1}` }),
+    );
+    const first = makeState({ list: { ...LIST, makers: rows100, totals: { makers: 420, systems: 0 } } });
+    const { unmount } = renderView(first);
+
+    expect(pagerButton("Previous").disabled).toBe(true);
+    expect(pagerButton("Previous").getAttribute("title")).toContain("This is the first page.");
+    fireEvent.click(pagerButton("Next"));
+    expect(first.setQuery).toHaveBeenCalledWith({ offset: 100 });
+    unmount();
+
+    // Page two of three: both controls act, and the next page's offset is the
+    // served offset plus the SERVED limit.
+    const second = makeState({
+      list: { ...LIST, makers: rows100, offset: 100, totals: { makers: 420, systems: 0 } },
+    });
+    const mounted = renderView(second);
+    fireEvent.click(pagerButton("Next"));
+    expect(second.setQuery).toHaveBeenCalledWith({ offset: 200 });
+    fireEvent.click(pagerButton("Previous"));
+    expect(second.setQuery).toHaveBeenCalledWith({ offset: 0 });
+    mounted.unmount();
+
+    // The last page disables Next: `offset + rows.length >= total`.
+    renderView(
+      makeState({
+        list: { ...LIST, makers: rows100, offset: 400, totals: { makers: 420, systems: 0 } },
+      }),
+    );
+    expect(pagerButton("Next").disabled).toBe(true);
+    expect(pagerButton("Next").getAttribute("title")).toContain("This is the last page.");
+  });
+
+  it("says a library has never been measured, in the never-measured voice", () => {
+    const list: VocabularyList = {
+      ...LIST,
+      impact: {
+        as_of: null,
+        stale: true,
+        stale_reasons: ["never-computed"],
+        computed: 0,
+        total: 3,
+        pending: 3,
+      },
+    };
+    renderView(makeState({ list }));
+
+    const banner = document.querySelector("[data-vocabulary-stale]");
+    expect(banner?.textContent).toBe(
+      "What confirming each name would move has not been measured yet on this library; " +
+        "it is measured after the next suggestion run.",
+    );
+    // The reason is the title, so the banner stays one line.
+    expect(banner?.getAttribute("title")).toContain("nothing has been measured yet");
+  });
+
+  it("dates the banner when the numbers were measured and have since moved", () => {
+    const list: VocabularyList = {
+      ...LIST,
+      impact: {
+        as_of: "2026-01-02T03:04:05Z",
+        stale: true,
+        stale_reasons: ["vocabulary-changed", "facts-changed"],
+        computed: 3,
+        total: 3,
+        pending: 0,
+      },
+    };
+    renderView(makeState({ list }));
+
+    const banner = document.querySelector("[data-vocabulary-stale]");
+    expect(banner?.textContent).toBe(
+      "What confirming each name would move was last computed at 2026-01-02T03:04:05Z; " +
+        "it refreshes after the next suggestion run.",
+    );
+    expect(banner?.getAttribute("title")).toContain("the maker vocabulary changed");
+  });
+
+  it("shows no stale banner while the stored numbers hold", () => {
+    renderView();
+
+    expect(document.querySelector("[data-vocabulary-stale]")).toBeNull();
+  });
+
+  it("prints no rank under the two orders that are not rank", () => {
+    // Under Name or Impact the page is not in rank order, so a score beside the
+    // name would read as the order it is in. The live words stay either way.
+    renderView(makeState({ query: { ...DEFAULT_VOCABULARY_QUERY, order: "name" } }));
+
+    expect(document.querySelector("[data-vocabulary-rank]")).toBeNull();
+    expect(shownNames()).toEqual(["Grimhollow Forge", "Kestrel Works"]);
+    expect(document.querySelector("[data-vocabulary-hint]")?.textContent).toBe(
+      "No signpost either way.",
+    );
+  });
+
+  it("prints no rank on a rank-ordered page the server could not sort by rank", () => {
+    // A migrated install carries no `rank_stamp`, so the route serves the 022
+    // witness fallback and orders by `witness_rows` while `order` still reads
+    // "rank". `rank.computed` is the wire's own count of stamped rows, and zero of
+    // them is the false state this gate names: `Rank 0` beside a witness-sorted
+    // page is a rank the page was never in.
+    const list: VocabularyList = { ...LIST, rank: { stamp: "", computed: 0 } };
+    renderView(makeState({ list }));
+
+    expect(document.querySelector("[data-vocabulary-rank]")).toBeNull();
+    expect(shownNames()).toEqual(["Grimhollow Forge", "Kestrel Works"]);
+  });
+
+  it("prints the stored rank once the rows carry stamps", () => {
+    // The other side of the same gate: stamped rows mean the page really was
+    // sorted by the stored score, so the score is the order and belongs on screen.
+    const list: VocabularyList = { ...LIST, rank: { stamp: "rank-1", computed: 3 } };
+    renderView(makeState({ list }));
+
+    expect(
+      within(row("Kestrel Works")).getByText("Rank 2").getAttribute("data-vocabulary-rank"),
+    ).toBe("2");
+  });
+
+  it("keeps a stale row's stored number on screen with the moment it was measured", () => {
+    // The impact cell prints a STORED measurement, so it must say when: a number
+    // with no age reads as a promise.
+    const list: VocabularyList = {
+      ...LIST,
+      makers: [
+        makeRow({
+          id: 1,
+          name: "Grimhollow Forge",
+          impact: {
+            kind: "maker",
+            name: "Grimhollow Forge",
+            rows: 7,
+            moves: 12,
+            bytes: 2048,
+            computed_at: "2026-01-02T03:04:05Z",
+            stale: true,
+          },
+        }),
+        makeRow({ id: 2, name: "Kestrel Works", rank_points: 2 }),
+      ],
+      totals: { makers: 2, systems: 0 },
+      impact: {
+        as_of: "2026-01-02T03:04:05Z",
+        stale: true,
+        stale_reasons: ["vocabulary-changed"],
+        computed: 1,
+        total: 2,
+        pending: 1,
+      },
+    };
+    renderView(makeState({ list }));
+
+    const forge = row("Grimhollow Forge");
+    expect(
+      within(forge).getByText("Confirming Grimhollow Forge would propose 7 rows and move 12 (2.0 KB)."),
+    ).toBeTruthy();
+    const measured = forge.querySelector("[data-vocabulary-measured]");
+    expect(measured?.getAttribute("data-vocabulary-measured")).toBe("2026-01-02T03:04:05Z");
+    expect(measured?.getAttribute("title")).toBe("2026-01-02T03:04:05Z");
+    // The never-measured row says so instead of dating a measurement nobody took.
+    expect(within(row("Kestrel Works")).getByText(/Not measured yet/)).toBeTruthy();
+  });
+
+  it("asks the route for the page and the order the controls name", async () => {
+    // The self-loading view owns the REAL hook, so this is the whole chain: an
+    // order change or a page step becomes a new request, and the request carries
+    // the filter and the window the controls name.
+    vocabularyApi.fetchVocabulary.mockResolvedValue({
+      ...LIST,
+      totals: { makers: 420, systems: 0 },
+    });
+    render(<VocabularyReviewView canContribute />);
+
+    await waitFor(() => expect(vocabularyApi.fetchVocabulary).toHaveBeenCalledTimes(1));
+    expect(vocabularyApi.fetchVocabulary).toHaveBeenLastCalledWith({
+      kind: "maker",
+      status: "suggested",
+      order: "rank",
+      offset: 0,
+      limit: 100,
+    });
+
+    fireEvent.click(pagerButton("Next"));
+    await waitFor(() => expect(vocabularyApi.fetchVocabulary).toHaveBeenCalledTimes(2));
+    expect(vocabularyApi.fetchVocabulary).toHaveBeenLastCalledWith(
+      expect.objectContaining({ offset: 100, order: "rank" }),
+    );
+
+    // An ORDER change is a different list, so the page goes back to the first one
+    // in the same update: there is no render that fetches the old page number
+    // under the new order.
+    fireEvent.click(screen.getByRole("radio", { name: "Impact" }));
+    await waitFor(() => expect(vocabularyApi.fetchVocabulary).toHaveBeenCalledTimes(3));
+    expect(vocabularyApi.fetchVocabulary).toHaveBeenLastCalledWith(
+      expect.objectContaining({ order: "impact", offset: 0 }),
+    );
   });
 });

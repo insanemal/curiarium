@@ -56,15 +56,15 @@ def _count(conn, table: str) -> int:
     return int(conn.exec_driver_sql(f"SELECT count(*) FROM {table}").fetchone()[0])
 
 
-def test_migration_022_is_the_ledger_tail_and_names_the_append() -> None:
-    """The tail is 22/library_vocabulary, and the ledger refuses a duplicate version.
+def test_migration_022_is_the_tail_through_22_and_names_the_append() -> None:
+    """Through 22 the tail is 22/library_vocabulary, and no version repeats.
 
     Mutation: number this migration 21 again and the ledger raises on boot, which is
     the collision the ticket warned about with the cache ticket's append.
     """
-    assert MIGRATIONS[-1].version == 22
-    assert MIGRATIONS[-1].name == "library_vocabulary"
-    assert [migration.version for migration in MIGRATIONS] == list(
+    assert THROUGH_022[-1].version == 22
+    assert THROUGH_022[-1].name == "library_vocabulary"
+    assert [migration.version for migration in THROUGH_022] == list(
         range(1, 23)
     ), "the ledger is contiguous: a gap is a version nobody can apply"
 

@@ -8,9 +8,12 @@ pure function over cached facts, which is why it is safe to ask per keystroke.
 
 Two rules that keep the preview honest:
 
-* it decides every cached row TWICE - once with the vocabulary the operator has now,
-  once with the candidate included - and reports the DIFF. A candidate that changes
-  nothing reports zeros rather than a guess;
+* the BASELINE decides every cached row once, and a candidate re-decides only the
+  rows it can reach - its name's token runs, its ancestors, its provider handles, and
+  every row under a casing-variant pair whose record it changes - then reports the
+  DIFF. That reachable set is a superset by construction, so a candidate that changes
+  nothing reports zeros rather than a guess; `_impact_reference()` keeps the old
+  decide-everything-twice implementation as the test oracle that proves it;
 * `with_suggestions=True` is preview-only. The row is never persisted, never handed
   to a pass, and the wire marks the answer `hypothetical`. A suggestion that reached
   the pass would move a file the operator has not agreed to.
@@ -25,7 +28,7 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from sqlmodel import Session
 
@@ -66,6 +69,11 @@ NOT_CANDIDATE_READINGS = frozenset(
         bundle_service.REFUSAL_IMPORT_AREA,
     }
 )
+
+# How often `ImpactBatch`'s own loops hand the GIL back when a caller asks for it. 64
+# rows is a few milliseconds of work: often enough that `/health` never waits behind a
+# whole baseline pass, rare enough that the hook itself costs nothing.
+YIELD_EVERY_ROWS = 64
 
 
 def _fold(name: str) -> str:
@@ -195,6 +203,456 @@ def _with_name(
     )
 
 
+def _token_runs(folded: str) -> set:
+    """Every CONTIGUOUS token run of a folded name, at every length, unfiltered.
+
+    This is the shape `_key_in()` matches: a whole-token run at any offset, and
+    `_run_position()` asks the same question about the row's own name. It is
+    deliberately NOT `maker_tokens()`: that drops numeric-only tokens and packaging
+    words and caps a run at four, so it is a strict SUBSET of what a placement rule
+    can match. Using it here would silently skip rows whose only witness is `Voron`
+    or `Print City` - the short and the stopword-bearing names are exactly the ones a
+    filtered set loses.
+    """
+    parts = folded.split()
+    return {
+        " ".join(parts[start:start + size])
+        for size in range(1, len(parts) + 1)
+        for start in range(len(parts) - size + 1)
+    }
+
+
+def _display_keys(library: proposal_engine.LibraryVocabulary, own_key: str) -> frozenset:
+    """Every spelled key whose `maker_display` resolves to `own_key`, plus `own_key`.
+
+    `maker_display`, `system_key` and `_handle_key` all resolve ALIASES FIRST, so a
+    name can re-spell - or suppress - a pair whose member is spelled as its alias,
+    without that member's raw fold being the added key at all. Derived from the
+    library's OWN alias map (never from a maker-key scan), because the alias map is
+    the thing the rules actually read; the preview library keeps that map IDENTICAL,
+    which is what makes this one lookup answer both vocabularies.
+    """
+    if not own_key:
+        return frozenset()
+    aliases = {
+        key for key, target in library.aliases.items() if library.maker_key(key) == own_key
+    }
+    return frozenset(aliases | {own_key})
+
+
+def _name_channel_keys(library: proposal_engine.LibraryVocabulary, own_key: str) -> set:
+    """The channel keys a NAME can reach a row through - the mirror of `_row_channel_keys`.
+
+    CONTAINMENT DIRECTION, which is the whole reason this set is not expanded: every rule
+    that reads a maker key against a row's text calls `_key_in(row_text, maker_key)` -
+    the MAKER KEY must be the run and the row's text is the CONTAINER (`_run_position`,
+    `_sibling_run` and `_named_vendors` all ask it exactly that way, and `_handle_key`
+    is an exact-equality fold of the handle). So when the vocabulary gains exactly ONE
+    key K, a row can only change if its own basename, an ancestor component or a
+    provider handle CONTAINS K as a whole-token run - and `_row_channel_keys` already
+    registers every contiguous run of exactly those three texts. A name therefore
+    reaches a row through the KEYS it can add, never through their sub-runs.
+
+    Mutation this set exists to prevent, measured: expand each key to
+    `_token_runs()` on the NAME side too and every row that merely carries a shared
+    house word (`Studios`, `Forge`, `Works`) is re-decided for every name carrying that
+    word - ~1,000 rows per name on the live box's shape, which took the 1,283-name
+    refresh from 37 s to 887 s across 11 chained operations, worse than the 297 s this
+    batch was built to delete. The ROW-side runs stay unfiltered and are REQUIRED (a row
+    must match a maker key at any offset, and `maker_tokens` is a strict subset of what
+    `_key_in` can match, so filtering there would silently under-report); only the name
+    side is filtered to the keys the vocabulary can actually gain.
+
+    Those keys are the alias closure in BOTH directions, because
+    `maker_vocabulary_resolve` renders one hop and `maker_display` takes another:
+
+    * REVERSE (`_display_keys`): every key K whose `maker_key(K)` is the added key.
+      Its `maker_display`/`system_key` re-spells to the added name, so rows keyed K
+      (`_ancestor_maker`, `_nearest_system`, `_sibling_run`, `_variant_record`) change;
+    * FORWARD: `maker_key(own_key)` itself. The walk's `declared_keys` is a set of
+      `maker_key(key)` values, so adding a maker K contributes `maker_key(K)` - and if
+      that resolves to a DIFFERENT key (K is spelled as an alias of a confirmed name),
+      the key it lands on gains a record and saw nothing added under its own spelling.
+      Mutation: key the walk on `own_key` alone and a confirmed alias never reaches the
+      rows of the name it resolves to, which is a silent zero;
+    * the COMPACT fold of each: `_handle_key` compares provider handles with the
+      separators removed, so a handle `FatesEnd` must meet `fates end`.
+
+    A row that lands here and does not actually change contributes zeros to `_diff`,
+    which is cheap; under-inclusion ships wrong numbers, which is not.
+    """
+    roots = set(_display_keys(library, own_key))
+    roots.add(library.maker_key(own_key))
+    return roots | {key.replace(" ", "") for key in roots}
+
+
+def _row_channel_keys(rel: str, facts: object, library: proposal_engine.LibraryVocabulary) -> set:
+    """Every channel key a cached row can be reached by, built ONCE per batch.
+
+    Four channels, exactly the ways `placement()` can read a name without walking:
+
+    (a) every unfiltered token run of the folded BASENAME - the row's own name, which
+        `_sibling_run`, `_named_vendors` and the `own_record` branch read;
+    (b) the same for EVERY ancestor component - `_ancestor_maker` and
+        `_nearest_system` read the folders above the row;
+    (c) each provider HANDLE text in `facts.provenance["unresolved"]`, under both its
+        compact fold and its alias-resolved key - `_handle_key` compares compacts and
+        resolves aliases before either;
+    (d) the basename's own fold, as a run of length N (named separately because
+        `own_record = maker_map.get(own_key)` is an exact key read, not a run match).
+
+    Mutation: use `maker_tokens()` for (a)/(b) and a row whose only witness is a
+    numeric or stopword-bearing run is never re-decided, so the preview silently
+    under-reports exactly the names the queue was asked about.
+    """
+    keys: set = set()
+    base = _fold(os.path.basename(rel))
+    keys |= _token_runs(base)
+    parts = [part for part in rel.strip("/").split("/") if part]
+    for component in parts[:-1]:
+        keys |= _token_runs(_fold(component))
+    provenance = getattr(facts, "provenance", None)
+    if isinstance(provenance, dict):
+        for item in provenance.get("unresolved") or []:
+            # The HANDLE, not the URL: `_declared_handle` runs the engine's own
+            # `_HANDLE_PATH` over the text and keys the handle it captured, so folding
+            # the whole URL here would produce a compact that only matches a maker
+            # named after the whole URL. A handle-only row whose basename carries no
+            # token of the maker (the normal case: `Lantern Keep` with a `FatesEnd`
+            # profile link) is reachable by this channel and nothing else.
+            for match in proposal_engine._HANDLE_PATH.finditer(item.get("text") or ""):
+                handle = _fold(match.group("handle"))
+                if not handle:
+                    continue
+                keys.add(handle.replace(" ", ""))
+                keys.add(library.maker_key(handle))
+    keys.add(base)
+    return keys
+
+
+def _pair_fingerprint(pair: dict) -> tuple:
+    """A pair's FULL record, so "changed" means changed, not merely re-spelled."""
+    return (tuple(pair["members"]), pair["canonical"], pair["also"], pair["why"])
+
+
+def _changed_pair_members(base: Sequence[dict], preview: Sequence[dict]) -> List[Tuple[str, ...]]:
+    """The member paths of every pair whose record differs between base and preview.
+
+    Compared in BOTH directions on the whole record `(members, canonical, also, why)`:
+    a canonical flip re-decides BOTH members' rows even when only one spelling won,
+    and a pair the new vocabulary SUPPRESSES disappears from the preview list
+    entirely, which is a change too (that is what a confirmed system does to a casing
+    pair). Mutating this to "members only" would miss every re-spelling, which is the
+    case the review queue is asked about most often.
+    """
+    base_by_members = {tuple(pair["members"]): _pair_fingerprint(pair) for pair in base}
+    preview_by_members = {tuple(pair["members"]): _pair_fingerprint(pair) for pair in preview}
+    changed: List[Tuple[str, ...]] = [
+        members for members, record in preview_by_members.items()
+        if base_by_members.get(members) != record
+    ]
+    changed.extend(members for members in base_by_members if members not in preview_by_members)
+    return changed
+
+
+def placement_variants_with(
+    base: Sequence[dict],
+    sizes: proposal_engine.VariantSizes,
+    by_raw: Dict[str, List[dict]],
+    by_resolved: Dict[str, List[dict]],
+    library: proposal_engine.LibraryVocabulary,
+    kind: str,
+    name: str,
+) -> List[dict]:
+    """The preview `variants` list for adding ONE name, without rescanning the tree.
+
+    `placement_variants()` is O(n²) over the top level (measured 5.83 s at 1,333
+    directories) and `impact()` used to pay it once PER NAME. The pairs that can
+    possibly move are the ones INCIDENT to the added name's alias closure: a member
+    whose raw fold is `own_key`, and - the alias channel - a member whose raw fold
+    resolves to `own_key` through `library.aliases`, because `_system_key` and
+    `maker_display` resolve aliases FIRST. Those come out of the batch's incidence
+    index keyed on BOTH forms, and each candidate's record is then recomputed against
+    the PREVIEW library by the ONE rule builder (`proposal_engine._variant_record`),
+    so no rule is duplicated here.
+
+    A `system` addition SUPPRESSES a pair whose member folds (or alias-resolves) to
+    it: the rebuilt record is None, so the pair is absent from the preview list rather
+    than "changed", and the rows under it move back to whatever the remaining rules
+    say - which is what the pass would do.
+
+    `sizes.names` carries the top-level spellings so a caller can answer "is this name
+    already a folder?". It is deliberately NOT used to mint pairs between the added
+    name and its neighbours: `placement_variants()` pairs MEMBERS of the listing, and
+    confirming a name adds no member to that listing, so a pair invented here would be
+    a preview the pass never produces. The equality test against
+    `placement_variants(levels, library=library_with(name))` is what pins that.
+
+    Returns the list sorted EXACTLY as `placement_variants()` sorts it.
+    """
+    own_key = _fold(name)
+    if not own_key:
+        return list(base)
+    preview = _with_name(library, kind, name)
+    candidates: List[dict] = []
+    seen: set = set()
+    for key in sorted(_display_keys(preview, own_key)):
+        for record in (*by_raw.get(key, ()), *by_resolved.get(key, ())):
+            if id(record) in seen:
+                continue
+            seen.add(id(record))
+            candidates.append(record)
+    rebuilt: Dict[int, Optional[dict]] = {}
+    for record in candidates:
+        members = record["members"]
+        rebuilt[id(record)] = proposal_engine._variant_record(
+            record["level"],
+            os.path.basename(members[0]),
+            os.path.basename(members[1]),
+            sizes,
+            preview,
+        )
+    answer: List[dict] = []
+    for record in base:
+        if id(record) in rebuilt:
+            replacement = rebuilt[id(record)]
+            if replacement is None:
+                continue
+            answer.append(replacement)
+            continue
+        answer.append(record)
+    answer.sort(key=lambda pair: (pair["level"], pair["members"][0].casefold(), pair["members"][1].casefold()))
+    return answer
+
+
+class ImpactBatch:
+    """One library's impact answer, prepared ONCE for many names and BOTH kinds.
+
+    `impact()` used to call `_decide_all()` per name, and `_decide_all` rebuilt the
+    vocabulary walk AND the pair scan AND re-decided every cached row: ~0.23 s of
+    marginal cost per name, so 1,283 names cost ~297 s and starved the API. The
+    expensive facts are per BATCH, not per name:
+
+    * the cached rows, the reconstructed listing, the vocabulary and the tunables;
+    * `entry_token_index()` for that listing, so the sibling corroboration a decide
+      makes is paid ONCE for the whole batch instead of once per row. This is the
+      whole per-name gap: a top-level row corroborates its name against all ~1,300
+      siblings, and re-tokenising them for every previewed name was 36 of a pass's 37
+      seconds (3.6M `maker_tokens()` calls for 1,283 names, measured);
+    * the `maker_vocabulary_groups()` accumulator - the ONLY part that reads the
+      listing - so a preview is a cheap `maker_vocabulary_resolve()` against the
+      preview library;
+    * the baseline decisions, from one `placement()` pass over every row;
+    * the pair index, from ONE top-level scan;
+    * the AFFECTED-ROW KEY SET per row, and a path->rows bucket, so "which rows can
+      this name reach" is a set intersection instead of a re-decide.
+
+    Only the affected rows are re-decided against the preview and diffed with the same
+    `_diff()`; every other row is identical BY CONSTRUCTION, and
+    `_impact_reference()` - today's per-name rebuild, kept verbatim - is the oracle the
+    equality test compares against item for item. One batch is reusable across many
+    `impact()` calls and both kinds, which is what the `vocabulary-impact` workflow
+    needs: one build, many cursors.
+    """
+
+    def __init__(
+        self,
+        rows: Sequence[Tuple[str, object]],
+        levels: Sequence[dict],
+        library: proposal_engine.LibraryVocabulary,
+        tunables: proposal_engine.PlacementTunables,
+        with_suggestions: bool,
+        yield_hook: Optional[Callable[[], None]] = None,
+    ) -> None:
+        self.rows = list(rows)
+        # The GIL hand-off the `vocabulary-impact` workflow passes: a batch build is a
+        # solid stretch of pure Python (the baseline decides every cached row), and a
+        # single-worker API must keep answering `/health` while it runs. Called every
+        # `YIELD_EVERY_ROWS` rows; every other caller passes nothing and behaves exactly
+        # as today. Mutation: drop the hook and the refresh holds the interpreter for
+        # the length of the baseline pass, so one refresh is one app-wide stall.
+        self.yield_hook = yield_hook
+        self.levels = levels
+        self.library = library
+        self.tunables = tunables
+        self.with_suggestions = with_suggestions
+        self.facts: Dict[str, object] = {rel: facts for rel, facts in self.rows}
+        # ONE listing, one index, for the baseline pass and every preview: `levels` is
+        # a per-batch fact and `_sibling_run` reads nothing else per row.
+        self.tokens = proposal_engine.entry_token_index(levels)
+        self.groups = proposal_engine.maker_vocabulary_groups(levels, tunables=tunables)
+        self.walk = proposal_engine.maker_vocabulary_resolve(
+            self.groups, library=library, tunables=tunables,
+        )
+        self.variants, self.sizes, self.by_raw, self.by_resolved = (
+            proposal_engine.placement_variants_index(levels, library=library)
+        )
+        self.baseline: Dict[str, dict] = {}
+        # The bytes of every row whose BASELINE decision moves. `_diff()` counts bytes
+        # for every row that moves in the PREVIEW, changed or not, so the batch has to
+        # start from this number and correct it for the affected rows only; summing
+        # the affected subset alone would under-report a library with any other
+        # pending move.
+        self.move_bytes = 0
+        for index, (rel, facts) in enumerate(self.rows):
+            if self.yield_hook is not None and index % YIELD_EVERY_ROWS == 0:
+                self.yield_hook()
+            try:
+                decision = proposal_engine.placement(
+                    facts,
+                    levels=levels,
+                    current=rel,
+                    walk_vocabulary=self.walk,
+                    variants=self.variants,
+                    library=library,
+                    tunables=tunables,
+                    token_index=self.tokens,
+                )
+            except Exception:
+                # One malformed cached fact must not blank the whole preview; the row is
+                # simply not part of the impact answer. `_decide_all` swallows it for the
+                # same reason, and the reference path must stay the reference path.
+                continue
+            self.baseline[rel] = decision
+            if int(decision.get("moves") or 0):
+                self.move_bytes += int(decision.get("bytes") or 0)
+        self.keys: Dict[str, set] = {}
+        for index, (rel, facts) in enumerate(self.rows):
+            if self.yield_hook is not None and index % YIELD_EVERY_ROWS == 0:
+                self.yield_hook()
+            self.keys[rel] = _row_channel_keys(rel, facts, library)
+        # The same set inverted, so "which rows carry this key" is a bucket read rather
+        # than a scan of 8,600 key sets per name. Mutation: scan the per-row sets and a
+        # 1,283-name refresh pays 11M intersections of nothing in particular.
+        self.by_key: Dict[str, List[str]] = {}
+        for rel, row_keys in self.keys.items():
+            for key in row_keys:
+                self.by_key.setdefault(key, []).append(rel)
+        # path -> every row at or under it, so "every row under BOTH member paths and
+        # their descendants" is a bucket read. Mutation: match the path only and a
+        # pair's own subtree rows are never re-decided.
+        self.under: Dict[str, List[str]] = {}
+        for rel, _facts in self.rows:
+            parts = [part for part in rel.strip("/").split("/") if part]
+            for size in range(1, len(parts) + 1):
+                self.under.setdefault("/".join(parts[:size]), []).append(rel)
+
+    def affected(self, kind: str, name: str, preview_variants: Sequence[dict]) -> set:
+        """The rows a preview of `name` can possibly re-decide, from two channels.
+
+        The KEY channel reaches rows whose basename, ancestor or handle carries a
+        spelling of the name; the PAIR channel reaches every row under both members of
+        every pair whose record changed - independent of any key match, because a
+        canonical flip or a suppression re-decides those rows whatever their own names
+        are (Oracle condition 1). Over-inclusion costs one `placement()` call whose diff
+        is zeros; under-inclusion is a wrong number.
+        """
+        own_key = _fold(name)
+        preview_library = _with_name(self.library, kind, name)
+        rows: set = set()
+        for key in _name_channel_keys(preview_library, own_key):
+            rows.update(self.by_key.get(key, ()))
+        for members in _changed_pair_members(self.variants, preview_variants):
+            for member in members:
+                rows.update(self.under.get(member, ()))
+        return rows
+
+    def _delta(self, kind: str, name: str) -> Dict[str, int]:
+        """The three numbers for one name, from the affected rows only."""
+        preview_library = _with_name(self.library, kind, name)
+        preview_walk = proposal_engine.maker_vocabulary_resolve(
+            self.groups, library=preview_library, tunables=self.tunables,
+        )
+        preview_variants = placement_variants_with(
+            self.variants, self.sizes, self.by_raw, self.by_resolved,
+            self.library, kind, name,
+        )
+        rows = 0
+        moves = 0
+        delta = 0
+        for rel in self.affected(kind, name, preview_variants):
+            base = self.baseline.get(rel)
+            if base is None:
+                # The baseline could not decide this row, so today's `_diff()` never
+                # sees it in either direction - matching that is the exactness claim.
+                continue
+            if int(base.get("moves") or 0):
+                delta -= int(base.get("bytes") or 0)
+            try:
+                preview = proposal_engine.placement(
+                    self.facts[rel],
+                    levels=self.levels,
+                    current=rel,
+                    walk_vocabulary=preview_walk,
+                    variants=preview_variants,
+                    library=preview_library,
+                    tunables=self.tunables,
+                    token_index=self.tokens,
+                )
+            except Exception:
+                continue
+            if int(preview.get("moves") or 0):
+                delta += int(preview.get("bytes") or 0)
+            if preview.get("proposed") != base.get("proposed") or preview.get("rule") != base.get("rule"):
+                rows += 1
+            if preview.get("proposed") != base.get("proposed"):
+                moves += int(preview.get("moves") or 0)
+        return {"rows": rows, "moves": moves, "bytes": self.move_bytes + delta}
+
+    def impact(self, kind: str, names: Sequence[str]) -> List[dict]:
+        """What confirming each of `names` would change, from ONE prepared batch."""
+        if not self.rows:
+            return [
+                {"kind": kind, "name": name, "rows": 0, "moves": 0, "bytes": 0,
+                 "hypothetical": self.with_suggestions}
+                for name in names
+            ]
+        answer: List[dict] = []
+        for name in names:
+            answer.append({
+                "kind": kind,
+                "name": name,
+                **self._delta(kind, name),
+                "hypothetical": self.with_suggestions,
+            })
+        return answer
+
+
+def prepare_impact(
+    session: Session,
+    *,
+    scope: str = "",
+    with_suggestions: bool = False,
+    yield_hook: Optional[Callable[[], None]] = None,
+) -> ImpactBatch:
+    """Build the per-batch facts ONCE: rows, walk accumulator, entry tokens, baseline and pair index.
+
+    This is the door the `vocabulary-impact` workflow uses: one build, then many
+    `ImpactBatch.impact()` calls across cursors and BOTH kinds. `impact()` keeps its
+    old signature by being this plus one call, so no caller has to change, and
+    `_impact_reference()` stays the per-name rebuild the equality test proves the batch
+    against.
+
+    `archive_evidence` is never passed on either path: an impact preview is a pure
+    function over cached facts and must not open a document or an archive, which is a
+    test-pinned invariant of `_decide_all`, not an accident of this builder.
+
+    `yield_hook` is the workflow's GIL hand-off (`time.sleep(0)`, a yield and not a
+    delay); the read path passes nothing. See `ImpactBatch.__init__`.
+
+    The PAIR INDEX is built by one call into `proposal_engine.placement_variants_index`
+    and is NOT interrupted: that scan measured 5.83 s at 1,333 top-level directories,
+    and threading a hook through the engine is a change to a module this phase does
+    not own. CPython releases the interpreter between bytecodes (a 5 ms switch
+    interval), so `/health` is still scheduled during it; the bench record says which
+    shape shipped and what `/health` measured.
+    """
+    rows, levels, library, tunables = _prepared(session, scope, with_suggestions)
+    return ImpactBatch(
+        rows, levels, library, tunables, with_suggestions, yield_hook=yield_hook
+    )
+
+
 def impact(
     session: Session,
     *,
@@ -208,6 +666,27 @@ def impact(
     `with_suggestions=True` decides the preview with the vocabulary that INCLUDES the
     suggested rows, which is what the "would change the most" sort is measured
     against. The answer is hypothetical and the caller must say so on the wire.
+    """
+    return prepare_impact(
+        session, scope=scope, with_suggestions=with_suggestions
+    ).impact(kind, names)
+
+
+def _impact_reference(
+    session: Session,
+    *,
+    scope: str = "",
+    kind: str = "maker",
+    names: Sequence[str] = (),
+    with_suggestions: bool = False,
+) -> List[dict]:
+    """TODAY's `impact()`, retained verbatim as the exactness oracle.
+
+    `_decide_all()` per name, with a full vocabulary rebuild and a full pair scan per
+    name: the O(names) shape this ticket deletes. It is deliberately kept, not
+    rewritten, because it is the thing the batch is proved against - the equality test
+    compares it ITEM FOR ITEM with `impact()`, so a future "optimisation" that changes
+    one number is a red rather than a quiet wrong answer in the queue.
     """
     rows, levels, library, tunables = _prepared(session, scope, with_suggestions)
     if not rows:
@@ -239,12 +718,13 @@ def impact_map(
     """`impact()` keyed by folded name, for a queue that has to sort by it.
 
     The queue's default order is by impact, so the number has to be ON the row before
-    the row is sorted. The baseline is decided ONCE for the whole batch: a per-name
-    call would re-decide the library N times, and this runs on every queue open.
+    the row is sorted. The batch is built ONCE for the whole read (one baseline, one
+    walk, one pair scan); a per-name call would re-decide the library N times, and
+    this runs on every queue open.
     """
     return {
         _fold(item["name"]): item
-        for item in impact(session, scope=scope, kind=kind, names=names)
+        for item in prepare_impact(session, scope=scope).impact(kind, names)
     }
 
 

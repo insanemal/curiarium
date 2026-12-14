@@ -20,14 +20,19 @@ catalogue module for all of them.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
+from typing import Dict, List, Sequence
 
 import pytest
 from sqlalchemy import text
 from sqlmodel import Session
 
+import curator_cache
 import db
 import library_scan
+import models
+import placement_service
 import proposal_engine
 import vocabulary_service
 from db import engine
@@ -323,3 +328,624 @@ def test_a_system_is_a_line_not_a_maker_and_its_folder_holds_rows(tmp_path: Path
     assert row["undecided"] == "system-unresolved"
     assert report["systems"][GRID.casefold()]["name"] == GRID
     assert GRID.casefold() not in report["makers"]
+
+
+# --- the impact batch and the per-name reference (Mf-hzk7, phase B) ----------
+#
+# `impact()` used to walk the whole cache once per name: `_decide_all` rebuilt the
+# vocabulary AND the casing-variant pairs AND re-decided every cached row, so the
+# marginal cost of one name was ~0.23 s on the live box and the queue needed ~297 s
+# to open. The batch builds the per-BATCH facts once (rows, listing, vocabulary, the
+# `maker_vocabulary_groups` accumulator, the baseline decisions, the pair index and a
+# per-row affected-row KEY SET) and re-decides only the rows a name can reach.
+#
+# The claim that a non-affected row cannot change is PROVED here, not argued:
+# `_impact_reference()` is today's implementation retained verbatim, and every fixture
+# name below is compared against it ITEM FOR ITEM - full dicts, same list order - for
+# BOTH kinds. Each name exists because it exercises ONE channel:
+#
+#   * `MOTH Studios`   - a top-level casing pair whose partner owns a subtree;
+#   * `Mothlabs`       - a canonical flip where the added key shares NO token run with
+#                        the member whose rows change: only the pair channel reaches it
+#                        (condition 1, pinned by its own test);
+#   * `Voron Prime`    - a name spelled as the ALIAS of a suggested one, so the key it
+#                        resolves to is what gains a walk record (the forward hop);
+#   * `Grim Labs`      - a suggested row carrying an alias that is itself a top-level
+#                        folder, paired with a confirmed-maker folder of unequal size
+#                        (Oracle F4(a)); as a SYSTEM it suppresses that pair through the
+#                        alias-resolved key (the member's raw fold is not `grim labs`);
+#   * `Print City`     - a name that is NOT a top-level folder (a run inside `import/`),
+#                        carrying a stopword (`print`), Oracle F4(b);
+#   * `Voron`          - a one-token maker: `maker_tokens` yields no 2-token run at all;
+#   * `Fates End`      - a handle-only row (`provenance["unresolved"]`), reached by the
+#                        COMPACT fold of the provider handle;
+#   * `Grimhollow`     - an alias of an already-confirmed key, so `_with_name`'s entry
+#                        is shadowed by the alias map and nothing may move;
+#   * `Loot Lagoon`    - a rejected maker;
+#   * `Titan Grid`     - a rejected system (the preview dict still reaches `systems`);
+#   * `Vellmoor Forge` - the leet twin (`V3llm00r Forge`) as plain and as leet spelling;
+#   * `Kestrel Grid`   - a system with `maker_id`, and its default maker;
+#   * `Big Maker Set`  - a three-level subtree (`Big Maker Set/Deluxe/Model A`).
+#
+# Both `placement_variants_with()` and `placement_variants()` are asserted equal per
+# fixture name and kind, so the preview list is a copy of the full scan rather than a
+# subset that happens to have the same totals.
+
+STUDIO = "Moth Studio"
+STUDIOS = "MOTH Studios"
+LABS = "Moth Labs"
+LABS_TWIN = "Mothlabs"
+GRIM_LAB = "Grim Lab"
+GRIMS_LAB = "Grims Lab"
+GRIM_LABS = "Grim Labs"
+TITAN_HALL = "Titan Hall"
+TITAN_HALLS = "Titan Halls"
+PRINT_CITY = "Print City"
+VORON = "Voron"
+FATES = "Fates End"
+LOOT = "Loot Lagoon"
+TITAN_GRID = "Titan Grid"
+FORWARD = "Wave 6"
+FORWARD_ALIAS = "Voron Prime"
+LEET = "V3llm00r Forge"
+LEET_PLAIN = "Vellmoor Forge"
+BIG = "Big Maker Set"
+
+# The specs in `evidence_json` are opaque to everything here; only the handle text is
+# read, and it is what `_handle_key` folds to `fatesend`.
+HANDLE_README = "https://www.myminifactory.com/users/FatesEnd/collection/keepers\n"
+
+
+def _wipe_cache() -> None:
+    with Session(engine) as session:
+        session.execute(text("DELETE FROM curator_measure"))
+        session.commit()
+
+
+def _dir_with_model(root: Path, rel: str, readme: str = "") -> None:
+    folder = root / rel
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "model.stl").write_text("solid\n", encoding="utf-8")
+    if readme:
+        (folder / "README.txt").write_text(readme, encoding="utf-8")
+
+
+def _cache_row(root: Path, rel: str) -> None:
+    """One measured directory written down as the row a pass leaves behind.
+
+    The same seam `test_vocabulary_routes._cached_drops` uses - `measure()` then
+    `curator_cache.upsert_measure()` - because the impact path is only allowed to read
+    rows the pass actually wrote. Building a parallel shape here would test a cache the
+    app never produces.
+    """
+    facts = proposal_engine.measure(str(root / rel), rel)
+    decision = {
+        "kind": "facts",
+        "reading": "bundle",
+        "facts": curator_cache.facts_to_json(facts),
+        "options": [],
+    }
+    with Session(engine) as session:
+        curator_cache.upsert_measure(
+            session,
+            path=rel,
+            decision_json=json.dumps(decision, sort_keys=True, separators=(",", ":")),
+        )
+        session.commit()
+
+
+def _insert_impact_vocabulary() -> None:
+    with Session(engine) as session:
+        for name, status, aliases in (
+            ("Grimhollow Forge", "confirmed", ("Grimhollow",)),
+            (GRIMS_LAB, "confirmed", ()),
+            (GRIM_LABS, "suggested", (GRIM_LAB,)),
+            (FORWARD, "suggested", (FORWARD_ALIAS,)),
+            ("Station Forge", "confirmed", ()),
+            (LOOT, "rejected", ()),
+        ):
+            session.add(models.VocabularyMaker(
+                name=name,
+                canonical_name=name,
+                status=status,
+                aliases_json=json.dumps(sorted(aliases)),
+                evidence_json="[]",
+                witness_rows=3,
+                decided_by="operator",
+                decided_at="2026-12-11T00:00:00+00:00",
+            ))
+        session.commit()
+        station = session.execute(
+            text("SELECT id FROM maker WHERE name = 'Station Forge'")
+        ).scalar_one()
+        session.add(models.VocabularySystem(
+            name="Kestrel Grid",
+            canonical_name="Kestrel Grid",
+            status="confirmed",
+            aliases_json="[]",
+            evidence_json="[]",
+            witness_rows=1,
+            maker_id=int(station),
+        ))
+        session.add(models.VocabularySystem(
+            name=TITAN_GRID,
+            canonical_name=TITAN_GRID,
+            status="rejected",
+            aliases_json="[]",
+            evidence_json="[]",
+            witness_rows=1,
+        ))
+        session.commit()
+
+
+def _impact_world(root: Path) -> List[str]:
+    """A small cached library with one row per channel, and the names to preview."""
+    _wipe_cache()
+    containers: Dict[str, Sequence[str]] = {
+        STUDIO: ("Drop A", "Drop B", "Drop C"),
+        STUDIOS: ("Drop D",),
+        LABS: ("Drop E", "Drop F", "Drop G"),
+        LABS_TWIN: ("Drop H",),
+        GRIM_LAB: ("Drop I", "Drop J", "Drop K"),
+        GRIMS_LAB: ("Drop L",),
+        TITAN_HALL: ("Drop M", "Drop N", "Drop O"),
+        TITAN_HALLS: ("Drop P",),
+        "Grimhollow Forge": ("Drop Q", "Drop R", "Drop S"),
+        LOOT: ("Drop T", "Drop U"),
+        TITAN_GRID: ("Kit",),
+        LEET: ("Drop V",),
+        LEET_PLAIN: ("Drop W",),
+        FORWARD: ("Drop X", "Drop Y"),
+        "Kestrel Grid": ("Third Party Kit",),
+    }
+    cached: List[str] = []
+    for container, drops in containers.items():
+        _dir_with_model(root, container)
+        cached.append(container)
+        for drop in drops:
+            _dir_with_model(root, f"{container}/{drop}")
+            cached.append(f"{container}/{drop}")
+    # A three-level subtree, cached at every level so the ancestor channel has a
+    # component two above the row.
+    for rel in (BIG, f"{BIG}/Deluxe", f"{BIG}/Deluxe/Model A", f"{BIG}/Deluxe/Model B"):
+        _dir_with_model(root, rel)
+        cached.append(rel)
+    # The landing zone is NOT a cached row, so `import` is a level but never a
+    # top-level pair member - which is what makes `Print City` and `Voron` names that
+    # are not top-level folders.
+    for product in ("Ruins", "Bridge", "Tower"):
+        _dir_with_model(root, f"import/{PRINT_CITY} - {product}")
+        cached.append(f"import/{PRINT_CITY} - {product}")
+        _dir_with_model(root, f"import/{VORON} - {product}")
+        cached.append(f"import/{VORON} - {product}")
+    _dir_with_model(root, "import/Lantern Keep", readme=HANDLE_README)
+    cached.append("import/Lantern Keep")
+    for rel in cached:
+        _cache_row(root, rel)
+    _insert_impact_vocabulary()
+    return [
+        STUDIOS,
+        STUDIO,
+        LABS_TWIN,
+        LABS,
+        GRIM_LABS,
+        GRIM_LAB,
+        GRIMS_LAB,
+        TITAN_HALL,
+        TITAN_HALLS,
+        PRINT_CITY,
+        VORON,
+        FATES,
+        "Grimhollow",
+        "Grimhollow Forge",
+        LOOT,
+        TITAN_GRID,
+        "Kestrel Grid",
+        "Station Forge",
+        LEET,
+        LEET_PLAIN,
+        BIG,
+        FORWARD_ALIAS,
+    ]
+
+
+def _prepared_seams() -> tuple:
+    with Session(engine) as session:
+        return placement_service._prepared(session, "", False)
+
+
+# --- the shared-house-word world (Mf-hzk7 precision) ---------------------------
+#
+# Every fixture above was built from UNIQUE spellings, so the affected-row set of
+# one name could not grow with the number of names. A real library does not look
+# like that: `Studios`, `Forge` and `Works` are carried by hundreds of makers, and
+# the live box's 1,283-name refresh measured 887 s across 11 chained operations
+# because of it. This world reproduces that shape and pins the two things that
+# matter: the batch still EQUALS the per-name reference, and a shared word does not
+# drag in a row that merely shares it (`test_a_shared_house_word_does_not_drag_in_...`).
+
+SHARED_STUDIOS = "Aura Studios"
+SHARED_BRAMBLE = "Bramble Studios"
+SHARED_BRAMBLE_ALIAS = "Bramble"
+SHARED_CINDER = "Cinder Studios"
+SHARED_WORKS = "Vale Works"
+SHARED_DORN = "Dorn Forge"
+SHARED_UNLISTED = "Grimhold Forge"
+SHARED_ALONE = "Studios"
+
+
+def _shared_word_world(root: Path) -> List[str]:
+    """A cached library whose names SHARE house words, plus the names to preview.
+
+    The rows exist to cover each shape a shared word can take:
+
+    * `Studios` - a row whose BASENAME is the house word alone;
+    * `Aura Studios/Drop A/Detail` - the shared word sits only in an ANCESTOR two
+      components above the row;
+    * `Grimhold Forge` - a name carrying a house word that is NOT previewed, so a
+      preview must leave its rows alone;
+    * `Bramble`, `Cinder Studios`, `Vale Works`, `Dorn Forge` - more names carrying
+      the same words, and one alias spelling (`Bramble`) whose forward hop lands on
+      `Bramble Studios`.
+
+    Built through the same `measure()`/`upsert_measure()` seam as `_impact_world`, so
+    the batch reads a cache the pass could really have written.
+    """
+    _wipe_cache()
+    containers: Dict[str, Sequence[str]] = {
+        SHARED_STUDIOS: ("Drop A", "Drop B", "Drop C"),
+        SHARED_BRAMBLE: ("Drop D", "Drop E"),
+        SHARED_CINDER: ("Drop F",),
+        SHARED_WORKS: ("Drop G", "Drop H"),
+        SHARED_UNLISTED: ("Drop I",),
+        SHARED_ALONE: ("Drop J", "Drop K"),
+    }
+    cached: List[str] = []
+    for container, drops in containers.items():
+        _dir_with_model(root, container)
+        cached.append(container)
+        for drop in drops:
+            _dir_with_model(root, f"{container}/{drop}")
+            cached.append(f"{container}/{drop}")
+    # The shared word as an ancestor ONLY: the row's own basename is `Detail`.
+    for rel in (f"{SHARED_STUDIOS}/Drop A/Detail", f"{SHARED_UNLISTED}/Drop I/Inner"):
+        _dir_with_model(root, rel)
+        cached.append(rel)
+    for rel in cached:
+        _cache_row(root, rel)
+    with Session(engine) as session:
+        for name, status, aliases in (
+            (SHARED_CINDER, "confirmed", ()),
+            (SHARED_BRAMBLE, "suggested", (SHARED_BRAMBLE_ALIAS,)),
+            (SHARED_WORKS, "suggested", ()),
+        ):
+            session.add(models.VocabularyMaker(
+                name=name,
+                canonical_name=name,
+                status=status,
+                aliases_json=json.dumps(sorted(aliases)),
+                evidence_json="[]",
+                witness_rows=3,
+                decided_by="operator" if status == "confirmed" else None,
+                decided_at="2026-12-11T00:00:00+00:00" if status == "confirmed" else None,
+            ))
+        session.commit()
+    return [
+        SHARED_STUDIOS,
+        SHARED_ALONE,
+        SHARED_ALONE.upper(),
+        SHARED_BRAMBLE,
+        SHARED_BRAMBLE_ALIAS,
+        SHARED_CINDER,
+        SHARED_WORKS,
+        SHARED_DORN,
+    ]
+
+
+def test_the_impact_batch_equals_the_reference_on_a_shared_house_word_world(tmp_path: Path) -> None:
+    """ACCEPTANCE on the live box's shape: names that SHARE house words, both kinds.
+
+    The unique-spelling world above cannot see an affected-set that grows with the
+    number of names, so it is flattering on its own. Here `Studios`, `Forge` and
+    `Works` are carried by several names and by a house word ALONE, and the batch must
+    still answer ITEM FOR ITEM what the per-name rebuild answers - both vocabularies,
+    both kinds. Mutation: filter the rows down to the exact name's own rows "for
+    speed" and a sub-run ancestor match silently stops being re-decided.
+    """
+    names = _shared_word_world(tmp_path / "storage")
+    for with_suggestions in (False, True):
+        with Session(engine) as session:
+            batch = placement_service.prepare_impact(
+                session, with_suggestions=with_suggestions
+            )
+            for kind in ("maker", "system"):
+                reference = placement_service._impact_reference(
+                    session, kind=kind, names=names, with_suggestions=with_suggestions
+                )
+                assert batch.impact(kind, names) == reference, (with_suggestions, kind)
+
+
+def test_a_shared_house_word_does_not_drag_in_a_row_that_merely_shares_it(tmp_path: Path) -> None:
+    """The regression guard for the 887 s: a house word is NOT a name-channel key.
+
+    Adding `Aura Studios` can only change a row whose own basename, ancestor or
+    handle CONTAINS `aura studios` as a run - the maker key is the run, the row's text
+    is the container - so `Bramble Studios/Drop D`, which merely shares `Studios`, is
+    not re-decided. On the live box the name side used to expand to every sub-run,
+    which made one name re-decide ~1,000 rows and turned the 1,283-name refresh into
+    an 11-operation crawl. Mutation: put `_token_runs()` back on the name side and
+    this test fails while the EQUALITY test above still passes.
+    """
+    _shared_word_world(tmp_path / "storage")
+    with Session(engine) as session:
+        batch = placement_service.prepare_impact(session)
+    own_key = proposal_engine.fold_name(SHARED_STUDIOS)
+    # The fixture really does share the word: the other row's ancestor channel carries
+    # it, and the NAME channel must not.
+    other = f"{SHARED_BRAMBLE}/Drop D"
+    assert "studios" in batch.keys[other], "the fixture no longer shares the house word"
+    name_keys = placement_service._name_channel_keys(batch.library, own_key)
+    assert "studios" not in name_keys
+    preview = placement_service.placement_variants_with(
+        batch.variants, batch.sizes, batch.by_raw, batch.by_resolved,
+        batch.library, "maker", SHARED_STUDIOS,
+    )
+    rows = batch.affected("maker", SHARED_STUDIOS, preview)
+    assert other not in rows
+    assert f"{SHARED_ALONE}/Drop J" not in rows
+    assert f"{SHARED_WORKS}/Drop G" not in rows
+    assert f"{SHARED_UNLISTED}/Drop I" not in rows
+    # ...while every row that really does carry the name is still re-decided: the
+    # container, its drops, and the row whose ANCESTOR carries it two levels up.
+    assert {SHARED_STUDIOS, f"{SHARED_STUDIOS}/Drop A", f"{SHARED_STUDIOS}/Drop A/Detail"} <= rows
+    assert batch.impact("maker", [SHARED_STUDIOS])[0] == placement_service._impact_reference(
+        session, kind="maker", names=[SHARED_STUDIOS]
+    )[0]
+
+
+def test_the_impact_batch_equals_the_per_name_reference_item_for_item(tmp_path: Path) -> None:
+    """ACCEPTANCE: full dicts and list order, for every fixture name and BOTH kinds.
+
+    Mutation: drop one channel from the affected-row key set and a row that really
+    moves stops being re-decided - the totals stay plausible and the queue shows a
+    number the pass would not produce.
+    """
+    names = _impact_world(tmp_path / "storage")
+    # BOTH vocabularies: the queue's "would change the most" sort decides the preview
+    # with the SUGGESTED rows included, and a batch that only agrees under one of them
+    # would be wrong exactly where the panel reads it.
+    for with_suggestions in (False, True):
+        with Session(engine) as session:
+            batch = placement_service.prepare_impact(
+                session, with_suggestions=with_suggestions
+            )
+            for kind in ("maker", "system"):
+                reference = placement_service._impact_reference(
+                    session, kind=kind, names=names, with_suggestions=with_suggestions
+                )
+                assert batch.impact(kind, names) == reference, (with_suggestions, kind)
+
+
+def test_placement_variants_with_matches_the_full_scan_for_every_fixture_name(tmp_path: Path) -> None:
+    """The per-name preview is the FULL `placement_variants()` list, pair for pair.
+
+    Mutation: return only the pairs that changed and the queue's `casing-variant`
+    rows lose the pairs that did not - a preview that quietly does less than the pass.
+    """
+    names = _impact_world(tmp_path / "storage")
+    _rows, levels, library, _tunables = _prepared_seams()
+    pairs, sizes, by_raw, by_resolved = proposal_engine.placement_variants_index(
+        levels, library=library
+    )
+    for kind in ("maker", "system"):
+        for name in names:
+            preview = placement_service._with_name(library, kind, name)
+            expected = proposal_engine.placement_variants(levels, library=preview)
+            got = placement_service.placement_variants_with(
+                pairs, sizes, by_raw, by_resolved, library, kind, name
+            )
+            assert got == expected, (kind, name)
+
+
+def test_a_name_spelled_as_an_alias_reaches_the_key_it_resolves_to(tmp_path: Path) -> None:
+    """The FORWARD alias hop: `maker_key(K)` is what the walk's `declared_keys` records.
+
+    `Voron Prime` is spelled as the alias of the suggested `Wave 6`, so confirming it
+    adds the key `wave 6` to the walk - and `Wave 6`'s rows get an ancestor claim while
+    nothing was added under `voron prime`'s own spelling. The two strings share no
+    token run, so only the forward hop reaches them. Mutation: key the name channel on
+    `own_key` alone and this preview answers a silent zero.
+    """
+    _impact_world(tmp_path / "storage")
+    with Session(engine) as session:
+        batch = placement_service.prepare_impact(session)
+    rel = f"{FORWARD}/Drop X"
+    keys = placement_service._row_channel_keys(rel, batch.facts[rel], batch.library)
+    name_keys = placement_service._name_channel_keys(batch.library, proposal_engine.fold_name(FORWARD_ALIAS))
+    assert not keys & placement_service._token_runs(proposal_engine.fold_name(FORWARD_ALIAS))
+    assert keys & name_keys, "the forward key is what reaches these rows"
+    assert rel in batch.affected(
+        "maker", FORWARD_ALIAS,
+        placement_service.placement_variants_with(
+            batch.variants, batch.sizes, batch.by_raw, batch.by_resolved,
+            batch.library, "maker", FORWARD_ALIAS,
+        ),
+    )
+    answer = batch.impact("maker", [FORWARD_ALIAS])[0]
+    assert answer["rows"] > 0
+    assert answer == placement_service._impact_reference(
+        session, kind="maker", names=[FORWARD_ALIAS]
+    )[0]
+
+
+def test_a_non_member_name_never_mints_a_pair(tmp_path: Path) -> None:
+    """Confirming a name does not ADD a folder, so it cannot gain a pair.
+
+    `Moth Studios` is a variant of the existing `Moth Studio` folder and is NOT in the
+    listing (`MOTH Studios` is, with different casing), so a "neighbour scan" that
+    compared the added name against every top-level name would invent a pair the pass
+    never produces. `placement_variants()` pairs MEMBERS of the listing; the preview
+    must be the same list, which is why `sizes.names` is carried and not used to
+    fabricate.
+    """
+    names = _impact_world(tmp_path / "storage")
+    assert "Moth Studios" not in names
+    _rows, levels, library, _tunables = _prepared_seams()
+    pairs, sizes, by_raw, by_resolved = proposal_engine.placement_variants_index(
+        levels, library=library
+    )
+    assert "Moth Studio" in sizes.names
+    assert "Moth Studios" not in sizes.names
+    got = placement_service.placement_variants_with(
+        pairs, sizes, by_raw, by_resolved, library, "maker", "Moth Studios"
+    )
+    expected = proposal_engine.placement_variants(
+        levels, library=placement_service._with_name(library, "maker", "Moth Studios")
+    )
+    assert got == expected
+    assert all("Moth Studios" not in pair["members"] for pair in got)
+
+
+def test_a_canonical_flip_re_decides_the_rows_of_the_member_it_did_not_name(tmp_path: Path) -> None:
+    """Oracle condition 1, pinned by a fixture rather than by argument.
+
+    Confirming `Mothlabs` flips the pair's canonical from `Moth Labs` to `Mothlabs`.
+    The key channel CANNOT reach `Moth Labs/Drop E` - `mothlabs` is one token and shares
+    no run with `moth labs` - so only the pair channel can re-decide it. The assertion
+    that the row changes is the second half: a channel that selected nothing would make
+    the first half true and the preview wrong.
+    """
+    names = _impact_world(tmp_path / "storage")
+    assert LABS_TWIN in names
+    with Session(engine) as session:
+        batch = placement_service.prepare_impact(session)
+    keys = placement_service._row_channel_keys(f"{LABS}/Drop E", batch.facts[f"{LABS}/Drop E"], batch.library)
+    name_keys = placement_service._name_channel_keys(batch.library, proposal_engine.fold_name(LABS_TWIN))
+    assert not keys & name_keys, "this fixture only proves the pair channel if the key channel misses it"
+    preview = placement_service.placement_variants_with(
+        batch.variants, batch.sizes, batch.by_raw, batch.by_resolved,
+        batch.library, "maker", LABS_TWIN,
+    )
+    changed = {
+        tuple(pair["members"]): pair["canonical"]
+        for pair in preview if pair["members"] == [LABS, LABS_TWIN]
+    }
+    assert changed[(LABS, LABS_TWIN)] == LABS_TWIN
+    assert f"{LABS}/Drop E" in batch.affected("maker", LABS_TWIN, preview)
+    answer = batch.impact("maker", [LABS_TWIN])[0]
+    # The rows do not MOVE here - a flip makes the loser's rows `casing-variant` and
+    # leaves the winner's where they are - but they are re-decided, which is the count
+    # that proves the pair channel selected them rather than skipped them.
+    assert answer["rows"] > 0
+
+
+def test_a_handle_only_row_is_reached_by_its_provider_handle(tmp_path: Path) -> None:
+    """Oracle condition 3: the COMPACT fold of the handle, not the URL and not a guess.
+
+    `import/Lantern Keep` shares no token run with `Fates End`, so no basename or
+    ancestor channel can reach it; the only witness is the provider profile link in
+    `provenance["unresolved"]`, whose HANDLE folds to `fatesend` - the compact fold of
+    the added key. The row must re-decide, and the reference must agree.
+    """
+    _impact_world(tmp_path / "storage")
+    with Session(engine) as session:
+        batch = placement_service.prepare_impact(session)
+    rel = "import/Lantern Keep"
+    keys = placement_service._row_channel_keys(rel, batch.facts[rel], batch.library)
+    name_keys = placement_service._name_channel_keys(batch.library, proposal_engine.fold_name(FATES))
+    assert keys & name_keys == {"fatesend"}, keys
+    answer = batch.impact("maker", [FATES])[0]
+    assert answer["rows"] == 1 and answer["moves"] == 1
+    assert answer == placement_service._impact_reference(session, kind="maker", names=[FATES])[0]
+
+
+def test_the_impact_path_never_passes_archive_evidence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An impact preview is a pure read of cached facts - no document, no archive.
+
+    Mutation: pass `archive_evidence` on this path and a queue open starts opening
+    archives; the number also becomes un-stampable, because the stamps describe facts
+    and this would make the answer depend on bytes.
+    """
+    _impact_world(tmp_path / "storage")
+    real = proposal_engine.placement
+    seen: List[object] = []
+
+    def spy(*args, **kwargs):
+        seen.append(kwargs.get("archive_evidence"))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(proposal_engine, "placement", spy)
+    with Session(engine) as session:
+        placement_service.impact(session, kind="maker", names=[LABS_TWIN, FATES])
+        # The reference path goes through `_decide_all`, which is the caller the
+        # invariant is really about; both paths must keep it None.
+        placement_service._impact_reference(session, kind="maker", names=[LABS_TWIN, FATES])
+    assert seen, "the preview decided no rows, so the spy proves nothing"
+    assert all(item is None for item in seen)
+
+
+def test_the_batch_only_ever_adds_so_the_alias_map_is_identical(tmp_path: Path) -> None:
+    """Both kinds preview through `_with_name`, which copies the alias map BY REFERENCE.
+
+    Mutation: let a preview write an alias and the batch's alias-resolved pair index
+    (and `display_keys`) would describe a different library than the pass, which is the
+    one thing a preview must never do.
+    """
+    names = _impact_world(tmp_path / "storage")
+    _rows, _levels, library, _tunables = _prepared_seams()
+    for kind in ("maker", "system"):
+        for name in names:
+            preview = placement_service._with_name(library, kind, name)
+            assert preview.aliases is library.aliases
+            assert preview.aliases == library.aliases
+            assert preview.rejected == library.rejected
+
+
+def test_one_prepared_batch_answers_both_kinds_and_many_calls(tmp_path: Path) -> None:
+    """One build, many cursors, both kinds - what the `vocabulary-impact` workflow needs.
+
+    Mutation: make `impact()` consume the batch and a cursor run answers zeros after
+    its first chunk while the stamps still record a computed number.
+    """
+    names = _impact_world(tmp_path / "storage")
+    with Session(engine) as session:
+        batch = placement_service.prepare_impact(session)
+        first = batch.impact("maker", names)
+        systems = batch.impact("system", names)
+        second = batch.impact("maker", names[:3])
+        assert first == placement_service._impact_reference(session, kind="maker", names=names)
+        assert systems == placement_service._impact_reference(session, kind="system", names=names)
+        assert second == placement_service._impact_reference(session, kind="maker", names=names[:3])
+        assert batch.impact("maker", names) == first, "a reused batch must answer the same"
+
+
+def test_an_empty_cache_keeps_the_zeroed_shape_and_the_hypothetical_flag() -> None:
+    """No rows is zeros, not an error - and `hypothetical` survives the early return.
+
+    Mutation: drop the flag on the empty path and the wire says a preview is a decision
+    exactly when there is nothing to preview.
+    """
+    _wipe_cache()
+    with Session(engine) as session:
+        for kind in ("maker", "system"):
+            got = placement_service.impact(
+                session, kind=kind, names=[LABS_TWIN], with_suggestions=True
+            )
+            reference = placement_service._impact_reference(
+                session, kind=kind, names=[LABS_TWIN], with_suggestions=True
+            )
+            assert got == reference
+            assert got == [{
+                "kind": kind, "name": LABS_TWIN, "rows": 0, "moves": 0, "bytes": 0,
+                "hypothetical": True,
+            }]
+
+
+def test_impact_and_impact_map_agree_with_the_reference(tmp_path: Path) -> None:
+    """`impact()` is the batch plus one call, and `impact_map()` keys it by fold."""
+    names = _impact_world(tmp_path / "storage")
+    with Session(engine) as session:
+        got = placement_service.impact(session, kind="maker", names=names)
+        assert got == placement_service._impact_reference(session, kind="maker", names=names)
+        mapped = placement_service.impact_map(session, kind="maker", names=names)
+        assert mapped == {proposal_engine.fold_name(item["name"]): item for item in got}

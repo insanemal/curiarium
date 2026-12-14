@@ -1202,6 +1202,82 @@ def _migration_022_library_vocabulary(conn: Connection) -> None:
     _add_column(conn, "curator_archive", "reader_stamp", "TEXT NOT NULL DEFAULT ''")
 
 
+def _migration_023_impact_cache(conn: Connection) -> None:
+    """What confirming a name would move becomes STORED, per vocabulary row (Mf-hzk7).
+
+    Opening the review queue used to compute placement impact for every suggested
+    maker and system on the request thread - an O(N) read that grew with the library
+    and held the GIL while it did it. The number is a property of ONE row, it changes
+    only when the four stamps below move, and it is what the operator sorts and pages
+    by, so it is stored here.
+
+    Three INTEGER scalars rather than an ``impact_json`` blob, because a blob cannot be
+    ORDERED or PAGED in SQL without loading and parsing every row - which is exactly
+    the O(N) read this ticket deletes. ``impact_rows``/``impact_moves``/``impact_bytes``
+    are the whole wire payload; the route rebuilds the ``impact`` dict from them.
+
+    ``impact_as_of`` NULL and every stamp at its empty value mean NEVER COMPUTED. There
+    is NO backfill: no ``UPDATE``, no ``INSERT``, so every existing row is honestly
+    stale exactly once and the first run after the upgrade computes it - the same
+    answer 022 gave ``system_vocab_revision``. A backfill would have had to compute the
+    very numbers this migration exists to stop computing on the request path.
+
+    Four stamps, because four independent things invalidate a stored decision:
+    ``impact_vocab_revision`` (``maker_revision_number()``: every maker row plus the
+    decide-time tunables that ride that payload), ``impact_system_vocab_revision``
+    (``system_revision_number()``: a separate key, because a system's spelling or
+    ``maker_id`` moves ``_system_key`` and ``_nearest_system``), ``impact_rule_stamp``
+    (``f"{CURATOR_VERSION}:{PLACEMENT_RULE_SET_STAMP}"``: a rule change re-decides
+    every row from identical facts and no revision covers it) and
+    ``impact_facts_fingerprint`` (a sha256 over the sorted ``(path, decision_digest)``
+    pairs of every ``curator_measure`` row with ``decision_json NOT NULL`` - the exact
+    set the impact pass reads).
+
+    The READ PATH NEVER REPAIRS A STAMP. A mismatch serves the last stored number with
+    its ``as_of`` and ``stale`` flag set, so a screen always shows a measured answer
+    and never blocks on a measurement; the next impact run refreshes it. `rank_points`
+    and `rank_stamp` are the stored answer to the same question for the default
+    ``order=rank``, written by the suggestion run and by the impact refresh alike.
+
+    ``idx_<table>_suggestion_sort`` from 022 is kept: 022 is immutable, and the index is
+    now redundant with ``idx_<table>_order_rank``'s ``(status, witness_rows DESC,
+    canonical_name)`` fallback that ``order=rank`` uses while ``rank_stamp`` is empty.
+    It is not dropped because dropping an index another version wrote buys one write
+    path nothing and would make a downgrade pay for a rebuild.
+
+    Re-applying is harmless: every statement is ``IF NOT EXISTS`` or ``_add_column``
+    (PRAGMA-guarded), exactly like 004-022. There is deliberately NO ``INSERT`` and no
+    ``UPDATE`` here.
+    """
+    for table in ("maker", "system"):
+        _add_column(conn, table, "impact_rows", "INTEGER NOT NULL DEFAULT 0")
+        _add_column(conn, table, "impact_moves", "INTEGER NOT NULL DEFAULT 0")
+        _add_column(conn, table, "impact_bytes", "INTEGER NOT NULL DEFAULT 0")
+        _add_column(conn, table, "impact_as_of", "TEXT NULL")
+        _add_column(conn, table, "impact_vocab_revision", "INTEGER NOT NULL DEFAULT 0")
+        _add_column(conn, table, "impact_system_vocab_revision", "INTEGER NOT NULL DEFAULT 0")
+        _add_column(conn, table, "impact_rule_stamp", "TEXT NOT NULL DEFAULT ''")
+        _add_column(conn, table, "impact_facts_fingerprint", "TEXT NOT NULL DEFAULT ''")
+        _add_column(conn, table, "rank_points", "INTEGER NOT NULL DEFAULT 0")
+        _add_column(conn, table, "rank_stamp", "TEXT NOT NULL DEFAULT ''")
+        # The list route pages by these, so the page is SQL and not a load: one index
+        # per `order` the route accepts, each opening on `status` because every request
+        # is status-filtered and `witness_rows DESC` is the tie-break all three share.
+        conn.exec_driver_sql(
+            f"CREATE INDEX IF NOT EXISTS idx_{table}_order_rank "
+            f"ON {table}(status, rank_points DESC, witness_rows DESC, canonical_name COLLATE NOCASE)"
+        )
+        conn.exec_driver_sql(
+            f"CREATE INDEX IF NOT EXISTS idx_{table}_order_impact "
+            f"ON {table}(status, impact_moves DESC, impact_rows DESC, witness_rows DESC, "
+            f"canonical_name COLLATE NOCASE)"
+        )
+        conn.exec_driver_sql(
+            f"CREATE INDEX IF NOT EXISTS idx_{table}_order_name "
+            f"ON {table}(status, canonical_name COLLATE NOCASE)"
+        )
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "initial_schema", _migration_001_initial_schema),
     Migration(2, "nested_folders_and_mount_sources", _migration_002_nested_folders_and_mount_sources),
@@ -1225,6 +1301,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(20, "curator_cache", _migration_020_curator_cache),
     Migration(21, "archive_reader", _migration_021_archive_reader),
     Migration(22, "library_vocabulary", _migration_022_library_vocabulary),
+    Migration(23, "impact_cache", _migration_023_impact_cache),
 )
 
 

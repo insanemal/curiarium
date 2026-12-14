@@ -251,6 +251,13 @@ class MoveLedger(SQLModel, table=True):
 # data and not a constant: `status` is the operator's answer, `canonical_name` is the
 # spelling they chose (unique NOCASE), and `system.maker_id` records which maker
 # publishes a product line when they have said so.
+#
+# Migration 023 adds the STORED impact and rank of each row, so the review queue pages
+# in SQL instead of recomputing placement for every name on the request thread. The
+# three `impact_*` scalars are the whole wire payload (a JSON blob could not be ordered
+# or paged without loading every row); `impact_as_of` NULL with the four stamps empty
+# means NEVER COMPUTED; `rank_points`/`rank_stamp` are the same answer for the default
+# `order=rank`. Stamps are compared on read and never repaired there.
 class VocabularyMaker(SQLModel, table=True):
   __tablename__ = "maker"
   id: Optional[int] = Field(default=None, primary_key=True)
@@ -262,6 +269,16 @@ class VocabularyMaker(SQLModel, table=True):
   witness_rows: int = Field(default=0)
   decided_by: Optional[str] = None
   decided_at: Optional[str] = None
+  impact_rows: int = Field(default=0)
+  impact_moves: int = Field(default=0)
+  impact_bytes: int = Field(default=0)
+  impact_as_of: Optional[str] = None
+  impact_vocab_revision: int = Field(default=0)
+  impact_system_vocab_revision: int = Field(default=0)
+  impact_rule_stamp: str = Field(default="")
+  impact_facts_fingerprint: str = Field(default="")
+  rank_points: int = Field(default=0)
+  rank_stamp: str = Field(default="")
 
 
 class VocabularySystem(SQLModel, table=True):
@@ -276,3 +293,13 @@ class VocabularySystem(SQLModel, table=True):
   decided_by: Optional[str] = None
   decided_at: Optional[str] = None
   maker_id: Optional[int] = Field(default=None, foreign_key="maker.id")
+  impact_rows: int = Field(default=0)
+  impact_moves: int = Field(default=0)
+  impact_bytes: int = Field(default=0)
+  impact_as_of: Optional[str] = None
+  impact_vocab_revision: int = Field(default=0)
+  impact_system_vocab_revision: int = Field(default=0)
+  impact_rule_stamp: str = Field(default="")
+  impact_facts_fingerprint: str = Field(default="")
+  rank_points: int = Field(default=0)
+  rank_stamp: str = Field(default="")

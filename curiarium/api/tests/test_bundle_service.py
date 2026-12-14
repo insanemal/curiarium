@@ -35,7 +35,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from PIL import Image
 from sqlalchemy import event
-from sqlmodel import Session, select
+from sqlmodel import Session, func, select
 
 import archive_service
 import asset_file_service
@@ -5850,7 +5850,7 @@ def report_statements(*, mention: str = "") -> List[str]:
     return [statement for statement in statements if mention in statement]
 
 
-REGISTERED_INDEX_SQL = "select asset.id, asset.storage_path, asset.size"
+REGISTERED_INDEX_SQL = "select asset.id, asset.storage_path, asset.size, asset.mime"
 
 
 def project_drift_out(client: TestClient, headers: dict, project_id: str) -> dict:
@@ -5882,14 +5882,16 @@ def write_drift_compound(storage: Path) -> str:
 
 
 def service_assets_under(rel_dir: str) -> List[Tuple[str, str, int]]:
-    """Every registered row under ``rel_dir`` as ``(id, path, size)``, read from the DB."""
+    """Every registered row under ``rel_dir`` as ``(id, path, size)``, read from the DB.
+
+    Deliberately the SQL door (``registered_assets``), never the report's subtree
+    index: this helper is the INDEPENDENT answer a report row is checked against.
+    """
     with Session(engine) as session:
-        registered = bundle_service.registered_index(session)
-    return [
-        (asset_id, path, size)
-        for asset_id, path, size in registered
-        if path.startswith(rel_dir + "/")
-    ]
+        return [
+            (asset.id, asset.path, asset.size)
+            for asset in bundle_service.registered_assets(session, rel_dir)
+        ]
 
 
 def test_service_a_grown_bundle_row_reports_the_new_parts(
@@ -6147,8 +6149,8 @@ def test_service_a_stale_walk_root_reports_unknown_rather_than_a_zero(
 
     The route pins the real rename; this pins the queue's own wiring, which is the
     half `bundle_service` owns: the row answers drift from ONE report-wide index,
-    so its presence probe is `bundle_drift.has_rows_under(registered, root)` and
-    adds no statement. The reachable queue shape is a root that still walks as a
+    so its presence probe is the bucket's own emptiness (`registered.get(root)`)
+    and adds no statement. The reachable queue shape is a root that still walks as a
     candidate with no registered row under it - its registered rows deleted, or a
     folder copied in ahead of the rescan. The app's own rename does not reach the
     queue: for a detection marker it moves the key too, so the row matches by
@@ -6183,24 +6185,29 @@ def test_service_a_stale_walk_root_reports_unknown_rather_than_a_zero(
     # Measured, not asserted from prose: the presence probe reads the report-wide
     # `registered` index this row already holds. Mf-nogz adds the two cheap cache
     # lookups a cold-cache report makes before it falls back to the one bootstrap
-    # scan (`curator_pass_state` cover + `curator_measure` rows), so the old 8 is
-    # 10. A probe that queried per candidate would still be one more.
-    assert len(report_statements()) == 11
+    # scan (`curator_pass_state` cover + `curator_measure` rows); Mf-hzk7 (F) removes
+    # the two per-candidate table walks (the row's own `registered_assets` read and
+    # the dedupe's Project walk) and pays one report-wide subtree index and one
+    # report-wide identity index instead, so eleven became ten. A probe that queried
+    # per candidate would still be one more.
+    assert len(report_statements()) == 10
 
 
 def test_service_the_drift_index_is_one_statement_per_report(
     client: TestClient, isolated_storage: Path
 ) -> None:
-    """AC-8: the registered index is ONE statement, however many candidates there are.
+    """AC-8: every report-wide index is ONE statement, however many candidates there are.
 
-    Two candidates and then five: exactly one statement selects
-    ``asset.id, asset.storage_path, asset.size`` in each report, so drift is
-    answered from a report-wide list rather than one read per row. The whole
-    report's statement count grows only by the existing per-candidate asset read,
-    which is measured here so the index's own cost stays pinned.
+    Two candidates and then five: exactly one statement selects the asset subtree
+    index (``asset.id, asset.storage_path, asset.size, asset.mime, ...`` ordered by
+    ``storage_path, id``) in each report, so a row's assets are a bucket lookup rather
+    than one read per row. Since Mf-hzk7 (F) the WHOLE report is constant in the
+    candidate count: 10 statements for two candidates and 10 for five, because the
+    per-candidate asset read and the dedupe's two Project walks became one report-wide
+    subtree index and one report-wide identity index.
 
-    Mutation: call ``registered_assets`` per row to answer drift and the index
-    count becomes one per candidate (2, then 5).
+    Mutation: call ``registered_assets`` per row (or the lazy
+    ``find_existing_project``) and the total grows by one or two per candidate.
     """
     for index in range(2):
         thingiverse_bundle(isolated_storage, f"Two {index}", 1000 + index)
@@ -6218,13 +6225,12 @@ def test_service_the_drift_index_is_one_statement_per_report(
 
     assert len(two_index) == 1, "two candidates, one registered index"
     assert len(five_index) == 1, "five candidates, still one registered index"
-    # Measured, not guessed: six report-wide statements (folders, memberships,
-    # the registered index, the two settings reads, and the one `select(Project)`
-    # that derives `excluded_keys` before the walk) plus three per candidate (its
-    # asset read, the marker lookup's project list and its own gates). Drift adds
-    # the registered index and nothing per row.
-    assert two_candidates == 15, "two candidates"
-    assert five_candidates == 24, "five candidates: three more rows"
+    # Measured, not guessed: the report is CONSTANT in the candidate count - the two
+    # cache reads, the state row, the three settings reads, the folder index, the
+    # membership index, the asset subtree index and the project identity index - and
+    # nothing here is per candidate any more (Mf-hzk7 (F)).
+    assert two_candidates == 10, "two candidates"
+    assert five_candidates == 10, "five candidates: not one statement more"
 
 
 
@@ -9379,3 +9385,358 @@ def test_a_nested_archive_of_any_suffix_is_a_member_never_a_row(isolated_storage
     assert {refusal.rel_path: refusal.rule for refusal in scan.refusals}[
         "import/Clockwork/Clockwork_v1.8.tar"
     ] == bundle_service.REFUSAL_NESTED_MEMBER
+
+
+# --- the report-wide indexes (Mf-hzk7 (F)) ----------------------------------
+#
+# `/bundles/detect` measured 28.9 s over 808 candidates / 55,178 assets / 7,323
+# folders inside the single-worker server, because TWO full-table scans ran once per
+# candidate: `registered_assets(session, key)` (one `substr` statement over the whole
+# asset table) and the dedupe's Project walk (twice: `find_existing_project` and
+# `find_project_by_source`). Both are now report-wide indexes built ONCE. The tests
+# below pin the only thing that matters about that change: the answers are IDENTICAL,
+# row-for-row and order included, and the per-candidate statements are GONE.
+
+
+def nested_child_candidate(storage: Path, key: str) -> bundle_service.BundleCandidate:
+    """One REAL engine row for a directory the walk would absorb into its parent.
+
+    Detection never offers a child row under a parent row - the parent's listing
+    absorbs it - yet the report's contract is one row per candidate it is handed, and
+    `_claim_owners` exists precisely because "a parent's snapshot and a child's" can
+    name the same path. So the candidate is built exactly as `_directory_rows` builds
+    one: the same measure, the same propose, the same folded subtree listing. Nothing
+    about the row is synthetic except the decision to render it.
+    """
+    files_by_dir, _dirs_by_parent, _truncated = bundle_service._walk_tree(storage)
+    folded = bundle_service._subtree(files_by_dir)
+    facts = bundle_service._measure_row(storage, key, scope="")
+    options, _reasons, _repo = proposal_engine.propose(
+        facts, frozenset(), git_timeout=bundle_service.GIT_PROBE_TIMEOUT
+    )
+    return bundle_service.BundleCandidate(
+        key=key,
+        rel=key,
+        facts=facts,
+        options=tuple(options),
+        is_archive=False,
+        files=tuple(folded[key]),
+    )
+
+
+def asset_row_signature(asset: bundle_service.RegisteredAsset) -> Tuple[str, str, int, str, int, str]:
+    """Every field the report reads off one asset row, in the order the SQL orders them."""
+    return (asset.id, asset.path, asset.size, asset.mime, asset.thumb_version, asset.filename)
+
+
+def test_service_every_report_row_counts_assets_exactly_as_the_sql_does(
+    isolated_storage: Path,
+) -> None:
+    """AC: the subtree bucket IS the per-key statement, row-for-row and order included.
+
+    The candidates cover every shape the index has to get right: a parent bundle, a
+    nested child bundle whose files the parent's own snapshot also names (so the
+    ownership map matters), an archive twin (a row with 14 registered members and a
+    `.zip` provenance), and an archive-only row, whose key holds no registered assets
+    at all. For EVERY row the bucket is compared to `registered_assets(session, key)`
+    field for field and id for id IN ORDER - not as a set - and the row's asset-derived
+    fields (`assets_total`, `images`, `cover`) are recomputed from the SQL answer and
+    must be the same values.
+
+    Mutation: register an asset under its own path (or only its immediate parent) and
+    the nested child's or the parent's list stops matching; drop the `storage_path`
+    filter and the archive row gains the `.zip` itself; sort a bucket by anything and
+    the order comparison reds even though the sets still agree.
+    """
+    parent = isolated_storage / "import" / "Parent Kit"
+    write_text(parent / "README.txt", "Parent Kit\nCreated by Thingiverse user kit_maker\nLicensed under CC BY-NC\n")
+    write_text(parent / "LICENSE.txt", "https://www.thingiverse.com/thing:777777\n")
+    write_file(parent / "parent-part.stl", STL_BYTES)
+    child = parent / "Child Kit"
+    write_text(child / "README.md", "# Child Kit\n")
+    write_file(child / "child-part.stl", b"s" * 40)
+    clockwork_pair(isolated_storage)
+    write_zip(isolated_storage / GENERIC_ZIP, {"files/a.stl": STL_BYTES})
+    scan()
+
+    candidates, _truncated = bundle_service.iter_bundle_candidates(isolated_storage)
+    candidates = list(candidates) + [nested_child_candidate(isolated_storage, "import/Parent Kit/Child Kit")]
+    claims = bundle_service._claim_owners(candidates, scope="")
+    rows = bundle_service._render_candidates(candidates, root=isolated_storage, scope="")
+
+    assert len(rows) == len(candidates)
+    by_key = {row["key"]: row for row in rows}
+    assert set(by_key) == {
+        "import/Parent Kit",
+        "import/Parent Kit/Child Kit",
+        CLOCKWORK_DIR,
+        GENERIC_ZIP,
+    }, "the fixture must offer a parent, a nested child, a twin and an asset-less archive row"
+    assert by_key["import/Parent Kit"]["assets_total"] == 5, "the parent's whole subtree"
+    assert by_key["import/Parent Kit/Child Kit"]["assets_total"] == 2, "the child's own subtree"
+    assert by_key[CLOCKWORK_DIR]["assets_total"] == 14, "12 models and 2 renders"
+    assert by_key[GENERIC_ZIP]["assets_total"] == 0, "an archive's key holds no file under it"
+
+    with Session(engine) as session:
+        index = bundle_service.registered_index(session)
+        for row, candidate in zip(rows, candidates, strict=True):
+            key = row["key"]
+            fresh = bundle_service.registered_assets(session, key)
+            assert [asset_row_signature(asset) for asset in index.get(key, ())] == [
+                asset_row_signature(asset) for asset in fresh
+            ], f"the bucket for {key} is not the statement's answer, in order"
+            assert row["assets_total"] == len(fresh)
+            owned = bundle_service._claimed_assets(
+                bundle_service._own_assets(fresh, key=key, candidate=candidate), key=key, claims=claims
+            )
+            assert row["images"] == bundle_service._images(owned), (
+                f"{key}: the row's image list is not what the SQL rows produce"
+            )
+            assert row["cover"] == bundle_service._cover(owned, candidate.facts), (
+                f"{key}: the row's cover is not what the SQL rows produce"
+            )
+
+
+def test_service_the_subtree_index_keys_every_ancestor_and_no_deeper_path(
+    isolated_storage: Path,
+) -> None:
+    """The bucket key rule: every ancestor DIRECTORY, and never the path itself.
+
+    `A/B/C/model.stl` is registered under `A`, `A/B` and `A/B/C` - that is the relation
+    `substr(storage_path, 1, length(key) + 1) == key + "/"` - and NOT under
+    `A/B/C/model.stl`, because a file is not a directory above itself. An asset at
+    `A/direct.stl` is under `A` only. A row with no `storage_path` is indexed nowhere:
+    it is not a file under any bundle's root, the same refusal the statement makes.
+
+    Mutation: index each asset under its own path too and the "no deeper path" probe
+    finds it; index only the immediate parent and `A` loses the deep asset; drop the
+    `storage_path is not null` filter and the locationless row appears in a bucket.
+    """
+    write_file(isolated_storage / "A" / "B" / "C" / "model.stl", STL_BYTES)
+    write_file(isolated_storage / "A" / "direct.stl", STL_BYTES)
+    scan()
+    model_id = asset_id_at("A/B/C/model.stl")
+    direct_id = asset_id_at("A/direct.stl")
+    with Session(engine) as session:
+        orphan = Asset(name="orphan", filename="orphan.stl", mime="model/stl", size=7, storage_path=None)
+        session.add(orphan)
+        session.commit()
+        session.refresh(orphan)
+        index = bundle_service.registered_index(session)
+
+    ids = {directory: [asset.id for asset in bucket] for directory, bucket in index.items()}
+    assert model_id in ids["A"] and model_id in ids["A/B"] and model_id in ids["A/B/C"]
+    assert ids["A"] == [model_id, direct_id], (
+        "the bucket keeps the statement's (storage_path, id) order: 'A/B/...' sorts before 'A/direct'"
+    )
+    assert ids["A/B"] == [model_id], "a sibling at A's root is not under A/B"
+    assert ids["A/B/C"] == [model_id]
+    assert model_id not in ids.get("A/B/C/model.stl", ()), "an asset is never under its own path"
+    assert orphan.id not in {asset.id for bucket in index.values() for asset in bucket}, (
+        "a row with no storage_path is under no directory at all"
+    )
+
+
+def test_the_hoisted_project_index_answers_identically_to_the_lazy_path() -> None:
+    """`project_index` is the lazy dedupe's own legs run once: same project, same word.
+
+    Every identity a door can hold is in the fixture: a marker key, an archive-extract
+    twin (its `key` is the archive IDENTITY and its promoted `rel_dir` is the folder),
+    that same project's archive path, a source URL asked with a tracking parameter, two
+    projects whose names CASE-FOLD together, and a KEYLESS marker - the row whose
+    `None == None` would hand every keyless candidate the first project in the table.
+
+    The duplicate-name pair cannot be spelled with ASCII case: `idx_project_name_unique`
+    is NOCASE, so "Same"/"SAME" is refused at insert. It is spelled with a non-ASCII
+    fold instead ("Stra\u00dfe" / "STRASSE"), which the NOCASE index allows and the leg's
+    `casefold()` collapses - the only way the first-in-order rule is reachable at all.
+
+    The precedence cases are named, not inferred: a project that matches both a source
+    URL and its own name answers `source_url`; two projects sharing a name answer the
+    FIRST in `(lower(name), id)` order. Both are then compared against the lazy path,
+    which must agree field for field - project id AND `matched` reason.
+
+    Mutation: answer leg by leg instead of ranking by the walk's order and a candidate
+    whose earlier project matches on `archive` gets a later project's `key`; store the
+    LAST duplicate name and this reds; drop the `wanted_key and` guard and every
+    keyless case answers the first keyless marker row.
+    """
+    with Session(engine) as session:
+        marker_project = project_service.create_project(
+            session,
+            "Marker Thing",
+            None,
+            None,
+            origin="imported",
+            metadata={"_bundle": {"key": "import/Marker"}},
+        )
+        marker_id = marker_project.id
+        twin_project = project_service.create_project(
+            session,
+            "Twin Kit",
+            None,
+            None,
+            origin="imported",
+            metadata={
+                "_bundle": {
+                    "origin": project_create_service.ORIGIN_ARCHIVE_EXTRACT,
+                    "key": "archive:import/Twin Kit.zip",
+                    "rel_dir": "import/Twin Kit",
+                    "archive_extract": {"archive": "import/Twin Kit.zip", "twin": "import/Twin Kit"},
+                }
+            },
+        )
+        twin_id = twin_project.id
+        source_project = project_service.create_project(
+            session, "Thing Page", None, None, source_url=THING_URL, origin="imported"
+        )
+        source_id = source_project.id
+        same_named = [
+            project_service.create_project(session, "Stra\u00dfe", None, None, origin="own"),
+            project_service.create_project(session, "STRASSE", None, None, origin="own"),
+        ]
+        same_named_ids = {project.id for project in same_named}
+        keyless_project = project_service.create_project(
+            session, "Keyless Marker", None, None, origin="imported", metadata={"_bundle": {"detector": "engine:generic"}}
+        )
+        keyless_id = keyless_project.id
+        # The archive leg and the key leg on DIFFERENT projects, archive FIRST by name:
+        # the lazy loop returns from inside its pass, so this candidate's archive answer
+        # must be the earlier project even though a later project holds a key match.
+        archive_first = project_service.create_project(
+            session,
+            "AAA Archive First",
+            None,
+            None,
+            origin="imported",
+            metadata={
+                "_bundle": {
+                    "origin": project_create_service.ORIGIN_ARCHIVE_EXTRACT,
+                    "key": "archive:import/AAA Archive First.zip",
+                    "rel_dir": "import/AAA Archive First",
+                    "archive_extract": {"archive": "import/Shared Download.zip", "twin": "import/AAA Archive First"},
+                }
+            },
+        )
+        archive_first_id = archive_first.id
+
+    tracking_url = f"{THING_URL}?utm_source=newsletter&utm_medium=email"
+    # label -> the case the door asks with, then the answer BOTH paths must give:
+    # `(project id, match)`, or None when every identity is falsy or unknown.
+    cases: List[Tuple[str, dict, Optional[Tuple[str, str]]]] = [
+        ("marker key", {"key": "import/Marker"}, (marker_id, project_create_service.MATCH_MARKER)),
+        ("twin rel_dir", {"key": "import/Twin Kit"}, (twin_id, project_create_service.MATCH_MARKER)),
+        (
+            "archive identity",
+            {"key": "archive:import/Twin Kit.zip"},
+            (twin_id, project_create_service.MATCH_MARKER),
+        ),
+        ("archive path", {"archive": "import/Twin Kit.zip"}, (twin_id, project_create_service.MATCH_MARKER)),
+        (
+            "source with tracking parameters",
+            {"source_url": tracking_url},
+            (source_id, project_create_service.MATCH_SOURCE_URL),
+        ),
+        # Precedence: the SAME project is reachable by source URL and by name.
+        (
+            "source outranks name",
+            {"name": "Thing Page", "source_url": tracking_url},
+            (source_id, project_create_service.MATCH_SOURCE_URL),
+        ),
+        (
+            "earliest project outranks the leg order",
+            # The earlier project (`AAA Archive First`) holds the ARCHIVE, the later one
+            # (`Marker Thing`) holds the KEY. The lazy loop answers from inside its one
+            # pass, so it returns the earlier project on its archive leg; answering
+            # identity-first would return the later project and break the dedupe.
+            {"key": "import/Marker", "archive": "import/Shared Download.zip"},
+            (archive_first_id, project_create_service.MATCH_MARKER),
+        ),
+        # Every identity is falsy or unknown: nothing to match on, nothing to answer.
+        ("no key", {}, None),
+        ("empty key", {"key": ""}, None),
+        ("blank name", {"name": ""}, None),
+        ("blank source", {"source_url": ""}, None),
+        ("unknown key", {"key": "import/Nothing Here"}, None),
+    ]
+
+    with Session(engine) as session:
+        # The independent answer to "first in the walk's order": the walk itself,
+        # never the index under test.
+        walk = list(session.exec(select(Project).order_by(func.lower(Project.name), Project.id)))
+        # Two names that case-fold together: the FIRST in the walk's order answers.
+        first_named = next(project for project in walk if project.name.strip().casefold() == "strasse")
+        cases.append(("first case-fold-equal name", {"name": "strasse"}, (first_named.id, project_create_service.MATCH_NAME)))
+        index = project_create_service.project_index(session)
+        for label, case, answer in cases:
+            lazy = project_create_service.find_existing_project(session, **case)
+            hoisted = project_create_service.find_existing_project(session, project_index=index, **case)
+            assert ((lazy.project.id, lazy.match) if lazy is not None else None) == answer, (
+                f"{label}: the lazy path no longer answers {answer}"
+            )
+            assert ((hoisted.project.id, hoisted.match) if hoisted is not None else None) == answer, (
+                f"{label}: the hoisted index answers {hoisted} where the walk answers {answer} - "
+                "the two paths are the same dedupe or this is a second merge rule"
+            )
+        # Containment still reads the memberships the caller built once.
+        for case in (
+            {"assets": ("fake-asset",), "asset_index": {"fake-asset": (marker_id,)}},
+        ):
+            lazy = project_create_service.find_existing_project(session, **case)
+            hoisted = project_create_service.find_existing_project(session, project_index=index, **case)
+            assert (lazy.project.id, lazy.match) == (hoisted.project.id, hoisted.match) == (
+                marker_id,
+                project_create_service.MATCH_ASSETS,
+            ), "containment answers from `projects_by_id`, which both paths hold"
+        assert keyless_id in {project.id for project in walk}, (
+            "the keyless marker row exists and the falsy-identity cases above prove it is never matched"
+        )
+        assert same_named_ids == {
+            project.id for project in walk if project.name.strip().casefold() == "strasse"
+        }, "the duplicate-name fixture is really two rows"
+
+
+def test_service_the_report_reads_no_asset_or_project_sql_per_candidate(
+    client: TestClient, isolated_storage: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC: the per-candidate full-table scans are GONE from `/bundles/detect`.
+
+    The claim "no per-candidate scan" is made executable: `registered_assets` (the
+    `substr` statement over the whole asset table) and
+    `project_service.find_project_by_source` (a second Project walk) are replaced with
+    functions that RAISE, and the report still renders every row with the same
+    `assets_total` and the same `existing_project_id` answers - including a row that
+    HAS a project, so the dedupe genuinely answered under the patch.
+
+    Mutation: put either call back on the report path and this raises instead of
+    rendering; drop the report-wide index but keep the row loop and the counts change.
+    """
+    moai_bundle(isolated_storage)
+    thingiverse_bundle(isolated_storage, "Second Thing", 424242)
+    scan()
+    headers = auth_header(client)
+    created = create(client, headers, [{"key": MOAI}])
+    assert created["created"] == 1
+    project_id = created["results"][0]["project_id"]
+
+    baseline = {
+        row["key"]: (row["assets_total"], row["existing_project_id"])
+        for row in detect(client, headers, limit=1000)["bundles"]
+    }
+    assert len(baseline) == 2, "two rows, one of them already created"
+    assert baseline[MOAI][1] == project_id
+    assert all(total for total, _project in baseline.values()), "every row counts its own files"
+
+    def no_per_candidate_read(*_args, **_kwargs):
+        raise AssertionError("the report ran a per-candidate full-table read")
+
+    monkeypatch.setattr(bundle_service, "registered_assets", no_per_candidate_read)
+    monkeypatch.setattr(project_service, "find_project_by_source", no_per_candidate_read)
+
+    served = {
+        row["key"]: (row["assets_total"], row["existing_project_id"])
+        for row in detect(client, headers, limit=1000)["bundles"]
+    }
+
+    assert served == baseline, "the same rows, the same counts, the same dedupe answers"
+    assert served[MOAI][1] == project_id, "the marker answer came from the index, not a Project walk"

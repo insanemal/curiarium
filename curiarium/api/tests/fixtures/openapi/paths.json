@@ -2016,7 +2016,7 @@
   },
   "/curator/vocabulary": {
     "get": {
-      "description": "This library's maker and system rows, with the counts the tabs show.\n\n`revision` is the sha256 the cache keys freshness on, so the UI can say whether\nwhat it is showing is still what the pass would decide. It is NOT the product\nversion and NOT the engine version: it changes when a DECISION would.",
+      "description": "One page of this library's maker and system rows, and the counts beside it.\n\nA PLAIN SQL READ. The status filter, the ORDER BY and the LIMIT/OFFSET all happen in\nthe database, over migration 23's indexes; the route calls `list_rows` and nothing\nelse. The `impact` on each row is the number the `vocabulary-impact` run STORED\n(it is fed by the suggestion run and its chained refresh), together with the moment\nit was measured (`computed_at`) and whether its four stamps still match (`stale`).\nA cold or stale queue therefore serves the last number with its age instead of\ncomputing a fresh one while the operator waits, and opening the queue costs a page\nof SQL rather than one `placement` preview per name.\n\n`order=rank` sorts by the STORED `rank_points`, which is the value this route\nreturns on the row; the `signpost` annotation stays LIVE, so a lexicon edit\nreorders the queue at the next run. Rank order drops `_suggestion_order`'s tier and\n\"fewest tokens\" tie-breaks: those are PROPOSAL-SELECTION rules (which run the\nengine would propose as a name) and were never a queue order. The other two orders\nare the numbers an operator can see - impact moved/rows, then name.\n\n`revision` is the sha256 the cache keys freshness on, so the UI can say whether\nwhat it is showing is still what the pass would decide. It is NOT the product\nversion and NOT the engine version: it changes when a DECISION would.",
       "operationId": "vocabulary_queue_curator_vocabulary_get",
       "parameters": [
         {
@@ -2033,6 +2033,55 @@
               }
             ],
             "title": "Status"
+          }
+        },
+        {
+          "in": "query",
+          "name": "kind",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          }
+        },
+        {
+          "in": "query",
+          "name": "order",
+          "required": false,
+          "schema": {
+            "default": "rank",
+            "title": "Order",
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "limit",
+          "required": false,
+          "schema": {
+            "default": 100,
+            "maximum": 500,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        {
+          "in": "query",
+          "name": "offset",
+          "required": false,
+          "schema": {
+            "default": 0,
+            "minimum": 0,
+            "title": "Offset",
+            "type": "integer"
           }
         }
       ],
@@ -2134,6 +2183,7 @@
             "items": {
               "type": "string"
             },
+            "maxItems": 200,
             "title": "Name",
             "type": "array"
           }
@@ -2181,7 +2231,7 @@
   },
   "/curator/vocabulary/proposals": {
     "get": {
-      "description": "Pairs of suggested names that look like the same name, and what a merge would move.\n\nIt reads this library's rows and ONE settings list, and walks nothing: opening the\npanel costs one query per kind plus one BATCHED impact per kind, on any size of\nlibrary, because `impact_map` decides the library once and previews every name\nagainst it.\n\nA pair is a QUESTION. Accepting it posts a `merge`; refusing it posts\n`reject_pair`; neither happens here, and this route writes nothing.\n\nThe answer is never a placement change either. A proposal that is accepted merges\nthe two ROWS, and that merge is undoable with `POST /curator/vocabulary/undo`. The\ntwo move counts are the ones a CONFIRM of each name would produce, computed from\ncached facts - `would_move` for the files, `would_move_rows` for the catalogue rows\n- so the panel can say \"would move N rows\" before anyone clicks.\n\nA refused pair is stored in `curator.rejected_name_pairs`, which is capped at 1000\nand FIFO-PRUNED: on a library that accumulates more than a thousand refusals the\nvery oldest ones can be proposed again. That is the documented cost of keeping the\nlist in a bounded settings blob, and it is the one place \"never proposed again\"\ndoes not hold absolutely.",
+      "description": "Pairs of suggested names that look like the same name, and what a merge would move.\n\nIt reads this library's rows and ONE settings list, and walks nothing: opening the\npanel costs one query per kind plus ONE `prepare_impact` batch for both kinds, on any\nsize of library, because the batch decides the library once and previews every name\nagainst it.\n\nA pair is a QUESTION. Accepting it posts a `merge`; refusing it posts\n`reject_pair`; neither happens here, and this route writes nothing.\n\nThe answer is never a placement change either. A proposal that is accepted merges\nthe two ROWS, and that merge is undoable with `POST /curator/vocabulary/undo`. The\ntwo move counts are the ones a CONFIRM of each name would produce, computed from\ncached facts - `would_move` for the files, `would_move_rows` for the catalogue rows\n- so the panel can say \"would move N rows\" before anyone clicks.\n\nA refused pair is stored in `curator.rejected_name_pairs`, which is capped at 1000\nand FIFO-PRUNED: on a library that accumulates more than a thousand refusals the\nvery oldest ones can be proposed again. That is the documented cost of keeping the\nlist in a bounded settings blob, and it is the one place \"never proposed again\"\ndoes not hold absolutely.",
       "operationId": "vocabulary_proposals_curator_vocabulary_proposals_get",
       "responses": {
         "200": {

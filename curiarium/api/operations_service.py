@@ -114,6 +114,7 @@ import seams
 import settings_service
 import thumb_regenerate
 import trash_service
+import vocabulary_service
 import zip_service
 from auth import AuthContext
 from db import engine
@@ -135,6 +136,7 @@ WORKFLOWS = (
     "regenerate-thumbs",
     "curator-measure",
     "vocabulary-suggest",
+    "vocabulary-impact",
 )
 
 # The two shapes a split can enact, and the one it defaults to.
@@ -194,6 +196,11 @@ WORKFLOW_LEVELS: dict[str, str] = {
     # CONTRIBUTE by the rubric (Mf-hjl5) - the contributor who can walk the library
     # is exactly the person allowed to ask what is in it.
     "vocabulary-suggest": permissions.CONTRIBUTE,
+    # The impact refresh removes nothing: it computes a PREVIEW for every name and
+    # writes only its own derived columns (`impact_*`, `rank_*`) on this library's
+    # vocabulary rows. CONTRIBUTE by the owner's rubric - the person who may ask what
+    # a name would move is the person who may confirm it.
+    "vocabulary-impact": permissions.CONTRIBUTE,
     # The mount import is submitted by the SERVER at boot, never by a client: it is
     # deliberately absent from `WORKFLOWS` so `build_plan`/`decode_plan_id` refuse
     # it, and "can the server walk an arbitrary path" stays unanswerable. The row
@@ -267,7 +274,16 @@ UNDO_SUPERSEDED = "superseded"
 # to restore. Nothing was destroyed, so `vocabulary/undo` remains the door for the
 # decisions a person made.
 NO_UNDO_WORKFLOWS = frozenset(
-    {"mount-import", "regenerate-thumbs", "curator-measure", "vocabulary-suggest"}
+    {
+        "mount-import",
+        "regenerate-thumbs",
+        "curator-measure",
+        "vocabulary-suggest",
+        # An undo of the impact refresh would have to UN-MEASURE a derived number, and
+        # nothing was destroyed to restore: the previous value is not a state anyone
+        # wants back, it is a number from an older vocabulary. The next run is the undo.
+        "vocabulary-impact",
+    }
 )
 
 
@@ -405,6 +421,20 @@ def build_plan(session: Session, workflow: str, target: str, params: Optional[di
         steps, review, declared = _plan_curator_measure(session, normalized, params or {})
     elif workflow == "vocabulary-suggest":
         steps, review, declared = _plan_vocabulary_suggest(session, normalized, params or {})
+    elif workflow == "vocabulary-impact":
+        steps, review, declared = _plan_vocabulary_impact(session, normalized, params or {})
+        # The stored number is a LIBRARY-WIDE fact, so the operation's target is ''
+        # whatever scope the trigger named: a scoped trigger and an unscoped one are ONE
+        # operation, one idempotency key and one pass over the rows. Mutation: leave the
+        # trigger's scope in the target and the same whole-library pass is queued twice,
+        # while the declared path narrows a lock the write does not honour.
+        intent["target"] = ""
+        # The four stamps the run was planned under ride the INTENT (and so the stored
+        # plan_json), because `submit_vocabulary_impact` compares them with
+        # `current_stamps()` to tell "the same measurement, already in flight" from "the
+        # vocabulary moved under it". Mutation: leave them out and the adoption test
+        # - the only reason a repeated trigger is not a second run - cannot be answered.
+        intent["stamps"] = dict(review.get("stamps") or {})
     else:  # pragma: no cover - decode/`WORKFLOWS` refuse this before it can be built
         raise HTTPException(status_code=400, detail=f"unknown workflow {workflow!r}")
     digest = plan_digest(intent, steps, review)
@@ -3379,6 +3409,118 @@ def _plan_vocabulary_suggest(session: Session, target: str, params: dict) -> Tup
     return steps, review, [scope]
 
 
+# How many rows one invocation measures before its runaway bound stops it. The bound
+# is deliberately generous - the whole 1,283-name refresh is expected to take 15-20 s
+# - so one invocation normally finishes the list: this is the number that keeps a
+# pathological library from holding the API forever, not the expected cost.
+IMPACT_STEP_BUDGET_SECONDS = 60.0
+# One chunk is one preview batch call, one write set and one commit. 25 is small
+# enough that a cancelled run loses a fraction of a second of work and large enough
+# that the per-chunk overhead (a commit) stays noise beside the per-name cost.
+IMPACT_CHUNK_ROWS = 25
+# The ONE retry a stamp move is allowed to chain. Deeper is refused by name rather than
+# clamped: a library whose vocabulary cannot hold still for one pass is a bug to
+# report, not a loop to spin on.
+MAX_IMPACT_RETRY_DEPTH = 1
+
+
+def _plan_vocabulary_impact(session: Session, target: str, params: dict) -> Tuple[list, dict, List[str]]:
+    """The `vocabulary-impact` planner: one resumable preview refresh over the WHOLE library.
+
+    The number a queue row shows is a LIBRARY-WIDE fact, so this run always measures
+    every `maker` row and every `system` row; `target` is the TRIGGER's scope, and it is
+    validated (a malformed path is still a 409, not a silently ignored argument) and
+    then ignored. Mutation: let the target carry the trigger's scope and a scoped
+    suggestion run measures only the rows it read, stamping `rows=0, moves=0` on every
+    row outside it as if that were today's answer - and a scoped trigger and an
+    unscoped one become two operations over the same rows.
+
+    `cursor` is an integer offset into the work list (every `maker` row then every
+    `system` row, ordered by kind and id), and `retry_depth` counts the passes a moved
+    stamp has chained; both ride the step args AND the plan intent.
+
+    The plan never computes a preview: the run IS the operation, and a preview at plan
+    time would be the request-path cost this ticket deletes. It does read the FOUR
+    stamps (four memoised integers/digests), because those are the intent's way of
+    saying which measurement this is.
+
+    The refusals are the chain's integrity: a negative or non-integer cursor would
+    address a row the list does not have, and a depth above one would let a library
+    that keeps changing measure itself round and round instead of reporting it once.
+    """
+    unknown = set(params) - {"cursor", "retry_depth"}
+    if unknown:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "a vocabulary impact run takes only `cursor` and `retry_depth` params: "
+                f"{sorted(unknown)} are not part of this workflow"
+            ),
+        )
+    cursor = params.get("cursor", 0)
+    retry_depth = params.get("retry_depth", 0)
+    # `bool` is an `int` in Python and `True` as a cursor is a caller mistake, not "1".
+    if isinstance(cursor, bool) or not isinstance(cursor, int) or cursor < 0:
+        raise HTTPException(
+            status_code=400,
+            detail=f"a vocabulary impact run needs a non-negative integer `cursor`, not {cursor!r}",
+        )
+    if (
+        isinstance(retry_depth, bool)
+        or not isinstance(retry_depth, int)
+        or retry_depth < 0
+        or retry_depth > MAX_IMPACT_RETRY_DEPTH
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"a vocabulary impact run refuses retry_depth {retry_depth!r}: the vocabulary "
+                f"moving under a run chains at most {MAX_IMPACT_RETRY_DEPTH} more pass, and a "
+                "library that cannot hold still for one is a fault to report, not a loop"
+            ),
+        )
+    try:
+        # The trigger's scope is VALIDATED here and then ignored: this run is a
+        # whole-library refresh whatever the trigger read. Keeping the check means a
+        # malformed path is still the 409 it has always been.
+        library_scan.normalise_scope(target or "")
+    except library_scan.ScanScopeError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    steps = [
+        {
+            "index": 0,
+            "op": "vocabulary-impact",
+            "summary": (
+                "compute what confirming each name would move in the whole library, "
+                "in bounded chunks: every maker and system row is previewed from the cached "
+                "facts, no folder is listed and no file moves"
+            ),
+            "args": {"cursor": cursor, "retry_depth": retry_depth},
+        }
+    ]
+    review = {
+        "workflow": "vocabulary-impact",
+        # The stored number is library-wide, so the review's target is too: the same
+        # reason the operation's target is '', one level down.
+        "target": "",
+        "moves": 0,
+        "creates": 0,
+        "adopts": 0,
+        "deletes": 0,
+        "members": 0,
+        "groups": [],
+        "cover": None,
+        "excluded": [],
+        "existing_project_id": None,
+        "existing_project_name": None,
+        "move_list": [],
+        "projects": [],
+        # The measurement's identity, copied into the intent by `build_plan`.
+        "stamps": vocabulary_service.current_stamps(session),
+    }
+    return steps, review, [""]
+
+
 # Submit -----------------------------------------------------------------------
 
 
@@ -3625,6 +3767,180 @@ def submit_vocabulary_suggest(scope: str, *, anchor: str) -> Tuple[Operation, bo
         existing = session.exec(select(Operation).where(Operation.idempotency_key == key)).first()
         if existing is not None:
             return existing, False
+        return insert_operation(
+            session,
+            plan,
+            key,
+            ctx=audit.system_context(),
+            submitted_by="system",
+            submitted_by_id=None,
+        )
+
+
+def _intent_stamps(operation: Operation) -> dict:
+    """The four stamps an operation was planned under, from its stored plan_json.
+
+    Empty for a row this build did not write (a pre-migration row, a hand-made test
+    row), which is exactly why "no stamps" can never adopt: an adoption compares four
+    values and an empty dict equals none of them.
+    """
+    try:
+        intent = (json.loads(operation.plan_json or "{}") or {}).get("intent") or {}
+    except (TypeError, ValueError):
+        return {}
+    return dict(intent.get("stamps") or {})
+
+
+def _vocabulary_impact_key(target: str, cursor: int, retry_depth: int, stamps: dict) -> str:
+    """The idempotency key of one impact delivery: target, cursor, measurement, retry.
+
+    The CURSOR is what makes a continued delivery a new row instead of a 409 from
+    `_existing_or_conflict`, and the STAMP TAG is what makes a genuinely new
+    measurement a new row too: the first pass of a later era uses the same cursor 0, so
+    a keyed-on-the-cursor-alone row would answer the finished earlier pass and the
+    refresh would never run again. The tag is a digest of the four stamps, so two
+    deliveries of the SAME measurement are one row and a moved vocabulary is a new one.
+
+    The DEPTH names the one retry a mid-run stamp move may chain. It is separate from
+    the tag because the retry's tag is the moved-era tag while its parent's is the old
+    one - the two already differ - and stating it keeps "which pass is this" readable
+    in the ledger rather than inferable from a hash.
+    """
+    tag = hashlib.sha256(_canonical(stamps)).hexdigest()[:16]
+    key = f"vocabulary-impact:{target}:{int(cursor)}:{tag}"
+    if int(retry_depth) > 0:
+        key = f"{key}:retry{int(retry_depth)}"
+    return key
+
+
+def _delivery_completes(session: Session, operation: Operation) -> bool:
+    """Whether `operation` finished THIS era's whole measurement, from its own result.
+
+    `STATUS_DONE` alone is not enough: a run that stops on its chunk budget also
+    finishes DONE, and the rest of the list then lives in a separately keyed
+    continuation row. Only the step's `exhausted` flag says every row was measured
+    under these stamps, so a DONE row without it is a PARTIAL and answers no trigger.
+    An unreadable, absent or empty step result counts as NOT complete - the safe
+    direction, because the cost of being wrong is a refresh that never runs again.
+    """
+    if operation.status != STATUS_DONE:
+        return False
+    step = session.exec(
+        select(OperationStep)
+        .where(OperationStep.operation_id == operation.id)
+        .order_by(OperationStep.step_index.desc())
+    ).first()
+    return bool(_result_of(step).get("exhausted"))
+
+
+def _live_delivery_key(
+    session: Session, dead_key: str
+) -> Tuple[str, Optional[Operation]]:
+    """The key this attempt claims when a DEAD row owns `dead_key`, and its row if any.
+
+    A key is TAKEN only when the row under it is either LIVE (`queued`, `running`,
+    `cancelling`) or COMPLETE by `_delivery_completes` - a DONE row whose step
+    reported `exhausted`. A row that is CANCELLED, FAILED, or DONE without
+    `exhausted` is SKIPPED, never returned: each of those answers less than the whole
+    era, so a walk that stopped on one would wedge the next attempt exactly as the
+    base key wedged the trigger. A cancelled, failed or partial delivery is not a
+    measurement (see `submit_vocabulary_impact`), so the next attempt takes a distinct
+    key for the SAME plan: the digest still agrees, so the row that IS this era's
+    answer - a live or complete one - is still adopted, or still 409s a genuinely
+    different plan. The walk stops at the first key that is free, live or complete, so
+    a second dead delivery is a THIRD key, never a second 409. `None` as the row means
+    the key is free.
+    """
+    parts = dead_key.rsplit(":attempt", 1)
+    base = parts[0]
+    attempt = int(parts[1]) + 1 if len(parts) == 2 else 1
+    while True:
+        key = f"{base}:attempt{attempt}"
+        existing = session.exec(select(Operation).where(Operation.idempotency_key == key)).first()
+        if existing is None:
+            return key, None
+        if existing.status in (STATUS_QUEUED, STATUS_RUNNING, STATUS_CANCELLING):
+            return key, existing
+        if _delivery_completes(session, existing):
+            return key, existing
+        attempt += 1
+
+
+def submit_vocabulary_impact(
+    target: str,
+    *,
+    cursor: int = 0,
+    retry_depth: int = 0,
+) -> Tuple[Operation, bool]:
+    """Submit (or adopt) one impact refresh, from the server rather than a client.
+
+    `target` is the TRIGGER's scope, and only narration: it is validated by the plan
+    and then normalised away, so the operation, its idempotency key and its adoption
+    all speak of the WHOLE library. The number a queue row shows is a library-wide
+    fact, so a scoped suggestion run has to refresh every row; normalising the target
+    is also what makes a scoped trigger and an unscoped one ONE operation instead of
+    two passes over the same rows.
+
+    INITIAL-SUBMIT ADOPTION, and only there: a trigger (`cursor == 0`,
+    `retry_depth == 0`) adopts an in-flight `vocabulary-impact` operation for the same
+    target when that operation's intent stamps EQUAL the current four. Equal stamps
+    mean the in-flight run is measuring exactly what this trigger would measure, so a
+    second row would compute the same numbers twice; unequal stamps mean the library
+    moved, and the moved-era tag makes this trigger a genuinely new row instead. A
+    continuation (`cursor > 0`) and a retry (`retry_depth > 0`) NEVER adopt: they are
+    the next step of a run already in progress, and answering them with an older row
+    would silently drop the rest of the list.
+
+    A CANCELLED, FAILED OR PARTIAL DONE ROW UNDER THIS ERA'S KEY IS NOT A MEASUREMENT,
+    and is never adopted. A cancel is the operator's own click; a failure is
+    `_fail_interrupted`, a server restart during a multi-chunk refresh; and a DONE row
+    only answers the era when its step reported `exhausted` (see
+    `_delivery_completes`) - a run that stopped on its chunk budget finishes DONE with
+    the rest of the list in a separately keyed continuation row, so it measured only
+    part of the library. Any of them would answer every later trigger with
+    `created=False`, so the refresh would never run again and the banner would keep
+    telling the operator to press a button that does nothing. The era does not move
+    (nothing was written to the vocabulary), so the SAME key comes back on the next
+    trigger - and the row that is less than the whole era must not be the answer. The
+    attempt gets a distinct key for the SAME measurement (see `_live_delivery_key`), so
+    this is a new delivery of this era, not a new era.
+
+    Submitted as `system`, like every other server trigger: no person clicked this, and
+    the audit row says so.
+    """
+    with Session(engine) as session:
+        plan = build_plan(
+            session,
+            "vocabulary-impact",
+            target,
+            {"cursor": cursor, "retry_depth": retry_depth},
+        )
+        # ONE stamp source: the plan just read them, and the key, the adoption and the
+        # step body all have to be talking about the same measurement.
+        stamps = dict(plan.intent.get("stamps") or {})
+        if int(cursor) == 0 and int(retry_depth) == 0:
+            in_flight = list(
+                session.exec(
+                    select(Operation)
+                    .where(Operation.workflow == "vocabulary-impact")
+                    .where(Operation.target == plan.intent["target"])
+                    .where(Operation.status.in_((STATUS_QUEUED, STATUS_RUNNING, STATUS_CANCELLING)))
+                    .order_by(Operation.created_at.desc(), Operation.id.desc())
+                )
+            )
+            for operation in in_flight:
+                if _intent_stamps(operation) == stamps:
+                    return operation, False
+        key = _vocabulary_impact_key(plan.intent["target"], cursor, retry_depth, stamps)
+        existing = session.exec(select(Operation).where(Operation.idempotency_key == key)).first()
+        live = existing is not None and existing.status in (
+            STATUS_QUEUED, STATUS_RUNNING, STATUS_CANCELLING
+        )
+        if existing is not None and not live and not _delivery_completes(session, existing):
+            # A dead or partial delivery is not a measurement: skip it, never adopt it.
+            key, existing = _live_delivery_key(session, key)
+        if existing is not None:
+            return _existing_or_conflict(existing, plan.intent, plan.digest, key)
         return insert_operation(
             session,
             plan,

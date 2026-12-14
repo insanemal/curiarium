@@ -18,11 +18,13 @@ only module that owns either:
 
   * `find_existing_project` — the dedupe. Four identities, four legs. The marker and
     twin legs answer from inside ONE walk of the Project table and the name leg records
-    there and answers after the source-URL read, which outranks it; the source-URL leg
+    there and answers after the source-URL read, which outranks it; that source-URL leg
     is a second read, as it always was, because it goes through
-    `project_service.find_project_by_source`. Every leg is skipped when its identity is
-    falsy: an empty identity is not an identity, and matching on one matches
-    everything.
+    `project_service.find_project_by_source`. A caller that asks once per candidate (the
+    bundle report) hands in `project_index(session)` instead, the same two walks paid
+    once for the whole report, so no candidate reads the Project table at all. Every leg
+    is skipped when its identity is falsy: an empty identity is not an identity, and
+    matching on one matches everything.
   * the member set is decided ONCE, by its owning door, and this module simply writes
     what it is handed (`asset_ids = [candidate.asset_id for candidate in members]`).
     For the bundle door that decision is `bundle_service._members_of`: every
@@ -76,11 +78,13 @@ The legacy `_archive_project` block is still READ (`_read_marker` falls back to 
 rows written before this module are still found. Nothing writes it. No migration.
 """
 
+from dataclasses import dataclass
 from typing import Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 from sqlmodel import Session, func, select
 
 import project_service
+import url_utils
 from models import Asset, Project, ProjectAsset
 
 # The one marker namespace, and the field that says which door wrote it.
@@ -386,6 +390,131 @@ def _asset_owner(
     return min(owners, key=lambda project: (project.name.lower(), project.id))
 
 
+@dataclass(frozen=True)
+class ProjectIndex:
+    """Every identity ``find_existing_project`` answers from, built ONCE per report.
+
+    The report asks the dedupe once per candidate, so the lazy path — one Project
+    walk for the marker/twin/archive/name legs plus a second for the source URL —
+    costs two table walks per row. This index is that same pair of walks paid once:
+    the loops below ARE the lazy legs, run to completion instead of returning early,
+    so a lookup answers exactly what the walk would have.
+
+    ``order`` is the position each project held in the ``(lower(name), id)`` walk.
+    It is what keeps the ANSWER identical when one candidate is matched by several
+    legs at once: the lazy loop returns from inside ONE pass, so the EARLIEST project
+    in that order wins even if a later project holds the stronger identity, and only
+    the leg precedence (key, then twin, then archive) breaks a tie within one
+    project. Answering identity-first would hand a candidate a different project than
+    the door it replaced.
+    """
+
+    projects_by_id: Dict[str, Project]
+    order: Dict[str, int]
+    # Marker `key` -> project, first in the walk's order.
+    by_marker_key: Dict[str, Project]
+    # The archive-extract marker's promoted `rel_dir` (the twin folder) -> project.
+    by_twin_rel_dir: Dict[str, Project]
+    # The archive-extract marker's payload archive path -> project.
+    by_archive: Dict[str, Project]
+    # Casefolded name -> the FIRST project in the walk's order, because the lazy
+    # loop records only the first and a later duplicate must not win.
+    by_name: Dict[str, Project]
+    # `url_utils.source_key` of a stored source -> project, blank sources skipped:
+    # the same skip and the same order as `project_service.find_project_by_source`.
+    by_source_key: Dict[str, Project]
+
+
+def project_index(session: Session) -> ProjectIndex:
+    """The whole identity table from ONE ``select(Project)`` walk.
+
+    Every map below records the FIRST project in ``(lower(name), id)`` order, which
+    is the row the lazy loop would have answered with had only that leg existed.
+    Built once per report and handed to ``find_existing_project``, so a candidate
+    reads no project table at all — the difference between O(candidates) walks and
+    one, on the hot path the bundle report runs inside the single-worker server.
+
+    A leg whose identity is falsy is skipped exactly as the lazy legs skip it: a
+    keyless marker row is indexed under nothing, and a blank source under no key, so
+    a keyless candidate can never be handed the first project in the table.
+    """
+    projects_by_id: Dict[str, Project] = {}
+    order: Dict[str, int] = {}
+    by_marker_key: Dict[str, Project] = {}
+    by_twin_rel_dir: Dict[str, Project] = {}
+    by_archive: Dict[str, Project] = {}
+    by_name: Dict[str, Project] = {}
+    by_source_key: Dict[str, Project] = {}
+    statement = select(Project).order_by(func.lower(Project.name), Project.id)
+    for position, project in enumerate(session.exec(statement)):
+        projects_by_id[project.id] = project
+        order[project.id] = position
+        marker = marker_of(project.metadata_json)
+        marker_key = marker.get("key")
+        if isinstance(marker_key, str) and marker_key:
+            by_marker_key.setdefault(marker_key, project)
+        twin_rel_dir = marker.get("rel_dir")
+        if (
+            marker.get(ORIGIN_FIELD) == ORIGIN_ARCHIVE_EXTRACT
+            and isinstance(twin_rel_dir, str)
+            and twin_rel_dir
+        ):
+            by_twin_rel_dir.setdefault(twin_rel_dir, project)
+        archive_path = marker.get("archive")
+        if isinstance(archive_path, str) and archive_path:
+            by_archive.setdefault(archive_path, project)
+        folded_name = project.name.strip().casefold()
+        if folded_name:
+            by_name.setdefault(folded_name, project)
+        # Blank sources are skipped, as the source walk skips them: an empty page
+        # is not an identity and must never match an empty ask.
+        if (project.source_url or "").strip():
+            key = url_utils.source_key(project.source_url or "")
+            if key:
+                by_source_key.setdefault(key, project)
+    return ProjectIndex(
+        projects_by_id=projects_by_id,
+        order=order,
+        by_marker_key=by_marker_key,
+        by_twin_rel_dir=by_twin_rel_dir,
+        by_archive=by_archive,
+        by_name=by_name,
+        by_source_key=by_source_key,
+    )
+
+
+def _indexed_marker_match(
+    index: ProjectIndex, wanted_key: Optional[str], wanted_archive: Optional[str]
+) -> Optional[ExistingProject]:
+    """The marker-family answer from the prebuilt index: earliest project, then leg.
+
+    The lazy walk answers from INSIDE its one pass, so the earliest project in
+    ``(lower(name), id)`` order that holds ANY of the three marker identities wins,
+    and the leg order (key, twin, archive) only decides the word when one project
+    holds several. Ranking the hits by (order, leg) reproduces that exactly; asking
+    leg by leg would let a later project's key beat an earlier project's archive,
+    which is a different project on the wire and a second project in the library.
+
+    ``wanted_key and`` / ``wanted_archive and`` are the lazy legs' falsy guards: a
+    keyless candidate must match nothing, never the first keyless marker row.
+    """
+    hits: List[Tuple[int, int, Project]] = []
+    if wanted_key:
+        keyed = index.by_marker_key.get(wanted_key)
+        if keyed is not None:
+            hits.append((index.order[keyed.id], 0, keyed))
+        twinned = index.by_twin_rel_dir.get(wanted_key)
+        if twinned is not None:
+            hits.append((index.order[twinned.id], 1, twinned))
+    if wanted_archive:
+        archived = index.by_archive.get(wanted_archive)
+        if archived is not None:
+            hits.append((index.order[archived.id], 2, archived))
+    if not hits:
+        return None
+    return ExistingProject(min(hits, key=lambda hit: (hit[0], hit[1]))[2], MATCH_MARKER)
+
+
 def find_existing_project(
     session: Session,
     *,
@@ -395,6 +524,7 @@ def find_existing_project(
     name: str = "",
     assets: Sequence[str] = (),
     asset_index: Optional[Mapping[str, Tuple[str, ...]]] = None,
+    project_index: Optional[ProjectIndex] = None,
 ) -> Optional[ExistingProject]:
     """The project this create already became, in the order that cannot lie.
 
@@ -422,12 +552,21 @@ def find_existing_project(
     The whole Project table is walked ONCE for the three legs that read it: marker and
     twin return from inside that loop, and the name leg RECORDS there and answers only
     after the source-URL read, because a marker or a source URL outranks a name. One
-    walk is what the report's per-candidate cost depends on. The source-URL leg is a
+    walk per question is what the LAZY caller pays. The lazy source-URL leg is a
     SECOND read, as it always was: it goes through
     `project_service.find_project_by_source`, and it is reached only when no marker
     answered. The asset leg needs `ProjectAsset` and `Asset`, and it is the only leg that
     may read the membership index; `asset_index` is the report-wide index the caller
     built once.
+
+    ``project_index`` is the hoisted form of those two walks: the report builds it once
+    with `project_index()` and every candidate answers all four identities from it
+    without touching the Project table. Indexed and lazy answers are the SAME answer —
+    same project, same ``match`` word — because the index is built by running the lazy
+    legs to completion instead of returning early;
+    `test_the_hoisted_project_index_answers_identically_to_the_lazy_path` is that
+    equivalence made executable. When it is not given, this function behaves exactly as
+    it always has, which is what every door that reads one candidate wants.
 
     Every leg is skipped when its identity is falsy. The marker leg checks `key`
     itself, not only `marker.get("key")`: a project whose marker has no key (a row
@@ -439,40 +578,58 @@ def find_existing_project(
     wanted_key = _normalised(key)
     wanted_archive = _normalised(archive)
     wanted_name = (name or "").strip().casefold()
-    projects_by_id: Dict[str, Project] = {}
-    by_name: Optional[Project] = None
-    for project in session.exec(select(Project).order_by(func.lower(Project.name), Project.id)):
-        projects_by_id[project.id] = project
-        marker = marker_of(project.metadata_json)
-        # `wanted_key and` is load-bearing: `marker.get("key")` is None for a row
-        # whose marker carries no key, and `None == None` is a match that hands
-        # every keyless candidate the first project in the table.
-        if wanted_key and marker.get("key") == wanted_key:
-            return ExistingProject(project, MATCH_MARKER)
-        # An archive-extract project's TOP-LEVEL `key` is the archive's IDENTITY
-        # (`archive:` + its path), never a folder path: a bare `.zip` path in that
-        # field would make the queue's own zip row read already_created and vanish
-        # behind the web layer's "show created" toggle. The folder that project was
-        # built from is the payload's `twin`, promoted into `rel_dir` when the marker
-        # is written - so a candidate asking with THAT folder's key is asking about
-        # this project. The leg is load-bearing since Mf-hebx: the archive-extract
-        # workflow files the `.zip` under `<twin>/_source`, after which the report can
-        # no longer pair the folder with a zip beside it, and without this the folder
-        # row would fall to the assets identity (and, once the folder grows, to no
-        # identity at all - a duplicate project on the next create).
-        if (
-            wanted_key
-            and marker.get(ORIGIN_FIELD) == ORIGIN_ARCHIVE_EXTRACT
-            and marker.get("rel_dir") == wanted_key
-        ):
-            return ExistingProject(project, MATCH_MARKER)
-        if wanted_archive and marker.get("archive") == wanted_archive:
-            return ExistingProject(project, MATCH_MARKER)
-        if by_name is None and wanted_name and project.name.strip().casefold() == wanted_name:
-            by_name = project
-    existing = project_service.find_project_by_source(session, source_url)
-    if existing is not None:
-        return ExistingProject(existing, MATCH_SOURCE_URL)
+    projects_by_id: Dict[str, Project]
+    by_name: Optional[Project]
+    if project_index is not None:
+        # The report's path: both walks were paid for once, so every identity below
+        # is a dictionary lookup and a candidate reads no project row at all.
+        marker_hit = _indexed_marker_match(project_index, wanted_key, wanted_archive)
+        if marker_hit is not None:
+            return marker_hit
+        projects_by_id = project_index.projects_by_id
+        source_hit: Optional[Project] = None
+        if source_url:
+            source_hit = project_index.by_source_key.get(url_utils.source_key(source_url))
+        if source_hit is not None:
+            return ExistingProject(source_hit, MATCH_SOURCE_URL)
+        by_name = project_index.by_name.get(wanted_name) if wanted_name else None
+    else:
+        # The lazy path, unchanged: doors that read one candidate keep one walk for
+        # the marker family and their own source read.
+        projects_by_id = {}
+        by_name = None
+        for project in session.exec(select(Project).order_by(func.lower(Project.name), Project.id)):
+            projects_by_id[project.id] = project
+            marker = marker_of(project.metadata_json)
+            # `wanted_key and` is load-bearing: `marker.get("key")` is None for a row
+            # whose marker carries no key, and `None == None` is a match that hands
+            # every keyless candidate the first project in the table.
+            if wanted_key and marker.get("key") == wanted_key:
+                return ExistingProject(project, MATCH_MARKER)
+            # An archive-extract project's TOP-LEVEL `key` is the archive's IDENTITY
+            # (`archive:` + its path), never a folder path: a bare `.zip` path in that
+            # field would make the queue's own zip row read already_created and vanish
+            # behind the web layer's "show created" toggle. The folder that project was
+            # built from is the payload's `twin`, promoted into `rel_dir` when the marker
+            # is written - so a candidate asking with THAT folder's key is asking about
+            # this project. The leg is load-bearing since Mf-hebx: the archive-extract
+            # workflow files the `.zip` under `<twin>/_source`, after which the report can
+            # no longer pair the folder with a zip beside it, and without this the folder
+            # row would fall to the assets identity (and, once the folder grows, to no
+            # identity at all - a duplicate project on the next create).
+            if (
+                wanted_key
+                and marker.get(ORIGIN_FIELD) == ORIGIN_ARCHIVE_EXTRACT
+                and marker.get("rel_dir") == wanted_key
+            ):
+                return ExistingProject(project, MATCH_MARKER)
+            if wanted_archive and marker.get("archive") == wanted_archive:
+                return ExistingProject(project, MATCH_MARKER)
+            if by_name is None and wanted_name and project.name.strip().casefold() == wanted_name:
+                by_name = project
+        existing = project_service.find_project_by_source(session, source_url)
+        if existing is not None:
+            return ExistingProject(existing, MATCH_SOURCE_URL)
     if by_name is not None:
         return ExistingProject(by_name, MATCH_NAME)
     wanted = tuple(dict.fromkeys(asset for asset in assets if asset))

@@ -1034,26 +1034,6 @@ def _folder_index(session: Session) -> Dict[str, str]:
     return index
 
 
-def registered_index(session: Session) -> List[Tuple[str, str, int]]:
-    """Every registered asset as ``(id, storage_path, size)``, in one statement.
-
-    Built ONCE per report beside the membership index, because drift is answered
-    from these two lists by string prefix and dictionary lookup. Reading the set
-    per row would be one statement per candidate, so this is the difference
-    between one query whatever the candidate count and one per candidate.
-
-    Only rows with a ``storage_path`` are indexed: a row with no location is not
-    a file under any bundle's root, the same refusal ``registered_assets`` makes.
-    Ordered by ``(storage_path, id)`` so every consumer sees the same order.
-    """
-    statement = (
-        select(Asset.id, Asset.storage_path, Asset.size)
-        .where(Asset.storage_path.is_not(None))
-        .order_by(Asset.storage_path, Asset.id)
-    )
-    return [(row[0], row[1], int(row[2] or 0)) for row in session.exec(statement)]
-
-
 class RegisteredAsset(NamedTuple):
     """One registered asset row, as the bundle report needs to read it.
 
@@ -1097,6 +1077,12 @@ def registered_assets(session: Session, rel_dir: str) -> List[RegisteredAsset]:
 
     ``thumb_version`` is normalised to 0 for an absent column (= no thumbnail),
     and ``filename`` to an empty string, so neither reaches a URL builder as None.
+
+    The report does NOT call this per candidate: it reads the report-wide
+    ``registered_index`` instead, whose bucket key rule is this statement's
+    ``substr(storage_path, 1, len(prefix)) == prefix`` relation spelled as directory
+    ancestors. This SQL stays for the doors that read ONE key (the create's member
+    set, the row's own read half) and hold no report-wide index.
     """
     prefix = (rel_dir or "") + "/"
     statement = (
@@ -1108,6 +1094,66 @@ def registered_assets(session: Session, rel_dir: str) -> List[RegisteredAsset]:
         .order_by(Asset.storage_path)
     )
     return registered_from_rows(list(session.exec(statement)))
+
+
+def _ancestor_dirs(path: str) -> List[str]:
+    """Every directory a storage path sits UNDER, shallowest first.
+
+    ``A/B/C/model.stl`` sits under ``A``, ``A/B`` and ``A/B/C`` - and NOT under its
+    own path. That is exactly the relation ``registered_assets``' SQL expresses:
+    ``substr(storage_path, 1, length(key) + 1) == key + "/"`` is true for precisely
+    the directories that hold the path's ``/`` separators, so the bucket and the
+    statement can never disagree about who is a member of a bundle.
+
+    A path with no separator (``model.stl`` at the library root) sits under nothing,
+    as it matches no key in ``registered_assets`` either; an ABSOLUTE path's leading
+    separator yields the empty directory, which is the key whose prefix is ``"/"``.
+    """
+    directories: List[str] = []
+    boundary = path.find("/")
+    while boundary != -1:
+        directories.append(path[:boundary])
+        boundary = path.find("/", boundary + 1)
+    return directories
+
+
+def registered_index(session: Session) -> Dict[str, List[RegisteredAsset]]:
+    """Every registered asset, bucketed by every directory it sits under: ONE statement.
+
+    The SUBTREE index, built ONCE per report beside the membership index. Reading a
+    candidate's subtree with ``registered_assets(session, key)`` is one statement per
+    candidate whose ``substr(...) == key + "/"`` predicate scans the whole asset table
+    - 808 scans of 55k rows on the measured library, the read that made
+    ``/bundles/detect`` take 28.9 s inside the single-worker server. Here each row is
+    appended to every ancestor directory's bucket as it streams, so the cost is
+    O(assets + sum of path depths) for the report and a row's answer is a dict lookup.
+
+    A row with no ``storage_path`` is indexed nowhere: it is not a file under any
+    bundle's root, the same refusal ``registered_assets`` makes. Each bucket keeps
+    the statement's ``(storage_path, id)`` order, which is the order
+    ``registered_assets`` returns, because ``_cover`` sorts on size/path and every
+    caller sees the order it was handed.
+    """
+    statement = (
+        select(Asset.id, Asset.storage_path, Asset.size, Asset.mime, Asset.thumb_version, Asset.filename)
+        .where(Asset.storage_path.is_not(None))
+        .order_by(Asset.storage_path, Asset.id)
+    )
+    index: Dict[str, List[RegisteredAsset]] = {}
+    for asset_id, storage_path, size, mime, thumb_version, filename in session.exec(statement):
+        # Normalised exactly as `registered_from_rows` normalises: a bucket entry and
+        # a `registered_assets` row must be the same value, not merely equivalent.
+        asset = RegisteredAsset(
+            id=asset_id,
+            path=storage_path or "",
+            size=int(size or 0),
+            mime=mime or "",
+            thumb_version=int(thumb_version or 0),
+            filename=filename or "",
+        )
+        for directory in _ancestor_dirs(asset.path):
+            index.setdefault(directory, []).append(asset)
+    return index
 
 
 @dataclass(frozen=True)
@@ -2136,7 +2182,8 @@ def _report_row(
     candidate: BundleCandidate,
     folders: Mapping[str, str],
     asset_index: Mapping[str, Tuple[str, ...]],
-    registered: Sequence[Tuple[str, str, int]],
+    registered: Mapping[str, Sequence[RegisteredAsset]],
+    project_index: project_create_service.ProjectIndex,
     dismissals: Mapping[str, dict],
     enrichments: Mapping[str, dict],
     claims: Optional[Mapping[str, str]],
@@ -2156,11 +2203,15 @@ def _report_row(
         display["creator"], display["licence"], display["licence_url"], record
     )
     enrichment = bundle_enrich.provenance(record, fields) if fields else None
-    # Every row asks the database, including the archive-only ones: what a row
+    # Every row reads its own files, including the archive-only ones: what a row
     # ANSWERS is not a reason to leave its own files uncounted and unclaimable -
     # ``assets_total`` and the cover are read out of the same key the operator can
-    # see on disk (ADR 0010 Decision 7).
-    assets = registered_assets(session, key)
+    # see on disk (ADR 0010 Decision 7). The read is the report-wide SUBTREE index's
+    # bucket for this key - the same rows, in the same order, as
+    # ``registered_assets(session, key)`` would answer with its own statement, minus
+    # the statement: a per-candidate `substr` scan of the whole asset table was the
+    # read that made this report take 28.9 s on the measured library.
+    assets = registered.get(key, ())
     # The ONE ownership expression, shared with the create's read half
     # (``resolve_create``): the row's own subtree listing, narrowed by the
     # report-wide one-owner map.
@@ -2195,6 +2246,7 @@ def _report_row(
         name=display["name_suggestion"],
         assets=containment,
         asset_index=asset_index,
+        project_index=project_index,
     )
     existing_project_id = existing.project.id if existing else None
     existing_project_name = existing.project.name if existing else None
@@ -2204,13 +2256,19 @@ def _report_row(
     drift_count: Optional[int] = None
     if existing is not None and existing.match == MATCH_MARKER:
         marker = project_service.bundle_marker_of(existing.project.metadata_json)
+        # The presence probe is the same subtree relation the buckets encode: a root
+        # with a non-empty bucket holds a registered row under ``root + "/"``. Asked
+        # of the index, never of the table, so the probe adds no statement per row.
         drift_state, drift_root = bundle_drift.classify(
-            marker, root_present=lambda root: bundle_drift.has_rows_under(registered, root)
+            marker, root_present=lambda root: bool(registered.get(root))
         )
         if drift_root is not None:
             owner = existing.project.id
+            # `drift_asset_ids` names its rows `(id, path, size)`: hand it exactly the
+            # subtree the bucket already holds, so its own prefix filter is answered
+            # from the index instead of from a whole-table walk.
             asset_ids = bundle_drift.drift_asset_ids(
-                registered,
+                [(asset.id, asset.path, asset.size) for asset in registered.get(drift_root, ())],
                 root=drift_root,
                 prefixes=bundle_drift.excluded_prefixes(drift_root, marker),
                 is_member=lambda asset_id: owner in asset_index.get(asset_id, ()),
@@ -2716,6 +2774,12 @@ def _render_candidates(
     shows and a row a create reads cannot be two different readings. ``extra`` is
     the per-key cache metadata (as-of, freshness, changed flag) the cached door
     adds; the live door passes none.
+
+    Both report-wide indexes are built HERE, before the loop, because every row reads
+    both and a per-row read is a per-candidate full-table scan: ``registered`` is the
+    subtree asset index and ``project_index`` is the dedupe's four identities. That
+    is the whole shape of Mf-hzk7 (F) - report cost is O(candidates + assets +
+    projects), not O(candidates x (assets + projects)).
     """
     dismissals = get_dismissals()
     enrichments = get_enrichments()
@@ -2725,6 +2789,7 @@ def _render_candidates(
         folders = _folder_index(session)
         asset_index = project_create_service.project_assets_index(session)
         registered = registered_index(session)
+        project_index = project_create_service.project_index(session)
         claims = _claim_owners(candidates, scope=scope)
         for candidate in candidates:
             row = _report_row(
@@ -2735,6 +2800,7 @@ def _render_candidates(
                 folders=folders,
                 asset_index=asset_index,
                 registered=registered,
+                project_index=project_index,
                 dismissals=dismissals,
                 enrichments=enrichments,
                 claims=claims,

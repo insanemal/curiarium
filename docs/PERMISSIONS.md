@@ -439,6 +439,7 @@ and undo handlers enforce.
 | `mount-import`       | contribute | no: the boot walk registers what the mounted folder holds, copying into storage or referencing in place; it removes nothing, and no client can plan or submit it |
 | `curator-measure`    | contribute | no: it walks the tree, reads documents and archives, and writes only `curator_*` cache, history and checkpoint rows; no library file or row is touched |
 | `vocabulary-suggest` | contribute | no: it reads the rows this library already holds - the folder tree, the managed asset paths and the Curator's own measured rows - and upserts `suggested` vocabulary rows; it lists no directory, reads no document, opens no archive, and never touches a decided row or a library file |
+| `vocabulary-impact`  | contribute | no: it previews what confirming each name would move, from the cached facts and the cached vocabulary, and writes only its own derived `impact_*`/`rank_*` columns on the vocabulary rows; it lists no directory, reads no document, opens no archive, and touches no library file or row |
 
 **Undo keeps the level of the operation it acts on (Mf-d588, 2026-11-27).**
 Not the level of the effect it turns out to have: `create-project`'s undo
@@ -466,8 +467,9 @@ levels depending on history.
 **Declarations for the record.** `operations_service.WORKFLOWS` is
 `("create-project", "split-and-create", "relocate", "adopt", "extract-and-create",
 "extract", "library-scan", "import-link", "import-zip", "enrich",
-"regenerate-thumbs", "curator-measure", "vocabulary-suggest")`:
-those thirteen have a planner and run. Every other row records the level the owner
+"regenerate-thumbs", "curator-measure", "vocabulary-suggest",
+"vocabulary-impact")`:
+those fourteen have a planner and run. Every other row records the level the owner
 decided for a workflow a client cannot plan or submit - `import-folder` and
 `mount-import` are exactly that - so a row is a decision, not a claim about what
 a client may start. Read a row against `WORKFLOWS` before believing it runs; a
@@ -576,9 +578,10 @@ silently re-run, because its side effects are unknown. Finished operations are
 pruned to the newest 200 plus everything from the last 30 days; the audit log is
 the permanent record.
 
-Thirteen workflows run: `create-project`, `split-and-create`, `relocate`, `adopt`,
+Fourteen workflows run: `create-project`, `split-and-create`, `relocate`, `adopt`,
 `extract-and-create`, `extract`, `library-scan`, `import-link`, `import-zip`,
-`enrich`, `regenerate-thumbs`, `curator-measure` and `vocabulary-suggest`. The client calls these
+`enrich`, `regenerate-thumbs`, `curator-measure`, `vocabulary-suggest` and
+`vocabulary-impact`. The client calls these
 routes - `curiarium/web/src/lib/api/operations.ts` plans, submits, cancels, reads
 and undoes - and every other name in `WORKFLOW_LEVELS` is declared, not
 client-runnable.

@@ -1,6 +1,12 @@
 // The vocabulary queue's pure half: ordering, wording and the small arithmetic
 // of a selection. No React and no fetch live here, so every rule below is
 // unit-testable on a plain row.
+//
+// The ORDER is not here any more, and that is the point: the route sorts and
+// windows in SQL, so a page arrives in the order it is printed in. A client sort
+// of a served page cannot be right - it can only reorder the hundred rows it
+// holds, which is not the queue's order - and comparing stored `rank_points`
+// against a live annotation would give the same name two orders on two screens.
 
 import { formatBytes } from "../../lib/format";
 import type {
@@ -18,69 +24,8 @@ export const VOCABULARY_STATUSES: readonly VocabularyStatus[] = [
   "rejected",
 ];
 
-/** Casefold, so "grimhollow" sorts beside "Grimhollow" instead of after every
- *  capitalised name. */
-function casefold(value: string): string {
-  return value.toLowerCase();
-}
-
-/**
- * The default order: what a decision would MOVE first.
- *
- * The queue's job is to make reviewing cheap, and a name that would move 400
- * rows is worth a decision before a name that would move none; alphabetical
- * order buries the impactful ones under whatever happens to start with "A".
- * Ties fall to rows, then bytes, then the name, so the order is total and a
- * refetch of unchanged rows cannot shuffle them.
- */
-export function sortByImpact(rows: readonly VocabularyRow[]): VocabularyRow[] {
-  return [...rows].sort((a, b) => {
-    const byMoves = b.impact.moves - a.impact.moves;
-    if (byMoves !== 0) return byMoves;
-    const byRows = b.impact.rows - a.impact.rows;
-    if (byRows !== 0) return byRows;
-    const byBytes = b.impact.bytes - a.impact.bytes;
-    if (byBytes !== 0) return byBytes;
-    return casefold(a.name).localeCompare(casefold(b.name));
-  });
-}
-
-/** The explicit alternative: alphabetical, casefolded, with the id as the last
- *  tie-break so two rows sharing a name keep a stable order. */
-export function sortByName(rows: readonly VocabularyRow[]): VocabularyRow[] {
-  return [...rows].sort((a, b) => {
-    const byName = casefold(a.name).localeCompare(casefold(b.name));
-    if (byName !== 0) return byName;
-    return a.id - b.id;
-  });
-}
-
-/** The words in a name, so the rank order can prefer the shorter one. */
-function wordCount(name: string): number {
-  const trimmed = name.trim();
-  return trimmed === "" ? 0 : trimmed.split(/\s+/).length;
-}
-
-/** Rank order: what the server scored, then what a decision would touch.
- *
- * The signpost score comes first because the queue's whole complaint was that the
- * best names sat below the noise. Witnesses break a tie, then fewest words - a
- * shorter name is the more likely maker when the vocabulary is equal - then the name,
- * then the id, so the order is total and a refetch cannot shuffle it.
- */
-export function sortByHint(rows: readonly VocabularyRow[]): VocabularyRow[] {
-  return [...rows].sort((a, b) => {
-    const byPoints = b.signpost.points - a.signpost.points;
-    if (byPoints !== 0) return byPoints;
-    const byWitnesses = b.witness_rows - a.witness_rows;
-    if (byWitnesses !== 0) return byWitnesses;
-    const byWords = wordCount(a.name) - wordCount(b.name);
-    if (byWords !== 0) return byWords;
-    const byName = casefold(a.name).localeCompare(casefold(b.name));
-    if (byName !== 0) return byName;
-    return a.id - b.id;
-  });
-}
+/** An en dash, for a number that is unknown rather than zero. */
+const EN_DASH = "\u2013";
 
 /**
  * What confirming this name would do, in one sentence. A name that would move
@@ -237,12 +182,129 @@ export function bulkSummary(
   return { rows: count, moves, bytes };
 }
 
-/** The rows one kind and one status show. */
-export function visibleRows(
-  list: VocabularyList,
+/**
+ * The page's rows for one kind: exactly the array the server served, in the order
+ * it served them.
+ *
+ * It does NOT filter by status any more. The route filters in SQL, so the page and
+ * `totals` already agree; filtering again here would hide rows the pager counted,
+ * and the operator would read "Showing 1–100 of 412" above a table of 37 rows. The
+ * status is not an argument either, because an argument this function must ignore
+ * is an invitation for the next caller to assume it does something.
+ */
+export function visibleRows(list: VocabularyList, kind: VocabularyKind): VocabularyRow[] {
+  return kind === "maker" ? list.makers : list.systems;
+}
+
+/**
+ * The page's honesty about its own range, in the AuditLog idiom.
+ *
+ * - a loaded page with rows states the range it actually holds;
+ * - a page whose FILTERED total is zero says "No entries", because "0–0 of 0"
+ *   claims a range the table does not have;
+ * - no page at all (still loading, or the first read failed) is an UNKNOWN range:
+ *   the en dash, with a title saying why, never a made-up zero.
+ *
+ * The total is the SERVER's `totals[kind]` - the rows the current status and kind
+ * filter pages through - and never a recount of the rows in hand: a second count
+ * is a second answer that drifts the moment a page is short.
+ */
+export function rangeLine(
+  list: VocabularyList | null,
   kind: VocabularyKind,
-  status: VocabularyStatus,
-): VocabularyRow[] {
-  const rows = kind === "maker" ? list.makers : list.systems;
-  return rows.filter(row => row.status === status);
+): { text: string; title?: string } {
+  if (list === null) {
+    return { text: EN_DASH, title: "The range is unknown until the queue loads." };
+  }
+  const total = kind === "maker" ? list.totals.makers : list.totals.systems;
+  if (total === 0) return { text: "No entries" };
+  const rows = visibleRows(list, kind);
+  if (rows.length === 0) {
+    return { text: EN_DASH, title: "This page of the queue holds no rows." };
+  }
+  return { text: `Showing ${list.offset + 1}–${list.offset + rows.length} of ${total}` };
+}
+
+/** The server's five closed reasons, in the operator's words. The code is what the
+ *  wire carries (a client that guessed at prose from a number would invent its own
+ *  reason); an unknown code is shown verbatim rather than dropped, so a new reason
+ *  on the server is visible here on the next read instead of silently absent. */
+const STALE_REASON_WORDS: Record<string, string> = {
+  "never-computed": "nothing has been measured yet",
+  "vocabulary-changed": "the maker vocabulary changed",
+  "system-vocabulary-changed": "the system vocabulary changed",
+  "rules-changed": "the measuring rules changed",
+  "facts-changed": "the library's cached facts changed",
+};
+
+/** The reasons a stored number no longer holds, as one title sentence.
+ *
+ * It is a TITLE, not the banner: the banner stays one line the operator reads at a
+ * glance, and the why lives one hover away instead of turning a warning into a
+ * paragraph nobody finishes.
+ */
+export function staleReasonWords(reasons: readonly string[]): string {
+  if (reasons.length === 0) return "Why the numbers are not current is not known.";
+  const words = reasons.map(reason => STALE_REASON_WORDS[reason] ?? reason);
+  return `Why the numbers are not current: ${words.join("; ")}.`;
+}
+
+/** The oldest measurement among the rows on this page, or null when none carries
+ *  one. ISO 8601 UTC strings sort as text, which is why they can be compared here
+ *  without parsing: the server writes one format. */
+function oldestMeasuredAt(list: VocabularyList): string | null {
+  let oldest: string | null = null;
+  for (const row of [...list.makers, ...list.systems]) {
+    const at = row.impact.computed_at;
+    if (at === null) continue;
+    if (oldest === null || at < oldest) oldest = at;
+  }
+  return oldest;
+}
+
+/**
+ * The banner above the table when the stored impact numbers no longer hold.
+ *
+ * Two facts, two sentences, and the difference matters: "has not been measured
+ * yet" is a fresh install (or a migration, where every row reads never-computed),
+ * while "was last computed at X" is a library that HAS numbers and has moved since.
+ * Saying the first when the second is true hides the work the next run will do;
+ * saying the second when the first is true quotes a date nobody measured.
+ *
+ * `computed === 0` is the never-measured case, and the server sends `as_of: null`
+ * the moment `computed < total`, so the dated sentence falls back to the oldest
+ * measurement the page actually carries - the only timestamp the operator can
+ * check against the rows in front of them. The reason words are NOT in here: they
+ * are the title (see `staleReasonWords`), so the sentence stays one line.
+ */
+export function staleNotice(list: VocabularyList): string | null {
+  if (!list.impact.stale) return null;
+  const suffix = "it is measured after the next suggestion run";
+  if (list.impact.computed === 0) {
+    return `What confirming each name would move has not been measured yet on this library; ${suffix}.`;
+  }
+  const at = list.impact.as_of ?? oldestMeasuredAt(list);
+  if (at === null) {
+    return `What confirming each name would move is not current on this library; ${suffix}.`;
+  }
+  return `What confirming each name would move was last computed at ${at}; it refreshes after the next suggestion run.`;
+}
+
+/**
+ * When this row's number was measured, and whether it still holds - or null when
+ * there is nothing to add.
+ *
+ * The impact sentence prints stored numbers, so a row whose measurement predates
+ * the last vocabulary edit must say so beside them, or the operator reads a number
+ * as a promise. A current row says nothing: a date on every row is noise, and the
+ * one screenful of rows where it matters is the stale one. `computed_at` is
+ * rendered raw in a `title` as well, because "2/3/2026" is a locale's guess at what
+ * the server sent.
+ */
+export function impactMeasuredSentence(row: VocabularyRow): string | null {
+  if (row.impact.computed_at === null) {
+    return "Not measured yet: the next suggestion run measures this name.";
+  }
+  if (!row.impact.stale) return null;
+  return `Last measured ${new Date(row.impact.computed_at).toLocaleString()}; it is not current any more.`;
 }

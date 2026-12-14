@@ -65,6 +65,14 @@ import proposal_engine
 # under one vocabulary can never read as fresh under another.
 _VOCAB_CACHE: dict = {"makers": None, "systems": None}
 
+# The FOURTH invalidation key of a stored impact answer (Mf-hzk7): a digest of the
+# facts the engine decided from, i.e. every `curator_measure` row with a decision.
+# Memoised for the same reason as the revisions - the review queue asks once per read
+# and the impact refresh asks once per invocation - and cleared by every writer of the
+# table, because a fingerprint naming facts that have since been re-measured would
+# read a stale answer as fresh.
+_FACTS_CACHE: dict = {"fingerprint": None}
+
 
 def invalidate_vocab_revision() -> None:
     """Forget the memoised revisions. Every vocabulary and tunables writer calls this.
@@ -77,6 +85,74 @@ def invalidate_vocab_revision() -> None:
     """
     _VOCAB_CACHE["makers"] = None
     _VOCAB_CACHE["systems"] = None
+
+
+def invalidate_facts_fingerprint() -> None:
+    """Forget the memoised facts fingerprint. Every `curator_measure` writer calls this.
+
+    Three statements write that table - `upsert_measure`'s INSERT, its UPDATE and
+    `prune_vanished`'s DELETE (plus the journal append that always travels with an
+    upsert, `append_assessment`) - and each one clears here, in the same call that
+    issues the write, so a caller cannot commit a measure and keep serving the
+    fingerprint of the table as it was. Mutation: forget one and the review queue
+    reports "computed, current" for an answer measured from facts that no longer
+    exist; `tests/test_curator_cache.py` asserts every writer clears it.
+    """
+    _FACTS_CACHE["fingerprint"] = None
+
+
+def facts_fingerprint(session: Optional[Session] = None) -> str:
+    """The sha256 that says WHICH facts a stored impact answer was measured from.
+
+    One query, one pass: the sorted ``(path, decision_digest)`` pairs of every
+    `curator_measure` row that carries a decision (``decision_json NOT NULL``), which
+    is exactly the set the impact pass reads - `_levels_from_cache` is built from the
+    same rows, so adding, re-measuring or removing one is the event this key names.
+    A NULL or empty ``decision_digest`` falls back to hashing the row's
+    ``decision_json`` text, because a row whose digest was never stored still holds a
+    decision the engine will read; skipping it would leave a real fact change
+    invisible. Deliberately NOT part of the digest: ``measured_at``, ``seconds`` and
+    ``source`` - when a fact was measured changes no decision.
+
+    Memoised per process like `vocab_revision()`, and for the same stated reason: a
+    second worker process picks a writer's change up on its next read, because the
+    value it caches came from the table the writer committed.
+    """
+    cached = _FACTS_CACHE["fingerprint"]
+    if cached is not None:
+        return str(cached)
+    if session is None:
+        from db import engine
+
+        with Session(engine) as own:
+            value = _facts_fingerprint(own)
+    else:
+        value = _facts_fingerprint(session)
+    _FACTS_CACHE["fingerprint"] = value
+    return value
+
+
+def _facts_fingerprint(session: Session) -> str:
+    rows = session.execute(
+        text(
+            "SELECT path, decision_digest, decision_json FROM curator_measure "
+            "WHERE decision_json IS NOT NULL"
+        )
+    ).fetchall()
+    pairs = []
+    for path, digest, decision_json in rows:
+        # The fallback is a SECOND hash rather than the JSON text itself: the text of
+        # one decision can be megabytes, and folding it into the payload verbatim
+        # would make this key as large as the table it summarises.
+        pairs.append([
+            str(path),
+            str(digest) if digest else hashlib.sha256(
+                str(decision_json).encode("utf-8")
+            ).hexdigest(),
+        ])
+    pairs.sort()
+    canonical = json.dumps(pairs, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def _revision_of(session: Optional[Session], which: str) -> int:
@@ -558,7 +634,14 @@ def get_measure(session: Session, path: str) -> Optional[dict]:
 
 
 def upsert_measure(session: Session, *, path: str, **fields: Any) -> None:
-    """Insert or update one cache row; absent fields keep their current value."""
+    """Insert or update one cache row; absent fields keep their current value.
+
+    Clears the facts fingerprint on BOTH branches: this is the writer that adds,
+    re-measures and re-decides a row, and each of those changes what the impact pass
+    will read. Mutation: clear only on the INSERT branch and a re-measured row keeps
+    an impact answer measured from its predecessor's facts.
+    """
+    invalidate_facts_fingerprint()
     current = get_measure(session, path)
     values = dict(fields)
     if current is None:
@@ -652,7 +735,15 @@ def append_assessment(
     decided_at: str,
     run_id: Optional[str],
 ) -> None:
-    """Append one history row; the caller has already proven the digest changed."""
+    """Append one history row; the caller has already proven the digest changed.
+
+    It writes `curator_assessment`, not `curator_measure`, and it is still listed as
+    a facts writer because `curator_pass` writes it BESIDE the measure in one
+    transaction: the guarantee is "one commit, one fingerprint", and a caller that
+    journals a decision on its own must not keep serving a fingerprint computed
+    before the batch. Clearing a memo costs one attribute write.
+    """
+    invalidate_facts_fingerprint()
     session.execute(
         text(
             "INSERT INTO curator_assessment "
@@ -782,6 +873,7 @@ def prune_vanished(session: Session, root: Path) -> int:
         for row in list(iter_archives(session))
         if not (Path(root) / row["path"]).exists()
     ]
+    invalidate_facts_fingerprint()
     for path in vanished_measures:
         session.execute(text("DELETE FROM curator_measure WHERE path = :path"), {"path": path})
     for path in vanished_archives:

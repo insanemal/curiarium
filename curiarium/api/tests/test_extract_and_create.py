@@ -1238,7 +1238,9 @@ def test_the_deleted_route_is_reconciled_in_every_count() -> None:
     ROUTE_ACTIONS 47, EXEMPT 16, WORKFLOWS 10: a GET is never audited, so again only
     one permission row and one path entry moved. `curator-measure` then joined the
     tuple the same way, and Mf-94h6's `relocate` is the twelfth: WORKFLOWS 12, with
-    no route moved either time.
+    no route moved either time. Mf-hzk7 adds no route and one workflow, the impact
+    refresh the suggestion run chains into: WORKFLOWS 14, still 109 (11/41/25/12/20),
+    GET 46, ACTIONS 60, ROUTE_ACTIONS 47, EXEMPT 16.
     """
     # Mf-im8f adds the vocabulary queue (two reads, three contribute) and the
     # Curator's tunables (two admin), so 108 = 101 + 7, and its three new actions
@@ -1268,6 +1270,7 @@ def test_the_deleted_route_is_reconciled_in_every_count() -> None:
         "regenerate-thumbs",
         "curator-measure",
         "vocabulary-suggest",
+        "vocabulary-impact",
     )
     assert operations_service.WORKFLOW_LEVELS["extract-and-create"] == permissions.CONTRIBUTE
 

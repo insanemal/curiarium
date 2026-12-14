@@ -43,6 +43,7 @@ import login_throttle as login_throttle_module
 import main
 import operations_runner
 import permissions
+import project_service
 import proposal_engine
 import settings_service
 from db import engine
@@ -1877,3 +1878,51 @@ def test_the_detection_create_door_is_gone(client: TestClient, contributor: Acto
     assert ("POST", "/bundles/create") not in permissions.ROUTE_PERMISSIONS
     assert ("POST", "/bundles/create") not in audit.ROUTE_ACTIONS
     assert "bundle.create" not in audit.ACTIONS
+
+
+# --- the served report runs no per-candidate table scan (Mf-hzk7 (F)) --------
+
+
+def test_the_detect_route_runs_no_per_candidate_table_scan(
+    client: TestClient, contributor: Actor, isolated_storage: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The whole report is O(candidates + assets + projects), not O(candidates x tables).
+
+    The two reads Mf-hzk7 (F) hoisted are replaced with functions that RAISE: the
+    `substr` statement `registered_assets` runs over the whole asset table for every
+    row, and the Project walk `project_service.find_project_by_source` runs for every
+    row after `find_existing_project`'s own. The route still serves every row with the
+    same `assets_total` and the same `existing_project_id` answers - including a row
+    that HAS a project, so the dedupe genuinely answered from the prebuilt index and
+    not from a walk that happened to find nothing.
+
+    Mutation: put either per-candidate read back on the report path and this 500s
+    instead of serving; drop the report-wide index but keep the loop and the counts
+    change instead of the route failing.
+    """
+    moai_bundle(isolated_storage)
+    scan()
+    created = create(client, contributor, [{"key": MOAI}])
+    assert created["created"] == 1
+    project_id = created["results"][0]["project_id"]
+
+    baseline = {
+        row["key"]: (row["assets_total"], row["existing_project_id"])
+        for row in report_for(client, contributor)["bundles"]
+    }
+    assert baseline == {MOAI: (10, project_id)}, (
+        "2 documents, 5 previews and 3 models, and the row's own project by marker"
+    )
+
+    def no_per_candidate_read(*_args, **_kwargs):
+        raise AssertionError("the detect report ran a per-candidate full-table read")
+
+    monkeypatch.setattr(bundle_service, "registered_assets", no_per_candidate_read)
+    monkeypatch.setattr(project_service, "find_project_by_source", no_per_candidate_read)
+
+    served = {
+        row["key"]: (row["assets_total"], row["existing_project_id"])
+        for row in report_for(client, contributor)["bundles"]
+    }
+
+    assert served == baseline, "the same rows, the same counts, the same dedupe answers"

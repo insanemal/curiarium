@@ -16,10 +16,11 @@ function makeRow(overrides: Partial<VocabularyRow> = {}): VocabularyRow {
     status: "suggested",
     evidence: [],
     witness_rows: 1,
+    rank_points: 0,
     maker: null,
     decided_by: null,
     decided_at: null,
-    impact: { kind: "maker", name, rows: 1, moves: 2, bytes: 1024 },
+    impact: { kind: "maker", name, rows: 1, moves: 2, bytes: 1024, computed_at: null, stale: false },
     // This suite never reads the signpost, but the wire shape requires one.
     signpost: {
       points: 0,
@@ -144,8 +145,8 @@ describe("VocabularyBulkBar", () => {
   it("speaks the selection and its totals", () => {
     renderBar({
       selected: [
-        makeRow({ id: 1, impact: { kind: "maker", name: "a", rows: 1, moves: 2, bytes: 1024 } }),
-        makeRow({ id: 2, impact: { kind: "maker", name: "b", rows: 2, moves: 3, bytes: 2048 } }),
+        makeRow({ id: 1, impact: { kind: "maker", name: "a", rows: 1, moves: 2, bytes: 1024, computed_at: null, stale: false } }),
+        makeRow({ id: 2, impact: { kind: "maker", name: "b", rows: 2, moves: 3, bytes: 2048, computed_at: null, stale: false } }),
       ],
       selectionCount: "2 names selected",
     });

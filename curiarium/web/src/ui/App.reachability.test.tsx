@@ -39,11 +39,23 @@ vi.mock("../lib/api/trash", () => ({
 }));
 
 vi.mock("../lib/api/vocabulary", () => ({
+  // The whole `VocabularyList` shape, because the queue reads the envelope and not
+  // just the rows: the pager's totals, the per-kind counts the tab badges and the
+  // header pill read, and the two sentences about the stored numbers.
   fetchVocabulary: vi.fn(async () => ({
     revision: "r1",
     makers: [],
     systems: [],
     counts: { suggested: 0, confirmed: 0, rejected: 0 },
+    limit: 100,
+    offset: 0,
+    totals: { makers: 0, systems: 0 },
+    kind_counts: {
+      maker: { suggested: 0, confirmed: 0, rejected: 0 },
+      system: { suggested: 0, confirmed: 0, rejected: 0 },
+    },
+    impact: { as_of: null, stale: false, stale_reasons: [], computed: 0, total: 0, pending: 0 },
+    rank: { stamp: "rank-stamp", computed: 0 },
   })),
   decideVocabulary: vi.fn(),
   undoVocabulary: vi.fn(),

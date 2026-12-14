@@ -4229,74 +4229,36 @@ def _suggestion_order(item: Tuple[str, dict]) -> tuple:
     )
 
 
-def maker_vocabulary(
+def maker_vocabulary_groups(
     levels: Sequence[dict],
     *,
     documented: frozenset = frozenset(),
-    library: LibraryVocabulary = EMPTY_VOCABULARY,
     tunables: PlacementTunables = DEFAULT_TUNABLES,
     signposts: Optional[maker_signposts.Signposts] = None,
-) -> Dict[str, dict]:
-    """The makers this tree demonstrates, as `{"makers", "candidates", "suggestions"}`.
+) -> Dict[str, object]:
+    """The per-LEVEL half of `maker_vocabulary()`: everything that reads `levels`.
 
-    A token run is maker evidence only when it is shared by `tunables.min_siblings`
-    DISTINCT DROPS AT ONE POSITION CLASS, or when the operator CONFIRMED it
-    (`library.makers`, always present - a confirmed spelling is a known maker whether
-    or not this tree shows it). Distinct drops, not entries - a drop that arrived as a
-    folder AND its own `.zip`/`.7z` is one drop, so counting entries would let a single
-    product satisfy a three-drop floor on its own. The entries excluded that way are
-    counted per maker as `twins_ignored`, so the artefact says both how many witnesses
-    a maker had and how many entries were dropped as twins; `count` is the witness
-    total, never the entry total.
+    One `for level in levels:` pass, and nothing else - no library, no display
+    spelling, no rejection. It returns the ACCUMULATOR a later
+    `maker_vocabulary_resolve()` reads, because the two halves can then run at
+    different rates: a per-name preview re-RESOLVES against a preview library while
+    the tree scan happens once per batch (the split exists so `placement_service`'s
+    impact batch does not walk the whole listing for every candidate name, which
+    measured ~170 ms per name at library scale).
 
-    Mining is deliberately HARD: a run that is not confirmed must also be DOCUMENTED
-    before it may name a folder. `documented` is folded keys, and it holds BOTH the
-    confirmed makers documents name AND the attribution-anchored names a document
-    states that are NOT confirmed (`makers["unlisted"]`, folded by `_vendor_key`). The
-    consequence, stated exactly: an unlisted studio that a document attributes AND
-    that this tree demonstrates by `tunables.min_siblings` distinct drops at ONE
-    position class is promoted to a `mined` maker and MAY name a folder; an unlisted
-    name with no such run is reported in `unlisted_makers` and names nothing. Every
-    run a level demonstrated but that failed promotion lands in `candidates`, which no
-    rule ever reads. Mutation: promote on the sibling count alone and a part-name run
-    with 3 siblings becomes a top-level folder.
+    `documented` is read here because the FLOOR BYPASS it grants is a decision about
+    which level runs enter `suggested_groups`, not a display question: a documented
+    run keeps its witnesses below `tunables.min_siblings`, and that has to be decided
+    while the per-level slots still exist. `maker_vocabulary()` passes it to both
+    halves for that reason.
 
-    A REJECTED name (`library.rejected`) is filtered HERE, at the source: it is not a
-    maker, not a candidate, not in `suggest()` and not in `impact()`. Filtering at the
-    report instead would leave the name in the one place an operator cannot see it.
-
-    The display spelling is the operator's confirmed one when confirmed, else the most
-    common spelling (tie -> the casefold-smallest). Records carry `canonical`, `count`,
-    `twins_ignored`, `where` (up to 5 level paths), `source` and `positions` (position
-    class -> distinct drops there, which is the per-class count promotion reads).
-
-    `suggestions` is the COLLAPSED, signpost-ranked view of what is worth proposing:
-    one record per NAME rather than per overlapping token run, which is what turns
-    eleven runs into five names - and a NAME here is `vocab_key`'s idea of one, so the
-    leet spelling `v3llm00r forge` and the plain `vellmoor forge` are ONE record whose
-    witness counts add. That collapse is OUTPUT-ONLY: `makers` and `candidates` are
-    built above, in FOLD space, and never read this list, so `placement()` cannot move
-    one row because of it. `suggestions` never replaces `candidates`, which still lists
-    every honest run; the ranking lives here and only here, a category run is dropped
-    from THIS list and nowhere else, and the order is tier, then signpost points, then
-    witnesses, then fewest tokens, then name. `suggest()` writes from this list while
-    `placement()` keeps reading `makers`/`candidates` only, so the ranking can never
-    move a file. Mutation: rank `candidates` itself and the queue collapses but
-    `_container_half`/`placement()` start reading a scored list; collapse in FOLD space
-    and a placement key gains a `1 -> l` fold the folder tree does not have.
-
-    Every suggestion is a run this tree SHOWED, under the spelling the tree used.
-    Record fields are `canonical`, `count`, `twins_ignored`, `where`, `tier`
-    (`documented`/`tree`), `signpost` (the annotation PARTS, never a sentence),
-    `evidence`, `vendor_keys` (the fold-space keys this record collapsed) and
-    `spellings` (spelling -> witness count, summed across the group). A run the
-    caller's `documented` set names is kept below the floor - one of the two things a
-    document buys here, the other being its tier - because the floor keeps a
-    COINCIDENCE out and a document is not one.
+    `tunables.effective()` runs ONCE, here, and the clamped object and its floor ride
+    the accumulator: a resolve that re-clamped its own argument would let the two
+    halves disagree about the floor the records were built with.
     """
-    tunables = tunables.effective()
-    floor = tunables.min_siblings
-    signposts = maker_signposts.DEFAULT_SIGNPOSTS if signposts is None else signposts
+    effective = tunables.effective()
+    floor = effective.min_siblings
+    resolved_signposts = maker_signposts.DEFAULT_SIGNPOSTS if signposts is None else signposts
     groups: Dict[str, Dict[str, dict]] = {}
     twins_ignored: Dict[str, int] = {}
     places: Dict[str, List[str]] = {}
@@ -4313,7 +4275,7 @@ def maker_vocabulary(
             # and the answer does not depend on the run.
             twin = _twin_archive(entry, directory_names)
             runs = maker_tokens(entry["name"])
-            best = signpost_best_run(runs, signposts)
+            best = signpost_best_run(runs, resolved_signposts)
             if best is not None:
                 slot = best_runs.setdefault(
                     best["key"],
@@ -4374,17 +4336,61 @@ def maker_vocabulary(
             seen_levels = suggested_places.setdefault(key, [])
             if level["path"] not in seen_levels and len(seen_levels) < 5:
                 seen_levels.append(level["path"])
+    return {
+        "groups": groups,
+        "twins_ignored": twins_ignored,
+        "places": places,
+        "suggested_groups": suggested_groups,
+        "suggested_places": suggested_places,
+        "floor": floor,
+        "tunables": effective,
+        "signposts": resolved_signposts,
+    }
 
+
+def maker_vocabulary_resolve(
+    groups: Dict[str, object],
+    *,
+    documented: frozenset = frozenset(),
+    library: LibraryVocabulary = EMPTY_VOCABULARY,
+    tunables: PlacementTunables = DEFAULT_TUNABLES,
+    signposts: Optional[maker_signposts.Signposts] = None,
+) -> Dict[str, dict]:
+    """The LIBRARY half of `maker_vocabulary()`: the accumulator, rendered for one vocabulary.
+
+    Reads the accumulator `maker_vocabulary_groups()` built and the operator's
+    `library`, and nothing else - no `levels`, no walk, no document. That is what makes
+    it cheap enough to run per name: re-resolving against a preview vocabulary costs
+    the sort, not the tree.
+
+    `tunables` and `signposts` are accepted for signature parity with the un-split
+    function, but the ACCUMULATOR is authoritative for both: its floor and lexicon are
+    what shaped the scan, so a caller that wants different ones must re-scan rather
+    than re-resolve (which is exactly what `maker_vocabulary()` does).
+
+    `_suggestion_order` stays here, not in the scan: it is the OUTPUT ordering of
+    `suggestions`, and a resolve is the only place an ordering may exist.
+    """
+    scanned: Dict[str, Dict[str, dict]] = groups["groups"]
+    twins_ignored: Dict[str, int] = groups["twins_ignored"]
+    places: Dict[str, List[str]] = groups["places"]
+    suggested_groups: Dict[str, dict] = groups["suggested_groups"]
+    suggested_places: Dict[str, List[str]] = groups["suggested_places"]
+    # The accumulator's own floor and lexicon: `effective()` ran ONCE, in the
+    # scan, and a resolve must not re-clamp into a second answer that the
+    # records around it were not built with.
+    floor = int(groups["floor"])
+    signposts = groups["signposts"]
     makers: Dict[str, dict] = {}
     candidates: Dict[str, dict] = {}
-    declared_keys = {library.maker_key(key) for key in set(groups) | set(library.makers)}
+    declared_keys = {library.maker_key(key) for key in set(scanned) | set(library.makers)}
     for key in sorted(declared_keys - set(library.rejected)):
         positions = {
             position: slot["count"]
-            for position, slot in sorted(groups.get(key, {}).items()) if slot["count"]
+            for position, slot in sorted(scanned.get(key, {}).items()) if slot["count"]
         }
         spellings: Dict[str, int] = {}
-        for slot in groups.get(key, {}).values():
+        for slot in scanned.get(key, {}).values():
             for spelling, seen in slot["spellings"].items():
                 spellings[spelling] = spellings.get(spelling, 0) + seen
         ranked = sorted(spellings.items(), key=lambda item: (-item[1], item[0].casefold(), item[0]))
@@ -4498,6 +4504,80 @@ def maker_vocabulary(
     return {"makers": makers, "candidates": candidates, "suggestions": ordered}
 
 
+def maker_vocabulary(
+    levels: Sequence[dict],
+    *,
+    documented: frozenset = frozenset(),
+    library: LibraryVocabulary = EMPTY_VOCABULARY,
+    tunables: PlacementTunables = DEFAULT_TUNABLES,
+    signposts: Optional[maker_signposts.Signposts] = None,
+) -> Dict[str, dict]:
+    """The makers this tree demonstrates, as `{"makers", "candidates", "suggestions"}`.
+
+    A token run is maker evidence only when it is shared by `tunables.min_siblings`
+    DISTINCT DROPS AT ONE POSITION CLASS, or when the operator CONFIRMED it
+    (`library.makers`, always present - a confirmed spelling is a known maker whether
+    or not this tree shows it). Distinct drops, not entries - a drop that arrived as a
+    folder AND its own `.zip`/`.7z` is one drop, so counting entries would let a single
+    product satisfy a three-drop floor on its own. The entries excluded that way are
+    counted per maker as `twins_ignored`, so the artefact says both how many witnesses
+    a maker had and how many entries were dropped as twins; `count` is the witness
+    total, never the entry total.
+
+    Mining is deliberately HARD: a run that is not confirmed must also be DOCUMENTED
+    before it may name a folder. `documented` is folded keys, and it holds BOTH the
+    confirmed makers documents name AND the attribution-anchored names a document
+    states that are NOT confirmed (`makers["unlisted"]`, folded by `_vendor_key`). The
+    consequence, stated exactly: an unlisted studio that a document attributes AND
+    that this tree demonstrates by `tunables.min_siblings` distinct drops at ONE
+    position class is promoted to a `mined` maker and MAY name a folder; an unlisted
+    name with no such run is reported in `unlisted_makers` and names nothing. Every
+    run a level demonstrated but that failed promotion lands in `candidates`, which no
+    rule ever reads. Mutation: promote on the sibling count alone and a part-name run
+    with 3 siblings becomes a top-level folder.
+
+    A REJECTED name (`library.rejected`) is filtered HERE, at the source: it is not a
+    maker, not a candidate, not in `suggest()` and not in `impact()`. Filtering at the
+    report instead would leave the name in the one place an operator cannot see it.
+
+    The display spelling is the operator's confirmed one when confirmed, else the most
+    common spelling (tie -> the casefold-smallest). Records carry `canonical`, `count`,
+    `twins_ignored`, `where` (up to 5 level paths), `source` and `positions` (position
+    class -> distinct drops there, which is the per-class count promotion reads).
+
+    `suggestions` is the COLLAPSED, signpost-ranked view of what is worth proposing:
+    one record per NAME rather than per overlapping token run, which is what turns
+    eleven runs into five names - and a NAME here is `vocab_key`'s idea of one, so the
+    leet spelling `v3llm00r forge` and the plain `vellmoor forge` are ONE record whose
+    witness counts add. That collapse is OUTPUT-ONLY: `makers` and `candidates` are
+    built above, in FOLD space, and never read this list, so `placement()` cannot move
+    one row because of it. `suggestions` never replaces `candidates`, which still lists
+    every honest run; the ranking lives here and only here, a category run is dropped
+    from THIS list and nowhere else, and the order is tier, then signpost points, then
+    witnesses, then fewest tokens, then name. `suggest()` writes from this list while
+    `placement()` keeps reading `makers`/`candidates` only, so the ranking can never
+    move a file. Mutation: rank `candidates` itself and the queue collapses but
+    `_container_half`/`placement()` start reading a scored list; collapse in FOLD space
+    and a placement key gains a `1 -> l` fold the folder tree does not have.
+
+    Every suggestion is a run this tree SHOWED, under the spelling the tree used.
+    Record fields are `canonical`, `count`, `twins_ignored`, `where`, `tier`
+    (`documented`/`tree`), `signpost` (the annotation PARTS, never a sentence),
+    `evidence`, `vendor_keys` (the fold-space keys this record collapsed) and
+    `spellings` (spelling -> witness count, summed across the group). A run the
+    caller's `documented` set names is kept below the floor - one of the two things a
+    document buys here, the other being its tier - because the floor keeps a
+    COINCIDENCE out and a document is not one.
+    """
+    return maker_vocabulary_resolve(
+        maker_vocabulary_groups(levels, documented=documented, tunables=tunables, signposts=signposts),
+        documented=documented,
+        library=library,
+        tunables=tunables,
+        signposts=signposts,
+    )
+
+
 def _edit_distance(left: str, right: str, limit: int = 2) -> int:
     """Bounded Levenshtein distance; `limit + 1` means "further apart than that".
 
@@ -4541,6 +4621,155 @@ def _system_key(name: str, library: LibraryVocabulary = EMPTY_VOCABULARY) -> Opt
     return library.system_key(_vendor_key(name))
 
 
+class VariantSizes(dict):
+    """`level path -> entry count` for the pair scan, with the top-level NAMES beside it.
+
+    A pair's canonical spelling is decided by its members' SIZES, so the scan needs the
+    counts; `placement_variants_with` also has to compare an added name against every
+    top-level directory, so the listing's names travel with them. It is a plain dict
+    SUBCLASS so every `sizes.get(path, 0)` in `_variant_record()` keeps working
+    unchanged: the names are an attribute because a size map is not a second pair map.
+    """
+
+    def __init__(self, counts: Mapping[str, int], names: Sequence[str]) -> None:
+        super().__init__(counts)
+        self.names: Tuple[str, ...] = tuple(names)
+
+
+def _variant_record(
+    level_path: str,
+    left: str,
+    right: str,
+    sizes: Mapping[str, int],
+    library: LibraryVocabulary,
+) -> Optional[dict]:
+    """One ruled pair record for two directory names at ONE level, or None.
+
+    This is the ONLY copy of the pair rules: `placement_variants_index()` calls it for
+    the base scan and `placement_service.placement_variants_with()` calls it to
+    recompute a SINGLE candidate pair against a PREVIEW vocabulary. A second copy on
+    the per-name path would be a rule that drifts silently - the preview would stop
+    matching what the pass actually does while every test that compared totals still
+    passed.
+
+    None means "not a variant in THIS vocabulary": either name folds to nothing, or
+    one of them is a declared SYSTEM (two spellings of a product LINE are system
+    containers, never a maker folder - `_system_key` is vocabulary-sensitive, so this
+    answer changes when a system is confirmed).
+
+    `table_name` is `maker_display`, which resolves ALIASES FIRST: a member spelled as
+    an alias of a confirmed maker still renders that maker's canonical spelling, and a
+    pair can therefore re-spell when a name that is not a member is confirmed. That is
+    why the pair index is keyed on both the raw fold and the alias-resolved key.
+    """
+    left_key, right_key = _vendor_key(left), _vendor_key(right)
+    if not left_key or not right_key:
+        return None
+    if _system_key(left_key, library) or _system_key(right_key, library):
+        return None
+    why = _variant_reason(left_key, right_key)
+    if why is None:
+        return None
+    left_path = left if level_path == "." else f"{level_path}/{left}"
+    right_path = right if level_path == "." else f"{level_path}/{right}"
+    table_name = library.maker_display(left_key) or library.maker_display(right_key)
+    canonical_member = None
+    if table_name is not None:
+        canonical_member = next(
+            (name for name in (left, right) if name == table_name), None
+        )
+    if canonical_member is None:
+        left_size, right_size = sizes.get(left_path, 0), sizes.get(right_path, 0)
+        if _token_prefix(left_key, right_key):
+            # The prefix IS the maker and the longer name is a tree that
+            # belongs under it: the short name is the maker and the
+            # longer one is a product line beside it.
+            # Mutation: canonicalise the longer name and the report proposes
+            # filing the maker under its own product.
+            canonical_member = left if len(left_key) < len(right_key) else right
+        elif left_size != right_size:
+            canonical_member = left if left_size > right_size else right
+        else:
+            # Both keys fold alike here, so the raw name decides.
+            canonical_member = min((left, right), key=lambda name: (name.casefold(), name))
+        canonical = canonical_member
+    else:
+        canonical = table_name
+    return {
+        "level": level_path,
+        "members": [left_path, right_path],
+        "canonical": canonical,
+        "also": right if canonical_member == left else left,
+        "why": why,
+    }
+
+
+def _variant_index_add(index: Dict[str, List[dict]], key: str, record: dict) -> None:
+    """Register one pair under one lookup key, ONCE.
+
+    A pair is a dict (unhashable) and one pair can reach one key through both of its
+    members - two spellings of one alias, or a member whose raw fold IS the other
+    member's resolved key - so identity is the dedupe. Without it a per-name preview
+    would recompute the same record twice and the equality test against
+    `placement_variants()` would still pass while the work doubled.
+    """
+    if not key:
+        return
+    bucket = index.setdefault(key, [])
+    if any(item is record for item in bucket):
+        return
+    bucket.append(record)
+
+
+def placement_variants_index(
+    levels: Sequence[dict],
+    *,
+    library: LibraryVocabulary = EMPTY_VOCABULARY,
+) -> Tuple[List[dict], VariantSizes, Dict[str, List[dict]], Dict[str, List[dict]]]:
+    """The pair scan ONCE, plus the incidence index a per-name preview reads.
+
+    `placement_variants()` rebuilds this from scratch, which measured 5.83 s at 1,333
+    top-level directories - fine once, impossible per name (the review queue asks
+    about ~1,300 names). So the O(n²) walk happens here, once per batch, and returns:
+
+    * `pairs` - exactly what `placement_variants()` returns today, same dicts, same sort;
+    * `sizes` - the per-level entry counts the canonical rule reads, with the
+      top-level NAMES carried beside them (`VariantSizes`);
+    * `by_raw` - folded member spelling -> the pairs it is a member of;
+    * `by_resolved` - the SAME pairs under `library.maker_key(raw_fold)` as well as the
+      raw fold. The alias-resolved channel is load-bearing rather than tidy: a pair
+      suppresses or re-spells against the vocabulary, and `_system_key`/`maker_display`
+      resolve aliases FIRST, so confirming `Moth Labs` can suppress or re-spell a pair
+      whose member is spelled `Moth Lab` and whose raw fold is therefore not `moth
+      labs` at all. Keying only on the raw fold would miss that pair and ship a preview
+      that disagrees with the pass.
+    """
+    sizes = VariantSizes({level["path"]: len(level["entries"]) for level in levels}, ())
+    pairs: List[dict] = []
+    by_raw: Dict[str, List[dict]] = {}
+    by_resolved: Dict[str, List[dict]] = {}
+    for level in levels:
+        if level["path"] != ".":
+            continue
+        names = sorted(
+            (entry["name"] for entry in level["entries"] if entry["kind"] == "dir"),
+            key=lambda name: (name.casefold(), name),
+        )
+        sizes.names = tuple(names)
+        for index, left in enumerate(names):
+            for right in names[index + 1:]:
+                record = _variant_record(level["path"], left, right, sizes, library)
+                if record is None:
+                    continue
+                pairs.append(record)
+                for raw in (_vendor_key(left), _vendor_key(right)):
+                    _variant_index_add(by_raw, raw, record)
+                    _variant_index_add(by_resolved, raw, record)
+                    _variant_index_add(by_resolved, library.maker_key(raw), record)
+    pairs.sort(key=lambda pair: (pair["level"], pair["members"][0].casefold(), pair["members"][1].casefold()))
+    return pairs, sizes, by_raw, by_resolved
+
+
 def placement_variants(
     levels: Sequence[dict],
     *,
@@ -4568,58 +4797,7 @@ def placement_variants(
     the live mount the top-level check finds exactly three pairs and a whole-tree
     check finds several thousand, which is the measurement this bound exists for.
     """
-    sizes = {level["path"]: len(level["entries"]) for level in levels}
-    pairs: List[dict] = []
-    for level in levels:
-        if level["path"] != ".":
-            continue
-        names = sorted(
-            (entry["name"] for entry in level["entries"] if entry["kind"] == "dir"),
-            key=lambda name: (name.casefold(), name),
-        )
-        for index, left in enumerate(names):
-            for right in names[index + 1:]:
-                left_key, right_key = _vendor_key(left), _vendor_key(right)
-                if not left_key or not right_key:
-                    continue
-                if _system_key(left_key, library) or _system_key(right_key, library):
-                    continue
-                why = _variant_reason(left_key, right_key)
-                if why is None:
-                    continue
-                left_path = left if level["path"] == "." else f"{level['path']}/{left}"
-                right_path = right if level["path"] == "." else f"{level['path']}/{right}"
-                table_name = library.maker_display(left_key) or library.maker_display(right_key)
-                canonical_member = None
-                if table_name is not None:
-                    canonical_member = next(
-                        (name for name in (left, right) if name == table_name), None
-                    )
-                if canonical_member is None:
-                    left_size, right_size = sizes.get(left_path, 0), sizes.get(right_path, 0)
-                    if _token_prefix(left_key, right_key):
-                        # The prefix IS the maker and the longer name is a tree that
-                        # belongs under it: the short name is the maker and the
-                        # longer one is a product line beside it.
-                        # Mutation: canonicalise the longer name and the report proposes
-                        # filing the maker under its own product.
-                        canonical_member = left if len(left_key) < len(right_key) else right
-                    elif left_size != right_size:
-                        canonical_member = left if left_size > right_size else right
-                    else:
-                        # Both keys fold alike here, so the raw name decides.
-                        canonical_member = min((left, right), key=lambda name: (name.casefold(), name))
-                    canonical = canonical_member
-                else:
-                    canonical = table_name
-                pairs.append({
-                    "level": level["path"],
-                    "members": [left_path, right_path],
-                    "canonical": canonical,
-                    "also": right if canonical_member == left else left,
-                    "why": why,
-                })
-    pairs.sort(key=lambda pair: (pair["level"], pair["members"][0].casefold(), pair["members"][1].casefold()))
+    pairs, _sizes, _by_raw, _by_resolved = placement_variants_index(levels, library=library)
     return pairs
 
 
@@ -4740,9 +4918,54 @@ def _run_position(folded: str, key: str) -> Optional[str]:
     return "middle"
 
 
+@dataclass(frozen=True)
+class EntryTokens:
+    """One level's entries, tokenised once: the evidence `_sibling_run` counts.
+
+    `folded` is `_vendor_key(entry["name"])` and `runs` is `maker_tokens(entry["name"])`
+    for every entry, in the listing's own order. Both are read-only and share no state
+    with the listing, which is why one build can serve every row decided against it.
+    """
+
+    folded: Tuple[str, ...]
+    runs: Tuple[Tuple[dict, ...], ...]
+
+
+def entry_token_index(levels: Sequence[dict]) -> Dict[str, EntryTokens]:
+    """Every level's entry tokens, keyed by level path, for many rows and ONE listing.
+
+    `_sibling_run` corroborates a row against the entries BESIDE it, for every row it
+    decides. That count is a per-LISTING fact, not a per-row one: a row at the top
+    level tokenises all ~1,300 of its siblings, so previewing 1,283 names against one
+    unchanged listing called `maker_tokens()` 3.6M times and spent 36 of a pass's 37
+    seconds there. A caller that decides many rows against the SAME listing builds this
+    ONCE and passes it to `placement(token_index=...)`.
+
+    The index is BUILT BY THE CALLER and passed explicitly: there is no module state, no
+    cache keyed by an argument that could be mutated under it, and a caller that passes
+    nothing keeps `_sibling_run`'s own lookup byte for byte.
+
+    FIRST path wins, exactly as `_sibling_run`'s `next((record for record in ...))`
+    lookup does when two level records name one path, so an index built from a listing
+    and a scan of that same listing cannot disagree.
+    """
+    index: Dict[str, EntryTokens] = {}
+    for level in levels:
+        path = level["path"]
+        if path in index:
+            continue
+        entries = level["entries"]
+        index[path] = EntryTokens(
+            folded=tuple(_vendor_key(entry["name"]) for entry in entries),
+            runs=tuple(tuple(maker_tokens(entry["name"])) for entry in entries),
+        )
+    return index
+
+
 def _sibling_run(
     current: str, name: str, levels: Sequence[dict], makers: Dict[str, dict],
     *, tunables: PlacementTunables = DEFAULT_TUNABLES,
+    token_index: Optional[Mapping[str, EntryTokens]] = None,
 ) -> Tuple[Optional[str], Optional[dict]]:
     """The maker-grade token run in the row's OWN name that its siblings corroborate.
 
@@ -4751,6 +4974,13 @@ def _sibling_run(
     run is a name, not a maker. The run may sit at ANY offset - a numbering prefix
     before it must not hide it - and the count is taken from the same listing
     `scan_levels` produced, so the evidence is auditable.
+
+    `token_index` is `entry_token_index()`'s answer for THIS `levels` listing, passed by
+    a caller deciding many rows against it (`placement()` threads it); a parent absent
+    from it falls back to the scan, and `None` - every pre-existing caller, and the
+    `_impact_reference()` oracle - scans the listing exactly as before. The index
+    shortens nothing but the tokenisation: an entry's folded name and runs are the same
+    values either way, so the answer is identical.
 
     Returns `(key, {"canonical", "count", "spelling", "position"})` for the strongest
     corroborated run, or `(None, None)`.
@@ -4773,11 +5003,15 @@ def _sibling_run(
     if not runs:
         return None, None
     parent = _parent_of(current) or "."
-    level = next((record for record in levels if record["path"] == parent), None)
-    if level is None:
-        return None, None
-    sibling_folded = [_vendor_key(entry["name"]) for entry in level["entries"]]
-    sibling_runs = [maker_tokens(entry["name"]) for entry in level["entries"]]
+    tokens = None if token_index is None else token_index.get(parent)
+    if tokens is None:
+        level = next((record for record in levels if record["path"] == parent), None)
+        if level is None:
+            return None, None
+        sibling_folded = [_vendor_key(entry["name"]) for entry in level["entries"]]
+        sibling_runs = [maker_tokens(entry["name"]) for entry in level["entries"]]
+    else:
+        sibling_folded, sibling_runs = tokens.folded, tokens.runs
     best: Optional[Tuple[str, dict]] = None
     for token in runs:
         count = sum(
@@ -5047,6 +5281,7 @@ def row_maker(
     archive_evidence: Optional[dict] = None,
     library: LibraryVocabulary = EMPTY_VOCABULARY,
     tunables: PlacementTunables = DEFAULT_TUNABLES,
+    token_index: Optional[Mapping[str, EntryTokens]] = None,
 ) -> dict:
     """Who made this row, as claims ranked `ancestor > document > name > creator`.
 
@@ -5075,6 +5310,10 @@ def row_maker(
     `medium`, not `high`: the run is demonstrated by N drops but nothing declared it,
     and no new folder is being named. Mutation: read `makers` here and every row
     inside a non-promoted vendor container loses its ancestor claim.
+
+    `token_index` is `entry_token_index()`'s answer for this listing, handed to
+    `_sibling_run` so a caller deciding many rows tokenises the siblings once; `None`
+    scans the listing per row, as every pre-existing caller does.
     """
     rel = facts.rel if current is None else current
     name = facts.name
@@ -5119,7 +5358,9 @@ def row_maker(
             "where": rel, "confidence": "high",
         })
 
-    _run_key, run = _sibling_run(rel, name, levels, makers, tunables=tunables)
+    _run_key, run = _sibling_run(
+        rel, name, levels, makers, tunables=tunables, token_index=token_index,
+    )
     if run is not None:
         claims.append({
             "source": "name-token", "maker": run["canonical"],
@@ -5179,6 +5420,7 @@ def placement(
     documented: frozenset = frozenset(),
     library: LibraryVocabulary = EMPTY_VOCABULARY,
     tunables: PlacementTunables = DEFAULT_TUNABLES,
+    token_index: Optional[Mapping[str, EntryTokens]] = None,
 ) -> dict:
     """Where this row's folder should live, and why. Renames nothing, moves nothing.
 
@@ -5216,6 +5458,13 @@ def placement(
     evidence line (it explains why an `import/` child is lifted to the top level);
     it is never maker evidence, because a landing zone is not a maker.
 
+    `token_index` is `entry_token_index(levels)`'s answer for THIS listing, for a caller
+    deciding many rows against it: the sibling corroboration then costs one per-entry
+    tokenisation per listing instead of one per row. It changes no answer - the index
+    holds the same folded names and runs the scan would compute - and passing nothing
+    (every pre-existing caller) keeps the per-row scan, which is why `_impact_reference()`
+    stays a true oracle.
+
     A MAKER and a CONTAINER are two different facts. A maker is a name claim that may
     INVENT a folder, so `name-evidence`, `two-makers` and `_named_vendors` read
     `walk_vocabulary["makers"]` (promoted only). A container is a folder that already
@@ -5245,7 +5494,7 @@ def placement(
         facts, current=rel, levels=levels, makers=maker_map,
         containers=container_map,
         creator_rows=creator_rows, archive_evidence=archive_evidence,
-        library=library, tunables=tunables,
+        library=library, tunables=tunables, token_index=token_index,
     )
     system = who["system"]
 
@@ -5318,7 +5567,9 @@ def placement(
 
     ancestor_path, ancestor_record = _ancestor_maker(rel, container_map, library=library)
     ancestor_maker = ancestor_record["canonical"] if ancestor_record is not None else None
-    run_key, run = _sibling_run(rel, name, levels, maker_map, tunables=tunables)
+    run_key, run = _sibling_run(
+        rel, name, levels, maker_map, tunables=tunables, token_index=token_index,
+    )
 
     # 2. The folder above and the rows beside this one disagree: decided BEFORE
     #    anything can move the row, because a row the rules cannot place does not move.

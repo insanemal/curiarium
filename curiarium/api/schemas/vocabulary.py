@@ -22,14 +22,18 @@ __all__ = [
   "VocabularyEvidenceOut",
   "VocabularyImpactEntryOut",
   "VocabularyImpactOut",
+  "VocabularyImpactStatusOut",
+  "VocabularyKindCountsOut",
   "VocabularyListOut",
   "VocabularyProposalOut",
   "VocabularyProposalsOut",
+  "VocabularyRankStatusOut",
   "VocabularyRowOut",
   "VocabularySignpostOut",
   "VocabularySuggestIn",
   "VocabularySuggestOut",
   "VocabularySuggestionRunOut",
+  "VocabularyTotalsOut",
   "VocabularyUndoIn",
   "VocabularyUndoOut",
   "VocabularyUndoSkipOut",
@@ -45,16 +49,25 @@ class VocabularyEvidenceOut(BaseModel):
 
 
 class VocabularyImpactEntryOut(BaseModel):
-  """What confirming one name would change, computed from cached facts only."""
+  """What confirming one name would change, and when that number was last measured.
+
+  The number is the LAST MEASUREMENT, never a fresh one: `computed_at` is the moment
+  the `vocabulary-impact` run wrote it and `stale` says whether its four stamps still
+  match this library. The route never computes while the operator waits, so a cold or
+  stale queue serves the previous number with its age rather than blocking.
+  """
 
   kind: str
   name: str
   rows: int = 0
   moves: int = 0
   bytes: int = 0
+  computed_at: Optional[str] = None
+  stale: bool = False
   # True when the number came from a vocabulary including UNCONFIRMED suggestions.
   # Nothing was stored and the pass never sees it; the wire says so instead of
-  # leaving a reader to guess whether the preview was real.
+  # leaving a reader to guess whether the preview was real. A stored answer is never
+  # hypothetical - only `GET /curator/vocabulary/impact` sets this.
   hypothetical: bool = False
 
 
@@ -86,6 +99,11 @@ class VocabularyRowOut(BaseModel):
   status: str
   evidence: List[VocabularyEvidenceOut] = []
   witness_rows: int = 0
+  # The STORED signpost score, which is the value `order=rank` was sorted by. The live
+  # annotation below is a different number on purpose: a lexicon edit re-ranks at the
+  # next run, so the screen shows the rank the page is actually in beside the words
+  # this build would score it with.
+  rank_points: int = 0
   maker: Optional[str] = None
   decided_by: Optional[str] = None
   decided_at: Optional[str] = None
@@ -114,9 +132,85 @@ class VocabularySuggestionRunOut(BaseModel):
   completed_at: str
 
 
+class VocabularyTotalsOut(BaseModel):
+  """How many rows the current filter pages through, per kind.
+
+  The pager's denominator, and NOT `counts`: `counts` is kind-blind and by status, and
+  a pager built on it would offer pages the filter had emptied. When the request
+  restricts `kind`, the other total is 0 - that array is not being served.
+  """
+
+  makers: int = 0
+  systems: int = 0
+
+
+class VocabularyKindCountsOut(BaseModel):
+  """The status counts of EACH kind, so a tab badge and a dialog share one read."""
+
+  maker: VocabularyCountsOut
+  system: VocabularyCountsOut
+
+
+class VocabularyImpactStatusOut(BaseModel):
+  """The queue's stored-impact sentence: how current the numbers are, and as of when.
+
+  `total` is every row of the served kind(s) whatever its status (the refresh computes
+  a rejected row like any other), `computed` is how many of those carry all four
+  current stamps, and `pending = total - computed` is what the next run has left to do.
+  `as_of` is the MINIMUM measurement time across that scope and is `null` while
+  `computed < total` - a minimum over a mix of measurements describes none of them, so
+  the sentence says "not current" instead of quoting a date nobody measured.
+  `stale_reasons` names why, in the closed codes `never-computed`,
+  `vocabulary-changed`, `system-vocabulary-changed`, `rules-changed`, `facts-changed`.
+  """
+
+  as_of: Optional[str] = None
+  stale: bool = False
+  stale_reasons: List[str] = []
+  computed: int = 0
+  total: int = 0
+  pending: int = 0
+
+
+class VocabularyRankStatusOut(BaseModel):
+  """Which lexicon the stored ranks belong to, and how many rows carry it.
+
+  `stamp` is a digest of the EFFECTIVE word list (`positive` + `negative`, sorted).
+  `computed` counts rows whose stored `rank_stamp` is that digest; below the whole
+  served scope, `order=rank` serves the documented witness fallback and the screen can
+  say the next suggestion run will re-rank the queue.
+  """
+
+  stamp: str
+  computed: int = 0
+
+
 class VocabularyListOut(BaseModel):
+  """One PAGE of the review queue, with the counts and stamps that frame it.
+
+  Every field is REQUIRED, deliberately: a fixture (or a client) that forgets one
+  should fail loudly rather than render an empty pager or a silent "current".
+
+  `counts` is kind-blind and by status (what the tabs have always read); `kind_counts`
+  splits it per kind (what one tab's badge and `PlaceDialog`'s "is there a confirmed
+  maker" ask); `totals` is the pager's denominator - the rows the CURRENT status and
+  kind filter pages through. `impact`/`rank` are the two one-line sentences about the
+  stored numbers: how many rows are current, as of when, and which lexicon the ranks
+  belong to. `limit`/`offset` echo the window the answer was cut with.
+
+  There is no `impact` computation behind this model: `makers`/`systems` carry the last
+  stored numbers with `computed_at` and `stale`, so the queue opens in the time a page
+  of SQL takes.
+  """
+
   revision: str
   counts: VocabularyCountsOut
+  limit: int
+  offset: int
+  totals: VocabularyTotalsOut
+  kind_counts: VocabularyKindCountsOut
+  impact: VocabularyImpactStatusOut
+  rank: VocabularyRankStatusOut
   makers: List[VocabularyRowOut] = []
   systems: List[VocabularyRowOut] = []
   suggestion_run: Optional[VocabularySuggestionRunOut] = None

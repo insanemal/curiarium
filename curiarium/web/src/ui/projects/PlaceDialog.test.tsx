@@ -111,10 +111,11 @@ function makeVocabulary(statuses: Array<VocabularyRow["status"]>): VocabularyLis
       status,
       evidence: [],
       witness_rows: 1,
+      rank_points: 0,
       maker: null,
       decided_by: null,
       decided_at: null,
-      impact: { kind: "maker", name, rows: 1, moves: 1, bytes: 1 },
+      impact: { kind: "maker", name, rows: 1, moves: 1, bytes: 1, computed_at: null, stale: false },
       signpost: {
         points: 0,
         ends_with: null,
@@ -125,15 +126,32 @@ function makeVocabulary(statuses: Array<VocabularyRow["status"]>): VocabularyLis
       },
     };
   });
+  // The server's own counts, per kind and by status: the dialog answers its one
+  // question from `kind_counts.maker.confirmed`, never from the rows on the page
+  // (the read asks for ONE row, so an empty page proves nothing).
+  const byStatus = (status: VocabularyRow["status"]): number =>
+    makers.filter(row => row.status === status).length;
+  const counts = {
+    suggested: byStatus("suggested"),
+    confirmed: byStatus("confirmed"),
+    rejected: byStatus("rejected"),
+  };
   return {
     revision: "r1",
     makers,
     systems: [],
-    counts: {
-      suggested: makers.filter(row => row.status === "suggested").length,
-      confirmed: makers.filter(row => row.status === "confirmed").length,
-      rejected: makers.filter(row => row.status === "rejected").length,
+    counts,
+    // The preflight asks for `kind=maker&status=confirmed&limit=1`, so the window
+    // is one row of one kind and the other kind's total is 0 by design.
+    limit: 1,
+    offset: 0,
+    totals: { makers: counts.confirmed, systems: 0 },
+    kind_counts: {
+      maker: counts,
+      system: { suggested: 0, confirmed: 0, rejected: 0 },
     },
+    impact: { as_of: null, stale: false, stale_reasons: [], computed: 0, total: 0, pending: 0 },
+    rank: { stamp: "rank-stamp", computed: 0 },
   };
 }
 
@@ -216,12 +234,47 @@ describe("PlaceDialog", () => {
     render(<PlaceDialog target="" canContribute onClose={vi.fn()} />);
 
     expect(await screen.findByText("Confirm makers first.")).toBeTruthy();
+    // The narrow question: one kind, the one status, one row. A whole-library read
+    // to answer "is there a confirmed maker" is the read this ticket deletes.
+    expect(fetchVocabularyMock).toHaveBeenCalledWith({
+      kind: "maker",
+      status: "confirmed",
+      limit: 1,
+    });
     const link = screen.getByRole("link", { name: "Confirm makers first." });
     expect(link.getAttribute("href")).toBe("/review/vocabulary");
     expect(fetchVocabularyMock).toHaveBeenCalledTimes(1);
     expect(planOperationMock).not.toHaveBeenCalled();
     expect(operationsApi.listOperations).not.toHaveBeenCalled();
     expect(operationsApi.submitOperation).not.toHaveBeenCalled();
+  });
+
+  it("answers from the server's per-kind count, which an empty one-row page cannot", async () => {
+    // The read asks for ONE row of one kind, so `makers` is a single-row page: an
+    // empty array means "this page is empty", NOT "this library has no confirmed
+    // maker". Reading `makers.some(...)` would show "Confirm makers first" to a
+    // library holding 12 of them.
+    planOperationMock.mockResolvedValue(
+      makePlan({
+        review: makeReview({
+          moves: 1,
+          members: 1,
+          placement: makePlacement({ moves: 1, folders: ["Maker 1"] }),
+        }),
+      }),
+    );
+    const counts = { suggested: 5, confirmed: 12, rejected: 3 };
+    fetchVocabularyMock.mockResolvedValue({
+      ...makeVocabulary([]),
+      makers: [],
+      totals: { makers: 12, systems: 0 },
+      kind_counts: { maker: counts, system: { suggested: 0, confirmed: 0, rejected: 0 } },
+    });
+
+    render(<PlaceDialog target="" canContribute onClose={vi.fn()} />);
+
+    expect(await screen.findByRole("button", { name: "Move 1 project under 1 folder" })).toBeTruthy();
+    expect(screen.queryByText("Confirm makers first.")).toBeNull();
   });
 
   it("retains ordinary relocate planning when a maker is confirmed", async () => {

@@ -64,10 +64,14 @@ def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     run_migrations(engine)
     _truncate()
     curator_cache.invalidate_vocab_revision()
+    # The facts fingerprint is memoised per process, and a test that writes rows straight
+    # down (or a previous test's rows) must not be read through a stale memo.
+    curator_cache.invalidate_facts_fingerprint()
     vocabulary_service.invalidate_current()
     yield storage
     _truncate()
     curator_cache.invalidate_vocab_revision()
+    curator_cache.invalidate_facts_fingerprint()
     vocabulary_service.invalidate_current()
 
 
@@ -1272,3 +1276,301 @@ def test_suggest_rebuilds_bounded_ordered_levels_from_cached_rows_only(
     assert maker["witness_rows"] == 5
     assert [entry["where"] for entry in maker["evidence"]] == ["the library root"]
     assert [row["canonical_name"] for row in rows["systems"]] == [GRID]
+
+
+# --- the stored queue: SQL window, SQL order, and the two envelopes (Mf-hzk7) -----
+#
+# The queue used to compute a placement preview for every row on every open (~297 s at
+# 1,283 rows). These tests pin the replacement: the page is a SQL read, the impact is
+# the STORED number with its `as_of` and `stale` flag, and the read path never calls
+# `placement_service` - conditional Oracle condition 6, made executable below.
+
+
+def _seed_rows(entries) -> None:
+    """Write vocabulary rows straight down, as migration 23 leaves an existing install.
+
+    No `suggest()` and no decision: what is under test is what the READ makes of the
+    stored columns, so the rows carry migration 23's defaults (never computed, never
+    ranked, zero impact) unless a helper stamps them.
+    """
+    with Session(engine) as session:
+        for kind, name, status, witnesses in entries:
+            model = models.VocabularyMaker if kind == "maker" else models.VocabularySystem
+            session.add(model(name=name, canonical_name=name, status=status,
+                              witness_rows=witnesses))
+        session.commit()
+    curator_cache.invalidate_vocab_revision()
+
+
+def _queue(**query) -> dict:
+    with Session(engine) as session:
+        return vocabulary_service.list_rows(session, **query)
+
+
+def _stamp(session: Session, name: str, **overrides) -> None:
+    """Give one row the CURRENT four stamps and a measured date, then break ONE of them."""
+    stamps = vocabulary_service.current_stamps(session)
+    row = next(
+        row for row in session.exec(select(models.VocabularyMaker)).all()
+        if row.canonical_name == name
+    )
+    row.impact_as_of = "2026-02-01T00:00:00+00:00"
+    row.impact_rows = 7
+    row.impact_moves = 4
+    row.impact_bytes = 512
+    for key, value in stamps.items():
+        setattr(row, key, value)
+    for key, value in overrides.items():
+        setattr(row, key, value)
+    session.add(row)
+
+
+def test_a_page_is_a_sql_window_and_totals_is_the_unpaged_count() -> None:
+    """`limit`/`offset` slice the SAME ordered list, and `totals` counts every row.
+
+    Mutation: filter and page the rows in Python and the read is O(library) again,
+    which is the whole defect; a pager fed by `counts` would offer pages through rows
+    the filter excluded.
+    """
+    _seed_rows([("maker", f"Kestrel Drop {index} Works", "suggested", index)
+                for index in range(5)])
+    whole = _queue()
+    ordered = [row["canonical_name"] for row in whole["makers"]]
+    assert ordered == [f"Kestrel Drop {index} Works" for index in (4, 3, 2, 1, 0)]
+
+    page = _queue(limit=2, offset=1)
+    assert [row["canonical_name"] for row in page["makers"]] == ordered[1:3]
+    assert page["limit"] == 2 and page["offset"] == 1
+    assert page["totals"] == {"makers": 5, "systems": 0}
+    assert whole["limit"] == 0 and whole["offset"] == 0, "no window is echoed as 0"
+
+
+def test_the_rank_order_falls_back_to_the_022_suggestion_sort_until_a_run_stamps_it() -> None:
+    """A migrated install's default page is bit-identical to today's before any run.
+
+    That is Oracle condition 6's second half: until `suggest()` writes a rank stamp,
+    every row's stored `rank_points` is 0, so a naive `rank_points DESC` would sort a
+    whole queue alphabetically and claim it was ranked. The fallback is 022's
+    documented suggestion sort, `(status, witness_rows DESC, name)`.
+    """
+    _seed_rows([
+        ("maker", "Kestrel Grid", "suggested", 3),
+        ("maker", "Kestrel Terrain", "suggested", 9),
+        ("maker", "Kestrel Works", "suggested", 1),
+    ])
+    assert [row["canonical_name"] for row in _queue(order="rank")["makers"]] == [
+        "Kestrel Terrain", "Kestrel Grid", "Kestrel Works",
+    ]
+    assert _queue()["rank"]["computed"] == 0
+    assert _queue()["rank"]["stamp"] == vocabulary_service.signpost_stamp(
+        vocabulary_service.effective_signposts()
+    )
+
+
+def test_a_suggestion_run_stamps_rank_for_every_row_of_both_kinds() -> None:
+    """The stored rank IS the `order=rank` order, so a run ranks DECIDED rows too.
+
+    Mutation: rank only the rows this run upserted and a confirmed or rejected row sits
+    at the bottom of a queue it belongs in the middle of - and, because one row carries
+    a stamp, the whole table stops using the witness fallback.
+    """
+    _seed_rows([
+        ("maker", "Kestrel Grid", "suggested", 3),
+        ("maker", "Kestrel Terrain", "confirmed", 9),
+        ("maker", "Kestrel Works", "rejected", 1),
+        ("system", "Kestrel Works", "confirmed", 0),
+    ])
+    with Session(engine) as session:
+        vocabulary_service.suggest(session, _ctx())
+
+    hints = vocabulary_service.effective_signposts()
+    expected_stamp = vocabulary_service.signpost_stamp(hints)
+    with Session(engine) as session:
+        stamped = [
+            (row.canonical_name, int(row.rank_points), row.rank_stamp)
+            for model in (models.VocabularyMaker, models.VocabularySystem)
+            for row in session.exec(select(model)).all()
+        ]
+    assert len(stamped) == 4
+    for name, points, stamp in stamped:
+        assert stamp == expected_stamp, f"{name} was not ranked by the run"
+        assert points == vocabulary_service.rank_points_for(name, hints)
+
+    # Points now outrank witnesses and the alphabet: Works (+2) first in its status.
+    assert [row["canonical_name"] for row in _queue(order="rank")["makers"]] == [
+        "Kestrel Terrain", "Kestrel Works", "Kestrel Grid",
+    ]
+    assert _queue()["rank"]["computed"] == 4, "every row of both kinds is current"
+
+
+def test_the_impact_and_name_orders_are_the_documented_sql_order_bys() -> None:
+    """Two more orders, each a plain ORDER BY over stored columns (no Python sort)."""
+    _seed_rows([
+        ("maker", "Beta Works", "suggested", 1),
+        ("maker", "Alpha Works", "suggested", 1),
+        ("maker", "Gamma Works", "suggested", 1),
+    ])
+    with Session(engine) as session:
+        by_name = {
+            row.canonical_name: row
+            for row in session.exec(select(models.VocabularyMaker)).all()
+        }
+        by_name["Beta Works"].impact_moves = 5
+        by_name["Beta Works"].impact_rows = 1
+        by_name["Alpha Works"].impact_moves = 5
+        by_name["Alpha Works"].impact_rows = 9
+        by_name["Gamma Works"].impact_moves = 7
+        by_name["Gamma Works"].impact_rows = 0
+        session.commit()
+
+    assert [row["canonical_name"] for row in _queue(order="impact")["makers"]] == [
+        "Gamma Works", "Alpha Works", "Beta Works",
+    ]
+    assert [row["canonical_name"] for row in _queue(order="name")["makers"]] == [
+        "Alpha Works", "Beta Works", "Gamma Works",
+    ]
+
+
+def test_kind_restricts_one_array_and_zeroes_the_other_total() -> None:
+    """`kind` is what `PlaceDialog`'s "is there a confirmed maker" becomes: one array."""
+    _seed_rows([
+        ("maker", "Kestrel Works", "confirmed", 1),
+        ("maker", "Kestrel Grid", "suggested", 1),
+        ("system", "Kestrel Works", "suggested", 1),
+    ])
+    page = _queue(kind="maker", status="confirmed")
+    assert [row["canonical_name"] for row in page["makers"]] == ["Kestrel Works"]
+    assert page["systems"] == []
+    assert page["totals"] == {"makers": 1, "systems": 0}
+    assert page["kind_counts"]["system"]["suggested"] == 1, "the other tab still has a count"
+    assert page["impact"]["total"] == 2, "the envelope is about the served kind only"
+
+    systems = _queue(kind="system")
+    assert systems["makers"] == []
+    assert systems["totals"] == {"makers": 0, "systems": 1}
+
+
+def test_a_rows_impact_is_served_from_the_stored_scalars_with_its_as_of_and_staleness() -> None:
+    """The wire number is the LAST MEASUREMENT, and the stamps say whether it holds."""
+    _seed_rows([("maker", "Kestrel Works", "suggested", 3)])
+    with Session(engine) as session:
+        _stamp(session, "Kestrel Works")
+        session.commit()
+
+    page = _queue()
+    assert page["makers"][0]["impact"] == {
+        "kind": "maker",
+        "name": "Kestrel Works",
+        "rows": 7,
+        "moves": 4,
+        "bytes": 512,
+        "computed_at": "2026-02-01T00:00:00+00:00",
+        "stale": False,
+        "hypothetical": False,
+    }
+    assert page["impact"] == {
+        "as_of": "2026-02-01T00:00:00+00:00",
+        "stale": False,
+        "stale_reasons": [],
+        "computed": 1,
+        "total": 1,
+        "pending": 0,
+    }
+
+
+def test_as_of_is_null_until_every_served_row_is_current() -> None:
+    """A minimum over a mix of measurements describes none of them (the plan's rule).
+
+    Mutation: quote the newest `impact_as_of` while rows are pending and the banner
+    dates an answer the operator has not been given.
+    """
+    _seed_rows([
+        ("maker", "Kestrel Works", "suggested", 3),
+        ("maker", "Kestrel Grid", "suggested", 1),
+    ])
+    with Session(engine) as session:
+        _stamp(session, "Kestrel Works")
+        session.commit()
+
+    partial = _queue()["impact"]
+    assert (partial["computed"], partial["total"], partial["pending"]) == (1, 2, 1)
+    assert partial["stale"] is True
+    assert partial["as_of"] is None
+    assert partial["stale_reasons"] == ["never-computed"]
+
+    with Session(engine) as session:
+        _stamp(session, "Kestrel Grid")
+        session.commit()
+    complete = _queue()["impact"]
+    assert complete["stale"] is False
+    assert complete["as_of"] == "2026-02-01T00:00:00+00:00"
+    assert complete["stale_reasons"] == []
+
+
+@pytest.mark.parametrize(
+    ("reason", "overrides"),
+    [
+        # A row that was NEVER measured carries no comparison at all, so it names one
+        # reason and not five.
+        ("never-computed", {}),
+        ("vocabulary-changed", {"impact_vocab_revision": 1}),
+        ("system-vocabulary-changed", {"impact_system_vocab_revision": 1}),
+        ("rules-changed", {"impact_rule_stamp": "0:old-rules"}),
+        ("facts-changed", {"impact_facts_fingerprint": "0" * 64}),
+    ],
+)
+def test_each_broken_stamp_names_its_own_stale_reason(reason: str, overrides: dict) -> None:
+    """Five closed codes, one per stamp that can move - and the row agrees with the envelope.
+
+    The envelope and the row are computed from the SAME rule, so a banner and the row
+    under it cannot say different things.
+    """
+    _seed_rows([("maker", "Kestrel Works", "suggested", 1)])
+    if overrides:
+        with Session(engine) as session:
+            _stamp(session, "Kestrel Works", **overrides)
+            session.commit()
+    envelope = _queue()["impact"]
+    assert envelope["stale_reasons"] == [reason]
+    assert envelope["stale"] is True
+    assert _queue()["makers"][0]["impact"]["stale"] is True
+
+
+def test_a_stamp_move_flips_stale_without_computing_anything(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Oracle condition 6, executable: the stored read NEVER enters `placement_service`.
+
+    Every entry point that could compute a preview is replaced with a raiser, so a read
+    that called one would fail here rather than cost 297 s in production. The numbers
+    served afterwards are the last stored ones, with `computed_at` and `stale`.
+    """
+    import placement_service
+
+    _seed_rows([("maker", "Kestrel Works", "suggested", 3)])
+    with Session(engine) as session:
+        _stamp(session, "Kestrel Works")
+        session.commit()
+    assert _queue()["impact"]["stale"] is False
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("the stored-impact read called placement_service")
+
+    for entry in ("impact", "impact_map", "prepare_impact", "_impact_reference"):
+        monkeypatch.setattr(placement_service, entry, refuse)
+
+    with Session(engine) as session:
+        session.add(models.VocabularyMaker(
+            name="Newly Added", canonical_name="Newly Added", status="confirmed",
+            witness_rows=0,
+        ))
+        session.commit()
+    curator_cache.invalidate_vocab_revision()
+
+    page = _queue()
+    assert page["impact"]["stale"] is True
+    assert "vocabulary-changed" in page["impact"]["stale_reasons"]
+    served = next(row for row in page["makers"] if row["canonical_name"] == "Kestrel Works")
+    assert served["impact"]["stale"] is True
+    assert served["impact"]["rows"] == 7, "the last measurement is still served"
+    assert served["impact"]["computed_at"] == "2026-02-01T00:00:00+00:00"

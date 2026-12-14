@@ -5,8 +5,8 @@ import { projectsHref } from "../../lib/route";
 import type {
   VocabularyKind,
   VocabularyList,
+  VocabularyOrder,
   VocabularyRow,
-  VocabularyStatus,
 } from "../../lib/api/vocabulary";
 import CardMenu, { type CardMenuSection } from "../asset-grid/CardMenu";
 import Link from "../Link";
@@ -16,21 +16,22 @@ import { disabledWithReason } from "../primitives/disabled";
 import Empty from "../primitives/Empty";
 import Field from "../primitives/Field";
 import Panel from "../primitives/Panel";
-import Segmented from "../primitives/Segmented";
+import Segmented, { type SegmentedOption } from "../primitives/Segmented";
 import ReviewQueueView from "./ReviewQueueView";
 import VocabularyBulkBar from "./VocabularyBulkBar";
 import VocabularyProposals from "./VocabularyProposals";
 import { describeQueueCount } from "./useReviewCounts";
-import { useVocabulary, type VocabularyState } from "./useVocabulary";
+import { VOCABULARY_PAGE_SIZE, useVocabulary, type VocabularyState } from "./useVocabulary";
 import {
   evidenceKindSentence,
+  impactMeasuredSentence,
   impactSentence,
+  rangeLine,
   selectAll,
   signpostHint,
-  sortByHint,
-  sortByImpact,
-  sortByName,
   spellingSentence,
+  staleNotice,
+  staleReasonWords,
   toggle,
   visibleRows,
 } from "./vocabularyRows";
@@ -52,8 +53,6 @@ type Editing = {
   mode: "rename" | "merge" | "split";
 };
 
-type Order = "rank" | "impact" | "name";
-
 const KIND_OPTIONS = [
   { id: "maker", label: "Makers" },
   { id: "system", label: "Systems" },
@@ -65,11 +64,12 @@ const STATUS_OPTIONS = [
   { id: "rejected", label: "Rejected" },
 ] as const;
 
-const ORDER_OPTIONS = [
+/** The three orders the route sorts by, in the order the control offers them. */
+const ORDER_OPTIONS: readonly { id: VocabularyOrder; label: string }[] = [
   { id: "rank", label: "Rank" },
   { id: "impact", label: "Impact" },
   { id: "name", label: "Name" },
-] as const;
+];
 
 function selectionCountLine(count: number): string {
   return `${count} ${count === 1 ? "name" : "names"} selected`;
@@ -124,16 +124,96 @@ function VocabularyGuide(): React.ReactElement {
   );
 }
 
-/** How many names are waiting for a decision, counted off the rows themselves:
- *  both kinds, `suggested` only - the same set the `counts` field summarises. */
+/**
+ * How many names are waiting for a decision, in the only form paging allows: the
+ * sum of the two per-kind suggested counts.
+ *
+ * It is the SERVER's tally, not a count of the rows in hand. A page holds a hundred
+ * names out of a library of thousands, so `shown.filter(suggested).length` is a
+ * number about this screenful - and a pill that disagrees with the queue behind it
+ * is the one thing a count must not do. `kind_counts` is whole-library and
+ * status-split for BOTH kinds, so this sum is exactly what the two tabs' pagers
+ * add up to, and a reader can check it against the tab pills above the table.
+ *
+ * `counts.suggested` is NOT that number: it is the kind-blind tally the tab badge
+ * in the shell reads, a second answer to the same question that a stale re-read
+ * (or an operation's own report) can disagree with. One sum, one home.
+ */
 function waitingRowCount(list: VocabularyList): number {
-  return [...list.makers, ...list.systems].filter(row => row.status === "suggested").length;
+  return list.kind_counts.maker.suggested + list.kind_counts.system.suggested;
 }
 
-/** The rows of one kind, whatever their status, for selection lookups. */
-function allRowsOf(list: VocabularyState["list"], kind: VocabularyKind): VocabularyRow[] {
-  if (list === null) return [];
-  return kind === "maker" ? list.makers : list.systems;
+/** The pager's total for one kind: the rows the current status filter pages
+ *  through, as the server counted them. */
+function pageTotal(list: VocabularyList, kind: VocabularyKind): number {
+  return kind === "maker" ? list.totals.makers : list.totals.systems;
+}
+
+/**
+ * The Impact cell: what confirming the name would move, in what order it was
+ * ranked, and how old that number is.
+ *
+ * Under `order=rank` the STORED `rank_points` is printed, because that is the value
+ * SQL sorted this page by. Printing the live signpost score there instead would let
+ * the number and the order disagree the moment a lexicon edit landed before the
+ * next suggestion run; the words beside it stay LIVE, so the operator reads both
+ * the rank the page is actually in and the score this build would give the name
+ * today. The other two orders print no rank, because the page is not in rank order
+ * and a score would read as one.
+ *
+ * A page whose ranks were all stamped by the CURRENT lexicon prints them. The gate is
+ * `rank.computed` (`_rank_envelope`), which counts rows whose `rank_stamp` IS the
+ * current lexicon's stamp - NOT the route's own sort gate, `_has_rank_stamps`, which
+ * sorts by `rank_points` as soon as ANY row has a non-empty stamp. So between a lexicon
+ * edit and the next suggestion run the page IS rank-ordered and the labels are withheld:
+ * a number whose stamp no longer matches the lexicon is exactly what the queue must not
+ * present as current. On a migrated install every `rank_stamp` is `''`, the route serves
+ * the 022 witness fallback sorted by `witness_rows`, and no label is printed either -
+ * `Rank 0` there would be a rank the page was NOT sorted by, and "0" reads as a
+ * measurement rather than as "never ranked".
+ */
+function ImpactCell({
+  row,
+  order,
+  rankComputed,
+}: {
+  row: VocabularyRow;
+  order: VocabularyOrder;
+  /** Rows stamped by the CURRENT lexicon, from `list.rank.computed`. NOT "was this
+   *  page sorted by rank" - the route sorts by `rank_points` as soon as any row has
+   *  any stamp, so this can be 0 on a page that IS in rank order. */
+  rankComputed: number;
+}): React.ReactElement {
+  const measured = impactMeasuredSentence(row);
+  return (
+    <td className="is-wrap">
+      <div className="flex flex-col gap-0.5">
+        <span>{impactSentence(row)}</span>
+        {order === "rank" && rankComputed > 0 && (
+          <span className="text-2xs text-subtle num" data-vocabulary-rank={row.rank_points}>
+            {`Rank ${row.rank_points}`}
+          </span>
+        )}
+        {/* The hint is secondary to the impact sentence, so it uses the same
+            muted 2xs voice as the witness count above. */}
+        <span className="text-2xs text-subtle" data-vocabulary-hint>
+          {signpostHint(row)}
+        </span>
+        {/* The numbers above are a STORED measurement, so a row that no longer
+            holds says when it was taken; the raw timestamp rides in the title
+            rather than being replaced by a locale's rendering of it. */}
+        {measured !== null && (
+          <span
+            className="text-2xs text-subtle"
+            data-vocabulary-measured={row.impact.computed_at ?? ""}
+            title={row.impact.computed_at ?? undefined}
+          >
+            {measured}
+          </span>
+        )}
+      </div>
+    </td>
+  );
 }
 
 /**
@@ -215,9 +295,7 @@ function VocabularyQueueBody({
   canContribute: boolean;
   onUnauthorized?: () => void;
 }): React.ReactElement {
-  const [kind, setKind] = React.useState<VocabularyKind>("maker");
-  const [status, setStatus] = React.useState<VocabularyStatus>("suggested");
-  const [order, setOrder] = React.useState<Order | null>(null);
+  const { kind, status, order } = state.query;
   const [selected, setSelected] = React.useState<number[]>([]);
   const [editing, setEditing] = React.useState<Editing | null>(null);
   const [renameValue, setRenameValue] = React.useState("");
@@ -227,37 +305,75 @@ function VocabularyQueueBody({
   const [addName, setAddName] = React.useState("");
   const [addMaker, setAddMaker] = React.useState("");
 
-  // Rank is the SUGGESTED tab's default because that is the tab where the noise
-  // lives; once the operator picks an order explicitly, that choice sticks.
-  const activeOrder: Order = order ?? (status === "suggested" ? "rank" : "impact");
+  // The page the server served, in the order it served it. There is no sort here
+  // and must not be: SQL ordered by the column `order` names, over an index, and a
+  // client sort of one page can only reorder the hundred rows it holds - which is
+  // not the queue's order, and would print a different order than `order=rank`
+  // claims on every page but the first.
+  const rows = React.useMemo(
+    () => (state.list === null ? [] : visibleRows(state.list, kind)),
+    [state.list, kind],
+  );
+  const total = state.list === null ? 0 : pageTotal(state.list, kind);
+  const range = rangeLine(state.list, kind);
+  const stale = state.list === null ? null : staleNotice(state.list);
+  const rankComputed = state.list === null ? 0 : state.list.rank.computed;
+  const staleWhy = state.list === null ? "" : staleReasonWords(state.list.impact.stale_reasons);
+  const pageOffset = state.list === null ? 0 : state.list.offset;
+  // The served window, echoed by the route: the pager steps by the page size the
+  // answer was cut with, never by a constant here that could disagree with it.
+  const pageLimit =
+    state.list !== null && state.list.limit > 0 ? state.list.limit : VOCABULARY_PAGE_SIZE;
+  const hasPrev = pageOffset > 0;
+  const hasNext = state.list !== null && pageOffset + rows.length < total;
 
-  const rows = React.useMemo(() => {
-    if (state.list === null) return [];
-    const shown = visibleRows(state.list, kind, status);
-    if (activeOrder === "rank") return sortByHint(shown);
-    if (activeOrder === "name") return sortByName(shown);
-    return sortByImpact(shown);
-  }, [state.list, kind, status, activeOrder]);
-  const kindRows = React.useMemo(() => allRowsOf(state.list, kind), [state.list, kind]);
-  const selectedRows = kindRows.filter(row => selected.includes(row.id));
+  /**
+   * A page change or a filter change is a different list, so a selection made on
+   * the old one cannot survive it: the ids would name rows the operator can no
+   * longer see, and a bulk decision would act on names behind their back.
+   *
+   * Keyed on the query the rows came from, and skipped on the first render - the
+   * page the queue opened on is not a change.
+   */
+  const shownKey = `${kind}|${status}|${order}|${pageOffset}|${pageLimit}`;
+  const lastKey = React.useRef(shownKey);
+  React.useEffect(() => {
+    if (lastKey.current === shownKey) return;
+    lastKey.current = shownKey;
+    setSelected([]);
+    setEditing(null);
+  }, [shownKey]);
+
+  const selectedRows = rows.filter(row => selected.includes(row.id));
   const allSelected = rows.length > 0 && rows.every(row => selected.includes(row.id));
   const someSelected = rows.some(row => selected.includes(row.id));
 
-  // A kind or status change is a different list, so a selection made on the old
-  // one cannot survive it: bulk decisions name exactly one kind.
+  // Each kind's tab badge is that kind's own waiting count, from the same
+  // `kind_counts` the header pill sums: the tab says "Makers 412", the pill says
+  // "1,283 awaiting", and a reader can add the two tabs up and get the pill. A
+  // badge of `totals` could not do that - the unserved kind's total is 0 by
+  // design - and a badge counted off `rows` would be the page, not the kind.
+  const kindCounts = state.list === null ? null : state.list.kind_counts;
+  const kindOptions: SegmentedOption[] = KIND_OPTIONS.map(option => ({
+    ...option,
+    count: kindCounts === null ? null : kindCounts[option.id].suggested,
+  }));
+
+  // The three controls drive the REQUEST: each one is a `setQuery`, and the hook
+  // resets the page in the same state update, so the queue never asks for page
+  // five of a filter that holds three pages.
   const chooseKind = (next: string): void => {
-    setKind(next === "system" ? "system" : "maker");
-    setSelected([]);
-    setEditing(null);
+    state.setQuery({ kind: next === "system" ? "system" : "maker" });
   };
   const chooseStatus = (next: string): void => {
-    setStatus(next === "confirmed" || next === "rejected" ? next : "suggested");
-    setSelected([]);
-    setEditing(null);
+    state.setQuery({ status: next === "confirmed" || next === "rejected" ? next : "suggested" });
   };
   const chooseOrder = (next: string): void => {
     const picked = ORDER_OPTIONS.find(option => option.id === next);
-    if (picked !== undefined) setOrder(picked.id);
+    if (picked !== undefined) state.setQuery({ order: picked.id });
+  };
+  const goToPage = (offset: number): void => {
+    state.setQuery({ offset: Math.max(0, offset) });
   };
 
   const startEditing = (row: VocabularyRow, mode: Editing["mode"]): void => {
@@ -277,12 +393,12 @@ function VocabularyQueueBody({
   };
 
   const confirmSelected = (): void => {
-    if (selected.length === 0) return;
-    void decide({ action: "confirm", kind, ids: [...selected] });
+    if (selectedRows.length === 0) return;
+    void decide({ action: "confirm", kind, ids: selectedRows.map(row => row.id) });
   };
   const rejectSelected = (): void => {
-    if (selected.length === 0) return;
-    void decide({ action: "reject", kind, ids: [...selected] });
+    if (selectedRows.length === 0) return;
+    void decide({ action: "reject", kind, ids: selectedRows.map(row => row.id) });
   };
 
   const submitRename = (row: VocabularyRow): void => {
@@ -326,11 +442,14 @@ function VocabularyQueueBody({
     void decide({ action: "reject", kind, ids: [row.id] });
   };
 
-  // The pill counts the rows that are waiting RIGHT NOW, derived from the rows
-  // themselves. `counts.suggested` is not that number: it is the server's tally
-  // for the whole queue and it can disagree with the rows on the wire (a filter,
-  // a stale re-read, a count from an operation's own report), and a pill that
-  // disagrees with the table under it is the one thing a count must not do.
+  // The pill tells the kind-blind truth it always did - how many names are waiting
+  // for a decision - and takes it from the server, because a page cannot count a
+  // library. It is the sum of the two per-kind suggested counts: `waitingRowCount`
+  // is what the two tabs' pagers add up to and what a reader can check against the
+  // tab pills, while `counts.suggested` is the shell's own kind-blind tally and
+  // `shown.length` is a number about this screenful. A pill that disagrees with the
+  // table under it is the one thing a count must not do; the only form paging
+  // allows that rule to keep is a count the pager below it also agrees with.
   const count = state.list === null ? null : waitingRowCount(state.list);
 
   const notices = (
@@ -371,7 +490,7 @@ function VocabularyQueueBody({
         </Button>
       </div>
     );
-  } else if (state.list !== null && rows.length === 0) {
+  } else if (state.list !== null && total === 0) {
     const noun = kind === "maker" ? "makers" : "systems";
     // "Not looked yet" and "looked, nothing found" are the same empty table and two
     // different facts, so the Suggested tab says which one it is showing and offers
@@ -457,16 +576,7 @@ function VocabularyQueueBody({
                     ))}
                   </ul>
                 </td>
-                <td className="is-wrap">
-                  <div className="flex flex-col gap-0.5">
-                    <span>{impactSentence(row)}</span>
-                    {/* The hint is secondary to the impact sentence, so it uses
-                        the same muted 2xs voice as the witness count above. */}
-                    <span className="text-2xs text-subtle" data-vocabulary-hint>
-                      {signpostHint(row)}
-                    </span>
-                  </div>
-                </td>
+                <ImpactCell row={row} order={order} rankComputed={rankComputed} />
                 <td className="fit">
                   <span className="chip is-on">{row.status}</span>
                 </td>
@@ -563,7 +673,7 @@ function VocabularyQueueBody({
           aria-label="Kind"
           value={kind}
           onChange={chooseKind}
-          options={KIND_OPTIONS}
+          options={kindOptions}
         />
         <Segmented
           aria-label="Status"
@@ -573,7 +683,7 @@ function VocabularyQueueBody({
         />
         <Segmented
           aria-label="Order"
-          value={activeOrder}
+          value={order}
           onChange={chooseOrder}
           options={ORDER_OPTIONS}
         />
@@ -651,7 +761,43 @@ function VocabularyQueueBody({
         selectionCount={selectionCountLine(selectedRows.length)}
       />
 
+      {/* The banner over the table, in the same notice voice as a failed read: the
+          numbers in the rows are stored measurements, and this is the one sentence
+          that says how current they are. The reasons are the title, so the banner
+          stays a line the operator reads rather than a paragraph they skip. */}
+      {stale !== null && (
+        <p className="review-notice" data-vocabulary-stale title={staleWhy}>
+          {stale}
+        </p>
+      )}
+
       {body}
+
+      {/* The range line beside the pager, in the AuditLog idiom: the numbers are the
+          SERVER's window and total, so they cannot disagree with the rows above. */}
+      {state.list !== null && (
+        <div className="flex flex-wrap items-center justify-between gap-3" data-vocabulary-pager>
+          <span className="text-sm text-subtle num" title={range.title}>
+            {range.text}
+          </span>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="secondary"
+              {...disabledWithReason(hasPrev ? null : "This is the first page.")}
+              onClick={() => goToPage(pageOffset - pageLimit)}
+            >
+              Previous
+            </Button>
+            <Button
+              variant="secondary"
+              {...disabledWithReason(hasNext ? null : "This is the last page.")}
+              onClick={() => goToPage(pageOffset + pageLimit)}
+            >
+              Next
+            </Button>
+          </div>
+        </div>
+      )}
     </ReviewQueueView>
   );
 }
