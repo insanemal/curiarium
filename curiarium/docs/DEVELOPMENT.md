@@ -815,8 +815,24 @@ module) at `Mf-im8f`, because a library's systems are its ROWS now and a surface
 cannot pin one operator's data. Reordering the ladder still moves the digest and
 needs a version; confirming or rejecting a system does not, because that is a
 `VOCAB_REVISION` change (a re-decide) rather than a rules change. `CURATOR_VERSION`
-is 5 and `PLACEMENT_VERSION` is 3, each with a new pin under its new version -
+is 6 and `PLACEMENT_VERSION` is 4, each with a new pin under its new version -
 the only green fix a moved surface has.
+
+**A change to a CODE path moves no table, so it has to move BOTH numbers.** The
+stamps above are built out of tables: `placement_rule_set_stamp()` hashes
+`placement_tables()`, and `impact_rule_stamp` is
+`f"{CURATOR_VERSION}:{PLACEMENT_RULE_SET_STAMP}"`. A fix inside `placement()` itself
+therefore moves neither digest on its own - which is fine for a comment and wrong for
+a decision, because stored `impact_rows`/`impact_moves` would keep being served with
+`stale: false` while describing a decision the engine no longer makes. `Mf-1ifv` is
+the worked example: the `ancestor-maker` branch stopped proposing a folder for an
+unpromoted container, `PLACEMENT_VERSION` went 3 -> 4 (it is a key of the placement
+tables, so the stamp and the curator digest both moved) and `CURATOR_VERSION` went
+5 -> 6 (a changed decision, and the half of the era stamp a table digest cannot
+carry). The rule to carry forward: if a fix changes what a row WOULD decide and no
+constant moved, bump `PLACEMENT_VERSION` and `CURATOR_VERSION` together and add the
+curator pin; a stored number measured under the old branch must read `rules-changed`
+at read time, and a test should make a pre-fix era stamp read exactly that.
 
 ## The primitives (move, adopt, create-project)
 

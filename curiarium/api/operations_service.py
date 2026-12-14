@@ -1121,9 +1121,12 @@ def _bundle_filing(session: Session, key: str, existing, answer) -> dict:
     this shape exists to prevent.
 
     The consent boundary is `_plan_relocate`'s, for the same reason: a maker who is
-    only a suggestion never names a folder. A move placement wants but the pair
-    questions refuse is a plan-time 409 - never a `Clobbered` at run time, after the
-    create step has already written a project.
+    only a suggestion never names a folder this create moves into. It is asked of a
+    MOVE, not of a name - `not answer.in_place`, exactly as the relocate planner asks
+    it (`Mf-1ifv`), because a row the engine leaves where it is has nothing to refuse
+    and the engine's own sentence is the reason to show. A move placement wants but
+    the pair questions refuse is a plan-time 409 - never a `Clobbered` at run time,
+    after the create step has already written a project.
     """
     if existing is not None:
         return {
@@ -1162,7 +1165,7 @@ def _bundle_filing(session: Session, key: str, existing, answer) -> dict:
             "pair": None,
             "reason": f'the Curator could not decide "{key}": {decision.get("evidence") or ""}',
         }
-    if answer.maker and not answer.promoted:
+    if answer.maker and not answer.promoted and not answer.in_place:
         return {
             "pair": None,
             "reason": (
@@ -1587,11 +1590,23 @@ def _plan_relocate(session: Session, target: str, params: dict) -> Tuple[list, d
     its own sentence. The one rule this planner owns is placement's own: a maker
     who is only a SUGGESTION does not get to name a folder.
 
-    That refusal is load-bearing rather than belt-and-braces. The engine's
-    `ancestor-maker` branch returns the spelling of the folder a row already sits
-    in, so a row nested under an UNCONFIRMED container gets `proposed` naming that
-    container with `moves == 1` - the vocabulary's consent boundary is not
-    structural in the engine, so it has to hold here, at the point of action.
+    That refusal is load-bearing rather than belt-and-braces, and it is about MOVES.
+    The engine may propose `parent=<a name nobody has confirmed>, moves == 1` - the
+    `creator` rule does exactly that for a metadata creator that need not be a
+    vocabulary member - so a planner that acted on `proposed` alone would invent a
+    folder named after a suggestion. The refusal therefore holds where the action is.
+
+    It does NOT hold for a row that is already in place, and that distinction is the
+    whole of `Mf-1ifv`. Before it, the engine's `ancestor-maker` branch proposed the
+    spelling of the folder a row sat in, so a row nested under an UNCONFIRMED container
+    came back with `moves == 1` for a folder that had to be created, and this guard was
+    the only thing stopping it. The engine now proposes the row's own parent for that
+    case - `proposed == current`, `moves == 0` - and its own evidence sentence ("...so
+    no new folder is named: the row belongs in the folder it is already in") is true by
+    construction. Such a row belongs in `stays` with that sentence, so the guard is
+    gated on `not answer.in_place`: refusing it here would replace a true
+    explanation with a fresh falsehood ("would be moved under X") and hide the
+    sentence the row's operator is owed.
 
     A zero-move plan is served 200 WITH its review: the review is what the operator
     needs to read, and a 409 could not carry it.
@@ -1666,8 +1681,9 @@ def _plan_relocate(session: Session, target: str, params: dict) -> Tuple[list, d
                 "reason": f'the Curator could not decide "{path}": {decision.get("evidence") or ""}',
             })
             continue
-        if answer.maker and not answer.promoted:
-            # See the docstring: this is the consent boundary, not a duplicate check.
+        if answer.maker and not answer.promoted and not answer.in_place:
+            # See the docstring: the consent boundary for a row the engine wants to
+            # MOVE. An in-place row is never a move, whatever named its folder.
             refused.append({
                 "path": path,
                 "reason": (

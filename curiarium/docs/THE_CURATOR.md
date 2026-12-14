@@ -89,6 +89,20 @@ sentence, because it is the whole design in miniature: the Curator proposes a sp
 and plans no moves, because the vendor folder is where those drops already are. The
 split is real and the files stay exactly where they are.
 
+**A demonstrated folder that nobody confirmed may name nothing.** That is the other
+half of the same rule, and it is the half that used to be a lie (`Mf-1ifv`). A drop
+nested under an unconfirmed container — `import/<container>/<drop>` — is proposed
+**where it already is**: `proposed == current`, `moves == 0`, and its evidence line
+says the run "is demonstrated by N drops but is not a declared maker, so no new
+folder is named: the row belongs in the folder it is already in". Until that fix the
+sentence and the destination disagreed: the row was moved to the TOP level under the
+unconfirmed name (a folder that did not exist, named after a name nobody confirmed)
+while the sentence denied any folder was being named. A **confirmed** container is
+the opposite fact and still is: it is the destination, in the folder's own spelling —
+the report never renames a folder that is already on disk. Only a move is ever
+refused for want of consent; a row that stays put is not a move, so the review shows
+it under "stays" with the engine's own sentence instead of "would be moved under X".
+
 Then the surfaces a person actually meets.
 
 `/review/vocabulary` is where you confirm makers and systems. Its queue is labelled
@@ -269,7 +283,7 @@ the five, and the invalidation matrix follows from that:
   peek.
 - A **path fingerprint** change re-measures and re-peeks.
 
-`CURATOR_VERSION` and `DOC_READER_VERSION` are internal integers (5 and 2). Neither
+`CURATOR_VERSION` and `DOC_READER_VERSION` are internal integers (6 and 2). Neither
 appears on a bundle or a placement row; both are exposed only on
 `GET /curator/status`. `rule_set_stamp` is a stamp, not a version.
 

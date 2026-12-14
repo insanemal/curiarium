@@ -3551,7 +3551,14 @@ def validate(root: str, labelled: Sequence[dict], project_keys: Sequence[str],
 # module are arguments now, so a row decided by `placement()` depends on what the
 # caller passed, not on what this wheel shipped. That is a change in what a stamp
 # can promise, which is exactly what this number records.
-PLACEMENT_VERSION = "3"
+#
+# Version 4 is `Mf-1ifv`: the `ancestor-maker` branch stopped proposing the folder's
+# own spelling for an UNPROMOTED container and proposes the row's own parent instead.
+# That is a CODE change and no table moved, which is why this number exists: the
+# `placement_rule_set_stamp()` digest covers the constants only, so without a bump a
+# fix like this one would recompute nothing - stored `impact_rows`/`impact_moves`
+# measured under the old branch would keep serving pre-fix answers with `stale: false`.
+PLACEMENT_VERSION = "4"
 
 
 def _vendor_key(name: str) -> str:
@@ -3797,7 +3804,15 @@ PLACEMENT_ARCHIVE_SPILL_MAX = 64 * 1024 * 1024
 # `DOC_READER_VERSION` stays 2: no document kind, page cap, extractor or size cap
 # moved. The page cap became a SETTING with the same default, which is why the reader
 # surface digest did not move - and why raising it rides the peek axis instead.
-CURATOR_VERSION = 5
+#
+# `Mf-1ifv` bumps `CURATOR_VERSION` to 6 for `Mf-im8f`'s reason and a sharper one:
+# `PLACEMENT_VERSION` is IN this surface (it is a placement table), so the fix moves
+# the digest, and an unpromoted container no longer naming a folder is a changed
+# DECISION by any reading. It also has to move the STORED impact era, which is
+# `f"{CURATOR_VERSION}:{PLACEMENT_RULE_SET_STAMP}"`: that stamp is a digest of the
+# tables and this fix touches no table, so a code-only rule change is exactly the
+# case the two numbers together have to catch.
+CURATOR_VERSION = 6
 DOC_READER_VERSION = 2
 CURATOR_SURFACE_PINS = {
     1: "a26d55dd1da9bdefadd8e2bbd2fb709d93f42273fe8a53ced0a66c49ee0370b7",
@@ -3814,6 +3829,12 @@ CURATOR_SURFACE_PINS = {
     # is the proof that a rule table left the engine, and the ONLY green fix for it is
     # this new key under this new version.
     5: "a6b1f1c62bc3c2ab899e43fdde58bfe67bbfbda988f0b3744aad73e74ab93d22",
+    # 6 moves because `PLACEMENT_VERSION` - a key of this surface - went 3 -> 4 for
+    # the `ancestor-maker` fix: an unpromoted container no longer proposes a folder.
+    # No TABLE changed, so 5 and 6 differ only through that version string; the
+    # placement stamp moved with it, and both had to, or stored impact rows measured
+    # under the old branch would stay `stale: false`.
+    6: "880130ce2c0c408f24d5f4dd3605107af9709381224aaabc59b91807cfac479d",
 }
 DOC_READER_SURFACE_PINS = {
     1: "7d34e9d5baaac1aba70e3a91dc8ebade7d95db7fa1c331dbf6a44829621df09d",
@@ -4870,9 +4891,9 @@ def _ancestor_maker(
 
     `containers` is `_container_half()`: the promoted makers AND the demonstrated
     candidates. An ancestor decides WHERE a row already is, not whether a folder may
-    be invented, so a non-promoted container is evidence; `placement()` keeps the
-    folder's own spelling and reports the ancestry at `medium` confidence instead of
-    pretending the run is a declared maker.
+    be invented, so a non-promoted container is evidence; `placement()` reports the
+    ancestry at `medium` confidence instead of pretending the run is a declared maker,
+    and proposes no folder for it - the row stays in the folder it is already in.
 
     A SYSTEM folder is never container evidence, even if a system key ever shared a
     spelling with a maker: a system is a product LINE, and walking past it is what
@@ -5469,14 +5490,30 @@ def placement(
     INVENT a folder, so `name-evidence`, `two-makers` and `_named_vendors` read
     `walk_vocabulary["makers"]` (promoted only). A container is a folder that already
     exists and holds drops, so the ancestor branch reads `_container_half()` - both
-    halves - and, because the destination is the folder the row is in, it proposes
-    `os.path.basename(ancestor_path)`: the folder's OWN spelling. A confirmed spelling
-    never silently renames an existing folder (a folder in the library's own casing
-    keeps it); the paired-spelling case is `casing-variant`, which runs before this
-    branch. `maker` still carries the canonical DISPLAY. The consequence is
-    structural: an ancestor row whose parent is that folder reports `moves == 0`, and
-    an unpromoted ancestor claim is `medium` with an evidence line saying the run is
-    demonstrated but not confirmed, so no new folder is named.
+    halves - and proposes a destination that depends on whether that folder may NAME
+    anything:
+
+    - a PROMOTED container (`declared`/`mined`) proposes
+      `os.path.basename(ancestor_path)`, the folder's OWN spelling, because the
+      destination is the folder the row is already in. A confirmed spelling never
+      silently renames an existing folder (a folder in the library's own casing keeps
+      it); the paired-spelling case is `casing-variant`, which runs before this
+      branch. `maker` still carries the canonical DISPLAY.
+    - an UNPROMOTED container is a run the tree demonstrates and no document and no
+      declaration promotes, so it may not name a folder at all. It proposes the row's
+      OWN PARENT - the same `parent` the other rules keep - so `proposed == current`,
+      `moves == 0`, and an ancestor claim that is `medium` with an evidence line
+      saying the run is demonstrated but not confirmed cannot deny the folder it
+      proposes: there is none.
+
+    The consequence of both is structural rather than a claim in a sentence: a row
+    nested under an unconfirmed container stays where it is (`Mf-1ifv`). Taking the
+    folder's own spelling for the unpromoted half turned
+    `import/<container>/<drop>` into `<drop>` at the TOP level, a new folder named
+    after an unconfirmed name with `moves == 1`, under a sentence saying no new folder
+    is named. Routing the unpromoted half to another rule is not an option either:
+    `top-level` names the same `''`, and `name-evidence`/`document-maker` would change
+    `rule` and `maker` for a row whose container is the stronger fact.
     """
     rel = facts.rel if current is None else current
     tunables = tunables.effective()
@@ -5601,25 +5638,31 @@ def placement(
             maker=own_maker,
         )
     if ancestor_maker is not None:
-        spelling = os.path.basename(ancestor_path)
         if ancestor_record.get("source") in _PROMOTED_SOURCES:
             evidence = (
                 f"the nearest folder above the row, '{ancestor_path}', names the maker "
                 f"'{ancestor_maker}'"
             )
+            # The folder's OWN spelling: a declared canonical must never rename a
+            # folder that already exists. `casing-variant` handles the pair case.
+            destination = os.path.basename(ancestor_path)
         else:
             evidence = (
                 f"the nearest folder above the row, '{ancestor_path}', is demonstrated by "
                 f"{ancestor_record['count']} drops but is not a declared maker, so no new "
                 f"folder is named: the row belongs in the folder it is already in"
             )
+            # The row's OWN parent, which is the only destination that agrees with the
+            # sentence above. Returning the folder's spelling here moved every row
+            # nested under an unconfirmed container ONTO THE TOP LEVEL under that name
+            # (`import/Pool/x` -> `Pool/x`, `moves == 1`), which is a new folder named
+            # after a name nobody confirmed - the exact thing the sentence denies.
+            destination = parent
         return row(
             "project",
             "ancestor-maker",
             evidence,
-            # The folder's OWN spelling: a declared canonical must never rename a
-            # folder that already exists. `casing-variant` handles the pair case.
-            parent=spelling,
+            parent=destination,
             maker=ancestor_maker,
         )
 

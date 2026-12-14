@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 from typing import List, Optional, Tuple
 from uuid import uuid4
@@ -590,21 +591,30 @@ def test_the_declared_cap_refuses_rather_than_half_running(
 def test_an_unconfirmed_maker_is_refused_with_the_vocabulary_link_and_does_not_move(
     client: TestClient, storage: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """PLANNER CONTRACT. Mutation: acting on a SUGGESTED maker, which invents a folder.
+    """PLANNER CONTRACT. Mutation: gating the engine but leaving the guard first.
 
-    Two rows, one shape each:
+    Two rows, and they now sit on OPPOSITE sides of the consent boundary, which is
+    why one test holds both:
 
-    (a) a plain row whose maker is only a suggestion, answered by the patch;
-    (b) the case the design exists for, taken from the REAL engine: a row nested
-        under an UNCONFIRMED container folder. `_ancestor_maker` reads an existing
-        folder as container evidence and proposes `Artisan Guild/Sunken Kingdom`
-        with `moves == 1`, so the engine would otherwise have created a folder
-        named after an unconfirmed name. The consent boundary therefore has to
-        hold in the PLANNER, and this test asserts the engine really does return
-        that answer before the planner refuses it.
+    (a) a plain row whose maker is only a suggestion, answered by the patch: the
+        engine wants a real move under a name nobody confirmed, so the planner
+        REFUSES it with the link to /review/vocabulary;
+    (b) the case `Mf-1ifv` fixed, taken from the REAL engine: a row nested under an
+        UNCONFIRMED container. `_ancestor_maker` reads an existing folder as
+        container evidence, and since `Mf-1ifv` the branch proposes the row's OWN
+        parent for an unpromoted container - `proposed == current`, `moves == 0` -
+        because its own evidence sentence says "no new folder is named". So there is
+        nothing for the planner to refuse: the row is in place, it appears in
+        `stay[]` carrying the engine's sentence, and only (a) is refused.
 
-    Both refusals name the path, carry `{"path", "name", "href"}` for the queue
-    that can confirm the name, and move nothing.
+    Mutation, and the reason (b) is asserted against the real engine rather than a
+    synthetic answer: leave the planner's guard before its `in_place` branch (or
+    drop the `not answer.in_place` term) and (b) reappears as a REFUSAL saying it
+    "would be moved under Artisan Guild" - a falsehood the engine no longer
+    supports - while the true sentence never reaches the operator.
+
+    The refusal names the path, carries `{"path", "name", "href"}` for the queue
+    that can confirm the name, and neither row moves a byte.
     """
     nested = "import/Artisan Guild/Sunken Kingdom"
     plain = "import/Plain Drop"
@@ -624,12 +634,15 @@ def test_an_unconfirmed_maker_is_refused_with_the_vocabulary_link_and_does_not_m
         real = placement_service.decisions(session)
     decided = real[nested]
     assert decided.decision["rule"] == "ancestor-maker"
-    assert decided.decision["proposed"] == "Artisan Guild/Sunken Kingdom"
-    assert decided.decision["moves"] == 1, (
-        "the engine wants to lift the row out of the unconfirmed container"
+    assert decided.decision["parent"] == "import/Artisan Guild"
+    assert decided.decision["proposed"] == nested, (
+        "an unpromoted container names no folder: the row stays in the one it is in"
     )
+    assert decided.decision["moves"] == 0
+    assert decided.in_place is True
     assert decided.maker == "Artisan Guild"
     assert decided.promoted is False, "an unconfirmed name is never a declared maker"
+    assert "no new folder is named" in decided.decision["evidence"]
 
     monkeypatch.setattr(
         placement_service,
@@ -645,17 +658,69 @@ def test_an_unconfirmed_maker_is_refused_with_the_vocabulary_link_and_does_not_m
     placement = plan["review"]["placement"]
 
     assert placement["moves"] == 0
-    assert placement["stays"] == 0
-    assert placement["refused"] == 2
+    assert placement["stays"] == 1, "the nested row is a STAY, not a refusal"
+    assert placement["refused"] == 1
+    assert placement["sentence"] == NOTHING_CAN_BE_MOVED
     assert plan["steps"] == []
+    assert placement["stay"] == [
+        {"path": nested, "reason": decided.decision["evidence"]}
+    ], "the engine's own sentence, verbatim, is the stay's reason"
     assert placement["unconfirmed"] == [
-        {"path": nested, "name": "Artisan Guild", "href": "/review/vocabulary"},
-        {"path": plain, "name": "Suggest Maker", "href": "/review/vocabulary"},
+        {"path": plain, "name": "Suggest Maker", "href": "/review/vocabulary"}
     ]
-    assert [entry["path"] for entry in plan["review"]["excluded"]] == [nested, plain]
-    for entry in plan["review"]["excluded"]:
-        assert "confirm the maker first at /review/vocabulary" in entry["reason"]
+    assert [entry["path"] for entry in plan["review"]["excluded"]] == [plain], (
+        "an in-place row never reaches the refusal list, so nothing describes it as a "
+        "move waiting for consent"
+    )
     assert file_digest(storage) == before, "a suggestion never moves a file"
+
+
+def test_the_consent_guard_still_refuses_a_real_move_under_an_unconfirmed_creator(
+    client: TestClient, storage: Path
+) -> None:
+    """The guard is ALIVE, and this is the leg that needs it: `creator`.
+
+    `Mf-1ifv` moved the guard behind the in-place branch, so a test that only ever
+    looked at an unpromoted ANCESTOR row would still pass with the guard deleted. The
+    `creator` rule is the real engine answer that still crosses the boundary: it
+    proposes `parent=creator.strip()` for a metadata creator, which need not be a
+    vocabulary member at all, with a real move - so the row would be filed under a
+    top-level folder named after an attribution line nobody confirmed.
+
+    Mutation: delete the guard (or gate it on nothing) and this plan grows a move
+    step under `Quillwright Atelier`, creating a folder for a suggestion.
+    """
+    creator = "Quillwright Atelier"
+    row = f"import/{creator} - Sunken Kingdom"
+    write_bundle(storage, row, readme=f"Created by Thingiverse user {creator}\n")
+    cache_folder(storage, row)
+
+    with Session(engine) as session:
+        real = placement_service.decisions(session)
+    decided = real[row]
+    assert decided.decision["rule"] == "creator"
+    assert decided.decision["maker"] == creator
+    assert decided.decision["proposed"] == f"{creator}/{os.path.basename(row)}"
+    assert decided.decision["moves"] == 1, "a real move, under a name nobody confirmed"
+    assert decided.in_place is False
+    assert decided.promoted is False, (
+        "a creator need not be a vocabulary member, which is why the guard is not dead"
+    )
+
+    planned = plan_of(client, params={"paths": [row]})
+    placement = planned["review"]["placement"]
+    assert placement["moves"] == 0
+    assert placement["stays"] == 0
+    assert placement["refused"] == 1
+    assert planned["steps"] == []
+    assert placement["unconfirmed"] == [
+        {"path": row, "name": creator, "href": "/review/vocabulary"}
+    ]
+    assert planned["review"]["excluded"][0]["reason"] == (
+        f'"{row}" would be moved under "{creator}" if "{creator}" were confirmed, '
+        "but it is only a suggestion, so nothing moves - confirm the maker first at "
+        "/review/vocabulary"
+    )
 
 
 # --- 6: a zero-move plan is served WITH its reason ---------------------------
@@ -796,7 +861,15 @@ def test_a_bundle_create_says_it_will_be_moved_before_the_operator_approves(
        path after it is the PROJECTED destination - `project_step` must point at
        the shifted create step, and `args["key"]`/`members[].path`/`projects[].root`
        must all name where the files will LAND, never where they sit now;
-    2. an already-in-place answer plans NO move and says `already in place:`;
+    2. an already-in-place answer plans NO move and says `already in place:` - and
+       `Mf-1ifv` made this the SECOND leg that matters: an in-place row under an
+       UNPROMOTED container's name reaches this branch too, because the consent
+       guard is asked of a move (`not answer.in_place`). Before that, the guard ran
+       first and described a stay as "would be moved under X", a move the engine no
+       longer proposes. Mutation: drop the `not answer.in_place` term and leg 2b's
+       `nothing_reason` becomes that refusal;
+    2b. the guard is still asked when the move is REAL: an unpromoted maker whose
+       destination differs refuses, so "gated behind in_place" never means "dead";
     3. an unmeasured bundle plans NO move and names the missing measurement.
     """
     kit_tree(storage)
@@ -849,6 +922,49 @@ def test_a_bundle_create_says_it_will_be_moved_before_the_operator_approves(
     assert in_place.review["move_list"] == []
     assert in_place.review["projects"][0]["root"] == KIT
     assert in_place.review["placement"]["nothing_reason"].startswith("already in place:")
+
+    # Leg 2b: the same in-place answer, but the maker is NOT confirmed - the shape
+    # every unpromoted `ancestor-maker` row now has. It is still in place, so it is
+    # still created where it is with the engine's reason, never as a move waiting
+    # for consent.
+    monkeypatch.setattr(
+        placement_service,
+        "decide",
+        lambda session, path: answer(
+            path, proposed=path, maker="Artisan Guild", promoted=False, in_place=True
+        ),
+    )
+
+    unconfirmed_in_place = plan_bundle()
+
+    assert [step["op"] for step in unconfirmed_in_place.steps] == [
+        "create-project",
+        "verify-members",
+        "verify-cover",
+    ]
+    assert unconfirmed_in_place.review["moves"] == 0
+    assert unconfirmed_in_place.review["placement"]["nothing_reason"].startswith(
+        "already in place:"
+    ), "an in-place row is never described as a move waiting for consent"
+
+    # Leg 2c: an unpromoted maker with a destination that is NOT where the bundle
+    # sits is the case the guard exists for, and it still refuses.
+    monkeypatch.setattr(
+        placement_service,
+        "decide",
+        lambda session, path: answer(
+            path, proposed="Artisan Guild/Kit", maker="Artisan Guild", promoted=False
+        ),
+    )
+
+    unconfirmed_move = plan_bundle()
+
+    assert unconfirmed_move.review["moves"] == 0
+    assert unconfirmed_move.review["placement"]["nothing_reason"] == (
+        '"import/Kit" would be moved under "Artisan Guild" if "Artisan Guild" were '
+        "confirmed, but it is only a suggestion, so nothing moves - confirm the "
+        "maker first at /review/vocabulary"
+    )
 
     # Leg 3: no cached answer at all. The bundle is created where it is, and the
     # review says the Curator has not measured it rather than inventing a folder.

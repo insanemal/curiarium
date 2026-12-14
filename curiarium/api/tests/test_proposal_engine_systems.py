@@ -435,27 +435,28 @@ def test_read_documents_false_still_mines_the_folder_name_and_opens_nothing(
 
 
 def test_the_versions_are_the_two_this_ticket_declares() -> None:
-    """`Mf-im8f` moves `CURATOR_VERSION`; the reader stays at 2.
+    """`Mf-1ifv` moves `CURATOR_VERSION`; the reader stays at 2.
 
     `DOC_READER_VERSION` stays 2 because NO document kind, page cap, extractor or
-    size cap moved. `CURATOR_VERSION` goes to 5 because the vocabulary became an
-    ARGUMENT: the same row, on the same bytes, can now decide differently for two
-    libraries, so an operator's confirmation is a re-decide. The earlier published
-    pins stay; this ticket adds a new key rather than rewriting them.
+    size cap moved. `CURATOR_VERSION` goes to 6 because the `ancestor-maker` branch
+    stopped proposing a folder for an unpromoted container: the same row, on the same
+    bytes, now stays where it is, so every cached decision and every stored impact
+    number is re-decided. The earlier published pins stay; this ticket adds a new key
+    rather than rewriting them.
     """
-    assert proposal_engine._versions_block() == {"curator": 5, "doc_reader": 2}
+    assert proposal_engine._versions_block() == {"curator": 6, "doc_reader": 2}
 
 
-def test_the_curator_surface_is_pinned_under_version_five() -> None:
+def test_the_curator_surface_is_pinned_under_version_six() -> None:
     """A changed curator surface is only green under a NEW key, which IS the bump.
 
-    The literal pins for 1-4 are written out so the history is a test, not a claim:
+    The literal pins for 1-5 are written out so the history is a test, not a claim:
     a published surface is never rewritten, and the only green fix for a changed
-    surface is a new key under a new version. `Mf-im8f`'s v5 pin moves because three
-    declared vocabulary tables and the two catalogue tables LEFT the surface; the
-    only green fix for that is the new pin below.
+    surface is a new key under a new version. `Mf-1ifv`'s v6 pin moves because
+    `PLACEMENT_VERSION` - a key of this surface - went 3 -> 4; the only green fix for
+    that is the new pin below.
     """
-    assert set(proposal_engine.CURATOR_SURFACE_PINS) == {1, 2, 3, 4, 5}
+    assert set(proposal_engine.CURATOR_SURFACE_PINS) == {1, 2, 3, 4, 5, 6}
     assert proposal_engine.CURATOR_SURFACE_PINS[1] == (
         "a26d55dd1da9bdefadd8e2bbd2fb709d93f42273fe8a53ced0a66c49ee0370b7"
     )
@@ -471,7 +472,10 @@ def test_the_curator_surface_is_pinned_under_version_five() -> None:
     assert proposal_engine.CURATOR_SURFACE_PINS[5] == (
         "a6b1f1c62bc3c2ab899e43fdde58bfe67bbfbda988f0b3744aad73e74ab93d22"
     )
-    assert proposal_engine.CURATOR_SURFACE_PINS[5] == proposal_engine.curator_surface_digest()
+    assert proposal_engine.CURATOR_SURFACE_PINS[6] == (
+        "880130ce2c0c408f24d5f4dd3605107af9709381224aaabc59b91807cfac479d"
+    )
+    assert proposal_engine.CURATOR_SURFACE_PINS[6] == proposal_engine.curator_surface_digest()
 
 
 def test_the_band_ladder_is_the_ladder_and_is_digest_visible(
@@ -523,12 +527,12 @@ def test_the_placement_stamp_moved_and_the_detect_stamp_did_not() -> None:
     every detect artefact in flight becomes incomparable to the ones before it.
     """
     assert proposal_engine.PLACEMENT_RULE_SET_STAMP == (
-        "cca1b9e8ce91ebf287be86ff29ef06012adc2591fb1fb1f4109cd62be6514af1"
+        "d5af5770cd88816576f4d47575df16a78db2e4cbee8b3c7b8b328d3bda487394"
     )
     assert proposal_engine.RULE_SET_STAMP == (
         "426f0e786d1ed62b972457a5b1bda28446c14bc50e78e74040504058f705629b"
     )
-    assert proposal_engine.PLACEMENT_VERSION == "3"
+    assert proposal_engine.PLACEMENT_VERSION == "4"
 
 
 def test_the_library_vocabulary_is_a_live_decision_input() -> None:

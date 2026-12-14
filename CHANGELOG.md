@@ -6,6 +6,49 @@ than a source of truth.
 
 ## [Unreleased]
 
+`Mf-1ifv` — **the Curator's `ancestor-maker` sentence denied the folder it was
+proposing.** For a drop nested under a container nobody had confirmed
+(`import/<container>/<drop>`), the engine proposed the container's own spelling as the
+destination, so `proposed` was `<container>/<drop>` — a NEW top-level folder named
+after an unconfirmed name, `moves == 1` — while its evidence line said the run "is
+demonstrated by N drops but is not a declared maker, so no new folder is named: the
+row belongs in the folder it is already in". Both could not be true. The Artisan
+Guild measurement (55 rows, 0 moves) never showed it because a TOP-LEVEL ancestor
+gives `proposed == current`; only a nested row exposed it.
+
+**The pair now agrees by making the sentence true, not by rewording it.** An
+unpromoted container is a fact about a folder that already exists, so it may name
+nothing: the branch proposes THE ROW'S OWN PARENT — the same `parent` the other rules
+keep — which makes `proposed == current` and `moves == 0` by construction. The
+promoted branch is untouched and still proposes the folder's own spelling, so a
+confirmed maker remains the destination. The ticket's own alternative — `parent=''`
+with the top-level story — was measured and refused: for a nested row it proposes
+`<drop>` at the top level, `moves == 1`, which would have turned Artisan Guild's 55
+rows into 55 moves and made the ticket's "measurement unaffected" claim false. The
+sentence is pinned to the destination by one test that asserts the biconditional
+(`"no new folder is named"` iff `parent_of(proposed) != parent_of(current)`) plus both
+tuples from a single `placement()` call, because a test of either value alone is what
+let them drift.
+
+**The consent guard MOVED; it did not die.** `relocate` and a bundle create refused
+any row whose maker was not confirmed, and that refusal was what held the vocabulary
+boundary while the engine was wrong. It is now asked of a MOVE (`not answer.in_place`):
+a row the engine leaves where it is has nothing to refuse, so it reaches the review's
+"stays" list carrying the engine's own sentence instead of a fresh falsehood ("would
+be moved under X if X were confirmed"). The guard still fires on the leg that needs it
+and a test drives that leg through the real engine rather than a synthetic answer: the
+`creator` rule proposes a metadata creator as a folder (`parent=creator.strip()`) for a
+name that need not be a vocabulary member at all, with a real move.
+
+**Both curator versions moved, because no table did.** `impact_rule_stamp` is
+`f"{CURATOR_VERSION}:{PLACEMENT_RULE_SET_STAMP}"` and the placement stamp hashes
+`placement_tables()` — constants — so a fix inside `placement()` would have left every
+stored `impact_rows`/`impact_moves` served with `stale: false` while describing a
+decision the engine no longer makes. `PLACEMENT_VERSION` went 3 → 4 and
+`CURATOR_VERSION` 5 → 6 with a new `CURATOR_SURFACE_PINS[6]`; a pre-fix era stamp now
+reads `rules-changed` at read time. No migration: the columns and the read-time
+comparison already exist, and nothing is repaired on a read.
+
 `Mf-gbur` — **the possible-duplicates panel built a whole-library `prepare_impact`
 batch on the request thread to say what confirming each pair would move, and that
 batch was 13.182 s for 2 pairs — the last on-read compute on the Curator's review

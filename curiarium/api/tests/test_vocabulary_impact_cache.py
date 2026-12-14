@@ -188,6 +188,73 @@ def test_a_stamp_move_makes_the_row_stale_and_repairs_nothing(isolated: Path) ->
     assert _maker("Print City") == before, "a read repairs nothing: every stored value is untouched"
 
 
+# The era stamp a row measured by the PRE-FIX engine carries. `Mf-1ifv` moved
+# `PLACEMENT_VERSION` 3 -> 4 and `CURATOR_VERSION` 5 -> 6, so `impact_rule_stamp`
+# (`f"{CURATOR_VERSION}:{PLACEMENT_RULE_SET_STAMP}"`) was this string when those
+# numbers were measured. It is spelled as a literal on purpose: it is a published
+# era, like a surface pin, and it must not follow the engine arithmetically.
+ERA_BEFORE_MF_1IFV = "5:cca1b9e8ce91ebf287be86ff29ef06012adc2591fb1fb1f4109cd62be6514af1"
+
+
+def test_a_row_measured_before_the_placement_fix_reads_stale_at_read_time(
+    isolated: Path,
+) -> None:
+    """`Mf-1ifv` changed a CODE path, so BOTH versions had to move to move the era.
+
+    `impact_rule_stamp` is `f"{CURATOR_VERSION}:{PLACEMENT_RULE_SET_STAMP}"`, and
+    `placement_rule_set_stamp()` hashes `placement_tables()` - constants. A fix inside
+    `placement()` therefore moves no table and no stamp by itself, and a stored impact
+    number measured under the old `ancestor-maker` branch would go on being served
+    with `stale: false` while describing a decision the engine no longer makes. That
+    is why `PLACEMENT_VERSION` and `CURATOR_VERSION` were bumped in the same commit:
+    the pair is what makes a code-only rule change invalidate the stored numbers.
+
+    No migration is involved - migration 23 already added the columns - and nothing is
+    repaired here: the read path COMPARES, names `rules-changed`, and serves the last
+    number it has.
+    """
+    _seed_library(isolated)
+    with Session(engine) as session:
+        stamps = vocabulary_service.current_stamps(session)
+    assert stamps["impact_rule_stamp"] == (
+        f"{proposal_engine.CURATOR_VERSION}:{proposal_engine.PLACEMENT_RULE_SET_STAMP}"
+    )
+    assert stamps["impact_rule_stamp"] != ERA_BEFORE_MF_1IFV, (
+        "a code-only rule change has to move the era, or stored numbers never expire"
+    )
+
+    # The numbers the PRE-FIX engine measured, stamped with the era it measured under.
+    with Session(engine) as session:
+        vocabulary_service.record_impact(
+            session,
+            "maker",
+            "Print City",
+            {"kind": "maker", "name": "Print City", "rows": 3, "moves": 1, "bytes": 24},
+            {**stamps, "impact_rule_stamp": ERA_BEFORE_MF_1IFV},
+        )
+        session.commit()
+    before = _maker("Print City")
+
+    with Session(engine) as session:
+        current = vocabulary_service.current_stamps(session)
+        row = session.exec(
+            select(models.VocabularyMaker).where(
+                models.VocabularyMaker.canonical_name == "Print City"
+            )
+        ).one()
+        stale, reasons = vocabulary_service.row_staleness(row, current)
+        page = vocabulary_service.list_rows(session, limit=100, offset=0)
+
+    assert stale is True
+    assert reasons == ["rules-changed"], "the rule era moved, and nothing else did"
+    served = next(entry for entry in page["makers"] if entry["canonical_name"] == "Print City")
+    assert served["impact"]["stale"] is True
+    assert served["impact"]["rows"] == 3, "the LAST measurement is still served, dated"
+    assert served["impact"]["moves"] == 1
+    assert "rules-changed" in page["impact"]["stale_reasons"]
+    assert _maker("Print City") == before, "a read repairs nothing"
+
+
 def test_the_queue_serves_the_stored_numbers_and_closes_its_envelope(isolated: Path) -> None:
     """After a finished refresh the page is the stored answer, and the envelope says so."""
     _seed_library(isolated)

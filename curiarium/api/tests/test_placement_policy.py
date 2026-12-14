@@ -795,17 +795,17 @@ def test_the_placement_stamp_is_pinned_and_the_detect_stamp_did_not_move() -> No
     Mutation: add a placement constant to `rule_set_tables()` and the served
     `/bundles/detect` stamp moves for a rule the report never consults.
     """
-    assert proposal_engine.PLACEMENT_VERSION == "3"
+    assert proposal_engine.PLACEMENT_VERSION == "4"
     assert proposal_engine.PLACEMENT_RULE_SET_STAMP == (
         proposal_engine.placement_rule_set_stamp()
     )
     assert len(proposal_engine.PLACEMENT_RULE_SET_STAMP) == 64
     assert proposal_engine.PLACEMENT_RULE_SET_STAMP != proposal_engine.RULE_SET_STAMP
     assert proposal_engine.placement_rule_set() == {
-        "version": "3", "stamp": proposal_engine.PLACEMENT_RULE_SET_STAMP,
+        "version": "4", "stamp": proposal_engine.PLACEMENT_RULE_SET_STAMP,
     }
     assert proposal_engine.PLACEMENT_RULE_SET_STAMP == (
-        "cca1b9e8ce91ebf287be86ff29ef06012adc2591fb1fb1f4109cd62be6514af1"
+        "d5af5770cd88816576f4d47575df16a78db2e4cbee8b3c7b8b328d3bda487394"
     ), "a placement table changed: update this pin in the same commit, on purpose"
     assert proposal_engine.RULE_SET_STAMP == (
         "426f0e786d1ed62b972457a5b1bda28446c14bc50e78e74040504058f705629b"
@@ -1634,6 +1634,84 @@ def test_an_ancestor_row_keeps_the_folders_own_spelling(tmp_path: Path) -> None:
         assert row["maker"] == "Grimhollow Forge", "the canonical is the display, not the path"
     assert report["makers"]["grimhollow forge"]["canonical"] == "Grimhollow Forge"
 
+
+
+def parent_of(path: str) -> str:
+    """The folder a storage-relative path sits in ("" at the top level)."""
+    return path.rsplit("/", 1)[0] if "/" in path else ""
+
+
+def test_the_ancestor_sentence_and_the_folder_it_proposes_agree(tmp_path: Path) -> None:
+    """THE PAIR, as a biconditional: "no new folder is named" IFF none is named.
+
+    `Mf-1ifv`'s acceptance criterion, and the reason it is one test rather than two:
+    the defect was that the sentence and the destination DISAGREED, so a test of
+    either alone could pass while the two drifted apart. One tree is decided twice
+    and the only difference between the two answers is ONE fact about the vocabulary
+    - whether `Pool Works` (the folder the drop already sits in) has been confirmed.
+    The layout is identical in both, so a branch that names a folder where it should
+    not is naming `Pool Works`, a folder that exists ONLY as a nested `import/`
+    child and never at the top level: a move that would create it there.
+
+    - UNPROMOTED: the run is demonstrated by 3 drops and no declaration, so it is
+      container evidence and may name nothing. `parent` is the row's own parent
+      (`import/Pool Works`), `proposed == current`, `moves == 0`, and the sentence
+      says no new folder is named - which is now true by construction.
+    - PROMOTED: the same row under a confirmed `Pool Works` proposes `Pool Works`,
+      `moves == 1`, and the sentence names the maker instead of denying a folder.
+
+    Three mutations, each of which reds HERE and only here:
+
+    (i) restore `parent=os.path.basename(ancestor_path)` beside the old sentence:
+        the unpromoted row becomes `True/True` (it names a folder AND says it does
+        not), so the biconditional and the tuple both fail;
+    (ii) delete the "no new folder is named" clause and keep the new parent: the
+        unpromoted row becomes `False/False`, so the biconditional fails;
+    (iii) propose `parent=""` with the top-level story: the biconditional reds first
+        (`True/True`), and the tuple is wrong too - `Pool Works - Sunken Kingdom` at
+        the top level, `moves == 1`, which is the ticket's own literal fix direction
+        and would have turned Artisan Guild's 55 rows into 55 moves.
+    """
+    for drop in ("Sunken Kingdom", "Bloodright", "Scarlet Scourge"):
+        write_models(tmp_path / "import" / "Pool Works" / f"Pool Works - {drop}")
+    current = "import/Pool Works/Pool Works - Sunken Kingdom"
+
+    levels = proposal_engine.scan_levels(str(tmp_path))
+    facts = facts_for(tmp_path / current, library=EMPTY)
+    pool_works = proposal_engine.LibraryVocabulary(
+        makers={proposal_engine.fold_name("Pool Works"): "Pool Works"}
+    )
+    row = proposal_engine.placement(facts, levels=levels, current=current, library=EMPTY)
+    promoted = proposal_engine.placement(
+        facts, levels=levels, current=current, library=pool_works
+    )
+
+    # The fixture guard: the container is DEMONSTRATED and nothing promotes it, so a
+    # later vocabulary change cannot quietly turn this test into the promoted case.
+    vocabulary = proposal_engine.maker_vocabulary(levels, library=EMPTY)
+    assert vocabulary["candidates"]["pool works"]["source"] == "candidate"
+    assert vocabulary["candidates"]["pool works"]["count"] == 3
+    assert "pool works" not in vocabulary["makers"]
+
+    names_a_folder = parent_of(row["proposed"]) != parent_of(row["current"])
+    says_no_folder = "no new folder is named" in row["evidence"]
+    assert row["rule"] == "ancestor-maker"
+    assert row["maker"] == "Pool Works", "the claim is still reported at medium confidence"
+    assert row["moves"] == int(names_a_folder), (
+        "`moves` is a fact about two directories: it follows the destination"
+    )
+    assert says_no_folder is not names_a_folder, (
+        "THE PAIR: the sentence and the destination are one decision, in both "
+        f"directions (says {says_no_folder}, names {names_a_folder})"
+    )
+    assert (row["parent"], row["proposed"], row["moves"]) == (
+        "import/Pool Works", current, 0
+    ), "an unpromoted container names nothing: the row stays in its own folder"
+    assert (promoted["parent"], promoted["proposed"], promoted["moves"]) == (
+        "Pool Works", "Pool Works/Pool Works - Sunken Kingdom", 1
+    ), "a CONFIRMED container is the destination, in the folder's own spelling"
+    assert "no new folder is named" not in promoted["evidence"]
+    assert "names the maker 'Pool Works'" in promoted["evidence"]
 
 
 def test_a_stopword_maker_run_is_still_a_container(tmp_path: Path) -> None:
