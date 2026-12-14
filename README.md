@@ -8,7 +8,7 @@
 
 <p align="center">
   <img alt="status" src="https://img.shields.io/badge/status-pre--release-orange" />
-  <img alt="version" src="https://img.shields.io/badge/version-6.24.0-blue" />
+  <img alt="version" src="https://img.shields.io/badge/version-6.32.0-blue" />
   <img alt="licence" src="https://img.shields.io/badge/licence-MIT-green" />
   <img alt="images" src="https://img.shields.io/badge/images-ghcr.io%2Finsanemal-2496ed" />
 </p>
@@ -199,7 +199,7 @@ docker compose -f docker-compose.deploy.yml up -d
 curl -s http://localhost:5173/api/health
 ```
 
-The health check answers `{"ok":true,"auth_required":true,"version":"6.24.0"}`. Open
+The health check answers `{"ok":true,"auth_required":true,"version":"6.32.0"}`. Open
 <http://localhost:5173>: the first visit shows **Set up your administrator account**,
 which creates the first administrator — the password must be 12 characters or more — and
 signs you in. Then set
@@ -266,15 +266,16 @@ empty there. The deploy manifest fixes the in-container storage and database pat
 [CONFIGURATION.md](curiarium/docs/architecture/CONFIGURATION.md).
 
 **Image tags.** `edge` (tip of `main`), `sha-<short>` (pin this for reproducible
-deploys), and the tags that a `v*` git tag publishes (`6.24.0`, `6.24`, `6`, and
-`latest`). Pin a `sha-` or release tag if you want an upgrade to be a decision rather
-than a side effect. The current release is [6.24.0](CHANGELOG.md); what changed in it,
-and in every release before, is in the CHANGELOG.
+deploys), and the tags that a `v*` git tag publishes (`<major>.<minor>.<patch>`,
+`<major>.<minor>`, `<major>`, and `latest`). Pin a `sha-` or release tag if you want an
+upgrade to be a decision rather than a side effect. The current release is
+[6.32.0](CHANGELOG.md); what changed in it, and in every release before, is in the
+CHANGELOG.
 
 Each API tag except `latest` has a `-zfs` twin (`edge-zfs`, `sha-<short>-zfs`,
-`6.24.0-zfs`, …): the same image with the `zfs` userspace baked in, for a deployment whose storage lives on a ZFS
-pool. The plain tags stay slim — the variant measured about 43 MB larger — and the
-`-zfs` image still needs `/dev/zfs` passed through, as
+`<version>-zfs`, …): the same image with the `zfs` userspace baked in, for a deployment
+whose storage lives on a ZFS pool. The plain tags stay slim — the variant measured about
+43 MB larger — and the `-zfs` image still needs `/dev/zfs` passed through, as
 [CONFIGURATION.md](curiarium/docs/architecture/CONFIGURATION.md) describes.
 
 **First login.** Four ways in, in priority order:
@@ -411,11 +412,11 @@ with is described in [docs/TICKET_WORKFLOW.md](docs/TICKET_WORKFLOW.md).
 
 ## Project status — honestly
 
-Working and tested (at 6.24.0, `make verify-fast` runs **3740** API tests with **8**
-skipped, and **4428** web tests): folders-as-directories, scanning, trash, projects, the
-Curator's review queues, snapshots (CephFS/ZFS providers, BTRFS via sidecar),
-users/roles, OIDC, MFA, sessions, signed grants, audit, imports, previews, uploads, ZIP
-in/out, slicer handoff.
+Working and tested (`make verify-fast` runs the API and web suites and is the gate that
+certifies them, so no counts are repeated here where they would rot):
+folders-as-directories, scanning, trash, projects, the Curator's review queues,
+snapshots (CephFS/ZFS providers, BTRFS via sidecar), users/roles, OIDC, MFA, sessions,
+signed grants, audit, imports, previews, uploads, ZIP in/out, slicer handoff.
 
 Known gaps, so nobody is surprised:
 

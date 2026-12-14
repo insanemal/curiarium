@@ -94,7 +94,7 @@ SERIALISERS: list[Serialiser] = [
         "curiarium/scripts/check_version.py",
         (
             "the version drift guard: verify-version runs it and verify-version is a prerequisite of verify-fast and "
-            "of verify-api/verify-web, so an edit breaks every gate at once, and nothing tests the script itself"
+            "of verify-api/verify-web, so an edit breaks every gate at once"
         ),
     ),
     *entry_group(

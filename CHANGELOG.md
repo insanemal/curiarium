@@ -4,7 +4,7 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
-## [Unreleased]
+## [6.32.0] — 2026-12-14
 
 `Mf-1ifv` — **the Curator's `ancestor-maker` sentence denied the folder it was
 proposing.** For a drop nested under a container nobody had confirmed
@@ -136,6 +136,49 @@ correct sums — so a red names which half, writer or reader, broke.
 `curiarium/api/tests/fixtures/openapi/paths.json` changed only because the handler
 docstring is served as the OpenAPI operation description: it is one line, no route or
 schema of the path itself changed.
+
+`Mf-8iq2` — **the README advertised 6.24.0 at six sites while the product was 6.31.0,
+and nothing failed on the drift.** `curiarium/scripts/check_version.py` read the web
+manifest and its lockfile and never opened the README, so the badge, the `/health`
+sample, the tag list and the "current release" sentence were free to rot — and had.
+The six sites are split by whether a reader needs a literal. Three keep one and are now
+bumped to 6.32.0: the `img.shields.io` badge, the `/health` JSON sample, and the
+"The current release is [6.32.0](CHANGELOG.md)" sentence. Three are de-literaled,
+because a shape teaches better than a number that dates: the tag list shows
+`<major>.<minor>.<patch>`, `<major>.<minor>`, `<major>` and `latest`, the `-zfs` twin
+example reads `<version>-zfs` beside `sha-<short>-zfs`, and the project-status block
+now names `make verify-fast` as the gate that certifies the suites instead of copying
+its counts (**3740** API tests, **4428** web tests) into prose that cannot follow them.
+
+**The guard is anchored, not a scan, and it has two failure modes.** `README_CLAIMS`
+lists three patterns that must each match the README **exactly once**, compared
+verbatim to `curiarium/api/version.py`; the report grew from four lines to seven. A
+claim that matches but reads another version is DRIFT and joins the npm mirrors in one
+report (`README.md badge says 6.24.0`). A claim that cannot be anchored at all — zero
+matches or more than one — is UNANCHORED and exits 1 on its own message (`cannot find
+the README.md badge claim`), with a hint naming `README_CLAIMS`: otherwise deleting a
+sentence would silently unguard it, which is exactly how this ticket was born. The
+naive alternative — "the README contains no version literal but the current one" — is
+refused **in the script's own docstring**, because it reds on history: published tags
+and "since X" prose are legitimate.
+
+**The accepted residual is written down rather than implied.** Because the guard names
+three sentences instead of policing every literal, re-adding a stale version to the
+tag-example line would go unnoticed. `curiarium/api/tests/test_check_version.py` pins
+the behaviour that makes that trade visible: every RED case runs against a throwaway
+tree with a copied script — so `ROOT = Path(__file__).resolve().parents[2]` needs no
+monkeypatching and the real README is never mutated — and one test appends `6.31.0`
+tags, a `6.31.0-zfs` twin and "since 6.24.0" prose to prove history stays green while
+another bumps the source to show all three rows read the README at all. The module
+skips itself when the host-only script or README is absent, with a guarded
+`parents[3]` so the API test image cannot trip an `IndexError` first.
+
+The OpenAPI fixture was **regenerated, not hand-edited** —
+`CURIARIUM_WRITE_OPENAPI_FIXTURES=1 python -m pytest tests/test_openapi_contract.py`
+(skips the byte-compare by design), then the same test re-run without the variable and
+green. It is deliberately not part of `check_version.py`: `document.json` is a generated
+artifact whose `info.version` follows `version.py`, and adding it to the guard would
+fail the gate before anyone could regenerate it.
 
 ## [6.31.0] — 2026-12-14
 
