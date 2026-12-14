@@ -444,6 +444,7 @@ open — prints `source unchanged: yes`, and exits 1 when it changed.
 
 ```bash
 python3 curiarium/scripts/suggest_vocabulary.py --root /mnt/ceph/3D_models --top 20
+python3 curiarium/scripts/suggest_vocabulary.py --root /mnt/ceph/3D_models --top 20 --facts-limit 500
 python3 curiarium/scripts/suggest_vocabulary.py --db --source /srv/curiarium/app.db
 python3 curiarium/scripts/suggest_vocabulary.py --root /mnt/ceph/3D_models --json --diff .plans/measurements/Mf-994l/suggestions-before.json
 python3 curiarium/scripts/suggest_vocabulary.py --root /mnt/ceph/3D_models --explain "Some Name"
@@ -459,6 +460,18 @@ name that cannot be explained is the next invisible bug, and a non-zero exit wou
 turn the answer into a usage error. `--no-projects` passes `projects=None`, which
 turns project-scope admission off and leaves the token gates running, because the two
 switches are separate on purpose.
+
+`--top N` bounds only what is PRINTED — the queue and the `--diff` lists — so the
+document evidence is measured over every project scope and a documented maker cannot
+vanish because someone asked for one screen of text. `--facts-limit N` is the only
+bound on MEASUREMENT: it is off by default (0 measures every scope) and it warns on
+stderr that document evidence beyond N scopes is not seen — but be honest about what it
+buys: `placement_rows()` has already read every scope's documents before that loop
+runs, so the limit only skips the second measurement and halves the document work at
+best. The scopes it keeps are also the first N by ALPHABETICAL path, not by relevance,
+so a big live-mount run is an A–Z sample of the tree. That is why the live-mount recipe
+pairs `--top 20` with `--facts-limit 500`: it cuts the document work at best in half,
+and the `--facts-limit` line says on stderr what it did not see.
 
 **The harness and the product must agree, and that is what makes it worth running.**
 Both modes print the same row shape and both take their evidence from

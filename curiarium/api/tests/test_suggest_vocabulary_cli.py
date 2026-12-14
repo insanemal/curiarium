@@ -26,8 +26,10 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 from types import ModuleType
 
@@ -153,6 +155,87 @@ def run(shim: ModuleType, capsys, *argv: str) -> tuple[int, str]:
     """One shim call, returning its exit code and stdout."""
     code = shim.main(list(argv))
     return code, capsys.readouterr().out
+
+
+def run_both(shim: ModuleType, capsys, *argv: str) -> tuple[int, str, str]:
+    """One shim call, returning its exit code, stdout AND stderr.
+
+    `run()` drains both streams and keeps stdout, so a test about a warning needs its
+    own door. `--root` writes nothing to stderr unless it was asked to, which is what
+    makes "no warning when nothing was truncated" an assertion rather than a shrug.
+    """
+    code = shim.main(list(argv))
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err
+
+
+def seed_library(tmp_path: Path) -> tuple[Path, Path]:
+    """A tree, and a database the product's own writers describe it with.
+
+    Returns `(tree, db_path)`. The project roots are the ones `--root` derives, so the
+    comparison is fair: the database is told the same topology the walk would decide
+    for itself, and the facts are written through `curator_cache.facts_to_json()` /
+    `upsert_measure()` - the writer a Curator pass uses - so nothing on the `--db` side
+    is faked.
+
+    `run_migrations()` prints a census to stdout, so a caller that reads stdout must
+    drain `capsys` after this returns.
+    """
+    # Imported here, not at module scope: this module's static audit must still run
+    # on a host whose venv has no database stack, and the CLI fixture is host-only.
+    from sqlalchemy import create_engine
+    from sqlmodel import Session
+
+    import curator_cache
+    import models
+    from migrations import run_migrations
+
+    tree = tmp_path / "tree"
+    build_tree(tree)
+    roots = [
+        row["current"]
+        for row in proposal_engine.placement_rows(str(tree))["rows"]
+    ]
+    db_path = tmp_path / "lib.db"
+
+    engine = create_engine(f"sqlite:///{db_path}")
+    run_migrations(engine)
+    try:
+        with Session(engine) as session:
+            # Every directory the walk would see, EXCEPT the root, which the cached
+            # levels call "" already. `scan_levels` also reports files, but this
+            # fixture's file names are single tokens and mine no name, so the row set
+            # below is the whole of the tree's evidence.
+            for level in proposal_engine.scan_levels(str(tree)):
+                if level["path"] == ".":
+                    continue
+                session.add(models.Folder(
+                    name=level["path"].rsplit("/", 1)[-1],
+                    storage_path=level["path"],
+                ))
+            for rel in roots:
+                session.add(models.Project(
+                    name=rel,
+                    metadata_json=json.dumps({"_bundle": {"key": rel, "rel_dir": rel}}),
+                    created_at="2026-01-01",
+                    updated_at="2026-01-01",
+                ))
+            session.commit()
+            # The product's OWN writer: the facts a Curator pass would have stored,
+            # restored by `document_statements` on the `--db` side. Nothing is faked.
+            for rel in roots:
+                payload = curator_cache.facts_to_json(
+                    proposal_engine.measure(str(tree / rel), rel)
+                )
+                curator_cache.upsert_measure(
+                    session,
+                    path=rel,
+                    facts_json=json.dumps(payload, sort_keys=True),
+                )
+            session.commit()
+    finally:
+        engine.dispose()
+    return tree, db_path
 
 
 def write_calls(path: Path) -> list:
@@ -333,62 +416,7 @@ def test_root_and_db_modes_propose_the_same_names_on_the_same_tree(
     `curator_measure` and the document evidence never reaches `--db`. Either way the
     two name sets stop being equal.
     """
-    # Imported here, not at module scope: this module's static audit must still run
-    # on a host whose venv has no database stack, and the CLI fixture is host-only.
-    from sqlalchemy import create_engine
-    from sqlmodel import Session
-
-    import curator_cache
-    import models
-    from migrations import run_migrations
-
-    tree = tmp_path / "tree"
-    build_tree(tree)
-
-    # The project roots are the ones `--root` derives, so the comparison is fair: the
-    # database is told the same topology the walk would decide for itself.
-    roots = [
-        row["current"]
-        for row in proposal_engine.placement_rows(str(tree))["rows"]
-    ]
-
-    engine = create_engine(f"sqlite:///{tmp_path / 'lib.db'}")
-    run_migrations(engine)
-    try:
-        with Session(engine) as session:
-            # Every directory the walk would see, EXCEPT the root, which the cached
-            # levels call "" already. `scan_levels` also reports files, but this
-            # fixture's file names are single tokens and mine no name, so the row set
-            # below is the whole of the tree's evidence.
-            for level in proposal_engine.scan_levels(str(tree)):
-                if level["path"] == ".":
-                    continue
-                session.add(models.Folder(
-                    name=level["path"].rsplit("/", 1)[-1],
-                    storage_path=level["path"],
-                ))
-            for rel in roots:
-                session.add(models.Project(
-                    name=rel,
-                    metadata_json=json.dumps({"_bundle": {"key": rel, "rel_dir": rel}}),
-                    created_at="2026-01-01",
-                    updated_at="2026-01-01",
-                ))
-            session.commit()
-            # The product's OWN writer: the facts a Curator pass would have stored,
-            # restored by `document_statements` on the `--db` side. Nothing is faked.
-            for rel in roots:
-                payload = curator_cache.facts_to_json(
-                    proposal_engine.measure(str(tree / rel), rel)
-                )
-                curator_cache.upsert_measure(
-                    session,
-                    path=rel,
-                    facts_json=json.dumps(payload, sort_keys=True),
-                )
-            session.commit()
-    finally:
-        engine.dispose()
+    tree, db_path = seed_library(tmp_path)
 
     # `run_migrations` printed its census lines to stdout and `capsys` captured
     # them; drain them so `run()`'s `out` is the JSON artefact alone.
@@ -401,7 +429,7 @@ def test_root_and_db_modes_propose_the_same_names_on_the_same_tree(
     # `--db` repoints `DB_URL`/`FILE_STORAGE` for its own process, so it has to be a
     # subprocess; its status line goes to stderr by design, stdout is the artefact.
     result = subprocess.run(
-        [sys.executable, str(SHIM_PATH), "--db", "--source", str(tmp_path / "lib.db"),
+        [sys.executable, str(SHIM_PATH), "--db", "--source", str(db_path),
          "--json"],
         capture_output=True, text=True, check=False, timeout=300,
         env=dict(os.environ, PYTHONPATH=str(SCRIPTS.parent / "api")),
@@ -414,6 +442,196 @@ def test_root_and_db_modes_propose_the_same_names_on_the_same_tree(
     )
     # A shared empty set would pass the equality above and prove nothing.
     assert "Artisan Guild" in root_names, sorted(root_names)
+
+
+# --- `--top` is a display bound, `--facts-limit` is the measurement one -----
+
+
+def test_top_never_changes_the_suggestion_set(
+    shim: ModuleType, tmp_path: Path, capsys
+) -> None:
+    """`--top` bounds the SCREEN, so every `--top` value proposes the same names.
+
+    The measurement loop iterates every project scope, and the queue is what that
+    measurement produces; a display flag that also bounded the loop would decide which
+    names EXIST, and this fixture is built so that decision is visible: the project
+    scopes sort `Artisan Guild - A` first, so a measurement capped at one or two never
+    reaches `Vendor Name Here`'s folder and the documented ancestor disappears.
+
+    Mutation: bound the fact-measurement loop by `args.top` (26a17b28 did) and every
+    `--top` above 0 reds below - `Vendor Name Here` is missing, with its `document`
+    and `handle` evidence, from an artefact whose only difference is a screen size.
+    """
+    build_tree(tmp_path)
+    documents = {}
+    for top in (None, 0, 1, 2, 6):
+        argv = ["--root", str(tmp_path), "--json"]
+        if top is not None:
+            argv += ["--top", str(top)]
+        code, out = run(shim, capsys, *argv)
+        assert code == 0
+        documents[top] = json.loads(out)
+
+    for top, document in documents.items():
+        names = sorted(row["name"] for row in document["rows"])
+        assert names == ["Artisan Guild", "Vendor Name Here"], (
+            f"--top {top} changed which suggestions exist: {names}"
+        )
+        assert document["count"] == 2, f"--top {top} declared count {document['count']}"
+        record = next(row for row in document["rows"] if row["name"] == "Vendor Name Here")
+        kinds = {entry["kind"] for entry in record["evidence"]}
+        assert {"document", "handle"} <= kinds, f"--top {top} lost evidence: {kinds}"
+        handle = next(entry for entry in record["evidence"] if entry["kind"] == "handle")
+        assert handle["where"] == "@VendorNameHere", handle
+
+    # The text run is where `--top` IS allowed to show: one row printed, the count
+    # line says so, and the other name is absent from what the operator reads.
+    code, out = run(shim, capsys, "--root", str(tmp_path), "--top", "1")
+    assert code == 0
+    assert "proposing 1 of 2 suggestions" in out, out.splitlines()[:6]
+    # Both names come from the artefact, never from this file: which row ranks first
+    # is the ENGINE's order, and hard-coding it would red on a rule change that is
+    # not this test's subject.
+    first = documents[None]["rows"][0]["name"]
+    other = documents[None]["rows"][1]["name"]
+    assert first in out, out
+    assert other not in out, "the unprinted row must not be rendered"
+
+
+def test_the_two_doors_agree_about_a_capped_run(
+    shim: ModuleType, tmp_path: Path, capsys
+) -> None:
+    """`--top` must not make `--root` and `--db` disagree about what was proposed.
+
+    The two doors are one rule set, and the artefact is data - it is the `--diff`
+    input, not a screen - so a capped TEXT run and a capped ARTEFACT run must carry the
+    same rows in both modes.
+
+    Mutation: slice the rows at `emit`'s CALL SITE (`all_rows[:args.top or None]`,
+    which 26a17b28 did) and `--root --json --top 1` writes a one-row artefact while
+    `--db --json --top 1` writes the full one; this reds on the root side's missing
+    `Vendor Name Here`.
+    """
+    tree, db_path = seed_library(tmp_path)
+    capsys.readouterr()
+
+    code, out = run(shim, capsys, "--root", str(tree), "--json", "--top", "1")
+    assert code == 0
+    root_rows = json.loads(out)["rows"]
+
+    result = subprocess.run(
+        [sys.executable, str(SHIM_PATH), "--db", "--source", str(db_path),
+         "--json", "--top", "1"],
+        capture_output=True, text=True, check=False, timeout=300,
+        env=dict(os.environ, PYTHONPATH=str(SCRIPTS.parent / "api")),
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
+    db_rows = json.loads(result.stdout)["rows"]
+
+    root_names = sorted(row["name"] for row in root_rows)
+    db_names = sorted(row["name"] for row in db_rows)
+    assert root_names == db_names, (
+        f"--top 1 made the doors disagree: --root {root_names}, --db {db_names}"
+    )
+    assert "Vendor Name Here" in root_names, root_names
+    record = next(row for row in root_rows if row["name"] == "Vendor Name Here")
+    kinds = {entry["kind"] for entry in record["evidence"]}
+    assert {"document", "handle"} <= kinds, kinds
+
+
+def test_facts_limit_is_the_only_measurement_bound_and_it_warns(
+    shim: ModuleType, tmp_path: Path, capsys
+) -> None:
+    """`--facts-limit` buys TIME out of document evidence, and says what it cost.
+
+    Measuring every project scope is minutes on a live mount (one PDF read per folder),
+    so a measurement bound is genuinely useful - provided it is a flag an operator
+    cannot mistake for `--top` and it states the trade-off out loud. The trade-off is
+    exact, which is why it is asserted by name: `Vendor Name Here` is admitted by the
+    document in its folder, so a one-scope measurement writes it OUT of the rows.
+
+    Mutation: cap the measurement loop silently, or at `args.top`, and either the
+    stderr assertion fails (no warning) or the `--top` test above does; print the
+    warning unconditionally and the second run reds on a message about scopes that
+    were all measured.
+    """
+    build_tree(tmp_path)
+    code, out, err = run_both(
+        shim, capsys, "--root", str(tmp_path), "--json", "--facts-limit", "1"
+    )
+    assert code == 0
+    names = [row["name"] for row in json.loads(out)["rows"]]
+    assert "Vendor Name Here" not in names, (
+        "a one-scope measurement cannot see the ancestor's document: " + str(names)
+    )
+    assert re.search(r"1 of \d+ project scopes measured", err), err
+    assert "not seen" in err, "the warning must say what the cap hid: " + err
+    assert "--facts-limit" in err, "the warning must name the flag that caused it: " + err
+
+    # A project row that is a FILE: `placement_rows()` reports a top-level archive
+    # as a project scope, and the measurement walk can never open it as a directory.
+    # So it is a scope that is COUNTED and never measured whatever the limit - the
+    # case the old `scope_count > len(facts)` predicate read as "truncated" and
+    # warned about at a limit of 99. The `ZZ` prefix sorts it AFTER every directory,
+    # so it is the trailing file run, which is what makes the exact-limit case below
+    # the one a break-on-limit loop gets wrong. Written here rather than in
+    # `build_tree()` because the AC-9 `baseline.json` diff is taken over that tree.
+    with zipfile.ZipFile(tmp_path / "ZZ Download - A.zip", "w") as archive:
+        archive.writestr("model.stl", b"solid\n")
+
+    # More scopes than the tree has: nothing was truncated, so nothing is said.
+    code, out, err = run_both(
+        shim, capsys, "--root", str(tmp_path), "--json", "--facts-limit", "99"
+    )
+    assert code == 0
+    assert err == "", f"a limit that truncated nothing must be silent: {err!r}"
+    names = [row["name"] for row in json.loads(out)["rows"]]
+    assert "Vendor Name Here" in names, names
+
+    # The EXACTNESS case: a limit equal to the number of MEASURABLE (directory)
+    # scopes hides nothing, even though the trailing archive row is never measured.
+    # The directory count comes from the engine's own placement report, not from a
+    # number written here. This is the case a break-on-limit loop warned about: the
+    # loop measured every directory and then broke on the limit at the trailing file
+    # run, having hidden nothing. Mutation: derive `limited` from
+    # `scope_count > len(facts)` (or set it when the loop breaks) and this reds on a
+    # warning about a scope that neither the limit nor the walk left out.
+    dir_scopes = [
+        row["current"]
+        for row in proposal_engine.placement_rows(str(tmp_path))["rows"]
+        if (tmp_path / row["current"]).is_dir()
+    ]
+    code, out, err = run_both(
+        shim, capsys, "--root", str(tmp_path), "--json",
+        "--facts-limit", str(len(dir_scopes)),
+    )
+    assert code == 0
+    assert err == "", (
+        f"a limit equal to the measurable scope count hid nothing: {err!r}"
+    )
+    names = [row["name"] for row in json.loads(out)["rows"]]
+    assert "Vendor Name Here" in names, names
+
+
+def test_a_negative_cap_is_a_usage_error(
+    shim: ModuleType, tmp_path: Path, capsys
+) -> None:
+    """A cap below zero is a mistake, not a mode, so both flags reject it as usage.
+
+    `--top -1` silently hides the last row of what the operator reads and
+    `--facts-limit -1` measures no scope at all, which turns every document-derived
+    name off - both are surprises rather than requests, so argparse exits 2 and says
+    which flag was wrong. The two contracts are written by this commit, which is why
+    the hole is closed here.
+    """
+    build_tree(tmp_path)
+    for flag in ("--top", "--facts-limit"):
+        with pytest.raises(SystemExit) as error:
+            shim.main(["--root", str(tmp_path), "--json", flag, "-1"])
+        assert error.value.code == 2, flag
+        # `parser.error` writes its usage line to stderr; drain it so a later
+        # assertion in this test cannot read the previous run's complaint.
+        capsys.readouterr()
 
 
 # --- AC-8, the runtime half -------------------------------------------------

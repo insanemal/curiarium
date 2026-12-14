@@ -14,10 +14,15 @@ as a previous JSON artefact, and every scratch file lives in one
 point at a live CephFS mount.
 
     python3 curiarium/scripts/suggest_vocabulary.py --root /mnt/ceph/3D_models --top 20
+    python3 curiarium/scripts/suggest_vocabulary.py --root /mnt/ceph/3D_models --top 20 --facts-limit 500
     python3 curiarium/scripts/suggest_vocabulary.py --root /mnt/ceph/3D_models --explain "Some Maker"
     python3 curiarium/scripts/suggest_vocabulary.py --root /mnt/ceph/3D_models --json > /tmp/sug.json
     python3 curiarium/scripts/suggest_vocabulary.py --json --diff /tmp/sug-before.json
     python3 curiarium/scripts/suggest_vocabulary.py --db --source /srv/curiarium/app.db
+
+`--top N` bounds only what is PRINTED, so it can never decide which suggestions
+EXIST; `--facts-limit N` is the one bound on MEASUREMENT and it says on stderr that
+document evidence beyond N project scopes is not seen.
 
 TWO MODES, and they answer the same question from two sides:
 
@@ -305,11 +310,12 @@ def render_diff(diff: dict, limit: int = 0) -> str:
 def diff_payload(previous: Optional[dict], source: str, rows: Sequence[dict]) -> dict:
     """What this run proposes that the previous artefact did not, and the reverse.
 
-    Matched by `name`, which is the one field both artefacts must carry. A previous
-    run that printed `--top 5` declared `count 1283` and carried five rows; the count
-    line therefore repeats each artefact's DECLARED count and the lists are what the
-    rows themselves say, so a truncated comparison is visible rather than silently
-    short.
+    Matched by `name`, which is the one field both artefacts must carry. An artefact
+    written before the `--top` fix could be display-truncated: a run that printed
+    `--top 5` declared `count 1283` and carried five rows, so the count line repeats
+    each artefact's DECLARED count and the lists are what the rows themselves say - a
+    truncated comparison stays visible rather than silently short. Current artefacts
+    cannot be truncated this way.
     """
     earlier = previous if isinstance(previous, dict) else {}
     before = [
@@ -716,7 +722,7 @@ def run_db(args) -> int:
         print(status, file=sys.stderr)
     else:
         lines.append(status)
-    code = emit(args, label, lines, rows, rows, Counter())
+    code = emit(args, label, lines, rows, Counter())
     if code != 0:
         return code
     return 0 if unchanged else 1
@@ -773,16 +779,31 @@ def run_root(args) -> int:
         )
 
     # Live Facts, one bag per project folder: the document evidence the engine gains
-    # a keyword for. `--top` bounds the loop because a live mount holds thousands of
-    # projects and reading a PDF per folder is minutes, not seconds.
-    facts = []
-    if projects:
-        for rel in sorted(projects):
-            if args.top and len(facts) >= args.top:
-                break
-            path = os.path.join(root, rel)
-            if os.path.isdir(path):
-                facts.append(proposal_engine.measure(path, rel))
+    # a keyword for. `--facts-limit` is the ONLY bound here, because a live mount
+    # holds thousands of projects and reading a PDF per folder is minutes, not
+    # seconds - but a bound on MEASUREMENT decides which names exist, so it is
+    # spelled as one and says so on stderr. `--top` is a display bound and never
+    # reaches this loop: a name must not vanish because someone asked for one screen.
+    # The measurable scopes are the DIRECTORY rows: a project row that is a FILE - a
+    # top-level archive, which `placement_rows()` reports as a scope - is never
+    # measured by this walk, so counting it as a scope the limit hid would make the
+    # warning lie about what it cost.
+    dir_scopes = [
+        rel for rel in sorted(projects) if os.path.isdir(os.path.join(root, rel))
+    ] if projects else []
+    facts = [
+        proposal_engine.measure(os.path.join(root, rel), rel)
+        for rel in dir_scopes[:args.facts_limit or None]
+    ]
+    limited = len(facts) < len(dir_scopes)
+    if limited:
+        print(
+            f"--facts-limit {args.facts_limit}: {len(facts)} of {len(dir_scopes)} "
+            "project scopes measured; document evidence beyond these is not seen",
+            file=sys.stderr,
+        )
+
+    scope_count = len(projects) if projects is not None else 0
 
     # The two inputs the queue and this harness must agree about, read the same way
     # the product reads them: `projects` is what the engine's own placement decided a
@@ -803,29 +824,35 @@ def run_root(args) -> int:
         f"walk   {len(levels)} levels"
         + (f"   scope {', '.join(prefixes)} (witness counts are this subtree's only)"
            if prefixes else ""),
-        f"scopes {len(projects) if projects is not None else 0} project folders"
+        f"scopes {scope_count} project folders"
         + (" (--no-projects: the engine sees a bare walk)" if projects is None else ""),
         f"facts  {len(facts)} project fact bags measured, {len(statements)} maker "
-        f"statement(s) in them",
+        f"statement(s) in them"
+        + (f"   (--facts-limit {args.facts_limit} of {len(dir_scopes)} scopes)"
+           if limited else ""),
     ]
     if args.explain:
         print(explain_report(args.explain, levels, vocabulary, projects, statements))
         return 0
-    return emit(args, label, lines, all_rows[:args.top or None], all_rows,
-                gate_tally(levels))
+    return emit(args, label, lines, all_rows, gate_tally(levels))
 
 
 # --- the one door both modes print through ----------------------------------
 
 
-def emit(args, source: str, lines: Sequence[str], rows: Sequence[dict],
-         all_rows: Sequence[dict], tally: Counter) -> int:
+def emit(args, source: str, lines: Sequence[str], all_rows: Sequence[dict],
+         tally: Counter) -> int:
     """Print (or JSON-dump) one run, then its summary and optional diff.
 
     One door, because the two modes must be comparable: `--db` passes the rows the
     product stored and an empty tally (it walks no tree), `--root` passes the engine's
     own list and the gate census. A `--json` run IS the artefact - one object, the
     diff as an additive key - while the text run is the header, the rows, the summary.
+
+    `--top` is applied HERE and nowhere else: `shown` is a slice of `all_rows`, so the
+    artefact and the diff read the whole list while a screen holds a window of it. A
+    display flag must not change which suggestions EXIST, or `--root --json --top 1`
+    would disagree with `--db --json --top 1` about a library neither of them changed.
     """
     previous = None
     if args.diff:
@@ -835,24 +862,25 @@ def emit(args, source: str, lines: Sequence[str], rows: Sequence[dict],
         except (OSError, ValueError) as error:
             print(f"cannot read {args.diff}: {error}", file=sys.stderr)
             return 2
-    diff = diff_payload(previous, source, rows) if args.diff else None
+    shown = list(all_rows)[:args.top or None]
+    diff = diff_payload(previous, source, all_rows) if args.diff else None
 
     if args.json:
-        document = payload(source, rows)
+        document = payload(source, all_rows)
         if diff is not None:
             document["diff"] = diff
         json.dump(document, sys.stdout, indent=1)
         sys.stdout.write("\n")
         return 0
 
-    print(render_header(lines, rows, len(all_rows)))
+    print(render_header(lines, shown, len(all_rows)))
     print()
-    if not rows:
+    if not shown:
         print("(no suggestion: the tree demonstrates no name this build may propose)")
-    for row in rows:
+    for row in shown:
         print(render_suggestion(row))
         print()
-    print(render_summary(rows, len(all_rows), tally, gate_available()))
+    print(render_summary(shown, len(all_rows), tally, gate_available()))
     if diff is not None:
         print()
         print(render_diff(diff, args.top))
@@ -865,8 +893,19 @@ def main(argv: Sequence[str]) -> int:
                         help="storage root to walk (offline mode)")
     parser.add_argument("--only", action="append", default=[],
                         help="relative (or absolute) folder; repeatable")
+    # `--top` is a DISPLAY bound: it changes what is printed as text, never which
+    # suggestions exist, in either mode. `--facts-limit` is the only measurement
+    # bound, which is why it is a separate flag with its own stderr warning.
     parser.add_argument("--top", type=int, default=0,
-                        help="limit how many suggestions print (and how many projects are measured)")
+                        help="limit how many suggestions and diff lines the TEXT output "
+                             "prints; --json is never truncated. Every project scope is still "
+                             "measured, so the names and their evidence do not change")
+    parser.add_argument("--facts-limit", type=int, default=0, metavar="N",
+                        help="cap how many project scopes are MEASURED (0 = every scope). The "
+                             "placement walk has already read every scope's documents, so this "
+                             "skips the second FACT measurement and halves the document work "
+                             "at best; document evidence beyond the limit is then not seen "
+                             "and it warns on stderr. --top never does this")
     parser.add_argument("--json", action="store_true", help="machine-readable, for diffing")
     parser.add_argument("--diff", metavar="PATH",
                         help="compare with a previous --json artefact: names that appeared and "
@@ -890,6 +929,13 @@ def main(argv: Sequence[str]) -> int:
     if args.explain and args.db:
         parser.error("--explain walks a tree, so it is offline only: use it with --root, not "
                      "with --db")
+    # A negative cap is a mistake, not a mode: `--top -1` silently hides the last row
+    # and `--facts-limit -1` measures nothing, which turns every document-derived name
+    # off. Both flags' contracts are written here, so the hole closes here.
+    if args.top < 0:
+        parser.error("--top must be 0 (no cap) or more")
+    if args.facts_limit < 0:
+        parser.error("--facts-limit must be 0 (every scope) or more")
     if args.db:
         return run_db(args)
     return run_root(args)
