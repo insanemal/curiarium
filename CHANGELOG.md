@@ -4,6 +4,44 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.33.0] — 2026-12-14
+
+The maker suggester mines project scopes and documents instead of every level of the folder tree, and
+the dev harness that made it fast to iterate ships with it.
+
+**What `Mf-994l` changed.** Evidence now has four tiers: a **document** inside a project (a handle
+like `@AridHillsGaming` may admit, a bare creator may only corroborate, and matching is compacted both
+sides so `AridHillsGaming` finds `Arid Hills Gaming`); an **ancestor folder of project roots** that is
+not itself a project; an entry that **is** a project root; and sibling **project-root** names sharing a
+gated run. Strictly inside a project's own subtree is a **component**, never a maker. Project scopes
+come from the Curator's own bundle markers, not a new heuristic.
+
+Token gates, in order, before the best run is chosen: no-token-window, numeric-token, packaging-word,
+**single-letter**, **bare-qualifier** (`left`/`right`/`v1`/`a`–`d`), **part-words** (silent — `hand`,
+`base`, `lid`, `top`, `bottom`, `inner`, `outer`, `front`, `back`, `side`, `spine`, `insert`, `tray`,
+`plate`), no-vendor-prefix. `MAKER_STOPWORDS` is untouched: the new words are queue-only signposts, so
+no placement decision can move — `CURATOR_VERSION`, `DOC_READER_VERSION`, `PLACEMENT_VERSION` and both
+rule-set stamps stay where they were, and only `rank_stamp` moves.
+
+**What it does to the owner's 1,283-row queue, measured against a captured artefact:** **143 disappear**
+(11.1%) — 109 single-letter, 33 bare-qualifier, 1 part-word — and **1,140 survive**. Both numbers are
+reported because the second is the honest one: the gates are conservative by design (a digit-leading
+gate would have killed `3D Studios`), and a stored row is only withdrawn when no token window survives,
+so most of the old noise stays until the queue is rebuilt under the new rules.
+
+**New names the corpus implies:** 38 ancestor names, 28 of them above at least two witnessed levels —
+`Aether Studios` (33 levels), `Crippled God Foundry` (20), `Axolote Gaming` (13), `Helms Deep` (12) —
+and **`Arid Hills Gaming`**, the case the owner pointed at: a top-level folder with five drops whose
+PDFs state the maker, which the token-run rule could never find.
+
+**`curiarium/scripts/suggest_vocabulary.py`** — the harness, read-only by construction: `--root` over a
+live tree (app-free tight loop), `--db` against a `mode=ro` copy of the database running the product's
+own `suggest()`, `--json`, `--diff`, `--explain <name>` (including the gate that rejected it), `--top`,
+`--only`. An AST no-write audit and a shim-imports-the-one-engine test, both modelled on
+`propose_import.py`.
+
+**Artisan Guild does not regress:** 55 rows, 0 moves, each row's parent equal to its current folder.
+
 ## [6.32.0] — 2026-12-14
 
 `Mf-1ifv` — **the Curator's `ancestor-maker` sentence denied the folder it was
