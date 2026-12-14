@@ -47,7 +47,15 @@ proposes and the queue does not (or the reverse) is the bug the operator needs t
 see, not a difference of opinion between two implementations.
 
 `--diff PATH` loads a previous `--json` artefact and prints what APPEARED and what
-DISAPPEARED, matched by name - it reads that file, never writes one. `--explain NAME`
+DISAPPEARED, matched by name - it reads that file, never writes one. The ARTEFACT
+carries the extent of MEASUREMENT: `scopes` is
+`{"measured": N, "total": M}` and `truncated` is `measured < total`, so a
+`--facts-limit` artefact declares itself a SAMPLE instead of passing for a full one;
+`--diff` reads those numbers off both sides and warns on stderr when either was
+bounded, because a truncated artefact's
+gaps read as `disappeared` (or `appeared`) while nothing changed. An artefact written
+before those keys existed says nothing about how far it measured, and `--diff` assumes
+nothing about it. `--explain NAME`
 dumps every stage for one name, proposed or absent, and EXITS 0 either way: the entry
 names whose token runs produce it, every run of those entries, why each run was
 refused (the pre-gate `_maker_token_ok` reasons, plus the queue-only gate ledger when
@@ -204,14 +212,50 @@ def render_header(lines: Sequence[str], rows: Sequence[dict], total: int) -> str
     return "\n".join(out)
 
 
-def payload(source: str, rows: Sequence[dict]) -> dict:
+def scope_extent(scopes: Optional[dict]) -> Dict[str, int]:
+    """An artefact's `scopes` claim as `{measured, total}`, or 0 of 0 when it made none.
+
+    The two numbers are the document's OWN answer about how far measurement reached,
+    so reading them is how a diff stays honest: 0 of 0 is not a claim that nothing was
+    measured, it is the absence of a claim, and `measured < total` is false for it.
+    """
+    if not isinstance(scopes, dict):
+        return {"measured": 0, "total": 0}
+    try:
+        measured = int(scopes.get("measured") or 0)
+        total = int(scopes.get("total") or 0)
+    except (TypeError, ValueError):
+        return {"measured": 0, "total": 0}
+    return {"measured": measured, "total": total}
+
+
+def payload(source: str, rows: Sequence[dict], scopes: Optional[dict] = None) -> dict:
     """The `--json` document: `{source, count, rows[]}`, the shape a previous run has.
 
     `source` says WHICH door produced it (`suggest_vocabulary --root <path>` or the
     database URL), so two artefacts that disagree can be told apart before anyone
     argues about a name. Additive keys are allowed; `name`, `witness_rows` and
     `evidence[].{kind,where,detail}` are not optional.
+
+    `scopes` and `truncated` are the additive extent of MEASUREMENT, so a bounded run
+    can never masquerade as a full one - diffing a sample against the whole tree
+    otherwise reports every unmeasured name as a rule change. `scopes` is
+    `{"measured": N, "total": M}`, the project scopes this run measured of the ones it
+    could have:
+
+    * `--root` measures the DIRECTORY scopes `placement_rows()` reported, so it is
+      `len(facts)` of `len(dir_scopes)` - and `--facts-limit` below that count makes
+      `truncated` true;
+    * `--db` lists no directory, reads no document and applies no measurement bound,
+      so it reports the project scopes the copy's own database describes, all of them
+      read (measured == total). The number is a scope count, not a fact-bag count,
+      and it says this door bounded nothing rather than how many PDFs exist.
+
+    A `scopes` of None means the caller declared nothing, and the document says 0 of 0
+    with `truncated` false rather than inventing a measurement. `truncated` is
+    `measured < total` written out for a reader that does not want to compare numbers.
     """
+    extent = scope_extent(scopes)
     return {
         "source": source,
         "count": len(rows),
@@ -227,6 +271,8 @@ def payload(source: str, rows: Sequence[dict]) -> dict:
             }
             for row in rows
         ],
+        "scopes": extent,
+        "truncated": extent["measured"] < extent["total"],
     }
 
 
@@ -335,6 +381,39 @@ def diff_payload(previous: Optional[dict], source: str, rows: Sequence[dict]) ->
         "disappeared": [name for name in before if name not in after_set],
         "unchanged": len(before_set & after_set),
     }
+
+
+def truncation_warnings(previous: Optional[dict], scopes: Optional[dict]) -> List[str]:
+    """What a `--diff` owes the operator when either side measured part of the tree.
+
+    A truncated artefact is a SAMPLE: a name whose evidence lay beyond the measured
+    scopes is missing from it, and a name-matched diff cannot tell that from a rule
+    change. The DIRECTION is not cosmetic - a truncated PREVIOUS artefact makes its own
+    gaps read as `appeared`, a truncated CURRENT run makes its gaps read as
+    `disappeared` - so each side gets its own sentence with its own numbers. An
+    artefact carrying no `scopes` (the owner's `suggestions-before.json`) is UNKNOWN,
+    not truncated: unknown says nothing rather than guessing.
+
+    Mutation: drop the warning, or compare against `total` where 0 means "declared
+    nothing" and warn on an artefact that made no claim, and the operator either reads a
+    before/after that is only the difference of two sampling sizes, or learns to scroll
+    past a warning that fires on the owner's own before-file.
+    """
+    earlier = previous if isinstance(previous, dict) else {}
+    out: List[str] = []
+    before = scope_extent(earlier.get("scopes"))
+    if before["measured"] < before["total"]:
+        out.append(
+            f"warning: the previous artefact measured {before['measured']} of "
+            f"{before['total']} project scopes, so names beyond them read as appeared"
+        )
+    after = scope_extent(scopes)
+    if after["measured"] < after["total"]:
+        out.append(
+            f"warning: this run measured {after['measured']} of {after['total']} "
+            "project scopes, so names beyond them read as disappeared"
+        )
+    return out
 
 
 # --- the gate, read one run at a time ---------------------------------------
@@ -666,15 +745,19 @@ def app_modules():
     would point the whole run at a database outside the temp directory - and would
     make `--help` import FastAPI. The block spans first-party modules from a directory
     the api's isort root does not know, which is what the ordering noqa is for.
+
+    `models` and `select` ride along for one read: `--db` lists no directory, so the
+    only honest count of project scopes is the copy's own `project` rows.
     """
     if str(ENGINE_DIR) not in sys.path:
         sys.path.insert(0, str(ENGINE_DIR))
-    import vocabulary_service  # noqa: E402, I001
+    import models  # noqa: E402, I001
+    import vocabulary_service  # noqa: E402
     from db import engine  # noqa: E402
     from migrations import run_migrations  # noqa: E402
-    from sqlmodel import Session  # noqa: E402
+    from sqlmodel import Session, select  # noqa: E402
 
-    return engine, Session, run_migrations, vocabulary_service
+    return engine, Session, run_migrations, vocabulary_service, models, select
 
 
 def run_db(args) -> int:
@@ -689,7 +772,7 @@ def run_db(args) -> int:
         copy_path = Path(scratch) / "queue.db"
         copy_database(source, copy_path)
         export_environment(copy_path, Path(scratch) / "storage")
-        engine, Session, run_migrations, vocabulary_service = app_modules()
+        engine, Session, run_migrations, vocabulary_service, models, select = app_modules()
         # The COPY is brought up to this build's schema, never the source: a dev box's
         # database can lag the checkout by several migrations and a stale schema would
         # read as "the queue is empty" rather than as "this file is old". This is the
@@ -699,6 +782,10 @@ def run_db(args) -> int:
         try:
             result = vocabulary_service.suggest(session)
             page = vocabulary_service.list_rows(session, status="suggested", kind="maker")
+            # `--db` walks no directory and `--facts-limit` does not reach this door: the
+            # product reads EVERY cached scope the copy describes, so the extent it
+            # declares is that count on both sides and the artefact is never truncated.
+            scope_count = len(session.exec(select(models.Project)).all())
         finally:
             session.close()
             engine.dispose()
@@ -722,7 +809,8 @@ def run_db(args) -> int:
         print(status, file=sys.stderr)
     else:
         lines.append(status)
-    code = emit(args, label, lines, rows, Counter())
+    scopes = {"measured": scope_count, "total": scope_count}
+    code = emit(args, label, lines, rows, Counter(), scopes)
     if code != 0:
         return code
     return 0 if unchanged else 1
@@ -834,20 +922,29 @@ def run_root(args) -> int:
     if args.explain:
         print(explain_report(args.explain, levels, vocabulary, projects, statements))
         return 0
-    return emit(args, label, lines, all_rows, gate_tally(levels))
+    # The measurement extent the artefact declares: the directory scopes the limit
+    # left measured out of the ones the walk could have measured. `--no-projects`
+    # measured none because it asked for none, so it is 0 of 0 and not truncated.
+    scopes = {"measured": len(facts), "total": len(dir_scopes)}
+    return emit(args, label, lines, all_rows, gate_tally(levels), scopes)
 
 
 # --- the one door both modes print through ----------------------------------
 
 
 def emit(args, source: str, lines: Sequence[str], all_rows: Sequence[dict],
-         tally: Counter) -> int:
+         tally: Counter, scopes: Optional[dict] = None) -> int:
     """Print (or JSON-dump) one run, then its summary and optional diff.
 
     One door, because the two modes must be comparable: `--db` passes the rows the
     product stored and an empty tally (it walks no tree), `--root` passes the engine's
     own list and the gate census. A `--json` run IS the artefact - one object, the
     diff as an additive key - while the text run is the header, the rows, the summary.
+
+    `scopes` is the measurement extent both modes declare (`{"measured", "total"}`), and
+    it is also what `--diff` reads back off the previous artefact: a diff in which
+    either side was bounded warns on STDERR - in both output forms, never on stdout - so
+    a sample compared with a full run stays visible and the artefact stays clean.
 
     `--top` is applied HERE and nowhere else: `shown` is a slice of `all_rows`, so the
     artefact and the diff read the whole list while a screen holds a window of it. A
@@ -864,9 +961,12 @@ def emit(args, source: str, lines: Sequence[str], all_rows: Sequence[dict],
             return 2
     shown = list(all_rows)[:args.top or None]
     diff = diff_payload(previous, source, all_rows) if args.diff else None
+    if diff is not None:
+        for warning in truncation_warnings(previous, scopes):
+            print(warning, file=sys.stderr)
 
     if args.json:
-        document = payload(source, all_rows)
+        document = payload(source, all_rows, scopes)
         if diff is not None:
             document["diff"] = diff
         json.dump(document, sys.stdout, indent=1)
@@ -906,10 +1006,14 @@ def main(argv: Sequence[str]) -> int:
                              "skips the second FACT measurement and halves the document work "
                              "at best; document evidence beyond the limit is then not seen "
                              "and it warns on stderr. --top never does this")
-    parser.add_argument("--json", action="store_true", help="machine-readable, for diffing")
+    parser.add_argument("--json", action="store_true",
+                        help="machine-readable, for diffing. The document carries `scopes` "
+                             "{measured,total} and `truncated`, so a --facts-limit artefact "
+                             "declares itself a sample rather than passing for a full one")
     parser.add_argument("--diff", metavar="PATH",
                         help="compare with a previous --json artefact: names that appeared and "
-                             "disappeared. Reads that file, never writes one")
+                             "disappeared. Reads that file, never writes one, and warns on "
+                             "stderr when either side measured only part of the tree")
     parser.add_argument("--explain", metavar="NAME",
                         help="dump every stage for one name (offline only): the entries, their "
                              "runs, why each was refused, and its rank. Exits 0 either way")

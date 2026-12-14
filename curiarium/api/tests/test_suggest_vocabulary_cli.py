@@ -375,21 +375,36 @@ def test_the_diff_against_the_head_baseline_names_what_appeared_and_what_went(
     build. Both directions are asserted by name, because "the queue got shorter" is the
     kind of claim a count can make while the interesting row is still in it.
 
+    The UNCHANGED side is asserted the only way the payload supports: `unchanged` is a
+    COUNT, and the document carries no list of unchanged names. So the count is one,
+    the one name in neither list, and that name is still in the AFTER run the diff was
+    taken against - three checks that together mean the same thing a name list would.
+    (This used to read `assert "Artisan Guild" in diff["unchanged"] if isinstance(
+    diff.get("unchanged"), list) else True`, which against an int is `assert True`: a
+    vacuous line cited as evidence for AC-9.)
+
     Mutation: regenerate the baseline from this build and the diff becomes empty -
     which is why the fixture is committed and the test reads it rather than writing it.
+    Break the shared-prefix rule so `Artisan Guild` leaves the queue and the unchanged
+    count drops to 0; assert a name that really is in `disappeared` (`Hand L`) in place
+    of `Artisan Guild` and the absence check reds on it, not on a `True`.
     """
     assert BASELINE.exists(), f"the HEAD baseline is missing: {BASELINE}"
     build_tree(tmp_path)
     code, out = run(shim, capsys, "--root", str(tmp_path), "--json", "--diff", str(BASELINE))
     assert code == 0
-    diff = json.loads(out)["diff"]
+    document = json.loads(out)
+    diff = document["diff"]
     assert sorted(diff["appeared"]) == ["Vendor Name Here"], diff["appeared"]
     assert sorted(diff["disappeared"]) == ["Hand L", "Hand Tray"], diff["disappeared"]
-    assert "Artisan Guild" in diff["unchanged"] if isinstance(
-        diff.get("unchanged"), list
-    ) else True
+    # `unchanged` is an INT count, so that is what is asserted - plus the name it
+    # counts is in neither changed list, and is still proposed by THIS run.
+    assert diff["unchanged"] == 1, diff["unchanged"]
+    assert "Artisan Guild" not in diff["appeared"], diff["appeared"]
+    assert "Artisan Guild" not in diff["disappeared"], diff["disappeared"]
+    names = [row["name"] for row in document["rows"]]
+    assert "Artisan Guild" in names, names
     # ... and the family HEAD never proposed is absent from THIS run too, by the gate.
-    names = [row["name"] for row in json.loads(out)["rows"]]
     assert "Mountain B" not in names
 
 
@@ -435,7 +450,13 @@ def test_root_and_db_modes_propose_the_same_names_on_the_same_tree(
         env=dict(os.environ, PYTHONPATH=str(SCRIPTS.parent / "api")),
     )
     assert result.returncode == 0, result.stderr[-2000:]
-    db_names = {row["name"] for row in json.loads(result.stdout)["rows"]}
+    db_document = json.loads(result.stdout)
+    db_names = {row["name"] for row in db_document["rows"]}
+    # `--db` walks no directory and applies no measurement bound, so it declares every
+    # project scope its own database describes, all of them read, and claims no
+    # truncation - the numbers are a scope count, not a fact-bag count.
+    assert db_document["truncated"] is False, db_document.get("scopes")
+    assert db_document["scopes"]["measured"] == db_document["scopes"]["total"] >= 1
 
     assert root_names == db_names, (
         f"--root proposed {sorted(root_names)}, --db proposed {sorted(db_names)}"
@@ -611,6 +632,121 @@ def test_facts_limit_is_the_only_measurement_bound_and_it_warns(
     )
     names = [row["name"] for row in json.loads(out)["rows"]]
     assert "Vendor Name Here" in names, names
+
+
+def test_a_truncated_artefact_declares_itself_and_warns_when_diffed(
+    shim: ModuleType, tmp_path: Path, capsys
+) -> None:
+    """A `--facts-limit` artefact is a SAMPLE, and says so before anyone diffs it.
+
+    `--facts-limit N` writes an artefact carrying only what N scopes showed, so a diff
+    against a full run reports every name whose evidence lay beyond them as a rule
+    change. The document therefore declares its own extent: `scopes` is measured of
+    available, and `truncated` is `measured < total`. `--diff` reads those numbers off
+    BOTH sides and warns on stderr, with the direction spelled out: a truncated
+    PREVIOUS artefact's gaps read as `appeared`, a truncated CURRENT run's gaps read as
+    `disappeared`.
+
+    Mutation: drop the warning from `emit()` and the second half of this test reds on
+    an empty stderr; drop `scopes`/`truncated` from `payload()` and it reds one line
+    earlier, on the artefact's own claim to be a sample. Either way the operator reads a
+    sampling difference as a before/after.
+    """
+    build_tree(tmp_path)
+    code, out, err = run_both(
+        shim, capsys, "--root", str(tmp_path), "--json", "--facts-limit", "1"
+    )
+    assert code == 0
+    truncated = json.loads(out)
+    assert truncated["truncated"] is True, truncated.get("scopes")
+    scopes = truncated["scopes"]
+    assert scopes["measured"] == 1, scopes
+    assert scopes["total"] > 1, scopes
+    sample = tmp_path / "truncated.json"
+    sample.write_text(out, encoding="utf-8")
+
+    # The PREVIOUS artefact is the sample: its gaps read as appeared in a full run.
+    code, out, err = run_both(
+        shim, capsys, "--root", str(tmp_path), "--json", "--diff", str(sample)
+    )
+    assert code == 0
+    expected = (
+        f"the previous artefact measured {scopes['measured']} of {scopes['total']} "
+        "project scopes"
+    )
+    assert expected in err, err
+    assert "read as appeared" in err, err
+    current = json.loads(out)
+    diff = current["diff"]
+    # That is the false before/after the warning is ABOUT: the name was proposed by
+    # both builds and reads as new because the sample could not see its document.
+    assert "Vendor Name Here" in diff["appeared"], diff["appeared"]
+    assert current["truncated"] is False, current["scopes"]
+    assert current["scopes"]["measured"] == current["scopes"]["total"]
+
+    # The warning does not depend on `--json`: the text diff says it on stderr too.
+    code, out, err = run_both(shim, capsys, "--root", str(tmp_path), "--diff", str(sample))
+    assert code == 0
+    assert expected in err, err
+
+    # ... and the other direction: the CURRENT run is the sample, so the names it
+    # could not measure read as disappeared against a full artefact.
+    code, full_out, err = run_both(shim, capsys, "--root", str(tmp_path), "--json")
+    assert code == 0
+    assert err == "", f"a full run measures every scope and states nothing: {err!r}"
+    full = tmp_path / "full.json"
+    full.write_text(full_out, encoding="utf-8")
+    code, out, err = run_both(
+        shim, capsys, "--root", str(tmp_path), "--json", "--facts-limit", "1",
+        "--diff", str(full),
+    )
+    assert code == 0
+    assert (
+        f"this run measured {scopes['measured']} of {scopes['total']} project scopes"
+        in err
+    ), err
+    assert "read as disappeared" in err, err
+    assert "read as appeared" not in err, err
+
+
+def test_a_full_artefact_and_an_unmarked_one_warn_about_nothing(
+    shim: ModuleType, tmp_path: Path, capsys
+) -> None:
+    """Two full artefacts diff in silence, and so does the owner's own before-file.
+
+    `--facts-limit 0` measures every scope, so `truncated` is false and the numbers are
+    equal - a run that was bounded by nothing must not say a word, or the warning
+    becomes noise an operator learns to scroll past. `baseline.json` predates the
+    `scopes` key entirely: an ABSENT key is "unknown how far it measured", never
+    "truncated", which is what keeps `.plans/measurements/Mf-994l/suggestions-before.json`
+    diffable.
+
+    Mutation: warn unconditionally (or treat an unknown extent as truncated) and the
+    baseline diff below reds on a warning about a file that declared nothing.
+    """
+    build_tree(tmp_path)
+    code, out, err = run_both(shim, capsys, "--root", str(tmp_path), "--json")
+    assert code == 0
+    assert err == "", f"a run that measured every scope must be silent: {err!r}"
+    document = json.loads(out)
+    assert document["truncated"] is False, document.get("scopes")
+    assert document["scopes"]["measured"] == document["scopes"]["total"]
+
+    full = tmp_path / "full.json"
+    full.write_text(out, encoding="utf-8")
+    code, out, err = run_both(
+        shim, capsys, "--root", str(tmp_path), "--json", "--diff", str(full)
+    )
+    assert code == 0
+    assert err == "", f"two full artefacts must diff in silence: {err!r}"
+
+    # The HEAD baseline carries neither key: unknown, so no warning may be invented.
+    assert "scopes" not in json.loads(BASELINE.read_text(encoding="utf-8"))
+    code, out, err = run_both(
+        shim, capsys, "--root", str(tmp_path), "--json", "--diff", str(BASELINE)
+    )
+    assert code == 0
+    assert err == "", f"an artefact that declared nothing must not be called truncated: {err!r}"
 
 
 def test_a_negative_cap_is_a_usage_error(
