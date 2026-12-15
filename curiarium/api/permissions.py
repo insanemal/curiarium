@@ -401,12 +401,19 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     # `operations_service.WORKFLOW_LEVELS` and the handler enforces it
     # (escalation in the handler, like `authorize_metadata_edit`, because a route
     # may declare only one level).
+    # The three acknowledge routes (Mf-769p) are the same CONTRIBUTE and nothing
+    # more: acknowledging a failure removes nothing, rewrites no row's error and
+    # touches only the ledger row's two stamps, so there is no workflow level to
+    # escalate to and the declared level is the whole gate.
     ("GET", "/operations"): READ,
     ("GET", "/operations/{operation_id}"): READ,
     ("POST", "/operations/plan"): CONTRIBUTE,
     ("POST", "/operations"): CONTRIBUTE,
     ("POST", "/operations/{operation_id}/cancel"): CONTRIBUTE,
     ("POST", "/operations/{operation_id}/undo"): CONTRIBUTE,
+    ("POST", "/operations/acknowledge"): CONTRIBUTE,
+    ("POST", "/operations/{operation_id}/acknowledge"): CONTRIBUTE,
+    ("POST", "/operations/{operation_id}/unacknowledge"): CONTRIBUTE,
 }
 
 

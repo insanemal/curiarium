@@ -259,8 +259,8 @@ are in
 
 ## The route matrix
 
-Paths are FastAPI templates exactly as declared. 109 routes: 11 public, 41 read,
-25 contribute, 12 write, 20 admin.
+Paths are FastAPI templates exactly as declared. 112 routes: 11 public, 41 read,
+28 contribute, 12 write, 20 admin.
 
 The collection/instance templates are deliberately asymmetric: the collection is
 `/projects` while one project is `/project/{project_id}`, exactly like `/folders`
@@ -325,7 +325,7 @@ vs `/folder/{folder_id}`. Match on the template, not on the noun.
 | GET    | `/bundles/detect`                       | the detection report, served from the Curator cache; writes nothing, resolves nothing, heals nothing: which directories are vendor bundles and what a create would make of each; writes nothing, resolves nothing, heals nothing |
 | GET    | `/snapshots`                           | lists the snapshots this volume has; reads the provider view, creates nothing |
 | GET    | `/snapshots/{name}/browse`             | browses one snapshot read-only; creates nothing |
-| GET    | `/operations`                          | the queue, newest first, with each operation's steps, status and undo state; the server-side filters are `state`, `workflow`, `target` and `submitted_by` (plus a `limit`/`offset` page), so "the running operation for THIS archive" is one query rather than a client scan. A viewer may read what is running |
+| GET    | `/operations`                          | the queue, newest first, with each operation's steps, status and undo state; the server-side filters are `state`, `workflow`, `target`, `submitted_by` and `acknowledged` (`false`, `true` or `both`, absent meaning `both`; an empty value is dropped before the vocabulary check), plus a `limit`/`offset` page, so "the running operation for THIS archive" is one query rather than a client scan. An acknowledged failure stays in the queue marked with when and by whom it was acknowledged. A viewer may read what is running |
 | GET    | `/operations/{operation_id}`           | one operation and its step ledger |
 
 ### contribute (contributor, editor or admin)
@@ -334,9 +334,12 @@ Everything here adds to or organises the library and is reversible from the
 library's point of view: it creates rows, writes metadata, or uploads new bytes.
 Nothing in this table deletes or renames anything already on disk - that is the
 `write` table below - which is exactly the line the `contributor` role is built
-on. An operation's three mutations are here because their level is the
-workflow's (see "Operations"), and the handler refuses a workflow that can REMOVE
-data; an operation row is not library content.
+on. An operation's three workflow mutations - submit, cancel and undo - are here
+because their level is the workflow's (see "Operations"), and the handler
+refuses a workflow that can REMOVE data; an operation row is not library content.
+The three acknowledgement routes are here for a shorter reason: they remove
+nothing and touch only the ledger row, so the declared CONTRIBUTE is the whole
+gate and no workflow level is consulted.
 
 | Method | Path                                        | Why |
 |--------|---------------------------------------------|-----|
@@ -365,6 +368,9 @@ data; an operation row is not library content.
 | POST   | `/operations`                               | queues a plan this server issued, under an idempotency key; writes a row and answers 202, the in-process runner does the work. The request body has no steps field, so a client cannot invent a step list, and the plan is recomputed at submit so a stale one is a 409. Contributing is enough because the handler refuses a data-removing workflow to a contributor (`operations_service.WORKFLOW_LEVELS`) |
 | POST   | `/operations/{operation_id}/cancel`         | a queued operation stops now; a running one is asked to stop after the step it is in completes, and its remaining steps are skipped. Cancelling removes nothing, so the row's workflow decides the level and the handler enforces it |
 | POST   | `/operations/{operation_id}/undo`           | undoes a finished operation by putting its own writes back and never deleting the files: a `create-project` deletes the project row it created, a `split-and-create` folds its moves back, deletes the projects it created and restores the retired container row, and an `adopt` takes back exactly the memberships it added and restores the marker's group snapshot. An `import-link`/`import-zip` undo removes the asset rows (and their bytes) its fetch step created, and the zip leg also deletes the folder rows the mirrored tree created - never a folder that predated the run. What it may remove is the workflow's question, enforced per workflow. Refused with 409 once a later operation over the same paths has superseded it |
+| POST   | `/operations/acknowledge`                   | acknowledges a batch of finished operations in one request - the ids it names, or every unacknowledged failure the work chip counted, bounded by the same limit the chip reads. CONTRIBUTE with no workflow escalation, because it removes nothing: it writes only the ack stamps |
+| POST   | `/operations/{operation_id}/acknowledge`    | marks one finished operation acknowledged so it leaves the work chip; a queued or running row is a 409, a second acknowledgement is one fact and one audit row, and the error and step ledger are never rewritten. CONTRIBUTE with no workflow escalation, because it removes nothing |
+| POST   | `/operations/{operation_id}/unacknowledge`  | reverses an acknowledgement, restoring the failure to the chip's count, and records the reversal in the audit log with the previous stamps so the ack fact stays. CONTRIBUTE with no workflow escalation, because it removes nothing |
 
 ### write (editor or admin)
 
@@ -604,6 +610,16 @@ second submit over the same paths would queue a second run. `GET
 /operations/{operation_id}` is the single-row read the resume and the progress
 popup poll, one read per 250 ms until the row is terminal.
 
+A failed operation can be acknowledged from that queue - one row, or a batch in
+one request - and the queue asks for `acknowledged=both` so an acknowledged row
+stays in the list, marked with when and by whom it was acknowledged. The
+acknowledgement is deliberately reversible and both directions are audited:
+`operation.acknowledge` records the fact and `operation.unacknowledge` carries
+the previous stamps, so an unacknowledge puts the failure back in the work
+chip's count with the reversal on the record. Acknowledging removes nothing, so
+the declared CONTRIBUTE is the whole gate; no workflow level is consulted, and
+nothing is acknowledged on a read, a poll, a filter change or a navigation.
+
 The two ingest doors are back in the browser as their operations (`UrlImportPanel`
 in `ui/operations/`, mounted by `UploadBar`): a link or a zip is inspected, given
 a place to land, and planned as `import-link`/`import-zip`, so the deleted
@@ -708,7 +724,9 @@ moves folders without renaming them and removes no data.
 The level split follows the owner's rule: viewers read the queue, and a
 contributor may plan, submit, cancel and undo any workflow that removes nothing
 (a plan writes nothing; submit writes a queued row; cancel and undo act on that
-row). The asymmetry with `POST /projects` is resolved rather than reconciled
+row). A contributor may also acknowledge a finished operation, and unacknowledge
+it again: the ack stamps are not library content and ask no workflow at all. The
+asymmetry with `POST /projects` is resolved rather than reconciled
 away: a contributor may create a project directly AND through `POST /operations`
 when the workflow removes nothing, because the level is the workflow's, resolved
 from the plan for a submit and from the operation row for cancel and undo.

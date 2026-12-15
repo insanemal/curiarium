@@ -738,6 +738,13 @@ def call_curator_tunables_write(client, headers, ids, monkeypatch) -> Response:
 # once. The runner's own `operation.done` row is written with the `system` actor,
 # not this request's, so the sweep's "the admin did it" assertions still read the
 # one row this request caused.
+#
+# The three acknowledgement routes (Mf-769p) need a FAILED TERMINAL row and
+# nothing else, so their specs seed one DIRECTLY in the database: deterministic,
+# no Project row left behind, and no audit row of their own - which is what lets
+# `events_for(value)` hold only the row the route under test wrote. The
+# unacknowledge spec pre-sets the two ack stamps the same way, so that route's
+# row is the only one under the sweep's request id.
 
 
 def plan_target(client: TestClient, headers: dict[str, str]) -> str:
@@ -823,6 +830,67 @@ def call_undo_operation(client, headers, ids, monkeypatch) -> Response:
         discard_operation(operation["id"])
 
 
+def seed_failed_operation(operation_id: str, *, acknowledged: bool = False) -> None:
+    """One FAILED terminal operation row, inserted straight into the ledger.
+
+    Directly in the database, so the sweep stays deterministic and writes no audit
+    row of its own: the question this file asks is which row the ROUTE writes.
+    `acknowledged=True` pre-sets the two ack stamps, so the unacknowledge route's
+    row is the only one under the sweep's request id (the ack itself is never
+    performed inside the sweep's own request id).
+    """
+    stamp = "2026-01-01T00:00:00.000000+00:00"
+    with Session(engine) as session:
+        session.add(
+            Operation(
+                id=operation_id,
+                workflow="create-project",
+                target="Widget",
+                plan_json=json.dumps({"paths": [], "steps": [], "review": {}}),
+                plan_digest="d" * 64,
+                idempotency_key=f"key-{operation_id}",
+                status="failed",
+                submitted_by="alice",
+                request_id="-",
+                created_at=stamp,
+                finished_at=stamp,
+                error="the member set was not what the plan promised",
+                acknowledged_at=stamp if acknowledged else None,
+                acknowledged_by=ADMIN_USERNAME if acknowledged else None,
+            )
+        )
+        session.commit()
+
+
+def call_acknowledge_operation(client, headers, ids, monkeypatch) -> Response:
+    operation_id = str(uuid4())
+    seed_failed_operation(operation_id)
+    try:
+        return client.post(f"/operations/{operation_id}/acknowledge", headers=headers)
+    finally:
+        discard_operation(operation_id)
+
+
+def call_bulk_acknowledge_operations(client, headers, ids, monkeypatch) -> Response:
+    operation_id = str(uuid4())
+    seed_failed_operation(operation_id)
+    try:
+        return client.post(
+            "/operations/acknowledge", json={"ids": [operation_id]}, headers=headers
+        )
+    finally:
+        discard_operation(operation_id)
+
+
+def call_unacknowledge_operation(client, headers, ids, monkeypatch) -> Response:
+    operation_id = str(uuid4())
+    seed_failed_operation(operation_id, acknowledged=True)
+    try:
+        return client.post(f"/operations/{operation_id}/unacknowledge", headers=headers)
+    finally:
+        discard_operation(operation_id)
+
+
 CALLS: dict[tuple[str, str], CallSpec] = {
     ("POST", "/login"): call_login,
     ("POST", "/auth/first-run/setup"): call_first_run_setup,
@@ -871,6 +939,9 @@ CALLS: dict[tuple[str, str], CallSpec] = {
     ("POST", "/operations"): call_submit_operation,
     ("POST", "/operations/{operation_id}/cancel"): call_cancel_operation,
     ("POST", "/operations/{operation_id}/undo"): call_undo_operation,
+    ("POST", "/operations/acknowledge"): call_bulk_acknowledge_operations,
+    ("POST", "/operations/{operation_id}/acknowledge"): call_acknowledge_operation,
+    ("POST", "/operations/{operation_id}/unacknowledge"): call_unacknowledge_operation,
 }
 
 

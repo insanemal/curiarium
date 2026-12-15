@@ -1206,5 +1206,14 @@ still serves a stale `index.html`.
   expected number from `migrations.py`
   (`sed -n 's/^ *Migration(\([0-9][0-9]*\),.*/\1/p'`, which now prints 19), so no
   second literal was edited for this release.
+- Migration 024 follows that append-only precedent with two `_add_column` calls on
+  `operation` (`acknowledged_at` and `acknowledged_by`, both `TEXT NULL`), the same
+  way migration 023 appended its four impact stamps: a 6.34.0/v23 database upgrades
+  in place on first boot, and a re-apply is a no-op at the column layer too. There
+  is no down-migration - restore from the pre-upgrade backup. The acknowledgement is
+  a FACT about the row, never a rewrite of it: a failed operation's `error`,
+  `finished_at` and its steps' `result_json` are untouched, and pruning keeps its
+  existing 200-row / 30-day window. The container smoke's `sed` derivation above
+  now prints 24, so no second literal was edited for this release either.
 - A release that changes schema must document its supported source versions and
   matched database/storage restore procedure.

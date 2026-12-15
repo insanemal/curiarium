@@ -1278,6 +1278,27 @@ def _migration_023_impact_cache(conn: Connection) -> None:
         )
 
 
+def _migration_024_operation_acknowledged(conn: Connection) -> None:
+    """An acknowledgement is a fact, not a deletion (Mf-769p).
+
+    Two nullable TEXT columns on ``operation`` record WHEN and BY WHOM a finished
+    operation's failure was acknowledged. Nothing is deleted or rewritten: the row
+    keeps its ``error``, its ``finished_at`` and every ``operation_step.result_json``,
+    and it still ages out at the existing prune thresholds - the complaint this
+    answers is the chip that never stopped saying "failed", not the ledger.
+
+    ``acknowledged_by`` is a username SNAPSHOT, not a foreign key, copied the way
+    ``audit.AuditEvent.actor`` and ``asset.created_by`` are, so a renamed or deleted
+    user cannot turn an old acknowledgement anonymous. NULL means never acknowledged;
+    the read paths treat ``acknowledged_at IS NULL`` as unacknowledged.
+
+    Re-applying is harmless: ``_add_column`` is PRAGMA-guarded, exactly like 004-023.
+    There is deliberately NO ``INSERT`` and no ``UPDATE`` here.
+    """
+    _add_column(conn, "operation", "acknowledged_at", "TEXT NULL")
+    _add_column(conn, "operation", "acknowledged_by", "TEXT NULL")
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "initial_schema", _migration_001_initial_schema),
     Migration(2, "nested_folders_and_mount_sources", _migration_002_nested_folders_and_mount_sources),
@@ -1302,6 +1323,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(21, "archive_reader", _migration_021_archive_reader),
     Migration(22, "library_vocabulary", _migration_022_library_vocabulary),
     Migration(23, "impact_cache", _migration_023_impact_cache),
+    Migration(24, "operation_acknowledged", _migration_024_operation_acknowledged),
 )
 
 

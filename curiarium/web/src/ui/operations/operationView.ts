@@ -891,6 +891,22 @@ export function resultLine(row: QueueRow): string {
   }
 }
 
+/** The acknowledgement fact as ONE line, or `""` when the row carries none: a
+ *  row nobody has acknowledged says nothing at all, rather than a dash that
+ *  would read as a missing value. The time is the server's own stamp, formatted
+ *  like every other timestamp here.
+ *
+ *  The actor is nullable on purpose - an auth-disabled session has no username
+ *  to write - so the "by" clause is dropped rather than printed as `by null`: the
+ *  operator learns WHEN the failure was seen either way. */
+export function acknowledgedLine(row: QueueRow): string {
+  if (row.acknowledgedAt === null) return "";
+  const when = formatTimestamp(row.acknowledgedAt);
+  const by = row.acknowledgedBy;
+  if (by === null || by === "") return `Acknowledged ${when}`;
+  return `Acknowledged ${when} by ${by}`;
+}
+
 /** The one action a row offers. A write is contribute, so a viewer sees the
  *  word (superseded/undone) or nothing - never a button that can only be
  *  refused. An active row offers Cancel; a finished one offers Undo only while
@@ -904,6 +920,16 @@ export function rowAction(row: QueueRow, canContribute: boolean): RowAction {
   if (row.undoState === "superseded") return "superseded";
   if (row.undoState === "undone") return "undone";
   return null;
+}
+
+/** Whether the row offers Acknowledge at all: only a finished FAILED row nobody
+ *  has acknowledged yet, and only for a contributor - acknowledging is a
+ *  contribute write, so a viewer is offered no control here either. This is the
+ *  one predicate the row's checkbox, the Acknowledge button and the queue's
+ *  "Select all shown" all read, so the three cannot disagree about which rows
+ *  the bulk write would touch. */
+export function canAcknowledge(row: QueueRow, canContribute: boolean): boolean {
+  return canContribute && row.status === "failed" && !row.acknowledged;
 }
 
 /** What the table holds, in the screens' one unit word. The route returns no
@@ -1333,7 +1359,12 @@ export function undoLine(workflow: string, answer: OperationUndo): string {
 
 /** One row of the operations queue, said in the one vocabulary. `resumable` is
  *  true for an in-flight row the queue may offer to resume: an operation that
- *  already ended is never resumable. */
+ *  already ended is never resumable.
+ *
+ *  `acknowledged` and the two stamps beneath it are the server's record of an
+ *  operator having seen a failure. They are read off the row rather than derived
+ *  from a status, so an older API's row (which sends neither key) reads as not
+ *  acknowledged, and the failure still reaches the chip. */
 export type QueueRow = {
   id: string;
   workflow: string;
@@ -1348,6 +1379,9 @@ export type QueueRow = {
   undoState: string;
   active: boolean;
   resumable: boolean;
+  acknowledged: boolean;
+  acknowledgedAt: string | null;
+  acknowledgedBy: string | null;
   /** The row itself, so an expanded row can narrate its own steps. */
   operation: Operation;
 };
@@ -1372,6 +1406,9 @@ export function queueRows(operations: Operation[]): QueueRow[] {
       undoState: operation.undo_state,
       active,
       resumable: active && operation.undo_state !== "undone",
+      acknowledged: (operation.acknowledged_at ?? null) !== null,
+      acknowledgedAt: operation.acknowledged_at ?? null,
+      acknowledgedBy: operation.acknowledged_by ?? null,
       operation,
     };
   });

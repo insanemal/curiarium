@@ -120,7 +120,10 @@ def test_fresh_database_reaches_v15(tmp_path: Path) -> None:
 
 def test_015_creates_the_three_tables_and_their_indexes(tmp_path: Path) -> None:
     database_engine = sqlite_engine(tmp_path / "objects.db")
-    run_migrations(database_engine)
+    # Scoped through 15 so the exact column sets below pin 015's own shape: every
+    # later append to `operation` (024's two ack stamps among them) must not red
+    # this test for no reason of its own.
+    assert run_migrations(database_engine, MIGRATIONS[:15]) == 15
 
     assert set(OPERATION_TABLES) <= table_names(database_engine)
     assert set(OPERATION_INDEXES) <= index_names(database_engine)

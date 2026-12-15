@@ -217,7 +217,15 @@ export type OperationStep = {
 /** One operation row: the durable record of an intent, plus the steps the
  *  runner wrote against it. `undo_state` and `superseded_by` are the server's
  *  own answer about whether an undo is still meaningful - a superseded operation
- *  is one a later operation already changed the same paths after. */
+ *  is one a later operation already changed the same paths after.
+ *
+ *  `acknowledged_at`/`acknowledged_by` are the server's record of an operator
+ *  having SEEN a failure: the acknowledgement is a fact about the row, not a
+ *  deletion, so `status`, `error` and the steps stay exactly as the runner wrote
+ *  them. Both keys are OPTIONAL because a client built against an older API
+ *  receives neither, and a missing acknowledgement reads as not acknowledged -
+ *  never as one. `acknowledged_by` is null when the acknowledging session had no
+ *  account to name (an auth-disabled instance), so a caller must tolerate it. */
 export type Operation = {
   id: string;
   workflow: string;
@@ -230,6 +238,8 @@ export type Operation = {
   error: string | null;
   undo_state: string;
   superseded_by: string | null;
+  acknowledged_at?: string | null;
+  acknowledged_by?: string | null;
   steps: OperationStep[];
 };
 
@@ -273,6 +283,17 @@ export type OperationUndo = {
    *  Null or absent reads as no refusals, so the answer's own sentence stays the
    *  one line until the server names one. */
   skipped?: { id: number; reason: string }[] | null;
+};
+
+/** The verdict of a bulk acknowledge: the ids the server stamped, the ids that
+ *  were already acknowledged (one fact, never a second audit row) and the ids it
+ *  skipped (a row that is still running, or an id it holds no row for). All
+ *  three are the server's own answer, so a caller reads which happened off the
+ *  lists rather than inferring it from the request it sent. */
+export type OperationAcknowledged = {
+  acknowledged: string[];
+  already_acknowledged: string[];
+  skipped: string[];
 };
 
 /** What the workflow WOULD do: a dry run the server computes and writes nothing
@@ -332,11 +353,16 @@ export async function getOperation(operationId: string): Promise<Operation> {
 }
 
 /** Pages the ledger, newest first. Every filter is the server's own (`workflow`,
- *  `state`, `target`, `submitted_by`, and a `limit`/`offset` page), so "the
- *  latest scan operation" or "the operation for THIS target" is one query
- *  rather than a client scan of a truncated page. A READ like `getOperation`,
- *  and the same rule applies: the rows are what the runner wrote, so a caller
- *  reads a status off them rather than inventing one.
+ *  `state`, `target`, `submitted_by`, `acknowledged`, and a `limit`/`offset`
+ *  page), so "the latest scan operation" or "the operation for THIS target" is
+ *  one query rather than a client scan of a truncated page. A READ like
+ *  `getOperation`, and the same rule applies: the rows are what the runner
+ *  wrote, so a caller reads a status off them rather than inventing one.
+ *
+ *  `acknowledged` is the server's `false | true | both`: the chip asks `false`
+ *  because it counts work nobody has seen yet, and the queue asks `both` so an
+ *  acknowledged failure stays on screen marked with when and by whom. ABSENT is
+ *  `both` on the server, so a caller that names no filter never loses a row.
  *
  *  An empty filter is an ABSENT filter (see the two helpers below); `target` is
  *  the one field where `""` is a value. */
@@ -346,6 +372,7 @@ export async function listOperations(
     state?: string;
     target?: string;
     submitted_by?: string;
+    acknowledged?: string;
     limit?: number;
     offset?: number;
   } = {},
@@ -354,6 +381,7 @@ export async function listOperations(
   setVocabularyFilter(qs, "workflow", input.workflow);
   setVocabularyFilter(qs, "state", input.state);
   setVocabularyFilter(qs, "submitted_by", input.submitted_by);
+  setVocabularyFilter(qs, "acknowledged", input.acknowledged);
   setRootedFilter(qs, "target", input.target);
   if (input.limit != null) qs.set("limit", String(input.limit));
   if (input.offset != null) qs.set("offset", String(input.offset));
@@ -366,10 +394,11 @@ export async function listOperations(
 }
 
 /** One query field where `""` means "no filter". The queue's own default filters
- *  are `{state: "", workflow: "", submitted_by: ""}`, so sending an empty value
- *  asks the server for a state, a workflow or a submitter that does not exist -
- *  an empty page over a healthy endpoint. `null`/`undefined` are the same
- *  absence. A new filter calls THIS one unless its `""` is a legal value. */
+ *  are `{state: "", workflow: "", submitted_by: "", acknowledged: "both"}`, so
+ *  sending an empty value asks the server for a state, a workflow, a submitter
+ *  or an acknowledgement the server does not know - an empty page over a
+ *  healthy endpoint. `null`/`undefined` are the same absence. A new filter calls
+ *  THIS one unless its `""` is a legal value. */
 function setVocabularyFilter(qs: URLSearchParams, key: string, value?: string | null): void {
   if (value != null && value !== "") qs.set(key, value);
 }
@@ -410,6 +439,68 @@ export async function cancelOperation(operationId: string): Promise<Operation> {
   if (res.status === 401) throw new UnauthorizedError();
   if (!res.ok) {
     throw new Error(await readErrorMessage(res, "Failed to cancel the operation"));
+  }
+  return res.json();
+}
+
+/** Says an operator has seen this failure. The acknowledgement is a fact about
+ *  the row, not a deletion: the row keeps its status, its error and its steps,
+ *  and the server's answer is the row itself. A second acknowledgement is one
+ *  fact, not two - the server answers the same row with the same stamps. The
+ *  server's 409 sentence is shown verbatim: it refused because the operation is
+ *  still moving, so there is nothing finished to acknowledge yet. */
+export async function acknowledgeOperation(operationId: string): Promise<Operation> {
+  const res = await fetch(
+    `${apiBase()}/operations/${encodeURIComponent(operationId)}/acknowledge`,
+    {
+      method: "POST",
+      headers: authHeaders(),
+    },
+  );
+  if (res.status === 401) throw new UnauthorizedError();
+  if (!res.ok) {
+    throw new Error(await readErrorMessage(res, "Failed to acknowledge the operation"));
+  }
+  return res.json();
+}
+
+/** Takes an acknowledgement back, so the failure counts again. The ack fact
+ *  stays in the audit log either way: reversing a decision is recorded, not
+ *  erased. The server's answer is the row, with both acknowledgement fields
+ *  cleared. */
+export async function unacknowledgeOperation(operationId: string): Promise<Operation> {
+  const res = await fetch(
+    `${apiBase()}/operations/${encodeURIComponent(operationId)}/unacknowledge`,
+    {
+      method: "POST",
+      headers: authHeaders(),
+    },
+  );
+  if (res.status === 401) throw new UnauthorizedError();
+  if (!res.ok) {
+    throw new Error(await readErrorMessage(res, "Failed to unacknowledge the operation"));
+  }
+  return res.json();
+}
+
+/** Acknowledges several failures in one write: the ids the operator selected, or
+ *  every unacknowledged failure the ledger holds (`all_failed`, capped by the
+ *  same limit the chip reads). The body names exactly one of the two - the
+ *  server refuses both and neither - and the answer says which ids it stamped,
+ *  which were already acknowledged and which it skipped, so nothing is guessed
+ *  from a 200. */
+export async function acknowledgeOperations(input: {
+  ids?: string[];
+  all_failed?: boolean;
+}): Promise<OperationAcknowledged> {
+  const res = await fetch(`${apiBase()}/operations/acknowledge`, {
+    method: "POST",
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(input),
+  });
+  if (res.status === 401) throw new UnauthorizedError();
+  if (!res.ok) {
+    throw new Error(await readErrorMessage(res, "Failed to acknowledge the operations"));
   }
   return res.json();
 }

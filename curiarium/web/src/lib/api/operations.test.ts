@@ -12,7 +12,13 @@ import {
 } from "./index";
 // `index.ts` is outside this ticket's surface, so the new symbols are read from
 // their domain module - the same module every other production import uses.
-import { cancelOperation, listOperations } from "./operations";
+import {
+  acknowledgeOperation,
+  acknowledgeOperations,
+  cancelOperation,
+  listOperations,
+  unacknowledgeOperation,
+} from "./operations";
 
 type MockResponse = {
   ok: boolean;
@@ -246,18 +252,26 @@ describe("operations API client", () => {
     // The queue's own defaults are `{state: "", workflow: "", submitted_by: ""}`,
     // so a "" read as a VALUE asks the server for a state, a workflow and a
     // submitter that do not exist - the measured empty queue. `""` means ABSENT
-    // for those three. `target` is the one exception: `""` is the library root,
-    // and dropping it would widen the read to every target instead of narrowing
-    // it, so it stays in the query.
+    // for those three and for `acknowledged`, whose absent value is NOT the
+    // empty string but the server's own "both". `target` is the one exception:
+    // `""` is the library root, and dropping it would widen the read to every
+    // target instead of narrowing it, so it stays in the query.
     const fetchMock = installFetch(respond([]));
 
-    await listOperations({ state: "", workflow: "", submitted_by: "", target: "" });
+    await listOperations({
+      state: "",
+      workflow: "",
+      submitted_by: "",
+      acknowledged: "",
+      target: "",
+    });
 
     const { url } = onlyCall(fetchMock);
     const query = new URLSearchParams(url.split("?")[1] ?? "");
     expect(url).not.toContain("submitted_by=");
     expect(url).not.toContain("state=");
     expect(url).not.toContain("workflow=");
+    expect(url).not.toContain("acknowledged=");
     expect(query.has("target")).toBe(true);
     expect(query.get("target")).toBe("");
   });
@@ -288,5 +302,129 @@ describe("operations API client", () => {
 
     const { url } = onlyCall(fetchMock);
     expect(url).toBe(`${getApiBase()}/operations?workflow=scan`);
+  });
+
+  it("sends acknowledged when populated, for the chip's false and the queue's both", async () => {
+    // The chip counts work nobody has seen yet (`false`) and the queue keeps the
+    // history (`both`). Both reach the server as their own query field, and
+    // neither is turned into the other: an absent filter is the server's own
+    // `both`, so a client that dropped `false` would count seen failures again.
+    const chip = installFetch(respond([]));
+    await listOperations({ state: "failed", acknowledged: "false", limit: 50 });
+    const chipQuery = new URLSearchParams(onlyCall(chip).url.split("?")[1] ?? "");
+    expect(chipQuery.get("acknowledged")).toBe("false");
+    expect(chipQuery.get("state")).toBe("failed");
+
+    vi.unstubAllGlobals();
+    const queue = installFetch(respond([]));
+    await listOperations({ acknowledged: "both" });
+    expect(new URLSearchParams(onlyCall(queue).url.split("?")[1] ?? "").get("acknowledged")).toBe(
+      "both",
+    );
+  });
+
+  it("posts the acknowledge with no body and no Content-Type", async () => {
+    // Acknowledge names its operation in the path and carries no argument, so a
+    // body or a Content-Type would claim something the route did not ask for.
+    const acknowledged = {
+      ...operation,
+      status: "failed",
+      acknowledged_at: "2026-01-01T00:01:00Z",
+      acknowledged_by: "alice",
+    };
+    const fetchMock = installFetch(respond(acknowledged));
+
+    await expect(acknowledgeOperation("op/1")).resolves.toEqual(acknowledged);
+
+    const { url, init } = onlyCall(fetchMock);
+    expect(url).toBe(`${getApiBase()}/operations/op%2F1/acknowledge`);
+    expect(init.method).toBe("POST");
+    expect(init.body).toBeUndefined();
+    expect(new Headers(init.headers).get("Content-Type")).toBeNull();
+  });
+
+  it("posts the unacknowledge with no body and no Content-Type", async () => {
+    const cleared = { ...operation, status: "failed", acknowledged_at: null, acknowledged_by: null };
+    const fetchMock = installFetch(respond(cleared));
+
+    await expect(unacknowledgeOperation("op/1")).resolves.toEqual(cleared);
+
+    const { url, init } = onlyCall(fetchMock);
+    expect(url).toBe(`${getApiBase()}/operations/op%2F1/unacknowledge`);
+    expect(init.method).toBe("POST");
+    expect(init.body).toBeUndefined();
+    expect(new Headers(init.headers).get("Content-Type")).toBeNull();
+  });
+
+  it("posts the bulk acknowledge to /operations/acknowledge and answers the three lists", async () => {
+    // The three lists are the server's own verdict - which ids it stamped, which
+    // were already acknowledged and which it skipped - so a caller reads what
+    // happened off the answer rather than guessing from what it sent.
+    const verdict = {
+      acknowledged: ["op-1", "op-2"],
+      already_acknowledged: ["op-3"],
+      skipped: ["op-4"],
+    };
+    const fetchMock = installFetch(respond(verdict));
+
+    await expect(acknowledgeOperations({ ids: ["op-1", "op-2"] })).resolves.toEqual(verdict);
+
+    const { url, init } = onlyCall(fetchMock);
+    expect(url).toBe(`${getApiBase()}/operations/acknowledge`);
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({ ids: ["op-1", "op-2"] });
+    expect(new Headers(init.headers).get("Content-Type")).toBe("application/json");
+  });
+
+  it("sends all_failed as the bulk body's only key when that is the ask", async () => {
+    // The two operands are named and never mixed: the server refuses a body that
+    // names both or neither, so the client sends exactly what the caller chose.
+    const fetchMock = installFetch(
+      respond({ acknowledged: ["op-1"], already_acknowledged: [], skipped: [] }),
+    );
+
+    await acknowledgeOperations({ all_failed: true });
+
+    const { url, init } = onlyCall(fetchMock);
+    expect(url).toBe(`${getApiBase()}/operations/acknowledge`);
+    expect(JSON.parse(String(init.body))).toEqual({ all_failed: true });
+  });
+
+  it("throws UnauthorizedError on a 401 from the three acknowledgement clients", async () => {
+    // A revoked session is the host's business on every write, so none of the
+    // three may swallow it into a generic failure sentence.
+    installFetch(respond(null, { ok: false, status: 401, body: "" }));
+    await expect(acknowledgeOperation("op-1")).rejects.toBeInstanceOf(UnauthorizedError);
+
+    installFetch(respond(null, { ok: false, status: 401, body: "" }));
+    await expect(unacknowledgeOperation("op-1")).rejects.toBeInstanceOf(UnauthorizedError);
+
+    installFetch(respond(null, { ok: false, status: 401, body: "" }));
+    await expect(acknowledgeOperations({ ids: ["op-1"] })).rejects.toBeInstanceOf(
+      UnauthorizedError,
+    );
+  });
+
+  it("surfaces the server's detail on a 500, and the fallback when the body is empty", async () => {
+    // A 500 is not a 401: the session is fine and the write failed, so the
+    // operator reads the server's own sentence, or the client's fallback when
+    // the server sent none.
+    installFetch(
+      respond(null, {
+        ok: false,
+        status: 500,
+        body: JSON.stringify({ detail: "the ledger could not be written" }),
+      }),
+    );
+    const ack = await acknowledgeOperation("op-1").catch((err: unknown) => err);
+    expect((ack as Error).message).toBe("the ledger could not be written");
+
+    installFetch(respond(null, { ok: false, status: 500, body: "" }));
+    const unack = await unacknowledgeOperation("op-1").catch((err: unknown) => err);
+    expect((unack as Error).message).toBe("Failed to unacknowledge the operation");
+
+    installFetch(respond(null, { ok: false, status: 500, body: "" }));
+    const bulk = await acknowledgeOperations({ ids: ["op-1"] }).catch((err: unknown) => err);
+    expect((bulk as Error).message).toBe("Failed to acknowledge the operations");
   });
 });

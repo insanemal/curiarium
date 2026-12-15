@@ -3312,7 +3312,7 @@
   },
   "/operations": {
     "get": {
-      "description": "Newest-first page of the queue, filtered by status, workflow, target and submitter.\n\nAn EMPTY filter is an ABSENT filter for `state`, `workflow` and `submitted_by`:\n`?submitted_by=` asks for the same page as no filter, and `?state=` is not a\n400 (the client's own default filters are empty strings). `?target=` keeps\nmeaning the library root, because `\"\"` is a legal target there. The empty\nstring is dropped before the vocabulary check, so an unknown NON-empty\n`state`/`workflow` is still a 400.",
+      "description": "Newest-first page of the queue, filtered by status, workflow, target and submitter.\n\nAn EMPTY filter is an ABSENT filter for `state`, `workflow`, `submitted_by` and\n`acknowledged`: `?submitted_by=` asks for the same page as no filter, and\n`?state=` is not a 400 (the client's own default filters are empty strings).\n`?target=` keeps meaning the library root, because `\"\"` is a legal target there.\nThe empty string is dropped before the vocabulary check, so an unknown NON-empty\n`state`/`workflow`/`acknowledged` is still a 400.\n\n`acknowledged` is `false` (the rows nobody acknowledged), `true` (the\nacknowledged ones) or `both`; ABSENT MEANS BOTH, deliberately not `false`, so\nthe other readers of this queue never lose an acknowledged failure.",
       "operationId": "list_operations_route_operations_get",
       "parameters": [
         {
@@ -3377,6 +3377,22 @@
               }
             ],
             "title": "Submitted By"
+          }
+        },
+        {
+          "in": "query",
+          "name": "acknowledged",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acknowledged"
           }
         },
         {
@@ -3479,6 +3495,50 @@
       "summary": "Submit Operation"
     }
   },
+  "/operations/acknowledge": {
+    "post": {
+      "description": "Acknowledge up to 50 finished operations, by id or every failed one.\n\nThe declared CONTRIBUTE is the whole gate: nothing is removed and only the\nledger row's two stamps move, so there is no workflow level to escalate to.\nThe body must name `ids` or `all_failed: true` (else 422); `all_failed` is\nbounded by `operations_service.ACKNOWLEDGE_LIMIT`, the same limit the work chip\ncounts with.",
+      "operationId": "acknowledge_operations_operations_acknowledge_post",
+      "requestBody": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/OperationAcknowledgeRequest"
+            }
+          }
+        },
+        "required": true
+      },
+      "responses": {
+        "200": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OperationAcknowledgeOut"
+              }
+            }
+          },
+          "description": "Successful Response"
+        },
+        "422": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          },
+          "description": "Validation Error"
+        }
+      },
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ],
+      "summary": "Acknowledge Operations"
+    }
+  },
   "/operations/plan": {
     "post": {
       "description": "Compute a plan from the library now; writes nothing.",
@@ -3567,6 +3627,51 @@
       "summary": "Get Operation Route"
     }
   },
+  "/operations/{operation_id}/acknowledge": {
+    "post": {
+      "description": "Acknowledge one finished operation; the failure itself is never rewritten.\n\nNO `authorize_workflow` escalation: an acknowledgement removes nothing and\ntouches only the ledger row's two stamps, so the declared CONTRIBUTE is the\nwhole gate. Acknowledging twice is one fact - the second call returns the same\nstamps and writes no second audit row - and a running or queued row is a 409.",
+      "operationId": "acknowledge_operation_operations__operation_id__acknowledge_post",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "operation_id",
+          "required": true,
+          "schema": {
+            "title": "Operation Id",
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OperationOut"
+              }
+            }
+          },
+          "description": "Successful Response"
+        },
+        "422": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          },
+          "description": "Validation Error"
+        }
+      },
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ],
+      "summary": "Acknowledge Operation"
+    }
+  },
   "/operations/{operation_id}/cancel": {
     "post": {
       "description": "Cancel a queued operation, or ask a running one to stop after its step.",
@@ -3610,6 +3715,51 @@
         }
       ],
       "summary": "Cancel Operation"
+    }
+  },
+  "/operations/{operation_id}/unacknowledge": {
+    "post": {
+      "description": "Reverse an acknowledgement; the ack itself stays in the audit log.\n\nNO `authorize_workflow` escalation: reversing an acknowledgement removes nothing\nand restores nothing but the chip's count, so the declared CONTRIBUTE is the\nwhole gate. A row that carries no acknowledgement is a 200 no-op with no audit\nrow; when it does reverse, the audit row carries the stamps it cleared.",
+      "operationId": "unacknowledge_operation_operations__operation_id__unacknowledge_post",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "operation_id",
+          "required": true,
+          "schema": {
+            "title": "Operation Id",
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OperationOut"
+              }
+            }
+          },
+          "description": "Successful Response"
+        },
+        "422": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          },
+          "description": "Validation Error"
+        }
+      },
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ],
+      "summary": "Unacknowledge Operation"
     }
   },
   "/operations/{operation_id}/undo": {

@@ -154,16 +154,21 @@ SETTINGS_CURATOR_UPDATE = "settings.curator.update"
 # The first-run setup window (Mf-lyj2). One row for the administrator row it created
 # plus the break-glass sessions it killed; never a password or a hash.
 FIRST_RUN_SETUP = "first_run.setup"
-# Operations (Mf-5t30). `submit`, `cancel` and `undo` are route-carried and
-# FAIL-CLOSED: each is staged in the transaction of the mutation it describes, so
-# a failed audit write rolls the mutation back. `done` and `failed` are written
-# by the runner's own thread, which has no request transaction to join, so they
-# go through `record_system()` after the status commit with a `system` actor, and
-# a failure there is logged, never raised - the residual window is that a
-# committed terminal status may briefly have no matching audit row.
+# Operations (Mf-5t30). `submit`, `cancel`, `undo`, `acknowledge` and `unacknowledge`
+# are route-carried and FAIL-CLOSED: each is staged in the transaction of the
+# mutation it describes, so a failed audit write rolls the mutation back. `done` and
+# `failed` are written by the runner's own thread, which has no request transaction
+# to join, so they go through `record_system()` after the status commit with a
+# `system` actor, and a failure there is logged, never raised - the residual window
+# is that a committed terminal status may briefly have no matching audit row.
+# The acknowledgement pair (Mf-769p) records a FACT, not a deletion: the row keeps
+# its error and its result, and `unacknowledge` carries the stamps it reversed so
+# the acknowledgement stays in the log even after it is undone.
 OPERATION_SUBMIT = "operation.submit"
 OPERATION_CANCEL = "operation.cancel"
 OPERATION_UNDO = "operation.undo"
+OPERATION_ACKNOWLEDGE = "operation.acknowledge"
+OPERATION_UNACKNOWLEDGE = "operation.unacknowledge"
 OPERATION_DONE = "operation.done"
 OPERATION_FAILED = "operation.failed"
 
@@ -226,6 +231,8 @@ ACTIONS: frozenset[str] = frozenset({
     OPERATION_SUBMIT,
     OPERATION_CANCEL,
     OPERATION_UNDO,
+    OPERATION_ACKNOWLEDGE,
+    OPERATION_UNACKNOWLEDGE,
     OPERATION_DONE,
     OPERATION_FAILED,
 })
@@ -530,11 +537,16 @@ ROUTE_ACTIONS: dict[tuple[str, str], tuple[str, ...]] = {
     ("POST", "/curator/vocabulary/suggest"): (VOCABULARY_DECISION,),
     ("POST", "/curator/vocabulary/decision"): (VOCABULARY_DECISION,),
     ("POST", "/curator/vocabulary/undo"): (VOCABULARY_UNDO,),
-    # Operations (Mf-5t30): the three route-carried actions. The runner's own
+    # Operations (Mf-5t30): the six route-carried actions. The runner's own
     # `operation.done`/`operation.failed` rows have no route and are ACTIONS-only.
+    # The bulk acknowledge route and the single-row acknowledge route write the same
+    # action; the bulk one stages one row per row it stamped.
     ("POST", "/operations"): (OPERATION_SUBMIT,),
     ("POST", "/operations/{operation_id}/cancel"): (OPERATION_CANCEL,),
     ("POST", "/operations/{operation_id}/undo"): (OPERATION_UNDO,),
+    ("POST", "/operations/acknowledge"): (OPERATION_ACKNOWLEDGE,),
+    ("POST", "/operations/{operation_id}/acknowledge"): (OPERATION_ACKNOWLEDGE,),
+    ("POST", "/operations/{operation_id}/unacknowledge"): (OPERATION_UNACKNOWLEDGE,),
 }
 
 # Mutating routes that are deliberately NOT audited, each with the reason. The

@@ -1,4 +1,69 @@
 {
+  "OperationAcknowledgeOut": {
+    "description": "What a bulk acknowledgement did, split three ways.\n\n``acknowledged`` is the ids this call stamped, ``already_acknowledged`` the ones\nthat already carried a stamp (one fact, no second audit row) and ``skipped``\neverything else - an id with no row, or an operation that has not finished yet.\nAll three are always present, so a client may read them unconditionally.",
+    "properties": {
+      "acknowledged": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "title": "Acknowledged",
+        "type": "array"
+      },
+      "already_acknowledged": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "title": "Already Acknowledged",
+        "type": "array"
+      },
+      "skipped": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "title": "Skipped",
+        "type": "array"
+      }
+    },
+    "title": "OperationAcknowledgeOut",
+    "type": "object"
+  },
+  "OperationAcknowledgeRequest": {
+    "additionalProperties": false,
+    "description": "A bulk acknowledgement names the rows to acknowledge, or the failed ones.\n\nExactly one of ``ids`` (an explicit list) or ``all_failed: true`` (every\nunacknowledged failed row the chip could have counted, bounded by\n``operations_service.ACKNOWLEDGE_LIMIT``) must be given: an empty body would be\na silent library-wide sweep, so it is refused with a 422 instead. ``ids: []`` is\na legal no-op that answers three empty lists - the shape is valid, nothing was\nnamed. `extra=\"forbid\"` is the proof a client cannot smuggle a filter in.",
+    "properties": {
+      "all_failed": {
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "All Failed"
+      },
+      "ids": {
+        "anyOf": [
+          {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Ids"
+      }
+    },
+    "title": "OperationAcknowledgeRequest",
+    "type": "object"
+  },
   "OperationCoverOut": {
     "description": "The cover a create would pick, and why; `asset_id` is None for no cover.",
     "properties": {
@@ -147,6 +212,28 @@
   "OperationOut": {
     "description": "One operation and its steps, newest state as stored.",
     "properties": {
+      "acknowledged_at": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Acknowledged At"
+      },
+      "acknowledged_by": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Acknowledged By"
+      },
       "created_at": {
         "title": "Created At",
         "type": "string"

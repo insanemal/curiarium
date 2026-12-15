@@ -9,11 +9,13 @@ refs and a generic `GroupOut` or `StepOut` would collide with a future domain.
 
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .vocabulary import VocabularyUndoSkipOut
 
 __all__ = [
+  "OperationAcknowledgeOut",
+  "OperationAcknowledgeRequest",
   "OperationCoverOut",
   "OperationEntryOut",
   "OperationExcludedOut",
@@ -286,6 +288,42 @@ class OperationSubmitRequest(BaseModel):
   idempotency_key: str
 
 
+class OperationAcknowledgeRequest(BaseModel):
+  """A bulk acknowledgement names the rows to acknowledge, or the failed ones.
+
+  Exactly one of ``ids`` (an explicit list) or ``all_failed: true`` (every
+  unacknowledged failed row the chip could have counted, bounded by
+  ``operations_service.ACKNOWLEDGE_LIMIT``) must be given: an empty body would be
+  a silent library-wide sweep, so it is refused with a 422 instead. ``ids: []`` is
+  a legal no-op that answers three empty lists - the shape is valid, nothing was
+  named. `extra="forbid"` is the proof a client cannot smuggle a filter in.
+  """
+
+  model_config = ConfigDict(extra="forbid")
+  ids: Optional[List[str]] = Field(default=None, max_length=200)
+  all_failed: Optional[bool] = None
+
+  @model_validator(mode="after")
+  def _one_selection(self) -> "OperationAcknowledgeRequest":
+    if (self.ids is not None) == (self.all_failed is True):
+      raise ValueError("name either ids or all_failed: true, not both and not neither")
+    return self
+
+
+class OperationAcknowledgeOut(BaseModel):
+  """What a bulk acknowledgement did, split three ways.
+
+  ``acknowledged`` is the ids this call stamped, ``already_acknowledged`` the ones
+  that already carried a stamp (one fact, no second audit row) and ``skipped``
+  everything else - an id with no row, or an operation that has not finished yet.
+  All three are always present, so a client may read them unconditionally.
+  """
+
+  acknowledged: List[str] = []
+  already_acknowledged: List[str] = []
+  skipped: List[str] = []
+
+
 class OperationStepOut(BaseModel):
   """One step as read back; `args_json` is never exposed."""
 
@@ -312,6 +350,10 @@ class OperationOut(BaseModel):
   error: Optional[str] = None
   undo_state: str
   superseded_by: Optional[str] = None
+  # Migration 024: an acknowledgement is a fact, not a deletion. Both stay null on
+  # an unacknowledged row, and the failure it describes is never rewritten.
+  acknowledged_at: Optional[str] = None
+  acknowledged_by: Optional[str] = None
   steps: List[OperationStepOut] = []
 
 

@@ -1240,21 +1240,26 @@ def test_the_deleted_route_is_reconciled_in_every_count() -> None:
     tuple the same way, and Mf-94h6's `relocate` is the twelfth: WORKFLOWS 12, with
     no route moved either time. Mf-hzk7 adds no route and one workflow, the impact
     refresh the suggestion run chains into: WORKFLOWS 14, still 109 (11/41/25/12/20),
-    GET 46, ACTIONS 60, ROUTE_ACTIONS 47, EXEMPT 16.
+    GET 46, ACTIONS 60, ROUTE_ACTIONS 47, EXEMPT 16. Mf-769p adds the acknowledgement
+    trio (bulk acknowledge, single-row acknowledge and unacknowledge, all
+    contribute), so 112 (11/41/28/12/20), GET still 46, ACTIONS 62 (the
+    operation.acknowledge and operation.unacknowledge pair) and ROUTE_ACTIONS 50
+    (the three routes that carry them), EXEMPT 16: none of the three is a GET.
     """
     # Mf-im8f adds the vocabulary queue (two reads, three contribute) and the
     # Curator's tunables (two admin), so 108 = 101 + 7, and its three new actions
     # (vocabulary.decision, vocabulary.undo, settings.curator.update) plus the four
     # routes that carry them take the audit tally to 60 / 47. Mf-qkkg adds one read
-    # (the proposals panel) and no action at all.
-    assert len(permissions.ROUTE_PERMISSIONS) == 109
+    # (the proposals panel) and no action at all. Mf-769p adds three contribute
+    # routes and two actions, so 112 / 62 / 50.
+    assert len(permissions.ROUTE_PERMISSIONS) == 112
     by_level: dict[str, int] = {}
     for level in permissions.ROUTE_PERMISSIONS.values():
         by_level[level] = by_level.get(level, 0) + 1
-    assert by_level == {"public": 11, "read": 41, "contribute": 25, "write": 12, "admin": 20}
+    assert by_level == {"public": 11, "read": 41, "contribute": 28, "write": 12, "admin": 20}
     assert sum(1 for method, _path in permissions.ROUTE_PERMISSIONS if method == "GET") == 46
-    assert len(audit.ACTIONS) == 60
-    assert len(audit.ROUTE_ACTIONS) == 47
+    assert len(audit.ACTIONS) == 62
+    assert len(audit.ROUTE_ACTIONS) == 50
     assert len(audit.EXEMPT_ROUTES) == 16
     assert operations_service.WORKFLOWS == (
         "create-project",

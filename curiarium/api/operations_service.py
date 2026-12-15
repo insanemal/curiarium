@@ -260,6 +260,22 @@ STATUSES = frozenset(
     {STATUS_QUEUED, STATUS_RUNNING, STATUS_CANCELLING, STATUS_CANCELLED, STATUS_DONE, STATUS_FAILED}
 )
 
+# Acknowledgement (Mf-769p). An acknowledgement is a FACT, not a deletion: the row
+# keeps its error, its finished_at and its steps, and both stamps stay NULL until a
+# contributor acknowledges it.
+ACKNOWLEDGED_FALSE = "false"
+ACKNOWLEDGED_TRUE = "true"
+ACKNOWLEDGED_BOTH = "both"
+# ABSENT MEANS BOTH, DELIBERATELY NOT FALSE: the other readers of this queue (the
+# settings library-scan and mount-import reads, the scan door, the operation panel,
+# the imports queue) must not lose an acknowledged failed row. Only the values below
+# are vocabulary; anything else is a 400.
+ACKNOWLEDGED_FILTERS = frozenset({ACKNOWLEDGED_FALSE, ACKNOWLEDGED_TRUE, ACKNOWLEDGED_BOTH})
+# The same limit the work chip reads (`curiarium/web/src/ui/operations/useActiveWork.ts`
+# FAILED_WORK_LIMIT): a bulk `all_failed` acknowledgement addresses exactly the rows
+# the chip counted, so the two constants must never drift.
+ACKNOWLEDGE_LIMIT = 50
+
 STEP_PENDING = "pending"
 STEP_RUNNING = "running"
 STEP_DONE = "done"
@@ -4210,6 +4226,8 @@ def operation_payload(session: Session, operation: Operation) -> dict:
         "error": operation.error,
         "undo_state": operation.undo_state,
         "superseded_by": operation.superseded_by,
+        "acknowledged_at": operation.acknowledged_at,
+        "acknowledged_by": operation.acknowledged_by,
         "steps": [_step_payload(step) for step in steps_for(session, operation.id)],
     }
 
@@ -4222,6 +4240,7 @@ def list_operations(
     workflow: Optional[str] = None,
     target: Optional[str] = None,
     submitted_by: Optional[str] = None,
+    acknowledged: Optional[str] = None,
 ) -> Tuple[List[Operation], int]:
     """One newest-first page of the queue, narrowed by the filters the UI asks with.
 
@@ -4249,19 +4268,33 @@ def list_operations(
     submitter is not a legal value, so refusing them would turn a blank queue red
     where a third-party client passing an empty select value would break.
     `?target=` is the one exception and keeps meaning the library root.
+
+    `acknowledged` is the third vocabulary filter (Mf-769p): `false` asks for the rows
+    nobody has acknowledged, `true` for the acknowledged ones, `both` for the whole
+    ledger. ABSENT MEANS `both`, deliberately not `false`: the other readers of this
+    queue (the settings scans, the scan door, the operation panel, the imports queue)
+    must not lose an acknowledged failure. Only the work chip and the queue ask
+    explicitly, so both readers say what they mean without breaking anyone else.
     """
     state = state or None
     workflow = workflow or None
     submitted_by = submitted_by or None
+    acknowledged = acknowledged or None
     if state is not None and state not in STATUSES:
         raise HTTPException(status_code=400, detail="unknown state")
     if workflow is not None and workflow not in KNOWN_WORKFLOWS:
         raise HTTPException(status_code=400, detail="unknown workflow")
+    if acknowledged is not None and acknowledged not in ACKNOWLEDGED_FILTERS:
+        raise HTTPException(status_code=400, detail="unknown acknowledged")
     filters = []
     if state:
         filters.append(Operation.status == state)
     if workflow:
         filters.append(Operation.workflow == workflow)
+    if acknowledged == ACKNOWLEDGED_FALSE:
+        filters.append(Operation.acknowledged_at.is_(None))
+    elif acknowledged == ACKNOWLEDGED_TRUE:
+        filters.append(Operation.acknowledged_at.is_not(None))
     # `is not None`, never truthiness: `""` is the library root, a legal target.
     if target is not None:
         filters.append(Operation.target == target)
@@ -4346,6 +4379,186 @@ def cancel(session: Session, operation_id: str, ctx: Optional[audit.AuditContext
 
         db_retry.retry(db_retry.REQUEST, cancel_running, session=session)
     return operation
+
+
+# Acknowledgement (Mf-769p) -----------------------------------------------------
+
+
+def _acknowledge_detail(operation: Operation, *, bulk: bool) -> dict:
+    """The detail one acknowledgement row carries.
+
+    `target` is the operation's own target (the library root or path it acted on),
+    the same pair `operation.submit` records; `bulk` says whether the row came from
+    POST /operations/acknowledge or from the single-row route, which is the one
+    thing a reader of the audit log cannot reconstruct afterwards.
+    """
+    return {
+        "workflow": operation.workflow,
+        "target": operation.target,
+        "status": operation.status,
+        "bulk": bulk,
+    }
+
+
+def acknowledge(
+    session: Session, operation_id: str, ctx: Optional[audit.AuditContext]
+) -> Operation:
+    """Acknowledge one finished operation; the failure itself is never rewritten.
+
+    The 409 is decided before the write unit so the sentence can name the status the
+    caller found; the write itself runs inside `db_retry.retry`, the `cancel()`
+    precedent: a locked commit is re-applied from scratch, with a staleness re-check
+    so a retried attempt never stamps a row that has left the terminal states.
+
+    Acknowledging twice is ONE fact: the second call is a 200 that rewrites neither
+    stamp and stages no second audit row.
+    """
+    operation = get_operation(session, operation_id)
+    if operation.status not in TERMINAL_STATUSES:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"the operation is still {operation.status}; "
+                "only a finished operation can be acknowledged"
+            ),
+        )
+
+    def acknowledge_terminal() -> None:
+        """Re-apply the whole acknowledgement; a rollback would otherwise lose it."""
+        if operation.status not in TERMINAL_STATUSES:
+            # The decision that sent us here is stale; write nothing rather than
+            # stamp a row whose state is no longer the one the caller was told.
+            return
+        if operation.acknowledged_at is not None:
+            # Already acknowledged: the stamps stay as the first ack wrote them.
+            return
+        operation.acknowledged_at = now()
+        operation.acknowledged_by = ctx.actor.username if ctx is not None else None
+        audit.stage(
+            session,
+            ctx,
+            audit.Event(
+                audit.OPERATION_ACKNOWLEDGE, operation.id, _acknowledge_detail(operation, bulk=False)
+            ),
+        )
+        session.add(operation)
+        session.commit()
+
+    db_retry.retry(db_retry.REQUEST, acknowledge_terminal, session=session)
+    return operation
+
+
+def unacknowledge(
+    session: Session, operation_id: str, ctx: Optional[audit.AuditContext]
+) -> Operation:
+    """Reverse an acknowledgement; the acknowledgement stays in the audit log.
+
+    The WHOLE unit - the load, the no-op check, the cleared fields, the audit row
+    and the commit - runs inside `db_retry.retry`, so a locked commit re-loads and
+    re-checks the no-op instead of reversing a fact a concurrent caller already
+    reversed. There is deliberately no terminal check: reversing an acknowledgement
+    on a row that carries none is a 200 no-op with no audit row.
+    """
+
+    def unacknowledge_unit() -> Operation:
+        operation = get_operation(session, operation_id)
+        if operation.acknowledged_at is None:
+            return operation
+        previous_at = operation.acknowledged_at
+        previous_by = operation.acknowledged_by
+        operation.acknowledged_at = None
+        operation.acknowledged_by = None
+        audit.stage(
+            session,
+            ctx,
+            audit.Event(
+                audit.OPERATION_UNACKNOWLEDGE,
+                operation.id,
+                {
+                    "workflow": operation.workflow,
+                    "target": operation.target,
+                    "status": operation.status,
+                    "previous_acknowledged_at": previous_at,
+                    "previous_acknowledged_by": previous_by,
+                },
+            ),
+        )
+        session.add(operation)
+        session.commit()
+        return operation
+
+    return db_retry.retry(db_retry.REQUEST, unacknowledge_unit, session=session)
+
+
+def acknowledge_many(
+    session: Session,
+    *,
+    ids: Optional[Sequence[str]] = None,
+    all_failed: bool = False,
+    ctx: Optional[audit.AuditContext],
+) -> Tuple[List[str], List[str], List[str]]:
+    """Acknowledge up to `ACKNOWLEDGE_LIMIT` finished operations in one commit.
+
+    `all_failed` names exactly the rows the work chip counted - failed AND
+    unacknowledged, newest first, bounded by `ACKNOWLEDGE_LIMIT` - so the chip and
+    this sweep cannot disagree about which failures were swept. `ids` names rows
+    explicitly, duplicate ids deduped order-preserving.
+
+    Returns `(acknowledged, already_acknowledged, skipped)`: what this call stamped,
+    what already carried a stamp (one fact, so no second audit row), and everything
+    else - an id with no row, or an operation that has not finished. The SELECT
+    itself runs inside the retried unit, because a rollback must re-select and
+    re-apply rather than trust a list read under a lock that was lost.
+    """
+    requested = list(dict.fromkeys(ids or [])) if not all_failed else []
+    acknowledged: List[str] = []
+    already_acknowledged: List[str] = []
+    skipped: List[str] = []
+
+    def acknowledge_batch() -> None:
+        """The SELECT and every write are one unit: a retry starts both again."""
+        acknowledged.clear()
+        already_acknowledged.clear()
+        skipped.clear()
+        statement = select(Operation).order_by(
+            Operation.created_at.desc(), Operation.id.desc()
+        )
+        if all_failed:
+            statement = statement.where(
+                Operation.status == STATUS_FAILED, Operation.acknowledged_at.is_(None)
+            ).limit(ACKNOWLEDGE_LIMIT)
+        else:
+            statement = statement.where(Operation.id.in_(requested))
+        rows = list(session.exec(statement))
+        stamp = now()
+        acknowledged_by = ctx.actor.username if ctx is not None else None
+        for operation in rows:
+            if operation.status not in TERMINAL_STATUSES:
+                skipped.append(operation.id)
+                continue
+            if operation.acknowledged_at is not None:
+                already_acknowledged.append(operation.id)
+                continue
+            operation.acknowledged_at = stamp
+            operation.acknowledged_by = acknowledged_by
+            audit.stage(
+                session,
+                ctx,
+                audit.Event(
+                    audit.OPERATION_ACKNOWLEDGE,
+                    operation.id,
+                    _acknowledge_detail(operation, bulk=True),
+                ),
+            )
+            session.add(operation)
+            acknowledged.append(operation.id)
+        if not all_failed:
+            found = {operation.id for operation in rows}
+            skipped.extend(operation_id for operation_id in requested if operation_id not in found)
+        session.commit()
+
+    db_retry.retry(db_retry.REQUEST, acknowledge_batch, session=session)
+    return acknowledged, already_acknowledged, skipped
 
 
 # Undo -------------------------------------------------------------------------

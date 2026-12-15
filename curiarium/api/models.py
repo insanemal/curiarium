@@ -205,6 +205,13 @@ class Operation(SQLModel, table=True):
   error: Optional[str] = None
   undo_state: str = Field(default="none")
   superseded_by: Optional[str] = None
+  # Migration 024: an acknowledgement is a FACT, not a deletion. Both columns stay
+  # NULL until a contributor acknowledges the finished operation, and the row keeps
+  # its error, its finished_at and its steps for ever. `acknowledged_by` is a
+  # username SNAPSHOT (no foreign key), mirroring `VocabularyMaker.decided_by` and
+  # `audit.AuditEvent.actor`, so a deleted user cannot make the fact anonymous.
+  acknowledged_at: Optional[str] = None
+  acknowledged_by: Optional[str] = None
 
 
 class OperationStep(SQLModel, table=True):

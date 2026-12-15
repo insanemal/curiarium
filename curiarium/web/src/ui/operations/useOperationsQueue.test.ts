@@ -136,12 +136,36 @@ describe("useOperationsQueue activation", () => {
         state: "",
         workflow: "",
         submitted_by: "",
+        acknowledged: "both",
         limit: PAGE_SIZE,
         offset: 0,
       }),
     );
     expect(result.current.loaded).toBe(true);
     expect(result.current.loading).toBe(false);
+  });
+
+  it("reads the queue with acknowledged=both, and re-reads page 0 when that filter moves", async () => {
+    // The queue keeps the history: an acknowledged failure stays on screen
+    // marked with when and by whom, so the read names the server's own `both`
+    // rather than leaning on its absent default. `acknowledged` is part of the
+    // filter key, so moving it is a new page 0 and never a stale window.
+    const { result } = renderHook(() => useOperationsQueue({ enabled: true }));
+    await settle();
+
+    const first = pageCalls()[pageCalls().length - 1]?.[0];
+    expect(first).toEqual(expect.objectContaining({ acknowledged: "both", offset: 0 }));
+
+    act(() => {
+      result.current.setFilters({ acknowledged: "false" });
+    });
+    await settle();
+
+    const calls = pageCalls();
+    expect(calls).toHaveLength(2);
+    expect(calls[calls.length - 1]?.[0]).toEqual(
+      expect.objectContaining({ acknowledged: "false", offset: 0 }),
+    );
   });
 
   it("sends every filter to the server as its own query field", async () => {

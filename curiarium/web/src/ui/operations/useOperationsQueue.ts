@@ -53,6 +53,10 @@ export type OperationsFilters = {
   workflow: string;
   /** "" means everyone. A username narrows to that submitter. */
   submitted_by: string;
+  /** The server's `false | true | both`. The queue reads `both` and not the
+   *  server's absent default, deliberately: an acknowledged failure stays in
+   *  the queue marked with when and by whom, so the history is never hidden. */
+  acknowledged: string;
 };
 
 export type OperationsQueueState = {
@@ -122,7 +126,12 @@ type Props = {
 export const PAGE_SIZE = 50;
 
 const POLL_MS = 1500;
-const EMPTY_FILTERS: OperationsFilters = { state: "", workflow: "", submitted_by: "" };
+const EMPTY_FILTERS: OperationsFilters = {
+  state: "",
+  workflow: "",
+  submitted_by: "",
+  acknowledged: "both",
+};
 const ERROR_FALLBACK = "The operations queue is unavailable right now.";
 /** How long a just-finished row keeps its cue. It outlives the 1.2s fade
  *  (`--mv-dur-fade`) so the animation always completes, and it is shorter than
@@ -135,7 +144,7 @@ const JUST_DONE_MS = 1600;
 type LoadMode = "first" | "more" | "poll";
 
 function filterKey(filters: OperationsFilters): string {
-  return `${filters.state}\u0000${filters.workflow}\u0000${filters.submitted_by}`;
+  return `${filters.state}\u0000${filters.workflow}\u0000${filters.submitted_by}\u0000${filters.acknowledged}`;
 }
 
 function failureDetail(err: unknown): string {

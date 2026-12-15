@@ -67,7 +67,7 @@ could honestly reconstruct.
 
 ## The action taxonomy
 
-`audit.ACTIONS` holds exactly these 57 strings. Action names are stable and
+`audit.ACTIONS` holds exactly these 62 strings. Action names are stable and
 `namespace.verb`; a reader of a row does not need the code to know what it means.
 
 | Action | Route(s) that emit it | `target` | `detail` | Failure |
@@ -130,6 +130,8 @@ could honestly reconstruct.
 | `operation.submit` | `POST /operations` | the new operation id | `{"workflow", "target", "steps", "idempotency_key"}` | fail-closed: staged in the same transaction as the operation row, so a failed audit write leaves no operation |
 | `operation.cancel` | `POST /operations/{operation_id}/cancel` | operation id | `{"previous", "result"}` - `previous` is `queued` or `running` and `result` is `cancelled` or `cancelling` | fail-closed |
 | `operation.undo` | `POST /operations/{operation_id}/undo` | operation id | `{"project_id", "project_name"}`, the project row that was deleted | fail-closed: staged before the delete, so the two deleted tables, the `undo_state` flip and the row commit together, and the member files are never touched |
+| `operation.acknowledge` | `POST /operations/acknowledge`; `POST /operations/{operation_id}/acknowledge` | operation id | `{"workflow", "target", "status", "bulk"}` - `bulk` is `true` for a bulk acknowledgement and `false` for a single row | fail-closed |
+| `operation.unacknowledge` | `POST /operations/{operation_id}/unacknowledge` | operation id | `{"workflow", "target", "status", "previous_acknowledged_at", "previous_acknowledged_by"}` - the previous ack stamps, so the reversal leaves the fact in the log | fail-closed |
 | `operation.done` | no route: the runner's own thread | operation id | `{"workflow", "target", "steps"}` | fail-loud: the terminal status is already committed, so the row is written after it under the `operations-runner` system actor and a failure is logged, never raised |
 | `operation.failed` | no route: the runner's own thread | operation id | `{"error", "workflow", "target"}` - `error` names the step and the count of steps not started when a step was caught mid-flight | fail-loud, same residual window |
 
@@ -247,8 +249,8 @@ mutation.
 The rule `assert_audit_coverage()` enforces: **every route in
 `permissions.ROUTE_PERMISSIONS` whose method is not `GET` must be in
 `ROUTE_ACTIONS` or in `EXEMPT_ROUTES` with a non-empty reason.** `GET` routes are
-out of scope by construction: they change nothing. The matrix has 99 routes, 41
-of them `GET`; the remaining 58 split into 43 audited keys and 15 exempt keys.
+out of scope by construction: they change nothing. The matrix has 112 routes, 46
+of them `GET`; the remaining 66 split into 50 audited keys and 16 exempt keys.
 
 The guard also refuses stale keys (an entry for a route that no longer exists), a
 key in both tables, an action that is not in `ACTIONS`, and an exemption without
@@ -639,7 +641,7 @@ administration).
 | Parameter | Type | Semantics |
 |---|---|---|
 | `actor` | string | exact match, case-insensitive (both sides lowered, value stripped) |
-| `action` | string | exact match, case-sensitive - one of the 57 names above |
+| `action` | string | exact match, case-sensitive - one of the 62 names above |
 | `target` | string | case-sensitive substring match; `%`, `_` and `\` are escaped, so it is a literal substring. An asset id also returns that asset's `asset.create` row, because creation's target is the new id |
 | `since` | string | `created_at >= value` |
 | `until` | string | `created_at <= value` |

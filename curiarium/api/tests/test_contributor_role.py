@@ -25,6 +25,7 @@ shared helper would make one file's fixture change silently redefine the other's
 sweeps.
 """
 
+import json
 from dataclasses import dataclass
 from uuid import uuid4
 
@@ -46,7 +47,20 @@ import permissions
 import settings_service
 from db import engine
 from migrations import run_migrations
-from models import Asset, AssetFile, AuditEvent, Folder, MfaRecoveryCode, Project, ProjectAsset, User, UserSession
+from models import (
+    Asset,
+    AssetFile,
+    AuditEvent,
+    Folder,
+    MfaRecoveryCode,
+    Operation,
+    OperationLock,
+    OperationStep,
+    Project,
+    ProjectAsset,
+    User,
+    UserSession,
+)
 
 ADMIN_USERNAME = "root"
 ADMIN_PASSWORD = "root-password-1"
@@ -61,6 +75,7 @@ BREAK_GLASS = {"username": "admin", "password": "super-secret"}
 # Smallest valid STL body: the upload route only stores bytes, it never parses them.
 STL_BYTES = b"solid cube\nendsolid cube\n"
 REQUEST_ID_HEADER = "X-Request-ID"
+FAILED_SENTENCE = "the member set was not what the plan promised"
 
 
 # --- harness ----------------------------------------------------------------
@@ -487,6 +502,148 @@ def test_a_contributor_action_is_audited_with_the_contributor_role(client: TestC
     assert audit.ROUTE_ACTIONS[("POST", "/upload")] == (audit.ASSET_CREATE,)
     assert audit.assert_audit_coverage() is audit.ROUTE_ACTIONS
     # Mf-im8f adds three route-carried vocabulary actions and the one settings
-    # action the Curator's tunables carry, so 47 = 43 + 4.
-    assert len(audit.ROUTE_ACTIONS) == 47
+    # action the Curator's tunables carry, so 47 = 43 + 4. Mf-769p adds the
+    # acknowledgement pair and the three routes that carry them, so 50 = 47 + 3:
+    # operation.acknowledge covers both the bulk and the single-row route.
+    assert len(audit.ROUTE_ACTIONS) == 50
     assert len(audit.EXEMPT_ROUTES) == 16
+
+
+# --- acknowledging a failure is a contributor's move (Mf-769p) ---------------
+#
+# The route matrix declares CONTRIBUTE with no workflow escalation: acknowledging
+# removes nothing and touches only the ledger row's two stamps. What the matrix
+# sweeps cannot prove is that a REAL contributor's name lands in the stamps and
+# their role lands in the audit row, and that a real viewer's 403 leaves the row
+# alone - so those two are measured here.
+
+
+def seed_failed_operation(operation_id: str) -> None:
+    """One FAILED terminal operation row, inserted straight into the ledger.
+
+    Directly in the database, because the question here is WHO may acknowledge a
+    finished operation and not how the runner failed one. A failed row leaves no
+    project or asset behind. The caller deletes it in a `finally`: this file's
+    autouse cleanup restores Folder/Asset/Project only, never Operation rows.
+    """
+    stamp = "2026-01-01T00:00:00.000000+00:00"
+    with Session(engine) as session:
+        session.add(
+            Operation(
+                id=operation_id,
+                workflow="create-project",
+                target="Widget",
+                plan_json=json.dumps({"paths": [], "steps": [], "review": {}}),
+                plan_digest="d" * 64,
+                idempotency_key=f"key-{operation_id}",
+                status="failed",
+                submitted_by="alice",
+                request_id="-",
+                created_at=stamp,
+                finished_at=stamp,
+                error=FAILED_SENTENCE,
+            )
+        )
+        session.commit()
+
+
+def discard_operation_rows(operation_id: str) -> None:
+    """Remove one operation row and its steps and locks.
+
+    The same three deletes as `test_permissions_matrix.discard_operation`. This
+    file's autouse cleanup truncates accounts and restores Folder/Asset/Project
+    and NEVER Operation/OperationStep/OperationLock, so every test below calls
+    this in a `finally` - the viewer case included, where the row is never
+    acknowledged - so the shared database never leaks a row into the next file.
+    """
+    with Session(engine) as session:
+        session.exec(delete(OperationStep).where(OperationStep.operation_id == operation_id))
+        session.exec(delete(OperationLock).where(OperationLock.operation_id == operation_id))
+        session.exec(delete(Operation).where(Operation.id == operation_id))
+        session.commit()
+
+
+def test_a_contributor_acknowledges_a_failure_and_the_audit_row_names_the_role(
+    client: TestClient, contributor: Actor
+) -> None:
+    """AC-2: a contributor's acknowledgement names them, and the audit row its role.
+
+    False states caught: a route that writes a blank `acknowledged_by` (the queue's
+    "Acknowledged <time> by" line would name nobody), an audit row that says
+    "editor" or the disabled-mode sentinel instead of the real contributor, and a
+    response that lost the error the acknowledgement is a fact ABOUT.
+    """
+    operation_id = str(uuid4())
+    request_id = f"acknowledge-contributor-{uuid4().hex}"
+    seed_failed_operation(operation_id)
+    try:
+        response = client.post(
+            f"/operations/{operation_id}/acknowledge",
+            headers={**bearer(contributor.token), REQUEST_ID_HEADER: request_id},
+        )
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["acknowledged_by"] == CONTRIBUTOR_USERNAME
+        assert body["acknowledged_at"] is not None
+        assert body["status"] == "failed"
+        assert body["error"] == FAILED_SENTENCE
+
+        with Session(engine) as session:
+            rows = list(session.exec(select(AuditEvent).where(AuditEvent.request_id == request_id)))
+        assert [row.action for row in rows] == [audit.OPERATION_ACKNOWLEDGE]
+        row = rows[0]
+        assert row.actor == CONTRIBUTOR_USERNAME
+        assert row.actor_role == "contributor"
+        assert row.target == operation_id
+        assert json.loads(row.detail_json)["bulk"] is False
+    finally:
+        discard_operation_rows(operation_id)
+
+
+def test_a_viewer_is_refused_on_all_three_acknowledgement_routes_and_the_row_is_unchanged(
+    client: TestClient, admin: Actor
+) -> None:
+    """AC-13: a viewer gets 403 on all three routes, and nothing is written.
+
+    False states caught: a bulk or unacknowledge route classified below CONTRIBUTE
+    (a viewer could silence a failure they may not touch), a 404 masking the
+    permission answer on an existing row, and a refusal that still stamped the row
+    or wrote an audit row.
+    """
+    viewer = sign_in(client, admin.token, VIEWER_USERNAME, VIEWER_PASSWORD, "viewer")
+    operation_id = str(uuid4())
+    seed_failed_operation(operation_id)
+    try:
+        headers = bearer(viewer.token)
+        denials = {
+            "acknowledge": client.post(
+                f"/operations/{operation_id}/acknowledge", headers=headers
+            ),
+            "unacknowledge": client.post(
+                f"/operations/{operation_id}/unacknowledge", headers=headers
+            ),
+            "bulk": client.post(
+                "/operations/acknowledge", json={"ids": [operation_id]}, headers=headers
+            ),
+        }
+
+        for name, response in denials.items():
+            assert response.status_code == 403, (
+                f"a viewer reached the {name} route: {response.status_code} {response.text}"
+            )
+            assert response.json()["detail"] == permissions.DENY_DETAIL[permissions.CONTRIBUTE]
+
+        with Session(engine) as session:
+            stored = session.get(Operation, operation_id)
+            assert stored is not None
+            assert stored.acknowledged_at is None
+            assert stored.acknowledged_by is None
+            assert stored.status == "failed"
+            assert stored.error == FAILED_SENTENCE
+            # Any row targeting this operation id would have been written by one of
+            # the three refused calls: the id belongs to this test alone.
+            rows = list(session.exec(select(AuditEvent).where(AuditEvent.target == operation_id)))
+        assert [row.action for row in rows] == []
+    finally:
+        discard_operation_rows(operation_id)

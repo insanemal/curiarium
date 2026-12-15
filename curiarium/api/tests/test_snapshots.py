@@ -971,9 +971,12 @@ def test_audit_the_snapshot_actions_are_declared_and_carried_by_their_routes() -
     # `operation.submit` is the record - so 57 = 58 - 1 and 43 = 44 - 1.
     # Mf-im8f adds three vocabulary actions (decision, undo) and one settings
     # action (curator tunables) plus the four routes that carry them, so
-    # 60 = 57 + 3 and 47 = 43 + 4.
-    assert len(audit.ACTIONS) == 60
-    assert len(audit.ROUTE_ACTIONS) == 47
+    # 60 = 57 + 3 and 47 = 43 + 4. Mf-769p adds the acknowledgement pair
+    # (operation.acknowledge, operation.unacknowledge) and the three routes that
+    # carry them - the bulk acknowledge and the single-row acknowledge share one
+    # action - so 62 = 60 + 2 and 50 = 47 + 3.
+    assert len(audit.ACTIONS) == 62
+    assert len(audit.ROUTE_ACTIONS) == 50
     assert audit.assert_audit_coverage() == audit.ROUTE_ACTIONS
 
 
@@ -1008,13 +1011,19 @@ def test_audit_docs_describe_the_snapshot_actions() -> None:
     path = _repo_path("docs", "AUDIT.md")
 
     text = path.read_text(encoding="utf-8")
-    assert "exactly these 57 strings" in text
+    assert "exactly these 62 strings" in text
     for needle in ("snapshot.create", "snapshot.prune", "snapshot.delete", "snapshot.restore", "snapshot.schedule.skipped", "snapshot.schedule.failed"):
         assert needle in text
     # The prose is hard-wrapped, so the sentence is pinned with its whitespace
     # normalised: the words are byte-for-byte, the wrap points are not.
+    #
+    # Oracle note (Mf-769p plan gate): the Oracle asked that this pin be updated
+    # to the corrected tally AND stay byte-identical to docs/AUDIT.md after
+    # whitespace normalisation, keeping the "The matrix has ..." lead - so the
+    # assertion below is the exact sentence the docs carry (112 routes, 46 GET,
+    # 66 remaining = 50 audited + 16 exempt), not a substring of it.
     assert (
-        "The matrix has 99 routes, 41 of them `GET`; the remaining 58 split into 43 audited keys and 15 exempt keys."
+        "The matrix has 112 routes, 46 of them `GET`; the remaining 66 split into 50 audited keys and 16 exempt keys."
         in " ".join(text.split())
     )
     assert "fail-loud" in text

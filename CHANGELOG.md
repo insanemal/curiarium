@@ -4,6 +4,51 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.35.0] — 2026-12-15
+
+`Mf-769p` — **an acknowledgement is a fact, not a deletion: a failed operation can be
+acknowledged so it leaves the work chip, and the row that records the failure stays
+where it is.**
+
+**The failure is never rewritten.** Migration 24 appends `operation.acknowledged_at`
+and `operation.acknowledged_by` (`TEXT NULL`) through the same PRAGMA-guarded
+`_add_column` helper migration 019 established. A 6.34.0/v23 database upgrades in
+place on first boot; there is no down-migration — restore from the pre-upgrade backup
+to go back. Acknowledging clears neither the status, nor the error, nor the step
+ledger: the row (and every step's `result_json`) is byte-identical afterwards, and
+pruning still keeps the ledger to the newest 200 rows plus the last 30 days.
+
+**Three routes, CONTRIBUTE, and no workflow escalation.** `POST
+/operations/{operation_id}/acknowledge`, `POST /operations/{operation_id}/unacknowledge`
+and the bulk `POST /operations/acknowledge` (which takes either `{"ids": [...]}` or
+`{"all_failed": true}`) are declared CONTRIBUTE because they remove nothing and touch
+only the ledger row — there is no `authorize_workflow` step to climb. Acknowledging a
+`queued` or `running` operation is a 409 naming why; acknowledging twice is one fact,
+one stamp and one audit row. `all_failed` is bounded by the same limit the web chip
+reads (50), newest first, so a bulk acknowledge takes exactly the failures the chip
+counted. `operation.acknowledge` and `operation.unacknowledge` join the audit
+taxonomy — an unacknowledge row carries the previous stamps, so the reversal is
+audited rather than silent, and a mis-click is reversible from the screen that
+showed it.
+
+**Acknowledged rows stay in the queue.** `GET /operations` gains an `acknowledged`
+filter (`false`, `true` or `both`; absent means `both`, so no existing reader loses an
+acknowledged failed row, and an empty value is dropped before the vocabulary check).
+The queue asks for `both` explicitly and marks an acknowledged row with when and by
+whom (`Acknowledged <time> by <user>`, or `Acknowledged <time>` when the actor is
+NULL); the work chip asks `acknowledged=false` and counts UNACKNOWLEDGED failures
+only, so it says "No work running" the moment the last one is acknowledged. An
+unacknowledged failure still outranks a running operation, the chip's read set is
+still four reads on the same cadence, and nothing is acknowledged on read, on a poll,
+on a filter change or on navigation. A viewer sees no checkbox, no Acknowledge and no
+bulk bar, and gets a 403 on all three routes.
+
+**Release 6.35.0** also moves the tallies: 112 routes (11 public, 41 read, 28
+contribute, 12 write, 20 admin), 62 audit actions and 50 route-carried keys, and
+regenerates the OpenAPI fixtures for the `acknowledged` query parameter, the
+`OperationAcknowledgeRequest`/`OperationAcknowledgeOut` schemas and the two
+`OperationOut` fields.
+
 ## [6.34.0] — 2026-12-15
 
 `Mf-zlfy` — **a whole-library `vocabulary-rebuild` operation that re-derives the

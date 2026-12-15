@@ -107,7 +107,8 @@ const READ_SET_DEADLINE_MS = ACTIVE_WORK_IDLE_POLL_MS;
 export type ActiveWorkState = {
   /** Active (queued/running/cancelling) operations, newest first. */
   active: Operation[];
-  /** How many failed operations the chip names; 0 when the read failed too. */
+  /** How many failed operations the chip names - the ones nobody has
+   *  acknowledged yet; 0 when the read failed too. */
   failedCount: number;
   /** A read is in flight. */
   busy: boolean;
@@ -208,10 +209,12 @@ export function useActiveWork({ onUnauthorized }: Props): ActiveWorkState {
       // one query per active state with `limit: 1` is the only shape that finds
       // the newest queued, the newest running and the newest cancelling row
       // without inventing a query parameter or an endpoint. The fourth read is
-      // the failed count the chip names, capped at the API's own limit.
+      // the failed count the chip names, capped at the API's own limit and
+      // narrowed to `acknowledged=false`: a failure an operator has already seen
+      // is not work the chip should still be reporting.
       const [answers, failed] = await Promise.all([
         Promise.all(ACTIVE_STATES.map(state => listOperations({ state, limit: 1 }))),
-        listOperations({ state: "failed", limit: FAILED_WORK_LIMIT }),
+        listOperations({ state: "failed", acknowledged: "false", limit: FAILED_WORK_LIMIT }),
       ]);
       // A set that is superseded but alive still paints: it may be the only
       // answer the chip ever gets, and it is not older than what already
@@ -219,7 +222,11 @@ export function useActiveWork({ onUnauthorized }: Props): ActiveWorkState {
       if (id <= paintedSeq.current) return;
       paintedSeq.current = id;
       setActive(mergeActive(answers));
-      setFailedCount(failed.filter(operation => operation.status === "failed").length);
+      setFailedCount(
+        failed.filter(
+          operation => operation.status === "failed" && (operation.acknowledged_at ?? null) === null,
+        ).length,
+      );
       setError(null);
       setStale(false);
       setAnswered(true);

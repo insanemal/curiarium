@@ -37,16 +37,29 @@ not accepted:
   deleted `/imports/runs` surface used to answer); a client cannot plan it, and a
   row a crash left `running` is repaired by the ledger's own boot recovery and
   never re-walked.
+* **acknowledgement (Mf-769p)** - a failure is acknowledged, never deleted: the
+  row keeps its error, its finish time and its step's `result_json` byte-for-byte,
+  a running or queued row is a 409 with a sentence, a second acknowledgement is ONE
+  fact and ONE audit row, `unacknowledge` reverses it and carries the stamps it
+  cleared into the audit log, the `acknowledged` filter answers
+  false/true/both with absent meaning both, bulk `all_failed` is bounded by the
+  limit the work chip reads, and reading the queue acknowledges nothing.
 
 Auth is disabled in this file (monkeypatched, the same mode `test_permissions_matrix`
 sweeps) because none of these demonstrations is about *who* may call the route -
 the eleven role sweeps own that, parametrised from the matrix. What is proven
-here about permissions is that the six routes are classified and declared, that
+here about permissions is that the nine routes are classified and declared, that
 the workflow->level table is the owner's rubric (Mf-215n: contribute unless the
 action can REMOVE data), and that a caller cannot smuggle a step list in.
+
+Oracle note (Mf-769p plan gate): the Oracle asked that the acknowledgement routes
+join the ONE route-classification pin rather than getting a second one of their
+own, so the number in that test's name moved 6 -> 9 with it and a tenth
+/operations route cannot be born outside it.
 """
 
 import json
+import re
 import sqlite3
 import threading
 import time
@@ -1107,12 +1120,16 @@ def _queue_row(
     submitted_by: str,
     status: str = "done",
     created: Optional[str] = None,
+    error: Optional[str] = None,
+    acknowledged_at: Optional[str] = None,
+    acknowledged_by: Optional[str] = None,
 ) -> str:
     """Insert one queue row and return its id with the workflow, target and submitter named.
 
     `_operation_row` hardcodes all three, so a test about a filter OVER them cannot
     use it: every row it builds would answer the same question whatever the filter
-    did.
+    did. `error` and the two acknowledgement stamps are parameters for the same
+    reason: the `acknowledged` filter is a question about them.
     """
     stamp = created or _iso(1)
     with Session(engine) as session:
@@ -1129,6 +1146,9 @@ def _queue_row(
                 request_id="-",
                 created_at=stamp,
                 finished_at=stamp if status in operations_service.TERMINAL_STATUSES else None,
+                error=error,
+                acknowledged_at=acknowledged_at,
+                acknowledged_by=acknowledged_by,
             )
         )
         session.commit()
@@ -1307,6 +1327,475 @@ def test_the_new_filters_compose_with_state_and_the_page(client: TestClient) -> 
     assert [row["id"] for row in client.get("/operations?submitted_by=").json()] == [
         row["id"] for row in client.get("/operations").json()
     ], "an empty submitter filtered instead of being absent"
+
+
+# --- acknowledgement (Mf-769p) ------------------------------------------------
+#
+# An acknowledgement is a FACT, not a deletion: the row keeps its error, its
+# finish time and its steps, and only the two stamps move. Auth is off in this
+# file, so the actor is `audit.ACTOR_DISABLED_USERNAME`; the real-account
+# contributor/viewer assertions live in `test_contributor_role.py`.
+
+FAILED_SENTENCE = "the member set was not what the plan promised"
+STEP_RESULT_JSON = '{"project_id": "p1", "created": true}'
+
+
+def _failed_operation() -> str:
+    """One FAILED terminal row with a finished step, inserted into the ledger.
+
+    The step's `result_json` is the point: an acknowledgement must leave it
+    byte-identical. Building the row directly keeps the test about the
+    acknowledgement rather than about the runner, and leaves no project row
+    behind.
+    """
+    operation_id = _queue_row(
+        str(uuid4()),
+        workflow="create-project",
+        target=WIDGET,
+        submitted_by="alice",
+        status="failed",
+        error=FAILED_SENTENCE,
+    )
+    with Session(engine) as session:
+        session.add(
+            OperationStep(
+                operation_id=operation_id,
+                step_index=0,
+                op="create-project",
+                status=operations_service.STEP_DONE,
+                result_json=STEP_RESULT_JSON,
+            )
+        )
+        session.commit()
+    return operation_id
+
+
+def _stored_row(operation_id: str) -> dict:
+    """The raw operation row plus its first step's stored `result_json` text.
+
+    The wire shape decodes `result_json` into a dict, so "byte-identical" can only
+    be asserted on the stored text - which is also what the resume path reads.
+    """
+    with Session(engine) as session:
+        operation = session.get(Operation, operation_id)
+        assert operation is not None, operation_id
+        step = session.exec(
+            select(OperationStep).where(OperationStep.operation_id == operation_id)
+        ).first()
+        return {
+            "status": operation.status,
+            "error": operation.error,
+            "finished_at": operation.finished_at,
+            "acknowledged_at": operation.acknowledged_at,
+            "acknowledged_by": operation.acknowledged_by,
+            "result_json": step.result_json if step is not None else None,
+        }
+
+
+def test_a_failed_operation_can_be_acknowledged_and_the_row_is_not_rewritten(
+    client: TestClient,
+) -> None:
+    """AC-1/AC-2: acknowledging names when and by whom, and rewrites nothing.
+
+    False states caught: an acknowledgement that deletes the row or clears its
+    error (the failure is the fact being acknowledged, not noise), one that
+    re-serialises the step's `result_json` while "just touching" the row, and one
+    that fails to name the actor or the operation in the audit log.
+    """
+    operation_id = _failed_operation()
+    before = _stored_row(operation_id)
+    assert before["result_json"] == STEP_RESULT_JSON
+
+    response = client.post(f"/operations/{operation_id}/acknowledge")
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["acknowledged_by"] == audit.ACTOR_DISABLED_USERNAME
+    assert body["acknowledged_at"] is not None
+
+    after = _stored_row(operation_id)
+    assert after["status"] == before["status"] == "failed"
+    assert after["error"] == before["error"] == FAILED_SENTENCE
+    assert after["finished_at"] == before["finished_at"]
+    assert after["result_json"] == before["result_json"] == STEP_RESULT_JSON, (
+        "the acknowledgement rewrote the step result it was recording a fact about"
+    )
+
+    rows = audit_rows(audit.OPERATION_ACKNOWLEDGE, operation_id)
+    assert len(rows) == 1
+    assert rows[0].target == operation_id
+    assert rows[0].actor == audit.ACTOR_DISABLED_USERNAME
+    detail = json.loads(rows[0].detail_json)
+    assert detail["workflow"] == "create-project"
+    assert detail["status"] == "failed"
+    assert detail["bulk"] is False
+
+
+def test_acknowledging_a_running_operation_is_a_409_with_a_sentence(client: TestClient) -> None:
+    """AC-3: a row that has not finished is refused, and the sentence names why.
+
+    False states caught: a 200 that stamps a row still in flight (the chip would
+    lose a failure that has not happened yet), and a bare 409 whose detail does
+    not say which status the caller found.
+    """
+    running_id = _queue_row(
+        str(uuid4()),
+        workflow="create-project",
+        target=WIDGET,
+        submitted_by="alice",
+        status="running",
+        created=_iso(2),
+    )
+    queued_id = _queue_row(
+        str(uuid4()),
+        workflow="create-project",
+        target=WIDGET,
+        submitted_by="alice",
+        status="queued",
+        created=_iso(1),
+    )
+
+    running = client.post(f"/operations/{running_id}/acknowledge")
+    assert running.status_code == 409, running.text
+    assert running.json()["detail"] == (
+        "the operation is still running; only a finished operation can be acknowledged"
+    )
+    queued = client.post(f"/operations/{queued_id}/acknowledge")
+    assert queued.status_code == 409, queued.text
+    assert queued.json()["detail"] == (
+        "the operation is still queued; only a finished operation can be acknowledged"
+    )
+
+    assert _stored_row(running_id)["acknowledged_at"] is None
+    assert _stored_row(queued_id)["acknowledged_at"] is None
+    # Scoped by target: the audit table is never truncated (its triggers refuse
+    # DELETE), so another test's acknowledgement rows are already in it.
+    assert audit_rows(audit.OPERATION_ACKNOWLEDGE, running_id) == []
+    assert audit_rows(audit.OPERATION_ACKNOWLEDGE, queued_id) == []
+
+
+def test_acknowledging_twice_is_one_fact_and_one_audit_event(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC-4: a second acknowledgement rewrites no stamp and writes no second row.
+
+    False states caught: a second `now()` overwriting the first acknowledgement's
+    time (the audit log would disagree with the row about when it happened), and a
+    second audit row for one fact. The clock is moved between the calls so the
+    "same acknowledged_at" assertion cannot pass by two reads landing in the same
+    microsecond.
+    """
+    operation_id = _failed_operation()
+    first = client.post(f"/operations/{operation_id}/acknowledge")
+    assert first.status_code == 200, first.text
+
+    monkeypatch.setattr(
+        operations_service, "now", lambda: "2099-01-01T00:00:00.000000+00:00"
+    )
+    second = client.post(f"/operations/{operation_id}/acknowledge")
+
+    assert second.status_code == 200, second.text
+    assert second.json()["acknowledged_at"] == first.json()["acknowledged_at"]
+    assert second.json()["acknowledged_by"] == audit.ACTOR_DISABLED_USERNAME
+    assert len(audit_rows(audit.OPERATION_ACKNOWLEDGE, operation_id)) == 1
+
+
+def test_unacknowledge_restores_the_failure_and_records_the_reversal(client: TestClient) -> None:
+    """AC-5: reversing clears the stamps and leaves the ack AND its reversal in the log.
+
+    False states caught: an unacknowledge that clears the error along with the
+    stamps, one that writes no audit row (the acknowledgement would silently
+    vanish from the record), and one whose second call writes a second row for a
+    reversal that did not happen.
+    """
+    operation_id = _failed_operation()
+    acked = client.post(f"/operations/{operation_id}/acknowledge")
+    assert acked.status_code == 200, acked.text
+    acknowledged_at = acked.json()["acknowledged_at"]
+    acknowledged = _stored_row(operation_id)
+
+    response = client.post(f"/operations/{operation_id}/unacknowledge")
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["acknowledged_at"] is None
+    assert body["acknowledged_by"] is None
+    assert body["status"] == "failed"
+    assert body["error"] == FAILED_SENTENCE
+    assert body["finished_at"] == acknowledged["finished_at"]
+    assert body["steps"][0]["result"] == json.loads(STEP_RESULT_JSON)
+
+    rows = audit_rows(audit.OPERATION_UNACKNOWLEDGE, operation_id)
+    assert len(rows) == 1
+    detail = json.loads(rows[0].detail_json)
+    assert detail["previous_acknowledged_at"] == acknowledged_at
+    assert detail["previous_acknowledged_by"] == audit.ACTOR_DISABLED_USERNAME
+    assert detail["workflow"] == "create-project"
+    assert detail["status"] == "failed"
+
+    again = client.post(f"/operations/{operation_id}/unacknowledge")
+    assert again.status_code == 200, again.text
+    assert again.json()["acknowledged_at"] is None
+    assert len(audit_rows(audit.OPERATION_UNACKNOWLEDGE, operation_id)) == 1, (
+        "reversing an acknowledgement twice wrote a second audit row"
+    )
+    assert len(audit_rows(audit.OPERATION_ACKNOWLEDGE, operation_id)) == 1, (
+        "the acknowledgement is a fact and stays in the log after its reversal"
+    )
+
+
+def test_the_acknowledged_filter_answers_false_true_and_both(client: TestClient) -> None:
+    """AC-7: false/true/both, absent means both, unknown is a 400, empty is absent.
+
+    False states caught: an absent filter defaulting to false (the scan door and
+    the imports queue would silently lose an acknowledged failure), an empty value
+    read as a vocabulary word (the client's own default filters would 400), and a
+    `both` that returns only one side.
+    """
+    unacked = _queue_row(
+        str(uuid4()),
+        workflow="create-project",
+        target=WIDGET,
+        submitted_by="alice",
+        status="failed",
+        created=_iso(1),
+        error=FAILED_SENTENCE,
+    )
+    acked = _queue_row(
+        str(uuid4()),
+        workflow="create-project",
+        target=WIDGET,
+        submitted_by="alice",
+        status="failed",
+        created=_iso(2),
+        error=FAILED_SENTENCE,
+        acknowledged_at=_iso(2),
+        acknowledged_by="bob",
+    )
+
+    unacknowledged = client.get("/operations", params={"state": "failed", "acknowledged": "false"})
+    assert unacknowledged.status_code == 200, unacknowledged.text
+    assert [row["id"] for row in unacknowledged.json()] == [unacked], (
+        "acknowledged=false answered an acknowledged row or hid an unacknowledged one"
+    )
+
+    acknowledged = client.get("/operations", params={"state": "failed", "acknowledged": "true"})
+    assert acknowledged.status_code == 200, acknowledged.text
+    assert [row["id"] for row in acknowledged.json()] == [acked]
+    assert acknowledged.json()[0]["acknowledged_by"] == "bob"
+    assert acknowledged.json()[0]["acknowledged_at"] is not None
+
+    both = client.get("/operations", params={"state": "failed", "acknowledged": "both"})
+    assert both.status_code == 200, both.text
+    assert [row["id"] for row in both.json()] == [unacked, acked]
+    by_id = {row["id"]: row for row in both.json()}
+    assert by_id[acked]["acknowledged_at"] is not None
+    assert by_id[unacked]["acknowledged_at"] is None
+
+    absent = client.get("/operations", params={"state": "failed"})
+    assert absent.status_code == 200, absent.text
+    assert [row["id"] for row in absent.json()] == [unacked, acked], (
+        "an absent acknowledged filter must mean both, not false"
+    )
+    empty = client.get("/operations", params={"state": "failed", "acknowledged": ""})
+    assert empty.status_code == 200, empty.text
+    assert [row["id"] for row in empty.json()] == [unacked, acked], (
+        "?acknowledged= is an absent filter, not a 400 and not a value"
+    )
+
+    unknown = client.get("/operations", params={"acknowledged": "nope"})
+    assert unknown.status_code == 400, unknown.text
+    assert unknown.json()["detail"] == "unknown acknowledged"
+
+
+def test_bulk_acknowledge_by_ids_acknowledges_only_the_terminal_ones(client: TestClient) -> None:
+    """AC-6: an explicit id list stamps the finished rows and skips the rest.
+
+    False states caught: a bulk path that stamps a running row (the chip would
+    lose a failure still in flight), one that answers the unknown id as if it had
+    been acknowledged, a duplicate id stamped twice, and a repeated call writing a
+    second audit row for the same fact.
+    """
+    failed_one = _queue_row(
+        str(uuid4()),
+        workflow="create-project",
+        target=WIDGET,
+        submitted_by="alice",
+        status="failed",
+        created=_iso(3),
+        error=FAILED_SENTENCE,
+    )
+    done_one = _queue_row(
+        str(uuid4()),
+        workflow="create-project",
+        target=WIDGET,
+        submitted_by="alice",
+        status="done",
+        created=_iso(2),
+    )
+    running = _queue_row(
+        str(uuid4()),
+        workflow="create-project",
+        target=WIDGET,
+        submitted_by="alice",
+        status="running",
+        created=_iso(1),
+    )
+    unknown = str(uuid4())
+
+    response = client.post(
+        "/operations/acknowledge",
+        json={"ids": [failed_one, done_one, running, unknown, failed_one]},
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert sorted(body["acknowledged"]) == sorted([failed_one, done_one])
+    assert body["acknowledged"].count(failed_one) == 1, "a duplicated id was stamped twice"
+    assert body["already_acknowledged"] == []
+    assert sorted(body["skipped"]) == sorted([running, unknown])
+
+    assert _stored_row(running)["acknowledged_at"] is None
+    assert _stored_row(failed_one)["acknowledged_by"] == audit.ACTOR_DISABLED_USERNAME
+    assert _stored_row(done_one)["acknowledged_at"] is not None
+    for stamped in (failed_one, done_one):
+        rows = audit_rows(audit.OPERATION_ACKNOWLEDGE, stamped)
+        assert len(rows) == 1, (stamped, [row.action for row in rows])
+        assert json.loads(rows[0].detail_json)["bulk"] is True
+    assert audit_rows(audit.OPERATION_ACKNOWLEDGE, running) == []
+
+    repeat = client.post("/operations/acknowledge", json={"ids": [failed_one, running]})
+    assert repeat.status_code == 200, repeat.text
+    assert repeat.json()["acknowledged"] == []
+    assert repeat.json()["already_acknowledged"] == [failed_one]
+    assert repeat.json()["skipped"] == [running]
+    assert len(audit_rows(audit.OPERATION_ACKNOWLEDGE, failed_one)) == 1, (
+        "a repeated bulk acknowledgement wrote a second audit row"
+    )
+
+
+def test_bulk_acknowledge_all_failed_is_bounded_by_the_chips_limit(client: TestClient) -> None:
+    """AC-6: all_failed stamps exactly the rows the chip counted, newest first.
+
+    51 unacknowledged failures against a limit of 50: the newest 50 are stamped,
+    the oldest is left for a second call. False states caught: an unbounded sweep
+    (the request would take longer than the chip's own read and could not be
+    answered in one page), and an oldest-first sweep, which would acknowledge a
+    stale tail while the chip still counted the newest rows.
+    """
+    ids = [
+        _queue_row(
+            str(uuid4()),
+            workflow="create-project",
+            target=WIDGET,
+            submitted_by="alice",
+            status="failed",
+            created=_iso(days + 1),
+            error=FAILED_SENTENCE,
+        )
+        for days in range(51)
+    ]
+    # `_iso(1)` is yesterday and `_iso(51)` is 51 days ago, so `ids[0]` is the
+    # newest row and `ids[-1]` the oldest.
+
+    first = client.post("/operations/acknowledge", json={"all_failed": True})
+
+    assert first.status_code == 200, first.text
+    body = first.json()
+    assert operations_service.ACKNOWLEDGE_LIMIT == 50
+    assert body["acknowledged"] == ids[:50], (
+        "all_failed must stamp the newest ACKNOWLEDGE_LIMIT rows, newest first"
+    )
+    assert body["already_acknowledged"] == []
+    assert body["skipped"] == []
+    assert _stored_row(ids[-1])["acknowledged_at"] is None
+    # These 51 ids are this test's own: the audit table keeps every earlier test's
+    # rows, so the count is taken over the targets this sweep could have stamped.
+    swept = set(ids)
+    stamped = [row for row in audit_rows(audit.OPERATION_ACKNOWLEDGE) if row.target in swept]
+    assert len(stamped) == 50
+
+    second = client.post("/operations/acknowledge", json={"all_failed": True})
+    assert second.status_code == 200, second.text
+    assert second.json()["acknowledged"] == [ids[-1]], (
+        "the second call must take the one failure the first one left"
+    )
+    stamped = [row for row in audit_rows(audit.OPERATION_ACKNOWLEDGE) if row.target in swept]
+    assert len(stamped) == 51
+
+
+def _repo_path(*parts: str) -> Path:
+    """Locate a repo-root file from either the host or the API image layout."""
+    for parent in Path(__file__).resolve().parents:
+        candidate = parent.joinpath(*parts)
+        if candidate.exists():
+            return candidate
+    pytest.skip(f"{'/'.join(parts)} is outside the API image build context")
+
+
+def test_the_bulk_limit_is_the_limit_the_chip_reads() -> None:
+    """AC-6: the API's ACKNOWLEDGE_LIMIT is the chip's FAILED_WORK_LIMIT.
+
+    Two constants in two languages decide one number: how many failed rows the
+    work chip counted, and how many a bulk acknowledgement sweeps. If they drift
+    the bulk request acknowledges rows the chip never counted, or leaves counted
+    ones behind. This is a host-only guard: the API image build context is
+    `curiarium/api`, so `_repo_path` skips there.
+    """
+    path = _repo_path("curiarium", "web", "src", "ui", "operations", "useActiveWork.ts")
+    text = path.read_text(encoding="utf-8")
+
+    match = re.search(r"FAILED_WORK_LIMIT\s*=\s*(\d+)", text)
+    assert match is not None, "useActiveWork.ts no longer declares FAILED_WORK_LIMIT"
+    assert int(match.group(1)) == operations_service.ACKNOWLEDGE_LIMIT, (
+        f"the chip reads {match.group(1)} failed rows; the API acknowledges "
+        f"{operations_service.ACKNOWLEDGE_LIMIT} per bulk request"
+    )
+
+
+def test_the_bulk_request_must_name_ids_or_all_failed(client: TestClient) -> None:
+    """AC-6: an empty or contradictory bulk body is a 422; `ids: []` is a no-op.
+
+    False states caught: an empty body read as "every failure" (a silent
+    library-wide sweep), `all_failed: false` accepted as a selection, and an empty
+    id list refused as malformed when it is a legal shape that names nothing.
+    """
+    before = len(audit_rows(audit.OPERATION_ACKNOWLEDGE))
+    for body in (
+        {},
+        {"all_failed": False},
+        {"ids": [str(uuid4())], "all_failed": True},
+    ):
+        response = client.post("/operations/acknowledge", json=body)
+        assert response.status_code == 422, (body, response.status_code, response.text)
+
+    empty = client.post("/operations/acknowledge", json={"ids": []})
+    assert empty.status_code == 200, empty.text
+    assert empty.json() == {"acknowledged": [], "already_acknowledged": [], "skipped": []}
+    assert len(audit_rows(audit.OPERATION_ACKNOWLEDGE)) == before, (
+        "a refused or empty bulk request wrote an acknowledgement row"
+    )
+
+
+def test_reading_the_queue_never_acknowledges_a_failure(client: TestClient) -> None:
+    """AC-14: two reads of the failed queue leave the failure unacknowledged.
+
+    False states caught: a route that acknowledges whatever it lists, or a
+    filter that stamps rows as a side effect of answering - the chip and the
+    queue must only ever READ.
+    """
+    operation_id = _failed_operation()
+
+    for _attempt in range(2):
+        response = client.get("/operations", params={"state": "failed"})
+        assert response.status_code == 200, response.text
+        assert [row["id"] for row in response.json()] == [operation_id]
+        assert response.json()[0]["acknowledged_at"] is None
+
+    stored = _stored_row(operation_id)
+    assert stored["acknowledged_at"] is None
+    assert stored["acknowledged_by"] is None
+    assert audit_rows(audit.OPERATION_ACKNOWLEDGE, operation_id) == []
 
 
 # --- retention ---------------------------------------------------------------
@@ -1936,7 +2425,16 @@ def test_a_submit_locked_once_on_its_audit_insert_is_retried_to_202(
         assert len(session.exec(select(OperationStep)).all()) == len(plan["steps"])
 
 
-def test_the_six_routes_are_classified_and_declared_as_the_ticket_decided() -> None:
+def test_the_nine_routes_are_classified_and_declared_as_the_ticket_decided() -> None:
+    """All nine /operations routes are in the matrix AND declared on a router.
+
+    Oracle note (Mf-769p plan gate): the Oracle asked that the acknowledgement
+    trio join this ONE classification pin instead of getting a second test, so
+    `expected` below is the whole /operations surface - six routes from Mf-5t30
+    plus the three Mf-769p acknowledgement routes - and a tenth route cannot be
+    born outside it. Mutation: declare a route without a matrix row (or the other
+    way round) and `declared` stops equalling `expected`.
+    """
     expected = {
         ("POST", "/operations/plan"): permissions.CONTRIBUTE,
         ("POST", "/operations"): permissions.CONTRIBUTE,
@@ -1944,6 +2442,9 @@ def test_the_six_routes_are_classified_and_declared_as_the_ticket_decided() -> N
         ("GET", "/operations"): permissions.READ,
         ("POST", "/operations/{operation_id}/cancel"): permissions.CONTRIBUTE,
         ("POST", "/operations/{operation_id}/undo"): permissions.CONTRIBUTE,
+        ("POST", "/operations/acknowledge"): permissions.CONTRIBUTE,
+        ("POST", "/operations/{operation_id}/acknowledge"): permissions.CONTRIBUTE,
+        ("POST", "/operations/{operation_id}/unacknowledge"): permissions.CONTRIBUTE,
     }
     for key, level in expected.items():
         assert permissions.ROUTE_PERMISSIONS[key] == level, key
@@ -1963,11 +2464,14 @@ def test_the_queue_is_readable_by_a_viewer_and_the_three_mutations_are_contribut
     Mf-215n's amendment replaced the earlier editor-only rule for submit, cancel
     and undo: an operation is contribute unless its workflow can REMOVE data, so
     the route declares the minimum and the handler enforces the workflow's own
-    level. Viewers read the queue and may not mutate it. The eleven role sweeps
-    in `test_permissions_matrix.py` are what actually call each route as each
-    role, so no role test is hand-rolled here; this pins the decision the sweeps
-    are driven by, so a future route that moves level fails with the intent in
-    front of the reviewer.
+    level. Mf-769p adds the three acknowledgement routes to the same contribute
+    half for a shorter reason - they remove nothing and touch only the ledger
+    row's two stamps, so the declared level is the whole gate. Viewers read the
+    queue and may not mutate it. The eleven role sweeps in
+    `test_permissions_matrix.py` are what actually call each route as each role,
+    so no role test is hand-rolled here; this pins the decision the sweeps are
+    driven by, so a future route that moves level fails with the intent in front
+    of the reviewer.
     """
     read_keys = {key for key, level in permissions.ROUTE_PERMISSIONS.items() if level == permissions.READ}
     contribute_keys = {
@@ -1975,21 +2479,21 @@ def test_the_queue_is_readable_by_a_viewer_and_the_three_mutations_are_contribut
     }
     write_keys = {key for key, level in permissions.ROUTE_PERMISSIONS.items() if level == permissions.WRITE}
 
-    assert {("GET", "/operations"), ("GET", "/operations/{operation_id}")} <= read_keys
-    assert {
+    read_operations = {("GET", "/operations"), ("GET", "/operations/{operation_id}")}
+    contribute_operations = {
         ("POST", "/operations/plan"),
         ("POST", "/operations"),
         ("POST", "/operations/{operation_id}/cancel"),
         ("POST", "/operations/{operation_id}/undo"),
-    } <= contribute_keys
-    assert {
-        ("GET", "/operations"),
-        ("GET", "/operations/{operation_id}"),
-        ("POST", "/operations/plan"),
-        ("POST", "/operations"),
-        ("POST", "/operations/{operation_id}/cancel"),
-        ("POST", "/operations/{operation_id}/undo"),
-    }.isdisjoint(write_keys)
+        # Mf-769p: the three acknowledgement routes are CONTRIBUTE and nothing
+        # more - no authorize_workflow escalation, because they remove nothing.
+        ("POST", "/operations/acknowledge"),
+        ("POST", "/operations/{operation_id}/acknowledge"),
+        ("POST", "/operations/{operation_id}/unacknowledge"),
+    }
+    assert read_operations <= read_keys
+    assert contribute_operations <= contribute_keys
+    assert (read_operations | contribute_operations).isdisjoint(write_keys)
 
 
 def test_the_workflow_level_table_is_the_owner_rubric() -> None:

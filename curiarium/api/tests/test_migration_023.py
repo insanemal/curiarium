@@ -113,18 +113,19 @@ def _sql_literals() -> list[str]:
     ]
 
 
-def test_migration_023_is_the_ledger_tail_and_names_the_append() -> None:
-    """The tail is 23/impact_cache, and the ledger is contiguous.
+def test_migration_023_is_the_ledger_tail_through_23_and_names_the_append() -> None:
+    """Through 23 the tail is 23/impact_cache, and the ledger is contiguous.
 
     Mutation: number this migration 22 again and the ledger raises on boot; skip a
-    version and no install can ever apply the gap.
+    version and no install can ever apply the gap. The pin is scoped through 23 the
+    way `test_migration_022.py` scopes through 22: a later append (024) must not red
+    this module for no reason of its own.
     """
-    assert MIGRATIONS[-1].version == 23
-    assert MIGRATIONS[-1].name == "impact_cache"
-    assert [migration.version for migration in MIGRATIONS] == list(
+    assert THROUGH_023[-1].version == 23
+    assert THROUGH_023[-1].name == "impact_cache"
+    assert [migration.version for migration in THROUGH_023] == list(
         range(1, 24)
     ), "the ledger is contiguous: a gap is a version nobody can apply"
-    assert [migration.version for migration in THROUGH_023] == list(range(1, 24))
 
 
 def test_both_tables_gain_the_ten_columns_with_the_stored_shape(database) -> None:

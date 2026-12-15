@@ -1,22 +1,31 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 // The component writes through the domain module directly, so the mock lives
 // there. The original is spread back so the type surface keeps working.
 const operationsApi = vi.hoisted(() => ({
   undoOperation: vi.fn(),
   cancelOperation: vi.fn(),
+  acknowledgeOperation: vi.fn(),
+  unacknowledgeOperation: vi.fn(),
+  acknowledgeOperations: vi.fn(),
 }));
 vi.mock("../../lib/api/operations", async importOriginal => ({
   ...(await importOriginal<typeof import("../../lib/api/operations")>()),
   undoOperation: operationsApi.undoOperation,
   cancelOperation: operationsApi.cancelOperation,
+  acknowledgeOperation: operationsApi.acknowledgeOperation,
+  unacknowledgeOperation: operationsApi.unacknowledgeOperation,
+  acknowledgeOperations: operationsApi.acknowledgeOperations,
 }));
 
 import {
+  acknowledgeOperation,
+  acknowledgeOperations,
   cancelOperation,
+  unacknowledgeOperation,
   undoOperation,
   type Operation,
   type OperationStep,
@@ -27,6 +36,9 @@ import { useOperationsQueue, type OperationsQueueState } from "./useOperationsQu
 
 const undoOperationMock = vi.mocked(undoOperation);
 const cancelOperationMock = vi.mocked(cancelOperation);
+const acknowledgeOperationMock = vi.mocked(acknowledgeOperation);
+const unacknowledgeOperationMock = vi.mocked(unacknowledgeOperation);
+const acknowledgeOperationsMock = vi.mocked(acknowledgeOperations);
 
 /** The server's superseded refusal, whole: a dict `detail` the API layer already
  *  reduces to `reason`, so the queue must show the sentence byte-for-byte. */
@@ -73,7 +85,7 @@ function makeState(overrides: Partial<OperationsQueueState> = {}): OperationsQue
     loaded: true,
     error: null,
     lastLoadedAt: null,
-    filters: { state: "", workflow: "", submitted_by: "" },
+    filters: { state: "", workflow: "", submitted_by: "", acknowledged: "both" },
     setFilters: vi.fn(),
     refresh: vi.fn(async () => {}),
     loadMore: vi.fn(async () => {}),
@@ -121,6 +133,27 @@ beforeEach(() => {
     projects_removed: null,
   });
   cancelOperationMock.mockResolvedValue(makeOperation({ status: "cancelled" }));
+  acknowledgeOperationMock.mockResolvedValue(
+    makeOperation({
+      status: "failed",
+      error: "the move was refused",
+      acknowledged_at: "2026-01-01T00:01:00Z",
+      acknowledged_by: "alice",
+    }),
+  );
+  unacknowledgeOperationMock.mockResolvedValue(
+    makeOperation({
+      status: "failed",
+      error: "the move was refused",
+      acknowledged_at: null,
+      acknowledged_by: null,
+    }),
+  );
+  acknowledgeOperationsMock.mockResolvedValue({
+    acknowledged: [],
+    already_acknowledged: [],
+    skipped: [],
+  });
 });
 
 afterEach(() => {
@@ -262,9 +295,11 @@ describe("OperationsQueue detail", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show details for Split into projects" }));
 
     expect(document.querySelector(".op-detail")).toBeTruthy();
-    expect(document.querySelector("[data-operations-result]")?.textContent).toBe(
-      "the move was refused",
-    );
+    // The sentence is its own hook because the Result cell is no longer the
+    // sentence alone: a contributor's failed row carries Acknowledge beside it.
+    expect(
+      document.querySelector("[data-operations-result-sentence]")?.textContent,
+    ).toBe("the move was refused");
     expect(
       document.querySelector('[data-operations-step-op="move"][data-operations-step-status="failed"]'),
     ).toBeTruthy();
@@ -421,6 +456,111 @@ describe("OperationsQueue writes", () => {
     await waitFor(() => expect(state.refresh).toHaveBeenCalledTimes(1));
     expect(onChanged).toHaveBeenCalledTimes(1);
   });
+
+  it("acknowledges a failure through the server, refreshes the queue and re-reads the chip", async () => {
+    // The acknowledgement is a write on the row, not a local hide: the row must
+    // be re-read (it keeps its error and gains its stamps) and `onChanged` is
+    // what re-reads the shell's chip so the last failure stops being counted.
+    const onChanged = vi.fn();
+    const state = makeState({
+      rows: [
+        makeOperation({ id: "op-bad", status: "failed", error: "the move was refused" }),
+      ],
+    });
+    render(<OperationsQueue state={state} me="me" canContribute onChanged={onChanged} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Acknowledge" }));
+
+    await waitFor(() => expect(acknowledgeOperationMock).toHaveBeenCalledWith("op-bad"));
+    await waitFor(() => expect(state.refresh).toHaveBeenCalledTimes(1));
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the server's refusal of an acknowledgement verbatim and keeps the row", async () => {
+    // A 409 names why the operation cannot be acknowledged yet; the sentence is
+    // the operator's answer, not a generic failure.
+    const refusal = "the operation is still running; only a finished operation can be acknowledged";
+    acknowledgeOperationMock.mockRejectedValueOnce(new Error(refusal));
+    const state = makeState({
+      rows: [makeOperation({ id: "op-bad", status: "failed", error: "the move was refused" })],
+    });
+    render(<OperationsQueue state={state} me="me" canContribute />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Acknowledge" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.getAttribute("data-operations-failure")).toBe("true");
+    expect(alert.textContent).toBe(refusal);
+    expect(state.refresh).not.toHaveBeenCalled();
+  });
+
+  it("takes an acknowledgement back through the server and refreshes the queue and the chip", async () => {
+    // A mis-click is reversible from the screen that showed it, and the reversal
+    // restores the failure to the chip's count via the same two refreshes.
+    const onChanged = vi.fn();
+    const state = makeState({
+      rows: [
+        makeOperation({
+          id: "op-seen",
+          status: "failed",
+          error: "the move was refused",
+          acknowledged_at: "2026-01-01T00:01:00Z",
+          acknowledged_by: "alice",
+        }),
+      ],
+    });
+    render(<OperationsQueue state={state} me="me" canContribute onChanged={onChanged} />);
+
+    expect(document.querySelector("[data-operations-acknowledged]")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Unacknowledge" }));
+
+    await waitFor(() => expect(unacknowledgeOperationMock).toHaveBeenCalledWith("op-seen"));
+    await waitFor(() => expect(state.refresh).toHaveBeenCalledTimes(1));
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("acknowledges the ticked failures in one write and clears the selection", async () => {
+    // The bulk write's operand is the operator's own selection, and the selection
+    // is cleared only because the server accepted it: a refused write keeps the
+    // operator's choice so a retry is one click.
+    const onChanged = vi.fn();
+    const state = makeState({
+      rows: [
+        makeOperation({ id: "op-a", workflow: "extract", status: "failed", error: "a refused" }),
+        makeOperation({ id: "op-b", workflow: "adopt", status: "failed", error: "b refused" }),
+        makeOperation({ id: "op-done", workflow: "split-and-create", status: "done" }),
+      ],
+    });
+    render(<OperationsQueue state={state} me="me" canContribute onChanged={onChanged} />);
+
+    // Nothing selected, so nothing to write and no button to press.
+    expect(screen.queryByRole("button", { name: /Acknowledge \\d+ selected/ })).toBeNull();
+    expect(document.querySelector("[data-operations-bulk-ack]")).toBeNull();
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Extract an archive" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Adopt grown files" }));
+
+    const bulk = screen.getByRole("button", { name: "Acknowledge 2 selected" });
+    expect(bulk.getAttribute("data-operations-bulk-ack")).toBe("true");
+    fireEvent.click(bulk);
+
+    await waitFor(() =>
+      expect(acknowledgeOperationsMock).toHaveBeenCalledWith({ ids: ["op-a", "op-b"] }),
+    );
+    await waitFor(() => expect(state.refresh).toHaveBeenCalledTimes(1));
+    expect(onChanged).toHaveBeenCalledTimes(1);
+
+    // The selection is gone and the bulk button with it; the row checkboxes are
+    // unticked. The done row was never part of the operand.
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Acknowledge 2 selected" })).toBeNull(),
+    );
+    expect(
+      Array.from(document.querySelectorAll<HTMLInputElement>("[data-operations-select]")).map(
+        box => box.checked,
+      ),
+    ).toEqual([false, false]);
+  });
 });
 
 describe("OperationsQueue states", () => {
@@ -437,7 +577,10 @@ describe("OperationsQueue states", () => {
 
     rerender(
       <OperationsQueue
-        state={makeState({ rows: [], filters: { state: "failed", workflow: "", submitted_by: "" } })}
+        state={makeState({
+          rows: [],
+          filters: { state: "failed", workflow: "", submitted_by: "", acknowledged: "both" },
+        })}
         me="me"
         canContribute
       />,
@@ -528,6 +671,121 @@ describe("OperationsQueue states", () => {
   });
 });
 
+/** The live hook's `setFilters`, captured so a test can drive a filter change on
+ *  the real queue: the filters belong to the hook, not to the component. */
+let liveSetFilters: OperationsQueueState["setFilters"] | null = null;
+
+function LiveQueueForRead(): React.ReactElement {
+  const state = useOperationsQueue({ enabled: true });
+  liveSetFilters = state.setFilters;
+  return <OperationsQueue state={state} me="alice" canContribute={false} />;
+}
+
+describe("OperationsQueue acknowledgement never happens on a read", () => {
+  afterEach(() => {
+    liveSetFilters = null;
+  });
+
+  it("merely reading the queue never acknowledges anything", async () => {
+    // AC-14: an acknowledgement happens only because an operator clicked the one
+    // button that says so - never on a mount read, a poll tick, a filter change
+    // or an expanded row. The live hook is what makes the poll real.
+    vi.useFakeTimers();
+    try {
+      const live: Operation = {
+        ...wireRow,
+        id: "op-live",
+        workflow: "split-and-create",
+        status: "running",
+        finished_at: null,
+      };
+      const fetchMock = vi.fn(async (url: string) => {
+        const query = new URLSearchParams(url.split("?")[1] ?? "");
+        let emptied = false;
+        query.forEach(value => {
+          if (value === "") emptied = true;
+        });
+        return { ok: true, status: 200, json: async () => (emptied ? [] : [live]) };
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      render(<LiveQueueForRead />);
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(document.querySelector("[data-operations-row='op-live']")).toBeTruthy();
+      const mounted = fetchMock.mock.calls.length;
+      expect(mounted).toBeGreaterThan(0);
+
+      // Two poll ticks while the row is moving: each one is a read set of its own.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1600);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1600);
+      });
+      expect(fetchMock.mock.calls.length).toBeGreaterThan(mounted);
+
+      // A filter change is a new page 0 read, never a write.
+      await act(async () => {
+        liveSetFilters?.({ state: "failed" });
+      });
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      // Expanding a row reads nothing new and writes nothing.
+      fireEvent.click(screen.getByRole("button", { name: "Show details for Split into projects" }));
+      expect(document.querySelector("[data-operations-detail-row='op-live']")).toBeTruthy();
+
+      // Not one write client was called by any of it.
+      expect(acknowledgeOperationMock).not.toHaveBeenCalled();
+      expect(unacknowledgeOperationMock).not.toHaveBeenCalled();
+      expect(acknowledgeOperationsMock).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("offers a viewer no checkbox, no Acknowledge and no bulk button", () => {
+    // AC-13's queue half: the failure is still readable and still says why, and
+    // there is no control on the page a viewer could only be refused for.
+    const rows = [
+      makeOperation({ id: "op-bad", workflow: "extract", status: "failed", error: "the move was refused" }),
+      makeOperation({
+        id: "op-seen",
+        workflow: "adopt",
+        status: "failed",
+        error: "the move was refused",
+        acknowledged_at: "2026-01-01T00:01:00Z",
+        acknowledged_by: "alice",
+      }),
+    ];
+    render(<OperationsQueue state={makeState({ rows })} me="me" canContribute={false} />);
+
+    expect(document.querySelector("[data-operations-select]")).toBeNull();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(document.querySelector("[data-operations-ack]")).toBeNull();
+    expect(document.querySelector("[data-operations-unack]")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Acknowledge" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Unacknowledge" })).toBeNull();
+    expect(document.querySelector("[data-operations-bulk-ack]")).toBeNull();
+
+    // The history is still readable: the sentence and the acknowledgement line.
+    expect(
+      document.querySelector('[data-operations-row="op-bad"] [data-operations-result-sentence]')
+        ?.textContent,
+    ).toBe("the move was refused");
+    expect(
+      document.querySelector('[data-operations-row="op-seen"] [data-operations-acknowledged]')
+        ?.textContent,
+    ).toContain("alice");
+  });
+});
+
 /** One row exactly as `operations_service.operation_payload` emits it: the same
  *  keys and the same types, nothing renamed for a test's convenience. */
 const wireRow: Operation = {
@@ -542,6 +800,8 @@ const wireRow: Operation = {
   error: null,
   undo_state: "none",
   superseded_by: null,
+  acknowledged_at: null,
+  acknowledged_by: null,
   steps: [
     {
       index: 0,
@@ -609,6 +869,12 @@ describe("OperationsQueue wire seam", () => {
 
     const url = String(fetchMock.mock.calls[0]?.[0] ?? "");
     const query = new URLSearchParams(url.split("?")[1] ?? "");
+    // The queue asks for BOTH: an acknowledged failure stays on screen marked
+    // with when and by whom, so the history is never hidden. None of the three
+    // "any" filters is sent (a vocabulary filter's "" would be read as a value
+    // the server does not know), and `acknowledged` is no exception to that: it
+    // is sent as the server's own `both`, never as the empty string.
+    expect(query.get("acknowledged")).toBe("both");
     for (const key of ["state", "workflow", "submitted_by"]) {
       expect(query.has(key)).toBe(false);
     }

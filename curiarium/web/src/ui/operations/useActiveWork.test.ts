@@ -14,6 +14,7 @@ vi.mock("../../lib/api/operations", async importOriginal => ({
 
 import { listOperations, type Operation } from "../../lib/api/operations";
 import { ServerBusyError, UnauthorizedError } from "../../lib/api/http";
+import { workChipText } from "./operationView";
 import {
   ACTIVE_WORK_IDLE_POLL_MS,
   ACTIVE_WORK_POLL_MS,
@@ -122,7 +123,7 @@ describe("useActiveWork reads", () => {
     expect(listOperationsMock).toHaveBeenCalledTimes(READ_SET);
     expect(listOperationsMock.mock.calls.map(([input]) => input)).toEqual([
       ...ACTIVE_STATES.map(state => ({ state, limit: 1 })),
-      { state: "failed", limit: FAILED_WORK_LIMIT },
+      { state: "failed", acknowledged: "false", limit: FAILED_WORK_LIMIT },
     ]);
     expect(result.current.active).toEqual([]);
     expect(result.current.failedCount).toBe(0);
@@ -133,8 +134,9 @@ describe("useActiveWork reads", () => {
   });
 
   it("counts only `status === \"failed\"` rows, and clears the count after a failed read", async () => {
-    // Catches a count that trusts the `state=` filter blindly, and one that
-    // keeps a stale number after the ledger refused the read.
+    // Catches a count that trusts the `state=` filter blindly, one that counts a
+    // failure an operator has already acknowledged, and one that keeps a stale
+    // number after the ledger refused the read.
     answerByState({
       running: [makeOperation({ id: "op-run", status: "running" })],
       failed: [
@@ -142,6 +144,14 @@ describe("useActiveWork reads", () => {
         makeOperation({ id: "op-f2", status: "failed" }),
         // Defensive: a terminal-but-not-failed row must not be counted.
         makeOperation({ id: "op-done", status: "done" }),
+        // Defensive: an acknowledged failure is work somebody has SEEN, so the
+        // chip must not keep reporting it even if the server sent the row back.
+        makeOperation({
+          id: "op-seen",
+          status: "failed",
+          acknowledged_at: "2026-01-01T00:01:00Z",
+          acknowledged_by: "alice",
+        }),
       ],
     });
     const { result } = renderHook(() => useActiveWork({ onUnauthorized: () => undefined }));
@@ -153,6 +163,49 @@ describe("useActiveWork reads", () => {
     await tick();
 
     expect(result.current.failedCount).toBe(0);
+  });
+
+  it("the chip says No work running the moment the last failure is acknowledged", async () => {
+    // The chip counts UNACKNOWLEDGED failures: the read asks for
+    // `acknowledged=false`, so once the operator acknowledges the last failure
+    // the ledger answers no failed row and the chip falls back to the exact
+    // idle sentence rather than holding a failure nobody needs to see again.
+    answerByState({ failed: [makeOperation({ id: "op-f1", status: "failed" })] });
+    const { result } = renderHook(() => useActiveWork({ onUnauthorized: () => undefined }));
+    await settle();
+
+    expect(result.current.failedCount).toBe(1);
+    expect(workChipText(result.current.active[0] ?? null, result.current.failedCount)).toBe(
+      "1 failed",
+    );
+
+    // The operator acknowledged it: the `acknowledged=false` read now answers no
+    // failed row at all.
+    answerByState({});
+    await tick(ACTIVE_WORK_IDLE_POLL_MS);
+
+    const failedCount = result.current.failedCount;
+    expect(failedCount).toBe(0);
+    expect(workChipText(result.current.active[0] ?? null, failedCount)).toBe("No work running");
+  });
+
+  it("an unacknowledged failure still outranks a running operation", async () => {
+    // The priority survives the ack feature by construction: a failure nobody
+    // has seen is still the news, even while an operation is moving.
+    const runningRow = makeOperation({ id: "op-run", status: "running" });
+    answerByState({
+      running: [runningRow],
+      failed: [makeOperation({ id: "op-f1", status: "failed" })],
+    });
+    const { result } = renderHook(() => useActiveWork({ onUnauthorized: () => undefined }));
+    await settle();
+
+    expect(result.current.failedCount).toBe(1);
+    expect(result.current.active.map(row => row.id)).toEqual(["op-run"]);
+    expect(workChipText(runningRow, 1)).toBe("1 failed");
+    expect(workChipText(result.current.active[0] ?? null, result.current.failedCount)).toBe(
+      "1 failed",
+    );
   });
 
   it("unions the three answers, de-duplicated and newest first", async () => {

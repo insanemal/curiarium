@@ -10,7 +10,9 @@ import type {
   OperationUndo,
 } from "../../lib/api/operations";
 import {
+  acknowledgedLine,
   actionLabel,
+  canAcknowledge,
   createActionLabel,
   doneLine,
   emptyQueueLine,
@@ -1894,6 +1896,96 @@ describe("rowAction", () => {
 
     const none = queueRows([makeOperation({ status: "done", undo_state: "none" })])[0];
     expect(rowAction(none, true)).toBeNull();
+  });
+});
+
+describe("queueRows acknowledgement fields", () => {
+  it("reads the acknowledgement off the row, and an older API's absent keys as not acknowledged", () => {
+    // Catches a row that derives acknowledgement from a status, one that turns a
+    // missing key into a fabricated ack, and one that loses the two stamps.
+    const [seen, unseen, older] = queueRows([
+      makeOperation({
+        id: "op-seen",
+        status: "failed",
+        acknowledged_at: "2026-01-01T00:01:00Z",
+        acknowledged_by: "alice",
+      }),
+      makeOperation({
+        id: "op-unseen",
+        status: "failed",
+        acknowledged_at: null,
+        acknowledged_by: null,
+      }),
+      // A client built against an older API receives neither key at all.
+      makeOperation({ id: "op-older", status: "failed" }),
+    ]);
+
+    expect(seen.acknowledged).toBe(true);
+    expect(seen.acknowledgedAt).toBe("2026-01-01T00:01:00Z");
+    expect(seen.acknowledgedBy).toBe("alice");
+
+    expect(unseen.acknowledged).toBe(false);
+    expect(unseen.acknowledgedAt).toBeNull();
+    expect(unseen.acknowledgedBy).toBeNull();
+
+    expect(older.acknowledged).toBe(false);
+    expect(older.acknowledgedAt).toBeNull();
+    expect(older.acknowledgedBy).toBeNull();
+  });
+});
+
+describe("acknowledgedLine", () => {
+  it("says nothing for a row nobody has acknowledged", () => {
+    const unseen = queueRows([makeOperation({ status: "failed" })])[0];
+    expect(acknowledgedLine(unseen)).toBe("");
+  });
+
+  it("names when and by whom, and drops the actor rather than printing null", () => {
+    // The actor column is NULLable: an auth-disabled session has no username to
+    // write, and `Acknowledged <time> by null` would be worse than no clause at
+    // all. The time is formatted like every other timestamp here, so the
+    // expectation reads the same formatter rather than a locale literal.
+    const at = "2026-01-01T00:01:00Z";
+    const when = formatTimestamp(at);
+
+    const named = queueRows([
+      makeOperation({ status: "failed", acknowledged_at: at, acknowledged_by: "alice" }),
+    ])[0];
+    expect(acknowledgedLine(named)).toBe(`Acknowledged ${when} by alice`);
+
+    const anonymous = queueRows([
+      makeOperation({ status: "failed", acknowledged_at: at, acknowledged_by: null }),
+    ])[0];
+    expect(acknowledgedLine(anonymous)).toBe(`Acknowledged ${when}`);
+    expect(acknowledgedLine(anonymous)).not.toContain("null");
+    expect(acknowledgedLine(anonymous)).not.toContain("undefined");
+  });
+});
+
+describe("canAcknowledge", () => {
+  it("offers the write only to a contributor on an unacknowledged failed row", () => {
+    // The one predicate the row's checkbox, the Acknowledge button and the
+    // queue's bulk selection all read, so it is pinned as a matrix.
+    const failed = queueRows([makeOperation({ status: "failed" })])[0];
+    const seen = queueRows([
+      makeOperation({
+        status: "failed",
+        acknowledged_at: "2026-01-01T00:01:00Z",
+        acknowledged_by: "alice",
+      }),
+    ])[0];
+    const done = queueRows([makeOperation({ status: "done" })])[0];
+    const running = queueRows([makeOperation({ status: "running" })])[0];
+
+    expect(canAcknowledge(failed, true)).toBe(true);
+    // A viewer is offered no control at all.
+    expect(canAcknowledge(failed, false)).toBe(false);
+    // A failure somebody has already seen is one fact, not a second write.
+    expect(canAcknowledge(seen, true)).toBe(false);
+    expect(canAcknowledge(seen, false)).toBe(false);
+    // No other status has anything to acknowledge.
+    expect(canAcknowledge(done, true)).toBe(false);
+    expect(canAcknowledge(running, true)).toBe(false);
   });
 });
 

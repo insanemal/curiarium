@@ -1233,6 +1233,30 @@ def call_undo_operation(
     return client.post(f"/operations/{OPERATION_UNKNOWN_ID}/undo", headers=headers)
 
 
+def call_acknowledge_operation(
+    client: TestClient, headers: dict[str, str], ids: Ids, monkeypatch: pytest.MonkeyPatch
+) -> Response:
+    # Same shape as cancel/undo above: the guard runs before the lookup, so a
+    # permitted caller gets the honest 404 for an id no operation has.
+    return client.post(f"/operations/{OPERATION_UNKNOWN_ID}/acknowledge", headers=headers)
+
+
+def call_unacknowledge_operation(
+    client: TestClient, headers: dict[str, str], ids: Ids, monkeypatch: pytest.MonkeyPatch
+) -> Response:
+    return client.post(f"/operations/{OPERATION_UNKNOWN_ID}/unacknowledge", headers=headers)
+
+
+def call_bulk_acknowledge_operations(
+    client: TestClient, headers: dict[str, str], ids: Ids, monkeypatch: pytest.MonkeyPatch
+) -> Response:
+    # An empty id list is the legal no-op shape: a permitted caller gets 200 with
+    # three empty lists, a denied one its 401/403, and the sweep creates and stamps
+    # no operation row either way. The route does not take an operation id, which
+    # is why it is the one of the three that answers 200 rather than 404.
+    return client.post("/operations/acknowledge", json={"ids": []}, headers=headers)
+
+
 CALLS: dict[tuple[str, str], CallSpec] = {
     ("GET", "/health"): call_health,
     ("POST", "/login"): call_login,
@@ -1343,6 +1367,9 @@ CALLS: dict[tuple[str, str], CallSpec] = {
     ("GET", "/operations/{operation_id}"): call_get_operation,
     ("POST", "/operations/{operation_id}/cancel"): call_cancel_operation,
     ("POST", "/operations/{operation_id}/undo"): call_undo_operation,
+    ("POST", "/operations/acknowledge"): call_bulk_acknowledge_operations,
+    ("POST", "/operations/{operation_id}/acknowledge"): call_acknowledge_operation,
+    ("POST", "/operations/{operation_id}/unacknowledge"): call_unacknowledge_operation,
 }
 
 # What a permitted caller must get back. The two surviving `/import*` routes are
@@ -1480,6 +1507,12 @@ EXPECTED_STATUS: dict[tuple[str, str], int] = {
     ("GET", "/operations/{operation_id}"): 404,
     ("POST", "/operations/{operation_id}/cancel"): 404,
     ("POST", "/operations/{operation_id}/undo"): 404,
+    # Mf-769p: the acknowledgement trio. The two id-routes answer the honest 404 for
+    # an id no operation has; the bulk route takes no id, so an empty id list is a
+    # 200 with three empty lists.
+    ("POST", "/operations/acknowledge"): 200,
+    ("POST", "/operations/{operation_id}/acknowledge"): 404,
+    ("POST", "/operations/{operation_id}/unacknowledge"): 404,
 }
 
 
@@ -1605,7 +1638,7 @@ def test_a_route_declared_on_the_app_instead_of_a_router_is_caught() -> None:
 
 
 def test_the_matrix_is_the_documented_size() -> None:
-    """The matrix is pinned at 109 routes - 11 public / 41 read / 25 contribute / 12 write / 20 admin.
+    """The matrix is pinned at 112 routes - 11 public / 41 read / 28 contribute / 12 write / 20 admin.
 
     A new route means updating this pin and docs/PERMISSIONS.md together. The
     per-level counts are pinned as well as the total on purpose: a route that
@@ -1648,19 +1681,24 @@ def test_the_matrix_is_the_documented_size() -> None:
     other). So the total rose 101 -> 108, read 38 -> 40, contribute 22 -> 25 and
     admin 18 -> 20. Mf-qkkg adds one read, GET /curator/vocabulary/proposals, so
     108 -> 109 and read 40 -> 41: the panel asks what the two names are and what a
-    merge would move, and it writes nothing.
+    merge would move, and it writes nothing. Mf-769p adds the acknowledgement
+    trio - the bulk route plus the single-row acknowledge and unacknowledge - all
+    three CONTRIBUTE with no workflow escalation, because acknowledging removes
+    nothing and touches only the ledger row's two stamps. So the total rose
+    109 -> 112 and contribute 25 -> 28.
     """
     counts = {
         level: len(keys_at(level))
         for level in (permissions.PUBLIC, permissions.READ, permissions.CONTRIBUTE, permissions.WRITE, permissions.ADMIN)
     }
-    # Mf-im8f adds the vocabulary queue and the tunables, and Mf-qkkg its proposals
-    # read: the split is spelled out below rather than guessed at.
-    assert len(permissions.ROUTE_PERMISSIONS) == 109, counts
+    # Mf-im8f adds the vocabulary queue and the tunables, Mf-qkkg its proposals
+    # read and Mf-769p the acknowledgement trio: the split is spelled out below
+    # rather than guessed at.
+    assert len(permissions.ROUTE_PERMISSIONS) == 112, counts
     assert counts == {
         permissions.PUBLIC: 11,
         permissions.READ: 41,
-        permissions.CONTRIBUTE: 25,
+        permissions.CONTRIBUTE: 28,
         permissions.WRITE: 12,
         permissions.ADMIN: 20,
     }, counts
