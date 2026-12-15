@@ -652,6 +652,7 @@ def call_curator_tunables_write(client: TestClient, headers: dict[str, str], ids
             "placement_creator_corroboration": 3,
             "proposal_dominance_threshold": 0.75,
             "placement_maker_pdf_pages": 48,
+            "placement_container_min_children": 5,
         },
         headers=headers,
     )

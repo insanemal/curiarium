@@ -217,7 +217,7 @@ def test_the_queue_sends_the_annotation_parts(client: TestClient) -> None:
 def test_the_synthetic_tree_collapses_eleven_runs_to_five_names(isolated: Path) -> None:
     """The measurement, as an executable gate rather than an anecdote.
 
-    The tree: five drop families x three drops, under `import/` -
+    The tree: five drop families x three drops, under `Kestrel Vault/` -
     `Grimhollow Forge - Dragon Rider 1..3`, `Kestrel Works - Lantern 1..3`,
     `Grimhollow Terrain 1..3`, `MOTH Studios 1..3` and `Forge Dragon 1..3`.
     Eleven overlapping runs go in; five names come out, and the ORDER is the ranking:
@@ -225,10 +225,14 @@ def test_the_synthetic_tree_collapses_eleven_runs_to_five_names(isolated: Path) 
     `Forge Dragon` at +1 because its signpost only STARTS the run, and
     `Grimhollow Terrain` at -3 because it ends in a part word.
 
+    The parent is an INVENTED name: `Mf-y6hs`'s queue-only `MAKER_APP_OWNED` refuses to
+    propose from `import/`, so a fixture seeded there would come back empty for a
+    reason that has nothing to do with the ranking this test is about.
+
     Mutation: propose `candidates` and the queue shows eleven rows for five names,
     four of which are substrings of the others.
     """
-    _write_drops(isolated / "import", [
+    _write_drops(isolated / "Kestrel Vault", [
         f"Grimhollow Forge - Dragon Rider {index}" for index in (1, 2, 3)
     ] + [
         f"Kestrel Works - Lantern {index}" for index in (1, 2, 3)

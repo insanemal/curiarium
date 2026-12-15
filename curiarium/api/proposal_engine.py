@@ -224,7 +224,7 @@ EMPTY_VOCABULARY = LibraryVocabulary()
 
 @dataclass(frozen=True)
 class PlacementTunables:
-    """The four numbers the ONE library's operator may move, as arguments.
+    """The five numbers the ONE library's operator may move, as arguments.
 
     Thresholds tuned on one mount are DEFAULTS, not laws, so they are settings with
     evidence printed beside them and they reach the engine as arguments. `The
@@ -234,12 +234,25 @@ class PlacementTunables:
     fact has to be re-derived and no archive re-peeked. `maker_pdf_pages` decides
     WHAT IS READ, so it rides the peek axis instead - raising it re-peeks (budgeted
     and resumable), which is the only way the number can ever have an effect.
+
+    `container_min_children` is the fifth number and a THIRD kind of input
+    (`Mf-y6hs`): it decides which folders the SUGGESTION QUEUE may propose as a
+    container of drop folders, so it changes the next `suggest()`/rebuild and NOT a
+    single placement decision. That is why it enters no stamp and no `revision()` -
+    it is deliberately absent from `placement_tables()`, `rule_set_tables()`,
+    `curator_surface()`, `doc_reader_surface()` and `_revision_payload()`, and the
+    decide-time numbers stay at three.
     """
 
     min_siblings: int = 3
     creator_corroboration: int = 3
     dominance_threshold: float = 0.75
     maker_pdf_pages: int = 48
+    # The measured default is 5, not the ticket's 8: the owner's own library holds a
+    # folder with EXACTLY FIVE model-bearing child folders, so a floor of 8 cannot
+    # admit the case the rule exists for. The admit test is INCLUSIVE
+    # (`child_count >= container_min_children`), so five children admit at five.
+    container_min_children: int = 5
 
     def effective(self) -> "PlacementTunables":
         """This object with every value forced into its legal range.
@@ -249,12 +262,17 @@ class PlacementTunables:
         cannot decide on an absurd number even if the door above it forgot to
         validate. The settings door validates as well, on write - this is the belt
         to that braces, not a replacement for it.
+
+        `container_min_children` clamps at 2 rather than 1: one model-bearing child
+        folder is one drop, and a floor of 1 would let every folder in the library
+        be a container.
         """
         return PlacementTunables(
             min_siblings=max(1, int(self.min_siblings)),
             creator_corroboration=max(1, int(self.creator_corroboration)),
             dominance_threshold=min(0.99, max(0.01, float(self.dominance_threshold))),
             maker_pdf_pages=max(1, int(self.maker_pdf_pages)),
+            container_min_children=max(2, int(self.container_min_children)),
         )
 
 
@@ -3817,6 +3835,13 @@ PLACEMENT_ARCHIVE_SPILL_MAX = 64 * 1024 * 1024
 # `f"{CURATOR_VERSION}:{PLACEMENT_RULE_SET_STAMP}"`: that stamp is a digest of the
 # tables and this fix touches no table, so a code-only rule change is exactly the
 # case the two numbers together have to catch.
+#
+# `Mf-y6hs` adds a FIFTH tunable (`container_min_children`) and moves NO pin: the
+# number decides which folders the SUGGESTION QUEUE may propose as a container, so it
+# changes the next `suggest()`/rebuild and no placement decision at all. It is
+# therefore absent from `placement_tables()`, `rule_set_tables()`, this surface and
+# `vocabulary_service._revision_payload()` - the decide-time numbers stay at three,
+# and a new key here or there would make the pins below move for a queue setting.
 CURATOR_VERSION = 6
 DOC_READER_VERSION = 2
 CURATOR_SURFACE_PINS = {
@@ -4085,11 +4110,49 @@ def maker_tokens(name: str) -> List[dict]:
 #: complaint is that noise at the TOP of a list is worse than a shorter list.
 MAKER_QUALIFIER_TOKENS = frozenset({"ii", "iii", "iv", "left", "right", "v1", "v2"})
 
+#: Directory names that are the APP's OWN areas, for the SUGGESTION QUEUE only.
+#:
+#: A superset of `APP_OWNED` (which is a PLACEMENT table and is read by the walk
+#: itself) plus `library_scan.RESERVED_DIRS` and the staging names a library grows
+#: on its own: `bundles`, `import`, `_source`, `unsorted`. `import` is the live
+#: mount's landing zone and the one name the 2026-12-15 regression proposed from.
+#:
+#: This is NOT `APP_OWNED` and must never be merged into it: `APP_OWNED` is in
+#: `rule_set_tables()` (so widening it moves `RULE_SET_STAMP`) and is read by
+#: `vocabulary_service._place_visible`/`_place_coverable` (so a name added there
+#: stops being a level the walk covers, and the rebuild would SKIP a stale row under
+#: it instead of deleting it). `import` therefore stays visible and coverable - a
+#: placement question - while the queue declines to propose a maker from inside it.
+#: Casefolded, because the check is made against a full library-relative path.
+MAKER_APP_OWNED = frozenset({
+    "thumbs", ".incoming", ".trash", "recovered", ".snapshots",
+    "bundles", "import", "_source", "unsorted",
+})
+
+#: The words that name a CATEGORY rather than a maker, and the one phrase that does
+#: the same. A run CARRYING one is refused hard by the queue (dropped, not merely
+#: ranked low) - the widened negative lexicon above only LOWERS the rank of a mixed
+#: run, because `suggestion_gate`'s part-word rule fires only when EVERY token is a
+#: negative one, which `Misc Creatures` and `Themed Latches` are not. `unknown
+#: origin` is a phrase, so no single-token table can state it; a leading `themed <x>`
+#: is already covered by the `themed` token.
+#:
+#: Queue-only, like `MAKER_APP_OWNED`: neither list is in `MAKER_STOPWORDS`, so
+#: neither reaches `_maker_token_ok` -> `_sibling_run` -> placement, and neither is
+#: in `placement_tables()` or `rule_set_tables()`.
+MAKER_CATEGORY_TOKENS = frozenset({
+    "themes", "themed", "modifications", "papercraft", "appendix", "misc",
+})
+MAKER_CATEGORY_PHRASES: Tuple[Tuple[str, ...], ...] = (("unknown", "origin"),)
+
 #: The reason codes `suggestion_refusal()` and `suggestion_gate()` return, in the
 #: order they are asked, so two reports of the same name cannot disagree about
 #: which gate killed it. `part-words` is the one SILENT drop (the ticket: "a
 #: component and is dropped silently (not queued for rejection)") - it is
 #: recorded in the ledger the CLI prints and added to no list anywhere.
+#: `category-word`/`category-phrase` (`Mf-y6hs`) are asked after `part-words` and
+#: before `no-vendor-prefix`: a category word is a POSITIVE reason the run is not a
+#: name, so it must not be reported as the weaker "the name has no vendor prefix".
 SUGGESTION_GATES = (
     "no-token-window",
     "numeric-token",
@@ -4097,8 +4160,36 @@ SUGGESTION_GATES = (
     "single-letter",
     "bare-qualifier",
     "part-words",
+    "category-word",
+    "category-phrase",
     "no-vendor-prefix",
 )
+
+
+def _category_phrase(tokens: Sequence[str]) -> bool:
+    """Whether a folded token list carries one of `MAKER_CATEGORY_PHRASES`."""
+    for phrase in MAKER_CATEGORY_PHRASES:
+        size = len(phrase)
+        if not size:
+            continue
+        for index in range(len(tokens) - size + 1):
+            if tuple(tokens[index:index + size]) == phrase:
+                return True
+    return False
+
+
+def _maker_path_refused(entry_path: str, scope: str = "") -> bool:
+    """Whether a FULL library-relative path sits inside a `MAKER_APP_OWNED` area.
+
+    The FULL path, not the walk-relative one, and that is the whole point: a scoped
+    run (`scope="import"`) strips the scope prefix off every level path, so an
+    entry inside the staging belt would read as `OutOfMarbles` and be proposed from
+    a folder the queue must not mine. Asked of the scope prefix PLUS the entry.
+    """
+    full = "/".join(part for part in (scope.strip("/"), entry_path) if part)
+    return any(
+        part.casefold() in MAKER_APP_OWNED for part in full.split("/") if part
+    )
 
 
 def _entry_run_name(entry: dict) -> str:
@@ -4152,6 +4243,10 @@ def suggestion_refusal(name: str, signposts=None) -> Optional[str]:
         return "bare-qualifier"
     if all(token in resolved.negative for token in folded):
         return "part-words"
+    if any(token in MAKER_CATEGORY_TOKENS for token in folded):
+        return "category-word"
+    if _category_phrase(folded):
+        return "category-phrase"
     if vendor_prefix(name) is None:
         return "no-vendor-prefix"
     return None
@@ -4189,6 +4284,10 @@ def suggestion_gate(runs: Sequence[dict], signposts=None) -> Tuple[List[dict], L
             reason = "bare-qualifier"
         if reason is None and tokens and all(token in resolved.negative for token in tokens):
             reason = "part-words"
+        if reason is None and any(token in MAKER_CATEGORY_TOKENS for token in tokens):
+            reason = "category-word"
+        if reason is None and _category_phrase(tokens):
+            reason = "category-phrase"
         if reason is None:
             kept.append(run)
             continue
@@ -4196,42 +4295,52 @@ def suggestion_gate(runs: Sequence[dict], signposts=None) -> Tuple[List[dict], L
     return kept, refused
 
 
-def _strict_ancestors(path: str) -> List[str]:
-    """Every proper ancestor of a walk-relative path, shallowest first."""
-    parts = [part for part in (path or "").split("/") if part]
-    return ["/".join(parts[:index]) for index in range(1, len(parts))]
-
-
 def suggestion_admission(entry_path: str, projects) -> Optional[str]:
     """Which project-scope tier admits one ENTRY, or `None` when none does.
 
-    Admission is per ENTRY, and the three answers are the ticket's A(2)/(3):
+    Admission is per ENTRY. `Mf-994l` answered three things here and `Mf-y6hs`
+    retires one of them: the `ancestor` answer - "the entry is a STRICT ancestor of
+    at least one project root" - is GONE, because a folder above the projects is a
+    container at best and a coincidence at worst, and the rule that admitted it
+    single-handedly proposed `marble machine` and `xbox360 shell` from a folder
+    that merely held a project. What is left:
 
     * `"tree"` - the entry IS a project root;
-    * `"ancestor"` - the entry is a STRICT ancestor of at least one project root
-      and is not itself one. This is the vendor-folder case and the reason
-      can be proposed from a SINGLE witness at all;
-    * `None` - anything else, including every entry strictly INSIDE a project
-      root. A name in a project's own subtree is a component of that project
-      (`Hand L`, `Hand R`), and a level that holds no project at all is not
-      evidence of a maker either.
+    * `None` - anything else, including every entry strictly INSIDE a project root
+      (`_inside_project()` is the predicate for that case, and `_suggested_entry()`
+      is where it refuses). A name in a project's own subtree is a component of
+      that project (`Hand L`, `Hand R`).
+
+    A container of drop folders is now admitted by `container_counts()` instead, and
+    a document that names a name is evaluated BEFORE any scope refusal, so retiring
+    this answer loses no name it should have kept.
 
     `projects` is `None` when the caller knows no topology - a bare
-    `maker_vocabulary()` call, a fresh install, the engine's own unit tests -
-    and then admission is OFF and every entry may be proposed, exactly as
-    before this ticket. That is a SEPARATE switch from the token gates above,
-    which always run.
+    `maker_vocabulary()` call, a fresh install, the engine's own unit tests - and
+    then admission is OFF and every entry may be proposed, exactly as before this
+    ticket. That is a SEPARATE switch from the token gates above, which always run.
     """
     if projects is None:
         return "tree"
     roots = {root for root in projects if root}
     if entry_path in roots:
         return "tree"
-    if any(entry_path.startswith(root + "/") for root in roots):
-        return None
-    if any(root.startswith(entry_path + "/") for root in roots):
-        return "ancestor"
     return None
+
+
+def _inside_project(entry_path: str, projects) -> bool:
+    """True when a walk-relative entry is STRICTLY INSIDE one project root.
+
+    The other half of `suggestion_admission()`: that one answers whether an entry
+    IS a project, this one whether it is a COMPONENT of one. A project's own subtree
+    holds hands, lids and bases, so nothing inside it is proposed - unless a document
+    that ADMITS a name says otherwise, which `_suggested_entry()` checks first.
+    """
+    if projects is None or not entry_path:
+        return False
+    return any(
+        entry_path.startswith(root + "/") for root in projects if root
+    )
 
 
 def _compact(value: str) -> str:
@@ -4482,14 +4591,88 @@ def _twin_archive(entry: dict, directory_names: AbstractSet[str]) -> bool:
 # now fires: `suggest()` passes the document statements the cached fact bags hold
 # (`document_statements`), so a maker a PDF names outranks one the tree merely
 # repeats - which is what puts a document-named vendor in the list at all.
-# `ancestor` next (a vendor folder ABOVE the projects it holds), then `sibling` (two
-# project names sharing the run), then `tree` (the entry IS one project). `name` is
-# the no-topology answer - a bare `maker_vocabulary()` call, a fresh install - and
-# it ranks exactly where `tree` did before this ticket, so no caller that knows no
-# projects sees a reordering.  `tests/test_maker_signposts.py::
+# `container` next: a folder whose immediate child folders each hold registered
+# models is a maker's catalogue, and `Mf-y6hs` REPLACES the retired `ancestor` tier
+# with it (a vendor folder above the projects it holds was the rule that proposed
+# `marble machine` and `xbox360 shell` from a folder that merely held a project).
+# Then `sibling` (two project names sharing the run), then `tree` (the entry IS one
+# project). `name` is the no-topology answer - a bare `maker_vocabulary()` call, a
+# fresh install - and it ranks exactly where `tree` did before this ticket, so no
+# caller that knows no projects sees a reordering.  `tests/test_maker_signposts.py::
 # test_a_documented_name_outranks_a_signposted_one` is what keeps the first tier
 # honest.
-_SUGGESTION_TIER = {"documented": 0, "ancestor": 1, "sibling": 2, "tree": 3, "name": 3}
+_SUGGESTION_TIER = {"documented": 0, "container": 1, "sibling": 2, "tree": 3, "name": 3}
+
+
+def container_counts(model_paths: Iterable[str]) -> Dict[str, int]:
+    """A container's score: how many immediate child FOLDERS hold a registered model.
+
+    Pure, and the ONE arithmetic both doors to the queue share: `suggest()` feeds it
+    the managed model paths `vocabulary_service._cached_tree()` read out of the
+    database, and the CLI's `--root` mode feeds it `scan_model_paths()`'s disk walk.
+    A registered model is a row in `asset` with `storage_path IS NOT NULL AND
+    source_path IS NULL` - the walk's managed-content predicate, with NO suffix
+    filter - so this function adds none either.
+
+    The COUNT is of child folders, never of models: `Arid Hills Gaming` holds five
+    immediate child folders each of which holds at least one model somewhere below
+    it, which is what makes it a container at the measured floor of 5. A model
+    sitting DIRECTLY in the folder scores nothing - the rule is about a catalogue of
+    drop folders, not about a folder with files in it.
+
+    Every proper ancestor directory of a model scores one for its own parent, at ANY
+    depth, so a child folder may lie BELOW the walk and a model may lie deeper
+    still: the walk's depth bound bounds the CANDIDATES, never the evidence. A
+    candidate key is a directory at `PLACEMENT_SCAN_DEPTH` or above, and the library
+    root (`""`) is never a key because the root is not a walk entry and can never be
+    proposed. Hidden and `APP_OWNED` segments are skipped exactly as
+    `_place_visible()` skips them, so a model inside `thumbs` or `.trash` is not
+    evidence of a container.
+    """
+    children: Dict[str, set] = {}
+    for path in model_paths:
+        cleaned = (path or "").strip("/")
+        parts = [part for part in cleaned.split("/") if part]
+        if not parts:
+            continue
+        if any(part.startswith(".") or part in APP_OWNED for part in parts):
+            continue
+        for size in range(1, len(parts)):
+            parent = "/".join(parts[:size - 1])
+            if not parent:
+                continue
+            if parent.count("/") + 1 > PLACEMENT_SCAN_DEPTH:
+                continue
+            children.setdefault(parent, set()).add("/".join(parts[:size]))
+    return {parent: len(kids) for parent, kids in sorted(children.items())}
+
+
+def scan_model_paths(root: str) -> List[str]:
+    """Every visible FILE path under `root`, relative to it, sorted.
+
+    The DISK door onto `container_counts()` for the CLI's `--root` mode, which walks
+    a real tree with no database to ask. It applies the same visibility rule as the
+    cached walk (`read_dir` skips hidden names and `APP_OWNED` directories) and NO
+    suffix filter, because the cached side's managed-content predicate has none
+    either: two doors that disagreed about what a model IS would disagree about
+    which folders are containers, and agreement is the whole reason the harness
+    exists.
+
+    Unbounded in depth on purpose: a container's children and models may lie below
+    `PLACEMENT_SCAN_DEPTH`, and `container_counts()` is what bounds the CANDIDATES.
+    Read-only, nothing opened, symbolic links not followed.
+    """
+    paths: List[str] = []
+    stack: List[Tuple[str, str]] = [("", root)]
+    while stack:
+        rel, absolute = stack.pop()
+        files, dirs = read_dir(absolute)
+        for entry in files:
+            paths.append(entry.name if not rel else f"{rel}/{entry.name}")
+        for name in dirs:
+            stack.append((name if not rel else f"{rel}/{name}", os.path.join(absolute, name)))
+    paths.sort()
+    return paths
 
 
 def _suggested_canonical(spellings: Dict[str, int]) -> str:
@@ -4561,7 +4744,20 @@ def _sibling_counts(project_roots: AbstractSet[str], signposts) -> Dict[str, int
 def _project_tier(
     entry_path: str, project_roots: Optional[AbstractSet[str]]
 ) -> Tuple[Optional[str], int]:
-    """The admission tier for one entry and how many project roots stand behind it."""
+    """The PROJECT-SCOPE answer for one entry, and how many project roots stand behind it.
+
+    `tree` for an entry that IS a project root (one root behind it) and `name` for a
+    bare walk, which is the no-topology answer. `None` for everything else, including
+    the two cases that have their own admission now: a folder strictly inside a
+    project (refused, see `_inside_project()`) and a container of drop folders
+    (`container_counts()`).
+
+    A bare walk (`projects is None`) is NOT an admission answer by itself: `_suggested_entry()`
+    answers `name` for everything it proposes EXCEPT a container, which is admitted as
+    `container` by its model-bearing child count - a folder's topology is not a claim
+    about which projects exist, so a fresh install keeps its whole queue rather than
+    losing it to a rule about project scopes.
+    """
     tier = suggestion_admission(entry_path, project_roots)
     if tier is None:
         return None, 0
@@ -4571,9 +4767,7 @@ def _project_tier(
         # tier ranks where `tree` does (`_SUGGESTION_TIER`), so a fresh install keeps
         # exactly the order it had before this ticket.
         return "name", 0
-    if tier == "tree":
-        return "tree", 1
-    return "ancestor", sum(1 for root in project_roots if root.startswith(entry_path + "/"))
+    return "tree", 1
 
 
 def _suggested_entry(
@@ -4582,17 +4776,41 @@ def _suggested_entry(
     *,
     project_roots: Optional[AbstractSet[str]],
     sibling_counts: Mapping[str, int],
+    containers: Optional[Mapping[str, int]] = None,
+    container_floor: int = DEFAULT_TUNABLES.container_min_children,
+    scope: str = "",
     signposts,
     statements: Sequence[dict],
 ) -> Optional[dict]:
     """What ONE entry is allowed to witness on the suggestion half, or `None`.
 
-    The single place the three new rules meet, so the scan, `explain_suggestion()`
-    and the CLI cannot disagree about a name: admission by project scope
-    (`suggestion_admission`), the token-shape gates (`suggestion_gate`) and the
-    document statements the cached facts state. Everything it decides is returned,
+    The single place every queue rule meets, so the scan, `explain_suggestion()`
+    and the CLI cannot disagree about a name: the queue-only app-owned refusal, the
+    token-shape gates (`suggestion_gate`), the document statements the cached facts
+    state, PROJECT-SCOPE admission (`suggestion_admission`/`_inside_project`) and
+    CONTAINER admission (`container_counts`). Everything it decides is returned,
     never appended to a shared structure, because the caller still has to do the
     floor and twin accounting over the whole level.
+
+    The order is part of the answer, and each step is where it is because the one
+    after it needs what it decided:
+
+    (a) `MAKER_APP_OWNED` refuses the entry outright, on its FULL library-relative
+        path (`scope` + `entry_path`) - a scoped run strips the prefix off every
+        level path, so the app's own belt would otherwise read as ordinary folders;
+    (b) the token gates, the best run and the canonical spelling;
+    (c) the DOCUMENTS (`_documented_for`) and whether any of them ADMITS a name -
+        evaluated BEFORE any scope refusal, because retiring the `ancestor` tier
+        would otherwise kill a document-only name that sits above the projects;
+    (d) the SCOPE: a project root is `tree` (or `sibling`), an entry strictly INSIDE
+        a project is refused unless a document admits it, a container at or above
+        `container_min_children` model-bearing child folders is `container` (with
+        `behind` its child count), a document-admitted entry outside any scope is
+        `documented`, and a bare walk (`projects is None`) answers `name` for
+        everything EXCEPT a container, which is admitted as `container` by the same
+        child count - the container tier is a folder-TOPOLOGY admission, so a library
+        that names no project must not lose its queue to the project-scope rule;
+    (e) documents present -> the tier is `documented`.
 
     The canonical spelling is `vendor_prefix()`, NOT the best run's display: a
     container called `Vendor Name Here` ranks `Vendor Name` as its best two-token run
@@ -4600,21 +4818,12 @@ def _suggested_entry(
     company name.
     """
     entry_path = entry["name"] if level_path in ("", ".") else f"{level_path}/{entry['name']}"
-    tier, projects_behind = _project_tier(entry_path, project_roots)
-    if tier is None:
+    # (a) a queue-only refusal, and it comes before everything else: an entry inside
+    # the app's own belt is not evidence about anything, whatever its name spells.
+    if _maker_path_refused(entry_path, scope):
         return None
     name = _entry_run_name(entry)
-    if tier == "ancestor":
-        # A level the library OWNS, or one the scan itself treats as a container, is
-        # not a vendor folder: `thumbs`, the app's own roots, the `import` belt and a
-        # site folder are structures, and naming one would file projects under
-        # `thumbs`.
-        if (
-            entry["name"] in APP_OWNED
-            or name.casefold() in SITE_FOLDERS
-            or _vendor_key(name) in {_vendor_key(value) for value in PLACEMENT_SPLIT_CONTAINERS}
-        ):
-            return None
+    # (b) the token gates, the best run and the canonical spelling.
     kept, _refused = suggestion_gate(maker_tokens(name), signposts)
     prefix = vendor_prefix(name)
     prefix_key = _vendor_key(prefix) if prefix else ""
@@ -4632,19 +4841,62 @@ def _suggested_entry(
     if best is None:
         return None
     canonical = prefix if chosen is not None else best["display"]
+    # (c) the documents, BEFORE any scope refusal: a handle a PDF states ADMITS its
+    # name outright, and that admission is checked before the scope can refuse it.
     documents = _documented_for(best["key"], statements) or _documented_for(canonical, statements)
-    if tier == "tree" and project_roots is not None:
-        if sibling_counts.get(best["key"], 0) >= 2:
-            tier = "sibling"
+    document_admits = any(item.get("admits") for item in documents)
+    # (d) the scope, and the container that replaced the retired `ancestor` tier.
+    tier, projects_behind = _project_tier(entry_path, project_roots)
+    child_count = int((containers or {}).get(entry_path, 0) or 0)
+    # A container is admitted by its FOLDER TOPOLOGY (N model-bearing immediate child
+    # folders), not by which projects the library names, so this is read in the bare
+    # walk too: a fresh install has no project rows at all, and losing its whole queue
+    # to a rule about project scopes would be the scope rule outranking the evidence.
+    container_admitted = (
+        entry.get("kind") == "dir"
+        and child_count >= container_floor
+        and name.casefold() not in SITE_FOLDERS
+        and _vendor_key(name) not in {_vendor_key(value) for value in PLACEMENT_SPLIT_CONTAINERS}
+    )
+    behind = projects_behind
+    if project_roots is None:
+        if container_admitted:
+            tier = "container"
+            behind = child_count
+    else:
+        if tier == "tree":
+            if sibling_counts.get(best["key"], 0) >= 2:
+                tier = "sibling"
+        elif _inside_project(entry_path, project_roots):
+            # A component of a project, unless a document ADMITS the name: `Hand L` is
+            # not a maker, and a document that says otherwise is the operator's own
+            # evidence and outranks the scope.
+            if not document_admits:
+                return None
+            tier = "documented"
+        elif container_admitted:
+            tier = "container"
+            behind = child_count
+        elif document_admits:
+            tier = "documented"
+        else:
+            # Neither a project, nor inside one with a document behind it, nor a
+            # container, nor admitted by a document: a level that holds no project at
+            # all is not evidence of a maker either.
+            return None
+    # (e) a document naming the run makes the tier `documented`, admits or not; only
+    # an ADMITTING document (`admits`) bypasses the floor with it.
     return {
         "key": best["key"],
         "display": best["display"],
         "canonical": canonical,
         "best": best,
         "tier": "documented" if documents else tier,
-        "behind": max(projects_behind, sibling_counts.get(best["key"], 0)),
+        "behind": behind if tier == "container" else max(
+            behind, sibling_counts.get(best["key"], 0)
+        ),
         "documents": documents,
-        "bypass": tier == "ancestor" or any(item.get("admits") for item in documents),
+        "bypass": container_admitted or document_admits,
     }
 
 
@@ -4654,6 +4906,8 @@ def maker_vocabulary_groups(
     documented: frozenset = frozenset(),
     projects: Optional[AbstractSet[str]] = None,
     statements: Sequence[dict] = (),
+    containers: Optional[Mapping[str, int]] = None,
+    scope: str = "",
     tunables: PlacementTunables = DEFAULT_TUNABLES,
     signposts: Optional[maker_signposts.Signposts] = None,
 ) -> Dict[str, object]:
@@ -4681,14 +4935,24 @@ def maker_vocabulary_groups(
     PROJECT-SOURCE admission and nothing else - the token gates are name rules and
     always run.
 
+    `containers` is `container_counts()`'s map, `{directory: model-bearing child
+    folders}`, and `scope` is the library-relative prefix the walk was scoped to. Both
+    are QUEUE-ONLY inputs: `containers` admits a folder by its child count (the tier
+    `Mf-y6hs` puts in place of the retired `ancestor` one) and `scope` lets the
+    app-owned refusal be asked on the FULL library-relative path rather than the
+    scope-stripped one. Neither can touch `groups` - it is built from `per_level`
+    above and this loop never reads `containers` or `scope` for it.
+
     `tunables.effective()` runs ONCE, here, and the clamped object and its floor ride
     the accumulator: a resolve that re-clamped its own argument would let the two
-    halves disagree about the floor the records were built with.
+    halves disagree about the floor the records were built with. The container floor
+    is carried the same way, and only the SUGGESTED half reads it.
     """
     effective = tunables.effective()
     floor = effective.min_siblings
     resolved_signposts = maker_signposts.DEFAULT_SIGNPOSTS if signposts is None else signposts
     project_roots = None if projects is None else frozenset(projects)
+    container_map: Mapping[str, int] = containers if containers is not None else {}
     sibling_counts = _sibling_counts(project_roots or frozenset(), resolved_signposts)
     groups: Dict[str, Dict[str, dict]] = {}
     twins_ignored: Dict[str, int] = {}
@@ -4711,6 +4975,9 @@ def maker_vocabulary_groups(
             admitted = _suggested_entry(
                 entry, level["path"],
                 project_roots=project_roots, sibling_counts=sibling_counts,
+                containers=container_map,
+                container_floor=effective.container_min_children,
+                scope=scope,
                 signposts=resolved_signposts, statements=statements,
             )
             if admitted is not None:
@@ -4767,11 +5034,11 @@ def maker_vocabulary_groups(
         # The SAME floor and twin accounting for the collapsed view, in a separate loop
         # so the two accumulators cannot touch: `makers`/`candidates` must stay
         # byte-identical or `placement()` moves a file. A run admitted by a DOCUMENT or
-        # by the ANCESTOR tier keeps its witnesses below the floor, because the floor
-        # exists to keep a COINCIDENCE out and a document or a vendor folder above five
-        # projects is not a coincidence, and the ancestor tier's acceptance case has
-        # exactly ONE witness. `sibling` deliberately does NOT bypass it: two project
-        # names are two witnesses.
+        # by a CONTAINER keeps its witnesses below the floor, because the floor exists
+        # to keep a COINCIDENCE out, and a document a PDF states or a folder holding N
+        # model-bearing child folders is not a coincidence. `sibling` and `tree`
+        # deliberately do NOT bypass it: two project names are two witnesses, and one
+        # project is one.
         for key, slot in suggested_here.items():
             if slot["count"] < floor and not slot["bypass"] and key not in documented:
                 continue
@@ -4993,6 +5260,8 @@ def maker_vocabulary(
     documented: frozenset = frozenset(),
     projects: Optional[AbstractSet[str]] = None,
     statements: Sequence[dict] = (),
+    containers: Optional[Mapping[str, int]] = None,
+    scope: str = "",
     library: LibraryVocabulary = EMPTY_VOCABULARY,
     tunables: PlacementTunables = DEFAULT_TUNABLES,
     signposts: Optional[maker_signposts.Signposts] = None,
@@ -5045,34 +5314,37 @@ def maker_vocabulary(
     `_container_half`/`placement()` start reading a scored list; collapse in FOLD space
     and a placement key gains a `1 -> l` fold the folder tree does not have.
 
-    `projects` and `statements` are `Mf-994l`'s two new inputs and they reach the
-    SUGGESTION half only. `projects` is the set of walk-relative PROJECT ROOTS (or
-    `None` when the caller knows no topology): an entry strictly inside one is a
-    component and is not proposed, an entry that IS one is the `tree` tier, and an
-    entry that is a STRICT ANCESTOR of one is the `ancestor` tier - the vendor folder
-    above its drops, which is the only rule that can find a maker whose drops share no
-    token with each other. `statements` is what
-    `document_statements()` read out of cached facts: it makes a name `documented`,
-    adds the document to its evidence, and lets a HANDLE bypass the floor, while a
-    bare `creator` only corroborates. Both default to the no-topology answer, so every
-    existing caller keeps its old contract, and neither can change `makers` or
+    `projects`, `statements`, `containers` and `scope` are the SUGGESTION half's
+    inputs and reach nothing else. `projects` is the set of walk-relative PROJECT
+    ROOTS (or `None` when the caller knows no topology): an entry strictly inside one
+    is a component and is not proposed, an entry that IS one is the `tree` tier.
+    `statements` is what `document_statements()` read out of cached facts: it makes a
+    name `documented`, adds the document to its evidence, and lets a HANDLE bypass the
+    floor, while a bare `creator` only corroborates. `containers` is
+    `container_counts()`'s map - a folder whose immediate child folders each hold a
+    registered model is proposed at the `container` tier, which `Mf-y6hs` puts in
+    place of the retired `ancestor` tier. `scope` is the library-relative prefix a
+    scoped run walked, read only so the queue-only `MAKER_APP_OWNED` refusal can be
+    asked on the full path. All four default to the no-topology answer, so every
+    existing caller keeps its old contract, and none can change `makers` or
     `candidates` - `test_placement_policy.py` asserts that equality directly.
 
     Every suggestion is a run this tree SHOWED, under the spelling the tree used.
     Record fields are `canonical`, `count`, `twins_ignored`, `where`, `tier`
-    (`documented`/`ancestor`/`sibling`/`tree`), `source` (which rule admitted it, for
-    the row's own sentence), `projects` (how many project roots stand behind it),
-    `documents` (the cached document statements that name it), `signpost` (the
-    annotation PARTS, never a sentence), `evidence`, `vendor_keys` (the fold-space keys
-    this record collapsed) and `spellings` (spelling -> witness count, summed across
-    the group). A run the caller's `documented` set names is kept below the floor - one
-    of the two things a document buys here, the other being its tier - because the
-    floor keeps a COINCIDENCE out and a document is not one.
+    (`documented`/`container`/`sibling`/`tree`/`name`), `source` (which rule admitted
+    it, for the row's own sentence), `projects` (how many project roots - or, for a
+    container, model-bearing child folders - stand behind it), `documents` (the
+    cached document statements that name it), `signpost` (the annotation PARTS, never
+    a sentence), `evidence`, `vendor_keys` (the fold-space keys this record collapsed)
+    and `spellings` (spelling -> witness count, summed across the group). A run the
+    caller's `documented` set names is kept below the floor - one of the two things a
+    document buys here, the other being its tier - because the floor keeps a
+    COINCIDENCE out and a document is not one.
     """
     return maker_vocabulary_resolve(
         maker_vocabulary_groups(
             levels, documented=documented, projects=projects, statements=statements,
-            tunables=tunables, signposts=signposts,
+            containers=containers, scope=scope, tunables=tunables, signposts=signposts,
         ),
         documented=documented,
         library=library,
@@ -5130,10 +5402,14 @@ def suggestion_evidence(record: dict) -> List[dict]:
     the queue merges on `(kind, where)`, which is what stops them duplicating a place
     on the first run after an upgrade.
 
-    The ticket's D is the requirement: "an ancestor folder of 3 projects" vs "a
+    The ticket's D is the requirement: "a container of 3 drop folders" vs "a
     document: terms.pdf p2" vs "2 project names share this". The operator's judgement
     is the only backstop there is, and it cannot judge a row that does not say where
-    it came from.
+    it came from. `source` is the tier that admitted the row - `documented`,
+    `container`, `sibling`, `tree` or `name` (a row stored by an older build can still
+    say `ancestor`, which is read as the historical fact it is) - and `projects` is
+    that tier's own count: project roots for `tree`/`sibling`, model-bearing child
+    folders for `container`.
     """
     source = str(record.get("source") or record.get("tier") or "tree")
     behind = int(record.get("projects") or 0)
@@ -5184,6 +5460,8 @@ def explain_suggestion(
     projects: Optional[AbstractSet[str]] = None,
     statements: Sequence[dict] = (),
     documented: frozenset = frozenset(),
+    containers: Optional[Mapping[str, int]] = None,
+    scope: str = "",
     library: LibraryVocabulary = EMPTY_VOCABULARY,
     tunables: PlacementTunables = DEFAULT_TUNABLES,
     signposts: Optional[maker_signposts.Signposts] = None,
@@ -5197,10 +5475,14 @@ def explain_suggestion(
     changed, and the operator would have no way to tell which one lied.
 
     It answers BOTH directions. For a name that is proposed it names the tier that
-    admitted it (`ancestor`, `documented`, `sibling`, `tree`) and the documents behind
-    it. For a name that is ABSENT it names the gate that refused it - including the
-    pre-gate death the ticket's `Mountain A` needs, which happens before any gate runs
-    because `_maker_token_ok` drops the window inside `maker_tokens()`.
+    admitted it (`container`, `documented`, `sibling`, `tree`, `name`) and the
+    documents behind it. For a name that is ABSENT it names the gate that refused it -
+    including the pre-gate death the ticket's `Mountain A` needs, which happens before
+    any gate runs because `_maker_token_ok` drops the window inside `maker_tokens()`.
+
+    `containers` and `scope` are passed straight through to `_suggested_entry()` and
+    `maker_vocabulary()`: an explanation computed with a different container map
+    than the scan would be a second opinion, not a diagnostic.
 
     Returned keys: `name`, `folded`, `refusal` (the name-shape verdict),
     `entries` (one block per entry whose windows mention this name, with each window's
@@ -5209,6 +5491,8 @@ def explain_suggestion(
     queue, or None).
     """
     resolved = maker_signposts.DEFAULT_SIGNPOSTS if signposts is None else signposts
+    effective = tunables.effective()
+    container_map: Mapping[str, int] = containers if containers is not None else {}
     folded = _vendor_key(name)
     compact = _compact(name)
     project_roots = None if projects is None else frozenset(projects)
@@ -5228,12 +5512,14 @@ def explain_suggestion(
             kept, refused = suggestion_gate(runs, resolved)
             admitted = _suggested_entry(
                 entry, level["path"], project_roots=project_roots,
-                sibling_counts=sibling_counts, signposts=resolved, statements=statements,
+                sibling_counts=sibling_counts, containers=container_map,
+                container_floor=effective.container_min_children, scope=scope,
+                signposts=resolved, statements=statements,
             )
             entries.append({
                 "entry": entry_path,
                 "kind": entry["kind"],
-                "admission": tier,
+                "admission": admitted["tier"] if admitted is not None else tier,
                 "projects_behind": behind,
                 "vendor_prefix": vendor_prefix(_entry_run_name(entry)),
                 "windows": [
@@ -5249,7 +5535,8 @@ def explain_suggestion(
             })
     vocabulary = maker_vocabulary(
         levels, documented=documented, projects=projects, statements=statements,
-        library=library, tunables=tunables, signposts=signposts,
+        containers=container_map, scope=scope, library=library, tunables=tunables,
+        signposts=signposts,
     )
     record = None
     rank = None

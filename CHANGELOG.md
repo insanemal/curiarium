@@ -4,6 +4,142 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.36.0] — 2026-12-15
+
+`Mf-y6hs` — **the `ancestor` tier is retired: a folder is proposed as a maker because
+its own child folders each hold models, not because it happens to sit above a project
+— and the eight-child floor the ticket asked for is superseded by the measured five.**
+
+**The threshold deviation, recorded rather than absorbed.** The ticket asked for
+`container_min_children` default **8**. On the owner's own library that floor cannot
+admit the case the rule exists for: `Arid Hills Gaming` is a root folder with EXACTLY
+FIVE immediate child folders that each hold managed models —
+`Future_Worlds_Alien_Pod` 3, `High_Tech` 19, `Industrial` 20,
+`Kickstarter_Stretch_Goals_Part_1` 11 and `Steampunk` 22 — so at N=8 it is never
+admitted and the ticket's own acceptance (a queue of 100-200 names AND `Arid Hills
+Gaming` among them) is unsatisfiable. The ticket's own 149/80/53 container numbers do
+not reproduce either: measured on the fixture, 142 folders have at least 8
+model-bearing children and 409 have at least 5, and the real rebuilt queue at N=8
+lands around 48-52 names, below the band. The default is therefore **5**, the admit
+test is INCLUSIVE (`child_count >= container_min_children`), and the boundary is
+load-bearing: a floor of eight cannot admit the five-child folder, and exactly five
+children admits at five. This is a recorded deviation from the ticket, not a silent
+retune.
+
+**The `ancestor` tier is gone and `container` replaces it.** The queue used to propose
+any folder sitting above a project root; that is what let `marble machine`
+(`import/OutOfMarbles`) and `xbox360 shell` (`import`) be queued as makers in the
+2026-12-15 regression. `_SUGGESTION_TIER` is now `{documented: 0, container: 1,
+sibling: 2, tree: 3, name: 3}` — `ancestor` is removed — and
+`_REBUILD_TIER_ORDER` is
+`(documented, container, sibling, tree, name, unjudged)`. `suggestion_admission` no
+longer answers ancestry — it answers `'tree'` for a project root and nothing for a
+strictly-inside entry — and `_strict_ancestors` is removed from the suggestion path.
+Admission order in `_suggested_entry` is: (a) the queue-only app-owned refusal;
+(b) the token gates, best run and canonical spelling; (c) the document statements and
+`document_admits`, evaluated BEFORE any scope refusal so retiring `ancestor` cannot
+kill a document-only name above the projects; (d) the scope — project root to
+`tree`/`sibling`, strictly inside a project refused unless document-admitted, a
+container at or above the floor to `container` with `behind` its child count, a
+document-admitted entry outside scope to `documented`, and a bare walk (`projects is
+None`) to `name` except a container, which is still admitted as `container`; and (e)
+documents present to `documented`. `bypass = container_admitted or document_admits`,
+and the `min_siblings` floor is otherwise unchanged, so no tier admits on a single
+witness.
+
+**What a container IS, exactly.** Its score is the number of its IMMEDIATE child
+folders whose SUBTREE — any depth, over all visible cached paths, with hidden and
+app-owned segments excluded exactly as the placement visibility rule excludes them —
+holds at least one REGISTERED MANAGED MODEL: an `asset` row with `storage_path IS NOT
+NULL AND source_path IS NULL`, with NO suffix filter. Candidates are bounded to walk
+depth <= `PLACEMENT_SCAN_DEPTH` (3), while children and models may lie deeper than
+the walk. The engine gained two pure helpers, `container_counts(model_paths)` and
+`scan_model_paths(root)` for the CLI, and `vocabulary_service._cached_tree(session,
+scope)` was factored out of `_cached_levels` so the container map and the levels come
+from ONE read. `suggestion_evidence` writes source `container` with `projects` = the
+child count, and the web's `evidenceSourceSentence` words it "a container of N
+drop-shaped folders"; `ancestor` survives only as a LEGACY value for rows an older
+build stored.
+
+**The fifth tunable is queue-only, and the decide-time numbers stay three.**
+`PlacementTunables.container_min_children: int = 5` (`effective()` clamps `max(2,
+int(...))` — one model-bearing child is one drop, so a floor of 1 would make every
+folder a container), `CURATOR_PLACEMENT_CONTAINER_MIN_CHILDREN` default 5 in
+`config.py`, settings key `curator.placement_container_min_children`, wire field
+`placement_container_min_children` (required, `ge=2, le=100`), and a `TunableSpec`
+with minimum 2, maximum 100, integral, label "Container child folders" and an
+evidence sentence naming the measured five. It changes the next suggest/rebuild queue
+and moves NO stamp: it is deliberately absent from `placement_tables()`,
+`rule_set_tables()`, `curator_surface()`, `doc_reader_surface()` and
+`_revision_payload()`, so `vocab_revision` and `maker_revision_number()` do not move
+when it is edited.
+
+**App-owned areas are refused by the queue only, so `import` stays coverable.**
+`proposal_engine.MAKER_APP_OWNED` is a NEW casefolded, queue-only set — `thumbs`,
+`.incoming`, `.trash`, `recovered`, `.snapshots`, `bundles`, `import`, `_source`,
+`unsorted` — and any suggestion entry whose FULL library-relative path (scope prefix
+plus entry path) has a segment in it is refused. It is NOT `APP_OWNED`:
+`APP_OWNED`, `library_scan.RESERVED_DIRS`, `rule_set_tables()`, `placement_tables()`
+and the placement visibility/coverability rules are UNTOUCHED, so `import` stays
+visible and COVERABLE and the rebuild DELETES the stale rows under it instead of
+reporting them `skipped_uncovered`. Widening `APP_OWNED` would have moved
+`RULE_SET_STAMP` and left the two stale rows undeletable — that is why the set lives
+beside the suggestion gates instead.
+
+**Category words are a hard drop, not a rank penalty.** `themes`, `themed`,
+`modifications`, `papercraft`, `appendix` and `misc` joined
+`maker_signposts.MAKER_NEGATIVE_SIGNPOSTS` (queue-only: never `MAKER_STOPWORDS`,
+never in `placement_tables()`/`rule_set_tables()`), and a hard queue-only gate now
+lives in `proposal_engine.py` beside the suggestion gates: `MAKER_CATEGORY_TOKENS`
+(the six words) and `MAKER_CATEGORY_PHRASES` (`unknown origin`), with new reason
+codes `category-word` and `category-phrase` in `SUGGESTION_GATES` before
+`no-vendor-prefix`. A run carrying one is REFUSED HARD — dropped, not merely
+rank-lowered — because the negative list alone only lowers the rank of a mixed run
+(`suggestion_gate`'s part-word rule fires only when EVERY token is negative, which
+`Misc Creatures` and `Themed Latches` are not). Both tokens and phrase are
+queue-only: they never reach `_maker_token_ok` or placement.
+
+**The harness and the queue now agree.** `suggest_vocabulary.py --root` computes the
+container map exactly as `suggest()` does (`scan_model_paths` + `container_counts`)
+and passes `containers` and `scope`, `--explain` prints container admission, and
+`--db --rebuild --json` gained an ADDITIVE `names` list — every surviving suggested
+maker name in rank order — so acceptance can assert over the whole queue without
+relying on the 20-row `surviving` sample, which stays capped at 20.
+
+**The owner-fixture acceptance, measured read-only.** Against the owner's library
+fixture (the CLI opens it `mode=ro` and takes a SQLite `.backup()` into a
+`tempfile.TemporaryDirectory()`, never a copy), the source sha256 was byte-identical
+before and after (`57ca5ff275b35fcb2e6e09ad293b151ce9f382516aaf1624f088b1d100745018`,
+`-wal` empty, `-shm` unchanged), `source_unchanged: true`, and the queue went from
+**2** rows to **102** — inside the required 100-200 band. Per tier: `container` 98,
+`documented` 3, `tree` 1, `sibling` 0, `name` 0, `unjudged` 0 — `container` present,
+`ancestor` absent. The 2 stale rows the old tier had stored are GONE: `marble
+machine` (`import/OutOfMarbles`) and `xbox360 shell` (`import`). All six required
+names are PRESENT — `Arid Hills Gaming`, `Artisan Guild`, `Aether Studios`, `CA3d
+Studios`, `Axolote Gaming`, `Crippled God Foundry` — and both stale names are ABSENT.
+Undo is `byte_identical: true` (restored 104, skipped none).
+
+**Placement is untouched; Artisan Guild still plans 55 rows and 0 moves**, every row's
+`parent == 'Artisan Guild'` and `rule == 'ancestor-maker'` — 55 drops under one
+container, which is what a maker folder is meant to look like.
+
+**No migration, no new route, and the five pinned literals did not move.** Schema
+stays 24 and no route was added (route counts unchanged). `CURATOR_VERSION` 6,
+`DOC_READER_VERSION` 2, `PLACEMENT_VERSION` '4', `RULE_SET_VERSION` '2',
+`PLACEMENT_RULE_SET_STAMP`
+`d5af5770cd88816576f4d47575df16a78db2e4cbee8b3c7b8b328d3bda487394`, `RULE_SET_STAMP`
+`426f0e786d1ed62b972457a5b1bda28446c14bc50e78e74040504058f705629b` and
+`CURATOR_SURFACE_PINS[6]`
+`880130ce2c0c408f24d5f4dd3605107af9709381224aaabc59b91807cfac479d` are all unchanged.
+Only the queue's own stamps moved, `signpost_stamp` / `rank_stamp`
+`88aedbd959ee1827` → `9a404138a372dc8b`, because the lexicon widened. **There is no
+migration for the retired tier**: stale `ancestor` rows are removed by the
+whole-library rebuild's delete pass, and `suggest()` is upsert-only so it will NOT
+withdraw them — only `--rebuild` clears them.
+
+**Release 6.36.0** bumps the product version, the web package version and README's
+three anchored claims, and regenerates the OpenAPI fixtures for the fifth tunable.
+
 ## [6.35.0] — 2026-12-15
 
 `Mf-769p` — **an acknowledgement is a fact, not a deletion: a failed operation can be

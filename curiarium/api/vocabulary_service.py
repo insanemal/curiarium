@@ -293,13 +293,14 @@ def effective_signposts() -> maker_signposts.Signposts:
 
 
 def tunables(session: Optional[Session] = None) -> proposal_engine.PlacementTunables:
-    """The operator's four numbers as the engine's argument; reads settings only."""
+    """The operator's five numbers as the engine's argument; reads settings only."""
     values = settings_service.get_curator_tunables()
     return proposal_engine.PlacementTunables(
         min_siblings=int(values["placement_min_siblings"]),
         creator_corroboration=int(values["placement_creator_corroboration"]),
         dominance_threshold=float(values["proposal_dominance_threshold"]),
         maker_pdf_pages=int(values["placement_maker_pdf_pages"]),
+        container_min_children=int(values["placement_container_min_children"]),
     )
 
 
@@ -338,7 +339,10 @@ def _revision_payload(session: Session, kinds: Sequence[str], with_tunables: boo
         payload["tunables"] = {
             # The three DECIDE-time numbers only. The page cap is evidence-time and
             # rides the peek axis, so putting it here would re-decide every row for a
-            # change that only the reader cares about.
+            # change that only the reader cares about. `container_min_children` is the
+            # third kind (`Mf-y6hs`): it shapes the next suggest/rebuild queue and no
+            # placement decision, so putting it here would throw away every cached
+            # decision for a queue setting.
             "min_siblings": values["placement_min_siblings"],
             "creator_corroboration": values["placement_creator_corroboration"],
             "dominance_threshold": values["proposal_dominance_threshold"],
@@ -969,41 +973,38 @@ def _place_coverable(
     return not _place_dropped(cleaned, max_depth)
 
 
-def _cached_levels(
-    session: Session,
-    scope: str = "",
-    *,
-    max_depth: int = proposal_engine.PLACEMENT_SCAN_DEPTH,
-) -> List[dict]:
-    """`proposal_engine.scan_levels`' records, rebuilt from rows this library holds.
+def _cached_tree(session: Session, scope: str = "") -> dict:
+    """The cached tree of a scope, BEFORE any depth bound: directories, files, models.
 
-    A suggestion run is cheap because it reads CACHED FACTS: the folder tree, the
-    managed asset and supporting-file paths, and the Curator's own measured rows.
-    Nothing is `scandir`-ed, no document is read and no archive is opened, so a
-    library on a spun-down mount answers as fast as one on local disk - and the run
-    cannot fail because a file disappeared between the walk and the report.
+    The read `_cached_levels()` used to do alone, factored out because `Mf-y6hs` needs
+    two answers from ONE read: the levels the walk covers (bounded by
+    `PLACEMENT_SCAN_DEPTH`) and the MANAGED MODEL PATHS `container_counts()` scores
+    containers over (bounded by nothing, because a container's children and models
+    may lie below the walk). Reading twice would let the queue and the container
+    count disagree about what the library holds.
 
-    The shape, the bounds and the order are `scan_levels`' own, and they have to be:
-    `maker_vocabulary` is fed one record set by the queue and by nothing else, so a
-    different shape here would change what the operator is asked about. Levels are
-    the directories at depth `max_depth` or less (`"."` is the root), each level's
-    entries are its files plus its immediate subdirectories sorted by
-    `(name.casefold(), name, kind)`, and levels are sorted by path.
+    Returns `{"directories", "files", "children", "models"}`:
 
-    Who is a witness: a row whose bytes this library MANAGES. An asset carrying a
-    `source_path` is a mount reference pointing out of the library (migration 004's
-    `is_reference`), so it demonstrates an external tree, not this one; a file that
-    merely EXISTS on disk with no row is not cached and is therefore not evidence.
-    Hidden names and `APP_OWNED` directories are skipped exactly as `read_dir` skips
-    them. `curator_measure` rows arrive as archives (files) or measured folders
-    (directories), which is why a cached archive counts once even when an Asset row
-    names the same file.
+    * `directories` - every visible directory inside the scope, scope-relative and
+      sorted (`""` is the library root);
+    * `files` - parent path -> `[(name, ext)]`, the files the cached rows name;
+    * `children` - parent path -> the sorted names of its immediate subdirectories;
+    * `models` - the MANAGED MODEL PATHS, sorted, scope-relative.
 
-    A directory deeper than `max_depth` is DROPPED, and that is a documented BOUND
-    rather than a truncated run: every real library has one, so nothing may read it as
-    "this run did not finish". The withdrawal `Mf-994l` adds does not: it asks, per
-    row, whether every place the row's own stored evidence names is a level this walk
-    covered - see `suggest()`.
+    Who is a witness is the same rule `_cached_levels()` states: a row whose bytes
+    this library MANAGES. An asset carrying a `source_path` is a mount reference
+    pointing out of the library (migration 004's `is_reference`), so it demonstrates
+    an external tree, not this one; a file that merely EXISTS on disk with no row is
+    not cached and is therefore not evidence. Hidden names and `APP_OWNED` directories
+    are skipped exactly as `read_dir` skips them. `curator_measure` rows arrive as
+    archives (files) or measured folders (directories), which is why a cached archive
+    counts once even when an Asset row names the same file.
+
+    `models` is the SECOND query of this read and is deliberately narrower: a row in
+    `asset` with `storage_path IS NOT NULL AND source_path IS NULL` - the walk's
+    managed-content predicate, with NO suffix filter - because a container is scored
+    by the REGISTERED models its child folders hold, not by the supporting files or the
+    measured archives beside them.
     """
     root = scope.strip("/")
     prefix = f"{root}/" if root else ""
@@ -1022,6 +1023,7 @@ def _cached_levels(
 
     directories: set[str] = {""}
     files: Dict[str, set] = {}
+    models: set[str] = set()
 
     def add_directory(rel: str) -> None:
         while rel and rel not in directories:
@@ -1050,6 +1052,7 @@ def _cached_levels(
         rel = relative(path)
         if rel and _place_visible(rel):
             add_file(rel)
+            models.add(rel)
     for path in rows(
         "SELECT f.storage_path FROM assetfile f JOIN asset a ON a.id = f.asset_id "
         "WHERE f.storage_path IS NOT NULL AND a.source_path IS NULL"
@@ -1067,25 +1070,73 @@ def _cached_levels(
             add_directory(rel)
 
     children: Dict[str, List[str]] = {}
-    for rel in directories:
+    for rel in sorted(directories):
         if rel:
             parent, _, name = rel.rpartition("/")
             children.setdefault(parent, []).append(name)
 
+    return {
+        "directories": sorted(directories),
+        "files": {parent: sorted(entries) for parent, entries in files.items()},
+        "children": children,
+        "models": sorted(models),
+    }
+
+
+def _levels_from_tree(
+    tree: dict, *, max_depth: int = proposal_engine.PLACEMENT_SCAN_DEPTH
+) -> List[dict]:
+    """`proposal_engine.scan_levels`' records, rebuilt from `_cached_tree()`.
+
+    A directory deeper than `max_depth` is DROPPED, and that is a documented BOUND
+    rather than a truncated run: every real library has one, so nothing may read it as
+    "this run did not finish". The withdrawal `Mf-994l` adds does not: it asks, per
+    row, whether every place the row's own stored evidence names is a level this walk
+    covered - see `suggest()`.
+
+    Levels are the directories at depth `max_depth` or less (`"."` is the root), each
+    level's entries are its files plus its immediate subdirectories sorted by
+    `(name.casefold(), name, kind)`, and levels are sorted by path. The shape, the
+    bounds and the order are `scan_levels`' own, and they have to be:
+    `maker_vocabulary` is fed one record set by the queue and by nothing else, so a
+    different shape here would change what the operator is asked about.
+    """
     levels: List[dict] = []
-    for rel in sorted(directories):
+    for rel in tree["directories"]:
         if _place_dropped(rel, max_depth):
             continue
         entries = [
             {"name": name, "kind": "file", "ext": ext}
-            for name, ext in files.get(rel, set())
+            for name, ext in tree["files"].get(rel, ())
         ]
         entries.extend(
-            {"name": name, "kind": "dir", "ext": ""} for name in children.get(rel, [])
+            {"name": name, "kind": "dir", "ext": ""}
+            for name in tree["children"].get(rel, ())
         )
         entries.sort(key=lambda item: (item["name"].casefold(), item["name"], item["kind"]))
         levels.append({"path": rel or ".", "entries": entries})
     return levels
+
+
+def _cached_levels(
+    session: Session,
+    scope: str = "",
+    *,
+    max_depth: int = proposal_engine.PLACEMENT_SCAN_DEPTH,
+) -> List[dict]:
+    """`proposal_engine.scan_levels`' records, rebuilt from rows this library holds.
+
+    A suggestion run is cheap because it reads CACHED FACTS: the folder tree, the
+    managed asset and supporting-file paths, and the Curator's own measured rows.
+    Nothing is `scandir`-ed, no document is read and no archive is opened, so a
+    library on a spun-down mount answers as fast as one on local disk - and the run
+    cannot fail because a file disappeared between the walk and the report.
+
+    The tree itself is `_cached_tree()`'s - one read, shared with the container count -
+    and this function is that tree with the depth bound applied, so the levels and the
+    container scores can never disagree about what the library holds.
+    """
+    return _levels_from_tree(_cached_tree(session, scope), max_depth=max_depth)
 
 
 # The walk's own name for the library root, and the empty string a row written
@@ -1343,9 +1394,9 @@ def _merge_evidence(existing: Iterable[dict], incoming: Iterable[dict]) -> List[
     """One entry per PLACE, merged on `(kind, where)`; never a second entry.
 
     The identity of a witness is the place it was seen, and `Mf-994l` added two keys
-    to each entry - `source` (which rule admitted the name: a document, an ancestor
-    folder, a shared project run, the project itself) and `projects` (how many project
-    roots stand behind it) - that describe WHY, not WHERE, it was seen. Merging on the
+    to each entry - `source` (which rule admitted the name: a document, a container
+    folder, a shared project run, the project itself) and `projects` (the count that
+    tier stands on) - that describe WHY, not WHERE, it was seen. Merging on the
     whole dict, as this queue did before those keys existed, would append a duplicate
     of every place on the FIRST upgrade run, because the stored dict has no `source`
     and the incoming one does: each of the library's rows would then carry its
@@ -1459,17 +1510,24 @@ def _derive(session: Session, scope: str = "") -> dict:
     """Read-only extraction of `suggest()`'s inputs, shared with `_plan_rebuild`.
 
     One function so the queue `suggest()` upserts and the queue a rebuild keeps can
-    never be derived from two different inputs: the walk, the project scopes, the
-    cached document statements, the engine's vocabulary, the rejected vocab keys and
-    the two proposal lists all come from here.
+    never be derived from two different inputs: the walk, the container counts, the
+    project scopes, the cached document statements, the engine's vocabulary, the
+    rejected vocab keys and the two proposal lists all come from here.
 
     `maker_proposals` is `vocabulary["suggestions"]` minus the operator's rejected
     vocab keys, each `{name, record, tier, evidence, witness_rows, aliases}`.
     `system_proposals` is the project-recorded system names with `suggest()`'s exact
     conditions (`fold` against confirmed systems and aliases).
+
+    The tree is read ONCE (`_cached_tree`) so the levels the walk covers and the model
+    paths `container_counts()` scores containers over cannot disagree. `containers`
+    and `scope` reach the engine's SUGGESTION half only - `groups`, `makers` and
+    `candidates` are byte-identical with and without them.
     """
     library = load(session)
-    walk = _cached_levels(session, scope)
+    tree = _cached_tree(session, scope)
+    walk = _levels_from_tree(tree)
+    containers = proposal_engine.container_counts(tree["models"])
     hints = effective_signposts()
     projects = _project_roots(session, scope)
     statements = _cached_maker_statements(
@@ -1477,6 +1535,7 @@ def _derive(session: Session, scope: str = "") -> dict:
     )
     vocabulary = proposal_engine.maker_vocabulary(
         walk, projects=projects, statements=statements,
+        containers=containers, scope=scope,
         library=library, tunables=tunables(session), signposts=hints,
     )
     rejected_names = set()
@@ -1576,6 +1635,14 @@ def suggest(
     that run covered, never if a system points at it, and reversibly (the audit entry
     is an ordinary `before` snapshot, so `undo()` puts it back). The queue the owner sees WILL shrink the first time this build runs; that
     is the ticket's purpose, not a side effect.
+
+    What `suggest()` does NOT do is WITHDRAW a row its rules no longer PROPOSE. A name
+    whose every run still survives the gates keeps its stored row however low it now
+    ranks, so a stale row an older build stored (`source: "ancestor"` - a tier
+    `Mf-y6hs` retired) is left exactly where it is by this door: only the
+    whole-library `rebuild()` deletes the rows the rules stopped proposing. That is
+    the upsert-only contract this door has always had, stated here because the rebuild
+    is where an operator sees the difference.
 
     Two rejection spaces meet here and they are deliberately different:
 
@@ -1740,7 +1807,7 @@ def suggest(
 # --- rebuilding the queue under the current rules ----------------------------
 
 _REBUILD_TIER_ORDER: Tuple[str, ...] = (
-    "documented", "ancestor", "sibling", "tree", "name", "unjudged",
+    "documented", "container", "sibling", "tree", "name", "unjudged",
 )
 
 

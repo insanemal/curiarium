@@ -120,6 +120,13 @@ services:
       - CURATOR_PLACEMENT_CREATOR_CORROBORATION=${CURATOR_PLACEMENT_CREATOR_CORROBORATION:-3}
       - CURATOR_PROPOSAL_DOMINANCE_THRESHOLD=${CURATOR_PROPOSAL_DOMINANCE_THRESHOLD:-0.75}
       - CURATOR_PLACEMENT_MAKER_PDF_PAGES=${CURATOR_PLACEMENT_MAKER_PDF_PAGES:-48}
+      # The container floor (Mf-y6hs) is the fifth placement tunable and a THIRD kind:
+      # it decides which folders the SUGGESTION QUEUE may propose as a container, so it
+      # is QUEUE-ONLY - it shapes the next suggest/rebuild queue and moves no placement
+      # stamp or `vocab_revision`. The default 5 is MEASURED on one library (the
+      # ticket's 8 was superseded by it) and, like the four above, is editable in
+      # Settings -> Curator.
+      - CURATOR_PLACEMENT_CONTAINER_MIN_CHILDREN=${CURATOR_PLACEMENT_CONTAINER_MIN_CHILDREN:-5}
     volumes:
       - curiarium_storage:/app/storage
       - curiarium_db:/app/data

@@ -1,10 +1,11 @@
-"""The Curator's four placement tunables: defaults, evidence, round trip, effect.
+"""The Curator's five placement tunables: defaults, evidence, round trip, effect.
 
 Thresholds tuned on one mount are DEFAULTS, not laws. Each is a settings row with the
 shipped default and an evidence sentence printed beside it, and the engine reads
 neither - the caller builds a `PlacementTunables`. These tests pin all three halves:
-the defaults and the sentence, the ADMIN round trip, and the one that proves a setting
-actually changes a suggestion (a two-drop witness is promoted at a floor of 2).
+the defaults and the sentence, the ADMIN round trip, and the ones that prove a setting
+actually changes a suggestion (a two-drop witness is promoted at a floor of 2; a
+container of five child folders is admitted at a container floor of 5).
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ DEFAULTS = {
     "placement_creator_corroboration": 3,
     "proposal_dominance_threshold": 0.75,
     "placement_maker_pdf_pages": 48,
+    "placement_container_min_children": 5,
 }
 
 
@@ -66,7 +68,7 @@ def admin_headers(client: TestClient) -> dict:
 def test_the_defaults_are_the_defaults_and_each_carries_its_evidence(
     client: TestClient,
 ) -> None:
-    """GET echoes the four values, the four defaults and a sentence for each.
+    """GET echoes the five values, the five defaults and a sentence for each.
 
     Mutation: ship a bare number with no sentence and the operator is looking at a law
     they have to guess at, which is what this ticket exists to undo.
@@ -82,6 +84,9 @@ def test_the_defaults_are_the_defaults_and_each_carries_its_evidence(
     assert "re-read" in body["evidence"]["placement_maker_pdf_pages"].lower() or (
         "peek" in body["evidence"]["placement_maker_pdf_pages"].lower()
     ), "the page cap says it re-reads archives, because it does"
+    assert "5" in body["evidence"]["placement_container_min_children"], (
+        "the container floor states the measured 5, which is why the default is 5"
+    )
 
 
 def test_a_save_round_trips_and_is_audited(client: TestClient) -> None:
@@ -91,6 +96,7 @@ def test_a_save_round_trips_and_is_audited(client: TestClient) -> None:
         "placement_creator_corroboration": 5,
         "proposal_dominance_threshold": 0.6,
         "placement_maker_pdf_pages": 12,
+        "placement_container_min_children": 7,
     }
     response = client.post("/settings/curator", json=changed, headers=headers)
     assert response.status_code == 200, response.text
@@ -118,10 +124,19 @@ def test_a_save_round_trips_and_is_audited(client: TestClient) -> None:
         ({"proposal_dominance_threshold": 1.0}, "proposal_dominance_threshold"),
         ({"proposal_dominance_threshold": 0}, "proposal_dominance_threshold"),
         ({"placement_maker_pdf_pages": -1}, "placement_maker_pdf_pages"),
+        ({"placement_container_min_children": 1}, "placement_container_min_children"),
+        ({"placement_container_min_children": 0}, "placement_container_min_children"),
+        ({"placement_container_min_children": 101}, "placement_container_min_children"),
+        ({"placement_container_min_children": 2.5}, "placement_container_min_children"),
     ],
 )
 def test_a_bad_number_is_refused(client: TestClient, payload: dict, field: str) -> None:
-    """A floor of zero would promote every name; a ratio of 1 would never be met."""
+    """A floor of zero would promote every name; a ratio of 1 would never be met.
+
+    The container floor refuses a value below 2 (one child folder is one drop, so a
+    floor of 1 would make every folder in the library a container), above 100, and a
+    fraction: it counts folders.
+    """
     headers = admin_headers(client)
     response = client.post("/settings/curator", json={**DEFAULTS, **payload}, headers=headers)
     assert response.status_code == 422, response.text
@@ -138,7 +153,7 @@ def test_signpost_words_round_trip_and_a_contradiction_is_refused(
     by the service, so `Werkstatt`, `werkstatt` and ` Werkstatt ` are one word. A word
     in BOTH lists is refused: a token scored both ways is a coin toss, not a ranking.
     Omitting `signposts` from a later save must LEAVE the stored list alone, not clear
-    it - the four numbers are a required set, the vocabulary is an optional half.
+    it - the five numbers are a required set, the vocabulary is an optional half.
     """
     headers = admin_headers(client)
 
@@ -212,7 +227,7 @@ def test_the_floor_is_a_setting_and_two_drops_are_promoted_at_two(
     """
     storage = Path(db.STORAGE)
     for index in range(2):
-        folder = storage / "import" / f"Kestrel Works - Drop {index}"
+        folder = storage / "Kestrel Vault" / f"Kestrel Works - Drop {index}"
         folder.mkdir(parents=True)
         (folder / "model.stl").write_text("solid\n", encoding="utf-8")
     levels = proposal_engine.scan_levels(str(storage))
@@ -233,3 +248,60 @@ def test_the_floor_is_a_setting_and_two_drops_are_promoted_at_two(
         tunables = vocabulary_service.tunables(session)
     at_two = proposal_engine.maker_vocabulary(levels, tunables=tunables)
     assert at_two["candidates"]["kestrel works"]["count"] == 2
+
+
+def test_the_container_floor_is_a_setting_and_five_children_are_admitted_at_five(
+    client: TestClient,
+) -> None:
+    """AC-1: the fifth tunable is a setting, and moving it moves the queue.
+
+    The measured default is 5, not 8: the owner's own library holds a folder with
+    EXACTLY five model-bearing child folders, so the admit test is INCLUSIVE and five
+    children admit at five. Raising the floor to 6 refuses the same folder, which is
+    what proves the number is READ rather than hardcoded.
+
+    Mutation: hardcode `count > 5` (strict) and `Sablebridge Works` disappears from
+    the queue at the default; hardcode 5 and the save below changes nothing.
+    """
+    storage = Path(db.STORAGE)
+    container = storage / "Sablebridge Works"
+    for child in ("Vault", "Loom", "Fen", "Kiln", "Mill"):
+        folder = container / child
+        folder.mkdir(parents=True)
+        (folder / "model.stl").write_text("solid\n", encoding="utf-8")
+    levels = proposal_engine.scan_levels(str(storage))
+    containers = proposal_engine.container_counts(
+        proposal_engine.scan_model_paths(str(storage))
+    )
+    assert containers["Sablebridge Works"] == 5
+
+    at_five = proposal_engine.maker_vocabulary(
+        levels,
+        containers=containers,
+        tunables=proposal_engine.PlacementTunables(),
+    )
+    assert "sablebridge works" in at_five["suggestions"], sorted(at_five["suggestions"])
+    assert at_five["suggestions"]["sablebridge works"]["tier"] == "container"
+    assert at_five["suggestions"]["sablebridge works"]["projects"] == 5, (
+        "the score is the number of model-bearing child folders"
+    )
+
+    response = client.post(
+        "/settings/curator",
+        json={**DEFAULTS, "placement_container_min_children": 6},
+        headers=admin_headers(client),
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["placement_container_min_children"] == 6
+
+    with Session(engine) as session:
+        import vocabulary_service
+
+        tunables = vocabulary_service.tunables(session)
+    assert tunables.container_min_children == 6
+    at_six = proposal_engine.maker_vocabulary(
+        levels, containers=containers, tunables=tunables,
+    )
+    assert "sablebridge works" not in at_six["suggestions"], (
+        "five children are below a floor of six"
+    )

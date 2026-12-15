@@ -143,12 +143,13 @@ def get_storage_capabilities(_: Optional[AuthContext] = Depends(require_read)):
 
 @router.get("/settings/curator", response_model=CuratorTunablesOut)
 def get_curator_settings(_: Optional[AuthContext] = Depends(require_admin)):
-    """The four placement tunables, each with its DEFAULT and the evidence beside it.
+    """The five placement tunables, each with its DEFAULT and the evidence beside it.
 
-    Defaults, not laws: the sibling floor, the creator floor, the dominance ratio and
-    the maker page cap were measured on one operator's mount, so every library may
-    move them. The evidence sentence is served rather than written in the component so
-    a change to what the number DOES changes the sentence in the same place.
+    Defaults, not laws: the sibling floor, the creator floor, the dominance ratio, the
+    maker page cap and the container child-folder floor were measured on real mounts, so
+    every library may move them. The evidence sentence is served rather than written in
+    the component so a change to what the number DOES changes the sentence in the same
+    place.
 
     The body also carries the operator's two signpost word lists under `signposts`, and
     the built-ins this build ships under `signpost_defaults`, so the screen can show
@@ -163,12 +164,15 @@ def update_curator_settings(
     request: Request,
     context: Optional[AuthContext] = Depends(require_admin),
 ):
-    """Store the four tunables, and optionally the signpost vocabulary, then invalidate.
+    """Store the five tunables, and optionally the signpost vocabulary, then invalidate.
 
     The three decide-time numbers ride `vocab_revision`, so saving one re-decides
     every cached row and opens no archive. The page cap is evidence-time: raising it
     re-PEEKS (budgeted, resumable), because a reading cap that only re-decided would
-    silently do nothing.
+    silently do nothing. `placement_container_min_children` (`Mf-y6hs`) is a third
+    kind: it shapes the NEXT suggest or rebuild queue and no placement decision, so it
+    is not a `vocab_revision` reason either - saving it leaves every cached decision
+    where it is.
 
     A signpost save re-ranks and re-annotates the queue, but it re-decides NOTHING: it
     is deliberately not a `vocab_revision` reason, moves no row and opens no archive.

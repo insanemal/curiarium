@@ -20,6 +20,7 @@ the source, and proves the source bytes did not move by sha256.
     python3 curiarium/scripts/suggest_vocabulary.py --root /mnt/ceph/3D_models --json > /tmp/sug.json
     python3 curiarium/scripts/suggest_vocabulary.py --json --diff /tmp/sug-before.json
     python3 curiarium/scripts/suggest_vocabulary.py --db --source /srv/curiarium/app.db
+    python3 curiarium/scripts/suggest_vocabulary.py --db --source /srv/curiarium/app.db --rebuild --json
 
 `--top N` bounds only what is PRINTED, so it can never decide which suggestions
 EXIST; `--facts-limit N` is the one bound on MEASUREMENT and it says on stderr that
@@ -31,7 +32,10 @@ TWO MODES, and they answer the same question from two sides:
   OFFLINE and app-free. It imports `proposal_engine` and nothing else, walks the tree
   with `scan_levels()`, derives the project scopes from the engine's own
   `placement_rows()` report, measures a live `Facts` bag per project (document
-  evidence), and prints `maker_vocabulary()`'s queue. No database, no FastAPI.
+  evidence), scores the CONTAINER map the way the queue does - `scan_model_paths()`
+  then `container_counts()`, so a folder holding `container_min_children`
+  model-bearing child folders is a `container` for both doors - and prints
+  `maker_vocabulary()`'s queue. No database, no FastAPI.
 * `--db` is the LIVE READ-ONLY half. It copies the source database into a temp
   directory through SQLite's own `.backup()` - the source is opened `mode=ro` on the
   `as_uri()` form, which is load-bearing: a `#` or `?` in a path truncates an
@@ -61,7 +65,19 @@ dumps every stage for one name, proposed or absent, and EXITS 0 either way: the 
 names whose token runs produce it, every run of those entries, why each run was
 refused (the pre-gate `_maker_token_ok` reasons, plus the queue-only gate ledger when
 `proposal_engine.suggestion_refusal` exists in this build), and its rank in the final
-list.
+list. Each entry prints the ADMISSION tier the engine gave it - `documented`,
+`container`, `sibling`, `tree`, `name`, or `NONE` - and a `container` admission also
+prints the child-folder count it was scored on. The `ancestor` tier is RETIRED
+(`Mf-y6hs`): a folder above the projects is a container at best, so nothing here
+answers `ancestor` any more.
+
+`--db --rebuild --json` carries the whole-library rebuild report: `before_count` and
+`after_count`, the `counts` census (its `by_tier` keys are the rebuild's own tier
+order - `documented`, `container`, `sibling`, `tree`, `name`, `unjudged` - with
+`ancestor` gone), `gone` and `surviving` (each capped at 20 rows for the report), the
+`undo` proof, and the ADDITIVE `names` list: every surviving suggested maker name in
+rank order, so an assertion about a name does not have to hope it landed inside the
+20-row sample.
 
 WHAT THIS FILE IS, since Mf-yitm: measurements and interpretations live in
 `curiarium/api/proposal_engine.py`, an app-free module (no FastAPI, no database), so
@@ -84,7 +100,7 @@ import tempfile
 import time
 from collections import Counter
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, List, Mapping, Optional, Sequence
 
 ENGINE_DIR = Path(__file__).resolve().parents[1] / "api"
 if str(ENGINE_DIR) not in sys.path:
@@ -529,24 +545,34 @@ def explain_report(
     vocabulary: dict,
     projects: Optional[frozenset] = None,
     statements: Sequence[dict] = (),
+    containers: Optional[Mapping[str, int]] = None,
+    scope: str = "",
 ) -> str:
     """Every stage for one name, proposed or absent. Always exit 0: an absent name
     that cannot be explained is the next invisible bug, not a usage error.
 
     (a) the entry names whose token runs yield this name; (b) each run of each such
-    entry, with the ADMISSION verdict of the entry it came from - `ancestor`, `tree`,
-    `name`, or nothing at all, which is the answer for a name that is only a folder
-    inside a project; (b) also carries each window's PRE-gate verdict, and (c) the
-    runs `suggestion_gate()` refused after the pre-gates (`suggestion_refusal()`'s own
-    verdicts print under "queue gate" in the same block, one stage further on). (d) is the
-    tier that admitted it and its rank. Stage (a)-(c) is
+    entry, with the ADMISSION verdict of the entry it came from - `documented`,
+    `container`, `sibling`, `tree`, `name`, or `NONE`, which is the answer for a name
+    that is only a folder inside a project (the `ancestor` answer is RETIRED by
+    `Mf-y6hs`); (b) also carries each window's PRE-gate verdict, and (c) the runs
+    `suggestion_gate()` refused after the pre-gates (`suggestion_refusal()`'s own
+    verdicts print under "queue gate" in the same block, one stage further on). (d) is
+    the tier that admitted it and its rank. Stage (a)-(c) is
     `proposal_engine.explain_suggestion()`'s own answer: the harness renders it and
     decides nothing.
+
+    `containers` and `scope` are the SAME map and prefix the scan was given, passed
+    straight through: an explanation computed against a different container map than
+    the queue would be a second opinion, not a diagnostic. The map is also what prints
+    the child-folder count beside a `container` admission - the number the engine
+    scored, read off the one map that was scored.
     """
     key = proposal_engine.vocab_key(name)
     folded = proposal_engine.fold_name(name)
     explained = proposal_engine.explain_suggestion(
         name, levels, projects=projects, statements=statements,
+        containers=containers, scope=scope,
     )
     out = [
         f"explain {name}",
@@ -554,9 +580,20 @@ def explain_report(
         f"  name-shape verdict {explained['refusal'] or 'passes every gate'}",
         "",
     ]
+    container_floor = proposal_engine.DEFAULT_TUNABLES.effective().container_min_children
     for entry in explained["entries"]:
-        admitted = entry["admission"] or "NONE (a component of a project, or a folder holding none)"
+        admitted = entry["admission"] or (
+            "NONE (a component of a project, an app-owned area, or a folder holding none)"
+        )
         out.append(f"  admission {admitted}   entry {entry['entry']}")
+        if entry["admission"] == "container":
+            # The child count the engine scored, read off the ONE map it was given -
+            # a count derived again here could disagree with the admission above it.
+            children = int((containers or {}).get(entry["entry"], 0) or 0)
+            out.append(
+                f"  container {children} model-bearing child folder(s), "
+                f"the floor is {container_floor} (`container_counts()`)"
+            )
         out.append(
             f"  tier {entry['tier'] or '-'}   witnesses {entry['witnesses']}   "
             f"vendor prefix {entry['vendor_prefix'] or '-'}"
@@ -796,9 +833,16 @@ def _run_rebuild(session, vocabulary_service, models, select, label: str) -> dic
     after_page = vocabulary_service.list_rows(session, status="suggested", kind="maker")
     after_rows = queue_rows(after_page)
     after_dump = _table_dump(session, models, select)
-    after_names = {row["name"] for row in after_rows}
-    gone_rows = [row for row in before_rows if row["name"] not in after_names][:20]
+    after_name_set = {row["name"] for row in after_rows}
+    gone_rows = [
+        row for row in before_rows if row["name"] not in after_name_set
+    ][:20]
+    # `surviving` is the 20-row report sample; `names` is EVERY survivor in rank order
+    # (`list_rows()`'s own ORDER BY), so an acceptance assertion about a name does not
+    # have to hope the name landed inside the sample. The cap on `surviving` stays: it
+    # feeds a 20-row report, not the acceptance.
     surviving_rows = after_rows[:20]
+    names = [row["name"] for row in after_rows]
     undo_started = time.monotonic()
     undo_result = vocabulary_service.undo(session, ctx, result["batch"], actor="system")
     undo_seconds = round(time.monotonic() - undo_started, 3)
@@ -824,6 +868,7 @@ def _run_rebuild(session, vocabulary_service, models, select, label: str) -> dic
         "after_count": len(after_rows),
         "gone": gone_rows,
         "surviving": surviving_rows,
+        "names": names,
         "undo": {
             "batch": result["batch"],
             "restored": undo_result["restored"],
@@ -1036,8 +1081,24 @@ def run_root(args) -> int:
     # `--no-projects` passes None, which turns SCOPE admission off and leaves the
     # token gates running - the two switches are separate on purpose.
     statements = proposal_engine.document_statements(facts)
+    # The CONTAINER map, computed exactly the way the queue computes it: the visible
+    # model paths of the tree (`scan_model_paths()`, no suffix filter, hidden and
+    # `APP_OWNED` segments skipped) and then `container_counts()`'s child-folder
+    # arithmetic. `vocabulary_service._derive()` feeds those same two functions the
+    # model paths it read out of the cache, so `--root` and `--db` admit the same
+    # folders at the `container` tier - a second count here is how the harness starts
+    # disagreeing with the product it exists to check.
+    containers = proposal_engine.container_counts(
+        proposal_engine.scan_model_paths(root)
+    )
+    # `scope=""`: this walk IS the library root, so its level paths are already full
+    # library-relative paths (`--only` FILTERS levels, it does not re-root them), which
+    # is also what the queue's whole-library run passes. The engine's queue-only
+    # `MAKER_APP_OWNED` refusal therefore reads the full path, `import/...` included.
+    scope = ""
     vocabulary = proposal_engine.maker_vocabulary(
         levels, projects=projects, statements=statements,
+        containers=containers, scope=scope,
     )
     all_rows = suggestion_rows(vocabulary)
 
@@ -1054,9 +1115,13 @@ def run_root(args) -> int:
         f"statement(s) in them"
         + (f"   (--facts-limit {args.facts_limit} of {len(dir_scopes)} scopes)"
            if limited else ""),
+        f"containers {len(containers)} folder(s) scored by model-bearing child count",
     ]
     if args.explain:
-        print(explain_report(args.explain, levels, vocabulary, projects, statements))
+        print(explain_report(
+            args.explain, levels, vocabulary, projects, statements,
+            containers=containers, scope=scope,
+        ))
         return 0
     # The measurement extent the artefact declares: the directory scopes the limit
     # left measured out of the ones the walk could have measured. `--no-projects`
@@ -1152,7 +1217,8 @@ def main(argv: Sequence[str]) -> int:
                              "stderr when either side measured only part of the tree")
     parser.add_argument("--explain", metavar="NAME",
                         help="dump every stage for one name (offline only): the entries, their "
-                             "runs, why each was refused, and its rank. Exits 0 either way")
+                             "runs, why each was refused, the admission tier (documented, "
+                             "container, sibling, tree, name) and its rank. Exits 0 either way")
     parser.add_argument("--no-projects", action="store_true",
                         help="skip the placement report, so the engine sees a bare walk with "
                              "no project scopes")
@@ -1165,7 +1231,8 @@ def main(argv: Sequence[str]) -> int:
     parser.add_argument("--rebuild", action="store_true",
                         help="with --db: run the product's whole-library vocabulary rebuild "
                              "on the TEMP COPY, report counts/by_tier/20 gone + 20 surviving "
-                             "rows, and prove the undo restores the queue byte-for-byte")
+                             "rows, and prove the undo restores the queue byte-for-byte. "
+                             "--json also carries `names`, every surviving name in rank order")
     args = parser.parse_args(list(argv))
 
     if args.source and not args.db:

@@ -11,20 +11,33 @@ export type VocabularyKind = "maker" | "system";
 export type VocabularyStatus = "suggested" | "confirmed" | "rejected";
 export type VocabularyEvidenceKind = "document" | "folder" | "handle" | "name" | "operator";
 
-/** Which rule admitted a name into the queue: a document that names it, a vendor
- *  folder above the projects it holds, project names sharing the run, or the entry
- *  being one project. `name` is the engine's "no project topology" answer: it is not a
- *  claim about a project at all, so the screen says nothing for it. `undefined` means
- *  the row was stored before the field existed, which is also "not known" and never
- *  "tree". */
-export type VocabularyEvidenceSource = "documented" | "ancestor" | "sibling" | "tree" | "name";
+/** Which rule admitted a name into the queue: a document that names it, a folder
+ *  whose child folders each hold a registered model, project names sharing the run,
+ *  or the entry being one project. `name` is the engine's "no project topology"
+ *  answer: it is not a claim about a project at all, so the screen says nothing for
+ *  it. `undefined` means the row was stored before the field existed, which is also
+ *  "not known" and never "tree".
+ *
+ *  `container` (Mf-y6hs) replaced `ancestor` in the queue: a vendor folder is now
+ *  admitted by how many of its immediate child folders hold a model, not by standing
+ *  above the projects. `ancestor` is LEGACY - a row stored by an older build can still
+ *  carry it, and the screen reads it as the historical fact it is rather than
+ *  re-wording a stored row. */
+export type VocabularyEvidenceSource =
+  | "documented"
+  | "container"
+  | "ancestor"
+  | "sibling"
+  | "tree"
+  | "name";
 
 /** One reason the engine (or an operator) believes a name: the kind of witness
  *  and the place it was found, with the server's own detail line.
  *
  *  `source` and `projects` are additive (Mf-994l): the queue can say WHERE a name
- *  came from and how many project roots stand behind it, which is the difference
- *  between "an ancestor folder of 5 projects" and "a component in one". Both are
+ *  came from and how many counts stand behind it - project roots for `tree` and
+ *  `sibling`, model-bearing child folders for `container` - which is the difference
+ *  between "a container of 5 drop-shaped folders" and "a component in one". Both are
  *  optional because a row stored by an older build carries neither, and the screen
  *  says nothing rather than guessing. */
 export type VocabularyEvidence = {

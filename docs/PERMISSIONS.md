@@ -405,8 +405,8 @@ one whole-library scan per ten minutes; a folder scan has no cooldown.
 | POST   | `/settings/mfa`                | the MFA policy decides what every admin route demands, so changing it is administration |
 | GET    | `/settings/storage`            | settings namespace is admin-only |
 | POST   | `/settings/storage`            | storage template governs every future upload |
-| GET    | `/settings/curator`            | settings namespace is admin-only: the four placement tunables with their defaults and evidence |
-| POST   | `/settings/curator`            | mutates settings: the sibling floor, the creator floor, the dominance ratio and the maker page cap |
+| GET    | `/settings/curator`            | settings namespace is admin-only: the five placement tunables with their defaults and evidence |
+| POST   | `/settings/curator`            | mutates settings: the sibling floor, the creator floor, the dominance ratio, the maker page cap and the container child-folder floor |
 | POST   | `/users`                       | user administration |
 | GET    | `/users`                       | user administration |
 | PATCH  | `/users/{user_id}`             | user administration (including role changes) |

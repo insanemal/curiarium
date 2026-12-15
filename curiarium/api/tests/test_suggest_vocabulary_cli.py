@@ -902,5 +902,124 @@ def test_a_db_rebuild_reports_counts_and_proves_the_undo(shim: ModuleType, tmp_p
         counts["clear"] + counts["merge"] + counts["updated"] + counts["create"]
     )
     assert len(report["gone"]) <= 20 and len(report["surviving"]) <= 20
+    # The ADDITIVE `names` list (`Mf-y6hs`): every surviving suggested maker in rank
+    # order, so an acceptance assertion about a name never has to hope it landed inside
+    # the 20-row `surviving` sample.
+    assert report["names"] == ["Grimhollow Forge"], report.get("names")
+    assert len(report["surviving"]) <= 20, "the 20-row report sample stays capped"
+    # The rebuild's own tier census carries `container` and no `ancestor`.
+    assert "container" in counts["by_tier"]
+    assert "ancestor" not in counts["by_tier"]
     assert report["sentence"].startswith("This would clear 1 suggestions")
     assert "timing" in report and "plan_seconds" in report["timing"]
+
+
+# --- AC-8: the container tier, through both doors ----------------------------
+
+
+def seed_container_library(tmp_path: Path) -> tuple[Path, Path]:
+    """A container of five model-bearing child folders, and the rows that describe it.
+
+    NO PDF, NO stored project rows: on a bare walk the only rule that can admit
+    `Vexmoor Guild` is the container count, so a PASS here cannot be the document or a
+    stored scope admitting it by accident. The database is written through the
+    product's own `run_migrations()` and models, and every model file is registered as
+    a managed `asset` row with `storage_path` set and `source_path` NULL - the
+    predicate `_cached_tree()` reads for `container_counts()`.
+    """
+    from sqlalchemy import create_engine
+    from sqlmodel import Session
+
+    import models
+    from migrations import run_migrations
+
+    tree = tmp_path / "tree"
+    children = ("Vault", "Loom", "Fen", "Kiln", "Mill")
+    for child in children:
+        write_models(tree / "Vexmoor Guild" / child)
+    db_path = tmp_path / "container.db"
+
+    engine = create_engine(f"sqlite:///{db_path}")
+    run_migrations(engine)
+    try:
+        with Session(engine) as session:
+            for level in proposal_engine.scan_levels(str(tree)):
+                if level["path"] == ".":
+                    continue
+                session.add(models.Folder(
+                    name=level["path"].rsplit("/", 1)[-1],
+                    storage_path=level["path"],
+                ))
+            for child in children:
+                session.add(models.Asset(
+                    name=f"{child.lower()}-model",
+                    filename=f"{child.lower()}.stl",
+                    mime="application/octet-stream",
+                    size=6,
+                    storage_path=f"Vexmoor Guild/{child}/{child.lower()}.stl",
+                ))
+            session.commit()
+    finally:
+        engine.dispose()
+    return tree, db_path
+
+
+def test_root_mode_admits_a_container_and_the_two_doors_agree(
+    shim: ModuleType, tmp_path: Path, capsys
+) -> None:
+    """AC-8: `--root` scores containers the way the queue does, and the doors agree.
+
+    `Vexmoor Guild` holds five model-bearing child folders, states no PDF and has NO
+    stored project rows at all, so nothing but its five-child container count can let
+    it through: no document statement and no stored scope is in play.
+    Both doors must list it: `--root` computes the map with
+    `scan_model_paths()`/`container_counts()` and `--db` computes it from the cached
+    managed asset rows, and two doors that disagreed about what a container IS would be
+    a harness answering a different question from the product.
+
+    On the whole-tree `--root` walk the container is ALSO the row `placement_rows()`
+    reports as a project, so that walk admits via `tree` (the container bypass keeps
+    the name), and `--explain` prints `admission tree`. The `--no-projects --explain`
+    run is what proves the container MAP and the `container` tier reached the engine:
+    with `projects=None` the engine sees a bare walk, so dropping `containers=` from
+    `run_root()` would print `admission name` and propose nothing.
+    """
+    tree, db_path = seed_container_library(tmp_path)
+    capsys.readouterr()
+
+    code, out = run(shim, capsys, "--root", str(tree), "--json")
+    assert code == 0
+    root_names = {row["name"] for row in json.loads(out)["rows"]}
+    assert "Vexmoor Guild" in root_names, sorted(root_names)
+
+    # `--explain` answers for the name and prints its admission. On the `--root` side
+    # the container is ALSO the row `placement_rows()` reports, so the engine's own
+    # project derivation names it a project root first; that tier is printed as the
+    # admission the engine gave, and it is the same name either way.
+    code, explained = run(shim, capsys, "--root", str(tree), "--explain", "Vexmoor Guild")
+    assert code == 0
+    assert "Vexmoor Guild" in explained, explained
+    assert "admission" in explained, explained
+
+    # `--no-projects` makes the engine see a bare walk, so the `container` tier is
+    # ONLY reachable if `run_root()` passed the container map through. This is the
+    # half of AC-8 that the whole-tree walk above cannot assert: there the container
+    # is also a project row and the tier prints `tree`.
+    code, explained = run(
+        shim, capsys, "--root", str(tree), "--no-projects", "--explain", "Vexmoor Guild"
+    )
+    assert code == 0, explained
+    assert "admission container" in explained, explained
+    assert "5 model-bearing child folder(s)" in explained, explained
+
+    result = subprocess.run(
+        [sys.executable, str(SHIM_PATH), "--db", "--source", str(db_path), "--json"],
+        capture_output=True, text=True, check=False, timeout=300,
+        env=dict(os.environ, PYTHONPATH=str(SCRIPTS.parent / "api")),
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
+    db_names = {row["name"] for row in json.loads(result.stdout)["rows"]}
+    assert "Vexmoor Guild" in db_names, sorted(db_names)
+    assert db_names == root_names, (
+        f"--root proposed {sorted(root_names)}, --db proposed {sorted(db_names)}"
+    )

@@ -287,22 +287,29 @@ def report_statements(root: Path) -> list:
 def test_a_document_named_container_above_its_projects_is_proposed_with_its_handle(
     tmp_path: Path,
 ) -> None:
-    """AC-1, the ancestor topology: the vendor FOLDER is the maker, and a PDF says so.
+    """AC-1, the container topology: the vendor FOLDER is the maker, and a PDF says so.
 
-    `Arid Hills Gaming` is one witness - a single entry at one level - so only the
-    ancestor tier's floor bypass can put it in the queue at all. It then carries its
-    document as evidence: the `@handle` from the page (an ownership claim, which may
-    ADMIT) and the Author line (attribution, which may only corroborate). The email
-    address beside them is not a handle and must not appear.
+    `Arid Hills Gaming` holds five model-bearing child folders and is not itself a
+    project, so it is admitted by the CONTAINER tier (`container_counts()`) - the tier
+    `Mf-y6hs` puts in place of the retired `ancestor` one. It then carries its document
+    as evidence: the `@handle` from the page (an ownership claim, which may ADMIT) and
+    the Author line (attribution, which may only corroborate). The email address beside
+    them is not a handle and must not appear.
 
-    Mutation: drop the ancestor tier and the owner's own acceptance case is absent
-    again; drop the handle reader and it is proposed with no document evidence.
+    Mutation: drop the container tier (or count models instead of child folders) and
+    the owner's own acceptance case is absent again; drop the handle reader and it is
+    proposed with no document evidence.
     """
     build_report_tree(tmp_path)
     levels = proposal_engine.scan_levels(str(tmp_path))
     statements = report_statements(tmp_path)
+    containers = proposal_engine.container_counts(
+        proposal_engine.scan_model_paths(str(tmp_path))
+    )
+    assert containers["Arid Hills Gaming"] == 5
     vocabulary = proposal_engine.maker_vocabulary(
         levels, projects=report_projects(tmp_path), statements=statements,
+        containers=containers,
     )
     proposals = {record["canonical"]: record for record in vocabulary["suggestions"].values()}
 
@@ -310,7 +317,7 @@ def test_a_document_named_container_above_its_projects_is_proposed_with_its_hand
     record = proposals["Arid Hills Gaming"]
     assert record["tier"] == "documented"
     assert record["source"] == "documented"
-    assert record["projects"] == 5, "the container holds five project roots"
+    assert record["projects"] == 5, "the container holds five model-bearing child folders"
     handles = [item for item in record["documents"] if item["kind"] == "handle"]
     assert [item["name"] for item in handles] == ["AridHillsGaming"], (
         "the page states @AridHillsGaming; the email address beside it is not a handle"
@@ -320,7 +327,8 @@ def test_a_document_named_container_above_its_projects_is_proposed_with_its_hand
         "the PDF's Author corroborates the same name"
     )
     explained = proposal_engine.explain_suggestion(
-        "Arid Hills Gaming", levels, projects=report_projects(tmp_path), statements=statements,
+        "Arid Hills Gaming", levels, projects=report_projects(tmp_path),
+        statements=statements, containers=containers,
     )
     assert explained["proposed"] is True
     assert explained["rank"] is not None
@@ -334,15 +342,17 @@ def test_the_same_container_is_admitted_when_it_is_itself_the_project(tmp_path: 
 
     The plan refuses to assume which shape the owner's library has, because the two are
     different tiers: here `Arid Hills Gaming` is the project root and its drops are
-    strictly inside it, so the ancestor tier cannot fire and the entry has ONE witness
-    against a floor of three. What admits it is the HANDLE - an ownership claim a
-    document makes - and that is exactly the difference between a `creator` (which may
-    only corroborate) and a handle (which may admit).
+    strictly inside it, so the container tier cannot fire on the entry above-and-itself
+    and the entry has ONE witness against a floor of three. What admits it is the HANDLE
+    - an ownership claim a document makes - and that is exactly the difference between a
+    `creator` (which may only corroborate) and a handle (which may admit).
     """
     build_report_tree(tmp_path)
     levels = proposal_engine.scan_levels(str(tmp_path))
     statements = report_statements(tmp_path)
     projects = frozenset(["Arid Hills Gaming"])
+    # NO container map here: the point is that the HANDLE is what admits an entry the
+    # project-scope rule cannot see past, so the container tier is deliberately absent.
     vocabulary = proposal_engine.maker_vocabulary(
         levels, projects=projects, statements=statements,
     )
@@ -436,23 +446,30 @@ def test_the_same_name_below_a_project_is_a_component_and_above_it_is_a_maker(
     """AC-4: one name, two placements, one test.
 
     `Emberfall Works` is the SAME string in both trees and the only difference is where
-    it sits. Above the project it is the vendor folder the project is filed under; below
-    it, it is a sub-folder of a product - a component - and the walk cannot tell the two
-    apart by name, which is the ticket's first diagnosis. Mutation: drop the
-    `projects` / per-ENTRY admission and both placements are proposed.
+    it sits. Above the projects it is the vendor CONTAINER the drops are filed under -
+    five model-bearing child folders, so `container_counts()` admits it; below it, it is
+    a sub-folder of a product - a component - and the walk cannot tell the two apart by
+    name, which is the ticket's first diagnosis. Mutation: drop the `projects` /
+    per-ENTRY admission and both placements are proposed.
 
     `below` is also the case the owner's live tree proved: `Hand L` under a model is a
     hand, `Hand L` above one would be a maker.
     """
     above = tmp_path / "above"
-    write_drop(above / "Emberfall Works" / "Wizard Tower")
+    for child in ("Wizard Tower", "Mill", "Kiln", "Loom", "Fen"):
+        write_drop(above / "Emberfall Works" / child)
     above_levels = proposal_engine.scan_levels(str(above))
+    above_containers = proposal_engine.container_counts(
+        proposal_engine.scan_model_paths(str(above))
+    )
     above_vocabulary = proposal_engine.maker_vocabulary(
-        above_levels, projects=frozenset(["Emberfall Works/Wizard Tower"]),
+        above_levels,
+        projects=frozenset(["Emberfall Works/Wizard Tower"]),
+        containers=above_containers,
     )
     assert "Emberfall Works" in {
         record["canonical"] for record in above_vocabulary["suggestions"].values()
-    }
+    }, "a container of five drop folders above the projects is a maker"
 
     below = tmp_path / "below"
     write_drop(below / "Wizard Tower" / "Emberfall Works")
@@ -467,3 +484,143 @@ def test_the_same_name_below_a_project_is_a_component_and_above_it_is_a_maker(
         "Emberfall Works", below_levels, projects=frozenset(["Wizard Tower"]),
     )
     assert [entry["admission"] for entry in explained["entries"]] == [None]
+
+
+def test_four_child_folders_are_below_the_container_floor(tmp_path: Path) -> None:
+    """AC-2: the floor is INCLUSIVE at five, so four children are one short.
+
+    `Sablebridge Works` holds five model-bearing child folders, `Vexmoor Guild` holds
+    four, and the child folders do NOT repeat the parent's name - so the only rule that
+    can admit either is the container count. The measured default is 5 (not the
+    ticket's 8): a real library holds a root folder with exactly five such children, so
+    a strict `>` would silently lose it. Raising the floor to 6 refuses the five-child
+    folder, which is what proves the number is read rather than assumed.
+
+    Mutation: admit on `>` instead of `>=` and `Sablebridge Works` leaves the queue;
+    count models instead of child folders and the four-child folder has four models and
+    still would not admit - but a folder with five models in ONE child would.
+    """
+    storage = tmp_path / "storage"
+    for child in ("Vault", "Loom", "Fen", "Kiln", "Mill"):
+        write_drop(storage / "Sablebridge Works" / child)
+    for child in ("Ridge", "Tarn", "Cairn", "Scree"):
+        write_drop(storage / "Vexmoor Guild" / child)
+    levels = proposal_engine.scan_levels(str(storage))
+    containers = proposal_engine.container_counts(
+        proposal_engine.scan_model_paths(str(storage))
+    )
+    assert containers["Sablebridge Works"] == 5
+    assert containers["Vexmoor Guild"] == 4
+
+    at_five = proposal_engine.maker_vocabulary(levels, containers=containers)
+    proposed = {record["canonical"]: record for record in at_five["suggestions"].values()}
+    assert "Sablebridge Works" in proposed, sorted(proposed)
+    assert proposed["Sablebridge Works"]["tier"] == "container"
+    assert proposed["Sablebridge Works"]["projects"] == 5
+    assert "Vexmoor Guild" not in proposed, "four child folders are below the floor of five"
+
+    at_six = proposal_engine.maker_vocabulary(
+        levels,
+        containers=containers,
+        tunables=proposal_engine.PlacementTunables(container_min_children=6),
+    )
+    assert "Sablebridge Works" not in {
+        record["canonical"] for record in at_six["suggestions"].values()
+    }, "five child folders are below a floor of six"
+
+
+def test_a_documented_entry_inside_a_project_is_admitted_and_a_creator_alone_is_not(
+    tmp_path: Path,
+) -> None:
+    """AC-5: a document that ADMITS outranks the scope; attribution alone does not.
+
+    `Grimhollow Atelier` sits strictly INSIDE the `Wizard Tower` project, where every
+    other entry is refused as a component (`Hand L`). A ``@GrimhollowAtelier` handle is
+    the operator's own evidence that the name is a maker, so it is admitted at the
+    `documented` tier; the SAME folder with only the PDF's Author line (a `creator`,
+    which may corroborate and never admit) stays refused. Evaluating the documents
+    BEFORE the scope refusal is what makes the admission work at all.
+
+    Mutation: refuse an in-project entry before reading its documents and the handle
+    case disappears; let a `creator` adopt the same bypass and a stray Author line
+    names a folder.
+    """
+    root = tmp_path / "tree"
+    write_drop(root / "Wizard Tower" / "Grimhollow Atelier" / "Ruins")
+    levels = proposal_engine.scan_levels(str(root))
+    projects = frozenset(["Wizard Tower"])
+    handle = {"name": "GrimhollowAtelier", "kind": "handle",
+              "where": "flyer.pdf p1", "admits": True}
+    creator = {"name": "Grimhollow Atelier", "kind": "creator",
+               "where": "flyer.pdf info", "admits": False}
+
+    admitted = proposal_engine.maker_vocabulary(
+        levels, projects=projects, statements=[handle],
+    )
+    assert "Grimhollow Atelier" in {
+        record["canonical"] for record in admitted["suggestions"].values()
+    }, "a handle that admits outranks the scope that would refuse the entry"
+    explained = proposal_engine.explain_suggestion(
+        "Grimhollow Atelier", levels, projects=projects, statements=[handle],
+    )
+    assert [entry["admission"] for entry in explained["entries"]] == ["documented"]
+
+    attributed = proposal_engine.maker_vocabulary(
+        levels, projects=projects, statements=[creator],
+    )
+    assert "Grimhollow Atelier" not in {
+        record["canonical"] for record in attributed["suggestions"].values()
+    }, "a PDF Author is attribution, and one Author must not admit a folder inside a project"
+
+
+def test_category_words_lower_the_rank_and_are_dropped_hard(tmp_path: Path) -> None:
+    """AC-6: a category word steers a mixed run and DROPS a run that carries it.
+
+    Two mechanisms, and both are asserted because the negative lexicon alone cannot
+    remove `Misc Creatures` or `Themed Latches` (its part-word rule fires only when
+    EVERY token is a negative one): `themes`/`themed`/`modifications`/`papercraft`/
+    `appendix`/`misc` rank a mixed run down here, and the queue-only category gate
+    refuses any run CARRYING one outright. `unknown origin` is a phrase, so no single
+    token can state it. None of the six words may be a MAKER stopword: that table
+    reaches `_sibling_run` and would move a placement stamp.
+
+    Mutation: put a category word in MAKER_STOPWORDS and the stamp pin in
+    `test_placement_policy.py` reds; delete the category gate and `Themed Vexmoor
+    Guild` is proposed as a maker.
+    """
+    words = {"themes", "themed", "modifications", "papercraft", "appendix", "misc"}
+    assert proposal_engine.MAKER_CATEGORY_TOKENS == words
+    assert words & proposal_engine.MAKER_STOPWORDS == set(), (
+        "a stopword reaches placement; a category word is a QUEUE-only refusal"
+    )
+    assert words <= set(maker_signposts.MAKER_NEGATIVE_SIGNPOSTS), (
+        "the lexicon still ranks a mixed run down"
+    )
+
+    for name in (
+        "Vexmoor Guild Themes",
+        "Themed Vexmoor Guild",
+        "Grimhollow Atelier Modifications",
+        "Sablebridge Works Papercraft",
+        "Vexmoor Guild Appendix",
+        "Sablebridge Works Misc",
+    ):
+        assert proposal_engine.suggestion_refusal(name) == "category-word", name
+    assert proposal_engine.suggestion_refusal("Unknown Origin") == "category-phrase"
+    # The two new reasons come BEFORE the weak `no-vendor-prefix` one: carrying a
+    # category word is a positive reason the run is not a name.
+    gates = list(proposal_engine.SUGGESTION_GATES)
+    assert gates.index("category-word") < gates.index("no-vendor-prefix")
+    assert gates.index("category-phrase") < gates.index("no-vendor-prefix")
+
+    assert maker_signposts.points(["vexmoor", "guild", "themes"]) < maker_signposts.points(
+        ["vexmoor", "guild"]
+    ), "the lexicon lowers the rank of the mixed run"
+
+    root = tmp_path / "tree"
+    for index in (1, 2, 3):
+        write_drop(root / f"Vexmoor Guild Themes {index}")
+    vocabulary = proposal_engine.maker_vocabulary(proposal_engine.scan_levels(str(root)))
+    proposed = {record["canonical"] for record in vocabulary["suggestions"].values()}
+    assert "Vexmoor Guild" in proposed, sorted(proposed)
+    assert not [name for name in proposed if "themes" in name.casefold()], proposed

@@ -572,7 +572,16 @@ and never what is THERE:
   suggestion can never invent a folder; `rejected` is filtered at the SOURCE so a
   refused name cannot reappear in a suggestion;
 * `proposal_engine.PlacementTunables(min_siblings, creator_corroboration,
-  dominance_threshold, maker_pdf_pages)` - the four numbers a library may move;
+  dominance_threshold, maker_pdf_pages, container_min_children)` - the five numbers
+  a library may move. The first three decide WHERE a row goes (a re-decide),
+  `maker_pdf_pages` decides what is READ (the peek axis), and the fifth,
+  `container_min_children` (`curator.placement_container_min_children` in the
+  settings, `CURATOR_PLACEMENT_CONTAINER_MIN_CHILDREN` in `config.py`, default 5,
+  clamping at 2), is QUEUE-ONLY: it shapes the next suggest/rebuild queue (a folder
+  with at least this many immediate model-bearing child folders) and moves no stamp
+  and no `revision()` - it is deliberately absent from `placement_tables()`,
+  `rule_set_tables()`, `curator_surface()`, `doc_reader_surface()` and
+  `_revision_payload()`, so the decide-time numbers stay at three;
 * `proposal_engine.EMPTY_VOCABULARY` is a fresh install: no makers, no systems.
 
 The rows live in `maker` and `system` (migration 22, seeded with NOTHING) and are

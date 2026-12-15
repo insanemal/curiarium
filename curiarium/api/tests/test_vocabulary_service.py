@@ -240,7 +240,7 @@ def test_suggest_proposes_only_what_the_tree_demonstrates() -> None:
     storage = Path(db.STORAGE)
     for maker, count in ((GRIMHOLLOW, 3), (MOTH, 2)):
         for index in range(count):
-            folder = storage / "import" / f"{maker} - Drop {index}"
+            folder = storage / "Kestrel Vault" / f"{maker} - Drop {index}"
             folder.mkdir(parents=True)
             (folder / "model.stl").write_text("solid\n", encoding="utf-8")
 
@@ -292,16 +292,16 @@ def test_a_name_witnessed_in_two_places_says_both() -> None:
     """The evidence answers "where did this come from", so a second place is not noise.
 
     Mutation: report only the first level path and the operator cannot tell a name
-    they see in `import` from one they see at the root.
+    they see in `Kestrel Vault` from one they see at the root.
     """
     storage = Path(db.STORAGE)
     for index in range(3):
         root_drop = storage / f"{KESTREL} - Root Drop {index}"
         root_drop.mkdir(parents=True)
         (root_drop / "model.stl").write_text("solid\n", encoding="utf-8")
-        import_drop = storage / "import" / f"{KESTREL} - Import Drop {index}"
-        import_drop.mkdir(parents=True)
-        (import_drop / "model.stl").write_text("solid\n", encoding="utf-8")
+        vault_drop = storage / "Kestrel Vault" / f"{KESTREL} - Vault Drop {index}"
+        vault_drop.mkdir(parents=True)
+        (vault_drop / "model.stl").write_text("solid\n", encoding="utf-8")
     _cache_the_tree(storage)
 
     with Session(engine) as session:
@@ -309,7 +309,7 @@ def test_a_name_witnessed_in_two_places_says_both() -> None:
 
     places = _evidence_places(KESTREL)
     assert len(places) > 1
-    assert places == ["the library root", "import"]
+    assert places == ["the library root", "Kestrel Vault"]
     assert all(place and place == place.strip() for place in places)
 
 
@@ -350,7 +350,7 @@ def test_suggest_never_revives_a_decided_row() -> None:
     """
     storage = Path(db.STORAGE)
     for index in range(3):
-        folder = storage / "import" / f"{KESTREL} - Drop {index}"
+        folder = storage / "Kestrel Vault" / f"{KESTREL} - Drop {index}"
         folder.mkdir(parents=True)
         (folder / "model.stl").write_text("solid\n", encoding="utf-8")
     _cache_the_tree(storage)
@@ -556,6 +556,17 @@ def test_a_signpost_edit_does_not_move_the_vocab_revision() -> None:
             )
             session.commit()
 
+        with Session(engine) as session:
+            assert vocabulary_service.revision(session) == before
+            assert vocabulary_service.maker_revision_number(session) == maker_before
+
+        # `Mf-y6hs`: the fifth tunable is a QUEUE-only number - it decides which
+        # folders the next suggest/rebuild may propose as a container and no placement
+        # decision at all - so it is deliberately absent from `_revision_payload()`.
+        settings_service.set_curator_tunables(
+            {**settings_service.get_curator_tunables(),
+             "placement_container_min_children": 9}
+        )
         with Session(engine) as session:
             assert vocabulary_service.revision(session) == before
             assert vocabulary_service.maker_revision_number(session) == maker_before
@@ -1223,6 +1234,8 @@ def test_suggest_rebuilds_bounded_ordered_levels_from_cached_rows_only(
 
     def capture(levels, **kwargs):
         captured["levels"] = levels
+        captured["containers"] = kwargs.get("containers")
+        captured["scope"] = kwargs.get("scope")
         return real_maker_vocabulary(levels, **kwargs)
 
     def refuse_live_read(reader: str):
@@ -1301,6 +1314,152 @@ def test_suggest_rebuilds_bounded_ordered_levels_from_cached_rows_only(
     assert captured["statements"] == [], (
         "no cached fact bag in this fixture states a maker, so no statement may appear"
     )
+    # `Mf-y6hs`: the CONTAINER map and the scope prefix reached the engine from ONE
+    # tree read (`_cached_tree`) - an empty map here is the honest answer, because no
+    # registered model in this fixture sits inside a child folder of a candidate.
+    assert captured["containers"] == {}, captured["containers"]
+    assert captured["scope"] == "library"
+
+
+#: `Grimhollow Atelier`'s five child folders, each holding its model at depth five.
+_DEEP_CHILDREN = ("Vault", "Loom", "Fen", "Kiln", "Mill")
+
+
+def _seed_deep_container(storage: Path, *, register: bool) -> None:
+    """Five child folders of `Grimhollow Atelier`, models at depth 5, optionally registered.
+
+    Depth five is deliberately below `PLACEMENT_SCAN_DEPTH`: the walk's bound bounds the
+    CANDIDATES, never the evidence a container is scored on.
+    """
+    for child in _DEEP_CHILDREN:
+        folder = storage / "Grimhollow Atelier" / child / "one" / "two"
+        folder.mkdir(parents=True)
+        (folder / f"{child.lower()}.stl").write_text("solid\n", encoding="utf-8")
+    _cache_the_tree(storage)
+    if not register:
+        return
+    with Session(engine) as session:
+        for child in _DEEP_CHILDREN:
+            _managed_asset(
+                session, f"Grimhollow Atelier/{child}/one/two/{child.lower()}.stl"
+            )
+        session.commit()
+
+
+def test_a_container_counts_a_model_below_the_walk_depth() -> None:
+    """AC-3: the container score reads the WHOLE cached tree, not the bounded walk.
+
+    `Grimhollow Atelier` holds five child folders whose registered models sit at depth
+    five, below the walk's `PLACEMENT_SCAN_DEPTH` bound. The bound bounds the
+    CANDIDATES, never the evidence: `_cached_tree()` hands `container_counts()` every
+    managed model path, the folder scores five, and the queue proposes it.
+
+    Mutation: count containers over the depth-bounded LEVELS instead of the tree and
+    the five children read as empty, so the name never reaches the operator.
+    """
+    _seed_deep_container(Path(db.STORAGE), register=True)
+
+    with Session(engine) as session:
+        tree = vocabulary_service._cached_tree(session, "")
+    containers = proposal_engine.container_counts(tree["models"])
+    assert containers["Grimhollow Atelier"] == 5, containers
+
+    with Session(engine) as session:
+        vocabulary_service.suggest(session, scope="")
+    with Session(engine) as session:
+        rows = vocabulary_service.list_rows(session)
+    grimhollow = next(
+        row for row in rows["makers"] if row["canonical_name"] == "Grimhollow Atelier"
+    )
+    assert grimhollow["status"] == "suggested"
+    evidence = grimhollow["evidence"][0]
+    assert evidence["source"] == "container", evidence
+    assert evidence["projects"] == 5, "the score is the child-folder count, not a model count"
+
+
+def test_a_container_needs_registered_assets_not_empty_folders() -> None:
+    """AC-3: five EMPTY child folders are not a catalogue.
+
+    The same tree as the depth test with the `asset` rows removed: the folders exist
+    and are cached, but nothing is REGISTERED in them, so `container_counts()` scores
+    nothing and the queue declines to propose a parent that holds no drops.
+
+    Mutation: count child DIRECTORIES instead of child folders holding a registered
+    model and every empty folder tree becomes a maker.
+    """
+    _seed_deep_container(Path(db.STORAGE), register=False)
+
+    with Session(engine) as session:
+        tree = vocabulary_service._cached_tree(session, "")
+    assert tree["models"] == [], "no registered asset means no model path"
+    assert proposal_engine.container_counts(tree["models"]) == {}
+
+    with Session(engine) as session:
+        vocabulary_service.suggest(session, scope="")
+    assert "Grimhollow Atelier" not in _maker_names()
+
+
+def test_app_owned_areas_are_not_maker_candidates() -> None:
+    """AC-4: the queue declines the app's own areas, and `import` stays PLACEABLE.
+
+    `MAKER_APP_OWNED` is a SUPERSET of `APP_OWNED` and is read only by suggestion
+    admission: a drop family inside any of its nine names proposes nothing, while the
+    same tree under an invented folder proposes it. The scoped half matters as much as
+    the whole-library one: a run scoped to `import` strips the scope prefix off every
+    level path, so the refusal has to be asked of the FULL library-relative path or
+    staging becomes minable the moment someone scopes a run to it.
+
+    `APP_OWNED` itself is UNTOUCHED, which is why `import` is still visible to the
+    walk and still coverable for the rebuild's delete pass. Mutation: add `import` to
+    `APP_OWNED` and `_place_visible`/`_place_coverable` start refusing it (reds here
+    and on the pinned stamps in `test_placement_policy.py`).
+    """
+    assert proposal_engine.MAKER_APP_OWNED == frozenset({
+        "thumbs", ".incoming", ".trash", "recovered", ".snapshots",
+        "bundles", "import", "_source", "unsorted",
+    })
+    assert "import" not in proposal_engine.APP_OWNED
+    assert vocabulary_service._place_visible("import") is True
+    assert vocabulary_service._place_coverable("import") is True
+    assert vocabulary_service._place_coverable("import/OutOfMarbles") is True
+
+    for name in sorted(proposal_engine.MAKER_APP_OWNED):
+        levels = [
+            {"path": ".", "entries": [{"name": name, "kind": "dir", "ext": ""}]},
+            {"path": name, "entries": [
+                {"name": f"Kestrel Works - Drop {index}", "kind": "dir", "ext": ""}
+                for index in range(3)
+            ]},
+        ]
+        vocabulary = proposal_engine.maker_vocabulary(levels)
+        assert "kestrel works" not in vocabulary["suggestions"], name
+
+    # The control: the SAME three drops under an invented folder ARE proposed.
+    invented = [
+        {"path": ".", "entries": [
+            {"name": "Kestrel Vault", "kind": "dir", "ext": ""}
+        ]},
+        {"path": "Kestrel Vault", "entries": [
+            {"name": f"Kestrel Works - Drop {index}", "kind": "dir", "ext": ""}
+            for index in range(3)
+        ]},
+    ]
+    assert "kestrel works" in proposal_engine.maker_vocabulary(invented)["suggestions"]
+
+    # ... and a run SCOPED to an app-owned belt is still refused, because the check
+    # reads the scope prefix plus the entry rather than the stripped level path.
+    scoped = [
+        {"path": ".", "entries": [
+            {"name": f"Kestrel Works - Drop {index}", "kind": "dir", "ext": ""}
+            for index in range(3)
+        ]},
+    ]
+    assert "kestrel works" not in proposal_engine.maker_vocabulary(
+        scoped, scope="import"
+    )["suggestions"]
+    assert "kestrel works" in proposal_engine.maker_vocabulary(
+        scoped, scope="Kestrel Vault"
+    )["suggestions"]
 
 
 def _pre_ticket_row(name: str, where: str) -> int:

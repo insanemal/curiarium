@@ -21,6 +21,7 @@ const UNSET: CuratorTunables = {
   placement_creator_corroboration: 0,
   proposal_dominance_threshold: 0,
   placement_maker_pdf_pages: 0,
+  placement_container_min_children: 0,
 };
 
 const FIELDS: readonly (keyof CuratorTunables)[] = [
@@ -28,6 +29,7 @@ const FIELDS: readonly (keyof CuratorTunables)[] = [
   "placement_creator_corroboration",
   "proposal_dominance_threshold",
   "placement_maker_pdf_pages",
+  "placement_container_min_children",
 ];
 
 /** Nothing typed in either list: the shape a fresh load starts from. */
@@ -48,13 +50,14 @@ function sameSignposts(a: CuratorSignposts, b: CuratorSignposts): boolean {
   );
 }
 
-/** The four values off a wire answer, dropping `defaults` and `evidence`. */
+/** The five values off a wire answer, dropping `defaults` and `evidence`. */
 function valuesOf(data: CuratorTunables): CuratorTunables {
   return {
     placement_min_siblings: data.placement_min_siblings,
     placement_creator_corroboration: data.placement_creator_corroboration,
     proposal_dominance_threshold: data.proposal_dominance_threshold,
     placement_maker_pdf_pages: data.placement_maker_pdf_pages,
+    placement_container_min_children: data.placement_container_min_children,
   };
 }
 
@@ -82,7 +85,7 @@ export type CuratorTunablesState = {
 };
 
 /**
- * The four Curator thresholds: one server read, one save, and a dirty flag.
+ * The five Curator thresholds: one server read, one save, and a dirty flag.
  *
  * The draft is separate from the loaded value so a load can never overwrite an
  * operator's typing, and only a save clears the difference - the same two-state
@@ -106,6 +109,7 @@ export function useCuratorTunables({
     placement_creator_corroboration: "",
     proposal_dominance_threshold: "",
     placement_maker_pdf_pages: "",
+    placement_container_min_children: "",
   });
   const [status, setStatus] = React.useState<string | null>(null);
 

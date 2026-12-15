@@ -11,6 +11,7 @@ const DEFAULTS = {
   placement_creator_corroboration: 2,
   proposal_dominance_threshold: 0.6,
   placement_maker_pdf_pages: 4,
+  placement_container_min_children: 5,
 };
 
 const EVIDENCE: CuratorTunablesState["evidence"] = {
@@ -18,6 +19,8 @@ const EVIDENCE: CuratorTunablesState["evidence"] = {
   placement_creator_corroboration: "How many rows must share a creator to count as a maker.",
   proposal_dominance_threshold: "The share of a folder's models one child must hold.",
   placement_maker_pdf_pages: "How many PDF pages are read looking for a maker line.",
+  placement_container_min_children:
+    "How many immediate child folders must each hold a registered model before the Curator proposes the folder above them as a maker.",
 };
 
 const SIGNPOSTS: CuratorSignposts = { words: ["Grimhollow"], anti_words: ["terrain"] };
@@ -59,7 +62,7 @@ afterEach(() => {
 });
 
 describe("CuratorTunablesSection", () => {
-  it("renders the four named thresholds", () => {
+  it("renders the five named thresholds", () => {
     renderSection();
 
     for (const label of [
@@ -67,6 +70,7 @@ describe("CuratorTunablesSection", () => {
       "Creator corroboration",
       "Dominance threshold",
       "Maker document pages",
+      "Container child folders",
     ]) {
       expect(screen.getByLabelText(label)).toBeTruthy();
     }
@@ -82,6 +86,43 @@ describe("CuratorTunablesSection", () => {
     expect(text).toContain("Default: 2. How many rows must share a creator to count as a maker.");
     expect(text).toContain("Default: 0.6. The share of a folder's models one child must hold.");
     expect(text).toContain("Default: 4. How many PDF pages are read looking for a maker line.");
+    expect(text).toContain(
+      "Default: 5. How many immediate child folders must each hold a registered model before the Curator proposes the folder above them as a maker.",
+    );
+  });
+
+  it("bounds the container child floor to 2..100 whole folders", () => {
+    renderSection();
+
+    const field = screen.getByLabelText("Container child folders") as HTMLInputElement;
+    expect(field.type).toBe("number");
+    expect(field.min).toBe("2");
+    expect(field.max).toBe("100");
+    expect(field.step).toBe("1");
+    expect(field.value).toBe("5");
+  });
+
+  it("reports a typed container child floor to the hook, as a number", () => {
+    const state = makeState();
+    renderSection(state);
+
+    fireEvent.change(screen.getByLabelText("Container child folders"), {
+      target: { value: "7" },
+    });
+
+    expect(state.setField).toHaveBeenCalledWith("placement_container_min_children", 7);
+  });
+
+  it("prints the container field's lowered value from the draft, not the default", () => {
+    const state = makeState({
+      draft: { ...DEFAULTS, placement_container_min_children: 8 },
+      dirty: true,
+    });
+    renderSection(state);
+
+    expect(
+      (screen.getByLabelText("Container child folders") as HTMLInputElement).value,
+    ).toBe("8");
   });
 
   it("reports a typed value to the hook, as a number", () => {
@@ -125,6 +166,9 @@ describe("CuratorTunablesSection", () => {
     renderSection(makeState({ loading: true }));
 
     expect((screen.getByLabelText("Sibling floor") as HTMLInputElement).disabled).toBe(true);
+    expect(
+      (screen.getByLabelText("Container child folders") as HTMLInputElement).disabled,
+    ).toBe(true);
     const save = screen.getByRole("button", { name: "Save tunables" }) as HTMLButtonElement;
     expect(save.disabled).toBe(true);
   });

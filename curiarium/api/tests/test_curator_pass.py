@@ -205,6 +205,7 @@ def test_raising_the_maker_page_cap_repeeks_and_a_maker_edit_does_not(
                 "placement_creator_corroboration": 3,
                 "proposal_dominance_threshold": 0.75,
                 "placement_maker_pdf_pages": 64,
+                "placement_container_min_children": 5,
             },
             session=session,
         )

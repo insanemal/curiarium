@@ -1848,24 +1848,31 @@ def test_fifty_five_drops_under_one_container_are_fifty_five_rows_and_no_moves(
 
 
 def test_the_suggestion_inputs_cannot_change_a_placement_decision(tmp_path: Path) -> None:
-    """AC-6, the load-bearing one: `groups`/`makers`/`candidates` are BYTE-IDENTICAL.
+    """AC-6/AC-7, the load-bearing one: `groups`/`makers`/`candidates` are BYTE-IDENTICAL.
 
-    Two switches are added by the ticket and each is compared on its own, because they
-    fail differently:
+    Every queue-only input is compared on its own, because they fail differently:
 
     * `projects=` (project-scope admission) and `statements=` (document evidence) -
       the two the queue passes and `placement()` never does;
     * the widened signpost lexicon - the ticket's part words, which change what the
-      queue calls a component.
+      queue calls a component;
+    * `containers=` plus `container_min_children=2` plus a `scope` prefix (`Mf-y6hs`),
+      which changes which folders the QUEUE may propose as a container;
+    * the queue-only `MAKER_APP_OWNED` refusal and the category gate, which are not
+      inputs at all but are the other two rules `Mf-y6hs` added.
 
     `suggestions` is allowed to differ and that is the point: it is the one map no
     placement rule reads (`_container_half` reads `makers`, `_named_vendors` reads
-    `candidates`). Mutation: move the gate into `MAKER_STOPWORDS` or apply admission
-    to `per_level` and one of these three equalities reds.
+    `candidates`). Mutation: move the gate into `MAKER_STOPWORDS`, or apply admission
+    or the container score to `per_level`, and one of these equalities reds.
     """
     for drop in ("Drop One", "Drop Two", "Drop Three"):
         write_models(tmp_path / "Grimhollow Forge" / f"Grimhollow Forge - {drop}")
     levels = proposal_engine.scan_levels(str(tmp_path))
+    containers = proposal_engine.container_counts(
+        proposal_engine.scan_model_paths(str(tmp_path))
+    )
+    assert containers["Grimhollow Forge"] == 3, containers
     wide = proposal_engine.maker_vocabulary(levels)
     narrow = proposal_engine.maker_vocabulary(
         levels,
@@ -1877,7 +1884,15 @@ def test_the_suggestion_inputs_cannot_change_a_placement_decision(tmp_path: Path
         statements=[{"name": "Grimhollow Forge", "kind": "handle",
                      "where": "readme.txt", "admits": True}],
     )
-    for other, label in ((narrow, "a narrower lexicon"), (scoped, "project scopes")):
+    contained = proposal_engine.maker_vocabulary(
+        levels,
+        containers=containers,
+        scope="Kestrel Vault",
+        tunables=proposal_engine.PlacementTunables(container_min_children=2),
+    )
+    assert contained["suggestions"]["grimhollow forge"]["tier"] == "container"
+    for other, label in ((narrow, "a narrower lexicon"), (scoped, "project scopes"),
+                         (contained, "a container map and a floor of 2")):
         assert other["makers"] == wide["makers"], label
         assert other["candidates"] == wide["candidates"], label
     # `groups` is the map `placement()` actually pairs on, and the comparison above is
@@ -1888,22 +1903,65 @@ def test_the_suggestion_inputs_cannot_change_a_placement_decision(tmp_path: Path
                          ({"projects": frozenset(["Grimhollow Forge/Drop One"]),
                            "statements": [{"name": "Grimhollow Forge", "kind": "handle",
                                            "where": "readme.txt", "admits": True}]},
-                          "project scopes and a document")):
+                          "project scopes and a document"),
+                         ({"containers": containers, "scope": "Kestrel Vault",
+                           "tunables": proposal_engine.PlacementTunables(
+                               container_min_children=2)},
+                          "a container map and a floor of 2")):
         assert proposal_engine.maker_vocabulary_groups(levels, **other)["groups"] == (
             proposal_engine.maker_vocabulary_groups(levels)["groups"]
         ), label
     assert wide["suggestions"] or wide["candidates"], "the fixture demonstrates a run"
 
+    # The other two `Mf-y6hs` rules are not inputs at all: `MAKER_APP_OWNED` and the
+    # category gate are in NO stamp table, and a tree whose every run the category gate
+    # refuses still reports the same `makers`/`candidates`/`groups`.
+    for table in (proposal_engine.placement_tables(), proposal_engine.rule_set_tables()):
+        assert "MAKER_APP_OWNED" not in table
+        assert "MAKER_CATEGORY_TOKENS" not in table
+        assert "MAKER_CATEGORY_PHRASES" not in table
+    queue_only = tmp_path / "queue_only"
+    for drop in ("Drop One", "Drop Two", "Drop Three"):
+        write_models(queue_only / "Vexmoor Guild Themes" / f"Vexmoor Guild Themes - {drop}")
+    queue_levels = proposal_engine.scan_levels(str(queue_only))
+    queue_wide = proposal_engine.maker_vocabulary(queue_levels)
+    assert not [name for name in queue_wide["suggestions"] if "themes" in name], (
+        "the category gate is live on the queue half"
+    )
+    queue_scoped = proposal_engine.maker_vocabulary(
+        queue_levels,
+        projects=frozenset(["Vexmoor Guild Themes/Drop One"]),
+        containers=proposal_engine.container_counts(
+            proposal_engine.scan_model_paths(str(queue_only))
+        ),
+        scope="Kestrel Vault",
+        tunables=proposal_engine.PlacementTunables(container_min_children=2),
+    )
+    assert queue_scoped["makers"] == queue_wide["makers"]
+    assert queue_scoped["candidates"] == queue_wide["candidates"]
+    assert proposal_engine.maker_vocabulary_groups(queue_levels)["groups"] == (
+        proposal_engine.maker_vocabulary_groups(
+            queue_levels,
+            projects=frozenset(["Vexmoor Guild Themes/Drop One"]),
+            containers=proposal_engine.container_counts(
+                proposal_engine.scan_model_paths(str(queue_only))
+            ),
+            scope="Kestrel Vault",
+            tunables=proposal_engine.PlacementTunables(container_min_children=2),
+        )["groups"]
+    )
+
 
 def narrow_signposts():
-    """The shipped lexicon with the ticket's part words taken back out.
+    """The shipped lexicon with the two tickets' queue-only words taken back out.
 
     Built by subtraction rather than listed, so the test cannot drift from the module:
-    whatever `Mf-994l` added is what is removed.
+    whatever `Mf-994l`'s part words and `Mf-y6hs`'s category words added is what is
+    removed.
     """
     words = set(proposal_engine.maker_signposts.MAKER_NEGATIVE_SIGNPOSTS) - set(
         TICKET_PART_WORDS
-    )
+    ) - set(proposal_engine.MAKER_CATEGORY_TOKENS)
     return proposal_engine.maker_signposts.Signposts(negative=frozenset(words))
 
 
@@ -1955,9 +2013,33 @@ def test_no_placement_or_reader_stamp_moved_and_only_the_rank_stamp_did() -> Non
     assert set(TICKET_PART_WORDS) <= set(
         proposal_engine.maker_signposts.MAKER_NEGATIVE_SIGNPOSTS
     )
+    # `Mf-y6hs`'s six category words and its two queue-only tables are the same kind of
+    # constant: they rank and refuse a QUEUE row, so none of them may appear in a
+    # decide-time table either.
+    assert not (set(proposal_engine.MAKER_CATEGORY_TOKENS)
+                & set(proposal_engine.MAKER_STOPWORDS))
+    assert set(proposal_engine.MAKER_CATEGORY_TOKENS) <= set(
+        proposal_engine.maker_signposts.MAKER_NEGATIVE_SIGNPOSTS
+    )
+    assert "MAKER_APP_OWNED" not in proposal_engine.rule_set_tables()
+    assert "MAKER_APP_OWNED" not in proposal_engine.placement_tables()
+    for key in ("container_min_children", "PLACEMENT_CONTAINER_MIN_CHILDREN"):
+        assert key not in proposal_engine.placement_tables()
+        assert key not in proposal_engine.rule_set_tables()
+    assert "container_min_children" not in proposal_engine.curator_surface()
+    assert "container_min_children" not in proposal_engine.doc_reader_surface()
     # ... and the rank stamp is the one that moved, because it digests the lexicon.
     import vocabulary_service
 
     assert vocabulary_service.signpost_stamp(
         proposal_engine.maker_signposts.DEFAULT_SIGNPOSTS
     ) != vocabulary_service.signpost_stamp(narrow_signposts())
+    category_narrow = proposal_engine.maker_signposts.Signposts(negative=frozenset(
+        set(proposal_engine.maker_signposts.MAKER_NEGATIVE_SIGNPOSTS)
+        - set(proposal_engine.MAKER_CATEGORY_TOKENS)
+    ))
+    assert vocabulary_service.signpost_stamp(
+        proposal_engine.maker_signposts.DEFAULT_SIGNPOSTS
+    ) != vocabulary_service.signpost_stamp(category_narrow), (
+        "the category words alone move the rank stamp, and nothing else does"
+    )

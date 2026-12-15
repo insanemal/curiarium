@@ -127,9 +127,13 @@ export function evidenceKindSentence(evidence: VocabularyEvidence): string {
  *  before the field existed.
  *
  *  `kind` says what the witness IS; this says which rule let the name in, which is
- *  the thing the operator can act on. A component inside a project and a vendor
- *  folder above it are both `folder` witnesses, and telling them apart is the whole
- *  point of the ticket: one is noise, the other is a maker.
+ *  the thing the operator can act on. A component inside a project and a container
+ *  above model-bearing child folders are both `folder` witnesses, and telling them
+ *  apart is the whole point of the ticket: one is noise, the other is a maker.
+ *
+ *  `container` counts CHILD FOLDERS, not projects - the count the engine admitted the
+ *  folder by. `ancestor` is legacy: the queue no longer admits on it, but a row
+ *  stored by an older build still says so and is worded as the row has always read.
  */
 export function evidenceSourceSentence(evidence: VocabularyEvidence): string {
   const projects = evidence.projects ?? 0;
@@ -138,6 +142,9 @@ export function evidenceSourceSentence(evidence: VocabularyEvidence): string {
       if (evidence.kind === "handle") return "a handle a document states";
       if (evidence.kind === "document") return "a document that names the maker";
       return "a maker a document names";
+    case "container":
+      if (projects <= 0) return "a container of drop-shaped folders";
+      return `a container of ${projects} drop-shaped folders`;
     case "ancestor":
       if (projects <= 0) return "a folder above the projects";
       return projects === 1

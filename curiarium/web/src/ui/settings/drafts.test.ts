@@ -29,12 +29,14 @@ function cleanInputs(overrides: Partial<DraftInputs> = {}): DraftInputs {
         placement_creator_corroboration: 2,
         proposal_dominance_threshold: 0.6,
         placement_maker_pdf_pages: 4,
+        placement_container_min_children: 5,
       },
       initial: {
         placement_min_siblings: 3,
         placement_creator_corroboration: 2,
         proposal_dominance_threshold: 0.6,
         placement_maker_pdf_pages: 4,
+        placement_container_min_children: 5,
       },
     },
     ...overrides,
@@ -119,12 +121,14 @@ describe("dirtyDrafts", () => {
         placement_creator_corroboration: 2,
         proposal_dominance_threshold: 0.6,
         placement_maker_pdf_pages: 4,
+        placement_container_min_children: 5,
       },
       initial: {
         placement_min_siblings: 3,
         placement_creator_corroboration: 2,
         proposal_dominance_threshold: 0.6,
         placement_maker_pdf_pages: 4,
+        placement_container_min_children: 5,
       },
     };
 
@@ -132,6 +136,20 @@ describe("dirtyDrafts", () => {
       { section: "curator", label: "Curator tunables" },
     ]);
     expect(dirtyDrafts(cleanInputs({ role: "editor", curator }))).toEqual([]);
+  });
+
+  // The container floor is the fifth tunable (Mf-y6hs): a draft that moves only it is
+  // still a curator draft the navigation has to confirm.
+  it("counts a changed container child floor as a Curator draft", () => {
+    const saved = cleanInputs().curator;
+    const curator = {
+      draft: { ...saved.draft, placement_container_min_children: 8 },
+      initial: saved.initial,
+    };
+
+    expect(dirtyDrafts(cleanInputs({ role: "admin", curator }))).toEqual([
+      { section: "curator", label: "Curator tunables" },
+    ]);
   });
 
   it("lists the drafts in section order: network, enrichment, storage, curator", () => {
@@ -146,12 +164,14 @@ describe("dirtyDrafts", () => {
             placement_creator_corroboration: 2,
             proposal_dominance_threshold: 0.6,
             placement_maker_pdf_pages: 4,
+            placement_container_min_children: 5,
           },
           initial: {
             placement_min_siblings: 3,
             placement_creator_corroboration: 2,
             proposal_dominance_threshold: 0.6,
             placement_maker_pdf_pages: 4,
+            placement_container_min_children: 5,
           },
         },
       }),

@@ -61,16 +61,26 @@ MAKER_POSITIVE_SIGNPOSTS = frozenset({
 # through `_maker_token_ok` -> `_sibling_run`, so one word there would move
 # `PLACEMENT_RULE_SET_STAMP`, every parent/rule/moves decision and `CURATOR_VERSION`
 # - for a tidier list.
+# `Mf-y6hs` widens the same list with the six CATEGORY words - `themes`, `themed`,
+# `modifications`, `papercraft`, `appendix`, `misc` - which say what KIND of thing a
+# folder holds rather than whose it is. They are here for the same two queue-only
+# reasons: they steer a mixed run (`Vexmoor Guild Themes` ranks `Vexmoor Guild` on
+# top) and they annotate the row. They are NOT the hard drop: the queue's own
+# category gate (`proposal_engine.MAKER_CATEGORY_TOKENS`) is what removes a run that
+# CARRIES one, because a part-word list only ever drops a run whose EVERY token is a
+# negative one. `unknown`/`origin` are deliberately NOT here: the phrase is a queue
+# rule (`MAKER_CATEGORY_PHRASES`), not a word list.
 MAKER_NEGATIVE_SIGNPOSTS = frozenset({
-    "arm", "arms", "back", "base", "bases", "bits", "body", "bottom", "bundle",
-    "bust", "busts", "column", "columns", "crew", "crews", "door", "doors",
+    "appendix", "arm", "arms", "back", "base", "bases", "bits", "body", "bottom",
+    "bundle", "bust", "busts", "column", "columns", "crew", "crews", "door", "doors",
     "expansion", "expansions", "feet", "floor", "floors", "front", "hand", "hands",
-    "head", "inner", "insert", "left", "leg", "legs", "lid", "mount", "mounted",
-    "mounts", "outer", "pack", "part", "parts", "plate", "platform", "platforms",
-    "rider", "riders", "right", "scenery", "set", "side", "spine", "sprue",
-    "sprues", "stand", "stands", "tank", "tankcrew", "tanks", "terrain", "tile",
-    "tiles", "top", "torso", "torsos", "tray", "vol", "volume", "wall", "walls",
-    "weapon", "weapons", "wing", "wings",
+    "head", "inner", "insert", "left", "leg", "legs", "lid", "misc",
+    "modifications", "mount", "mounted", "mounts", "outer", "pack", "papercraft",
+    "part", "parts", "plate", "platform", "platforms", "rider", "riders", "right",
+    "scenery", "set", "side", "spine", "sprue", "sprues", "stand", "stands", "tank",
+    "tankcrew", "tanks", "terrain", "themed", "themes", "tile", "tiles", "top",
+    "torso", "torsos", "tray", "vol", "volume", "wall", "walls", "weapon", "weapons",
+    "wing", "wings",
 })
 
 # An operator-typed list feeds a ranking, so it must be CAPPED rather than stored: a

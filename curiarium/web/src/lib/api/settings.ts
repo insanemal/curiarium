@@ -29,18 +29,24 @@ export type StorageSettings = {
 };
 
 /**
- * The four numbers the Curator's placement rules read, all required on the wire
- * so a save replaces the whole set instead of half of it.
+ * The five numbers the Curator reads, all required on the wire so a save
+ * replaces the whole set instead of half of it.
+ *
+ * The first three decide what a placement pass proposes, and the page cap is
+ * evidence-time: both kinds ride the vocabulary revision. The container child
+ * floor is neither - it shapes the NEXT suggest or rebuild queue and no
+ * placement decision, so saving it leaves every cached call where it is.
  */
 export type CuratorTunables = {
   placement_min_siblings: number;
   placement_creator_corroboration: number;
   proposal_dominance_threshold: number;
   placement_maker_pdf_pages: number;
+  placement_container_min_children: number;
 };
 
 /** The signpost vocabulary this library's operator added, kept separate from
- *  the four numbers because a `string[]` inside `CuratorTunables` would make
+ *  the numbers because a `string[]` inside `CuratorTunables` would make
  *  `drafts.ts` compare arrays with `!==` and read perpetually dirty. */
 export type CuratorSignposts = { words: string[]; anti_words: string[] };
 
@@ -60,7 +66,7 @@ export async function getCuratorTunables(): Promise<CuratorTunablesOut> {
   return res.json();
 }
 
-/** Save the four numbers and the operator's signpost words together. The whole
+/** Save the five numbers and the operator's signpost words together. The whole
  *  object goes every time, so a save replaces the set just as the numbers do;
  *  the server folds the words it stores. */
 export async function updateCuratorTunables(

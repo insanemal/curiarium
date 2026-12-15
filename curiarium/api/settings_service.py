@@ -172,7 +172,7 @@ def set_mfa_require_admin(value: bool, *, session: Optional[Session] = None) -> 
     set_bool_setting(MFA_REQUIRE_ADMIN_KEY, value, session=session)
 
 
-# --- the Curator's four placement tunables (Mf-im8f) -------------------------
+# --- the Curator's five placement tunables (Mf-im8f, Mf-y6hs) ---------------
 #
 # Stored, not hardcoded: the numbers were measured on one operator's mount, so they
 # are DEFAULTS this build ships and every library may move them. One key each, so a
@@ -181,6 +181,10 @@ CURATOR_MIN_SIBLINGS_KEY = "curator.placement_min_siblings"
 CURATOR_CREATOR_CORROBORATION_KEY = "curator.placement_creator_corroboration"
 CURATOR_DOMINANCE_THRESHOLD_KEY = "curator.proposal_dominance_threshold"
 CURATOR_MAKER_PDF_PAGES_KEY = "curator.placement_maker_pdf_pages"
+# `Mf-y6hs`'s container floor. A QUEUE-ONLY number: it changes which folders the next
+# suggest/rebuild proposes and no placement decision, so it is deliberately NOT one of
+# the three decide-time values `vocabulary_service._revision_payload()` hashes.
+CURATOR_CONTAINER_MIN_CHILDREN_KEY = "curator.placement_container_min_children"
 # The operator's own signpost vocabulary. TWO keys rather than one per word because a
 # list is one setting; JSON-encoded rather than comma-joined because a comma string
 # cannot survive a word containing a comma and gives no way to tell an empty list from
@@ -282,13 +286,31 @@ CURATOR_TUNABLES: tuple[TunableSpec, ...] = (
             "a reading cap, not a decision rule."
         ),
     ),
+    TunableSpec(
+        key=CURATOR_CONTAINER_MIN_CHILDREN_KEY,
+        field="placement_container_min_children",
+        default=int(config.CURATOR_PLACEMENT_CONTAINER_MIN_CHILDREN),
+        minimum=2,
+        maximum=100,
+        integral=True,
+        label="Container child folders",
+        evidence=(
+            "How many immediate child folders must each hold a registered model before "
+            "the Curator proposes the folder above them as a maker. The default 5 was "
+            "measured on a real library: its Arid Hills Gaming folder has exactly five "
+            "model-bearing child folders, so a floor of 8 could not admit it while five "
+            "does. A child count, not a drop count: the floor is 2 because one child "
+            "folder is one drop, and this number changes the next suggest or rebuild, "
+            "never a file already placed."
+        ),
+    ),
 )
 
 _CURATOR_BY_FIELD = {spec.field: spec for spec in CURATOR_TUNABLES}
 
 
 def get_curator_tunables() -> dict:
-    """The four effective values, each read from its own row with its default fallback.
+    """The five effective values, each read from its own row with its default fallback.
 
     A stored value that no longer parses (an operator edited the database) falls back
     to the default rather than raising inside a pass: a bad row must not stop the
@@ -404,7 +426,7 @@ def set_curator_tunables(values: dict, *, session: Optional[Session] = None) -> 
         validated[spec.field] = value
     for spec in CURATOR_TUNABLES:
         set_setting(spec.key, str(validated[spec.field]), session=session)
-    # `signposts` is OPTIONAL: the four numbers stay a required set so a save replaces
+    # `signposts` is OPTIONAL: the numbers stay a required set so a save replaces
     # the whole numeric set, and a caller that does not touch the vocabulary does not
     # have to send it. Omitting it must LEAVE IT ALONE, not clear it.
     if values.get("signposts") is not None:

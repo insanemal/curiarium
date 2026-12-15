@@ -1081,3 +1081,88 @@ def test_build_report_tree_rebuild_creates_arid_hills_with_document_evidence(
         proposal_engine.placement_rows(str(storage))["rows"], sort_keys=True, default=str
     )
     assert placement_after == placement_before, "the placement rows are byte-identical"
+
+
+# --- 10: `Mf-y6hs` retires the ancestor tier, and the rebuild is what deletes it -
+
+
+def test_the_tier_tables_replace_ancestor_with_container() -> None:
+    """AC-5: `container` is a tier; `ancestor` is not, in either table.
+
+    The suggestion tier map and the rebuild's own tier order are two literals that have
+    to agree about which answers exist: a key in one and not the other files a row
+    under a `by_tier` bucket nobody counts, and a surviving `ancestor` key is the
+    2026-12-15 regression's rule still able to admit a folder that merely held a
+    project.
+    """
+    assert "container" in proposal_engine._SUGGESTION_TIER
+    assert "ancestor" not in proposal_engine._SUGGESTION_TIER
+    assert "container" in vocabulary_service._REBUILD_TIER_ORDER
+    assert "ancestor" not in vocabulary_service._REBUILD_TIER_ORDER
+    assert proposal_engine.suggestion_admission(
+        "Arid Hills Gaming", frozenset(["Arid Hills Gaming/Future Worlds"])
+    ) is None, "a folder ABOVE a project is a container at best, never a scope answer"
+
+
+def test_rebuild_deletes_stale_ancestor_rows_under_import_and_reports_skipped() -> None:
+    """AC-5: a stale `source: 'ancestor'` row under `import/` is CLEARED, not skipped.
+
+    The row an older build stored (`source: "ancestor"`, evidence in the staging belt)
+    is one the current rules no longer propose, so the rebuild's delete pass removes it
+    - and it is removed rather than reported `skipped_uncovered`, because `import` is
+    still VISIBLE and COVERABLE for placement (`MAKER_APP_OWNED` is queue-only). The
+    census counts the buckets it knows: `container` present, `ancestor` gone.
+
+    Mutation: add `import` to `APP_OWNED` instead of defining `MAKER_APP_OWNED` and
+    `_place_coverable("import")` turns False, so this row is SKIPPED (skipped_uncovered
+    becomes 1) and the staging belt keeps a row forever.
+    """
+    _folders(["import", "import/OutOfMarbles"])
+    _maker("Sablebridge Ancients", evidence=[
+        {"kind": "folder", "where": "import", "detail": "3 drops in the staging belt",
+         "source": "ancestor", "projects": 3},
+        {"kind": "folder", "where": "import/OutOfMarbles",
+         "detail": "1 drop in a staging folder", "source": "ancestor", "projects": 3},
+    ])
+
+    result = _rebuild(operation_id="op-stale-ancestor")
+    assert result["clear"] == 1, result
+    assert result["skipped_uncovered"] == 0, "import stays coverable for placement"
+    assert result["skipped_pointed_at"] == 0
+    assert "container" in result["by_tier"]
+    assert "ancestor" not in result["by_tier"]
+    assert "Sablebridge Ancients" not in _names()
+
+
+def test_suggest_alone_leaves_a_stale_ancestor_row_until_rebuild() -> None:
+    """AC-5: `suggest()` is upsert-only, so the stale row survives it and rebuild is it.
+
+    The operator's documented upgrade path is the whole-library rebuild, and this is
+    the difference stated as an executable fact: a suggestion run refreshes what the
+    rules still PROPOSE and never withdraws a row they stopped proposing, so the
+    ancestor row under `import/` is still in the queue after `suggest()` and gone only
+    after `rebuild()`.
+
+    Mutation: make `suggest()` delete every row it did not propose and this pin reds -
+    which would be a much larger change than the ticket asks for, because it would also
+    have to answer for rows the operator confirmed.
+    """
+    _folders(["import", "import/OutOfMarbles"])
+    _maker("Sablebridge Ancients", evidence=[
+        {"kind": "folder", "where": "import", "detail": "3 drops in the staging belt",
+         "source": "ancestor", "projects": 3},
+    ])
+
+    with Session(engine) as session:
+        vocabulary_service.suggest(session, _ctx(), scope="", actor="operator")
+    assert "Sablebridge Ancients" in _names(), "suggest() is upsert-only: it withdraws nothing"
+    with Session(engine) as session:
+        stored = session.exec(
+            select(models.VocabularyMaker).where(
+                models.VocabularyMaker.canonical_name == "Sablebridge Ancients"
+            )
+        ).one()
+        assert json.loads(stored.evidence_json or "[]")[0]["source"] == "ancestor"
+
+    _rebuild(operation_id="op-stale-ancestor-after-suggest")
+    assert "Sablebridge Ancients" not in _names(), "the rebuild is what deletes it"

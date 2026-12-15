@@ -153,6 +153,11 @@ NEW_KEYS: set[str] = {
     # run rather than trusting the derivation test alone.
     "CURATOR_SCRATCH_DIR",
     "CURATOR_SCRATCH_MAX_MB",
+    # Container floor (Mf-y6hs). Forwarded by the deploy manifest with a fallback
+    # equal to config.py's measured 5, documented in .env.example and given a
+    # CONFIGURATION.md row; listing it here is what makes the fallback-equality,
+    # .env.example and docs-row checks run at all.
+    "CURATOR_PLACEMENT_CONTAINER_MIN_CHILDREN",
 }
 
 PYTHON_SOURCES = ("config.py", "auth.py", "db.py", "main.py", "import_resolvers.py")

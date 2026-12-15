@@ -21,7 +21,8 @@ type FieldSpec = {
 };
 
 /**
- * The four thresholds the Curator's placement rules read.
+ * The five numbers the Curator reads: the four placement rules and the queue-only
+ * container child floor.
  *
  * Each field prints the shipped default and the sentence saying what the number
  * decides, because a bare number ("3") is not a configurable fact until the
@@ -54,6 +55,13 @@ const SPECS: readonly FieldSpec[] = [
     min: 1,
     step: 1,
   },
+  {
+    field: "placement_container_min_children",
+    label: "Container child folders",
+    min: 2,
+    max: 100,
+    step: 1,
+  },
 ];
 
 /** One textarea's words: a line each, trimmed, with blank lines dropped so a
@@ -79,8 +87,9 @@ export default function CuratorTunablesSection({ state }: Props): ReactElement {
         <div>
           <div className="text-lg font-semibold">Naming thresholds</div>
           <p className="text-sm opacity-70">
-            These numbers decide when the Curator proposes a maker or system. A change applies
-            to the next pass; nothing already confirmed is renamed.
+            These numbers decide what the Curator proposes. A change applies to the next
+            suggestion run; nothing already confirmed is renamed, and the container child
+            floor changes only the next queue, never a file already placed.
           </p>
         </div>
         {SPECS.map(spec => {

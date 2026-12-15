@@ -46,8 +46,14 @@
     "type": "object"
   },
   "CuratorTunablesIn": {
-    "description": "The four placement tunables, all required: a save replaces the whole set.",
+    "description": "The five placement tunables, all required: a save replaces the whole set.\n\n`placement_container_min_children` (`Mf-y6hs`) is the fifth and a required field like\nthe other four, because a save replaces the whole numeric set - a four-field payload\nfrom an older client is refused rather than silently leaving the container floor at\nits stored value while the operator thinks they saved it.",
     "properties": {
+      "placement_container_min_children": {
+        "maximum": 100.0,
+        "minimum": 2.0,
+        "title": "Placement Container Min Children",
+        "type": "integer"
+      },
       "placement_creator_corroboration": {
         "minimum": 1.0,
         "title": "Placement Creator Corroboration",
@@ -84,7 +90,8 @@
       "placement_min_siblings",
       "placement_creator_corroboration",
       "proposal_dominance_threshold",
-      "placement_maker_pdf_pages"
+      "placement_maker_pdf_pages",
+      "placement_container_min_children"
     ],
     "title": "CuratorTunablesIn",
     "type": "object"
@@ -107,6 +114,12 @@
         "default": {},
         "title": "Evidence",
         "type": "object"
+      },
+      "placement_container_min_children": {
+        "maximum": 100.0,
+        "minimum": 2.0,
+        "title": "Placement Container Min Children",
+        "type": "integer"
       },
       "placement_creator_corroboration": {
         "minimum": 1.0,
@@ -141,6 +154,7 @@
       "placement_creator_corroboration",
       "proposal_dominance_threshold",
       "placement_maker_pdf_pages",
+      "placement_container_min_children",
       "signposts",
       "signpost_defaults"
     ],
@@ -266,7 +280,7 @@
     "type": "object"
   },
   "VocabularyEvidenceOut": {
-    "description": "One witness: a document inside an archive, a folder name, a provider handle.\n\n`source` and `projects` were added by `Mf-994l` as ADDITIVE keys and answer the\nquestion the operator can act on and the place cannot: WHICH rule admitted the name\n- `documented`, `ancestor` (a vendor folder above the projects it holds), `sibling`\n(project names sharing the run) or `tree` (the entry IS one project) - and how many\nproject roots stand behind it. A row queued before this build carries neither and\nthe client reads the blank as \"older row\", never as `tree`. Because the place is\nstill `(kind, where)`, an `evidence_json` upgrade MERGES on that pair and does not\nduplicate a place: only the reason is refreshed.",
+    "description": "One witness: a document inside an archive, a folder name, a provider handle.\n\n`source` and `projects` were added by `Mf-994l` as ADDITIVE keys and answer the\nquestion the operator can act on and the place cannot: WHICH rule admitted the name\n- `documented`, `container` (a folder whose immediate child folders each hold a\n  registered model - the tier `Mf-y6hs` puts in place of the retired `ancestor` one),\n  `sibling` (project names sharing the run) or `tree` (the entry IS one project) -\nand how many counts stand behind it: project roots for `tree`/`sibling`, model-bearing\nchild folders for `container`. A row queued before this build carries neither and\nthe client reads the blank as \"older row\", never as `tree`. A row stored by an older\nbuild can still say `ancestor`, which the client reads as the historical fact it is.\nBecause the place is still `(kind, where)`, an `evidence_json` upgrade MERGES on that\npair and does not duplicate a place: only the reason is refreshed.",
     "properties": {
       "detail": {
         "title": "Detail",

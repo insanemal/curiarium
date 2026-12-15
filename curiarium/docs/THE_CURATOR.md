@@ -177,12 +177,62 @@ each other, from evidence it can name — and it does not guess. The ladder is
 confirms nothing.** That is a placement claim: `_MAKER_RANK` puts `document` above
 `name-token`, and a signpost is only ever a hint. The queue asks a different
 question, and the suggestion order there sorts by signpost points, then witnesses,
-then fewest tokens, then name. The ordering key carries a tier too — since `Mf-994l`
-`_SUGGESTION_TIER` is `documented`, `ancestor`, `sibling`, `tree`, `name` — and in the
-queue it now fires: `suggest()` passes the document statements the cached fact bags
-hold, so a maker a document names is proposed and outranks one the tree merely
-repeats. No document is opened for it; the statements are read out of facts a pass
-already stored.
+then fewest tokens, then name. The ordering key carries a tier too — since
+`Mf-y6hs` `_SUGGESTION_TIER` is `documented`, `container`, `sibling`, `tree`, `name`
+— and in the queue it now fires: `suggest()` passes the document statements the
+cached fact bags hold, so a maker a document names is proposed and outranks one the
+tree merely repeats. No document is opened for it; the statements are read out of
+facts a pass already stored.
+
+**The `ancestor` tier is retired, and `container` replaces it.** The queue used to
+propose any folder sitting above a project root, which is how `marble machine`
+(`import/OutOfMarbles`) and `xbox360 shell` (`import`) came to be queued as makers.
+A folder is now proposed as a maker because its own IMMEDIATE child folders each
+hold registered managed models — an `asset` row with `storage_path IS NOT NULL AND
+source_path IS NULL`, no suffix filter — over the visible cached paths at ANY depth
+(children and models may lie deeper than the walk), with hidden and app-owned
+segments excluded exactly as the placement visibility rule excludes them. Only
+folders that appear as walk-level entries (depth <= `PLACEMENT_SCAN_DEPTH` = 3) are
+candidates. `suggestion_admission` no longer answers ancestry (it answers `tree` for
+a project root and nothing for a strictly-inside entry), `_strict_ancestors` is gone
+from the suggestion path, and document admission is evaluated BEFORE any scope
+refusal so a document-only name above the projects is not killed by the retirement.
+The `min_siblings` floor is otherwise unchanged and no tier admits on a single
+witness. An `ancestor` value survives only as a LEGACY source on rows an older build
+stored.
+
+**The container floor is 5, and that is a recorded deviation from the ticket.** The
+ticket asked for `container_min_children` default **8**. On the owner's own library
+that floor cannot admit the case the rule exists for: `Arid Hills Gaming` is a root
+folder with EXACTLY FIVE immediate child folders that each hold managed models —
+`Future_Worlds_Alien_Pod` 3, `High_Tech` 19, `Industrial` 20,
+`Kickstarter_Stretch_Goals_Part_1` 11 and `Steampunk` 22 — so at N=8 it is never
+admitted and the ticket's own acceptance (100-200 names AND `Arid Hills Gaming`
+among them) is unsatisfiable. The ticket's own 149/80/53 numbers do not reproduce
+either: the fixture has 142 folders at >=8 model-bearing children and 409 at >=5,
+and the real rebuilt queue at N=8 lands around 48-52, below the band. The default is
+**5**, the admit test is INCLUSIVE (`child_count >= container_min_children`), and the
+boundary is load-bearing: a floor of eight cannot admit the five-child folder, and
+exactly five children admits at five. `PlacementTunables.container_min_children`
+clamps at 2 (`effective()`), because one model-bearing child folder is one drop; the
+settings key is `curator.placement_container_min_children`, the wire field is
+`placement_container_min_children` (`ge=2, le=100`, required), the env var is
+`CURATOR_PLACEMENT_CONTAINER_MIN_CHILDREN`, and its evidence sentence names the
+measured five. It is QUEUE-ONLY: it changes the next suggest/rebuild queue and moves
+no stamp — it is deliberately absent from `placement_tables()`, `rule_set_tables()`,
+`curator_surface()`, `doc_reader_surface()` and `_revision_payload()`, so
+`vocab_revision` and `maker_revision_number()` do not move when it is edited, and the
+decide-time numbers stay at three.
+
+**The app's own areas are refused by the QUEUE only, so `import` stays coverable.**
+`proposal_engine.MAKER_APP_OWNED` is a casefolded, queue-only set — `thumbs`,
+`.incoming`, `.trash`, `recovered`, `.snapshots`, `bundles`, `import`, `_source`,
+`unsorted` — and a suggestion entry whose FULL library-relative path (scope prefix
+plus entry path) has a segment in it is refused outright. It is NOT `APP_OWNED`:
+`APP_OWNED`, `library_scan.RESERVED_DIRS`, `rule_set_tables()`, `placement_tables()`
+and the placement visibility/coverability rules are untouched, so `import` stays
+visible AND coverable and the whole-library rebuild DELETES stale rows under it
+instead of reporting them `skipped_uncovered`.
 
 **The queue says WHERE each name came from, because your judgement is the only
 backstop.** Every row's evidence carries a `source` and a count of the project roots
@@ -191,7 +241,8 @@ behind it, so a row you cannot place is a row you can question:
 | `source` | what it means | what the row shows you |
 | --- | --- | --- |
 | `documented` | a document a pass already read names it | the file, its page, and its `@handle` if it states one |
-| `ancestor` | the entry is a folder ABOVE the projects it holds | an ancestor folder of N projects |
+| `container` | the entry is a folder whose immediate child folders each hold a registered model | a container of N drop-shaped folders |
+| `ancestor` (legacy) | a row stored by an older build: the entry is a folder ABOVE the projects it holds | an ancestor folder of N projects |
 | `sibling` | N project names spell the same run | N project names share this run |
 | `tree` | the entry IS a project folder | that project's own name |
 
@@ -210,6 +261,19 @@ never `tree`.
 the work of a label. `maker_signposts.py` carries two generic English word lists
 and three pure functions over an already-folded token list — `points`, `category`
 and `annotation` — and a signpost is only ever a hint.
+
+**A category word or phrase is a HARD drop, not a rank penalty.** `themes`, `themed`,
+`modifications`, `papercraft`, `appendix` and `misc` joined
+`maker_signposts.MAKER_NEGATIVE_SIGNPOSTS` (queue-only: never `MAKER_STOPWORDS`,
+never in `placement_tables()`/`rule_set_tables()`), and a hard queue-only gate lives
+in `proposal_engine.py` beside the suggestion gates: `MAKER_CATEGORY_TOKENS` (those
+six words) and `MAKER_CATEGORY_PHRASES` (`unknown origin`), with the reason codes
+`category-word` and `category-phrase` in `SUGGESTION_GATES` before
+`no-vendor-prefix`. A run CARRYING one is refused hard — dropped, not merely
+rank-lowered — because the negative list alone only lowers the rank of a mixed run
+(`suggestion_gate`'s part-word rule fires only when EVERY token is negative, which
+`Misc Creatures` and `Themed Latches` are not). Neither list reaches
+`_maker_token_ok` or `placement()`.
 
 **Spellings fold.** "V3LLM00R Forge" and "Vellmoor Forge" are one name: the key
 normaliser lowercases, splits on punctuation, and folds digits (`3`→`e`, `0`→`o`,
@@ -236,6 +300,12 @@ upserts `suggested` rows and never rewrites a name the rules already queued: a r
 change re-ranks, and a name the run stops proposing keeps its `suggested` row until
 you decide it. Two things move that: the Mf-994l withdrawal, and the whole-library
 `vocabulary-rebuild` operation.
+
+**Retiring the `ancestor` tier needs no migration — and `suggest()` will not clean
+up after it.** The schema stays 24. Stale rows an older build stored with source
+`ancestor` are removed by the whole-library rebuild's delete pass, and because
+`suggest()` is upsert-only it does NOT withdraw them: only a `--rebuild` clears them.
+Run the rebuild, not a suggestion, after upgrading.
 
 The withdrawal is still a deletion you did not ask for, so it has four guards. It
 runs WHOLE-LIBRARY (no scope), because "no token window survives" is a claim about
@@ -274,7 +344,11 @@ The order is the priority: the first rule that can decide is the one that decide
 `PLACEMENT_MIN_SIBLINGS = 3` is the floor below which a shared name run is a
 coincidence rather than evidence (`proposal_engine.py`); an operator can move it
 with `CURATOR_PLACEMENT_MIN_SIBLINGS` in `config.py`, alongside the other tunables
-listed in [architecture/CONFIGURATION.md](architecture/CONFIGURATION.md).
+listed in [architecture/CONFIGURATION.md](architecture/CONFIGURATION.md). There are
+FIVE tunables: three decide-time numbers (`min_siblings`, `creator_corroboration`,
+`dominance_threshold`), one evidence-time cap (`maker_pdf_pages`), and the
+QUEUE-ONLY container floor `container_min_children` (`Mf-y6hs`), which changes the
+next suggest/rebuild queue and nothing already placed.
 
 ## What it will never do
 
@@ -358,18 +432,24 @@ holds only while all four still hold, and each one keys on something different:
 | `impact_rule_stamp` | `f"{CURATOR_VERSION}:{PLACEMENT_RULE_SET_STAMP}"` | an engine or rule change: identical facts re-decided by different rules, which no revision covers |
 | `impact_facts_fingerprint` | a sha256 over the sorted `(path, decision_digest)` pairs of every `curator_measure` row with `decision_json NOT NULL` — exactly the set the run reads | any measurement: a pass that measures, re-decides or prunes a cached row |
 
-Three things are deliberately **not** stamps, each for a stated reason. The signpost
+Four things are deliberately **not** stamps, each for a stated reason. The signpost
 lexicon is out because it ranks suggestions and never reaches `placement()`: a queue
 that went stale on a word edit would re-measure every name to reorder a list.
 `decided_at` and `decided_by` are out because when a person decided changes no
 decision. `placement_maker_pdf_pages` is out because it is evidence-time — it changes
-what a pass READS, and the impact answer is computed from facts already read.
+what a pass READS, and the impact answer is computed from facts already read. The
+container floor `placement_container_min_children` is out for the same reason the
+signpost lexicon is (`Mf-y6hs`): it shapes the next suggest/rebuild queue and no
+placement decision, so it enters no stamp and no `revision()`.
 
 **These four stamps do not move when the queue's vocabulary widens, but the queue's
 own stamp does.** The signpost lexicon is out of the four for the reason above, and
 `Mf-994l` is the case that proves it: sixteen part words joined
 `MAKER_NEGATIVE_SIGNPOSTS`, every stamp above still held, and no cached row was
-re-measured. The queue keeps a stamp of its own, `rank_stamp` — the `signpost_stamp()`
+re-measured. `Mf-y6hs` is the second case: six category words joined the same
+negative lexicon and `rank_stamp` moved with them (`88aedbd959ee1827` →
+`9a404138a372dc8b`), while the five pinned stamp/version literals did not move at all.
+The queue keeps a stamp of its own, `rank_stamp` — the `signpost_stamp()`
 digest of the effective positive and negative lexicon — and that one MOVES when the
 lexicon widens. So the first suggestion run after an upgrade re-ranks every row; until it has
 run, `order=rank` serves the stored `rank_points` and the rank envelope says so

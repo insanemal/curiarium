@@ -255,10 +255,10 @@ def _cache_the_dirs(rel_dir: str) -> None:
 def test_a_suggestion_run_reports_what_it_added(client: TestClient) -> None:
     storage = Path(db.STORAGE)
     for index in range(3):
-        folder = storage / "import" / f"{KESTREL} - Drop {index}"
+        folder = storage / "Kestrel Vault" / f"{KESTREL} - Drop {index}"
         folder.mkdir(parents=True)
         (folder / "model.stl").write_text("solid\n", encoding="utf-8")
-        _cache_the_dirs(f"import/{KESTREL} - Drop {index}")
+        _cache_the_dirs(f"Kestrel Vault/{KESTREL} - Drop {index}")
     # The helper writes the drop and its ancestors and NOTHING else: a malformed row
     # would be a fabricated witness for the rest of the process, and the run below
     # would then be answering a tree nobody seeded.
@@ -269,10 +269,10 @@ def test_a_suggestion_run_reports_what_it_added(client: TestClient) -> None:
             ).fetchall()
         }
     assert seeded == {
-        "import",
-        f"import/{KESTREL} - Drop 0",
-        f"import/{KESTREL} - Drop 1",
-        f"import/{KESTREL} - Drop 2",
+        "Kestrel Vault",
+        f"Kestrel Vault/{KESTREL} - Drop 0",
+        f"Kestrel Vault/{KESTREL} - Drop 1",
+        f"Kestrel Vault/{KESTREL} - Drop 2",
     }
 
     response = client.post(
@@ -346,14 +346,19 @@ def _cached_drops() -> None:
 
     The impact seam reads `curator_measure` and nothing else, so a proposal can only
     say what a confirm would MOVE when the rows it would move are already cached. Each
-    drop is its own folder under `import/`, three per spelling, so each spelling is a
-    demonstrated run and each row is a one-level move.
+    drop is its own folder under `Kestrel Vault/`, three per spelling, so each spelling
+    is a demonstrated run and each row is a one-level move.
+
+    The parent is an INVENTED name rather than `import`: `Mf-y6hs`'s queue-only
+    `MAKER_APP_OWNED` refuses to propose a maker from inside an app-owned area, so a
+    fixture seeded under `import/` would propose nothing and every assertion below
+    would fail for a reason that is not about the proposals panel.
     """
     storage = Path(db.STORAGE)
     with Session(engine) as session:
         for spelling, products in STUDIO_DROPS.items():
             for product in products:
-                rel = f"import/{spelling} - {product}"
+                rel = f"Kestrel Vault/{spelling} - {product}"
                 folder = storage / rel
                 folder.mkdir(parents=True)
                 (folder / "model.stl").write_text("solid\n", encoding="utf-8")

@@ -45,12 +45,15 @@ class VocabularyEvidenceOut(BaseModel):
 
   `source` and `projects` were added by `Mf-994l` as ADDITIVE keys and answer the
   question the operator can act on and the place cannot: WHICH rule admitted the name
-  - `documented`, `ancestor` (a vendor folder above the projects it holds), `sibling`
-  (project names sharing the run) or `tree` (the entry IS one project) - and how many
-  project roots stand behind it. A row queued before this build carries neither and
-  the client reads the blank as "older row", never as `tree`. Because the place is
-  still `(kind, where)`, an `evidence_json` upgrade MERGES on that pair and does not
-  duplicate a place: only the reason is refreshed.
+  - `documented`, `container` (a folder whose immediate child folders each hold a
+    registered model - the tier `Mf-y6hs` puts in place of the retired `ancestor` one),
+    `sibling` (project names sharing the run) or `tree` (the entry IS one project) -
+  and how many counts stand behind it: project roots for `tree`/`sibling`, model-bearing
+  child folders for `container`. A row queued before this build carries neither and
+  the client reads the blank as "older row", never as `tree`. A row stored by an older
+  build can still say `ancestor`, which the client reads as the historical fact it is.
+  Because the place is still `(kind, where)`, an `evidence_json` upgrade MERGES on that
+  pair and does not duplicate a place: only the reason is refreshed.
   """
 
   kind: str
@@ -344,12 +347,19 @@ class CuratorSignpostsOut(CuratorSignpostsIn):
 
 
 class CuratorTunablesIn(BaseModel):
-  """The four placement tunables, all required: a save replaces the whole set."""
+  """The five placement tunables, all required: a save replaces the whole set.
+
+  `placement_container_min_children` (`Mf-y6hs`) is the fifth and a required field like
+  the other four, because a save replaces the whole numeric set - a four-field payload
+  from an older client is refused rather than silently leaving the container floor at
+  its stored value while the operator thinks they saved it.
+  """
 
   placement_min_siblings: int = Field(ge=1)
   placement_creator_corroboration: int = Field(ge=1)
   proposal_dominance_threshold: float = Field(gt=0, lt=1)
   placement_maker_pdf_pages: int = Field(ge=1)
+  placement_container_min_children: int = Field(ge=2, le=100)
   signposts: Optional[CuratorSignpostsIn] = None
 
 
