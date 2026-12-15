@@ -576,26 +576,59 @@ def test_a_documented_entry_inside_a_project_is_admitted_and_a_creator_alone_is_
 def test_category_words_lower_the_rank_and_are_dropped_hard(tmp_path: Path) -> None:
     """AC-6: a category word steers a mixed run and DROPS a run that carries it.
 
-    Two mechanisms, and both are asserted because the negative lexicon alone cannot
-    remove `Misc Creatures` or `Themed Latches` (its part-word rule fires only when
-    EVERY token is a negative one): `themes`/`themed`/`modifications`/`papercraft`/
-    `appendix`/`misc` rank a mixed run down here, and the queue-only category gate
-    refuses any run CARRYING one outright. `unknown origin` is a phrase, so no single
-    token can state it. None of the six words may be a MAKER stopword: that table
-    reaches `_sibling_run` and would move a placement stamp.
+    SEVEN queue-only words, of TWO kinds. `themes`/`themed`/`modifications`/
+    `papercraft`/`appendix`/`misc` are in `maker_signposts.MAKER_NEGATIVE_SIGNPOSTS`,
+    so they rank a mixed run down here AND the queue-only category gate refuses any
+    run CARRYING one outright. `import` is NOT a category and NOT in the lexicon -
+    the owner's own folder name, a generic English word - so it is a hard drop only:
+    it moves no rank and no stamp. `unknown origin` is a phrase, so no single token
+    can state it. `unsorted` is in NONE of these word tables: the owner ruled it a
+    PLACE, refused with its contents by `proposal_engine.MAKER_LEGACY_APP_BUCKETS`.
+    None of the seven words may be a MAKER stopword: that table reaches
+    `_sibling_run` and would move a placement stamp.
 
     Mutation: put a category word in MAKER_STOPWORDS and the stamp pin in
-    `test_placement_policy.py` reds; delete the category gate and `Themed Vexmoor
-    Guild` is proposed as a maker.
+    `test_placement_policy.py` reds; widen `MAKER_NEGATIVE_SIGNPOSTS` with `import`
+    and the `signpost_stamp` pin below reds; delete the category gate and
+    `Themed Vexmoor Guild` is proposed as a maker.
     """
-    words = {"themes", "themed", "modifications", "papercraft", "appendix", "misc"}
+    lexicon_words = {
+        "themes", "themed", "modifications", "papercraft", "appendix", "misc",
+    }
+    words = lexicon_words | {"import"}
     assert proposal_engine.MAKER_CATEGORY_TOKENS == words
     assert words & proposal_engine.MAKER_STOPWORDS == set(), (
         "a stopword reaches placement; a category word is a QUEUE-only refusal"
     )
-    assert words <= set(maker_signposts.MAKER_NEGATIVE_SIGNPOSTS), (
+    assert lexicon_words <= set(maker_signposts.MAKER_NEGATIVE_SIGNPOSTS), (
         "the lexicon still ranks a mixed run down"
     )
+    assert "import" not in maker_signposts.MAKER_NEGATIVE_SIGNPOSTS, (
+        "`import` is hard-drop only: widening the lexicon moves every row's rank_stamp"
+    )
+    for table in (
+        proposal_engine.MAKER_CATEGORY_TOKENS,
+        proposal_engine.MAKER_STOPWORDS,
+        maker_signposts.MAKER_NEGATIVE_SIGNPOSTS,
+    ):
+        assert "unsorted" not in table, "`unsorted` is a legacy PLACE, not a word"
+    assert "unsorted" in proposal_engine.MAKER_LEGACY_APP_BUCKETS
+    # The lexicon in `maker_signposts.py` is pinned UNCHANGED by frozenset
+    # equality: the 77-word lexicon carries neither `import` nor `unsorted`, and
+    # nobody may widen it to make a queue pin pass.
+    assert maker_signposts.MAKER_NEGATIVE_SIGNPOSTS == frozenset({
+        "appendix", "arm", "arms", "back", "base", "bases", "bits", "body",
+        "bottom", "bundle", "bust", "busts", "column", "columns", "crew", "crews",
+        "door", "doors", "expansion", "expansions", "feet", "floor", "floors",
+        "front", "hand", "hands", "head", "inner", "insert", "left", "leg",
+        "legs", "lid", "misc", "modifications", "mount", "mounted", "mounts",
+        "outer", "pack", "papercraft", "part", "parts", "plate", "platform",
+        "platforms", "rider", "riders", "right", "scenery", "set", "side",
+        "spine", "sprue", "sprues", "stand", "stands", "tank", "tankcrew",
+        "tanks", "terrain", "themed", "themes", "tile", "tiles", "top", "torso",
+        "torsos", "tray", "vol", "volume", "wall", "walls", "weapon", "weapons",
+        "wing", "wings",
+    })
 
     for name in (
         "Vexmoor Guild Themes",
@@ -606,6 +639,19 @@ def test_category_words_lower_the_rank_and_are_dropped_hard(tmp_path: Path) -> N
         "Sablebridge Works Misc",
     ):
         assert proposal_engine.suggestion_refusal(name) == "category-word", name
+    assert proposal_engine.suggestion_refusal("Import Pile") == "category-word"
+    kept, dropped = proposal_engine.suggestion_gate(
+        proposal_engine.maker_tokens("Import Pile")
+    )
+    assert kept == []
+    assert [item["reason"] for item in dropped] == ["category-word"]
+    import vocabulary_service
+
+    assert vocabulary_service.signpost_stamp(
+        maker_signposts.DEFAULT_SIGNPOSTS
+    ) == "9a404138a372dc8b", (
+        "`import` is not in the lexicon, so the rank stamp did not move"
+    )
     assert proposal_engine.suggestion_refusal("Unknown Origin") == "category-phrase"
     # The two new reasons come BEFORE the weak `no-vendor-prefix` one: carrying a
     # category word is a positive reason the run is not a name.
@@ -624,3 +670,45 @@ def test_category_words_lower_the_rank_and_are_dropped_hard(tmp_path: Path) -> N
     proposed = {record["canonical"] for record in vocabulary["suggestions"].values()}
     assert "Vexmoor Guild" in proposed, sorted(proposed)
     assert not [name for name in proposed if "themes" in name.casefold()], proposed
+
+
+def test_a_numbered_family_is_proposed_and_explained_by_the_same_helper(
+    tmp_path: Path,
+) -> None:
+    """AC-5: a numbered drop family spells ONE run, and `--explain` agrees with the scan.
+
+    Three project roots named `01_Fates End - <product>` .. `03_...`: `vendor_prefix()`
+    answers None for each (it cuts at the `_` to the single token `01`, and it also
+    decides PLACEMENT so its behaviour must not move), so every root of the family
+    witnesses its run once and the family falls to the per-level floor.
+    `_suggestion_prefix()` retries ONCE with one leading numeric token stripped, so the
+    family's canonical spelling is `Fates End` - and `explain_suggestion`'s
+    `vendor_prefix` field calls the SAME helper, so the scan and the explanation cannot
+    disagree.
+
+    Mutation: call `vendor_prefix` at either site and `Fates End` disappears from the
+    queue - the 24-witness case on the owner's library is exactly this.
+    """
+    for index in (1, 2, 3):
+        write_drop(tmp_path / f"0{index}_Fates End - DiceJail {index}")
+    levels = proposal_engine.scan_levels(str(tmp_path))
+    projects = frozenset(
+        f"0{index}_Fates End - DiceJail {index}" for index in (1, 2, 3)
+    )
+    vocabulary = proposal_engine.maker_vocabulary(levels, projects=projects)
+    proposals = {
+        record["canonical"]: record for record in vocabulary["suggestions"].values()
+    }
+    assert "Fates End" in proposals, sorted(proposals)
+    assert proposals["Fates End"]["tier"] == "sibling"
+    explained = proposal_engine.explain_suggestion("Fates End", levels, projects=projects)
+    assert explained["proposed"] is True
+    assert [entry["vendor_prefix"] for entry in explained["entries"]] == [
+        "Fates End", "Fates End", "Fates End",
+    ]
+
+    assert proposal_engine.vendor_prefix("01_Some Maker - Wizard Tower") is None
+    assert proposal_engine._suggestion_prefix("01_Fates End - Wizard Tower") == (
+        "Fates End"
+    )
+    assert proposal_engine._suggestion_prefix("import") is None

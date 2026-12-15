@@ -4113,21 +4113,46 @@ MAKER_QUALIFIER_TOKENS = frozenset({"ii", "iii", "iv", "left", "right", "v1", "v
 #: Directory names that are the APP's OWN areas, for the SUGGESTION QUEUE only.
 #:
 #: A superset of `APP_OWNED` (which is a PLACEMENT table and is read by the walk
-#: itself) plus `library_scan.RESERVED_DIRS` and the staging names a library grows
-#: on its own: `bundles`, `import`, `_source`, `unsorted`. `import` is the live
-#: mount's landing zone and the one name the 2026-12-15 regression proposed from.
+#: itself) plus `library_scan.RESERVED_DIRS` and the staging names the app manages:
+#: `bundles`, `_source`. `.snapshots` is kept by the owner's ruling and has no
+#: creator anywhere in this repo - the snapshot store's own constant is
+#: `snapshots.SNAPSHOT_DIRNAME = ".snap"` - and it is dot-hidden by
+#: `_place_visible` anyway.
+#:
+#: The TWO names that are NOT app-owned are deliberately absent, and their new homes
+#: are named here so nobody re-adds either: `unsorted` is a legacy PLACE, refused
+#: with its contents by `MAKER_LEGACY_APP_BUCKETS` beside this table; `import` is the
+#: owner's own folder and is refused only as a generic queue WORD, in
+#: `MAKER_CATEGORY_TOKENS` - it is NOT a place refusal, so everything under
+#: `import/` is ordinary library content.
 #:
 #: This is NOT `APP_OWNED` and must never be merged into it: `APP_OWNED` is in
 #: `rule_set_tables()` (so widening it moves `RULE_SET_STAMP`) and is read by
 #: `vocabulary_service._place_visible`/`_place_coverable` (so a name added there
 #: stops being a level the walk covers, and the rebuild would SKIP a stale row under
 #: it instead of deleting it). `import` therefore stays visible and coverable - a
-#: placement question - while the queue declines to propose a maker from inside it.
+#: placement question.
 #: Casefolded, because the check is made against a full library-relative path.
 MAKER_APP_OWNED = frozenset({
     "thumbs", ".incoming", ".trash", "recovered", ".snapshots",
-    "bundles", "import", "_source", "unsorted",
+    "bundles", "_source",
 })
+
+#: Historic PRE-FORK MakersVault buckets: a PLACE refusal, and the bucket's CONTENTS
+#: are refused with it.
+#:
+#: `unsorted` is a historic pre-fork MakersVault bucket (deleted folders used to move
+#: files there); code gone; only libraries carried over from that era have one. The
+#: tree under it is NOT library evidence - the old app moved files there, so it is not
+#: the owner's own structure - and neither the bucket nor anything inside it may be
+#: proposed. `import` is NOT in this set: it is the owner's own folder, ordinary
+#: library content, refused only as a queue WORD (`MAKER_CATEGORY_TOKENS`).
+#:
+#: Witness lines for the shape the old app left behind are in ADR 0010. Kept OUT of
+#: `MAKER_APP_OWNED` and out of every decide-time table: a legacy bucket is a question
+#: about the QUEUE, so this set is in neither `rule_set_tables()` nor
+#: `placement_tables()`. Casefolded, like `MAKER_APP_OWNED`.
+MAKER_LEGACY_APP_BUCKETS = frozenset({"unsorted"})
 
 #: The words that name a CATEGORY rather than a maker, and the one phrase that does
 #: the same. A run CARRYING one is refused hard by the queue (dropped, not merely
@@ -4137,11 +4162,23 @@ MAKER_APP_OWNED = frozenset({
 #: origin` is a phrase, so no single-token table can state it; a leading `themed <x>`
 #: is already covered by the `themed` token.
 #:
+#: SEVEN words, and TWO different kinds. `themes`, `themed`, `modifications`,
+#: `papercraft`, `appendix` and `misc` name a CATEGORY and are also in
+#: `maker_signposts.MAKER_NEGATIVE_SIGNPOSTS`, so they steer a mixed run's RANK as
+#: well as being hard-dropped. `import` is NOT a category and is NOT in the lexicon:
+#: it is a generic English word - the owner's own folder of untriaged downloads - and
+#: it is a queue-only hard-drop word that moves no rank and no stamp. Widening
+#: `MAKER_NEGATIVE_SIGNPOSTS` with it would move `signpost_stamp` and every row's
+#: `rank_stamp`.
+#:
+#: `unsorted` is deliberately NOT here: the owner ruled it a PLACE, refused together
+#: with its contents by `MAKER_LEGACY_APP_BUCKETS`, which is the stricter exclusion.
+#:
 #: Queue-only, like `MAKER_APP_OWNED`: neither list is in `MAKER_STOPWORDS`, so
 #: neither reaches `_maker_token_ok` -> `_sibling_run` -> placement, and neither is
 #: in `placement_tables()` or `rule_set_tables()`.
 MAKER_CATEGORY_TOKENS = frozenset({
-    "themes", "themed", "modifications", "papercraft", "appendix", "misc",
+    "themes", "themed", "modifications", "papercraft", "appendix", "misc", "import",
 })
 MAKER_CATEGORY_PHRASES: Tuple[Tuple[str, ...], ...] = (("unknown", "origin"),)
 
@@ -4150,9 +4187,11 @@ MAKER_CATEGORY_PHRASES: Tuple[Tuple[str, ...], ...] = (("unknown", "origin"),)
 #: which gate killed it. `part-words` is the one SILENT drop (the ticket: "a
 #: component and is dropped silently (not queued for rejection)") - it is
 #: recorded in the ledger the CLI prints and added to no list anywhere.
-#: `category-word`/`category-phrase` (`Mf-y6hs`) are asked after `part-words` and
-#: before `no-vendor-prefix`: a category word is a POSITIVE reason the run is not a
-#: name, so it must not be reported as the weaker "the name has no vendor prefix".
+#: `category-word`/`category-phrase` (`Mf-y6hs`; `import` joined the word table in
+#: `Mf-csfr`, and `unsorted` is deliberately not in it - it is a place) are asked
+#: after `part-words` and before `no-vendor-prefix`: a category word is a POSITIVE
+#: reason the run is not a name, so it must not be reported as the weaker "the name
+#: has no vendor prefix".
 SUGGESTION_GATES = (
     "no-token-window",
     "numeric-token",
@@ -4178,17 +4217,51 @@ def _category_phrase(tokens: Sequence[str]) -> bool:
     return False
 
 
+#: One leading numeric-only token and its separator, stripped ONCE by
+#: `_suggestion_prefix`:
+#: `01_Kestrel Works - Wizard Tower` -> `Kestrel Works - Wizard Tower`.
+_LEADING_NUMERIC_PREFIX = re.compile(r"^\s*\d+[\s_.\-]+")
+
+
+def _suggestion_prefix(name: str) -> Optional[str]:
+    """`vendor_prefix()` for the QUEUE only, with one leading numeric token stripped.
+
+    A library numbers its drops (`01_Kestrel Works - Wizard Tower`), and
+    `vendor_prefix()` cuts at the `_` to a single token `01` and answers None - so
+    every numbered project root of one family spells its run once, each at one
+    witness, and the whole family falls to the per-level floor. Retried ONCE with one
+    leading numeric-only token and its separator removed.
+
+    Queue-only, and deliberately NOT a change to `vendor_prefix()`: `vendor_prefix`
+    also decides PLACEMENT, so its behaviour and every placement decision stay exactly
+    as they are.
+    """
+    prefix = vendor_prefix(name)
+    if prefix is not None:
+        return prefix
+    stripped = _LEADING_NUMERIC_PREFIX.sub("", name or "", count=1)
+    if stripped == name:
+        return None
+    return vendor_prefix(stripped)
+
+
 def _maker_path_refused(entry_path: str, scope: str = "") -> bool:
-    """Whether a FULL library-relative path sits inside a `MAKER_APP_OWNED` area.
+    """Whether a FULL library-relative path sits inside a refused PLACE.
+
+    The places are `MAKER_APP_OWNED | MAKER_LEGACY_APP_BUCKETS`: the seven live app
+    areas and the one legacy bucket, each refused with its CONTENTS.
 
     The FULL path, not the walk-relative one, and that is the whole point: a scoped
-    run (`scope="import"`) strips the scope prefix off every level path, so an
-    entry inside the staging belt would read as `OutOfMarbles` and be proposed from
-    a folder the queue must not mine. Asked of the scope prefix PLUS the entry.
+    run (`scope="thumbs"`, or `scope="unsorted"`) strips the scope prefix off every
+    level path, so an entry inside the app's own area would read as `SomeDrop` and be
+    proposed from a folder the queue must not mine. Asked of the scope prefix PLUS
+    the entry. `scope="import"` is now an ORDINARY scope: `import` is the owner's own
+    folder, refused only as a queue word, so its contents are library evidence.
     """
     full = "/".join(part for part in (scope.strip("/"), entry_path) if part)
     return any(
-        part.casefold() in MAKER_APP_OWNED for part in full.split("/") if part
+        part.casefold() in (MAKER_APP_OWNED | MAKER_LEGACY_APP_BUCKETS)
+        for part in full.split("/") if part
     )
 
 
@@ -4795,9 +4868,10 @@ def _suggested_entry(
     The order is part of the answer, and each step is where it is because the one
     after it needs what it decided:
 
-    (a) `MAKER_APP_OWNED` refuses the entry outright, on its FULL library-relative
-        path (`scope` + `entry_path`) - a scoped run strips the prefix off every
-        level path, so the app's own belt would otherwise read as ordinary folders;
+    (a) a `MAKER_APP_OWNED` or `MAKER_LEGACY_APP_BUCKETS` place refuses the entry
+        outright, on its FULL library-relative path (`scope` + `entry_path`) - a
+        scoped run strips the prefix off every level path, so the app's own area
+        would otherwise read as ordinary folders;
     (b) the token gates, the best run and the canonical spelling;
     (c) the DOCUMENTS (`_documented_for`) and whether any of them ADMITS a name -
         evaluated BEFORE any scope refusal, because retiring the `ancestor` tier
@@ -4812,20 +4886,21 @@ def _suggested_entry(
         that names no project must not lose its queue to the project-scope rule;
     (e) documents present -> the tier is `documented`.
 
-    The canonical spelling is `vendor_prefix()`, NOT the best run's display: a
-    container called `Vendor Name Here` ranks `Vendor Name` as its best two-token run
-    and `best_run` prefers the shorter one, so proposing that would queue half a
-    company name.
+    The canonical spelling is `_suggestion_prefix()` (which is `vendor_prefix()` plus
+    one leading numeric token stripped), NOT the best run's display: a container
+    called `Vendor Name Here` ranks `Vendor Name` as its best two-token run and
+    `best_run` prefers the shorter one, so proposing that would queue half a company
+    name.
     """
     entry_path = entry["name"] if level_path in ("", ".") else f"{level_path}/{entry['name']}"
-    # (a) a queue-only refusal, and it comes before everything else: an entry inside
-    # the app's own belt is not evidence about anything, whatever its name spells.
+    # (a) a queue-only refusal, and it comes before everything else: an entry inside a
+    # refused place is not evidence about anything, whatever its name spells.
     if _maker_path_refused(entry_path, scope):
         return None
     name = _entry_run_name(entry)
     # (b) the token gates, the best run and the canonical spelling.
     kept, _refused = suggestion_gate(maker_tokens(name), signposts)
-    prefix = vendor_prefix(name)
+    prefix = _suggestion_prefix(name)
     prefix_key = _vendor_key(prefix) if prefix else ""
     # The PREFIX wins when the tree spells it and the gates let it through: a drop
     # called `Vendor Name Here` ranks `Vendor Name` and `Name Here` above the
@@ -5324,8 +5399,9 @@ def maker_vocabulary(
     `container_counts()`'s map - a folder whose immediate child folders each hold a
     registered model is proposed at the `container` tier, which `Mf-y6hs` puts in
     place of the retired `ancestor` tier. `scope` is the library-relative prefix a
-    scoped run walked, read only so the queue-only `MAKER_APP_OWNED` refusal can be
-    asked on the full path. All four default to the no-topology answer, so every
+    scoped run walked, read only so the queue-only `MAKER_APP_OWNED`/
+    `MAKER_LEGACY_APP_BUCKETS` refusal can be asked on the full path. All four
+    default to the no-topology answer, so every
     existing caller keeps its old contract, and none can change `makers` or
     `candidates` - `test_placement_policy.py` asserts that equality directly.
 
@@ -5521,7 +5597,7 @@ def explain_suggestion(
                 "kind": entry["kind"],
                 "admission": admitted["tier"] if admitted is not None else tier,
                 "projects_behind": behind,
-                "vendor_prefix": vendor_prefix(_entry_run_name(entry)),
+                "vendor_prefix": _suggestion_prefix(_entry_run_name(entry)),
                 "windows": [
                     {key: value for key, value in window.items() if key != "tokens"}
                     for window in windows

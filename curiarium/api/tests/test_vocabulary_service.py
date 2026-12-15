@@ -1400,14 +1400,21 @@ def test_a_container_needs_registered_assets_not_empty_folders() -> None:
 
 
 def test_app_owned_areas_are_not_maker_candidates() -> None:
-    """AC-4: the queue declines the app's own areas, and `import` stays PLACEABLE.
+    """AC-1/AC-4: the queue declines the app's own areas AND the one legacy bucket.
 
-    `MAKER_APP_OWNED` is a SUPERSET of `APP_OWNED` and is read only by suggestion
-    admission: a drop family inside any of its nine names proposes nothing, while the
-    same tree under an invented folder proposes it. The scoped half matters as much as
-    the whole-library one: a run scoped to `import` strips the scope prefix off every
-    level path, so the refusal has to be asked of the FULL library-relative path or
-    staging becomes minable the moment someone scopes a run to it.
+    `MAKER_APP_OWNED` is the SEVEN app areas the owner ruled app-owned and
+    `MAKER_LEGACY_APP_BUCKETS` is the ONE historic pre-fork MakersVault bucket
+    (`unsorted`, whose contents are not library evidence). Both are read only by
+    suggestion admission: a drop family inside ANY of the eight places proposes
+    nothing, while the same tree under an invented folder proposes it. `import` and
+    `unsorted` are ABSENT from `MAKER_APP_OWNED` - neither was ever app-owned -
+    and `import` is refused only as a queue WORD, so a run SCOPED to `import` is an
+    ORDINARY scope and the tree under it IS proposed.
+
+    The scoped half matters as much as the whole-library one: a run scoped to a
+    refused place strips the scope prefix off every level path, so the refusal has to
+    be asked of the FULL library-relative path or the app's own area becomes minable
+    the moment someone scopes a run to it.
 
     `APP_OWNED` itself is UNTOUCHED, which is why `import` is still visible to the
     walk and still coverable for the rebuild's delete pass. Mutation: add `import` to
@@ -1416,23 +1423,62 @@ def test_app_owned_areas_are_not_maker_candidates() -> None:
     """
     assert proposal_engine.MAKER_APP_OWNED == frozenset({
         "thumbs", ".incoming", ".trash", "recovered", ".snapshots",
-        "bundles", "import", "_source", "unsorted",
+        "bundles", "_source",
     })
+    assert "import" not in proposal_engine.MAKER_APP_OWNED
+    assert "unsorted" not in proposal_engine.MAKER_APP_OWNED
+    assert proposal_engine.MAKER_LEGACY_APP_BUCKETS == frozenset({"unsorted"})
+    assert "import" not in proposal_engine.MAKER_LEGACY_APP_BUCKETS
     assert "import" not in proposal_engine.APP_OWNED
     assert vocabulary_service._place_visible("import") is True
     assert vocabulary_service._place_coverable("import") is True
     assert vocabulary_service._place_coverable("import/OutOfMarbles") is True
 
-    for name in sorted(proposal_engine.MAKER_APP_OWNED):
-        levels = [
-            {"path": ".", "entries": [{"name": name, "kind": "dir", "ext": ""}]},
-            {"path": name, "entries": [
-                {"name": f"Kestrel Works - Drop {index}", "kind": "dir", "ext": ""}
-                for index in range(3)
+    places = proposal_engine.MAKER_APP_OWNED | proposal_engine.MAKER_LEGACY_APP_BUCKETS
+    assert len(places) == 8
+    drops = [f"Kestrel Works - Drop {index}" for index in range(3)]
+    for place in sorted(places):
+        bare = [
+            {"path": ".", "entries": [{"name": place, "kind": "dir", "ext": ""}]},
+            {"path": place, "entries": [
+                {"name": drop, "kind": "dir", "ext": ""} for drop in drops
             ]},
         ]
-        vocabulary = proposal_engine.maker_vocabulary(levels)
-        assert "kestrel works" not in vocabulary["suggestions"], name
+        assert "kestrel works" not in proposal_engine.maker_vocabulary(
+            bare
+        )["suggestions"], place
+        scoped = [
+            {"path": ".", "entries": [
+                {"name": drop, "kind": "dir", "ext": ""} for drop in drops
+            ]},
+        ]
+        assert "kestrel works" not in proposal_engine.maker_vocabulary(
+            scoped, scope=place
+        )["suggestions"], place
+
+    # `Unsorted/` alone refuses the family, and so does a nested `Unsorted/Sub/`: the
+    # legacy bucket refuses its whole SUBTREE, which the word gate never did.
+    bare_unsorted = [
+        {"path": ".", "entries": [{"name": "Unsorted", "kind": "dir", "ext": ""}]},
+        {"path": "Unsorted", "entries": [
+            {"name": drop, "kind": "dir", "ext": ""} for drop in drops
+        ]},
+    ]
+    assert "kestrel works" not in proposal_engine.maker_vocabulary(
+        bare_unsorted
+    )["suggestions"]
+    nested_unsorted = [
+        {"path": ".", "entries": [{"name": "Unsorted", "kind": "dir", "ext": ""}]},
+        {"path": "Unsorted", "entries": [
+            {"name": "Sub", "kind": "dir", "ext": ""}
+        ]},
+        {"path": "Unsorted/Sub", "entries": [
+            {"name": drop, "kind": "dir", "ext": ""} for drop in drops
+        ]},
+    ]
+    assert "kestrel works" not in proposal_engine.maker_vocabulary(
+        nested_unsorted
+    )["suggestions"]
 
     # The control: the SAME three drops under an invented folder ARE proposed.
     invented = [
@@ -1440,25 +1486,44 @@ def test_app_owned_areas_are_not_maker_candidates() -> None:
             {"name": "Kestrel Vault", "kind": "dir", "ext": ""}
         ]},
         {"path": "Kestrel Vault", "entries": [
-            {"name": f"Kestrel Works - Drop {index}", "kind": "dir", "ext": ""}
-            for index in range(3)
+            {"name": drop, "kind": "dir", "ext": ""} for drop in drops
         ]},
     ]
     assert "kestrel works" in proposal_engine.maker_vocabulary(invented)["suggestions"]
 
-    # ... and a run SCOPED to an app-owned belt is still refused, because the check
-    # reads the scope prefix plus the entry rather than the stripped level path.
+    # `import` is NOT a place refusal: the same tree, SCOPED to `import` or to an
+    # invented folder, IS proposed - its contents are the owner's own library.
     scoped = [
+        {"path": ".", "entries": [
+            {"name": drop, "kind": "dir", "ext": ""} for drop in drops
+        ]},
+    ]
+    assert "kestrel works" in proposal_engine.maker_vocabulary(
+        scoped, scope="import"
+    )["suggestions"]
+    assert "kestrel works" in proposal_engine.maker_vocabulary(
+        scoped, scope="Kestrel Vault"
+    )["suggestions"]
+
+
+@pytest.mark.parametrize("place", sorted(
+    proposal_engine.MAKER_APP_OWNED | proposal_engine.MAKER_LEGACY_APP_BUCKETS
+))
+def test_a_scope_naming_a_refused_place_mines_nothing(place: str) -> None:
+    """AC-4: scoped to any of the eight places, the family under it is refused.
+
+    A scoped run strips the scope prefix off every level path, so the refusal has to
+    read the FULL path (`scope` + entry) - otherwise `scope=thumbs` would read
+    `thumbs/Kestrel Works - Drop 1` as `Kestrel Works - Drop 1` and mine it.
+    """
+    levels = [
         {"path": ".", "entries": [
             {"name": f"Kestrel Works - Drop {index}", "kind": "dir", "ext": ""}
             for index in range(3)
         ]},
     ]
     assert "kestrel works" not in proposal_engine.maker_vocabulary(
-        scoped, scope="import"
-    )["suggestions"]
-    assert "kestrel works" in proposal_engine.maker_vocabulary(
-        scoped, scope="Kestrel Vault"
+        levels, scope=place
     )["suggestions"]
 
 

@@ -225,9 +225,9 @@ def test_the_synthetic_tree_collapses_eleven_runs_to_five_names(isolated: Path) 
     `Forge Dragon` at +1 because its signpost only STARTS the run, and
     `Grimhollow Terrain` at -3 because it ends in a part word.
 
-    The parent is an INVENTED name: `Mf-y6hs`'s queue-only `MAKER_APP_OWNED` refuses to
-    propose from `import/`, so a fixture seeded there would come back empty for a
-    reason that has nothing to do with the ranking this test is about.
+    The parent is an INVENTED name: the queue refuses a maker from inside an app-owned
+    area (`MAKER_APP_OWNED`) or the legacy bucket (`MAKER_LEGACY_APP_BUCKETS`), and an
+    invented folder keeps this ranking test independent of that refusal.
 
     Mutation: propose `candidates` and the queue shows eleven rows for five names,
     four of which are substrings of the others.

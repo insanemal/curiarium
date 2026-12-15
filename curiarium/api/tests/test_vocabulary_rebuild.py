@@ -1107,15 +1107,16 @@ def test_the_tier_tables_replace_ancestor_with_container() -> None:
 def test_rebuild_deletes_stale_ancestor_rows_under_import_and_reports_skipped() -> None:
     """AC-5: a stale `source: 'ancestor'` row under `import/` is CLEARED, not skipped.
 
-    The row an older build stored (`source: "ancestor"`, evidence in the staging belt)
+    The row an older build stored (`source: "ancestor"`, evidence under `import/`)
     is one the current rules no longer propose, so the rebuild's delete pass removes it
     - and it is removed rather than reported `skipped_uncovered`, because `import` is
-    still VISIBLE and COVERABLE for placement (`MAKER_APP_OWNED` is queue-only). The
-    census counts the buckets it knows: `container` present, `ancestor` gone.
+    still VISIBLE and COVERABLE for placement (`MAKER_APP_OWNED` is queue-only, and
+    `Mf-csfr` took `import` out of that set entirely). The census counts the buckets it
+    knows: `container` present, `ancestor` gone.
 
     Mutation: add `import` to `APP_OWNED` instead of defining `MAKER_APP_OWNED` and
     `_place_coverable("import")` turns False, so this row is SKIPPED (skipped_uncovered
-    becomes 1) and the staging belt keeps a row forever.
+    becomes 1) and the folder keeps a row forever.
     """
     _folders(["import", "import/OutOfMarbles"])
     _maker("Sablebridge Ancients", evidence=[

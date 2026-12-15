@@ -583,7 +583,8 @@ def explain_report(
     container_floor = proposal_engine.DEFAULT_TUNABLES.effective().container_min_children
     for entry in explained["entries"]:
         admitted = entry["admission"] or (
-            "NONE (a component of a project, an app-owned area, or a folder holding none)"
+            "NONE (a component of a project, an app-owned area or legacy bucket, or a "
+            "folder holding none)"
         )
         out.append(f"  admission {admitted}   entry {entry['entry']}")
         if entry["admission"] == "container":
@@ -1093,8 +1094,9 @@ def run_root(args) -> int:
     )
     # `scope=""`: this walk IS the library root, so its level paths are already full
     # library-relative paths (`--only` FILTERS levels, it does not re-root them), which
-    # is also what the queue's whole-library run passes. The engine's queue-only
-    # `MAKER_APP_OWNED` refusal therefore reads the full path, `import/...` included.
+    # is also what the queue's whole-library run passes. The engine's queue-only place
+    # refusal (`MAKER_APP_OWNED`/`MAKER_LEGACY_APP_BUCKETS`) therefore reads the full
+    # path.
     scope = ""
     vocabulary = proposal_engine.maker_vocabulary(
         levels, projects=projects, statements=statements,

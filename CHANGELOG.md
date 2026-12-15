@@ -4,6 +4,106 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.37.0] — 2026-12-15
+
+`Mf-csfr` — **`import` and `unsorted` were REMOVED from `MAKER_APP_OWNED`: neither was
+EVER app-owned, and refusing them as PLACES refused the library's own content —
+`Fates End` (24 projects) could never be suggested.**
+
+**The provenance, in the owner's words.** `import` is not app-owned: "the fact the
+folder exists at all was an accident" — it is his own folder of untriaged downloads.
+`unsorted` is older still: "unsorted is even older than that. Before I decided to fork
+the project and make it good. It didn't have the 1:1 relationship with the filesystem.
+So I imported some stuff via the web interface and then 'deleted' the folders and it
+moved it all into the 'unsorted' folder. I doubt any of that code exists anymore." The
+app-owned list had over-fitted itself to two names that are not the app's.
+
+**The place tables, split in two.** `proposal_engine.MAKER_APP_OWNED` now holds the
+SEVEN app areas the owner ruled app-owned — `thumbs`, `.incoming`, `.trash`,
+`recovered`, `.snapshots`, `bundles`, `_source`. A NEW sibling constant beside it,
+`MAKER_LEGACY_APP_BUCKETS = frozenset({"unsorted"})`, holds the ONE legacy bucket: a
+historic pre-fork MakersVault bucket (deleted folders used to move files there); code
+gone; only libraries carried over from that era have one. It is a PLACE refusal — the
+bucket AND its contents are refused, because the tree under `Unsorted/` is not the
+owner's own structure and is not library evidence. `import` is NOT in either set: it is
+the owner's own folder, so everything under `import/` is ordinary library content.
+`_maker_path_refused(entry_path, scope)` keeps its shape — the
+FULL library-relative path (`scope` prefix plus entry path) is tested against
+`MAKER_APP_OWNED | MAKER_LEGACY_APP_BUCKETS`, any casefolded segment refuses — so the
+scoped-run guard survives: `scope="thumbs"` still mines nothing, and `scope="import"`
+is now an ORDINARY scope whose contents ARE library evidence. `APP_OWNED`,
+`_place_visible` and `_place_coverable` are untouched, so `import` stays visible and
+coverable and the rebuild still CLEARS stale rows under it.
+
+**`import` joins the word gate instead — hard drop only, stamp-neutral.**
+`MAKER_CATEGORY_TOKENS` grows from six words to SEVEN: `themes`, `themed`,
+`modifications`, `papercraft`, `appendix`, `misc` and `import`. The first six are
+categories and are in `maker_signposts.MAKER_NEGATIVE_SIGNPOSTS`, so they both rank a
+mixed run down and hard-drop it; `import` is NOT a category and is NOT in the lexicon —
+a generic English word, queue-only, hard-drop only, moving no rank and no stamp. It is
+NOT added to `MAKER_STOPWORDS` (placement-visible, hashed into `placement_tables()`)
+and NOT added to `MAKER_NEGATIVE_SIGNPOSTS` (the 77-word lexicon is pinned UNCHANGED;
+widening it would move `signpost_stamp` and every row's `rank_stamp`). `unsorted` is in
+NO word table: the owner ruled it a place, and the place refusal is the stricter one
+because it refuses the whole subtree. A one-token folder named `import` is unproposable
+by the 2-token window anyway (`maker_tokens('import') == []`); the word gate is what
+drops a RUN carrying the word (`Import Pile` -> `category-word`), and the fixture
+measures zero names decided by it in either direction.
+
+**The ticket's premise was false: the sibling tier needed a queue-only numeric-prefix
+helper.** Admitting `import/` alone gave 104 names with the sibling tier EMPTY and
+`Fates End` ABSENT: the 24 witnessing roots (`import/01_Fates End - ...`) are admitted
+at tier `tree`, but `vendor_prefix('01_Fates End - Wizard Tower')` cuts at the `_` to
+the single token `01` and answers None, so every root's run was witnessed once and all
+24 fell to the per-level floor (`min_siblings` 3). NEW queue-only helper
+`_suggestion_prefix(name)` beside the suggestion gates returns `vendor_prefix(name)`,
+retried ONCE with one leading numeric-only token and its separator stripped; it is
+used at `_suggested_entry` AND in `explain_suggestion`'s `vendor_prefix` field, so the
+scan, `--explain` and the CLI cannot disagree. `vendor_prefix()` itself is UNCHANGED
+byte for byte: it also decides placement (`proposal_engine.py` 6427, 6757, 8405), so
+every placement decision stays put — `vendor_prefix('01_Some Maker - Wizard Tower')`
+is still None and `test_placement_policy.py` proves `groups`/`makers`/`candidates`
+byte-identical with the helper in play. Bounded only for undocumented, non-container
+families, so the +1 is a fixture observation, not a structural guarantee.
+
+**Nothing else moved.** The two pre-existing library-specific `import` constants stay
+UNTOUCHED — `PLACEMENT_SPLIT_CONTAINERS = ('import',)` and
+`bundle_service.IMPORT_AREA = 'import'` — and `Mf-10ov` owns them. Neither is what
+excludes the folder named `import` from the queue. NO stamp moved: `RULE_SET_STAMP`
+`426f0e78...`, `PLACEMENT_RULE_SET_STAMP` `d5af5770...`, `CURATOR_SURFACE_PINS[6]`
+`880130ce...`, `CURATOR_VERSION` 6, `DOC_READER_VERSION` 2, `PLACEMENT_VERSION` '4',
+`RULE_SET_VERSION` '2' and `signpost_stamp` `9a404138a372dc8b` are all unchanged, and
+`MAKER_LEGACY_APP_BUCKETS` is in neither `rule_set_tables()` nor `placement_tables()`.
+No migration (schema stays 24) and no new route.
+
+**The owner-fixture acceptance, measured read-only.** Against `/tmp/fixture-owner.db`
+(`mode=ro` plus SQLite `.backup()` into a `TemporaryDirectory`, source sha256
+`57ca5ff2...` identical before and after, `source unchanged: yes`): the queue goes
+from **2** rows to **105** — inside the 100-200 band. Per tier: `container` 99,
+`documented` 3, `sibling` 1, `tree` 2, `name` 0, `unjudged` 0. `Fates End` is PRESENT
+at tier `sibling` with 24 witnesses (`behind` 24) and evidence place `import`; the six
+required names stay present — `Arid Hills Gaming` (container, 1), `Artisan Guild`
+(documented, 55), `Aether Studios` (container, 1), `CA3d Studios` (container, 1),
+`Axolote Gaming` (container, 1), `Crippled God Foundry` (documented, 54) — and the two
+stale names are ABSENT: `marble machine` and `xbox360 shell` are the 2 rows the rebuild
+CLEARS (`clear` 2, `skipped_uncovered` 0, `skipped_pointed_at` 0, `gone` exactly
+those two). `import` and `unsorted` are ABSENT from the queue, no surviving row's
+evidence `where` carries an `unsorted` segment, no stored row's `canonical_name`
+carries the `import` token (so `suggest()`'s refusal-withdrawal path cannot fire), and
+nor reappear on a second rebuild. Undo is `byte_identical: true`
+(`before_sha256` == `after_undo_sha256` ==
+`1cc0d7657ae165c525378b84a0b1caa4ef305ab0a9a0cb2d5495794e7ba04347`, restored 107,
+skipped none). DELTA versus the 6.36.0 queue (102 names): +3, all `import`-sourced —
+`Fates End` (sibling, 24 witnesses), `RepRap MultiFilament` (container, 1 witness) and
+`Rocket Filement` (tree) — and nothing disappeared; versus the plan-gate-1 run (which
+still had `unsorted` as a WORD) the delta is 0: the same 105 names, same tiers, same
+order.
+
+**Placement is untouched; Artisan Guild still plans 55 rows and 0 moves.**
+
+**Release 6.37.0** bumps the product version, the web package version and README's
+three anchored claims, and regenerates the OpenAPI fixtures (only `info.version`).
+
 ## [6.36.0] — 2026-12-15
 
 `Mf-y6hs` — **the `ancestor` tier is retired: a folder is proposed as a maker because

@@ -1858,8 +1858,9 @@ def test_the_suggestion_inputs_cannot_change_a_placement_decision(tmp_path: Path
       queue calls a component;
     * `containers=` plus `container_min_children=2` plus a `scope` prefix (`Mf-y6hs`),
       which changes which folders the QUEUE may propose as a container;
-    * the queue-only `MAKER_APP_OWNED` refusal and the category gate, which are not
-      inputs at all but are the other two rules `Mf-y6hs` added.
+    * the queue-only `MAKER_APP_OWNED`/`MAKER_LEGACY_APP_BUCKETS` refusal, the
+      category gate and the numeric-prefix helper, which are not inputs at all but are
+      the other rules `Mf-y6hs` and `Mf-csfr` added.
 
     `suggestions` is allowed to differ and that is the point: it is the one map no
     placement rule reads (`_container_half` reads `makers`, `_named_vendors` reads
@@ -1951,6 +1952,40 @@ def test_the_suggestion_inputs_cannot_change_a_placement_decision(tmp_path: Path
         )["groups"]
     )
 
+    # AC-5: the queue-only numeric-prefix helper. `vendor_prefix()` still answers None
+    # for a numbered drop (it decides PLACEMENT and must stay byte-identical),
+    # `_suggestion_prefix()` strips ONE leading numeric token and answers the maker, and
+    # a numbered family moves no placement input either.
+    assert proposal_engine.vendor_prefix("01_Some Maker - Wizard Tower") is None
+    assert proposal_engine._suggestion_prefix("01_Fates End - Wizard Tower") == (
+        "Fates End"
+    )
+    assert proposal_engine._suggestion_prefix("import") is None
+    numbered = tmp_path / "numbered"
+    for index in (1, 2, 3):
+        write_models(numbered / f"0{index}_Kestrel Works - Drop {index}")
+    numbered_levels = proposal_engine.scan_levels(str(numbered))
+    numbered_wide = proposal_engine.maker_vocabulary(numbered_levels)
+    assert "kestrel works" in numbered_wide["suggestions"], sorted(
+        numbered_wide["suggestions"]
+    )
+    numbered_inputs = {
+        "projects": frozenset(["01_Kestrel Works - Drop 1"]),
+        "containers": proposal_engine.container_counts(
+            proposal_engine.scan_model_paths(str(numbered))
+        ),
+        "scope": "Kestrel Vault",
+        "tunables": proposal_engine.PlacementTunables(container_min_children=2),
+    }
+    numbered_scoped = proposal_engine.maker_vocabulary(numbered_levels, **numbered_inputs)
+    assert numbered_scoped["makers"] == numbered_wide["makers"]
+    assert numbered_scoped["candidates"] == numbered_wide["candidates"]
+    assert proposal_engine.maker_vocabulary_groups(numbered_levels)["groups"] == (
+        proposal_engine.maker_vocabulary_groups(numbered_levels, **numbered_inputs)[
+            "groups"
+        ]
+    )
+
 
 def narrow_signposts():
     """The shipped lexicon with the two tickets' queue-only words taken back out.
@@ -2013,16 +2048,24 @@ def test_no_placement_or_reader_stamp_moved_and_only_the_rank_stamp_did() -> Non
     assert set(TICKET_PART_WORDS) <= set(
         proposal_engine.maker_signposts.MAKER_NEGATIVE_SIGNPOSTS
     )
-    # `Mf-y6hs`'s six category words and its two queue-only tables are the same kind of
-    # constant: they rank and refuse a QUEUE row, so none of them may appear in a
-    # decide-time table either.
+    # `Mf-y6hs`'s six category words (and `Mf-csfr`'s queue-only `import`) and the two
+    # queue-only tables are the same kind of constant: they refuse a QUEUE row, so none
+    # of them may appear in a decide-time table either.
     assert not (set(proposal_engine.MAKER_CATEGORY_TOKENS)
                 & set(proposal_engine.MAKER_STOPWORDS))
-    assert set(proposal_engine.MAKER_CATEGORY_TOKENS) <= set(
+    assert {"themes", "themed", "modifications", "papercraft", "appendix", "misc"} <= set(
         proposal_engine.maker_signposts.MAKER_NEGATIVE_SIGNPOSTS
+    )
+    assert "import" not in proposal_engine.maker_signposts.MAKER_NEGATIVE_SIGNPOSTS, (
+        "`import` is hard-drop only; widening the lexicon moves every row's rank_stamp"
+    )
+    assert "import" not in proposal_engine.MAKER_STOPWORDS, (
+        "a stopword reaches placement; `import` is a QUEUE-only word"
     )
     assert "MAKER_APP_OWNED" not in proposal_engine.rule_set_tables()
     assert "MAKER_APP_OWNED" not in proposal_engine.placement_tables()
+    assert "MAKER_LEGACY_APP_BUCKETS" not in proposal_engine.rule_set_tables()
+    assert "MAKER_LEGACY_APP_BUCKETS" not in proposal_engine.placement_tables()
     for key in ("container_min_children", "PLACEMENT_CONTAINER_MIN_CHILDREN"):
         assert key not in proposal_engine.placement_tables()
         assert key not in proposal_engine.rule_set_tables()

@@ -349,10 +349,10 @@ def _cached_drops() -> None:
     drop is its own folder under `Kestrel Vault/`, three per spelling, so each spelling
     is a demonstrated run and each row is a one-level move.
 
-    The parent is an INVENTED name rather than `import`: `Mf-y6hs`'s queue-only
-    `MAKER_APP_OWNED` refuses to propose a maker from inside an app-owned area, so a
-    fixture seeded under `import/` would propose nothing and every assertion below
-    would fail for a reason that is not about the proposals panel.
+    The parent is an INVENTED name: `import/` is ordinary library content again
+    (`Mf-csfr`), and an invented folder keeps this test independent of the places the
+    queue DOES refuse (`MAKER_APP_OWNED`, `MAKER_LEGACY_APP_BUCKETS`), so every
+    assertion below is about the proposals panel and nothing else.
     """
     storage = Path(db.STORAGE)
     with Session(engine) as session:

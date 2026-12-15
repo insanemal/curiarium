@@ -224,15 +224,23 @@ no stamp — it is deliberately absent from `placement_tables()`, `rule_set_tabl
 `vocab_revision` and `maker_revision_number()` do not move when it is edited, and the
 decide-time numbers stay at three.
 
-**The app's own areas are refused by the QUEUE only, so `import` stays coverable.**
-`proposal_engine.MAKER_APP_OWNED` is a casefolded, queue-only set — `thumbs`,
-`.incoming`, `.trash`, `recovered`, `.snapshots`, `bundles`, `import`, `_source`,
-`unsorted` — and a suggestion entry whose FULL library-relative path (scope prefix
-plus entry path) has a segment in it is refused outright. It is NOT `APP_OWNED`:
-`APP_OWNED`, `library_scan.RESERVED_DIRS`, `rule_set_tables()`, `placement_tables()`
-and the placement visibility/coverability rules are untouched, so `import` stays
-visible AND coverable and the whole-library rebuild DELETES stale rows under it
-instead of reporting them `skipped_uncovered`.
+**The app's own areas and one legacy bucket are refused by the QUEUE only, so
+`import` stays coverable.** `proposal_engine.MAKER_APP_OWNED` is a casefolded,
+queue-only set of the SEVEN live app areas — `thumbs`, `.incoming`, `.trash`,
+`recovered`, `.snapshots`, `bundles`, `_source` — and its sibling
+`proposal_engine.MAKER_LEGACY_APP_BUCKETS` holds the ONE historic pre-fork
+MakersVault bucket, `unsorted` (deleted folders used to move files there; code gone;
+only libraries carried over from that era have one). A suggestion entry whose FULL
+library-relative path (scope prefix plus entry path) has a segment in either set is
+refused outright, and the legacy bucket refuses its whole SUBTREE as well: the tree
+under `Unsorted/` is not library evidence. `import` is in NEITHER set — it is the
+owner's own folder, ordinary library content, refused only as a generic queue WORD
+(see the category-word section below), so a run scoped to `import` mines it
+normally. Neither table is `APP_OWNED`: `APP_OWNED`,
+`library_scan.RESERVED_DIRS`, `rule_set_tables()`, `placement_tables()` and the
+placement visibility/coverability rules are untouched, so `import` stays visible AND
+coverable and the whole-library rebuild DELETES stale rows under it instead of
+reporting them `skipped_uncovered`.
 
 **The queue says WHERE each name came from, because your judgement is the only
 backstop.** Every row's evidence carries a `source` and a count of the project roots
@@ -266,14 +274,18 @@ and `annotation` — and a signpost is only ever a hint.
 `modifications`, `papercraft`, `appendix` and `misc` joined
 `maker_signposts.MAKER_NEGATIVE_SIGNPOSTS` (queue-only: never `MAKER_STOPWORDS`,
 never in `placement_tables()`/`rule_set_tables()`), and a hard queue-only gate lives
-in `proposal_engine.py` beside the suggestion gates: `MAKER_CATEGORY_TOKENS` (those
-six words) and `MAKER_CATEGORY_PHRASES` (`unknown origin`), with the reason codes
-`category-word` and `category-phrase` in `SUGGESTION_GATES` before
-`no-vendor-prefix`. A run CARRYING one is refused hard — dropped, not merely
+in `proposal_engine.py` beside the suggestion gates: `MAKER_CATEGORY_TOKENS` — SEVEN
+words, those six plus `import` — and `MAKER_CATEGORY_PHRASES` (`unknown origin`),
+with the reason codes `category-word` and `category-phrase` in `SUGGESTION_GATES`
+before `no-vendor-prefix`. A run CARRYING one is refused hard — dropped, not merely
 rank-lowered — because the negative list alone only lowers the rank of a mixed run
 (`suggestion_gate`'s part-word rule fires only when EVERY token is negative, which
-`Misc Creatures` and `Themed Latches` are not). Neither list reaches
-`_maker_token_ok` or `placement()`.
+`Misc Creatures` and `Themed Latches` are not). The seven words are of TWO kinds:
+the six categories are in the lexicon, so they also steer a mixed run's rank, while
+`import` is NOT a category and NOT in `MAKER_NEGATIVE_SIGNPOSTS` — a generic English
+word, hard-drop-only and stamp-neutral, moving no rank and no stamp. `unsorted` is
+NOT a category word at all: it is the legacy bucket place above. Neither list
+reaches `_maker_token_ok` or `placement()`.
 
 **Spellings fold.** "V3LLM00R Forge" and "Vellmoor Forge" are one name: the key
 normaliser lowercases, splits on punctuation, and folds digits (`3`→`e`, `0`→`o`,
