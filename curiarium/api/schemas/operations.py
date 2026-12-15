@@ -11,6 +11,8 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
+from .vocabulary import VocabularyUndoSkipOut
+
 __all__ = [
   "OperationCoverOut",
   "OperationEntryOut",
@@ -26,6 +28,7 @@ __all__ = [
   "OperationPlanRequest",
   "OperationPlanStepOut",
   "OperationProjectOut",
+  "OperationRebuildOut",
   "OperationReviewOut",
   "OperationStepOut",
   "OperationSubmitRequest",
@@ -174,6 +177,29 @@ class OperationPlacementOut(BaseModel):
   not_candidates: int = 0
 
 
+class OperationRebuildOut(BaseModel):
+  """The rebuild half of a review: what a whole-library re-derivation would do.
+
+  `sentence` is the server's own summary, rendered verbatim above the one confirm
+  button; `nothing_reason` is non-null exactly when there is no work to approve.
+  The counts are `_plan_rebuild`'s decisions, the same decisions the operation
+  executes, so the sentence cannot promise a different run than the one it queues.
+  """
+
+  clear: int
+  merge: int
+  create: int
+  updated: int
+  keep: int
+  keep_makers: int
+  keep_systems: int
+  by_tier: Dict[str, int] = {}
+  skipped_pointed_at: int
+  skipped_uncovered: int
+  sentence: str
+  nothing_reason: Optional[str] = None
+
+
 class OperationReviewOut(BaseModel):
   """The human-readable summary of what a plan would do, before it runs."""
 
@@ -215,6 +241,10 @@ class OperationReviewOut(BaseModel):
   # every other workflow's review stays byte-identical and its plan digest does
   # not move.
   placement: Optional[OperationPlacementOut] = None
+  # The rebuild half, for the one whole-library re-derivation workflow. Optional for
+  # the same reason as `by_role`/`placement`: every other workflow's review stays
+  # byte-identical and its plan digest does not move.
+  rebuild: Optional[OperationRebuildOut] = None
 
 
 class OperationPlanStepOut(BaseModel):
@@ -326,3 +356,8 @@ class OperationUndoOut(BaseModel):
   payload_residue: Optional[str] = None
   records_dropped: Optional[int] = None
   records_kept: Optional[int] = None
+  # The `vocabulary-rebuild` undo answers how many vocabulary rows it restored and
+  # the ones it could not, in the same two fields the vocabulary undo route serves;
+  # every other leg leaves them null.
+  restored: Optional[int] = None
+  skipped: Optional[List[VocabularyUndoSkipOut]] = None

@@ -271,6 +271,69 @@ describe("OperationsQueue detail", () => {
   });
 });
 
+describe("OperationsQueue: the suggestion rebuild", () => {
+  /** One finished rebuild row carrying the step report the runner wrote. */
+  function rebuildRow(overrides: Partial<Operation> = {}): Operation {
+    return makeOperation({
+      id: "op-rebuild",
+      workflow: "vocabulary-rebuild",
+      target: "",
+      status: "done",
+      undo_state: "available",
+      finished_at: "2026-01-01T00:01:00Z",
+      steps: [
+        makeStep({
+          index: 0,
+          op: "vocabulary-rebuild",
+          status: "done",
+          started_at: "2026-01-01T00:00:01Z",
+          finished_at: "2026-01-01T00:01:00Z",
+          result: {
+            clear: 12,
+            merge: 0,
+            create: 0,
+            updated: 0,
+            keep: 40,
+            keep_makers: 30,
+            keep_systems: 10,
+            by_tier: { name: 30, document: 10 },
+            batch: "b1",
+            revision: "f".repeat(64),
+            cancelled: false,
+          },
+        }),
+      ],
+      ...overrides,
+    });
+  }
+
+  it("names the row, its own report and the undo the server advertises", () => {
+    // Unlike the suggestion run, a rebuild writes an audited batch and IS
+    // undoable: the row's undo comes from `undo_state`, not a client allowlist.
+    // The done line is the STEP's report - the plan is not re-read here.
+    render(<OperationsQueue state={makeState({ rows: [rebuildRow()] })} me="me" canContribute />);
+
+    expect(screen.getByRole("button", { name: "Show details for Rebuild suggestions" })).toBeTruthy();
+    expect(document.querySelector("[data-operations-result]")?.textContent).toBe(
+      "Done: cleared 12 suggestions, kept 40.",
+    );
+    expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+  });
+
+  it("narrates the rebuild's one step in its own words when the detail is open", () => {
+    // The step op is the workflow's own key, and the detail view's phrase comes
+    // from one owner: an unknown op would read `vocabulary-rebuild done`.
+    const rows = [rebuildRow({ status: "running", finished_at: null, undo_state: "available" })];
+    render(<OperationsQueue state={makeState({ rows })} me="me" canContribute />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Show details for Rebuild suggestions" }));
+    expect(
+      document.querySelector('[data-operations-step-op="vocabulary-rebuild"]'),
+    ).toBeTruthy();
+  });
+});
+
 describe("OperationsQueue writes", () => {
   it("offers Undo only while the server says it is available, and shows a superseded refusal verbatim", async () => {
     // Catches an undo offered over a row the server already folded, a refusal

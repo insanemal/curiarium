@@ -7,11 +7,12 @@ per name: the canonical spelling, the other spellings the collapse found, the
 witness count, the evidence, and the record's own evidence sentence. The point is to
 argue about the *suggestions* against real data without rebuilding the app.
 
-This module contains no write path at all - no rename, no link, no unlink, no mkdir,
-no write-file. It opens directories for reading, files only as sqlite databases or
-as a previous JSON artefact, and every scratch file lives in one
-`tempfile.TemporaryDirectory()` that is deleted on exit. That is why it is safe to
-point at a live CephFS mount.
+In `--root` mode this module contains no write path at all - no rename, no link, no
+unlink, no mkdir, no write-file - and it is safe to point at a live CephFS mount.
+`--db` opens the source database read-only (`mode=ro`) and writes only to a temp COPY
+in one `tempfile.TemporaryDirectory()` that is deleted on exit; `--db --rebuild` runs
+the product's own whole-library rebuild (and its undo proof) against that COPY, never
+the source, and proves the source bytes did not move by sha256.
 
     python3 curiarium/scripts/suggest_vocabulary.py --root /mnt/ceph/3D_models --top 20
     python3 curiarium/scripts/suggest_vocabulary.py --root /mnt/ceph/3D_models --top 20 --facts-limit 500
@@ -80,6 +81,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+import time
 from collections import Counter
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence
@@ -760,6 +762,132 @@ def app_modules():
     return engine, Session, run_migrations, vocabulary_service, models, select
 
 
+def _table_dump(session, models, select) -> str:
+    """A deterministic full-column sha256 dump of BOTH vocabulary tables.
+
+    Ordered by id and serialised with sorted keys, so the hash is the whole row set
+    (every column, the ten derived ones included) rather than a summary. Used to prove
+    an undo restores the queue byte-for-byte.
+    """
+    records = []
+    for name, model in (("maker", models.VocabularyMaker), ("system", models.VocabularySystem)):
+        for row in session.exec(select(model).order_by(model.id)).all():
+            records.append({"table": name, **row.model_dump()})
+    canonical = json.dumps(records, sort_keys=True, default=str).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
+def _run_rebuild(session, vocabulary_service, models, select, label: str) -> dict:
+    """Run the product's whole-library rebuild on the temp COPY and prove its undo."""
+    import audit  # noqa: E402
+    import operations_service  # noqa: E402
+
+    ctx = audit.runner_context()
+    before_page = vocabulary_service.list_rows(session, status="suggested", kind="maker")
+    before_rows = queue_rows(before_page)
+    before_dump = _table_dump(session, models, select)
+    plan_started = time.monotonic()
+    plan = operations_service.build_plan(session, "vocabulary-rebuild", "", {})
+    plan_seconds = round(time.monotonic() - plan_started, 3)
+    review = dict((plan.review or {}).get("rebuild") or {})
+    rebuild_started = time.monotonic()
+    result = vocabulary_service.rebuild(session, ctx, actor="system")
+    rebuild_seconds = round(time.monotonic() - rebuild_started, 3)
+    after_page = vocabulary_service.list_rows(session, status="suggested", kind="maker")
+    after_rows = queue_rows(after_page)
+    after_dump = _table_dump(session, models, select)
+    after_names = {row["name"] for row in after_rows}
+    gone_rows = [row for row in before_rows if row["name"] not in after_names][:20]
+    surviving_rows = after_rows[:20]
+    undo_started = time.monotonic()
+    undo_result = vocabulary_service.undo(session, ctx, result["batch"], actor="system")
+    undo_seconds = round(time.monotonic() - undo_started, 3)
+    undo_dump = _table_dump(session, models, select)
+    counts = {
+        "clear": result["clear"],
+        "merge": result["merge"],
+        "create": result["create"],
+        "updated": result["updated"],
+        "keep": result["keep"],
+        "keep_makers": result["keep_makers"],
+        "keep_systems": result["keep_systems"],
+        "by_tier": result["by_tier"],
+        "skipped_pointed_at": result["skipped_pointed_at"],
+        "skipped_uncovered": result["skipped_uncovered"],
+    }
+    return {
+        "source": label,
+        "mode": "rebuild",
+        "sentence": review.get("sentence") or "",
+        "counts": counts,
+        "before_count": len(before_rows),
+        "after_count": len(after_rows),
+        "gone": gone_rows,
+        "surviving": surviving_rows,
+        "undo": {
+            "batch": result["batch"],
+            "restored": undo_result["restored"],
+            "skipped": undo_result["skipped"],
+            "seconds": undo_seconds,
+            "before_sha256": before_dump,
+            "after_rebuild_sha256": after_dump,
+            "after_undo_sha256": undo_dump,
+            "byte_identical": undo_dump == before_dump,
+        },
+        "timing": {
+            "plan_seconds": plan_seconds,
+            "rebuild_seconds": rebuild_seconds,
+        },
+    }
+
+
+def _print_rebuild(report: dict, unchanged: bool, args) -> int:
+    """Print the rebuild report as JSON or readable text; exit 1 if the source moved."""
+    status = f"source unchanged: {'yes' if unchanged else 'NO'}"
+    if args.json:
+        report = dict(report, source_unchanged=unchanged)
+        json.dump(report, sys.stdout, indent=1, sort_keys=True)
+        sys.stdout.write("\n")
+        print(status, file=sys.stderr)
+        return 0 if unchanged else 1
+    counts = report["counts"]
+    undo = report["undo"]
+    lines = [
+        f"rebuilding suggestions in {report['source']}   (read-only: a temp COPY is "
+        "written, the source is opened mode=ro)",
+        f"sentence {report['sentence']}",
+        (
+            f"counts   clear={counts['clear']} merge={counts['merge']} create={counts['create']} "
+            f"updated={counts['updated']} keep={counts['keep']} "
+            f"keep_makers={counts['keep_makers']} keep_systems={counts['keep_systems']} "
+            f"skipped_pointed_at={counts['skipped_pointed_at']} "
+            f"skipped_uncovered={counts['skipped_uncovered']}"
+        ),
+        "by_tier  " + ", ".join(
+            f"{key}={value}" for key, value in counts["by_tier"].items()
+        ),
+        f"queue    {report['before_count']} -> {report['after_count']} suggested maker(s)",
+        "gone (first 20)",
+        *[f"  - {row['name']} (witnesses {row['witness_rows']})" for row in report["gone"]],
+        "surviving (first 20)",
+        *[f"  + {row['name']} (witnesses {row['witness_rows']})" for row in report["surviving"]],
+        (
+            f"undo     restored={undo['restored']} skipped={len(undo['skipped'])} "
+            f"byte-identical={'yes' if undo['byte_identical'] else 'NO'}"
+        ),
+        f"sha256   before={undo['before_sha256']}",
+        f"         rebuild={undo['after_rebuild_sha256']}",
+        f"         undo={undo['after_undo_sha256']}",
+        (
+            f"timing   plan={report['timing']['plan_seconds']}s "
+            f"rebuild={report['timing']['rebuild_seconds']}s undo={undo['seconds']}s"
+        ),
+        status,
+    ]
+    print("\n".join(lines))
+    return 0 if unchanged else 1
+
+
 def run_db(args) -> int:
     """The live read-only half: copy, run the product's `suggest()`, prove, report."""
     source = Path(args.source).expanduser() if args.source else default_source()
@@ -779,9 +907,16 @@ def run_db(args) -> int:
         # only migration step in this file and it writes to the temp copy.
         schema = run_migrations(engine)
         session = Session(engine)
+        rebuild_report = None
         try:
-            result = vocabulary_service.suggest(session)
-            page = vocabulary_service.list_rows(session, status="suggested", kind="maker")
+            if getattr(args, "rebuild", False):
+                rebuild_report = _run_rebuild(session, vocabulary_service, models, select, label)
+                result = rebuild_report["counts"]
+                rows = rebuild_report["surviving"]
+            else:
+                result = vocabulary_service.suggest(session)
+                page = vocabulary_service.list_rows(session, status="suggested", kind="maker")
+                rows = queue_rows(page)
             # `--db` walks no directory and `--facts-limit` does not reach this door: the
             # product reads EVERY cached scope the copy describes, so the extent it
             # declares is that count on both sides and the artefact is never truncated.
@@ -789,8 +924,9 @@ def run_db(args) -> int:
         finally:
             session.close()
             engine.dispose()
-        rows = queue_rows(page)
         unchanged = source_digests(source) == before
+    if rebuild_report is not None:
+        return _print_rebuild(rebuild_report, unchanged, args)
     note = (
         f"suggesting makers in {label}   (read-only: a temp COPY is written, the source "
         "is opened mode=ro)"
@@ -1026,10 +1162,17 @@ def main(argv: Sequence[str]) -> int:
     parser.add_argument("--source", metavar="PATH",
                         help="the database --db copies (default: $DB_URL's sqlite path, else "
                              "curiarium/api/app.db)")
+    parser.add_argument("--rebuild", action="store_true",
+                        help="with --db: run the product's whole-library vocabulary rebuild "
+                             "on the TEMP COPY, report counts/by_tier/20 gone + 20 surviving "
+                             "rows, and prove the undo restores the queue byte-for-byte")
     args = parser.parse_args(list(argv))
 
     if args.source and not args.db:
         parser.error("--source only means something with --db (offline mode reads --root)")
+    if args.rebuild and not args.db:
+        parser.error("--rebuild runs the product's rebuild against --db's temp copy: use it with "
+                     "--db")
     if args.explain and args.db:
         parser.error("--explain walks a tree, so it is offline only: use it with --root, not "
                      "with --db")

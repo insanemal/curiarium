@@ -326,10 +326,11 @@ def vocabulary_undo(
 ):
     """Replay one batch's `before` state and report every row it could not restore.
 
-    The undo window is the audit log's retention window (200 rows / 30 days, pruned
-    by the audit policy), because the journal IS the audit log. A row that cannot be
-    restored - a name another decision has since taken - is reported with the reason,
-    never silently dropped.
+    The journal IS the audit log, which is append-only and never pruned
+    (`migrations.py` refuses UPDATE and DELETE on `audit_events`), so a batch stays
+    replayable for the life of the install. A row that cannot be restored - a name
+    another decision has since taken - is reported with the reason, never silently
+    dropped.
     """
     try:
         with Session(engine) as session:

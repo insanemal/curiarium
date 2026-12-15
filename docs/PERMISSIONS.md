@@ -440,6 +440,7 @@ and undo handlers enforce.
 | `curator-measure`    | contribute | no: it walks the tree, reads documents and archives, and writes only `curator_*` cache, history and checkpoint rows; no library file or row is touched |
 | `vocabulary-suggest` | contribute | no: it reads the rows this library already holds - the folder tree, the managed asset paths and the Curator's own measured rows - and upserts `suggested` vocabulary rows; it lists no directory, reads no document, opens no archive, and never touches a decided row or a library file |
 | `vocabulary-impact`  | contribute | no: it previews what confirming each name would move, from the cached facts and the cached vocabulary, and writes only its own derived `impact_*`/`rank_*` columns on the vocabulary rows; it lists no directory, reads no document, opens no archive, and touches no library file or row |
+| `vocabulary-rebuild` | contribute | no: it re-derives the whole suggestion queue under the current rules, clears only `suggested` rows the rules no longer propose, and never touches confirmed or rejected rows; it is undoable through both the operations undo and `POST /curator/vocabulary/undo` |
 
 **Undo keeps the level of the operation it acts on (Mf-d588, 2026-11-27).**
 Not the level of the effect it turns out to have: `create-project`'s undo
@@ -468,8 +469,8 @@ levels depending on history.
 `("create-project", "split-and-create", "relocate", "adopt", "extract-and-create",
 "extract", "library-scan", "import-link", "import-zip", "enrich",
 "regenerate-thumbs", "curator-measure", "vocabulary-suggest",
-"vocabulary-impact")`:
-those fourteen have a planner and run. Every other row records the level the owner
+"vocabulary-impact", "vocabulary-rebuild")`:
+those fifteen have a planner and run. Every other row records the level the owner
 decided for a workflow a client cannot plan or submit - `import-folder` and
 `mount-import` are exactly that - so a row is a decision, not a claim about what
 a client may start. Read a row against `WORKFLOWS` before believing it runs; a
@@ -571,17 +572,24 @@ reports `cancelling` until it does.
 Undo is bounded rather than final. It lasts only until a later operation changes
 the same paths: the later one marks the earlier `superseded` and names itself,
 and both the 409 reason and `superseded_by` on `GET /operations/{operation_id}`
-say which operation it was. A restart resumes an interrupted operation from the
+say which operation it was. Only the nine workflows with an undo leg
+(`create-project`, `split-and-create`, `relocate`, `adopt`, `extract-and-create`,
+`extract`, `import-link`, `import-zip`, `enrich`) supersede another operation's
+undo over overlapping paths; a vocabulary rebuild supersedes only older
+vocabulary rebuilds, and `vocabulary-suggest`, `vocabulary-impact`,
+`curator-measure`, `library-scan`, `regenerate-thumbs` and `mount-import`
+supersede nothing. No non-vocabulary operation ever supersedes a rebuild. A restart
+resumes an interrupted operation from the
 step ledger - the steps that finished are skipped, the step that never started
 runs - and a step caught mid-flight fails the operation instead of being
 silently re-run, because its side effects are unknown. Finished operations are
 pruned to the newest 200 plus everything from the last 30 days; the audit log is
 the permanent record.
 
-Fourteen workflows run: `create-project`, `split-and-create`, `relocate`, `adopt`,
+Fifteen workflows run: `create-project`, `split-and-create`, `relocate`, `adopt`,
 `extract-and-create`, `extract`, `library-scan`, `import-link`, `import-zip`,
-`enrich`, `regenerate-thumbs`, `curator-measure`, `vocabulary-suggest` and
-`vocabulary-impact`. The client calls these
+`enrich`, `regenerate-thumbs`, `curator-measure`, `vocabulary-suggest`,
+`vocabulary-impact` and `vocabulary-rebuild`. The client calls these
 routes - `curiarium/web/src/lib/api/operations.ts` plans, submits, cancels, reads
 and undoes - and every other name in `WORKFLOW_LEVELS` is declared, not
 client-runnable.

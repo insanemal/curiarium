@@ -143,6 +143,24 @@ const WORD_SHAPES: Record<string, WordShape> = {
     undoLabel: "Undo this suggestion run",
     ariaLabel: "Find makers and systems progress",
   },
+  "vocabulary-rebuild": {
+    subject: "the rebuild",
+    cancelledLine: "The rebuild was cancelled.",
+    undoLabel: "Undo this rebuild",
+    ariaLabel: "Rebuild suggestions progress",
+  },
+  "vocabulary-impact": {
+    subject: "the impact refresh",
+    cancelledLine: "The impact refresh was cancelled.",
+    undoLabel: "Undo this impact refresh",
+    ariaLabel: "Vocabulary impact progress",
+  },
+  "curator-measure": {
+    subject: "the measure pass",
+    cancelledLine: "The measure pass was cancelled.",
+    undoLabel: "Undo this measure pass",
+    ariaLabel: "Measure the library progress",
+  },
 };
 
 /**

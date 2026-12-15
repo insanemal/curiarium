@@ -446,6 +446,7 @@ open — prints `source unchanged: yes`, and exits 1 when it changed.
 python3 curiarium/scripts/suggest_vocabulary.py --root /mnt/ceph/3D_models --top 20
 python3 curiarium/scripts/suggest_vocabulary.py --root /mnt/ceph/3D_models --top 20 --facts-limit 500
 python3 curiarium/scripts/suggest_vocabulary.py --db --source /srv/curiarium/app.db
+python3 curiarium/scripts/suggest_vocabulary.py --db --source /srv/curiarium/app.db --rebuild
 python3 curiarium/scripts/suggest_vocabulary.py --root /mnt/ceph/3D_models --json --diff .plans/measurements/Mf-994l/suggestions-before.json
 python3 curiarium/scripts/suggest_vocabulary.py --root /mnt/ceph/3D_models --explain "Some Name"
 ```
@@ -472,6 +473,15 @@ best. The scopes it keeps are also the first N by ALPHABETICAL path, not by rele
 so a big live-mount run is an A–Z sample of the tree. That is why the live-mount recipe
 pairs `--top 20` with `--facts-limit 500`: it cuts the document work at best in half,
 and the `--facts-limit` line says on stderr what it did not see.
+
+`--rebuild` turns the `--db` mode into the whole-library re-derivation:
+`python3 curiarium/scripts/suggest_vocabulary.py --db --source <PATH> --rebuild` runs
+`vocabulary_service.rebuild()` against the temp copy and reports the counts, the
+`by_tier` breakdown, 20 disappeared rows and 20 surviving rows, and the same sha256
+proof that the source did not move. It requires `--db` (there is no tree-only rebuild,
+because the rebuild replays cached queue rows), and its reconstruction has no project
+rows and no cached fact bags, so its proposal set is a LOWER BOUND: with project-scope
+admission off and no document evidence, it cannot see what a live pass would.
 
 **The harness and the product must agree, and that is what makes it worth running.**
 Both modes print the same row shape and both take their evidence from
@@ -593,12 +603,15 @@ lexicon imports nothing and that the engine's only app imports are `extension_po
 emits a third accumulator, `suggestions`, beside `makers` and `candidates`, and
 `placement()` never reads it. `suggest()` writes from the collapsed list and is
 upsert-only, so a name it stops proposing keeps its `suggested` row until the operator
-rejects it. Since `Mf-994l` there is one exception, and it is about a row's own NAME
-rather than its rank: a stored `suggested` row whose name the queue's gates refuse is
-withdrawn on a whole-library run whose walk covered every FOLDER the row's own stored
-evidence names, reversibly, and never if a system points at it or if the row has been
-decided. Only folder witnesses count as places: a document names a file and a handle an
-identity, and the scan visits neither.
+rejects it. Two things move that. Since `Mf-994l`, a stored `suggested` row whose name
+the queue's gates refuse is withdrawn on a whole-library run only if every folder place
+its evidence names is `_place_coverable` — not hidden and not deeper than the scan's
+depth bound, so a shallow visible stale path IS coverable — reversibly, and never if a
+system points at it or if the row has been decided. Document witnesses name a file and
+handle witnesses an identity, not a place the scan visits. Since `Mf-zlfy` the
+whole-library `vocabulary-rebuild` operation re-derives the queue under the current
+rules AND the full admission rules, clearing `suggested` rows the rules no longer
+propose and keeping every confirmed or rejected row untouched.
 
 The similarity arithmetic is the second zero-import sibling, `curiarium/api/name_similarity.py`:
 Jaro-Winkler, token overlap, the structural prefix test and the blocked pair walk are
@@ -740,7 +753,8 @@ stamp and watches `stale` flip with nothing computed.
 NO writer recomputes anything itself. The refresh is ONE `vocabulary-impact` operation
 — contribute level, no undo, one step, an integer `cursor` into the work list and a
 `retry_depth` the planner refuses above 1 — submitted by the suggestion run's own step
-body (`_vocabulary_suggest`), by the manual `POST /curator/vocabulary/suggest` route,
+body (`_vocabulary_suggest`), by the `vocabulary-rebuild` step body on a committed
+batch, by the manual `POST /curator/vocabulary/suggest` route,
 and by every decision and undo (`_refresh_impact` in `routers/curator.py`). When an
 invocation stops on its budget, or finds the stamps moved while it worked,
 `_curator_after_finish` submits the next cursor (or the single retry) exactly the way
@@ -751,6 +765,17 @@ scheduled; every row is stamped with the era captured at the start, so a vocabul
 facts move DURING a run is detected and retried once rather than half-applied. A writer
 that moves the vocabulary therefore does NOT re-measure anything and does not block:
 it commits its own rows and asks for the run.
+
+**Who may supersede whom is one rule, in `supersede_after`.** Only the nine workflows
+with an undo leg (`create-project`, `split-and-create`, `relocate`, `adopt`,
+`extract-and-create`, `extract`, `import-link`, `import-zip`, `enrich`) supersede
+another operation's undo over overlapping paths; a vocabulary rebuild supersedes only
+older vocabulary rebuilds, and `vocabulary-suggest`, `vocabulary-impact`,
+`curator-measure`, `library-scan`, `regenerate-thumbs` and `mount-import` supersede
+nothing. No non-vocabulary operation ever supersedes a rebuild, so the chained
+`vocabulary-impact` (and `curator-measure`) a rebuild submits never retires the
+operator's other undos.
+
 `RULE_SET_STAMP` is, and remains, an INCOMPLETE digest of the detect decision surface
 - it is NOT "the tables half of `CURATOR_VERSION`", because `rule_set_tables()` also
 holds the reader caps (`DOC_EXTS`, `PDF_MAX_PAGES`, `DOCS_MAX_PER_FOLDER`,

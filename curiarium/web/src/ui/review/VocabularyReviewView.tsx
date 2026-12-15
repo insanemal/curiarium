@@ -696,6 +696,23 @@ function VocabularyQueueBody({
             Add a name
           </Button>
         )}
+        {canContribute && status === "suggested" && (
+          // The second door on the suggestion queue: re-derive what is WAITING
+          // under the current rules. It is an OPERATION like every other write
+          // (one confirm, one undo, the queue's own narration), and it sits in
+          // the toolbar beside the filters because it acts on the whole queue
+          // rather than on one row. The EMPTY state's door stays the suggestion
+          // run's, which is the different job of looking for the first time.
+          <OperationPanel
+            workflow="vocabulary-rebuild"
+            target=""
+            canContribute={canContribute}
+            variant="trigger"
+            onChanged={() => void state.refresh()}
+            onUnauthorized={onUnauthorized}
+            dataPrefix="vocabulary-rebuild"
+          />
+        )}
       </div>
 
       {canContribute && addOpen && (

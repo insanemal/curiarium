@@ -4,6 +4,7 @@ import type {
   Operation,
   OperationExcluded,
   OperationPlan,
+  OperationRebuild,
   OperationReview,
   OperationStep,
   OperationUndo,
@@ -1728,10 +1729,15 @@ describe("OPERATION_WORKFLOWS", () => {
     // The old private copy in OperationsQueue omitted the boot-submitted walk,
     // so the one workflow the server starts by itself could not be filtered for.
     // `relocate` joined later: a workflow the filter cannot name is a workflow
-    // whose rows cannot be found.
+    // whose rows cannot be found. `curator-measure`, `vocabulary-impact` and
+    // `vocabulary-rebuild` are the three the server carries today that this list
+    // used to omit - a filter with a hole in it is the same defect again.
     expect(OPERATION_WORKFLOWS).toContain("mount-import");
     expect(OPERATION_WORKFLOWS).toContain("relocate");
-    expect(OPERATION_WORKFLOWS).toHaveLength(13);
+    expect(OPERATION_WORKFLOWS).toContain("curator-measure");
+    expect(OPERATION_WORKFLOWS).toContain("vocabulary-impact");
+    expect(OPERATION_WORKFLOWS).toContain("vocabulary-rebuild");
+    expect(OPERATION_WORKFLOWS).toHaveLength(16);
     expect(new Set(OPERATION_WORKFLOWS).size).toBe(OPERATION_WORKFLOWS.length);
     for (const workflow of OPERATION_WORKFLOWS) {
       expect(workflowLabel(workflow)).not.toBe(workflow);
@@ -1967,6 +1973,229 @@ describe("vocabulary-suggest", () => {
     ])[0];
     expect(rowAction(row, true)).toBeNull();
     expect(rowAction(row, false)).toBeNull();
+  });
+});
+
+describe("vocabulary-rebuild", () => {
+  /** The rebuild section a plan carries, zeroed so a test states only the counts
+   *  the sentence it reads is built from. */
+  function makeRebuild(overrides: Partial<OperationRebuild> = {}): OperationRebuild {
+    return {
+      clear: 0,
+      merge: 0,
+      create: 0,
+      updated: 0,
+      keep: 0,
+      keep_makers: 0,
+      keep_systems: 0,
+      by_tier: {},
+      skipped_pointed_at: 0,
+      skipped_uncovered: 0,
+      sentence: "Nothing would change.",
+      nothing_reason: null,
+      ...overrides,
+    };
+  }
+
+  /** A rebuild plan's review: the workflow, the whole-library target and the
+   *  server's own decisions, in one call. */
+  function rebuildReview(
+    rebuildOverrides: Partial<OperationRebuild> = {},
+    reviewOverrides: Partial<OperationReview> = {},
+  ): OperationReview {
+    return review({
+      workflow: "vocabulary-rebuild",
+      target: "",
+      rebuild: makeRebuild(rebuildOverrides),
+      ...reviewOverrides,
+    });
+  }
+
+  /** The one step a rebuild operation plans, carrying the report the run wrote. */
+  function rebuildStep(result: Record<string, unknown> | null): OperationStep {
+    return {
+      index: 0,
+      op: "vocabulary-rebuild",
+      status: "done",
+      result,
+      error: null,
+      started_at: null,
+      finished_at: null,
+    };
+  }
+
+  it("names the action, filter and active work without leaking the workflow key", () => {
+    expect(actionLabel("vocabulary-rebuild", rebuildReview())).toBe("Rebuild suggestions");
+    expect(workflowLabel("vocabulary-rebuild")).toBe("Rebuild suggestions");
+    expect(OPERATION_WORKFLOWS).toContain("vocabulary-rebuild");
+    expect(workChipVerb("vocabulary-rebuild")).toBe("Rebuilding suggestions");
+    expect(stateLine("vocabulary-rebuild", "queued")).toBe("The suggestion rebuild is queued.");
+    expect(stateLine("vocabulary-rebuild", "running")).toBe(
+      "The suggestion rebuild is running.",
+    );
+  });
+
+  it("narrates the step by its status, in the rebuild's own words", () => {
+    expect(operationStatusLine(step("vocabulary-rebuild", "done"))).toBe(
+      "rebuilt the suggestion queue",
+    );
+    expect(operationStatusLine(step("vocabulary-rebuild", "running"))).toBe(
+      "rebuilding the suggestion queue\u2026",
+    );
+    expect(operationStatusLine(step("vocabulary-rebuild", "failed"))).toBe(
+      "the rebuild was refused",
+    );
+    expect(operationStatusLine(step("vocabulary-rebuild", "pending"))).toBe(
+      "waiting to rebuild the suggestion queue",
+    );
+  });
+
+  it("offers the action exactly when the server's own decisions would change something", () => {
+    // `clear` alone is work: a rebuild that only deletes stale suggestions still
+    // has a queue to rewrite, and a button over it is honest.
+    expect(
+      planOutcome(
+        "vocabulary-rebuild",
+        rebuildReview({ clear: 12 }),
+      ),
+    ).toEqual({ kind: "action", label: "Rebuild suggestions" });
+    // `create` alone is work too: a name the rules now propose that the queue has
+    // never held is still a row the run adds.
+    expect(
+      planOutcome(
+        "vocabulary-rebuild",
+        rebuildReview({ create: 1 }),
+      ).kind,
+    ).toBe("action");
+  });
+
+  it("states the server's nothing_reason when every decision is zero", () => {
+    // Mutation: read `keep` here and a quiet rebuild offers a button that changes
+    // nothing. `keep` is what SURVIVES, never what the run would do.
+    const outcome: PlanOutcome = planOutcome(
+      "vocabulary-rebuild",
+      rebuildReview({
+        keep: 40,
+        keep_makers: 30,
+        keep_systems: 10,
+        nothing_reason: "Every suggestion the current rules propose is already queued.",
+      }),
+    );
+    expect(outcome).toEqual({
+      kind: "nothing",
+      reason: "Every suggestion the current rules propose is already queued.",
+      projectId: null,
+    });
+  });
+
+  it("states its own fallback reason when an older review carries no rebuild at all", () => {
+    // An absent `rebuild` is no rebuild, never a plan with work in it: a button
+    // over an unknown plan would queue a run nobody measured.
+    expect(planOutcome("vocabulary-rebuild", review({ workflow: "vocabulary-rebuild" }))).toEqual({
+      kind: "nothing",
+      reason: "Nothing would change: no suggestion would be cleared, merged or added.",
+      projectId: null,
+    });
+  });
+
+  it("reads the run's own report for the done line, never the plan it was issued", () => {
+    const operation = makeOperation({
+      workflow: "vocabulary-rebuild",
+      steps: [
+        rebuildStep({
+          clear: 12,
+          merge: 3,
+          create: 0,
+          updated: 2,
+          keep: 40,
+          keep_makers: 30,
+          keep_systems: 10,
+          batch: "b1",
+          revision: "f".repeat(64),
+          cancelled: false,
+        }),
+      ],
+    });
+    expect(doneLine("vocabulary-rebuild", operation, null)).toBe(
+      "Done: cleared 12 suggestions, kept 40.",
+    );
+    expect(resultLine(queueRows([operation])[0])).toBe("Done: cleared 12 suggestions, kept 40.");
+
+    // A create is the clause worth naming, and one of them is singular.
+    const added = makeOperation({
+      workflow: "vocabulary-rebuild",
+      steps: [rebuildStep({ clear: 1, create: 1, keep: 2 })],
+    });
+    expect(doneLine("vocabulary-rebuild", added, null)).toBe(
+      "Done: cleared 1 suggestion, kept 2, added 1 suggestion.",
+    );
+
+    // A step from a build that reported nothing keeps the fallback sentence.
+    expect(
+      doneLine("vocabulary-rebuild", makeOperation({ workflow: "vocabulary-rebuild" }), null),
+    ).toBe("Done: the rebuild finished without a report.");
+  });
+
+  it("counts what the undo restored and names the rows it could not", () => {
+    const restored: OperationUndo = {
+      operation_id: "op-8",
+      undone: true,
+      project_id: null,
+      project_name: null,
+      moves: null,
+      projects_removed: null,
+      restored: 17,
+      skipped: [],
+    };
+    expect(undoLine("vocabulary-rebuild", restored)).toBe("Undone: 17 rows restored.");
+    // One row is singular, and a refusal is a second sentence rather than a
+    // silent subtraction: the operator has to know a name stayed stale.
+    expect(
+      undoLine("vocabulary-rebuild", {
+        ...restored,
+        restored: 1,
+        skipped: [{ id: 4, reason: "another row took the name" }],
+      }),
+    ).toBe("Undone: 1 row restored. 1 row could not be restored.");
+    // A refused undo claims nothing, and an older server's absent counts read as
+    // not-measured rather than as a fabricated number.
+    expect(undoLine("vocabulary-rebuild", { ...restored, undone: false })).toBe(
+      "Nothing was undone.",
+    );
+    expect(undoLine("vocabulary-rebuild", { ...restored, restored: null, skipped: null })).toBe(
+      "Undone: 0 rows restored.",
+    );
+  });
+
+  it("offers the undo the server advertises, unlike the suggestion run", () => {
+    // The rebuild writes an audited batch, so it IS undoable - the row's undo is
+    // the server's `undo_state`, not a client-side allowlist.
+    const row = queueRows([
+      makeOperation({ workflow: "vocabulary-rebuild", status: "done", undo_state: "available" }),
+    ])[0];
+    expect(rowAction(row, true)).toBe("undo");
+    expect(rowAction(row, false)).toBeNull();
+  });
+});
+
+describe("curator-measure and vocabulary-impact", () => {
+  it("names both workflows the server carries that the filter used to omit", () => {
+    // A workflow the client cannot name reads as its raw key in every sentence:
+    // `Run curator-measure` on a button is the defect this closes.
+    expect(actionLabel("curator-measure", review({ target: "" }))).toBe(
+      "Measure the whole library",
+    );
+    expect(actionLabel("curator-measure", review({ target: "Artisan Guild" }))).toBe(
+      "Measure 'Artisan Guild'",
+    );
+    expect(workflowLabel("curator-measure")).toBe("Measure the library");
+    expect(workChipVerb("curator-measure")).toBe("Measuring the library");
+    expect(stateLine("curator-measure", "queued")).toBe("The measure pass is queued.");
+
+    expect(actionLabel("vocabulary-impact", review({}))).toBe("Measure vocabulary impact");
+    expect(workflowLabel("vocabulary-impact")).toBe("Measure vocabulary impact");
+    expect(workChipVerb("vocabulary-impact")).toBe("Measuring vocabulary impact");
+    expect(stateLine("vocabulary-impact", "queued")).toBe("The impact refresh is queued.");
   });
 });
 

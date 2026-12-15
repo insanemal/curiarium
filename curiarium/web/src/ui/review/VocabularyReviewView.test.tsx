@@ -871,3 +871,60 @@ describe("VocabularyReviewView", () => {
     );
   });
 });
+
+describe("VocabularyReviewView: the rebuild door", () => {
+  /** The door's own button. The panel names a trigger by its workflow, so the
+   *  label is `workflowLabel`'s and never a raw key. */
+  function rebuildDoor(): HTMLElement | null {
+    return screen.queryByRole("button", { name: "Rebuild suggestions" });
+  }
+
+  it("offers the rebuild beside Add a name on the Suggested tab, and plans the whole library", async () => {
+    // The re-derivation acts on the rows in the table, so its door lives in the
+    // toolbar rather than in the empty state. The plan is the SERVER's: the door
+    // submits a workflow and an empty target, never a count.
+    renderView();
+
+    const door = rebuildDoor();
+    expect(door).toBeTruthy();
+    // One confirm per press: the review is not shown until the trigger is.
+    expect(operationsApi.planOperation).not.toHaveBeenCalled();
+
+    fireEvent.click(door as HTMLElement);
+    await waitFor(() =>
+      expect(operationsApi.planOperation).toHaveBeenCalledWith({
+        workflow: "vocabulary-rebuild",
+        target: "",
+        params: {},
+      }),
+    );
+  });
+
+  it("gives a viewer no rebuild door at all", () => {
+    // A write is contribute: a viewer gets the word about the queue and no door
+    // that could only be refused, and the panel is not even mounted (so it makes
+    // no read).
+    renderView(makeState(), false);
+
+    expect(rebuildDoor()).toBeNull();
+    expect(operationsApi.listOperations).not.toHaveBeenCalled();
+  });
+
+  it("keeps the rebuild off the decided tabs, which have nothing to re-derive", () => {
+    // Confirmed and Rejected are the operator's own decisions: a run over them is
+    // a no-op by contract, so the door would promise work it cannot do.
+    renderView(makeState({ query: { ...DEFAULT_VOCABULARY_QUERY, status: "confirmed" } }));
+
+    expect(rebuildDoor()).toBeNull();
+  });
+
+  it("leaves the EMPTY state's door the suggestion run", () => {
+    // Two different jobs and two different doors: an empty queue that was never
+    // derived offers the RUN in the empty state, and the rebuild stays in the
+    // toolbar where the rows are. Exactly one run button, so the empty state did
+    // not gain a second way to start the same walk.
+    renderView(makeState({ list: emptyList(null) }));
+
+    expect(screen.getAllByRole("button", { name: "Find makers and systems" })).toHaveLength(1);
+  });
+});

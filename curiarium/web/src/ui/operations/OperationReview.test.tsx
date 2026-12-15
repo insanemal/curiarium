@@ -595,6 +595,71 @@ describe("OperationReview", () => {
     expect(door?.textContent).toBe("confirm the maker first");
   });
 
+  it("renders the rebuild sentence verbatim, immediately above the one confirm", () => {
+    // The sentence is the SERVER's: it is the one paragraph the operator reads
+    // before pressing the button, so it is neither recomposed from the counts nor
+    // printed after the action it explains. Catches a client-assembled summary
+    // and a sentence ordered below the button.
+    const sentence =
+      "This would clear 12 suggestions the current rules no longer propose and keep 40; confirmed and rejected names are untouched. 3 suggestions would be merged into a name already queued.";
+    const plan = makePlan({
+      workflow: "vocabulary-rebuild",
+      review: makeReview({
+        workflow: "vocabulary-rebuild",
+        rebuild: {
+          clear: 12,
+          merge: 3,
+          create: 0,
+          updated: 0,
+          keep: 40,
+          keep_makers: 30,
+          keep_systems: 10,
+          by_tier: { name: 30, document: 10 },
+          skipped_pointed_at: 0,
+          skipped_uncovered: 0,
+          sentence,
+          nothing_reason: null,
+        },
+      }),
+    });
+    const { container } = render(
+      <OperationReview
+        plan={plan}
+        action={{ kind: "action", label: "Rebuild suggestions" }}
+        busy={false}
+        onConfirm={vi.fn()}
+        dataPrefix="split"
+      />,
+    );
+
+    const rendered = container.querySelector("[data-split-rebuild-sentence]");
+    expect(rendered?.textContent).toBe(sentence);
+    // Document order is the assertion: the sentence comes BEFORE the button.
+    const order = Array.from(
+      container.querySelectorAll(
+        "[data-split-rebuild-sentence], [data-split-action-button]",
+      ),
+    ).map(node => node.getAttribute("data-split-rebuild-sentence") !== null);
+    expect(order).toEqual([true, false]);
+  });
+
+  it("renders no rebuild sentence for a review that carries none", () => {
+    // Every other workflow's review is `rebuild: null`, so the paragraph must not
+    // exist: an empty line above every confirm would be noise, and a client-made
+    // sentence would be a second promise beside the plan.
+    const { container } = render(
+      <OperationReview
+        plan={makePlan()}
+        action={{ kind: "action", label: "Create project" }}
+        busy={false}
+        onConfirm={vi.fn()}
+        dataPrefix="review"
+      />,
+    );
+
+    expect(container.querySelector("[data-review-rebuild-sentence]")).toBeNull();
+  });
+
   it("renders neither a button nor a reason when the host owns the one action", () => {
     // `host` is not silence: the dialog describes the plan and the banner forty
     // lines away carries the action.

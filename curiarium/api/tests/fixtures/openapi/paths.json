@@ -2299,7 +2299,7 @@
   },
   "/curator/vocabulary/undo": {
     "post": {
-      "description": "Replay one batch's `before` state and report every row it could not restore.\n\nThe undo window is the audit log's retention window (200 rows / 30 days, pruned\nby the audit policy), because the journal IS the audit log. A row that cannot be\nrestored - a name another decision has since taken - is reported with the reason,\nnever silently dropped.",
+      "description": "Replay one batch's `before` state and report every row it could not restore.\n\nThe journal IS the audit log, which is append-only and never pruned\n(`migrations.py` refuses UPDATE and DELETE on `audit_events`), so a batch stays\nreplayable for the life of the install. A row that cannot be restored - a name\nanother decision has since taken - is reported with the reason, never silently\ndropped.",
       "operationId": "vocabulary_undo_curator_vocabulary_undo_post",
       "requestBody": {
         "content": {

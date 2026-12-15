@@ -887,6 +887,88 @@ def suggestion_run(session: Session) -> Optional[dict]:
     return {"completed_at": marker["completed_at"]}
 
 
+# The three spellings a stored evidence PLACE may use for the library root.
+_ROOT_COVERABLE_PLACES = ("", ".", "the library root")
+
+
+def _ascii_nocase(name: str) -> str:
+    """Fold exactly what SQLite's COLLATE NOCASE folds: the ASCII letters A-Z only.
+
+    Not `str.casefold()` and not `str.lower()`: SQLite's NOCASE folds only the
+    twenty-six ASCII letters, so a non-ASCII character that lowercases differently
+    would make an undo guard disagree with the `idx_*_canonical_name ... COLLATE
+    NOCASE` unique index it mirrors.
+    """
+    return "".join(
+        chr(ord(char) + 32) if "A" <= char <= "Z" else char for char in (name or "")
+    )
+
+
+def _pointed_at_maker_ids(session: Session) -> set:
+    """Every maker id a system row points at, read ONCE before a run's first write.
+
+    `system.maker_id` is a FOREIGN KEY with no `ON DELETE`, so a maker row one of
+    these points at cannot be deleted at all. Upserts run before the system delete
+    pass, so the pre-run snapshot is the right one for both the upsert protect guard
+    and the delete pass.
+    """
+    return {
+        int(row.maker_id)
+        for row in session.exec(select(models.VocabularySystem)).all()
+        if row.maker_id
+    }
+
+
+def _place_visible(rel: str) -> bool:
+    """Whether a walk-relative place is visible (no hidden/APP_OWNED segment)."""
+    if not rel:
+        return True
+    return not any(
+        part.startswith(".") or part in proposal_engine.APP_OWNED
+        for part in rel.split("/")
+    )
+
+
+def _place_dropped(
+    rel: str, max_depth: int = proposal_engine.PLACEMENT_SCAN_DEPTH
+) -> bool:
+    """Whether a walk-relative place is hidden or below the scan's depth bound.
+
+    ONE helper holding the two rules `_cached_levels` applies at its level filter -
+    the visibility test (`_place_visible`) and `rel.count('/') + 1 > max_depth` -
+    shared with `_place_coverable` so the walk and the withdrawal/rebuild guard cannot
+    disagree about what the walk covers.
+    """
+    if not _place_visible(rel):
+        return True
+    depth = 0 if not rel else rel.count("/") + 1
+    return depth > max_depth
+
+
+def _place_coverable(
+    where: str, max_depth: int = proposal_engine.PLACEMENT_SCAN_DEPTH
+) -> bool:
+    """Whether a whole-library cached walk covers one stored evidence PLACE.
+
+    Read-only and scope-less: the rebuild is whole-library, and `suggest()`'s
+    withdrawal guard asks the same question of one row. The library root (in any of
+    its three spellings) is covered; an absolute path or one that does not resolve
+    inside the (whole-library) scope is not; anything else is covered exactly when
+    the walk would NOT drop it (`_place_dropped`).
+    """
+    if where in _ROOT_COVERABLE_PLACES:
+        return True
+    if where.startswith("/"):
+        return False
+    cleaned = where.strip("/")
+    if not cleaned:
+        return False
+    parts = cleaned.split("/")
+    if any(part in ("", "..") for part in parts):
+        return False
+    return not _place_dropped(cleaned, max_depth)
+
+
 def _cached_levels(
     session: Session,
     scope: str = "",
@@ -938,14 +1020,6 @@ def _cached_levels(
             return ""
         return cleaned[len(prefix):] if cleaned.startswith(prefix) else None
 
-    def visible(rel: str) -> bool:
-        if not rel:
-            return True
-        return not any(
-            part.startswith(".") or part in proposal_engine.APP_OWNED
-            for part in rel.split("/")
-        )
-
     directories: set[str] = {""}
     files: Dict[str, set] = {}
 
@@ -964,7 +1038,7 @@ def _cached_levels(
 
     for path in rows("SELECT storage_path FROM folder WHERE storage_path IS NOT NULL"):
         rel = relative(path)
-        if rel is not None and visible(rel):
+        if rel is not None and _place_visible(rel):
             add_directory(rel)
     # `source_path IS NULL` is the managed-content predicate: a reference row points at
     # a tree this library does not own, and mount_import clears `source_path` in copy
@@ -974,18 +1048,18 @@ def _cached_levels(
         "WHERE storage_path IS NOT NULL AND source_path IS NULL"
     ):
         rel = relative(path)
-        if rel and visible(rel):
+        if rel and _place_visible(rel):
             add_file(rel)
     for path in rows(
         "SELECT f.storage_path FROM assetfile f JOIN asset a ON a.id = f.asset_id "
         "WHERE f.storage_path IS NOT NULL AND a.source_path IS NULL"
     ):
         rel = relative(path)
-        if rel and visible(rel):
+        if rel and _place_visible(rel):
             add_file(rel)
     for path in rows("SELECT path FROM curator_measure"):
         rel = relative(path)
-        if rel is None or not visible(rel):
+        if rel is None or not _place_visible(rel):
             continue
         if Path(rel).suffix.lower() in archive_exts:
             add_file(rel)
@@ -1000,7 +1074,7 @@ def _cached_levels(
 
     levels: List[dict] = []
     for rel in sorted(directories):
-        if (0 if not rel else rel.count("/") + 1) > max_depth:
+        if _place_dropped(rel, max_depth):
             continue
         entries = [
             {"name": name, "kind": "file", "ext": ext}
@@ -1050,8 +1124,133 @@ def _witness_places(record: dict) -> List[str]:
     return places
 
 
+def _match_record(row) -> dict:
+    """One ORM row as the plain match record `_decide_upsert` reads (no session)."""
+    return {
+        "id": int(row.id or 0),
+        "canonical_name": row.canonical_name,
+        "spellings": _spellings(row),
+        "witness_rows": int(row.witness_rows or 0),
+        "evidence": _evidence(row),
+        "status": row.status,
+    }
+
+
+def _match_snapshot(snapshot: dict) -> dict:
+    """One snapshot as the same plain match record, so `_plan_rebuild` can simulate."""
+    return {
+        "id": int(snapshot["id"]),
+        "canonical_name": snapshot["canonical_name"],
+        "spellings": [snapshot["canonical_name"], *(snapshot.get("aliases") or [])],
+        "witness_rows": int(snapshot.get("witness_rows") or 0),
+        "evidence": list(snapshot.get("evidence") or []),
+        "status": snapshot.get("status") or "suggested",
+    }
+
+
+def _decide_upsert(
+    kind: str,
+    name: str,
+    evidence: List[dict],
+    witness_rows: int,
+    aliases: Optional[List[str]],
+    matches: Sequence[dict],
+    protect: Optional[AbstractSet[int]] = None,
+) -> dict:
+    """The ONE pure upsert decision: create, absorb, rename/refresh, decline or skip.
+
+    No session, no ORM: `_upsert_suggestion` applies this to rows and `_plan_rebuild`
+    applies it to plain records, so the queue a rebuild previews and the queue the run
+    writes cannot disagree about who survives, who is absorbed or what the new
+    canonical spelling is.
+
+    The survivor is the PROTECTED match whose canonical name is NOCASE-equal to
+    `name`, else the lowest-id protected match, else `matches[0]`. Only non-protected
+    matches are absorbed (`deletes`), because a protected match is a maker a system
+    points at and `system.maker_id` carries no `ON DELETE`. Renaming the survivor to
+    `name` is refused only when another SURVIVING (protected) match already holds a
+    canonical NOCASE-equal to `name` - unreachable under the NOCASE unique index, but
+    stated so the guard is unit-pinnable rather than an accident.
+    """
+    protected = set(protect or ())
+    base = {
+        "empty": False,
+        "decline": False,
+        "survivor_id": None,
+        "deletes": [],
+        "rename": None,
+        "aliases": [],
+        "evidence": [],
+        "witness_rows": int(witness_rows or 0),
+    }
+    if not vocab_key(name):
+        return {**base, "empty": True}
+    ordered = sorted(matches, key=lambda match: int(match["id"]))
+    if any(match["status"] != "suggested" for match in ordered):
+        return {**base, "decline": True}
+    if not ordered:
+        return {
+            **base,
+            "rename": name,
+            "aliases": sorted(set(aliases or ())),
+            "evidence": list(evidence or ()),
+        }
+    target_key = _ascii_nocase(name)
+    protected_matches = [match for match in ordered if int(match["id"]) in protected]
+    survivor = next(
+        (
+            match
+            for match in protected_matches
+            if _ascii_nocase(match["canonical_name"]) == target_key
+        ),
+        None,
+    )
+    if survivor is None and protected_matches:
+        survivor = protected_matches[0]
+    if survivor is None:
+        survivor = ordered[0]
+    survivor_id = int(survivor["id"])
+    deletes = [
+        int(match["id"])
+        for match in ordered
+        if int(match["id"]) != survivor_id and int(match["id"]) not in protected
+    ]
+    spellings = set(aliases or ())
+    highest = int(witness_rows or 0)
+    merged = list(survivor["evidence"])
+    for match in ordered:
+        spellings.update(match["spellings"])
+        highest = max(highest, int(match["witness_rows"] or 0))
+        merged = _merge_evidence(merged, match["evidence"])
+    merged = _merge_evidence(merged, evidence or ())
+    rename_refused = any(
+        int(match["id"]) != survivor_id
+        and int(match["id"]) in protected
+        and _ascii_nocase(match["canonical_name"]) == target_key
+        for match in ordered
+    )
+    if rename_refused:
+        rename = survivor["canonical_name"]
+        new_aliases = sorted((spellings - {survivor["canonical_name"]}) | {name})
+    else:
+        rename = name
+        new_aliases = sorted(spellings - {name})
+    return {
+        "empty": False,
+        "decline": False,
+        "survivor_id": survivor_id,
+        "deletes": deletes,
+        "rename": rename,
+        "aliases": new_aliases,
+        "evidence": merged,
+        "witness_rows": highest,
+    }
+
+
 def _upsert_suggestion(session: Session, kind: str, name: str, *, evidence: List[dict],
-                       witness_rows: int, aliases: Optional[List[str]] = None) -> bool:
+                       witness_rows: int, aliases: Optional[List[str]] = None,
+                       protect: Optional[AbstractSet[int]] = None,
+                       index: Optional[dict] = None) -> bool:
     """Create or refresh the ONE `suggested` row this name owns; never touch a decision.
 
     The identity is `vocab_key`, not `fold()` and not the exact spelling. A leet twin
@@ -1064,14 +1263,19 @@ def _upsert_suggestion(session: Session, kind: str, name: str, *, evidence: List
     Matching is deliberately EXHAUSTIVE rather than two queries: the old code looked
     the exact name up first and then scanned by fold, and those two paths disagree
     about a row whose spelling is in its `aliases_json`. One scan answers both.
+    `index` is an optional pre-built `vocab_key -> {ids}` map over all spellings; when
+    given the lookup is that map instead of the exhaustive scan, which is what keeps
+    the rebuild linear. `protect` names maker ids a system points at, read once by the
+    caller: a protected match is never absorbed (`_decide_upsert`), which closes the
+    latent FK hole the unconditional `matches[1:]` delete used to leave in suggest().
 
-    Absorbing: when the scan finds more than one row, the lowest id survives and the
-    rest are folded into it - their spellings become aliases, their witness counts a
-    `max`, their evidence merged by equality - and the absorbed rows are deleted. That
-    is the Mf-1j77 duplicate path: those rows were created before the collapse
-    existed, they are all `suggested`, and the pass is the only place that can retire
-    them. Mutation: keep them and the queue shows the same name twice for the life of
-    the install.
+    Absorbing: when the scan finds more than one row, the survivor (see
+    `_decide_upsert`) absorbs the rest - their spellings become aliases, their witness
+    counts a `max`, their evidence merged by equality - and the absorbed rows are
+    deleted. That is the Mf-1j77 duplicate path: those rows were created before the
+    collapse existed, they are all `suggested`, and the pass is the only place that
+    can retire them. Mutation: keep them and the queue shows the same name twice for
+    the life of the install.
 
     A row whose status is not `suggested` is NEVER absorbed, renamed, reset or
     deleted. That is not politeness: re-suggesting a confirmed name would flip a
@@ -1089,45 +1293,48 @@ def _upsert_suggestion(session: Session, kind: str, name: str, *, evidence: List
     key = vocab_key(name)
     if not key:
         return False
-    matches = [
-        row
-        for row in session.exec(select(_MODEL[kind])).all()  # type: ignore[attr-defined]
-        if any(vocab_key(spelling) == key for spelling in _spellings(row))
-    ]
-    if any(row.status != "suggested" for row in matches):
-        return False
+    model = _MODEL[kind]
+    if index is not None:
+        fetched = [session.get(model, int(row_id)) for row_id in sorted(index.get(key, set()))]
+        matches = [row for row in fetched if row is not None]
+    else:
+        matches = [
+            row
+            for row in session.exec(select(model)).all()  # type: ignore[attr-defined]
+            if any(vocab_key(spelling) == key for spelling in _spellings(row))
+        ]
     matches.sort(key=lambda row: int(row.id or 0))
-    if not matches:
-        session.add(_MODEL[kind](
-            name=name,
-            canonical_name=name,
-            aliases_json=json.dumps(sorted(set(aliases or [])), sort_keys=True),
+    decision = _decide_upsert(
+        kind, name, evidence, witness_rows, aliases,
+        [_match_record(row) for row in matches], protect,
+    )
+    if decision["empty"] or decision["decline"]:
+        return False
+    if decision["survivor_id"] is None:
+        session.add(model(
+            name=decision["rename"],
+            canonical_name=decision["rename"],
+            aliases_json=json.dumps(decision["aliases"], sort_keys=True),
             status="suggested",
-            evidence_json=json.dumps(evidence, sort_keys=True),
-            witness_rows=witness_rows,
+            evidence_json=json.dumps(decision["evidence"], sort_keys=True),
+            witness_rows=int(decision["witness_rows"]),
         ))
         return True
-    survivor = matches[0]
-    spellings = set(aliases or [])
-    highest = int(witness_rows or 0)
-    merged = _evidence(survivor)
-    for row in matches:
-        spellings.update(_spellings(row))
-        highest = max(highest, int(row.witness_rows or 0))
-        merged = _merge_evidence(merged, _evidence(row))
-    merged = _merge_evidence(merged, evidence)
+    survivor = session.get(model, int(decision["survivor_id"]))
+    absorbed = set(decision["deletes"])
     # The absorbed rows go FIRST and are flushed: `canonical_name` carries a NOCASE
     # unique index, and the survivor is about to take the incoming spelling, which one
     # of the duplicates may still be holding. Flushing the deletes first is what keeps
     # that from being an IntegrityError on the update.
-    for row in matches[1:]:
-        session.delete(row)
+    for row in matches:
+        if int(row.id or 0) in absorbed:
+            session.delete(row)
     session.flush()
-    survivor.name = name
-    survivor.canonical_name = name
-    survivor.aliases_json = json.dumps(sorted(spellings - {name}), sort_keys=True)
-    survivor.evidence_json = json.dumps(merged, sort_keys=True)
-    survivor.witness_rows = highest
+    survivor.name = decision["rename"]
+    survivor.canonical_name = decision["rename"]
+    survivor.aliases_json = json.dumps(decision["aliases"], sort_keys=True)
+    survivor.evidence_json = json.dumps(decision["evidence"], sort_keys=True)
+    survivor.witness_rows = int(decision["witness_rows"])
     session.add(survivor)
     return False
 
@@ -1248,6 +1455,96 @@ def _cached_maker_statements(
     return statements
 
 
+def _derive(session: Session, scope: str = "") -> dict:
+    """Read-only extraction of `suggest()`'s inputs, shared with `_plan_rebuild`.
+
+    One function so the queue `suggest()` upserts and the queue a rebuild keeps can
+    never be derived from two different inputs: the walk, the project scopes, the
+    cached document statements, the engine's vocabulary, the rejected vocab keys and
+    the two proposal lists all come from here.
+
+    `maker_proposals` is `vocabulary["suggestions"]` minus the operator's rejected
+    vocab keys, each `{name, record, tier, evidence, witness_rows, aliases}`.
+    `system_proposals` is the project-recorded system names with `suggest()`'s exact
+    conditions (`fold` against confirmed systems and aliases).
+    """
+    library = load(session)
+    walk = _cached_levels(session, scope)
+    hints = effective_signposts()
+    projects = _project_roots(session, scope)
+    statements = _cached_maker_statements(
+        session, scope, places={level["path"] for level in walk},
+    )
+    vocabulary = proposal_engine.maker_vocabulary(
+        walk, projects=projects, statements=statements,
+        library=library, tunables=tunables(session), signposts=hints,
+    )
+    rejected_names = set()
+    for row in session.exec(select(models.VocabularyMaker)).all():
+        if row.status != "rejected":
+            continue
+        for spelling in _spellings(row):
+            folded = vocab_key(spelling)
+            if folded:
+                rejected_names.add(folded)
+    maker_proposals: List[dict] = []
+    for key, record in vocabulary.get("suggestions", {}).items():
+        if vocab_key(key) in rejected_names:
+            continue
+        canonical = record.get("canonical") or key
+        maker_proposals.append({
+            "name": canonical,
+            "record": record,
+            "tier": str(record.get("tier") or "tree"),
+            "evidence": _suggestion_evidence(record),
+            "witness_rows": int(record.get("count") or 0),
+            "aliases": [
+                spelling
+                for spelling in (record.get("spellings") or {})
+                if spelling != canonical
+            ],
+        })
+    confirmed_systems = set(library.systems)
+    system_proposals: List[dict] = []
+    rows = session.execute(
+        text("SELECT name, systems_json FROM project ORDER BY name COLLATE NOCASE")
+    ).fetchall()
+    for name, systems_json in rows:
+        try:
+            recorded = json.loads(systems_json or "[]")
+        except (TypeError, ValueError):
+            continue
+        for entry in recorded if isinstance(recorded, list) else []:
+            if not isinstance(entry, str) or fold(entry) in confirmed_systems:
+                continue
+            if fold(entry) in library.aliases:
+                continue
+            evidence = {
+                "kind": "name",
+                "where": name,
+                "detail": f"the project '{name}' already records this system",
+            }
+            system_proposals.append({
+                "name": entry.strip(),
+                "record": None,
+                "tier": None,
+                "evidence": [evidence],
+                "witness_rows": 1,
+                "aliases": [],
+            })
+    return {
+        "library": library,
+        "walk": walk,
+        "hints": hints,
+        "projects": projects,
+        "statements": statements,
+        "vocabulary": vocabulary,
+        "rejected_names": rejected_names,
+        "maker_proposals": maker_proposals,
+        "system_proposals": system_proposals,
+    }
+
+
 def suggest(
     session: Session,
     ctx: Optional[audit.AuditContext] = None,
@@ -1292,78 +1589,30 @@ def suggest(
       and folding their spellings is what makes "a rejected spelling suppresses its
       folded twin" true without touching the placement key.
     """
-    library = load(session)
-    walk = _cached_levels(session, scope)
-    # Read ONCE: `maker_vocabulary` ranks with it and the rank pass below stamps with
-    # it, so two reads could disagree about the lexicon one run used.
-    hints = effective_signposts()
-    # The two `Mf-994l` inputs, both read from ROWS: which entries are project scopes
-    # (from the bundle markers) and what a document states about a maker (from the
-    # cached fact bags). Neither opens a file, and `projects=None` - no project names a
-    # subtree here - leaves scope admission off rather than refusing everything.
-    projects = _project_roots(session, scope)
-    statements = _cached_maker_statements(
-        session, scope, places={level["path"] for level in walk},
-    )
-    vocabulary = proposal_engine.maker_vocabulary(
-        walk, projects=projects, statements=statements,
-        library=library, tunables=tunables(session), signposts=hints,
-    )
-    rejected_names = set()
-    for row in session.exec(select(models.VocabularyMaker)).all():
-        if row.status != "rejected":
-            continue
-        for spelling in _spellings(row):
-            folded = vocab_key(spelling)
-            if folded:
-                rejected_names.add(folded)
+    derived = _derive(session, scope)
+    # Read ONCE: `maker_vocabulary` ranked with it and the rank pass below stamps
+    # with it, so two reads could disagree about the lexicon one run used.
+    hints = derived["hints"]
+    protect = _pointed_at_maker_ids(session)
     added = 0
     # `suggestions`, not `candidates`: the collapsed, signpost-ranked list. `candidates`
     # still reports every honest run, but proposing all of them is the noise this
     # ticket exists to remove, and a name whose every run is generic vocabulary is a
     # CATEGORY (`Studio Miniatures`) and is not proposed at all.
-    for key, record in vocabulary.get("suggestions", {}).items():
-        if vocab_key(key) in rejected_names:
-            continue
-        evidence = _suggestion_evidence(record)
-        canonical = record.get("canonical") or key
-        # The OTHER spellings the collapse found ride the row as aliases, so the queue
-        # can say "(N spellings)" without a column and without a second read. The
-        # canonical spelling is not an alias of itself.
-        spellings = [
-            spelling
-            for spelling in (record.get("spellings") or {})
-            if spelling != canonical
-        ]
+    for proposal in derived["maker_proposals"]:
         if _upsert_suggestion(
-            session, "maker", canonical,
-            evidence=evidence, witness_rows=int(record.get("count") or 0),
-            aliases=spellings,
+            session, "maker", proposal["name"],
+            evidence=proposal["evidence"], witness_rows=proposal["witness_rows"],
+            aliases=proposal["aliases"], protect=protect,
         ):
             added += 1
-
-    confirmed_systems = set(library.systems)
-    rows = session.execute(
-        text("SELECT name, systems_json FROM project ORDER BY name COLLATE NOCASE")
-    ).fetchall()
-    for name, systems_json in rows:
-        try:
-            recorded = json.loads(systems_json or "[]")
-        except (TypeError, ValueError):
-            continue
-        for entry in recorded if isinstance(recorded, list) else []:
-            if not isinstance(entry, str) or fold(entry) in confirmed_systems:
-                continue
-            if fold(entry) in library.aliases:
-                continue
-            evidence = {
-                "kind": "name",
-                "where": name,
-                "detail": f"the project '{name}' already records this system",
-            }
-            if _upsert_suggestion(session, "system", entry.strip(),
-                                  evidence=[evidence], witness_rows=1):
-                added += 1
+    for proposal in derived["system_proposals"]:
+        if _upsert_suggestion(
+            session, "system", proposal["name"],
+            evidence=proposal["evidence"], witness_rows=proposal["witness_rows"],
+            aliases=proposal["aliases"],
+        ):
+            added += 1
 
     # The queue's DEFAULT order is the STORED `rank_points`, so this run stamps EVERY
     # row of BOTH kinds - not only the ones it just upserted. The stored rank IS the
@@ -1408,8 +1657,6 @@ def suggest(
         # accepted in both directions, because a row witnessed at the root is the most
         # ordinary row there is and silently exempting all of them would be a hole
         # from the first post-upgrade run onward.
-        root_labels = {"", ".", "the library root"}
-        walked = {level["path"] for level in walk} | root_labels
         journal: List[dict] = []
         for row in session.exec(select(models.VocabularyMaker)).all():
             if row.status != "suggested":
@@ -1430,12 +1677,12 @@ def suggest(
             # about the NAME, and the walk question is only ever "is there a place I
             # did not look at that might change this". An empty `evidence_json` is the
             # same case - no place claims, no place to check.
-            places = {
+            places = [
                 str(entry.get("where") or "")
                 for entry in _evidence(row)
                 if isinstance(entry, dict) and str(entry.get("kind") or "") == "folder"
-            }
-            if places and not places <= walked:
+            ]
+            if not all(_place_coverable(place) for place in places):
                 continue
             if _systems_pointing_at(session, int(row.id or 0)):
                 continue
@@ -1490,6 +1737,416 @@ def suggest(
     }
 
 
+# --- rebuilding the queue under the current rules ----------------------------
+
+_REBUILD_TIER_ORDER: Tuple[str, ...] = (
+    "documented", "ancestor", "sibling", "tree", "name", "unjudged",
+)
+
+
+def _rebuild_record(kind: str, snapshot: dict) -> dict:
+    """A snapshot as a mutable plain record the rebuild simulation can carry."""
+    record = dict(snapshot)
+    record["kind"] = kind
+    record["aliases"] = list(snapshot.get("aliases") or [])
+    record["evidence"] = list(snapshot.get("evidence") or [])
+    return record
+
+
+def _record_spellings(record: dict) -> List[str]:
+    """Every spelling a plain record covers: canonical name and aliases."""
+    return [record["canonical_name"], *(record.get("aliases") or [])]
+
+
+def _index_add(index: dict, row_id: int, spellings: Sequence[str]) -> None:
+    for spelling in spellings:
+        key = vocab_key(spelling)
+        if key:
+            index.setdefault(key, set()).add(int(row_id))
+
+
+def _index_remove(index: dict, row_id: int, spellings: Sequence[str]) -> None:
+    for spelling in spellings:
+        key = vocab_key(spelling)
+        ids = index.get(key)
+        if ids is not None:
+            ids.discard(int(row_id))
+            if not ids:
+                index.pop(key, None)
+
+
+def _plan_rebuild(session: Session) -> dict:
+    """The ONE read-only rebuild decision: simulate the whole-library re-derivation.
+
+    Returns `{"counts": ..., "decisions": [...]}`. Every decision here is what
+    `rebuild()` executes, and `_plan_vocabulary_rebuild` reports these counts, so the
+    sentence the operator confirms is about the run that will happen rather than a
+    parallel estimate.
+
+    The simulation runs on plain records built from `_snapshot` and uses the same
+    `_decide_upsert` the upsert path uses. It mirrors `suggest()`: the all-spellings
+    `vocab_key` index is the match, the maker upsert protects `system.maker_id`
+    targets, and the two delete passes clear only `suggested` rows the current rules
+    no longer propose. Nothing decided is ever deleted, renamed or reset.
+    """
+    derived = _derive(session, "")
+    hints = derived["hints"]
+    rank_stamp = signpost_stamp(hints)
+    pointed_at = _pointed_at_maker_ids(session)
+
+    state: Dict[str, Dict[int, dict]] = {}
+    before: Dict[str, Dict[int, dict]] = {}
+    for kind in KINDS:
+        model = _MODEL[kind]
+        state[kind] = {}
+        before[kind] = {}
+        for row in session.exec(select(model)).all():  # type: ignore[attr-defined]
+            snapshot = _snapshot(kind, row)
+            row_id = int(snapshot["id"])
+            before[kind][row_id] = snapshot
+            state[kind][row_id] = _rebuild_record(kind, snapshot)
+
+    index: Dict[str, Dict[str, set]] = {kind: {} for kind in KINDS}
+    for kind in KINDS:
+        for row_id, record in state[kind].items():
+            _index_add(index[kind], row_id, _record_spellings(record))
+
+    decisions: List[dict] = []
+    proposed: Dict[str, set] = {kind: set() for kind in KINDS}
+    declined_kept: Dict[str, set] = {kind: set() for kind in KINDS}
+    tier_by_id: Dict[int, str] = {}
+    creates = 0
+    merges = 0
+    clears = 0
+    next_temp = -1
+
+    def upsert(kind: str, proposal: dict) -> None:
+        nonlocal creates, merges, next_temp
+        name = proposal["name"]
+        key = vocab_key(name)
+        if not key:
+            return
+        match_ids = sorted(index[kind].get(key, set()))
+        matches = [
+            _match_snapshot(state[kind][row_id])
+            for row_id in match_ids
+            if row_id in state[kind]
+        ]
+        decision = _decide_upsert(
+            kind, name, proposal["evidence"], proposal["witness_rows"],
+            proposal.get("aliases"), matches,
+            pointed_at if kind == "maker" else set(),
+        )
+        if decision["empty"]:
+            return
+        if decision["decline"]:
+            for row_id in match_ids:
+                record = state[kind].get(row_id)
+                if record is not None and record["status"] == "suggested":
+                    declined_kept[kind].add(row_id)
+            return
+        if decision["survivor_id"] is None:
+            temp = next_temp
+            next_temp -= 1
+            record = {
+                "kind": kind,
+                "id": temp,
+                "name": decision["rename"],
+                "canonical_name": decision["rename"],
+                "aliases": list(decision["aliases"]),
+                "status": "suggested",
+                "evidence": list(decision["evidence"]),
+                "witness_rows": int(decision["witness_rows"]),
+                "decided_by": None,
+                "decided_at": None,
+                "maker_id": None,
+                "impact_rows": 0,
+                "impact_moves": 0,
+                "impact_bytes": 0,
+                "impact_as_of": None,
+                "impact_vocab_revision": 0,
+                "impact_system_vocab_revision": 0,
+                "impact_rule_stamp": "",
+                "impact_facts_fingerprint": "",
+                "rank_points": 0,
+                "rank_stamp": "",
+            }
+            state[kind][temp] = record
+            _index_add(index[kind], temp, _record_spellings(record))
+            decisions.append({
+                "op": "create", "kind": kind, "id": temp,
+                "name": decision["rename"],
+                "aliases": list(decision["aliases"]),
+                "evidence": list(decision["evidence"]),
+                "witness_rows": int(decision["witness_rows"]),
+            })
+            proposed[kind].add(temp)
+            if kind == "maker":
+                tier_by_id[temp] = proposal.get("tier") or "tree"
+            creates += 1
+            return
+        survivor_id = int(decision["survivor_id"])
+        survivor = state[kind][survivor_id]
+        _index_remove(index[kind], survivor_id, _record_spellings(survivor))
+        for deleted_id in decision["deletes"]:
+            deleted_id = int(deleted_id)
+            record = state[kind].pop(deleted_id, None)
+            if record is not None:
+                _index_remove(index[kind], deleted_id, _record_spellings(record))
+            merges += 1
+        survivor["name"] = decision["rename"]
+        survivor["canonical_name"] = decision["rename"]
+        survivor["aliases"] = list(decision["aliases"])
+        survivor["evidence"] = list(decision["evidence"])
+        survivor["witness_rows"] = int(decision["witness_rows"])
+        _index_add(index[kind], survivor_id, _record_spellings(survivor))
+        decisions.append({
+            "op": "upsert", "kind": kind, "id": survivor_id,
+            "deletes": [int(value) for value in decision["deletes"]],
+            "rename": decision["rename"],
+            "aliases": list(decision["aliases"]),
+            "evidence": list(decision["evidence"]),
+            "witness_rows": int(decision["witness_rows"]),
+        })
+        proposed[kind].add(survivor_id)
+        if kind == "maker":
+            tier_by_id[survivor_id] = proposal.get("tier") or "tree"
+
+    for proposal in derived["maker_proposals"]:
+        upsert("maker", proposal)
+    for proposal in derived["system_proposals"]:
+        upsert("system", proposal)
+
+    # The system delete pass: suggested systems the current rules no longer propose.
+    for system_id in list(state["system"].keys()):
+        record = state["system"][system_id]
+        if record["status"] != "suggested":
+            continue
+        if system_id in proposed["system"] or system_id in declined_kept["system"]:
+            continue
+        _index_remove(index["system"], system_id, _record_spellings(record))
+        del state["system"][system_id]
+        decisions.append({"op": "delete", "kind": "system", "id": system_id})
+        clears += 1
+
+    # The maker delete pass, with the three guards: never a decided row (the loop
+    # skips any non-suggested row), never a maker a system points at, never a row
+    # whose stored folder evidence the walk cannot cover.
+    skipped_pointed_at = 0
+    skipped_uncovered = 0
+    for maker_id in list(state["maker"].keys()):
+        record = state["maker"][maker_id]
+        if record["status"] != "suggested":
+            continue
+        if maker_id in proposed["maker"] or maker_id in declined_kept["maker"]:
+            continue
+        if maker_id in pointed_at:
+            skipped_pointed_at += 1
+            continue
+        places = [
+            str(entry.get("where") or "")
+            for entry in record.get("evidence") or []
+            if isinstance(entry, dict) and str(entry.get("kind") or "") == "folder"
+        ]
+        if not all(_place_coverable(place) for place in places):
+            skipped_uncovered += 1
+            continue
+        _index_remove(index["maker"], maker_id, _record_spellings(record))
+        del state["maker"][maker_id]
+        decisions.append({"op": "delete", "kind": "maker", "id": maker_id})
+        clears += 1
+
+    # The rank pass over both tables, as `suggest()` does.
+    for kind in KINDS:
+        for record in state[kind].values():
+            record["rank_points"] = rank_points_for(record["canonical_name"], hints)
+            record["rank_stamp"] = rank_stamp
+
+    keep_makers = sum(
+        1 for record in state["maker"].values() if record["status"] == "suggested"
+    )
+    keep_systems = sum(
+        1 for record in state["system"].values() if record["status"] == "suggested"
+    )
+    keep = keep_makers + keep_systems
+    by_tier = {bucket: 0 for bucket in _REBUILD_TIER_ORDER}
+    for row_id, record in state["maker"].items():
+        if record["status"] != "suggested":
+            continue
+        if row_id in proposed["maker"] and row_id in tier_by_id:
+            tier = tier_by_id[row_id]
+        else:
+            tier = "unjudged"
+        by_tier[tier if tier in by_tier else "name"] += 1
+    updated = 0
+    for kind in KINDS:
+        for row_id, record in state[kind].items():
+            if row_id in before[kind] and before[kind][row_id] != record:
+                updated += 1
+    counts = {
+        "clear": clears,
+        "merge": merges,
+        "create": creates,
+        "updated": updated,
+        "keep": keep,
+        "keep_makers": keep_makers,
+        "keep_systems": keep_systems,
+        "by_tier": by_tier,
+        "skipped_pointed_at": skipped_pointed_at,
+        "skipped_uncovered": skipped_uncovered,
+    }
+    return {"counts": counts, "decisions": decisions}
+
+
+def rebuild(
+    session: Session,
+    ctx: Optional[audit.AuditContext],
+    *,
+    actor: str,
+    operation_id: str = "",
+    should_stop=None,
+) -> dict:
+    """Re-derive the whole suggestion queue under the current rules, undoably.
+
+    Executes `_plan_rebuild`'s decisions in ONE transaction: capture the snapshots,
+    apply upserts (makers then systems), rank both tables, delete non-proposed
+    suggested systems, then makers with the three guards, diff the journal, stage ONE
+    `vocabulary.decision` event carrying the batch and the full before/after journal,
+    write the completion marker and commit.
+
+    Cancel is honest: `should_stop` is checked after the derivation and before the
+    journal/marker/commit. On stop the session is rolled back and the result says
+    `cancelled: True` with an empty batch - no journal, no marker, no commit - so an
+    operation that was cancelled never advertises an undo it cannot honour.
+
+    The completion marker `curator.suggestion_run` is written on every whole-library
+    rebuild, including a no-op, so the queue's empty state can say the run happened.
+    """
+    plan = _plan_rebuild(session)
+    counts = plan["counts"]
+    if should_stop is not None and should_stop():
+        session.rollback()
+        return {**counts, "batch": "", "revision": revision(session), "cancelled": True}
+
+    before: Dict[str, Dict[int, dict]] = {kind: {} for kind in KINDS}
+    for kind in KINDS:
+        model = _MODEL[kind]
+        for row in session.exec(select(model)).all():  # type: ignore[attr-defined]
+            before[kind][int(row.id or 0)] = _snapshot(kind, row)
+
+    id_map: Dict[int, int] = {}
+    for decision in plan["decisions"]:
+        kind = decision["kind"]
+        model = _MODEL[kind]
+
+        def real_id(value: int) -> int:
+            return int(id_map.get(int(value), int(value)))
+
+        if decision["op"] == "create":
+            created = model(
+                name=decision["name"],
+                canonical_name=decision["name"],
+                aliases_json=json.dumps(decision["aliases"], sort_keys=True),
+                status="suggested",
+                evidence_json=json.dumps(decision["evidence"], sort_keys=True),
+                witness_rows=int(decision["witness_rows"]),
+            )
+            session.add(created)
+            session.flush()
+            id_map[int(decision["id"])] = int(created.id or 0)
+        elif decision["op"] == "upsert":
+            survivor = session.get(model, real_id(decision["id"]))
+            for deleted_id in decision["deletes"]:
+                row = session.get(model, real_id(deleted_id))
+                if row is not None:
+                    session.delete(row)
+            session.flush()
+            if survivor is not None:
+                survivor.name = decision["rename"]
+                survivor.canonical_name = decision["rename"]
+                survivor.aliases_json = json.dumps(decision["aliases"], sort_keys=True)
+                survivor.evidence_json = json.dumps(decision["evidence"], sort_keys=True)
+                survivor.witness_rows = int(decision["witness_rows"])
+                session.add(survivor)
+        elif decision["op"] == "delete":
+            row = session.get(model, real_id(decision["id"]))
+            if row is not None:
+                session.delete(row)
+    session.flush()
+
+    hints = effective_signposts()
+    rank_stamp = signpost_stamp(hints)
+    for kind in KINDS:
+        model = _MODEL[kind]
+        for row in session.exec(select(model)).all():  # type: ignore[attr-defined]
+            row.rank_points = rank_points_for(row.canonical_name, hints)
+            row.rank_stamp = rank_stamp
+            session.add(row)
+    session.flush()
+
+    after: Dict[str, Dict[int, dict]] = {kind: {} for kind in KINDS}
+    for kind in KINDS:
+        model = _MODEL[kind]
+        for row in session.exec(select(model)).all():  # type: ignore[attr-defined]
+            after[kind][int(row.id or 0)] = _snapshot(kind, row)
+
+    if should_stop is not None and should_stop():
+        session.rollback()
+        return {**counts, "batch": "", "revision": revision(session), "cancelled": True}
+
+    journal: List[dict] = []
+    for kind in ("system", "maker"):
+        for row_id in sorted(before[kind]):
+            if row_id not in after[kind]:
+                journal.append({"action": "delete", "before": before[kind][row_id]})
+    for kind in KINDS:
+        for row_id in sorted(before[kind]):
+            if row_id in after[kind] and before[kind][row_id] != after[kind][row_id]:
+                journal.append({"action": "update", "before": before[kind][row_id]})
+    for kind in KINDS:
+        for row_id in sorted(after[kind]):
+            if row_id not in before[kind]:
+                journal.append({"action": "create", "before": None, "after": after[kind][row_id]})
+
+    batch = uuid.uuid4().hex
+    audit.stage(
+        session,
+        ctx,
+        audit.Event(
+            audit.VOCABULARY_DECISION,
+            "rebuild:.",
+            {
+                "batch": batch,
+                "action": "rebuild",
+                "kind": "maker",
+                "actor": actor,
+                "scope": "",
+                "operation_id": operation_id,
+                "rows": journal,
+                "clear": counts["clear"],
+                "merge": counts["merge"],
+                "create": counts["create"],
+                "updated": counts["updated"],
+                "keep": counts["keep"],
+                "keep_makers": counts["keep_makers"],
+                "keep_systems": counts["keep_systems"],
+                "by_tier": counts["by_tier"],
+                "skipped_pointed_at": counts["skipped_pointed_at"],
+                "skipped_uncovered": counts["skipped_uncovered"],
+            },
+        ),
+    )
+    settings_service.set_setting(
+        SUGGESTION_RUN_KEY,
+        json.dumps({"completed_at": _now()}, sort_keys=True),
+        session=session,
+    )
+    session.commit()
+    invalidate_current()
+    curator_cache.invalidate_vocab_revision()
+    return {**counts, "batch": batch, "revision": revision(session), "cancelled": False}
+
+
 # --- decisions ---------------------------------------------------------------
 
 _DECISIONS = ("confirm", "rename", "merge", "split", "reject", "add", "reject_pair")
@@ -1500,7 +2157,13 @@ def _now() -> str:
 
 
 def _snapshot(kind: str, row) -> dict:
-    """One row's full state, for the audit `before`/`after` and for undo to replay."""
+    """One row's full state, for the audit `before`/`after` and for undo to replay.
+
+    The ten DERIVED columns travel with the snapshot so a deleted row recreated by
+    `_apply_snapshot` comes back byte-for-byte, not with its `impact_*`/`rank_*`
+    columns reset to defaults. An older snapshot (recorded before these keys existed)
+    omits them, and `_apply_snapshot` writes each one only when it is present.
+    """
     return {
         "kind": kind,
         "id": int(row.id or 0),
@@ -1513,11 +2176,26 @@ def _snapshot(kind: str, row) -> dict:
         "decided_by": row.decided_by,
         "decided_at": row.decided_at,
         "maker_id": int(row.maker_id) if kind == "system" and row.maker_id else None,
+        "impact_rows": int(row.impact_rows or 0),
+        "impact_moves": int(row.impact_moves or 0),
+        "impact_bytes": int(row.impact_bytes or 0),
+        "impact_as_of": row.impact_as_of,
+        "impact_vocab_revision": int(row.impact_vocab_revision or 0),
+        "impact_system_vocab_revision": int(row.impact_system_vocab_revision or 0),
+        "impact_rule_stamp": str(row.impact_rule_stamp or ""),
+        "impact_facts_fingerprint": str(row.impact_facts_fingerprint or ""),
+        "rank_points": int(row.rank_points or 0),
+        "rank_stamp": str(row.rank_stamp or ""),
     }
 
 
 def _apply_snapshot(session: Session, snapshot: dict) -> None:
-    """Write one snapshot back onto its row, creating it when it was deleted."""
+    """Write one snapshot back onto its row, creating it when it was deleted.
+
+    The ten DERIVED columns are written ONLY when the snapshot carries them, so every
+    older audit event still replays: a missing key leaves the column at its default
+    rather than zeroing it from an absent field.
+    """
     kind = snapshot["kind"]
     row = session.get(_model(kind), snapshot["id"])
     if row is None:
@@ -1532,6 +2210,26 @@ def _apply_snapshot(session: Session, snapshot: dict) -> None:
     row.decided_at = snapshot.get("decided_at")
     if kind == "system":
         row.maker_id = snapshot.get("maker_id")
+    if "impact_rows" in snapshot:
+        row.impact_rows = int(snapshot["impact_rows"] or 0)
+    if "impact_moves" in snapshot:
+        row.impact_moves = int(snapshot["impact_moves"] or 0)
+    if "impact_bytes" in snapshot:
+        row.impact_bytes = int(snapshot["impact_bytes"] or 0)
+    if "impact_as_of" in snapshot:
+        row.impact_as_of = snapshot["impact_as_of"]
+    if "impact_vocab_revision" in snapshot:
+        row.impact_vocab_revision = int(snapshot["impact_vocab_revision"] or 0)
+    if "impact_system_vocab_revision" in snapshot:
+        row.impact_system_vocab_revision = int(snapshot["impact_system_vocab_revision"] or 0)
+    if "impact_rule_stamp" in snapshot:
+        row.impact_rule_stamp = str(snapshot["impact_rule_stamp"] or "")
+    if "impact_facts_fingerprint" in snapshot:
+        row.impact_facts_fingerprint = str(snapshot["impact_facts_fingerprint"] or "")
+    if "rank_points" in snapshot:
+        row.rank_points = int(snapshot["rank_points"] or 0)
+    if "rank_stamp" in snapshot:
+        row.rank_stamp = str(snapshot["rank_stamp"] or "")
     session.add(row)
 
 
@@ -1886,8 +2584,8 @@ def apply_decision(
 
     elif action == "reject_pair":
         # A pair is a SETTINGS fact, not a row: nothing about this library's names
-        # changed, so there is nothing to create, rename or delete. It is stored beside
-        # the undo retention window's own setting and pruned FIFO at the cap.
+        # changed, so there is nothing to create, rename or delete. It lives in its own
+        # bounded settings row and is pruned FIFO at the cap.
         names = [str(name).strip() for name in decision.get("names") or []
                  if str(name).strip()]
         if len(names) != 2:
@@ -2007,11 +2705,11 @@ def undo(session: Session, ctx: Optional[audit.AuditContext], batch: str, *,
          actor: str) -> dict:
     """Replay one batch's `before` state; report every row that could NOT be restored.
 
-    The journal is the audit log, so the undo window is the audit log's retention
-    window (200 rows / 30 days, pruned by the settings screen's own rule) - stated in
-    the route's docstring and in the CHANGELOG rather than discovered. A row is
-    skipped, never guessed at: a name that another decision has since taken, or a
-    batch whose events have been pruned, is reported with the reason.
+    The journal is the audit log, which is APPEND-ONLY and never pruned
+    (`migrations.py` installs triggers that refuse UPDATE and DELETE on
+    `audit_events`), so a batch's rows stay replayable for the life of the install.
+    A row is skipped, never guessed at: a name that another decision has since taken
+    is reported with the reason.
 
     Two things replay here that are not row edits. A `rejected_pair` entry restores
     the whole stored pair list, so the refused question is asked again on the next
@@ -2031,6 +2729,13 @@ def undo(session: Session, ctx: Optional[audit.AuditContext], batch: str, *,
     A CREATED row carries the mirror constraint: a maker this batch created cannot be
     removed while a system outside the batch points at it, so that too is a skip that
     names the system holding it rather than a delete that fails the whole undo.
+
+    REBUILD batches are guarded in `_ascii_nocase` space - the real UNIQUE index
+    constraint (`COLLATE NOCASE`) - where every other batch keeps the `vocab_key`
+    rule. Both per-kind indexes are built ONCE before the events loop and kept in
+    lockstep as rows are restored or created-then-removed, so a 1,283-row replay is
+    linear rather than a table scan per entry. A rebuild batch already undone through
+    either door refuses a second replay instead of half-restoring it.
     """
     events = session.execute(
         text(
@@ -2041,17 +2746,63 @@ def undo(session: Session, ctx: Optional[audit.AuditContext], batch: str, *,
     ).fetchall()
     if not events:
         raise VocabularyError(
-            f"no vocabulary decision with batch '{batch}': it may be older than the "
-            "audit log's retention window", "batch"
+            f"no vocabulary decision with batch '{batch}': the audit log has no "
+            "retention window, so a batch that is absent was never recorded",
+            "batch",
         )
-    restored = 0
-    skipped: List[dict] = []
+    details: List[dict] = []
     for (detail_json,) in events:
         try:
             detail = json.loads(detail_json or "{}")
         except (TypeError, ValueError):
             continue
+        if isinstance(detail, dict):
+            details.append(detail)
+    is_rebuild = any(detail.get("action") == "rebuild" for detail in details)
+    if is_rebuild:
+        already = session.execute(
+            text(
+                "SELECT 1 FROM audit_events WHERE action = :action "
+                "AND json_extract(detail_json, '$.batch') = :batch LIMIT 1"
+            ),
+            {"action": audit.VOCABULARY_UNDO, "batch": batch},
+        ).first()
+        if already is not None:
+            raise VocabularyError("this rebuild has already been undone", "batch")
+
+    by_vocab_key: Dict[str, Dict[str, set]] = {}
+    by_nocase: Dict[str, Dict[str, set]] = {}
+    for kind in KINDS:
+        model = _MODEL[kind]
+        vocab_index: Dict[str, set] = {}
+        nocase_index: Dict[str, set] = {}
+        for row in session.exec(select(model)).all():  # type: ignore[attr-defined]
+            row_id = int(row.id or 0)
+            vocab_index.setdefault(vocab_key(row.canonical_name), set()).add(row_id)
+            nocase_index.setdefault(_ascii_nocase(row.canonical_name), set()).add(row_id)
+        by_vocab_key[kind] = vocab_index
+        by_nocase[kind] = nocase_index
+
+    def index_add(entry_kind: str, row_id: int, canonical: str) -> None:
+        by_vocab_key[entry_kind].setdefault(vocab_key(canonical), set()).add(row_id)
+        by_nocase[entry_kind].setdefault(_ascii_nocase(canonical), set()).add(row_id)
+
+    def index_discard(entry_kind: str, row_id: int, canonical: str) -> None:
+        for index, key in (
+            (by_vocab_key, vocab_key(canonical)),
+            (by_nocase, _ascii_nocase(canonical)),
+        ):
+            ids = index[entry_kind].get(key)
+            if ids is not None:
+                ids.discard(row_id)
+                if not ids:
+                    index[entry_kind].pop(key, None)
+
+    restored = 0
+    skipped: List[dict] = []
+    for detail in details:
         kind = detail.get("kind") or "maker"
+        use_nocase = detail.get("action") == "rebuild"
         for entry in reversed(detail.get("rows") or []):
             if entry.get("action") == "rejected_pair":
                 # A pair has no row to replay: what it moved was a settings list, and
@@ -2099,6 +2850,7 @@ def undo(session: Session, ctx: Optional[audit.AuditContext], batch: str, *,
                 if row.status == created.get("status") and _aliases(row) == list(
                     created.get("aliases") or []
                 ):
+                    index_discard(created_kind, int(row.id or 0), row.canonical_name)
                     session.delete(row)
                     restored += 1
                 else:
@@ -2127,12 +2879,23 @@ def undo(session: Session, ctx: Optional[audit.AuditContext], batch: str, *,
                     ),
                 })
                 continue
+            current = session.get(_model(entry_kind), int(snapshot["id"]))
             try:
                 # No `with_aliases` here, deliberately: restoring a merged-away loser
                 # while the winner still carries its spelling as an alias is the state
-                # undo exists to create. See `_canonical_taken`.
-                if _canonical_taken(session, entry_kind, snapshot["canonical_name"],
-                                    ignore=[snapshot["id"]]):
+                # undo exists to create. A rebuild batch is guarded in the real
+                # DB constraint's own space (`_ascii_nocase` == COLLATE NOCASE); every
+                # other batch keeps the `vocab_key` rule.
+                taken_index = by_nocase if use_nocase else by_vocab_key
+                wanted = (
+                    _ascii_nocase(snapshot["canonical_name"])
+                    if use_nocase
+                    else vocab_key(snapshot["canonical_name"])
+                )
+                if any(
+                    other_id != int(snapshot["id"])
+                    for other_id in taken_index[entry_kind].get(wanted, set())
+                ):
                     skipped.append({
                         "id": snapshot["id"],
                         "reason": (
@@ -2141,7 +2904,10 @@ def undo(session: Session, ctx: Optional[audit.AuditContext], batch: str, *,
                         ),
                     })
                     continue
+                if current is not None:
+                    index_discard(entry_kind, int(snapshot["id"]), current.canonical_name)
                 _apply_snapshot(session, snapshot)
+                index_add(entry_kind, int(snapshot["id"]), snapshot["canonical_name"])
                 restored += 1
             except Exception as error:  # defensive: report, never half-restore silently
                 skipped.append({"id": snapshot["id"], "reason": str(error)})

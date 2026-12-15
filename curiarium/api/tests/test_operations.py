@@ -1018,6 +1018,8 @@ def test_the_create_project_undo_body_gains_only_the_two_additive_null_keys(
         "payload_residue",
         "records_dropped",
         "records_kept",
+        "restored",
+        "skipped",
     }
     assert body["undone"] is True
     assert body["project_id"] is not None and body["project_name"] is not None
@@ -1033,6 +1035,8 @@ def test_the_create_project_undo_body_gains_only_the_two_additive_null_keys(
     assert body["payload_residue"] is None
     assert body["records_dropped"] is None
     assert body["records_kept"] is None
+    assert body["restored"] is None
+    assert body["skipped"] is None
 
 
 def test_a_later_operation_over_the_same_paths_supersedes_the_earlier_undo(
@@ -1701,6 +1705,7 @@ def test_a_client_cannot_plan_the_mount_import(client: TestClient) -> None:
         "curator-measure",
         "vocabulary-suggest",
         "vocabulary-impact",
+        "vocabulary-rebuild",
     }
 
 
@@ -2025,12 +2030,17 @@ def test_the_workflow_level_table_is_the_owner_rubric() -> None:
         "mount-import": permissions.CONTRIBUTE,
         # Mf-nogz: the resident pass removes nothing; it writes only its own cache.
         "curator-measure": permissions.CONTRIBUTE,
-        # A suggestion run reads cached rows and upserts `suggested` rows: it
-        # removes nothing (Mf-hjl5).
+        # A suggestion run reads cached rows and upserts `suggested` rows; since
+        # Mf-994l it withdraws only a suggested row whose own NAME the gates refuse,
+        # reversibly (Mf-hjl5).
         "vocabulary-suggest": permissions.CONTRIBUTE,
         # The impact refresh computes a preview and writes only its own derived
         # columns on this library's vocabulary rows: nothing is removed (Mf-hzk7).
         "vocabulary-impact": permissions.CONTRIBUTE,
+        # A rebuild re-derives the whole suggestion queue and deletes suggested rows
+        # the current rules no longer propose; a suggested row is an unconfirmed
+        # proposal, and merges/withdrawals already delete suggested rows at contribute.
+        "vocabulary-rebuild": permissions.CONTRIBUTE,
     }
 
 
@@ -2082,6 +2092,7 @@ def test_a_declared_workflow_without_a_planner_yet_resolves_to_contribute() -> N
         "curator-measure",
         "vocabulary-suggest",
         "vocabulary-impact",
+        "vocabulary-rebuild",
     }
     for workflow in ("import-folder",):
         assert workflow not in operations_service.WORKFLOWS, (

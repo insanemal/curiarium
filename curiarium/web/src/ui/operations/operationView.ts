@@ -13,6 +13,7 @@ import type {
   OperationGroup,
   OperationMove,
   OperationPlan,
+  OperationRebuild,
   OperationReview,
   OperationStep,
   OperationUndo,
@@ -252,6 +253,13 @@ export function operationStatusLine(step: OperationStep, mode?: string): string 
         running: "finding makers and systems…",
         failed: "the suggestion run was refused",
         pending: "waiting to find makers and systems",
+      });
+    case "vocabulary-rebuild":
+      return stepPhrase(step.status, {
+        done: "rebuilt the suggestion queue",
+        running: "rebuilding the suggestion queue…",
+        failed: "the rebuild was refused",
+        pending: "waiting to rebuild the suggestion queue",
       });
     default:
       return `${step.op} ${step.status}`;
@@ -525,6 +533,16 @@ export function actionLabel(
       return "Import the mounted folder";
     case "vocabulary-suggest":
       return "Find makers and systems";
+    case "vocabulary-rebuild":
+      return "Rebuild suggestions";
+    case "vocabulary-impact":
+      return "Measure vocabulary impact";
+    case "curator-measure":
+      // The measure pass CAN be scoped, so the label names the scope the plan
+      // carries: `""` is the whole library, which is a scope and not a blank.
+      return review.target === ""
+        ? "Measure the whole library"
+        : `Measure '${review.target}'`;
     case "relocate":
       return `Move ${counted(review.moves, "project", "projects")} under ${counted(
         review.placement?.folders.length ?? 0,
@@ -626,6 +644,22 @@ export function planOutcome(
         return { kind: "nothing", reason: placementNothingReason(review), projectId: null };
       }
       return { kind: "action", label: actionLabel(workflow, review, params) };
+    case "vocabulary-rebuild": {
+      // The server's own decisions are the only count of work: a rebuild that
+      // would clear nothing, merge nothing, create nothing and update nothing is
+      // a run that changes nothing, and the server says so in its own words.
+      // `keep` is deliberately absent here - it is what SURVIVES, so reading it as
+      // work would offer a button that changes nothing.
+      const rebuild = review.rebuild;
+      const changes =
+        rebuild === undefined
+          ? 0
+          : rebuild.clear + rebuild.merge + rebuild.create + rebuild.updated;
+      if (changes === 0) {
+        return { kind: "nothing", reason: rebuildNothingReason(rebuild), projectId: null };
+      }
+      return { kind: "action", label: actionLabel(workflow, review, params) };
+    }
     default:
       return { kind: "action", label: actionLabel(workflow, review, params) };
   }
@@ -640,6 +674,20 @@ export function planOutcome(
  */
 function placementNothingReason(review: OperationReview): string {
   return review.placement?.nothing_reason ?? review.placement?.sentence ?? "";
+}
+
+/** Why a rebuild plan changes nothing, in the plan's own words.
+ *
+ *  `nothing_reason` is present exactly when the server decided there is no work;
+ *  the fallback speaks for a review from an older API, which carries no rebuild
+ *  section at all. A client never composes the reason for a rebuild it can see -
+ *  it only names the absence of one.
+ */
+function rebuildNothingReason(rebuild: OperationRebuild | undefined): string {
+  return (
+    rebuild?.nothing_reason ??
+    "Nothing would change: no suggestion would be cleared, merged or added."
+  );
 }
 
 /**
@@ -693,6 +741,9 @@ export const OPERATION_WORKFLOWS: readonly string[] = [
   "relocate",
   "mount-import",
   "vocabulary-suggest",
+  "curator-measure",
+  "vocabulary-impact",
+  "vocabulary-rebuild",
 ];
 
 /** Whether a status is one the runner is still working through: a queued,
@@ -914,6 +965,12 @@ export function workflowLabel(workflow: string, mode?: string): string {
       return "Mounted import";
     case "vocabulary-suggest":
       return "Find makers and systems";
+    case "vocabulary-rebuild":
+      return "Rebuild suggestions";
+    case "vocabulary-impact":
+      return "Measure vocabulary impact";
+    case "curator-measure":
+      return "Measure the library";
     default:
       return workflow;
   }
@@ -947,6 +1004,12 @@ export function workChipVerb(workflow: string, mode?: string): string {
       return "Moving under makers";
     case "vocabulary-suggest":
       return "Finding makers and systems";
+    case "vocabulary-rebuild":
+      return "Rebuilding suggestions";
+    case "vocabulary-impact":
+      return "Measuring vocabulary impact";
+    case "curator-measure":
+      return "Measuring the library";
     default:
       return workflowLabel(workflow, mode);
   }
@@ -1008,6 +1071,12 @@ function operationNoun(workflow: string, mode?: string): string {
       return "import";
     case "vocabulary-suggest":
       return "suggestion run";
+    case "vocabulary-rebuild":
+      return "suggestion rebuild";
+    case "vocabulary-impact":
+      return "impact refresh";
+    case "curator-measure":
+      return "measure pass";
     default:
       return workflow;
   }
@@ -1189,6 +1258,21 @@ export function doneLine(
       return "Done: the import finished.";
     case "enrich":
       return "Done: the source page was read.";
+    case "vocabulary-rebuild": {
+      // The step's own report is the run's answer: `vocabulary_service.rebuild`
+      // returns `{clear, merge, create, updated, keep, ..., batch, revision}`,
+      // flattened from `_plan_rebuild`'s counts. `clear` and `keep` are the two
+      // facts the operator asked for; `create` is only worth a clause when there
+      // is one, because a rebuild usually adds nothing.
+      const report = stepResult(operation, "vocabulary-rebuild");
+      if (report === null) return "Done: the rebuild finished without a report.";
+      const clear = stepCount(report, "clear");
+      const keep = stepCount(report, "keep");
+      const created = stepCount(report, "create");
+      const added =
+        created > 0 ? `, added ${counted(created, "suggestion", "suggestions")}` : "";
+      return `Done: cleared ${counted(clear, "suggestion", "suggestions")}, kept ${keep}${added}.`;
+    }
     default:
       return "Done.";
   }
@@ -1231,6 +1315,17 @@ export function undoLine(workflow: string, answer: OperationUndo): string {
       // These runs write derived data nobody wants an undo to delete, so the
       // server never advertises one and the answer is always the same.
       return "Nothing was undone.";
+    case "vocabulary-rebuild": {
+      // The rebuild IS undoable and every number is the server's own answer: a
+      // batch restored every row it captured, and a row it could not restore
+      // names the reason it could not (a name another row has taken since).
+      if (!answer.undone) return "Nothing was undone.";
+      const restored = answer.restored ?? 0;
+      const skipped = (answer.skipped ?? []).length;
+      let line = `Undone: ${counted(restored, "row", "rows")} restored.`;
+      if (skipped > 0) line += ` ${counted(skipped, "row", "rows")} could not be restored.`;
+      return line;
+    }
     default:
       return answer.undone ? "Undone." : "Nothing was undone.";
   }

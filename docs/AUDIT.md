@@ -405,8 +405,9 @@ move, same-role and tags-only cases.
 **The vocabulary batch is the undo journal.** `vocabulary.decision` carries the
 `before` and `after` state of every row it touched, which is what lets
 `POST /curator/vocabulary/undo` replay a record instead of guessing what the
-operator meant; the undo window is therefore the audit log's retention window
-(200 rows / 30 days), and an undo that cannot restore a row reports it rather
+operator meant. The audit log is append-only and never pruned (the database
+triggers refuse UPDATE and DELETE on `audit_events`), so a batch stays replayable
+for the life of the install; an undo that cannot restore a row reports it rather
 than dropping it silently. A vocabulary decision moves no file, so its failure
 mode is a wrong suggestion, never a lost asset.
 

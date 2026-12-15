@@ -3,11 +3,13 @@
 `curiarium/scripts/suggest_vocabulary.py` is argv plus rendering (`Mf-994l`), so what
 this module pins is what the SHIM must not own and what its two promises mean:
 
-* **read-only by construction** - a static AST audit of the shim (no `open` for write,
-  no rename, no mkdir, no `shutil` copy) and a RUNTIME proof against a database whose
-  WAL is deliberately UNCHECKPOINTED, because a copy taken with a plain
+* **the SOURCE stays read-only** - a static AST audit of the shim (no `open` for
+  write, no rename, no mkdir, no `shutil` copy) and a RUNTIME proof against a database
+  whose WAL is deliberately UNCHECKPOINTED, because a copy taken with a plain
   `sqlite3.connect(source)` checkpoints it and would pass this test while quietly
-  writing to a file it promised not to touch;
+  writing to a file it promised not to touch. The `--db --rebuild` mode runs the
+  product's own rebuild AND its undo against the temp COPY - every write lands there
+  and the source proof is the same sha256 pair;
 * **one engine** - the shim imports `curiarium/api/proposal_engine.py` and defines no
   rule of its own, so the harness cannot answer a different question from the product;
 * **the two modes are the same question asked twice** - `--root` walks a tree with the
@@ -840,3 +842,65 @@ def _digests(source: Path) -> dict:
             else hashlib.sha256(b"").hexdigest()
         )
     return digests
+
+
+def test_rebuild_is_a_usage_error_without_db(shim: ModuleType, capsys) -> None:
+    """`--rebuild` runs the product's rebuild against `--db`'s temp copy only."""
+    with pytest.raises(SystemExit) as error:
+        shim.main(["--rebuild"])
+    assert error.value.code == 2
+    err = capsys.readouterr().err
+    assert "--rebuild" in err and "--db" in err
+
+
+def test_a_db_rebuild_reports_counts_and_proves_the_undo(shim: ModuleType, tmp_path: Path) -> None:
+    """`--db --rebuild --json`: counts, samples, and the undo restores byte-for-byte."""
+    source = tmp_path / "source.db"
+    storage = tmp_path / "storage"
+    seed = tmp_path / "seed_rebuild.py"
+    seed.write_text(
+        "import os\n"
+        f"os.environ['DB_URL'] = 'sqlite:///{source}'\n"
+        f"os.environ['FILE_STORAGE'] = {str(storage)!r}\n"
+        "os.environ['AUTH_MODE'] = 'auto'\n"
+        "os.environ['AUTH_ALLOW_INSECURE_DEFAULTS'] = '1'\n"
+        "os.environ['AUTH_FIRST_RUN_SETUP'] = 'false'\n"
+        "os.environ['SNAPSHOT_SCHEDULE_ENABLED'] = 'false'\n"
+        "os.environ['IMPORT_MOUNT_ON_STARTUP'] = 'false'\n"
+        "os.environ['CURATOR_NIGHTLY_INTERVAL_SECONDS'] = '0'\n"
+        "from db import engine\n"
+        "from migrations import run_migrations\n"
+        "from models import Folder, VocabularyMaker\n"
+        "from sqlmodel import Session\n"
+        "run_migrations(engine)\n"
+        "with Session(engine) as session:\n"
+        "    for index in (1, 2, 3):\n"
+        "        name = f'Grimhollow Forge - Drop {index}'\n"
+        "        session.add(Folder(name=name, storage_path=name))\n"
+        "    session.add(VocabularyMaker(name='Noise Maker', canonical_name='Noise Maker', "
+        "status='suggested', evidence_json='[]', witness_rows=1))\n"
+        "    session.commit()\n",
+        encoding="utf-8",
+    )
+    env = dict(os.environ, PYTHONPATH=str(SCRIPTS.parent / "api"))
+    subprocess.run([sys.executable, str(seed)], check=True, timeout=180, env=env)
+    before = _digests(source)
+    result = subprocess.run(
+        [sys.executable, str(SHIM_PATH), "--db", "--source", str(source), "--rebuild", "--json"],
+        capture_output=True, text=True, check=False, timeout=300, env=env,
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert "source unchanged: yes" in result.stderr
+    assert _digests(source) == before
+    report = json.loads(result.stdout)
+    counts = report["counts"]
+    assert counts["create"] == 1 and counts["clear"] == 1
+    assert sum(counts["by_tier"].values()) == counts["keep_makers"] == 1
+    assert report["undo"]["byte_identical"] is True
+    assert report["undo"]["skipped"] == []
+    assert report["undo"]["restored"] == (
+        counts["clear"] + counts["merge"] + counts["updated"] + counts["create"]
+    )
+    assert len(report["gone"]) <= 20 and len(report["surviving"]) <= 20
+    assert report["sentence"].startswith("This would clear 1 suggestions")
+    assert "timing" in report and "plan_seconds" in report["timing"]

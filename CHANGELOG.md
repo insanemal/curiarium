@@ -4,6 +4,71 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.34.0] — 2026-12-15
+
+`Mf-zlfy` — **a whole-library `vocabulary-rebuild` operation that re-derives the
+suggestion queue under the current rules, undoably.**
+
+**One door, no new route.** `vocabulary-rebuild` is an OPERATION workflow in
+`operations_service.WORKFLOWS`, planned by `_plan_vocabulary_rebuild` and executed by
+`_vocabulary_rebuild` in the runner's step table, submitted through the generic
+`POST /operations/plan` + `POST /operations`. There is no `POST
+/curator/vocabulary/rebuild` route; the permission-matrix route count stays 109. The
+workflow is CONTRIBUTE level (it runs on the whole library and clears only undecided
+`suggested` rows the rules no longer propose, never a confirmed or rejected name, and
+is undoable) and is not in `NO_UNDO_WORKFLOWS`.
+
+**What it re-derives.** `_plan_rebuild(session)` is the one source of both the counts
+and the decisions — it mirrors `suggest()` over the whole queue under the current
+rules AND full admission rules (evidence tiers, not only the name gates) — and
+`rebuild()` executes those exact decisions. It clears every `suggested` maker row the
+rules no longer propose, renames/absorbs/refreshes the ones they do, and never
+touches a confirmed or rejected row. It skips a `system.maker_id` target
+(`skipped_pointed_at`) and a row whose stored folder evidence the walk cannot cover
+(`skipped_uncovered`). `sum(by_tier) == keep_makers`, and `keep == keep_makers +
+keep_systems`. Placement rows on the same tree are byte-for-byte unchanged, and
+Artisan Guild still plans 55 rows / 0 moves.
+
+**Undoable through both doors.** The rebuild writes one audit batch with full
+`before`/`after` snapshots. `_snapshot`/`_apply_snapshot` now carry the ten derived
+columns (`impact_*`/`rank_*`), written only when the snapshot has them, so an older
+event still replays and a rebuild's undo is byte-for-byte. `undo()` replays a rebuild
+with the real `COLLATE NOCASE` collision guard; the operations door
+(`POST /operations/{id}/undo`) delegates to the same batch and reports
+`restored`/`skipped`. A batch already undone through one door refuses the other.
+
+**The supersession rule is fixed.** Only the nine workflows with an undo leg
+(`create-project`, `split-and-create`, `relocate`, `adopt`, `extract-and-create`,
+`extract`, `import-link`, `import-zip`, `enrich`) supersede another operation's undo
+over overlapping paths; a rebuild supersedes only older rebuilds, and
+`vocabulary-suggest`, `vocabulary-impact`, `curator-measure`, `library-scan`,
+`regenerate-thumbs` and `mount-import` supersede nothing. The chained
+`vocabulary-impact` (and `curator-measure`) a rebuild submits therefore never retires
+the operator's other undos, and no non-vocabulary operation ever retires a rebuild's.
+
+**The sentence, computed before the confirm.** `review.rebuild.sentence` renders
+verbatim before the single confirm: *"This would clear {clear} suggestions the current
+rules no longer propose and keep {keep}; confirmed and rejected names are untouched."*
+with the merge, create and updated clauses appended when non-zero. One confirm, then
+undo; there is no preview-then-apply second step.
+
+**Cancel is honest.** `should_stop` is checked after the derivation and before the
+journal/marker/commit; on stop the run rolls back with no journal and no marker, and a
+committed batch always gets `undo_state=available`. A batchless rebuild (cancelled or
+failed) never advertises undo. The completion marker `curator.suggestion_run` is
+written on every whole-library rebuild, including a no-op, so the queue's empty state
+says the run happened.
+
+**Two false claims corrected.** The audit log is append-only and never pruned (the old
+"200 rows / 30 days" retention sentence for it was false — 200/30 is the operations
+ledger's window, not the audit log's). And a suggestion run is not simply "removes
+nothing": since `Mf-994l` it withdraws a refused `suggested` row, and now the rebuild
+re-derives the queue under the current rules.
+
+**Release 6.34.0** also regenerates the OpenAPI fixtures for the new
+`OperationRebuildOut`, `OperationReviewOut.rebuild` and `OperationUndoOut`
+`restored`/`skipped` fields.
+
 ## [6.33.0] — 2026-12-14
 
 The maker suggester mines project scopes and documents instead of every level of the folder tree, and

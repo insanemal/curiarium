@@ -457,10 +457,11 @@ def _finish(session: Session, operation: Operation, status: str) -> None:
         step_count = _count_steps(session, operation_id)
         operation.status = status
         operation.finished_at = operations_service.now()
-        operation.undo_state = operations_service.undo_state_after(workflow, done_count)
+        operation.undo_state = operations_service.undo_state_for_operation(
+            session, operation, done_count
+        )
         session.exec(delete(OperationLock).where(OperationLock.operation_id == operation_id))
-        if status == operations_service.STATUS_DONE:
-            operations_service.supersede_overlapping(session, operation)
+        operations_service.supersede_after(session, operation)
         session.add(operation)
         session.commit()
         return step_count
@@ -514,8 +515,11 @@ def _fail(operation_id: str, step_index: int, exc: Exception) -> None:
             operation.status = operations_service.STATUS_FAILED
             operation.error = error
             operation.finished_at = operations_service.now()
-            operation.undo_state = operations_service.undo_state_after(operation.workflow, int(earlier_done))
+            operation.undo_state = operations_service.undo_state_for_operation(
+                session, operation, int(earlier_done)
+            )
             session.exec(delete(OperationLock).where(OperationLock.operation_id == operation_id))
+            operations_service.supersede_after(session, operation)
             session.add(operation)
             session.commit()
             return {"error": error, "workflow": operation.workflow, "target": operation.target}
@@ -1184,6 +1188,40 @@ def _vocabulary_suggest(operation_id: str, step_index: int, args: dict) -> dict:
     return result
 
 
+def _vocabulary_rebuild(operation_id: str, step_index: int, args: dict) -> dict:
+    """The `vocabulary-rebuild` step body: one whole-library re-derivation.
+
+    The rebuild reads the same cached inputs `suggest()` reads and applies the CURRENT
+    admission rules over the whole `suggested` queue, deleting every row the rules no
+    longer propose and keeping decided rows untouched - reversibly, through the one
+    `vocabulary.decision` batch `vocabulary_service.rebuild` writes. It is cancel-aware
+    at two points (after the derivation and before the journal/marker/commit): a
+    cancelled run rolls back and reports `cancelled: True` with no batch, so no undo
+    is advertised.
+
+    The chained `vocabulary-impact` goes through `submit_vocabulary_impact` (the same
+    server trigger every other vocabulary writer uses) and is gated on a committed
+    batch AND `should_run()`: a cancelled run wrote nothing to refresh, and a failure
+    here must not fail the step whose own work already committed.
+    """
+    with Session(engine) as session:
+        result = vocabulary_service.rebuild(
+            session,
+            audit.runner_context(),
+            actor="system",
+            operation_id=operation_id,
+            should_stop=lambda: _cancelled(operation_id),
+        )
+    if result.get("batch") and should_run():
+        try:
+            operations_service.submit_vocabulary_impact("")
+        except Exception as error:
+            log.warning(
+                "vocabulary impact after rebuild %s was not submitted: %s", operation_id, error
+            )
+    return result
+
+
 def _yield_to_the_loop() -> None:
     """Hand the interpreter back to the other request threads (`time.sleep(0)`).
 
@@ -1740,6 +1778,8 @@ _STEP_BODIES = {
     "vocabulary-suggest": _vocabulary_suggest,
     # The impact refresh is the `vocabulary-impact` workflow's whole write.
     "vocabulary-impact": _vocabulary_impact,
+    # A rebuild is the `vocabulary-rebuild` workflow's whole write.
+    "vocabulary-rebuild": _vocabulary_rebuild,
 }
 
 
@@ -1837,8 +1877,11 @@ def _fail_interrupted(
         step.status == operations_service.STEP_DONE and step.step_index < running.step_index
         for step in steps
     )
-    operation.undo_state = operations_service.undo_state_after(operation.workflow, int(earlier_done))
+    operation.undo_state = operations_service.undo_state_for_operation(
+        session, operation, int(earlier_done)
+    )
     session.exec(delete(OperationLock).where(OperationLock.operation_id == operation.id))
+    operations_service.supersede_after(session, operation)
     session.add(operation)
     session.commit()
     audit.record_system(
@@ -1853,12 +1896,23 @@ def _repair_terminal(
 ) -> None:
     every_done = all(step.status == operations_service.STEP_DONE for step in steps)
     any_done = any(step.status == operations_service.STEP_DONE for step in steps)
+    # A rebuild step that finished with `cancelled: True` (the cancel arrived between
+    # its check point and its commit, or while it ran) must repair to CANCELLED, not
+    # DONE; the row's CANCELLING status is the other half of the same fact.
+    cancelled_flag = any(
+        operations_service._result_of(step).get("cancelled") is True for step in steps
+    )
+    if operation.status == operations_service.STATUS_CANCELLING or cancelled_flag:
+        every_done = False
     operation.status = (
         operations_service.STATUS_DONE if every_done else operations_service.STATUS_CANCELLED
     )
     operation.finished_at = operations_service.now()
-    operation.undo_state = operations_service.undo_state_after(operation.workflow, int(any_done))
+    operation.undo_state = operations_service.undo_state_for_operation(
+        session, operation, int(any_done)
+    )
     session.exec(delete(OperationLock).where(OperationLock.operation_id == operation.id))
+    operations_service.supersede_after(session, operation)
     session.add(operation)
     session.commit()
 

@@ -486,6 +486,84 @@
     "title": "OperationProjectOut",
     "type": "object"
   },
+  "OperationRebuildOut": {
+    "description": "The rebuild half of a review: what a whole-library re-derivation would do.\n\n`sentence` is the server's own summary, rendered verbatim above the one confirm\nbutton; `nothing_reason` is non-null exactly when there is no work to approve.\nThe counts are `_plan_rebuild`'s decisions, the same decisions the operation\nexecutes, so the sentence cannot promise a different run than the one it queues.",
+    "properties": {
+      "by_tier": {
+        "additionalProperties": {
+          "type": "integer"
+        },
+        "default": {},
+        "title": "By Tier",
+        "type": "object"
+      },
+      "clear": {
+        "title": "Clear",
+        "type": "integer"
+      },
+      "create": {
+        "title": "Create",
+        "type": "integer"
+      },
+      "keep": {
+        "title": "Keep",
+        "type": "integer"
+      },
+      "keep_makers": {
+        "title": "Keep Makers",
+        "type": "integer"
+      },
+      "keep_systems": {
+        "title": "Keep Systems",
+        "type": "integer"
+      },
+      "merge": {
+        "title": "Merge",
+        "type": "integer"
+      },
+      "nothing_reason": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Nothing Reason"
+      },
+      "sentence": {
+        "title": "Sentence",
+        "type": "string"
+      },
+      "skipped_pointed_at": {
+        "title": "Skipped Pointed At",
+        "type": "integer"
+      },
+      "skipped_uncovered": {
+        "title": "Skipped Uncovered",
+        "type": "integer"
+      },
+      "updated": {
+        "title": "Updated",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "clear",
+      "merge",
+      "create",
+      "updated",
+      "keep",
+      "keep_makers",
+      "keep_systems",
+      "skipped_pointed_at",
+      "skipped_uncovered",
+      "sentence"
+    ],
+    "title": "OperationRebuildOut",
+    "type": "object"
+  },
   "OperationReviewOut": {
     "description": "The human-readable summary of what a plan would do, before it runs.",
     "properties": {
@@ -598,6 +676,16 @@
         },
         "title": "Projects",
         "type": "array"
+      },
+      "rebuild": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/OperationRebuildOut"
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "target": {
         "title": "Target",
@@ -875,6 +963,31 @@
           }
         ],
         "title": "Records Kept"
+      },
+      "restored": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Restored"
+      },
+      "skipped": {
+        "anyOf": [
+          {
+            "items": {
+              "$ref": "#/components/schemas/VocabularyUndoSkipOut"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Skipped"
       },
       "undone": {
         "title": "Undone",

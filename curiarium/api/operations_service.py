@@ -76,6 +76,7 @@ is created - which is why it has no undo: there is nothing to fold back.
 import base64
 import hashlib
 import json
+import logging
 import math
 import os
 import posixpath
@@ -87,7 +88,7 @@ from urllib.parse import urlparse
 
 from fastapi import HTTPException, Request
 from pydantic import ValidationError
-from sqlalchemy import func
+from sqlalchemy import func, text
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, delete, select
 
@@ -121,6 +122,8 @@ from db import engine
 from file_utils import is_model_path
 from models import Asset, Folder, Operation, OperationLock, OperationStep, Project, ProjectAsset
 
+log = logging.getLogger(__name__)
+
 PLAN_VERSION = 1
 WORKFLOWS = (
     "create-project",
@@ -137,6 +140,7 @@ WORKFLOWS = (
     "curator-measure",
     "vocabulary-suggest",
     "vocabulary-impact",
+    "vocabulary-rebuild",
 )
 
 # The two shapes a split can enact, and the one it defaults to.
@@ -191,11 +195,18 @@ WORKFLOW_LEVELS: dict[str, str] = {
     # The Curator pass removes nothing: it walks, reads, and writes only its own
     # cache/history rows. CONTRIBUTE by the owner's rubric (Mf-nogz).
     "curator-measure": permissions.CONTRIBUTE,
-    # A suggestion run removes nothing either: it reads CACHED rows and upserts
-    # `suggested` vocabulary rows, and a row it did not create is never touched.
-    # CONTRIBUTE by the rubric (Mf-hjl5) - the contributor who can walk the library
-    # is exactly the person allowed to ask what is in it.
+    # A suggestion run is UPSERT-ONLY for admitted names, so it does not remove a
+    # row the gates merely rank lower; since Mf-994l it withdraws only a `suggested`
+    # row whose own NAME the gates refuse (never a decided row, never a maker a system
+    # points at), reversibly. CONTRIBUTE by the rubric (Mf-hjl5) - the contributor who
+    # can walk the library is exactly the person allowed to ask what is in it.
     "vocabulary-suggest": permissions.CONTRIBUTE,
+    # A rebuild re-derives the WHOLE suggestion queue under the current rules and
+    # deletes every `suggested` row the rules no longer propose (a `suggested` row is
+    # an unconfirmed proposal; a merge decision and Mf-994l's withdrawal already delete
+    # suggested rows at CONTRIBUTE, and `vocabulary/undo` is CONTRIBUTE). WRITE would
+    # also deny a contributor CANCEL, since cancel escalates on `level_for_workflow`.
+    "vocabulary-rebuild": permissions.CONTRIBUTE,
     # The impact refresh removes nothing: it computes a PREVIEW for every name and
     # writes only its own derived columns (`impact_*`, `rank_*`) on this library's
     # vocabulary rows. CONTRIBUTE by the owner's rubric - the person who may ask what
@@ -283,6 +294,27 @@ NO_UNDO_WORKFLOWS = frozenset(
         # nothing was destroyed to restore: the previous value is not a state anyone
         # wants back, it is a number from an older vocabulary. The next run is the undo.
         "vocabulary-impact",
+    }
+)
+
+
+# The workflows whose undo legs are the ONLY ones that may supersede another
+# operation's undo - exactly `undo()`'s nine dispatch workflows. A workflow outside
+# this set (vocabulary-suggest, vocabulary-impact, curator-measure,
+# regenerate-thumbs, mount-import, library-scan) supersedes nothing, because its own
+# undo is not advertised and its declared `[""]` path would otherwise retire every
+# available undo in the system. Pinned by `test_every_superseding_workflow_has_an_undo_leg`.
+SUPERSEDING_WORKFLOWS = frozenset(
+    {
+        "create-project",
+        "split-and-create",
+        "relocate",
+        "adopt",
+        "extract-and-create",
+        "extract",
+        "import-link",
+        "import-zip",
+        "enrich",
     }
 )
 
@@ -435,6 +467,8 @@ def build_plan(session: Session, workflow: str, target: str, params: Optional[di
         # vocabulary moved under it". Mutation: leave them out and the adoption test
         # - the only reason a repeated trigger is not a second run - cannot be answered.
         intent["stamps"] = dict(review.get("stamps") or {})
+    elif workflow == "vocabulary-rebuild":
+        steps, review, declared = _plan_vocabulary_rebuild(session, normalized, params or {})
     else:  # pragma: no cover - decode/`WORKFLOWS` refuse this before it can be built
         raise HTTPException(status_code=400, detail=f"unknown workflow {workflow!r}")
     digest = plan_digest(intent, steps, review)
@@ -3537,6 +3571,110 @@ def _plan_vocabulary_impact(session: Session, target: str, params: dict) -> Tupl
     return steps, review, [""]
 
 
+def _rebuild_sentence(counts: dict) -> str:
+    """The pre-confirm sentence, computed BEFORE the confirm from the decisions."""
+    sentence = (
+        f"This would clear {counts['clear']} suggestions the current rules no longer "
+        f"propose and keep {counts['keep']}; confirmed and rejected names are untouched."
+    )
+    if counts["merge"] > 0:
+        sentence += (
+            f" {counts['merge']} duplicate spellings are merged into names the rules "
+            "still propose."
+        )
+    if counts["create"] > 0:
+        sentence += f" {counts['create']} new suggestions the rules now propose are added."
+    if counts["updated"] > 0:
+        sentence += f" {counts['updated']} suggestions keep their place with refreshed evidence."
+    return sentence
+
+
+def _plan_vocabulary_rebuild(
+    session: Session, target: str, params: dict
+) -> Tuple[list, dict, List[str]]:
+    """The `vocabulary-rebuild` planner: re-derive the whole queue under current rules.
+
+    Takes NO params and ONLY the whole library: "the current rules propose nothing
+    here" is a claim about every level, so a non-empty target is refused with 409
+    rather than narrowed. The counts and the sentence come from `_plan_rebuild`, the
+    SAME decision `rebuild()` executes, so the sentence the operator confirms is about
+    the run that will happen. No timestamps ride the review, so the plan digest is
+    stable and a moved queue between plan and confirm is a 409 STALE_PLAN.
+    """
+    if params:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "a vocabulary rebuild takes no params: "
+                f"{sorted(params)} are not part of this workflow"
+            ),
+        )
+    try:
+        scope = library_scan.normalise_scope(target or "")
+    except library_scan.ScanScopeError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    if scope:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "a vocabulary rebuild re-derives the WHOLE library: it runs only on the "
+                "whole library, not a folder"
+            ),
+        )
+    counts = vocabulary_service._plan_rebuild(session)["counts"]
+    sentence = _rebuild_sentence(counts)
+    skipped = counts["skipped_pointed_at"] + counts["skipped_uncovered"]
+    nothing_reason = "Nothing would change: no suggestion would be cleared, merged or added."
+    if skipped > 0:
+        nothing_reason += (
+            f" {skipped} suggestions cannot be judged by the rebuild and are left alone."
+        )
+    rebuild = {
+        "clear": counts["clear"],
+        "merge": counts["merge"],
+        "create": counts["create"],
+        "updated": counts["updated"],
+        "keep": counts["keep"],
+        "keep_makers": counts["keep_makers"],
+        "keep_systems": counts["keep_systems"],
+        "by_tier": counts["by_tier"],
+        "skipped_pointed_at": counts["skipped_pointed_at"],
+        "skipped_uncovered": counts["skipped_uncovered"],
+        "sentence": sentence,
+        "nothing_reason": nothing_reason,
+    }
+    steps = [
+        {
+            "index": 0,
+            "op": "vocabulary-rebuild",
+            "summary": (
+                "re-derive the whole suggestion queue under the current rules from the "
+                "cached facts, clearing every suggested row the rules no longer propose "
+                "and keeping decided rows untouched"
+            ),
+            "args": {},
+        }
+    ]
+    review = {
+        "workflow": "vocabulary-rebuild",
+        "target": "",
+        "moves": 0,
+        "creates": 0,
+        "adopts": 0,
+        "deletes": 0,
+        "members": 0,
+        "groups": [],
+        "cover": None,
+        "excluded": [],
+        "existing_project_id": None,
+        "existing_project_name": None,
+        "move_list": [],
+        "projects": [],
+        "rebuild": rebuild,
+    }
+    return steps, review, [""]
+
+
 # Submit -----------------------------------------------------------------------
 
 
@@ -4296,6 +4434,8 @@ def undo(session: Session, operation_id: str, ctx: Optional[audit.AuditContext])
         return _undo_import_zip(session, operation, ctx)
     if operation.workflow == "enrich":
         return _undo_enrich(session, operation, ctx)
+    if operation.workflow == "vocabulary-rebuild":
+        return _undo_vocabulary_rebuild(session, operation, ctx)
     raise HTTPException(
         status_code=409, detail=f"undo is not implemented for workflow {operation.workflow!r}"
     )
@@ -4883,6 +5023,8 @@ def _undo_payload(operation: Operation, **own) -> dict:
         "payload_residue": None,
         "records_dropped": None,
         "records_kept": None,
+        "restored": None,
+        "skipped": None,
     }
     payload.update(own)
     return payload
@@ -5260,6 +5402,72 @@ def _undo_enrich(
     return _undo_payload(operation, records_dropped=len(dropped), records_kept=kept)
 
 
+def _undo_vocabulary_rebuild(
+    session: Session, operation: Operation, ctx: Optional[audit.AuditContext]
+) -> dict:
+    """Undo one vocabulary rebuild through the operations door.
+
+    A committed rebuild wrote exactly one `vocabulary.decision` batch, and this leg
+    replays it through `vocabulary_service.undo` so the two undo doors share one
+    implementation. The double-door guard is symmetric: a batch already undone through
+    `POST /curator/vocabulary/undo` flips this operation to `undone` and answers 409
+    rather than replaying it twice. A batchless rebuild (cancelled or failed before
+    the commit) has nothing to undo and flips to `none`.
+    """
+    batch = _rebuild_batch(session, operation.id)
+    already = None
+    if batch:
+        already = session.execute(
+            text(
+                "SELECT 1 FROM audit_events WHERE action = :action "
+                "AND json_extract(detail_json, '$.batch') = :batch LIMIT 1"
+            ),
+            {"action": audit.VOCABULARY_UNDO, "batch": batch},
+        ).first()
+    if batch and already is not None:
+        operation.undo_state = UNDO_UNDONE
+        session.add(operation)
+        session.commit()
+        raise HTTPException(status_code=409, detail="this rebuild has already been undone")
+    if not batch:
+        operation.undo_state = UNDO_NONE
+        session.add(operation)
+        session.commit()
+        raise HTTPException(
+            status_code=409, detail="this operation changed nothing that can be undone"
+        )
+    operation.undo_state = UNDO_UNDONE
+    session.add(operation)
+    audit.stage(
+        session,
+        ctx,
+        audit.Event(
+            audit.OPERATION_UNDO,
+            operation.id,
+            {"workflow": operation.workflow, "batch": batch},
+        ),
+    )
+    actor = ctx.actor.username if ctx is not None else "system"
+    try:
+        result = vocabulary_service.undo(session, ctx, batch, actor=actor)
+    except vocabulary_service.VocabularyError as error:
+        session.rollback()
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    # Restoring rows moved the vocabulary, so the stored impact is stale again. Best
+    # effort, deferred import (the runner imports this module): a failure here must not
+    # fail the undo whose own work already committed.
+    import operations_runner
+
+    if operations_runner.should_run():
+        try:
+            submit_vocabulary_impact("")
+        except Exception:
+            log.exception(
+                "vocabulary impact after rebuild undo %s was not submitted", operation.id
+            )
+    return _undo_payload(operation, restored=result["restored"], skipped=result["skipped"])
+
+
 def declared_paths(operation: Operation) -> List[str]:
     """The library paths this operation declared it would touch, from `plan_json`."""
     try:
@@ -5281,17 +5489,91 @@ def paths_overlap(a: str, b: str) -> bool:
     return a == b or a.startswith(b + "/") or b.startswith(a + "/")
 
 
+def _rebuild_batch(session: Session, operation_id: str) -> str:
+    """The rebuild batch id from step 0's result, or '' when the run committed none.
+
+    A cancelled or failed rebuild has no batch, and `undo_state_for_operation` and
+    `supersede_after` both read this so such a row never advertises an undo it cannot
+    honour and never retires an older rebuild's undo.
+    """
+    step = session.exec(
+        select(OperationStep)
+        .where(
+            OperationStep.operation_id == operation_id,
+            OperationStep.op == "vocabulary-rebuild",
+        )
+        .order_by(OperationStep.step_index)
+    ).first()
+    batch = _result_of(step).get("batch")
+    return batch if isinstance(batch, str) else ""
+
+
+def undo_state_for_operation(session: Session, operation: Operation, done_count: int) -> str:
+    """`undo_state_after`, with the rebuild batch gate applied.
+
+    A vocabulary-rebuild is undoable ONLY when it committed a batch: a cancelled or
+    failed rebuild has nothing to restore, so advertising `available` would give the
+    operator a false 409 and retire older undos for nothing.
+    """
+    state = undo_state_after(operation.workflow, done_count)
+    if state == UNDO_AVAILABLE and operation.workflow == "vocabulary-rebuild":
+        if not _rebuild_batch(session, operation.id):
+            return UNDO_NONE
+    return state
+
+
+def supersede_after(session: Session, operation: Operation) -> List[str]:
+    """The ONE place that decides who may supersede whom; the caller commits.
+
+    A vocabulary rebuild supersedes only OLDER available rebuilds (a second rebuild
+    makes the first's undo a no-op), and only when it committed a batch. A non-rebuild
+    workflow supersedes another operation's undo only when it finished DONE, is in
+    `SUPERSEDING_WORKFLOWS` (exactly undo()'s nine dispatch workflows), and the other
+    row is not a rebuild - so the chained vocabulary-impact, a whole-root
+    curator-measure, library-scan, regenerate-thumbs or mount-import supersedes
+    nothing, and no non-vocabulary operation ever retires a rebuild's undo.
+    """
+    if operation.workflow == "vocabulary-rebuild":
+        if not _rebuild_batch(session, operation.id):
+            return []
+        statement = (
+            select(Operation)
+            .where(
+                Operation.id != operation.id,
+                Operation.workflow == "vocabulary-rebuild",
+                Operation.status.in_(tuple(TERMINAL_STATUSES)),
+                Operation.undo_state == UNDO_AVAILABLE,
+            )
+            .order_by(Operation.created_at.desc(), Operation.id.desc())
+        )
+        superseded: List[str] = []
+        for other in session.exec(statement):
+            if (other.created_at, other.id) < (operation.created_at, operation.id):
+                other.undo_state = UNDO_SUPERSEDED
+                other.superseded_by = operation.id
+                session.add(other)
+                superseded.append(other.id)
+        return superseded
+    if operation.status != STATUS_DONE:
+        return []
+    if operation.workflow not in SUPERSEDING_WORKFLOWS:
+        return []
+    return supersede_overlapping(session, operation)
+
+
 def supersede_overlapping(session: Session, operation: Operation) -> List[str]:
     """Mark every other undoable operation over these paths as superseded.
 
-    Called by the runner in the transaction that marks `operation` terminal. It
-    commits nowhere; the caller does.
+    Called by `supersede_after` in the transaction that marks `operation` terminal.
+    It commits nowhere; the caller does. A vocabulary rebuild is deliberately excluded
+    from the candidates: only `supersede_after`'s rebuild arm may supersede one.
     """
     this_paths = declared_paths(operation)
     statement = select(Operation).where(
         Operation.id != operation.id,
         Operation.status.in_(tuple(TERMINAL_STATUSES)),
         Operation.undo_state == UNDO_AVAILABLE,
+        Operation.workflow != "vocabulary-rebuild",
     )
     superseded: List[str] = []
     for other in session.exec(statement):

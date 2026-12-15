@@ -230,21 +230,36 @@ exception and it is worth stating honestly: rejected *pairs*. That list is cappe
 first-out, so on a library that accumulates more than a thousand refusals the
 oldest ones can be asked about once more.
 
-**A suggestion run does not shrink the queue — with one exception, and it is the only
-one.** Every other rule change re-ranks: a name the run stops proposing keeps its
-`suggested` row until you decide it, so a run is safe to make on every pass. A stored
-`suggested` row whose own NAME the current gates refuse — `Hand L`, `Axe R` — is
-WITHDRAWN, which is a deletion you did not ask for, so it has four guards. The run is
-WHOLE-LIBRARY (no scope), because "no token window survives" is a claim about every
-level. It SAW THE ROW: every FOLDER that row's own stored evidence names must be a
-level the run covered — a folder deeper than the scan's depth bound is not something a
-run can refuse a name for, so that row is left alone and the rest of the queue is still
-tidied. (A document witness names a file and a handle witness an identity; neither is a
-place the scan visits, so neither counts against the row.) Only UNDECIDED rows are touched; a confirmed or rejected row is yours. And a
-row a system points at is kept. It is reversible — the withdrawal is journalled like
-any other batch, so undo puts the rows back — and the next run withdraws them again,
-because the name is still a part. Expect the queue to get shorter the first time this
-build runs.
+**A suggestion run is upsert-only — but the Mf-994l withdrawal and the new rebuild
+re-derive, and they change the queue.** A normal `vocabulary-suggest` run still
+upserts `suggested` rows and never rewrites a name the rules already queued: a rule
+change re-ranks, and a name the run stops proposing keeps its `suggested` row until
+you decide it. Two things move that: the Mf-994l withdrawal, and the whole-library
+`vocabulary-rebuild` operation.
+
+The withdrawal is still a deletion you did not ask for, so it has four guards. It
+runs WHOLE-LIBRARY (no scope), because "no token window survives" is a claim about
+every level. It SAW THE ROW: every FOLDER that row's own stored evidence names must
+be a level the run covered, tested by the shared `_place_coverable` predicate — a
+folder is coverable when it is visible and no deeper than the scan's depth bound, so
+a shallow visible stale path IS coverable. (A document witness names a file and a
+handle witness an identity; neither is a place the scan visits, so neither counts
+against the row.) Only UNDECIDED rows are touched; a confirmed or rejected row is
+yours. And a row a system points at is kept. It is reversible — the withdrawal is
+journalled like any other batch, so undo puts the rows back — and the next run
+withdraws them again, because the name is still a part.
+
+`vocabulary-rebuild` is the wider door, submitted through the same
+`POST /operations/plan` + `POST /operations` as any other operation (no new HTTP
+route). It re-derives the whole suggestion queue under the current rules AND the full
+admission rules (not only the name gates), clearing `suggested` rows the rules no
+longer propose, renaming/absorbing/refreshing the ones they do, and keeping every
+confirmed and rejected row untouched. It skips a `system.maker_id` target and rows
+whose stored folder evidence the walk cannot cover. It computes a pre-confirm
+sentence of the counts before you confirm once, and it is undoable through both
+`POST /operations/{id}/undo` and `POST /curator/vocabulary/undo`. It also writes the
+`curator.suggestion_run` completion marker, so the queue's empty state says the run
+happened.
 
 **The seven vocabulary decisions** are `confirm`, `rename`, `merge`, `split`,
 `reject`, `add` and `reject_pair` (`_DECISIONS` in `vocabulary_service.py`). A

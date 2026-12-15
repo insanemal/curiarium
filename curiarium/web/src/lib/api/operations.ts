@@ -107,6 +107,36 @@ export type OperationPlacement = {
   archive_reads: { read: number; cached: number };
 };
 
+/** The rebuild half of a review: what a whole-library re-derivation would do.
+ *
+ *  OPTIONAL on the review, like `placement`/`by_role`, because a client built
+ *  against an older API must still be able to read one. `sentence` is the
+ *  server's own summary and is rendered VERBATIM above the one confirm button -
+ *  the client never assembles it, so the sentence cannot promise a different run
+ *  than the one the operator queues; `nothing_reason` is non-null exactly when
+ *  there is no work to approve. The counts are the same decisions the operation
+ *  executes, so a preview and a run cannot disagree.
+ *
+ *  `sum(by_tier.values()) === keep_makers`, and `keep` is `keep_makers +
+ *  keep_systems`: the tiers are the evidence that admitted each surviving maker.
+ *  `skipped_pointed_at` counts rows aimed at a `system.maker_id` and
+ *  `skipped_uncovered` the rows whose evidence no tier could cover - neither is a
+ *  keep, and neither is touched. */
+export type OperationRebuild = {
+  clear: number;
+  merge: number;
+  create: number;
+  updated: number;
+  keep: number;
+  keep_makers: number;
+  keep_systems: number;
+  by_tier: Record<string, number>;
+  skipped_pointed_at: number;
+  skipped_uncovered: number;
+  sentence: string;
+  nothing_reason: string | null;
+};
+
 /** Everything the operator approves in one action. The counts are the plan's;
  *  `move_list` is the moves half and `projects` the creates half, so a
  *  split-and-create review is one payload naming both. A create-project review
@@ -146,6 +176,10 @@ export type OperationReview = {
    *  makers. Optional for the same reason as `by_role`: an older API sends no
    *  placement, which reads as no placement, never as a plan that moves nothing. */
   placement?: OperationPlacement;
+  /** The rebuild half, for the one whole-library re-derivation workflow. Optional
+   *  for the same reason as `placement`: an older API sends no rebuild, which
+   *  reads as no rebuild, never as a plan that would change nothing. */
+  rebuild?: OperationRebuild;
 };
 
 /** One step of the plan as the server names it. `summary` is the server's own
@@ -230,6 +264,15 @@ export type OperationUndo = {
   /** The enrichment-cache records an `enrich` undo kept because a later enrich
    *  had replaced them. */
   records_kept?: number | null;
+  /** How many vocabulary rows a `vocabulary-rebuild` undo restored. Null for every
+   *  other workflow's undo, and absent from an older server's answer - both read
+   *  as "not measured", never as zero. */
+  restored?: number | null;
+  /** The vocabulary rows a `vocabulary-rebuild` undo could NOT restore, each with
+   *  the server's own reason (a name another row has taken since the rebuild).
+   *  Null or absent reads as no refusals, so the answer's own sentence stays the
+   *  one line until the server names one. */
+  skipped?: { id: number; reason: string }[] | null;
 };
 
 /** What the workflow WOULD do: a dry run the server computes and writes nothing

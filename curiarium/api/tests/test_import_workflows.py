@@ -334,6 +334,8 @@ UNDO_WIRE_KEYS = {
     "payload_residue",
     "records_dropped",
     "records_kept",
+    "restored",
+    "skipped",
 }
 
 

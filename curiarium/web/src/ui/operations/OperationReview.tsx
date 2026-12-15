@@ -143,6 +143,21 @@ export default function OperationReview(props: Props): React.ReactElement {
     }
   }
   const actionSlot = outcomeSlot();
+  // The rebuild's own sentence sits immediately above the one confirm in
+  // whichever order the door asked for: it is what the operator reads before
+  // pressing, and it is the SERVER's sentence verbatim - recomposing it from the
+  // counts beside it would let the promise and the plan drift.
+  const rebuildSentence = (review.rebuild?.sentence ?? "").trim();
+  const confirmSlot = (
+    <>
+      {rebuildSentence !== "" && (
+        <p className="review-detail-reason" {...flag("rebuild-sentence")}>
+          {rebuildSentence}
+        </p>
+      )}
+      {actionSlot}
+    </>
+  );
 
   return (
     <div
@@ -151,7 +166,7 @@ export default function OperationReview(props: Props): React.ReactElement {
       aria-label={`${workflowLabel(plan.workflow)} review`}
       {...flag("plan")}
     >
-      {actionFirst === true && actionSlot}
+      {actionFirst === true && confirmSlot}
 
       <h3 className="text-sm font-semibold">What will happen</h3>
       <ul className="flex flex-col gap-1">
@@ -281,7 +296,7 @@ export default function OperationReview(props: Props): React.ReactElement {
         ))
       )}
 
-      {actionFirst !== true && actionSlot}
+      {actionFirst !== true && confirmSlot}
     </div>
   );
 }
