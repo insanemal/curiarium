@@ -65,6 +65,24 @@ def isolated_storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     vocabulary_service.invalidate_current()
 
 
+@pytest.fixture(autouse=True)
+def clear_import_area(isolated_storage: Path):
+    """Restore `curator.import_area` after every pass test that changes it."""
+    def _delete() -> None:
+        with Session(engine) as session:
+            session.execute(
+                text("DELETE FROM appconfig WHERE key = :key"),
+                {"key": settings_service.CURATOR_IMPORT_AREA_KEY},
+            )
+            session.commit()
+        curator_cache.invalidate_vocab_revision()
+        vocabulary_service.invalidate_current()
+
+    _delete()
+    yield
+    _delete()
+
+
 def write(path: Path, payload: bytes = STL) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(payload)
@@ -1143,3 +1161,166 @@ def test_a_cached_archive_row_without_is_archive_is_still_an_archive(
     folder = curator_pass.candidate_from_decision(legacy)
     assert folder is not None
     assert folder.is_archive is False, "a directory row stays a directory row"
+
+
+# --- Mf-10ov: the per-library import area through a real pass ----------------
+
+def test_a_pass_walks_through_the_configured_import_area(
+    isolated_storage: Path,
+) -> None:
+    """Area `inbox`: the pass makes no row for it, rows for its children, cached.
+
+    Mutation: leave the transparent test on the deleted constant and the configured
+    folder becomes one row (its children never appear in the queue).
+    """
+    root = isolated_storage
+    for name in ("Drop One", "Drop Two"):
+        bundle(root / "inbox", name)
+    settings_service.set_import_area("inbox")
+    curator_cache.invalidate_vocab_revision()
+    vocabulary_service.invalidate_current()
+
+    result = curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+    assert result["measured"] >= 1, result
+    report = bundle_service.build_report(limit=1000)
+    keys = {row["key"] for row in report["bundles"]}
+    assert "inbox" not in keys
+    assert {"inbox/Drop One", "inbox/Drop Two"} <= keys, sorted(keys)
+    refused = {item["rel_path"]: item["rule"] for item in report["refused"]}
+    assert refused["inbox"] == bundle_service.REFUSAL_CONTAINER
+
+
+def test_a_facts_none_stub_is_re_measured_when_the_setting_changes(
+    isolated_storage: Path,
+) -> None:
+    """A cached facts-None `import-area` stub is re-measured, not re-decided forever.
+
+    `_decide_directory` takes the re-decide branch ONLY when `facts is not None`;
+    a facts-None stub falls through to the measure branch and is counted as
+    `measured`, never `redecided`. Mutation: re-decide a facts-None row (keeping the
+    reading it had) or guard the measure branch on facts and the transparent folder
+    keeps its stale refusal forever.
+
+    Mutation: restore the `if status.needs_decide` unconditional return and the
+    second pass reports `redecided` while the reading stays `import-area`.
+    """
+    root = isolated_storage
+    bundle(root, "import")
+    first = curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+    assert first["measured"] == 0, first
+
+    with Session(engine) as session:
+        row = curator_cache.get_measure(session, "import")
+    assert row is not None and row["decision_json"], row
+    decision = json.loads(row["decision_json"])
+    assert decision["reading"] == bundle_service.REFUSAL_IMPORT_AREA
+    assert decision["facts"] is None, "the transparent folder stored a facts-None stub"
+
+    settings_service.set_import_area("inbox")
+    curator_cache.invalidate_vocab_revision()
+    vocabulary_service.invalidate_current()
+
+    second = curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+    assert second["measured"] == 1, second
+    assert second["redecided"] == 0, (
+        "a facts-None line is measured, not counted in the facts-present re-decide branch"
+    )
+    with Session(engine) as session:
+        row = curator_cache.get_measure(session, "import")
+    decision = json.loads(row["decision_json"])
+    assert decision["reading"] != bundle_service.REFUSAL_IMPORT_AREA, decision
+    assert decision.get("facts") is not None, "the row was re-measured from disk"
+
+
+def test_a_cached_row_reports_stale_curator_on_a_bump_and_stale_vocab_on_an_area_edit(
+    isolated_storage: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Freshness order: curator_version -> rule stamp -> vocab -> system vocab.
+
+    After the `Mf-10ov` version bump (`CURATOR_VERSION` 7) a row reports
+    `STALE_CURATOR`; after a plain `curator.import_area` change (no bump) both
+    vocabulary revisions move and the FIRST reason is `STALE_VOCAB`, never
+    `STALE_RULES`/`STALE_SYSTEM_VOCAB`. Mutation: reorder `freshness()` and one of
+    the four fabricated rows below names the wrong freshness.
+    """
+    root = isolated_storage
+    bundle(root, "Maker Bundle")
+    curator_pass.run_scope("", budget=curator_pass.Budget.unbounded())
+    with Session(engine) as session:
+        row = curator_cache.get_measure(session, "Maker Bundle")
+    assert row is not None and row["decision_json"]
+
+    def fresh(fields: dict, *, fingerprint_value: str | None = None, stamps: dict | None = None):
+        return curator_cache.freshness(
+            fields,
+            fingerprint_value=fingerprint_value,
+            max_entries=bundle_service.MAX_SCAN_ENTRIES,
+            stamps=stamps,
+        )
+
+    assert fresh(
+        row, fingerprint_value=row["fingerprint"]
+    ) is curator_cache.Freshness.FRESH
+
+    with monkeypatch.context() as patched:
+        patched.setattr(
+            proposal_engine, "CURATOR_VERSION", int(proposal_engine.CURATOR_VERSION) + 1
+        )
+        assert fresh(
+            row, fingerprint_value=row["fingerprint"]
+        ) is curator_cache.Freshness.STALE_CURATOR
+
+    settings_service.set_import_area("inbox")
+    curator_cache.invalidate_vocab_revision()
+    vocabulary_service.invalidate_current()
+    assert fresh(
+        row, fingerprint_value=row["fingerprint"]
+    ) is curator_cache.Freshness.STALE_VOCAB
+    assert row["system_vocab_revision"] != curator_cache.system_vocab_revision(), (
+        "both vocabulary axes move on an import-area edit; STALE_VOCAB still wins"
+    )
+
+    stamps = {
+        "curator_version": int(proposal_engine.CURATOR_VERSION),
+        "doc_reader_version": int(proposal_engine.DOC_READER_VERSION),
+        "rule_set_stamp": str(proposal_engine.RULE_SET_STAMP),
+        "vocab_revision": 10,
+        "system_vocab_revision": 20,
+    }
+    base = {
+        **row,
+        "doc_reader_version": stamps["doc_reader_version"],
+        "options_json": curator_cache.options_json(bundle_service.MAX_SCAN_ENTRIES),
+    }
+    all_old = {
+        **base,
+        "curator_version": stamps["curator_version"] - 1,
+        "rule_set_stamp": "old-rule-stamp",
+        "vocab_revision": 1,
+        "system_vocab_revision": 1,
+    }
+    assert fresh(all_old, stamps=stamps) is curator_cache.Freshness.STALE_CURATOR
+    old_rules = {
+        **base,
+        "curator_version": stamps["curator_version"],
+        "rule_set_stamp": "old-rule-stamp",
+        "vocab_revision": 1,
+        "system_vocab_revision": 1,
+    }
+    assert fresh(old_rules, stamps=stamps) is curator_cache.Freshness.STALE_RULES
+    old_vocab = {
+        **base,
+        "curator_version": stamps["curator_version"],
+        "rule_set_stamp": stamps["rule_set_stamp"],
+        "vocab_revision": 1,
+        "system_vocab_revision": 1,
+    }
+    assert fresh(old_vocab, stamps=stamps) is curator_cache.Freshness.STALE_VOCAB
+    old_system = {
+        **base,
+        "curator_version": stamps["curator_version"],
+        "rule_set_stamp": stamps["rule_set_stamp"],
+        "vocab_revision": stamps["vocab_revision"],
+        "system_vocab_revision": 1,
+    }
+    assert fresh(old_system, stamps=stamps) is curator_cache.Freshness.STALE_SYSTEM_VOCAB

@@ -442,37 +442,41 @@ class _Pass:
             return reading, candidate
 
         if status.needs_decide:
-            # Re-decide ONLY: the facts are cached, so this costs one JSON load and
-            # one in-memory decision. Zero file reads, zero archive opens.
-            self.stats.redecided += 1
+            # Re-decide ONLY when the facts are cached: that costs one JSON load and
+            # one in-memory decision. Zero file reads, zero archive opens. A stub row
+            # (`facts` is None - a cached import-area reading or a leaf stub) has
+            # nothing to re-decide from, so it FALLS THROUGH to the measure branch
+            # below rather than keeping its stale reading forever.
             try:
                 decision = json.loads(row["decision_json"])
             except (TypeError, ValueError):
                 decision = {}
             facts = curator_cache.facts_from_json(decision.get("facts"))
-            options = tuple(curator_cache.option_from_json(item) for item in decision.get("options") or [])
-            if facts is not None and decision.get("kind") == "archive":
-                options, _ = proposal_engine.propose_archive(facts)
-            elif facts is not None:
-                options, _reasons, _repo = proposal_engine.propose(
-                    facts,
-                    self._project_keys,
-                    git_timeout=bundle_service.GIT_PROBE_TIMEOUT,
-                    tunables=self.tunables,
+            if facts is not None:
+                self.stats.redecided += 1
+                options = tuple(curator_cache.option_from_json(item) for item in decision.get("options") or [])
+                if decision.get("kind") == "archive":
+                    options, _ = proposal_engine.propose_archive(facts)
+                else:
+                    options, _reasons, _repo = proposal_engine.propose(
+                        facts,
+                        self._project_keys,
+                        git_timeout=bundle_service.GIT_PROBE_TIMEOUT,
+                        tunables=self.tunables,
+                    )
+                candidate = self._candidate_from_facts(decision, facts, options)
+                if candidate is not None:
+                    candidate = replace(candidate, key=rel, rel=_qualify(self.scope, rel))
+                reading = self._reading_of(options) if options or decision.get("candidate") else decision.get("reading") or "leave"
+                written = dict(decision)
+                written["reading"] = reading
+                written["options"] = [curator_cache.option_to_json(option) for option in options]
+                self._readings[rel] = reading
+                self._record_decision(
+                    session, storage_path=storage_path, rel=rel, fp=fp, stat=stat,
+                    decision=written, seconds=0.0,
                 )
-            candidate = self._candidate_from_facts(decision, facts, options)
-            if candidate is not None:
-                candidate = replace(candidate, key=rel, rel=_qualify(self.scope, rel))
-            reading = self._reading_of(options) if options or decision.get("candidate") else decision.get("reading") or "leave"
-            written = dict(decision)
-            written["reading"] = reading
-            written["options"] = [curator_cache.option_to_json(option) for option in options]
-            self._readings[rel] = reading
-            self._record_decision(
-                session, storage_path=storage_path, rel=rel, fp=fp, stat=stat,
-                decision=written, seconds=0.0,
-            )
-            return reading, candidate
+                return reading, candidate
 
         # Measure: a new path, a moved fingerprint, a new reader or a new
         # options_json. This is the ONLY path that reads the filesystem.
@@ -934,7 +938,9 @@ class _Pass:
                         continue
                     if bundle_service._strictly_inside_any(rel, self._excluded):
                         continue
-                    if rel in bundle_service.TRANSPARENT_DIRS:
+                    if proposal_engine.is_import_area(
+                        _qualify(self.scope, rel), self.tunables.import_area
+                    ):
                         self._readings[rel] = bundle_service.REFUSAL_IMPORT_AREA
                         stack.append(rel)
                         continue

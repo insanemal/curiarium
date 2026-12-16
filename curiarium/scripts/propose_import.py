@@ -46,6 +46,7 @@ engine, and the rendering - which is why nothing below defines a rule, and why a
 """
 
 import argparse
+import dataclasses
 import json
 import os
 import sys
@@ -56,6 +57,7 @@ ENGINE_DIR = Path(__file__).resolve().parents[1] / "api"
 if str(ENGINE_DIR) not in sys.path:
     sys.path.insert(0, str(ENGINE_DIR))
 
+import curator_areas  # noqa: E402  (after the sys.path bootstrap, by construction)
 import proposal_engine  # noqa: E402  (after the sys.path bootstrap, by construction)
 
 
@@ -611,7 +613,12 @@ def main(argv: Sequence[str]) -> int:
     )
     parser.add_argument(
         "--split", action="append", default=None, metavar="CONTAINER",
-        help="a container whose children are projects (default: import)",
+        help="a container whose children are projects (default: the configured import area)",
+    )
+    parser.add_argument(
+        "--import-area", metavar="NAME", default=None,
+        help="the configured import area folder name (one folder at the library root; "
+             "empty disables the concept; default: 'import')",
     )
     parser.add_argument(
         "--vocabulary", metavar="PATH",
@@ -621,6 +628,15 @@ def main(argv: Sequence[str]) -> int:
              "so without this file nothing is a declared maker or system",
     )
     args = parser.parse_args(list(argv))
+
+    if args.import_area is not None:
+        try:
+            curator_areas.validate_import_area(
+                args.import_area,
+                proposal_engine.MAKER_APP_OWNED | proposal_engine.MAKER_LEGACY_APP_BUCKETS,
+            )
+        except ValueError as error:
+            parser.error(str(error))
 
     if args.diff and not args.placement:
         # A diff is BETWEEN placement runs: without --placement there is no run to compare.
@@ -636,12 +652,18 @@ def main(argv: Sequence[str]) -> int:
     if args.placement:
         # Its own report, before every other mode: placement answers a question the
         # validate/facts/only branches do not, and it consults no labelled keys.
+        area = (
+            args.import_area
+            if args.import_area is not None
+            else curator_areas.DEFAULT_IMPORT_AREA
+        )
+        split = tuple(args.split) if args.split else curator_areas.split_containers(area)
+        tunables = dataclasses.replace(proposal_engine.DEFAULT_TUNABLES, import_area=area)
         report = proposal_engine.placement_rows(
             args.root,
-            split_containers=(
-                tuple(args.split) if args.split else proposal_engine.PLACEMENT_SPLIT_CONTAINERS
-            ),
+            split_containers=split,
             library=library,
+            tunables=tunables,
         )
         previous = None
         if args.diff:

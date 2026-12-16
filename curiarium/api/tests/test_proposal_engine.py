@@ -72,6 +72,7 @@ SHIM_FORBIDDEN_FUNCTIONS = ("propose", "measure", "arrange_proposal", "validate"
 APP_MODULES = (
     "fastapi", "sqlalchemy", "db", "models", "config", "schemas",
     "bundle_service", "file_utils", "library_scan", "zip_service",
+    "curator_areas",
 )
 
 # The wrapper layout every Vault-shaped fixture is built around, and the one the
@@ -174,7 +175,13 @@ ALLOWED_THIRD_PARTY = {"pypdf", "py7zr"}
 # `name_similarity` is the third zero-import sibling (`Mf-qkkg`): Jaro-Winkler and the
 # blocked pair walk, admitted on exactly the same terms as `maker_signposts`, and
 # proved mechanically by `test_name_similarity.py::test_the_sibling_imports_nothing`.
-ALLOWED_APP_MODULES = {"extension_policy", "maker_signposts", "name_similarity", "systems"}
+# `curator_areas` is the fourth zero-import sibling (`Mf-10ov`): the ONE home of the
+# shipped import-area folder name and its validation/matching normalisation, admitted
+# on exactly the same terms and proved mechanically by
+# `test_the_area_sibling_imports_nothing` below.
+ALLOWED_APP_MODULES = {
+    "curator_areas", "extension_policy", "maker_signposts", "name_similarity", "systems"
+}
 
 
 def test_the_engine_imports_no_app_module() -> None:
@@ -332,6 +339,64 @@ def test_the_signpost_sibling_imports_nothing() -> None:
             f"the lexicon's source contains {fragment!r}: a default read from the "
             f"environment makes its rows depend on the host, not on the table"
         )
+
+
+def test_the_area_sibling_imports_nothing() -> None:
+    """`curator_areas` is admitted to the engine only because it is pure data.
+
+    The engine needs the ONE home of the shipped import-area folder name and its
+    normalisation (`Mf-10ov`), and a sibling module is importable by an APP-FREE
+    engine only while it imports nothing itself. This is the airtight half of the
+    claim: no `ast.Import` and no `ast.ImportFrom` anywhere, and no environment read,
+    so it can never gain a `config` / `file_utils` / `library_scan` dependency or an
+    `os.getenv` default that would make the engine's own claim false while the engine
+    alone still passed.
+
+    Mutation: `import re` here to reuse `_vendor_key`'s folding, or an `os.getenv(...)`
+    default, and the host tight loop breaks on a machine with no settings module - or
+    the folder name silently acquires a second source.
+    """
+    area = ENGINE.parent / "curator_areas.py"
+    assert area.is_file(), f"the area module must live beside the engine, not at {area}"
+    source = area.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+
+    imports = [node for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))]
+    assert imports == [], (
+        f"curator_areas imports something ({[(node.lineno, ast.dump(node)) for node in imports]}); "
+        "it must import NOTHING at all - not even `os` - so it can never read the environment "
+        "or grow an app dependency"
+    )
+    for fragment in ("getenv(", "os.environ"):
+        assert fragment not in source, (
+            f"curator_areas' source contains {fragment!r}: a default read from the "
+            f"environment makes the shipped folder name depend on the host"
+        )
+    assert "DEFAULT_IMPORT_AREA = \"import\"" in source, (
+        "curator_areas is the ONE home of the shipped import-area default literal"
+    )
+
+
+def test_the_hardcoded_split_container_table_is_gone() -> None:
+    """`Mf-10ov`: the support import area is a per-library VALUE, never a shipped table.
+
+    The old module constant named one folder in the engine's source; the configured
+    import area now arrives as `PlacementTunables.import_area` and is resolved by
+    `curator_areas`. Keeping the constant would be a second source of the folder name.
+    """
+    assert not hasattr(proposal_engine, "PLACEMENT_SPLIT_CONTAINERS")
+    assert "PLACEMENT_SPLIT_CONTAINERS" not in proposal_engine.placement_tables()
+    assert "import" in proposal_engine.MAKER_CATEGORY_TOKENS, (
+        "the generic queue word gate is kept; only the rule table left"
+    )
+    for surface in (
+        proposal_engine.placement_tables(),
+        proposal_engine.rule_set_tables(),
+        proposal_engine.curator_surface(),
+        proposal_engine.doc_reader_surface(),
+    ):
+        assert "import_area" not in surface, "the per-library setting is never a shipped table"
+        assert "PLACEMENT_SPLIT_CONTAINERS" not in surface
 
 
 def test_the_engine_model_table_is_the_door_s_table() -> None:

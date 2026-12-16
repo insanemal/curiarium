@@ -551,11 +551,17 @@ level. `placement()` renames nothing - `proposed` is the parent joined with the 
 own name byte for byte, so `moves == 0` exactly when the destination directory is the
 one the row is already in - and the engine has no write path at all. The CLI flags
 are `--placement`, with `--split KEY` naming a container whose children are projects
-(`import` is the default), `--diff PATH` loading a previous artefact to report what
+(default: the configured import area), `--import-area NAME` naming the configured
+import area folder (one folder name at the library root, `""` disables the concept,
+an invalid name exits 2; precedence flag > stored setting > shipped default
+`import`), `--diff PATH` loading a previous artefact to report what
 changed, and `--vocabulary PATH` loading THIS library's confirmed makers and systems
 from a JSON file - because since `Mf-im8f` the engine ships no names of its own. Placement carries its OWN rule set (`PLACEMENT_RULE_SET_STAMP`) and
 adds nothing to `rule_set_tables()`, so the detect stamp that the served
-`/bundles/detect` reports does not move when a placement rule changes.
+`/bundles/detect` reports does not move when a placement rule changes. The import
+area is a per-library value, NOT a shipped rule table key: it is absent from
+`placement_tables()` and `rule_set_tables()` (there is no `PLACEMENT_SPLIT_CONTAINERS`
+key any more), so no folder name ships in a rule table.
 
 A MAKER is a folder; a SYSTEM is catalogue metadata and is NEVER a folder. That
 distinction is why a product line can never become a maker folder.
@@ -572,8 +578,9 @@ and never what is THERE:
   suggestion can never invent a folder; `rejected` is filtered at the SOURCE so a
   refused name cannot reappear in a suggestion;
 * `proposal_engine.PlacementTunables(min_siblings, creator_corroboration,
-  dominance_threshold, maker_pdf_pages, container_min_children)` - the five numbers
-  a library may move. The first three decide WHERE a row goes (a re-decide),
+  dominance_threshold, maker_pdf_pages, container_min_children, import_area)` - the
+  five numbers a library may move plus the per-library import area folder name. The
+  first three decide WHERE a row goes (a re-decide),
   `maker_pdf_pages` decides what is READ (the peek axis), and the fifth,
   `container_min_children` (`curator.placement_container_min_children` in the
   settings, `CURATOR_PLACEMENT_CONTAINER_MIN_CHILDREN` in `config.py`, default 5,
@@ -581,7 +588,15 @@ and never what is THERE:
   with at least this many immediate model-bearing child folders) and moves no stamp
   and no `revision()` - it is deliberately absent from `placement_tables()`,
   `rule_set_tables()`, `curator_surface()`, `doc_reader_surface()` and
-  `_revision_payload()`, so the decide-time numbers stay at three;
+  `_revision_payload()`, so the decide-time numbers stay at three. The SIXTH field,
+  `import_area` (`Mf-10ov`), is a per-library value like the vocabulary (key
+  `curator.import_area`, default `curator_areas.DEFAULT_IMPORT_AREA` = `import`,
+  `""` off, NO env var), NOT a shipped rule: it is absent from `placement_tables()`,
+  `rule_set_tables()`, `curator_surface()` and `doc_reader_surface()`, and PRESENT in
+  `_revision_payload()` because it changes the walk and placement's evidence/pile
+  treatment, so an edit to it moves `revision()`. Its literal, normalisation,
+  validator and split-container helper live in the zero-import sibling
+  `curiarium/api/curator_areas.py`;
 * `proposal_engine.EMPTY_VOCABULARY` is a fresh install: no makers, no systems.
 
 The rows live in `maker` and `system` (migration 22, seeded with NOTHING) and are
@@ -608,7 +623,7 @@ the words a particular library adds are that library's data (`curator.signpost_w
 and `curator.signpost_anti_words`, edited on the Curator settings screen). The module imports
 nothing on purpose: `tests/test_proposal_engine.py` proves both halves - that the
 lexicon imports nothing and that the engine's only app imports are `extension_policy`,
-`maker_signposts`, `name_similarity` and `systems`. It ranks and annotates ONLY: `maker_vocabulary()`
+`curator_areas`, `maker_signposts`, `name_similarity` and `systems`. It ranks and annotates ONLY: `maker_vocabulary()`
 emits a third accumulator, `suggestions`, beside `makers` and `candidates`, and
 `placement()` never reads it. `suggest()` writes from the collapsed list and is
 upsert-only, so a name it stops proposing keeps its `suggested` row until the operator
@@ -625,7 +640,14 @@ propose and keeping every confirmed or rejected row untouched.
 The similarity arithmetic is the second zero-import sibling, `curiarium/api/name_similarity.py`:
 Jaro-Winkler, token overlap, the structural prefix test and the blocked pair walk are
 arithmetic and shape, not policy, so they live beside `maker_signposts` and import
-nothing at all (proven mechanically in `tests/test_name_similarity.py`). The engine owns
+nothing at all (proven mechanically in `tests/test_name_similarity.py`). The third is
+`curiarium/api/curator_areas.py` (`Mf-10ov`), the ONE home of the shipped import-area
+folder name and its normalisation: `DEFAULT_IMPORT_AREA = "import"`, `MAX_LENGTH = 255`,
+`area_key` (strip + casefold; no punctuation folding), `validate_import_area(value,
+reserved)` and `split_containers(area)`. It is pure data, imports nothing (an AST test
+in `tests/test_proposal_engine.py` proves it, and it is in `ALLOWED_APP_MODULES`), and
+is not a rule table: the configured area is a per-library value, so no folder name
+ships in `placement_tables()`/`rule_set_tables()`. The engine owns
 every RULE that reads it - which pairs are proposed, the part-word veto, the operator's
 spelling - because a threshold is a decision about this application's names. And the
 fold it compares is `vocab_key`, the SUGGESTION key, never `fold_name`: the leet fold
@@ -737,10 +759,13 @@ them, changed), a curator, rule-set or MAKER-vocabulary move means re-decide onl
 SYSTEM-vocabulary move re-reads local documents and still peeks zero archives, and a
 `max_entries` move re-measures while reusing the peeks. `VOCAB_REVISION` is real since
 `Mf-im8f`: `vocabulary_service.revision()` is a sha256 over every decision-affecting
-row PLUS the three decide-time tunables, `curator_cache.vocab_revision()` memoises it
+row PLUS the three decide-time tunables AND the import area (`Mf-10ov`), which is a
+per-library decision input, NOT queue-only; `curator_cache.vocab_revision()` memoises it
 and every vocabulary/tunables writer invalidates the memo, and the tests prove
-`archives_opened == 0` and `bytes_read == 0` after a bump. The page cap rides the
-PEEK axis instead, so raising it cannot silently do nothing. A reader-cap edit moves
+`archives_opened == 0` and `bytes_read == 0` after a bump. The page cap still rides the
+PEEK axis instead, so raising it cannot silently do nothing, and the container floor
+`container_min_children` is still queue-only and absent from `_revision_payload()`. A
+reader-cap edit moves
 `PLACEMENT_RULE_SET_STAMP` and `DOC_READER_VERSION` and not `CURATOR_VERSION`, which
 is the safe direction: a moved stamp can force more recomputation, never less.
 
@@ -748,9 +773,11 @@ is the safe direction: a moved stamp can force more recomputation, never less.
 `maker` and `system` rows carry what confirming the name would move
 (`impact_rows`/`impact_moves`/`impact_bytes`), when it was measured (`impact_as_of`,
 NULL = never) and the four stamps it was measured under, all appended by migration 23:
-`impact_vocab_revision` (the maker revision, the three decide-time tunables folded in),
+`impact_vocab_revision` (the maker revision, the three decide-time tunables AND the
+per-library import area folded in),
 `impact_system_vocab_revision` (a SEPARATE key, because `load()` builds the alias map,
-the rejected set and `system_makers` from BOTH tables), `impact_rule_stamp`
+the rejected set and `system_makers` from BOTH tables; its payload folds the same
+three tunables and import area), `impact_rule_stamp`
 (`f"{CURATOR_VERSION}:{PLACEMENT_RULE_SET_STAMP}"`) and `impact_facts_fingerprint`
 (a sha256 over the sorted `(path, decision_digest)` pairs of every `curator_measure`
 row carrying a decision). The reader never repairs one: a mismatch serves the last
@@ -900,11 +927,14 @@ since the systems evidence is mined out of text the reader was already extractin
 holds, the names the walk already listed), and the entry names come from a
 directory listing the walk had already taken, so a reader bump would re-peek every
 archive for an unchanged answer.
-`CURATOR_SURFACE_PINS` (`proposal_engine.py:3563`) now holds three entries, `1`
-with the old digest, `2` with the v2 surface
+`CURATOR_SURFACE_PINS` (`proposal_engine.py:3563`) now holds seven entries, keys
+contiguous `1`..`7`, each published surface kept and never rewritten: `1` with the
+old digest, `2` with the v2 surface
 `946825d0cb17301c0e6dcaadba59cec4088de42a3649359caadc75f4d948036c` (unchanged: a
-published surface is never rewritten), and `3` with the new
-d189c169ac80a672306516ce14aac1a24245aa09afc865f340add42775b2203a; contiguity
+published surface is never rewritten), `3` with
+`d189c169ac80a672306516ce14aac1a24245aa09afc865f340add42775b2203a`, `4` and `5` their
+historical digests, `6` the `Mf-1ifv` surface (`880130ce...`), and `7` the `Mf-10ov`
+surface `b749b21ae21da6cb0665f51b2275d60e384f7b74cc4d94c6af45e47f3b6e4939`; contiguity
 is the guard: a moved surface with an unbumped version is red, and a bump with
 no new pin is red too, so the only green fix is the bump.
 `curator_surface()` carries `SYSTEM_BANDS` - the evidence ladder - and nothing
@@ -913,8 +943,16 @@ module) at `Mf-im8f`, because a library's systems are its ROWS now and a surface
 cannot pin one operator's data. Reordering the ladder still moves the digest and
 needs a version; confirming or rejecting a system does not, because that is a
 `VOCAB_REVISION` change (a re-decide) rather than a rules change. `CURATOR_VERSION`
-is 6 and `PLACEMENT_VERSION` is 4, each with a new pin under its new version -
-the only green fix a moved surface has.
+is 7 and `PLACEMENT_VERSION` is 5, each with a pin under its new version - the
+only green fix a moved surface has. `Mf-10ov` is why both moved: the hardcoded
+split-container name left `placement_tables()` (`PLACEMENT_SPLIT_CONTAINERS` deleted;
+the import area is per-library, not a shipped rule), which moved
+`PLACEMENT_RULE_SET_STAMP` to
+`66516da19dab675bf81d4fe7e1deeefac07ba4ece1b437e4e59eb091ef45b915` and
+`PLACEMENT_VERSION` 4 -> 5, and `CURATOR_VERSION` 6 -> 7 because the pile/split
+decision reads the per-library setting; `RULE_SET_STAMP`, `RULE_SET_VERSION` "2",
+`DOC_READER_VERSION` 2 and the signpost stamps were untouched because the detect
+rules and reader caps did not move.
 
 **A change to a CODE path moves no table, so it has to move BOTH numbers.** The
 stamps above are built out of tables: `placement_rule_set_stamp()` hashes

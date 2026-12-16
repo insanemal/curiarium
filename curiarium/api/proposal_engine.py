@@ -112,6 +112,7 @@ from functools import lru_cache
 from typing import AbstractSet, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 from urllib.parse import urlparse
 
+import curator_areas
 import extension_policy
 import maker_signposts
 import name_similarity
@@ -224,7 +225,7 @@ EMPTY_VOCABULARY = LibraryVocabulary()
 
 @dataclass(frozen=True)
 class PlacementTunables:
-    """The five numbers the ONE library's operator may move, as arguments.
+    """The five numbers and the import area the ONE library's operator may move.
 
     Thresholds tuned on one mount are DEFAULTS, not laws, so they are settings with
     evidence printed beside them and they reach the engine as arguments. `The
@@ -242,6 +243,13 @@ class PlacementTunables:
     it is deliberately absent from `placement_tables()`, `rule_set_tables()`,
     `curator_surface()`, `doc_reader_surface()` and `_revision_payload()`, and the
     decide-time numbers stay at three.
+
+    `import_area` is the SIXTH field and a per-library VALUE like the vocabulary,
+    NOT a shipped rule or table: it names the folder the operator drops downloads in
+    to triage later (`curator_areas.DEFAULT_IMPORT_AREA` when unset, `""` to disable
+    the concept). It is carried in `vocabulary_service._revision_payload()` because
+    a change to it re-decides cached rows, and it is deliberately absent from
+    `placement_tables()`/`rule_set_tables()`.
     """
 
     min_siblings: int = 3
@@ -253,6 +261,7 @@ class PlacementTunables:
     # admit the case the rule exists for. The admit test is INCLUSIVE
     # (`child_count >= container_min_children`), so five children admit at five.
     container_min_children: int = 5
+    import_area: str = curator_areas.DEFAULT_IMPORT_AREA
 
     def effective(self) -> "PlacementTunables":
         """This object with every value forced into its legal range.
@@ -273,6 +282,7 @@ class PlacementTunables:
             dominance_threshold=min(0.99, max(0.01, float(self.dominance_threshold))),
             maker_pdf_pages=max(1, int(self.maker_pdf_pages)),
             container_min_children=max(2, int(self.container_min_children)),
+            import_area=(self.import_area or "").strip(),
         )
 
 
@@ -3581,17 +3591,21 @@ def validate(root: str, labelled: Sequence[dict], project_keys: Sequence[str],
 # `placement_rule_set_stamp()` digest covers the constants only, so without a bump a
 # fix like this one would recompute nothing - stored `impact_rows`/`impact_moves`
 # measured under the old branch would keep serving pre-fix answers with `stale: false`.
-PLACEMENT_VERSION = "4"
+# Version 5 is `Mf-10ov`: the hardcoded split-container folder name left the shipped
+# tables and the configured import area is a per-library value; placement's split
+# precedence and pile treatment changed code-only, which is why this moves.
+PLACEMENT_VERSION = "5"
 
 
 def _vendor_key(name: str) -> str:
     """The folding every placement comparison uses: one space between words, no case.
 
     `_vendor_key("Some Maker") == _vendor_key("Some  Maker") == "some maker"`. This
-    is the ONLY normaliser in the section - vocabulary keys, variant comparison, the
-    maker mentions a document states and the split-container match all call it, so two
-    spellings cannot disagree about what they are. It is defined this early because
-    the declared tables below are built with it.
+    is the ONLY normaliser in the section - vocabulary keys, variant comparison and
+    the maker mentions a document states all call it, so two spellings cannot
+    disagree about what they are. It is defined this early because the declared
+    tables below are built with it. The split-container/import-area match does NOT
+    call it: a folder name compares by `curator_areas.area_key`.
     """
     return re.sub(r"[^a-z0-9]+", " ", (name or "").lower()).strip()
 
@@ -3607,10 +3621,32 @@ PLACEMENT_MIN_SIBLINGS = 3
 # under the creator's name would invent a maker the library does not have.
 PLACEMENT_CREATOR_CORROBORATION = 3
 
-# Folders whose CHILDREN are the projects, not whose content is one project. `import`
-# is the live mount's landing zone; the owner called its children out by name
-# ("they should probably be moved out of that folder").
-PLACEMENT_SPLIT_CONTAINERS = ("import",)
+# Folders whose CHILDREN are the projects, not whose content is one project, are
+# SPLIT CONTAINERS. The configured area is a per-library VALUE
+# (`PlacementTunables.import_area`, shipped default `curator_areas.DEFAULT_IMPORT_AREA`),
+# never a shipped rule table, so no folder name is hardcoded here.
+
+def _split_name_match(path: str, names: Sequence[str]) -> bool:
+    """True when `path` is ONE library-root folder NAME matching a split name.
+
+    Single-component only: a path containing `/` or `\\` never matches, so a
+    configured area `Inbox Pile` cannot match `Inbox/Pile` and a nested folder is
+    never treated as the area. Comparison uses `curator_areas.area_key` (strip and
+    casefold) and NEVER `_vendor_key`'s punctuation folding.
+    """
+    if not path or "/" in path or "\\" in path:
+        return False
+    keys = {
+        curator_areas.area_key(name)
+        for name in names
+        if name and curator_areas.area_key(name)
+    }
+    return curator_areas.area_key(path) in keys
+
+
+def is_import_area(path: str, import_area: str) -> bool:
+    """True when `path` IS this library's configured import-area folder."""
+    return bool(import_area) and _split_name_match(path, (import_area,))
 
 # How deep the ONE vocabulary walk goes. The maker folders that matter are top
 # level and one level inside them, so 3 covers '.' + maker + drop while keeping a
@@ -3842,7 +3878,13 @@ PLACEMENT_ARCHIVE_SPILL_MAX = 64 * 1024 * 1024
 # therefore absent from `placement_tables()`, `rule_set_tables()`, this surface and
 # `vocabulary_service._revision_payload()` - the decide-time numbers stay at three,
 # and a new key here or there would make the pins below move for a queue setting.
-CURATOR_VERSION = 6
+#
+# `Mf-10ov` bumps `CURATOR_VERSION` to 7 because the hardcoded split-container folder
+# name left the shipped placement tables (`PLACEMENT_SPLIT_CONTAINERS` is gone; the
+# configured import area is a per-library value) and placement's split precedence and
+# pile treatment changed with it. `PLACEMENT_VERSION` moves with it, and the import
+# area enters `vocabulary_service._revision_payload()` so a setting change re-decides.
+CURATOR_VERSION = 7
 DOC_READER_VERSION = 2
 CURATOR_SURFACE_PINS = {
     1: "a26d55dd1da9bdefadd8e2bbd2fb709d93f42273fe8a53ced0a66c49ee0370b7",
@@ -3865,6 +3907,10 @@ CURATOR_SURFACE_PINS = {
     # placement stamp moved with it, and both had to, or stored impact rows measured
     # under the old branch would stay `stale: false`.
     6: "880130ce2c0c408f24d5f4dd3605107af9709381224aaabc59b91807cfac479d",
+    # 7 moves because `PLACEMENT_SPLIT_CONTAINERS` left `placement_tables()` (the
+    # configured import area is a per-library value now, never a shipped table) and
+    # `PLACEMENT_VERSION` went 4 -> 5 with the split precedence/pile change.
+    7: "b749b21ae21da6cb0665f51b2275d60e384f7b74cc4d94c6af45e47f3b6e4939",
 }
 DOC_READER_SURFACE_PINS = {
     1: "7d34e9d5baaac1aba70e3a91dc8ebade7d95db7fa1c331dbf6a44829621df09d",
@@ -4851,6 +4897,7 @@ def _suggested_entry(
     sibling_counts: Mapping[str, int],
     containers: Optional[Mapping[str, int]] = None,
     container_floor: int = DEFAULT_TUNABLES.container_min_children,
+    import_area: str = curator_areas.DEFAULT_IMPORT_AREA,
     scope: str = "",
     signposts,
     statements: Sequence[dict],
@@ -4893,6 +4940,8 @@ def _suggested_entry(
     name.
     """
     entry_path = entry["name"] if level_path in ("", ".") else f"{level_path}/{entry['name']}"
+    scope_prefix = scope.strip("/")
+    qualified = f"{scope_prefix}/{entry_path}" if scope_prefix else entry_path
     # (a) a queue-only refusal, and it comes before everything else: an entry inside a
     # refused place is not evidence about anything, whatever its name spells.
     if _maker_path_refused(entry_path, scope):
@@ -4931,7 +4980,7 @@ def _suggested_entry(
         entry.get("kind") == "dir"
         and child_count >= container_floor
         and name.casefold() not in SITE_FOLDERS
-        and _vendor_key(name) not in {_vendor_key(value) for value in PLACEMENT_SPLIT_CONTAINERS}
+        and not is_import_area(qualified, import_area)
     )
     behind = projects_behind
     if project_roots is None:
@@ -5052,6 +5101,7 @@ def maker_vocabulary_groups(
                 project_roots=project_roots, sibling_counts=sibling_counts,
                 containers=container_map,
                 container_floor=effective.container_min_children,
+                import_area=effective.import_area,
                 scope=scope,
                 signposts=resolved_signposts, statements=statements,
             )
@@ -5589,7 +5639,8 @@ def explain_suggestion(
             admitted = _suggested_entry(
                 entry, level["path"], project_roots=project_roots,
                 sibling_counts=sibling_counts, containers=container_map,
-                container_floor=effective.container_min_children, scope=scope,
+                container_floor=effective.container_min_children,
+                import_area=effective.import_area, scope=scope,
                 signposts=resolved, statements=statements,
             )
             entries.append({
@@ -5918,6 +5969,7 @@ def _ancestor_maker(
     containers: Dict[str, dict],
     *,
     library: LibraryVocabulary = EMPTY_VOCABULARY,
+    split_names: Sequence[str] = (),
 ) -> Tuple[Optional[str], Optional[dict]]:
     """The nearest folder above the row that the tree demonstrates, and its record.
 
@@ -5930,12 +5982,18 @@ def _ancestor_maker(
     A SYSTEM folder is never container evidence, even if a system key ever shared a
     spelling with a maker: a system is a product LINE, and walking past it is what
     lets the row's own documents decide instead.
+
+    `split_names` is the configured import area (plus any explicit override): an
+    ancestor path matching one of those names (top-level only, single component) is
+    skipped entirely, so the configured area is NEVER maker/container evidence for a
+    row beneath it.
     """
     path = _parent_of(current)
     while path:
-        key = _vendor_key(os.path.basename(path))
-        if _system_key(key, library) is None and key in containers:
-            return path, containers[key]
+        if not _split_name_match(path, split_names):
+            key = _vendor_key(os.path.basename(path))
+            if _system_key(key, library) is None and key in containers:
+                return path, containers[key]
         path = _parent_of(path)
     return None, None
 
@@ -6376,7 +6434,10 @@ def row_maker(
     tunables = tunables.effective()
 
     container_map = makers if containers is None else containers
-    ancestor_path, ancestor_record = _ancestor_maker(rel, container_map, library=library)
+    ancestor_path, ancestor_record = _ancestor_maker(
+        rel, container_map, library=library,
+        split_names=curator_areas.split_containers(tunables.effective().import_area),
+    )
     if ancestor_record is not None:
         promoted = ancestor_record.get("source") in _PROMOTED_SOURCES
         claims.append({
@@ -6467,7 +6528,7 @@ def placement(
     walk_vocabulary: Optional[Dict[str, dict]] = None,
     variants: Optional[List[dict]] = None,
     creator_rows: int = 0,
-    split_containers: Sequence[str] = PLACEMENT_SPLIT_CONTAINERS,
+    split_containers: Optional[Sequence[str]] = None,
     makers: Optional[Dict[str, dict]] = None,
     archive_evidence: Optional[dict] = None,
     documented: frozenset = frozenset(),
@@ -6508,8 +6569,11 @@ def placement(
     names a maker lifts a system-folder row out of the holding pattern.
 
     `split_containers` is threaded so the report's container vocabulary reaches the
-    evidence line (it explains why an `import/` child is lifted to the top level);
-    it is never maker evidence, because a landing zone is not a maker.
+    evidence line (it explains why a child of the configured import area is lifted to
+    the top level); when `None`, the split set is the configured import area of the
+    effective `tunables` (`curator_areas.split_containers(tunables.import_area)`).
+    The configured import area is a per-library value and is never maker evidence,
+    because a landing zone is not a maker.
 
     `token_index` is `entry_token_index(levels)`'s answer for THIS listing, for a caller
     deciding many rows against it: the sibling corroboration then costs one per-entry
@@ -6549,6 +6613,10 @@ def placement(
     """
     rel = facts.rel if current is None else current
     tunables = tunables.effective()
+    split = (
+        tuple(split_containers) if split_containers is not None
+        else curator_areas.split_containers(tunables.import_area)
+    )
     if walk_vocabulary is None:
         walk_vocabulary = maker_vocabulary(levels, documented=documented,
                                            library=library, tunables=tunables)
@@ -6634,7 +6702,9 @@ def placement(
             variant={"member": spelling, "canonical": pair["canonical"], "also": pair["also"]},
         )
 
-    ancestor_path, ancestor_record = _ancestor_maker(rel, container_map, library=library)
+    ancestor_path, ancestor_record = _ancestor_maker(
+        rel, container_map, library=library, split_names=split,
+    )
     ancestor_maker = ancestor_record["canonical"] if ancestor_record is not None else None
     run_key, run = _sibling_run(
         rel, name, levels, maker_map, tunables=tunables, token_index=token_index,
@@ -6816,9 +6886,7 @@ def placement(
             "no document inside the archive names a maker, so the row is placed by name "
             "and ancestor only"
         )
-    parent_name = os.path.basename(parent) if parent else ""
-    split_keys = {_vendor_key(container_name) for container_name in split_containers if container_name}
-    if parent_name and _vendor_key(parent_name) in split_keys:
+    if parent and _split_name_match(parent, split):
         notes.append(f"'{parent}' is a split container, not a maker")
     notes.append("no maker or site evidence: the top level is where projects without provenance live")
     return row("project", "top-level", "; ".join(notes), parent="")
@@ -8519,7 +8587,7 @@ def _versions_block() -> dict:
 def placement_rows(
     root: str,
     *,
-    split_containers: Sequence[str] = PLACEMENT_SPLIT_CONTAINERS,
+    split_containers: Optional[Sequence[str]] = None,
     max_depth: int = PLACEMENT_SCAN_DEPTH,
     read_documents: bool = True,
     library: LibraryVocabulary = EMPTY_VOCABULARY,
@@ -8560,9 +8628,11 @@ def placement_rows(
     inside was never measured by the DETECT path, whatever the placement harvest read.
 
     `library` and `tunables` are the caller's: the CONFIRMED makers and systems of
-    THIS library and the four numbers its operator set. Nothing library-specific is
-    read from this module's source, so a fresh install with `EMPTY_VOCABULARY`
-    proposes nothing a document or a demonstrated container does not support.
+    THIS library and the tunables and import area its operator set. Nothing
+    library-specific is read from this module's source, so a fresh install with
+    `EMPTY_VOCABULARY` proposes nothing a document or a demonstrated container does
+    not support. The artefact always carries `import_area` (the effective configured
+    value, `""` when off) and `split_containers` (the list actually used).
 
     Nothing is written. The caller decides where the artefact goes.
     """
@@ -8570,6 +8640,10 @@ def placement_rows(
     taken_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     library = library or EMPTY_VOCABULARY
     tunables = tunables.effective()
+    split = (
+        tuple(split_containers) if split_containers is not None
+        else curator_areas.split_containers(tunables.import_area)
+    )
     levels = scan_levels(root, max_depth=max_depth)
     level_by_path = {level["path"]: level for level in levels}
     root_files, root_dirs = read_dir(root)
@@ -8578,7 +8652,6 @@ def placement_rows(
         levels, root_dirs, library=library, tunables=tunables,
     )
     variants = placement_variants(levels, library=library)
-    split_keys = {_vendor_key(name) for name in split_containers if name}
     archive_cache: Dict[tuple, dict] = {}
 
     specs: List[Tuple[str, Optional[str]]] = []
@@ -8593,13 +8666,13 @@ def placement_rows(
     for name in root_dirs:
         key = _vendor_key(name)
         record = container_map.get(key)
-        if _system_key(key, library):
+        if _split_name_match(name, split):
+            role = "split-container"
+        elif _system_key(key, library):
             role = "system-container"
             system_containers[key] = name
         elif record is not None:
             role = "vendor-container"
-        elif key in split_keys:
-            role = "split-container"
         else:
             role = None
         if role is None:
@@ -8623,7 +8696,11 @@ def placement_rows(
                 record.get("source") if role == "vendor-container"
                 else role.split("-")[0]
             ),
-            "system": library.systems.get(_system_key(key, library) or ""),
+            "system": (
+                library.systems.get(_system_key(key, library) or "")
+                if role == "system-container"
+                else None
+            ),
             "rows": len(children),
             "moves": 0,
             "bytes": 0,
@@ -8665,7 +8742,7 @@ def placement_rows(
             walk_vocabulary=vocabulary_used,
             variants=variants,
             creator_rows=creator_rows,
-            split_containers=split_containers,
+            split_containers=split,
             archive_evidence=archive_evidence,
             library=library,
             tunables=tunables,
@@ -8760,10 +8837,11 @@ def placement_rows(
             record["models"] = int((record["content"] or {}).get("members", {}).get("models", 0))
 
     for container in containers:
-        record = _container_half(vocabulary_final, None).get(_vendor_key(container["path"]))
-        if record is not None:
-            container["promoted"] = record.get("source") in _PROMOTED_SOURCES
-            container["source"] = record.get("source")
+        if container["role"] != "split-container":
+            record = _container_half(vocabulary_final, None).get(_vendor_key(container["path"]))
+            if record is not None:
+                container["promoted"] = record.get("source") in _PROMOTED_SOURCES
+                container["source"] = record.get("source")
         facts = measure(
             os.path.join(root, container["path"]), container["path"],
             read_documents=read_documents,
@@ -8865,6 +8943,8 @@ def placement_rows(
         },
         "placement_rule_set": placement_rule_set(),
         "rule_set": rule_set(),
+        "import_area": tunables.effective().import_area,
+        "split_containers": list(split),
         "row_source": {
             "scan_depth": max_depth,
             "directories_scanned": len(levels),
@@ -8910,6 +8990,10 @@ def placement_tables() -> dict:
     six `PLACEMENT_ARCHIVE_*`/`PLACEMENT_MAKER_PDF_PAGES` caps are the READER half of
     this table (see `READER_PLACEMENT_KEYS`): they decide what gets read, not where a
     row goes, and they are the only reason a reader edit moves this stamp.
+
+    The import area is deliberately absent: it is a per-library setting value
+    (`PlacementTunables.import_area`, carried in `vocabulary_service.revision()`),
+    not a shipped table, so no folder name appears here.
     """
     return {
         "PLACEMENT_VERSION": PLACEMENT_VERSION,
@@ -8919,7 +9003,6 @@ def placement_tables() -> dict:
         # answers "which rules shipped", and a changed default is a rule change.
         "PLACEMENT_MIN_SIBLINGS": PLACEMENT_MIN_SIBLINGS,
         "PLACEMENT_CREATOR_CORROBORATION": PLACEMENT_CREATOR_CORROBORATION,
-        "PLACEMENT_SPLIT_CONTAINERS": list(PLACEMENT_SPLIT_CONTAINERS),
         "PLACEMENT_SCAN_DEPTH": PLACEMENT_SCAN_DEPTH,
         # There is deliberately no MAKER_CANONICAL / SYSTEM_NAMES / SYSTEM_MAKER key
         # here any more: those were one library's contents and are now that library's
@@ -9144,6 +9227,8 @@ def placement_diff(before: dict, after: dict) -> dict:
             "versions": artifact.get("versions"),
             "placement_rule_set": artifact.get("placement_rule_set"),
             "rule_set": artifact.get("rule_set"),
+            "import_area": artifact.get("import_area"),
+            "split_containers": artifact.get("split_containers"),
         }
 
     before_rows = index(before)

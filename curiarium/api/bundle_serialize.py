@@ -155,25 +155,41 @@ def _empty_database_note(path: str) -> str:
     )
 
 
-def serialise_report(root, *, limit=None, command=None, database_path=None) -> dict:
+def serialise_report(root, *, limit=None, command=None, database_path=None, import_area=None) -> dict:
     """Build one artifact for ``root``: the report, its rule set, and its refusals.
 
     ``database_path`` is the database the caller actually pointed at. The CLI
     copies a sqlite file to a temp directory before the app imports, so
     ``db.DB_URL`` would otherwise record a path that is deleted when the tool
     exits; the caller passes the real source instead.
+
+    ``import_area`` overrides the library's configured import area folder name for
+    THIS run (``None`` reads the stored setting; ``""`` switches the concept off).
+    It is resolved BEFORE the walk and threaded into ``build_report_live`` so an
+    explicit override changes the rows and refusals too, not only the artifact's
+    own ``library.import_area`` field.
     """
     import bundle_service
+    import curator_areas
     import db
     import proposal_engine
+    import settings_service
 
+    area_name = (
+        settings_service.validate_import_area(import_area)
+        if import_area is not None
+        else settings_service.get_import_area()
+    )
     root = Path(root)
     previous = bundle_service.STORAGE
     bundle_service.STORAGE = root
     try:
         # The artifact is a MEASUREMENT, not a cache read: it must reflect the
         # tree and the rule tables as they are at this instant (Mf-nogz).
-        report = bundle_service.build_report_live(limit=limit or bundle_service.MAX_SCAN_ENTRIES)
+        report = bundle_service.build_report_live(
+            limit=limit or bundle_service.MAX_SCAN_ENTRIES,
+            import_area=area_name,
+        )
     finally:
         bundle_service.STORAGE = previous
 
@@ -183,8 +199,26 @@ def serialise_report(root, *, limit=None, command=None, database_path=None) -> d
     asset_count = None if empty_copy else assets
     project_count = None if empty_copy else projects
 
-    import_area = "import" if (root / "import").is_dir() else None
-    area = root / import_area if import_area else root
+    # The on-disk spelling of the configured area, matched with the SAME
+    # normalisation the walk uses (`curator_areas.area_key`). An empty key (the
+    # concept off) never matches, so a whitespace-only folder name cannot stand in
+    # for it. `present` is what `library.import_area` and the `dirs_not_offered`
+    # prefix use, so a setting `"Inbox"` and an on-disk `inbox/` agree.
+    present = None
+    area_key = curator_areas.area_key(area_name)
+    if area_key:
+        try:
+            with os.scandir(root) as entries:
+                matches = sorted(
+                    entry.name
+                    for entry in entries
+                    if entry.is_dir(follow_symlinks=False)
+                    and curator_areas.area_key(entry.name) == area_key
+                )
+        except OSError:
+            matches = []
+        present = matches[0] if matches else None
+    area = root / present if present else root
     area_dirs, area_zips = _immediate_children(area)
 
     rows = []
@@ -222,7 +256,7 @@ def serialise_report(root, *, limit=None, command=None, database_path=None) -> d
     offered = {row["rel_path"] for row in rows}
     dirs_not_offered = []
     for name in area_dirs:
-        rel_path = f"{import_area}/{name}" if import_area else name
+        rel_path = f"{present}/{name}" if present else name
         if rel_path in offered:
             continue
         dirs_not_offered.append({"rel_path": rel_path, "rule": ledger.get(rel_path, "unclassified")})
@@ -251,7 +285,7 @@ def serialise_report(root, *, limit=None, command=None, database_path=None) -> d
         },
         "library": {
             "storage_root": str(root),
-            "import_area": import_area,
+            "import_area": present,
             "assets": {"total": asset_count, "unfiled": None, "missing": None},
             "projects": project_count,
             "import_dirs": len(area_dirs),
@@ -542,6 +576,15 @@ def main(argv=None) -> int:
     parser.add_argument("--out", help="artifact path to write")
     parser.add_argument("--diff", nargs=2, metavar=("OLD", "NEW"), help="compare two artifacts")
     parser.add_argument("--limit", type=int, default=None, help="row limit (default: the whole walk)")
+    parser.add_argument(
+        "--import-area",
+        metavar="NAME",
+        default=None,
+        help=(
+            "the per-library import area folder name (one folder at the library root; "
+            "empty disables the concept; default: the stored setting, else 'import')"
+        ),
+    )
     args = parser.parse_args(argv)
 
     if args.diff:
@@ -555,6 +598,21 @@ def main(argv=None) -> int:
         parser.error(
             "--db is required: no repository root, and so no default curiarium.db, was found above this module"
         )
+
+    # Validate an explicit flag BEFORE the temp workdir/DB copy. `proposal_engine`
+    # and `curator_areas` are APP-FREE, so they are safe to import before the app's
+    # paths are bound; `settings_service` is not.
+    if args.import_area is not None:
+        import curator_areas
+        import proposal_engine
+
+        try:
+            curator_areas.validate_import_area(
+                args.import_area,
+                proposal_engine.MAKER_APP_OWNED | proposal_engine.MAKER_LEGACY_APP_BUCKETS,
+            )
+        except ValueError as error:
+            parser.error(str(error))
 
     # The app binds its paths at IMPORT time, so the temp environment has to be in
     # place before bundle_service (or db) is imported - which is what this tool
@@ -575,6 +633,7 @@ def main(argv=None) -> int:
         limit=args.limit,
         command=[sys.executable, *sys.argv],
         database_path=args.db,
+        import_area=args.import_area,
     )
     write_artifact(artifact, args.out)
     print(args.out)

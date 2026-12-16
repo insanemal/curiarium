@@ -7,7 +7,7 @@ rows witness it, WHERE the evidence came from, and what confirming it would chan
 vocabulary that is never persisted and never handed to the pass.
 """
 
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
@@ -347,12 +347,16 @@ class CuratorSignpostsOut(CuratorSignpostsIn):
 
 
 class CuratorTunablesIn(BaseModel):
-  """The five placement tunables, all required: a save replaces the whole set.
+  """The five required placement numbers plus the optional settings beside them.
 
-  `placement_container_min_children` (`Mf-y6hs`) is the fifth and a required field like
-  the other four, because a save replaces the whole numeric set - a four-field payload
-  from an older client is refused rather than silently leaving the container floor at
-  its stored value while the operator thinks they saved it.
+  A save replaces the whole numeric set: `placement_container_min_children`
+  (`Mf-y6hs`) is the fifth and a required field like the other four, because a
+  four-field payload from an older client is refused rather than silently leaving the
+  container floor at its stored value while the operator thinks they saved it.
+
+  `signposts` and `import_area` are OPTIONAL: omitted leaves the stored value alone;
+  `import_area: ""` disables the concept, and a non-empty value is validated in
+  `settings_service` (a bad folder name becomes a 422).
   """
 
   placement_min_siblings: int = Field(ge=1)
@@ -361,12 +365,19 @@ class CuratorTunablesIn(BaseModel):
   placement_maker_pdf_pages: int = Field(ge=1)
   placement_container_min_children: int = Field(ge=2, le=100)
   signposts: Optional[CuratorSignpostsIn] = None
+  import_area: Optional[str] = None
 
 
 class CuratorTunablesOut(CuratorTunablesIn):
-  """Each value, the default this build ships, and the evidence beside it."""
+  """Each value, the default this build ships, and the evidence beside it.
 
-  defaults: Dict[str, float] = {}
+  `import_area` is overridden as a required string: GET always reports the EFFECTIVE
+  folder name (`""` when the concept is off), never null. `defaults` is widened to
+  `Any` because it carries the folder-name default beside the numeric ones.
+  """
+
+  import_area: str
+  defaults: Dict[str, Any] = {}
   evidence: Dict[str, str] = {}
   signposts: CuratorSignpostsOut
   signpost_defaults: CuratorSignpostsOut

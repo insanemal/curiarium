@@ -10,6 +10,7 @@ container of five child folders is admitted at a container floor of 5).
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -17,21 +18,26 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlmodel import Session
 
+import curator_cache
 import db
 import library_scan
 import main
 import proposal_engine
 import settings_service
+import vocabulary_service
 from db import engine
 from migrations import run_migrations
+from schemas.vocabulary import CuratorTunablesIn, CuratorTunablesOut
 
-DEFAULTS = {
+# The five required numeric fields: a legacy five-field save still omits import_area.
+FIVE = {
     "placement_min_siblings": 3,
     "placement_creator_corroboration": 3,
     "proposal_dominance_threshold": 0.75,
     "placement_maker_pdf_pages": 48,
     "placement_container_min_children": 5,
 }
+DEFAULTS = {**FIVE, "import_area": "import"}
 
 
 @pytest.fixture()
@@ -46,6 +52,8 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             text("DELETE FROM appconfig WHERE key LIKE 'curator.%'")
         )
         session.commit()
+    curator_cache.invalidate_vocab_revision()
+    vocabulary_service.invalidate_current()
     with TestClient(main.app) as test_client:
         yield test_client
     with Session(engine) as session:
@@ -53,6 +61,8 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             text("DELETE FROM appconfig WHERE key LIKE 'curator.%'")
         )
         session.commit()
+    curator_cache.invalidate_vocab_revision()
+    vocabulary_service.invalidate_current()
 
 
 def admin_headers(client: TestClient) -> dict:
@@ -87,6 +97,12 @@ def test_the_defaults_are_the_defaults_and_each_carries_its_evidence(
     assert "5" in body["evidence"]["placement_container_min_children"], (
         "the container floor states the measured 5, which is why the default is 5"
     )
+    assert body["import_area"] == "import"
+    assert body["defaults"]["import_area"] == "import"
+    assert (
+        "Import area — downloads you drop here are triaged, not treated as a project or a maker"
+        in body["evidence"]["import_area"]
+    )
 
 
 def test_a_save_round_trips_and_is_audited(client: TestClient) -> None:
@@ -114,6 +130,10 @@ def test_a_save_round_trips_and_is_audited(client: TestClient) -> None:
             {"action": "settings.curator.update"},
         ).fetchall()
     assert rows, "a tunables save is an audited settings write"
+    detail = json.loads(rows[0][0])
+    assert set(detail) == {"from", "to"}
+    assert set(detail["from"]) == set(FIVE)
+    assert set(detail["to"]) == set(FIVE)
 
 
 @pytest.mark.parametrize(
@@ -295,8 +315,6 @@ def test_the_container_floor_is_a_setting_and_five_children_are_admitted_at_five
     assert response.json()["placement_container_min_children"] == 6
 
     with Session(engine) as session:
-        import vocabulary_service
-
         tunables = vocabulary_service.tunables(session)
     assert tunables.container_min_children == 6
     at_six = proposal_engine.maker_vocabulary(
@@ -305,3 +323,166 @@ def test_the_container_floor_is_a_setting_and_five_children_are_admitted_at_five
     assert "sablebridge works" not in at_six["suggestions"], (
         "five children are below a floor of six"
     )
+
+
+# --- Mf-10ov: the per-library import area ---------------------------------
+
+
+def test_a_five_field_legacy_save_leaves_the_import_area_unchanged(
+    client: TestClient,
+) -> None:
+    """A five-field POST is still valid and does not clear or move `import_area`.
+
+    Mutation: make `import_area` required (a five-field legacy client 422s) or give it
+    a default that overwrites the stored value on omission.
+    """
+    headers = admin_headers(client)
+    stored = client.post(
+        "/settings/curator", json={**FIVE, "import_area": "inbox"}, headers=headers
+    )
+    assert stored.status_code == 200, stored.text
+    assert stored.json()["import_area"] == "inbox"
+
+    legacy = client.post("/settings/curator", json=FIVE, headers=headers)
+    assert legacy.status_code == 200, legacy.text
+    assert legacy.json()["import_area"] == "inbox", "omission leaves the stored area alone"
+    assert client.get("/settings/curator", headers=headers).json()["import_area"] == "inbox"
+
+
+def test_an_import_area_save_round_trips_and_audits_exact_keys(
+    client: TestClient,
+) -> None:
+    """The round trip, the empty-off value and the record's exact key sets.
+
+    Mutation: audit `body.model_dump()` and a five-field save records `import_area:
+    null` (or `signposts: null`), which is a change nobody made.
+    """
+    headers = admin_headers(client)
+    saved = client.post(
+        "/settings/curator",
+        json={**FIVE, "import_area": "inbox"},
+        headers=headers,
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["import_area"] == "inbox"
+
+    with Session(engine) as session:
+        row = session.execute(
+            text(
+                "SELECT detail_json FROM audit_events WHERE action = :action "
+                "ORDER BY created_at DESC"
+            ),
+            {"action": "settings.curator.update"},
+        ).fetchone()
+    detail = json.loads(row[0])
+    assert set(detail["from"]) == set(FIVE) | {"import_area"}
+    assert set(detail["to"]) == set(FIVE) | {"import_area"}
+    assert detail["from"]["import_area"] == "import"
+    assert detail["to"]["import_area"] == "inbox"
+
+    with_signposts = client.post(
+        "/settings/curator",
+        json={**FIVE, "signposts": {"words": ["werkstatt"], "anti_words": []}},
+        headers=headers,
+    )
+    assert with_signposts.status_code == 200, with_signposts.text
+    with Session(engine) as session:
+        row = session.execute(
+            text(
+                "SELECT detail_json FROM audit_events WHERE action = :action "
+                "ORDER BY created_at DESC"
+            ),
+            {"action": "settings.curator.update"},
+        ).fetchone()
+    detail = json.loads(row[0])
+    assert set(detail["from"]) == set(FIVE) | {"signposts"}
+    assert set(detail["to"]) == set(FIVE) | {"signposts"}
+    assert "import_area" not in detail["to"], "omitted import_area is not audited"
+    assert detail["to"]["signposts"] == {"words": ["werkstatt"], "anti_words": []}
+
+    disabled = client.post(
+        "/settings/curator", json={**FIVE, "import_area": ""}, headers=headers
+    )
+    assert disabled.status_code == 200, disabled.text
+    assert disabled.json()["import_area"] == ""
+    assert client.get("/settings/curator", headers=headers).json()["import_area"] == ""
+
+
+def test_import_area_validation_refuses_every_bad_value(
+    client: TestClient,
+) -> None:
+    """AC-2: one folder NAME at the library root; `""` is the one empty value.
+
+    Mutation: compare reserved names case-sensitively (`UNSORTED` slips through) or
+    fold punctuation like `_vendor_key` (`unsorted!` gets refused), or allow a slash
+    and a consumer silently ignores a nested area.
+    """
+    headers = admin_headers(client)
+    bad_values = [
+        "/", "\\", "a/b", "inbox/", "/inbox", " inbox", "inbox ",
+        ".", "..", ".inbox", "in\nbox", "a\x00b", "x" * 256, "é" * 128,
+        "thumbs", ".incoming", ".trash", "recovered", ".snapshots",
+        "bundles", "_source", "unsorted", "UNSORTED",
+    ]
+    for value in bad_values:
+        response = client.post(
+            "/settings/curator", json={**FIVE, "import_area": value}, headers=headers
+        )
+        assert response.status_code == 422, (value, response.text)
+        with pytest.raises(ValueError):
+            settings_service.validate_import_area(value)
+        with pytest.raises(ValueError):
+            settings_service.set_import_area(value)
+        with pytest.raises(ValueError):
+            settings_service.set_curator_tunables({**FIVE, "import_area": value})
+
+    # `unsorted!` is a NAME, not the reserved `unsorted`: comparison is by area_key.
+    allowed = settings_service.set_import_area("unsorted!")
+    assert allowed == "unsorted!"
+    assert settings_service.get_import_area() == "unsorted!"
+
+
+def test_set_curator_tunables_validates_the_import_area_before_any_write(
+    client: TestClient,
+) -> None:
+    """Oracle note 3: a bad import area must not partially mutate the five numbers.
+
+    Mutation: validate `import_area` after the numeric `set_setting` loop and a direct
+    service call leaves the numbers moved while the request answers 422.
+    """
+    settings_service.set_curator_tunables(dict(FIVE))
+    before = settings_service.get_curator_tunables()
+    changed = {
+        "placement_min_siblings": 4,
+        "placement_creator_corroboration": 5,
+        "proposal_dominance_threshold": 0.6,
+        "placement_maker_pdf_pages": 12,
+        "placement_container_min_children": 7,
+        "import_area": "a/b",
+    }
+    with pytest.raises(ValueError):
+        settings_service.set_curator_tunables(changed)
+    assert settings_service.get_curator_tunables() == before, "no partial mutation"
+
+
+def test_get_import_area_tolerates_absent_and_bad_rows(client: TestClient) -> None:
+    """A hand-edited bad row never breaks a pass: fall back to the shipped default.
+
+    Mutation: raise on an invalid stored row and one edited database stops every
+    Curator pass; treat stored `""` as absent and the operator cannot disable it.
+    """
+    assert settings_service.get_import_area() == "import"
+    settings_service.set_setting(settings_service.CURATOR_IMPORT_AREA_KEY, "a/b")
+    assert settings_service.get_import_area() == "import"
+    settings_service.set_setting(settings_service.CURATOR_IMPORT_AREA_KEY, "")
+    assert settings_service.get_import_area() == ""
+
+
+def test_the_import_area_is_optional_in_and_required_out() -> None:
+    """The API contract without touching test_openapi_contract.py.
+
+    GET always reports the effective folder name (never null); POST omits it to leave
+    the stored value alone.
+    """
+    assert "import_area" not in CuratorTunablesIn.model_json_schema().get("required", [])
+    assert "import_area" in CuratorTunablesOut.model_json_schema().get("required", [])

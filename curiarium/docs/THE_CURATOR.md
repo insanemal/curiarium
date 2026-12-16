@@ -222,7 +222,10 @@ measured five. It is QUEUE-ONLY: it changes the next suggest/rebuild queue and m
 no stamp — it is deliberately absent from `placement_tables()`, `rule_set_tables()`,
 `curator_surface()`, `doc_reader_surface()` and `_revision_payload()`, so
 `vocab_revision` and `maker_revision_number()` do not move when it is edited, and the
-decide-time numbers stay at three.
+decide-time numbers stay at three. The import area below is the opposite KIND of
+per-library value: it changes the walk and placement's pile treatment, so it IS in
+`_revision_payload()` and an edit to it moves `vocab_revision` (a queue-only knob
+moves nothing; a decision input must).
 
 **The app's own areas and one legacy bucket are refused by the QUEUE only, so
 `import` stays coverable.** `proposal_engine.MAKER_APP_OWNED` is a casefolded,
@@ -360,7 +363,25 @@ listed in [architecture/CONFIGURATION.md](architecture/CONFIGURATION.md). There 
 FIVE tunables: three decide-time numbers (`min_siblings`, `creator_corroboration`,
 `dominance_threshold`), one evidence-time cap (`maker_pdf_pages`), and the
 QUEUE-ONLY container floor `container_min_children` (`Mf-y6hs`), which changes the
-next suggest/rebuild queue and nothing already placed.
+next suggest/rebuild queue and nothing already placed. Beside those five numbers is
+the per-library import area folder name (`Mf-10ov`): key `curator.import_area`,
+default `import`, `""` off, ONE folder name at the library root (nesting is refused),
+and NOT an env var — a per-library value like the vocabulary, edited in
+Settings → Curator or `POST /settings/curator`. It is deliberately absent from
+`placement_tables()`/`rule_set_tables()`/`curator_surface()`/`doc_reader_surface()`, and
+PRESENT in `_revision_payload()` so a change to it moves `vocab_revision`.
+
+**The import area is transparent to the queue walk and a pile to placement.** One
+setting, two consequences in two subsystems: the configured folder is transparent to
+the bundle queue walk — never a row itself, its children walked normally — and
+placement treats it as a pile/split container, never a maker (split-container
+precedence over system/vendor, skipped as ancestor evidence for a row beneath it,
+and the note `'<parent>' is a split container, not a maker`). The refusal the queue
+records follows the folder's shape: a LEAF transparent folder (no offered children)
+reads `import-area`, while one with offered children reads `container-rule` by the
+existing ancestor precedence in both the live and the cached ledger. With the default
+`import` the behaviour is unchanged; with a renamed area the old `import` folder
+becomes ordinary, and with `""` no folder is special.
 
 ## What it will never do
 
@@ -439,8 +460,8 @@ holds only while all four still hold, and each one keys on something different:
 
 | stamp | what it keys on | which writer moves it |
 | --- | --- | --- |
-| `impact_vocab_revision` | the maker revision, `maker_revision_number()` — a sha256 over every `maker` row plus the three decide-time tunables (`min_siblings`, `creator_corroboration`, `dominance_threshold`), which move `maker_vocabulary`'s promotion floor and the dominance/sibling rules | any maker write — a confirm, rename, merge, split, reject, add, undo, or a suggestion run that adds a row — and an edit to those three tunables |
-| `impact_system_vocab_revision` | the system revision, `system_revision_number()` — a **separate** key, because `load()` builds makers, aliases, rejected names and `system_makers` from BOTH tables, and a system's spelling or `maker_id` moves `_system_key`, `_nearest_system` and the system-default maker claim | any `system` write |
+| `impact_vocab_revision` | the maker revision, `maker_revision_number()` — a sha256 over every `maker` row plus the three decide-time tunables (`min_siblings`, `creator_corroboration`, `dominance_threshold`) and the per-library import area folder name (`curator.import_area`), a per-library DECISION input, NOT queue-only like the container floor: they move `maker_vocabulary`'s promotion floor, the dominance/sibling rules and the walk/placement pile treatment | any maker write — a confirm, rename, merge, split, reject, add, undo, or a suggestion run that adds a row — and an edit to those three tunables or the import area |
+| `impact_system_vocab_revision` | the system revision, `system_revision_number()` — a **separate** key, because `load()` builds makers, aliases, rejected names and `system_makers` from BOTH tables, and a system's spelling or `maker_id` moves `_system_key`, `_nearest_system` and the system-default maker claim; its payload folds the same decide-time tunables and import area | any `system` write, and an edit to the three decide-time tunables or the import area |
 | `impact_rule_stamp` | `f"{CURATOR_VERSION}:{PLACEMENT_RULE_SET_STAMP}"` | an engine or rule change: identical facts re-decided by different rules, which no revision covers |
 | `impact_facts_fingerprint` | a sha256 over the sorted `(path, decision_digest)` pairs of every `curator_measure` row with `decision_json NOT NULL` — exactly the set the run reads | any measurement: a pass that measures, re-decides or prunes a cached row |
 
@@ -452,7 +473,16 @@ decision. `placement_maker_pdf_pages` is out because it is evidence-time — it 
 what a pass READS, and the impact answer is computed from facts already read. The
 container floor `placement_container_min_children` is out for the same reason the
 signpost lexicon is (`Mf-y6hs`): it shapes the next suggest/rebuild queue and no
-placement decision, so it enters no stamp and no `revision()`.
+placement decision, so it enters no stamp and no `revision()`. The import area
+`curator.import_area` is IN by contrast: it is a per-library decision input that
+changes the walk and placement's evidence/pile treatment, so an edit to it moves both
+revisions and every stamp that folds them. An edit to the import area moves BOTH
+`vocab_revision` and `system_vocab_revision`; freshness checks `curator_version`, then
+`rule_set_stamp`, then `vocab_revision` before `system_vocab_revision`, so a plain
+setting change reports `STALE_VOCAB` (and the 6.38.0 upgrade, bumping
+`CURATOR_VERSION` 6 → 7, reports `STALE_CURATOR` first). Stored impact numbers are
+untouched and marked stale until recomputed; facts-None stubs are re-measured rather
+than re-decided.
 
 **These four stamps do not move when the queue's vocabulary widens, but the queue's
 own stamp does.** The signpost lexicon is out of the four for the reason above, and
@@ -596,8 +626,14 @@ The read-only CLI `curiarium/scripts/propose_import.py` is a power tool for
 measuring the rules against your own mount rather than taking this page's word for
 them. It takes `--root`, `--only`, `--top`, `--json`, `--facts`, `--explain`,
 `--projects`, `--archives`, `--labels`, `--validate`, `--max-children`,
-`--placement`, `--diff`, `--split` and `--vocabulary`; `--diff` requires
-`--placement`, because comparing a placement artefact to nothing is not a question.
+`--placement`, `--diff`, `--split`, `--import-area` and `--vocabulary`; `--diff`
+requires `--placement`, because comparing a placement artefact to nothing is not a
+question. `--import-area NAME` selects the configured import area folder name — one
+folder name at the library root, `""` disables the concept, and an invalid name exits
+2; `--split` lists containers whose children are projects and its default is the
+configured area. The flag is on all three offline CLIs (`propose_import.py`,
+`suggest_vocabulary.py` and `bundle_serialize.py`), and the precedence is flag >
+stored setting > shipped default `import`.
 
 It is safe on a live mount because it has no write path by construction: no rename,
 no link, no unlink, no mkdir and no write-file. It opens directories for reading,

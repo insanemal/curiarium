@@ -143,13 +143,14 @@ def get_storage_capabilities(_: Optional[AuthContext] = Depends(require_read)):
 
 @router.get("/settings/curator", response_model=CuratorTunablesOut)
 def get_curator_settings(_: Optional[AuthContext] = Depends(require_admin)):
-    """The five placement tunables, each with its DEFAULT and the evidence beside it.
+    """The placement tunables and the import area, each with its DEFAULT and evidence.
 
     Defaults, not laws: the sibling floor, the creator floor, the dominance ratio, the
     maker page cap and the container child-folder floor were measured on real mounts, so
     every library may move them. The evidence sentence is served rather than written in
     the component so a change to what the number DOES changes the sentence in the same
-    place.
+    place. The per-library import area folder name (`import_area`) rides beside them
+    with the same evidence sentence; an empty string turns the concept off.
 
     The body also carries the operator's two signpost word lists under `signposts`, and
     the built-ins this build ships under `signpost_defaults`, so the screen can show
@@ -164,7 +165,7 @@ def update_curator_settings(
     request: Request,
     context: Optional[AuthContext] = Depends(require_admin),
 ):
-    """Store the five tunables, and optionally the signpost vocabulary, then invalidate.
+    """Store the five tunables, optional signposts and import area, then invalidate.
 
     The three decide-time numbers ride `vocab_revision`, so saving one re-decides
     every cached row and opens no archive. The page cap is evidence-time: raising it
@@ -174,13 +175,32 @@ def update_curator_settings(
     is not a `vocab_revision` reason either - saving it leaves every cached decision
     where it is.
 
+    `import_area` (`Mf-10ov`) is a per-library folder setting that changes both the
+    bundle walk and placement's evidence/pile treatment, so it rides `vocab_revision`
+    too: a change re-decides every cached row. It is optional like `signposts`, so a
+    five-field save leaves the stored area alone; `""` turns the concept off.
+
     A signpost save re-ranks and re-annotates the queue, but it re-decides NOTHING: it
     is deliberately not a `vocab_revision` reason, moves no row and opens no archive.
     `signposts` is optional, so a save that omits it leaves the stored lists alone.
     """
     import curator_cache
+    import vocabulary_service
 
-    values = body.model_dump()
+    # Explicit values, never `body.model_dump()`: the audit row records exactly the
+    # keys this request supplied (the five numbers always, signposts and import_area
+    # only when present) and the same key set on both sides of the change.
+    values: dict = {
+        "placement_min_siblings": body.placement_min_siblings,
+        "placement_creator_corroboration": body.placement_creator_corroboration,
+        "proposal_dominance_threshold": body.proposal_dominance_threshold,
+        "placement_maker_pdf_pages": body.placement_maker_pdf_pages,
+        "placement_container_min_children": body.placement_container_min_children,
+    }
+    if body.signposts is not None:
+        values["signposts"] = body.signposts.model_dump()
+    if body.import_area is not None:
+        values["import_area"] = body.import_area
     with Session(engine) as s:
         previous = curator_tunables_out()
         try:
@@ -198,4 +218,5 @@ def update_curator_settings(
         )
         s.commit()
     curator_cache.invalidate_vocab_revision()
+    vocabulary_service.invalidate_current()
     return curator_tunables_out()

@@ -28,13 +28,18 @@ from pathlib import Path
 from typing import Dict, Mapping
 
 import pytest
+from sqlalchemy import text
+from sqlmodel import Session
 
 import bundle_serialize
 import bundle_service
+import curator_cache
 import curator_pass
 import main
 import proposal_engine
 import routers
+import settings_service
+import vocabulary_service
 from db import engine
 from migrations import run_migrations
 
@@ -70,6 +75,26 @@ def write_zip(path: Path, entries: Mapping[str, bytes]) -> None:
 def trio() -> Dict[str, bytes]:
     """The R3 shape: one model, one image, one text."""
     return {"a.stl": b"solid a\n", "b.png": b"png", "c.txt": b"notes\n"}
+
+
+@pytest.fixture(autouse=True)
+def clear_import_area():
+    """Keep `curator.import_area` out of every other test's corpus."""
+
+    def _delete() -> None:
+        with Session(engine) as session:
+            session.execute(
+                text("DELETE FROM appconfig WHERE key = :key"),
+                {"key": settings_service.CURATOR_IMPORT_AREA_KEY},
+            )
+            session.commit()
+        curator_cache.invalidate_vocab_revision()
+        vocabulary_service.invalidate_current()
+
+    run_migrations(engine)
+    _delete()
+    yield
+    _delete()
 
 
 @pytest.fixture
@@ -714,3 +739,144 @@ def test_the_cli_needs_no_repository_root_to_serialise_or_diff(
     assert written["build_dirty"] is False
     assert written["rows"], "the CLI must still serialise a corpus without a repository"
     assert written["offered_keys"] == [row["rel_path"] for row in written["rows"]]
+
+
+# --- Mf-10ov: the per-library import area, in the artifact ------------------
+
+def add_inbox_area(root: Path) -> None:
+    """An on-disk `inbox/` area holding one offered bundle and one refused folder."""
+    write_file(root / "inbox" / "Trio" / "a.stl", b"solid\n")
+    write_file(root / "inbox" / "Trio" / "b.png", b"png")
+    write_text(root / "inbox" / "Trio" / "c.txt", "notes\n")
+    write_file(root / "inbox" / "loose" / "notes.gcode", b"G1\n")
+
+
+def _store_area(value: str) -> None:
+    settings_service.set_import_area(value)
+    curator_cache.invalidate_vocab_revision()
+    vocabulary_service.invalidate_current()
+
+
+def test_the_stored_import_area_renames_the_walk_and_the_report(storage: Path) -> None:
+    """Setting `inbox`: library.import_area, the inbox prefix and the rows all follow.
+
+    Mutation: report the setting without threading it into `build_report_live` and the
+    artifact's own field says `inbox` while the rows are still the `import` walk.
+    """
+    add_inbox_area(storage)
+    _store_area("inbox")
+
+    artifact = bundle_serialize.serialise_report(storage)
+    assert artifact["library"]["import_area"] == "inbox"
+    rows = {row["rel_path"] for row in artifact["rows"]}
+    refused = {item["rel_path"]: item["rule"] for item in artifact["refused"]}
+    assert "inbox" not in rows, "the transparent area is never a row"
+    assert "inbox/Trio" in rows, "its children are read normally"
+    assert "inbox" in refused and refused["inbox"] == bundle_service.REFUSAL_CONTAINER
+    assert "import" in rows | set(refused), "import/ is now an ordinary folder"
+    assert refused.get("import") != bundle_service.REFUSAL_IMPORT_AREA
+    assert artifact["dirs_not_offered"], "the refused area child must be listed"
+    assert all(
+        item["rel_path"].startswith("inbox/") for item in artifact["dirs_not_offered"]
+    ), artifact["dirs_not_offered"]
+    assert any(item["rel_path"] == "inbox/loose" for item in artifact["dirs_not_offered"])
+
+
+def test_an_empty_stored_import_area_turns_the_report_off(storage: Path) -> None:
+    """Setting `""`: no on-disk match, `library.import_area` is None, inbox is ordinary.
+
+    Mutation: treat `""` as unset and fall back to `import`, or let an empty key match
+    a whitespace folder.
+    """
+    add_inbox_area(storage)
+    _store_area("")
+
+    artifact = bundle_serialize.serialise_report(storage)
+    assert artifact["library"]["import_area"] is None
+    rows = {row["rel_path"] for row in artifact["rows"]}
+    refused = {item["rel_path"]: item["rule"] for item in artifact["refused"]}
+    assert "inbox" in rows | set(refused), "inbox/ is ordinary when the concept is off"
+    assert refused.get("inbox") != bundle_service.REFUSAL_IMPORT_AREA
+    assert "import" in rows | set(refused), "import/ is ordinary too"
+    assert refused.get("import") != bundle_service.REFUSAL_IMPORT_AREA
+    assert not any(
+        item["rel_path"].startswith("inbox/") for item in artifact["dirs_not_offered"]
+    ), "with the concept off there is no area prefix"
+
+
+def test_an_explicit_import_area_override_changes_the_walk_too(storage: Path) -> None:
+    """`serialise_report(..., import_area="inbox")` changes rows/refusals, not just a field.
+
+    Mutation: resolve the override only for `library.import_area` and pass `None`
+    into the walk, so the report claims one area while the rows are another's.
+    """
+    add_inbox_area(storage)
+    artifact = bundle_serialize.serialise_report(storage, import_area="inbox")
+    assert artifact["library"]["import_area"] == "inbox"
+    rows = {row["rel_path"] for row in artifact["rows"]}
+    assert "inbox" not in rows
+    assert "inbox/Trio" in rows
+    assert all(
+        item["rel_path"].startswith("inbox/") for item in artifact["dirs_not_offered"]
+    )
+
+
+def test_a_capitalised_setting_reports_the_on_disk_spelling(storage: Path) -> None:
+    """Setting `"Inbox"` matches on-disk `inbox/` and reports the on-disk spelling.
+
+    Mutation: compare the folder name case-sensitively and nothing matches, so the
+    report says `None` and no prefix; report the setting instead of the folder and the
+    prefix is `Inbox/` although the folder on disk is `inbox/`.
+    """
+    add_inbox_area(storage)
+    _store_area("Inbox")
+
+    artifact = bundle_serialize.serialise_report(storage)
+    assert artifact["library"]["import_area"] == "inbox"
+    rows = {row["rel_path"] for row in artifact["rows"]}
+    assert "inbox/Trio" in rows
+    assert any(
+        item["rel_path"].startswith("inbox/") for item in artifact["dirs_not_offered"]
+    )
+
+
+def test_the_cli_import_area_flag_changes_the_artifact_and_invalid_exits_two(
+    tmp_path: Path,
+    storage: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """`--import-area` is threaded into the artifact; a bad name is a usage error.
+
+    Mutation: validate nothing and `a/b` walks/copies before failing; ignore the flag
+    and the artifact still reports the default area.
+    """
+    add_inbox_area(storage)
+    db_file = tmp_path / "empty.sqlite"
+    db_file.write_bytes(b"")
+    out_path = tmp_path / "inbox.json"
+    bad_path = tmp_path / "bad.json"
+
+    with pytest.MonkeyPatch.context() as patched:
+        preserve_environment(patched)
+        assert bundle_serialize.main([
+            "--root", str(storage),
+            "--out", str(out_path),
+            "--db", str(db_file),
+            "--import-area", "inbox",
+        ]) == 0
+        written = bundle_serialize.load_artifact(out_path)
+        assert written["library"]["import_area"] == "inbox"
+        assert "inbox/Trio" in {row["rel_path"] for row in written["rows"]}
+
+        with pytest.raises(SystemExit) as exit_info:
+            bundle_serialize.main([
+                "--root", str(storage),
+                "--out", str(bad_path),
+                "--db", str(db_file),
+                "--import-area", "a/b",
+            ])
+        assert exit_info.value.code == 2
+        assert not bad_path.exists(), "a refused run writes no artifact"
+        err = capsys.readouterr().err
+        assert "import area" in err
+        assert "single folder name" in err

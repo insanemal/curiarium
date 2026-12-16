@@ -44,6 +44,7 @@ import audit
 import bundle_drift
 import bundle_enrich
 import bundle_service
+import curator_cache
 import curator_pass
 import db
 import file_utils
@@ -56,6 +57,7 @@ import project_create_service
 import project_service
 import proposal_engine
 import settings_service
+import vocabulary_service
 import zip_service
 from db import engine
 from migrations import run_migrations
@@ -166,6 +168,31 @@ def isolated_storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
             if folder.id not in folders_before:
                 session.delete(folder)
         session.commit()
+
+
+@pytest.fixture(autouse=True)
+def clear_import_area(isolated_storage: Path):
+    """No test leaks `curator.import_area` into the next test's `import/` fixtures.
+
+    The shared database outlives each test; a leaked area would make every later
+    test see `import/` as an ordinary folder instead of the transparent drop zone.
+    Depends on `isolated_storage` so the migrations have created `appconfig` first.
+    """
+    from sqlalchemy import text
+
+    def _delete() -> None:
+        with Session(engine) as session:
+            session.execute(
+                text("DELETE FROM appconfig WHERE key = :key"),
+                {"key": settings_service.CURATOR_IMPORT_AREA_KEY},
+            )
+            session.commit()
+        curator_cache.invalidate_vocab_revision()
+        vocabulary_service.invalidate_current()
+
+    _delete()
+    yield
+    _delete()
 
 
 @pytest.fixture
@@ -9740,3 +9767,198 @@ def test_service_the_report_reads_no_asset_or_project_sql_per_candidate(
 
     assert served == baseline, "the same rows, the same counts, the same dedupe answers"
     assert served[MOAI][1] == project_id, "the marker answer came from the index, not a Project walk"
+
+
+# --- Mf-10ov: the per-library import area, through the queue ----------------
+
+def _store_import_area(value: str) -> None:
+    """Set `curator.import_area` and clear the memos a request writer clears."""
+    settings_service.set_import_area(value)
+    curator_cache.invalidate_vocab_revision()
+    vocabulary_service.invalidate_current()
+
+
+def _bundle_files(folder: Path) -> None:
+    """One generic bundle directly in ``folder`` (model, image, text)."""
+    write_file(folder / "part.stl", STL_BYTES)
+    write_file(folder / "cover.jpg", b"j" * 100)
+    write_text(folder / "notes.txt", "print at 0.2mm\n")
+
+
+def test_the_configured_import_area_is_transparent_and_import_is_ordinary(
+    client: TestClient, isolated_storage: Path
+) -> None:
+    """Area `inbox`: no row for it, rows for its children, and `import/` is ordinary.
+
+    Both ledgers are exercised: the live `scan_bundles()` walk and the cached
+    `/bundles/detect` report the pass produced. A folder WITH offered descendants is
+    refused `container-rule` by ancestor precedence, pinned here rather than assumed.
+
+    Mutation: leave the setting unread (both folders keep today's `import` rule) or
+    keep the hardcoded transparent set.
+    """
+    root = isolated_storage
+    generic_bundle(root / "inbox", "Child One")
+    generic_bundle(root / "inbox", "Child Two")
+    _bundle_files(root / "import")
+    _store_import_area("inbox")
+
+    live = bundle_service.scan_bundles(root)
+    live_keys = {candidate.key for candidate in live.candidates}
+    assert "inbox" not in live_keys, "the configured area is never a row"
+    assert {"inbox/Child One", "inbox/Child Two"} <= live_keys, sorted(live_keys)
+    assert "import" in live_keys, "renamed away, import/ is an ordinary bundle row"
+    live_refusals = {item.rel_path: item.rule for item in live.refusals}
+    assert live_refusals["inbox"] == bundle_service.REFUSAL_CONTAINER
+    assert live_refusals.get("import") != bundle_service.REFUSAL_IMPORT_AREA
+
+    scan()
+    headers = auth_header(client)
+    report = detect(client, headers, limit=1000)
+    keys = {row["key"] for row in report["bundles"]}
+    assert "inbox" not in keys
+    assert {"inbox/Child One", "inbox/Child Two"} <= keys, sorted(keys)
+    assert "import" in keys
+    ledger = refusal_ledger(report)
+    assert ledger["inbox"] == bundle_service.REFUSAL_CONTAINER
+    assert ledger.get("import") != bundle_service.REFUSAL_IMPORT_AREA
+
+
+def test_an_empty_import_area_leaves_the_folder_ordinary(
+    client: TestClient, isolated_storage: Path
+) -> None:
+    """Area `""` disables the concept: `inbox/` is an ordinary bundle row in both ledgers.
+
+    Mutation: treat `""` as absent and fall back to `import`, or keep the folder
+    transparent when the list is empty.
+    """
+    root = isolated_storage
+    _bundle_files(root / "inbox")
+    _store_import_area("")
+
+    live = bundle_service.scan_bundles(root)
+    live_keys = {candidate.key for candidate in live.candidates}
+    assert "inbox" in live_keys
+    live_refusals = {item.rel_path: item.rule for item in live.refusals}
+    assert live_refusals.get("inbox") != bundle_service.REFUSAL_IMPORT_AREA
+
+    scan()
+    headers = auth_header(client)
+    report = detect(client, headers, limit=1000)
+    assert "inbox" in {row["key"] for row in report["bundles"]}
+    assert refusal_ledger(report).get("inbox") != bundle_service.REFUSAL_IMPORT_AREA
+
+
+def test_scan_bundles_import_area_override_is_honoured_without_a_stored_setting(
+    isolated_storage: Path,
+) -> None:
+    """The `import_area=` argument overrides the (absent) stored setting for one walk.
+
+    Mutation: ignore the argument and read only settings, or treat `None` as `""`.
+    """
+    root = isolated_storage
+    generic_bundle(root / "inbox", "Child One")
+    _bundle_files(root / "import")
+
+    default_scan = bundle_service.scan_bundles(root)
+    default_keys = {candidate.key for candidate in default_scan.candidates}
+    assert "import" not in default_keys, "the shipped default keeps import/ transparent"
+    assert "inbox" in default_keys, "an unconfigured inbox is ordinary"
+
+    override = bundle_service.scan_bundles(root, import_area="inbox")
+    keys = {candidate.key for candidate in override.candidates}
+    assert "inbox" not in keys
+    assert "inbox/Child One" in keys
+    assert "import" in keys, "the override renames the transparent folder for this walk"
+
+
+def test_scan_bundles_import_area_override_off_beats_a_stored_area(
+    isolated_storage: Path,
+) -> None:
+    """`import_area=""` is an explicit OFF, even when `curator.import_area` is set.
+
+    Mutation: use `import_area or get_import_area()` and an explicit off-request
+    silently reads the stored folder name instead.
+    """
+    root = isolated_storage
+    generic_bundle(root / "inbox", "Child One")
+    _store_import_area("inbox")
+
+    stored = bundle_service.scan_bundles(root)
+    stored_keys = {candidate.key for candidate in stored.candidates}
+    assert "inbox" not in stored_keys
+    assert "inbox/Child One" in stored_keys
+
+    off = bundle_service.scan_bundles(root, import_area="")
+    off_keys = {candidate.key for candidate in off.candidates}
+    assert "inbox" in off_keys, "the explicit empty override turns the concept off"
+
+
+def test_a_leaf_transparent_folder_is_refused_import_area(
+    client: TestClient, isolated_storage: Path
+) -> None:
+    """Only a LEAF transparent folder (no offered descendants) gets `import-area`.
+
+    Pinned two-ledger reality: a folder with offered children is `container-rule`
+    (tested above), never `import-area`. Mutation: emit `import-area` for the folder
+    unconditionally and a folder with children would lose the ancestor reason.
+
+    Mutation: skip recording the transparent folder's reading at all and a leaf folder
+    has no named refusal.
+    """
+    root = isolated_storage
+    (root / "inbox").mkdir()
+    write_text(root / "inbox" / "notes.txt", "loose notes, no bundle\n")
+    (root / "inbox" / "Empty").mkdir()
+    _store_import_area("inbox")
+
+    live = bundle_service.scan_bundles(root)
+    live_refusals = {item.rel_path: item.rule for item in live.refusals}
+    assert live_refusals["inbox"] == bundle_service.REFUSAL_IMPORT_AREA
+    assert "inbox" not in {candidate.key for candidate in live.candidates}
+
+    scan()
+    headers = auth_header(client)
+    report = detect(client, headers, limit=1000)
+    assert refusal_ledger(report)["inbox"] == bundle_service.REFUSAL_IMPORT_AREA
+    assert "inbox" not in {row["key"] for row in report["bundles"]}
+
+
+def test_a_scoped_walk_through_the_configured_area_names_its_children(
+    isolated_storage: Path,
+) -> None:
+    """`scope="inbox"`: a qualified child `inbox/Child One` is never the area itself.
+
+    The transparent test compares the SCOPE-QUALIFIED path: inside a scoped walk the
+    child's qualified path carries a `/`, so it can never match a single-component
+    area name and the children stay rows. Mutation: compare the walk-relative name
+    only and a scoped walk would swallow its own children.
+    """
+    root = isolated_storage
+    generic_bundle(root / "inbox", "Child One")
+    generic_bundle(root / "inbox", "Child Two")
+    _store_import_area("inbox")
+
+    live = bundle_service.build_report_live(path="inbox", limit=1000)
+    keys = {row["key"] for row in live["bundles"]}
+    assert "inbox" not in keys, "the area itself is never a row, scoped or not"
+    assert {"inbox/Child One", "inbox/Child Two"} <= keys, sorted(keys)
+
+    curator_pass.run_scope("inbox", budget=curator_pass.Budget.unbounded())
+    cached = bundle_service.build_report(path="inbox", limit=1000)
+    cached_keys = {row["key"] for row in cached["bundles"]}
+    assert "inbox" not in cached_keys
+    assert {"inbox/Child One", "inbox/Child Two"} <= cached_keys, sorted(cached_keys)
+
+
+def test_the_hardcoded_import_area_constants_are_gone() -> None:
+    """AC-1: no module-level literal survives; the refusal rule name is kept.
+
+    Mutation: leave `bundle_service.IMPORT_AREA`/`TRANSPARENT_DIRS` in place and the
+    per-library setting is a second source beside a constant naming somebody's
+    folder. `REFUSAL_IMPORT_AREA` is the LEDGER word and stays.
+    """
+    assert not hasattr(bundle_service, "IMPORT_AREA")
+    assert not hasattr(bundle_service, "TRANSPARENT_DIRS")
+    assert bundle_service.REFUSAL_IMPORT_AREA == "import-area"
+    assert bundle_service.REFUSAL_CONTAINER == "container-rule"

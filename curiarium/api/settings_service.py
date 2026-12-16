@@ -6,7 +6,9 @@ from typing import Optional
 from sqlmodel import Session
 
 import config
+import curator_areas
 import maker_signposts
+import proposal_engine
 from db import engine
 
 # `mfa` imports `auth` only, and `auth` imports neither this module nor `db`, so
@@ -172,7 +174,8 @@ def set_mfa_require_admin(value: bool, *, session: Optional[Session] = None) -> 
     set_bool_setting(MFA_REQUIRE_ADMIN_KEY, value, session=session)
 
 
-# --- the Curator's five placement tunables (Mf-im8f, Mf-y6hs) ---------------
+# --- the Curator's five placement tunables, signposts and import area -----
+# (Mf-im8f, Mf-y6hs, Mf-10ov)
 #
 # Stored, not hardcoded: the numbers were measured on one operator's mount, so they
 # are DEFAULTS this build ships and every library may move them. One key each, so a
@@ -192,6 +195,21 @@ CURATOR_CONTAINER_MIN_CHILDREN_KEY = "curator.placement_container_min_children"
 # is about NUMBERS an operator tunes; a vocabulary is a single value.
 CURATOR_SIGNPOST_WORDS_KEY = "curator.signpost_words"
 CURATOR_SIGNPOST_ANTI_WORDS_KEY = "curator.signpost_anti_words"
+# The per-library import area folder name: one folder NAME at the library root,
+# default `curator_areas.DEFAULT_IMPORT_AREA`, empty string = off. A per-library
+# VALUE like the vocabulary/signposts, not a deployment default, so there is no
+# env var and no migration.
+CURATOR_IMPORT_AREA_KEY = "curator.import_area"
+IMPORT_AREA_DEFAULT = curator_areas.DEFAULT_IMPORT_AREA
+_IMPORT_AREA_RESERVED = (
+    proposal_engine.MAKER_APP_OWNED | proposal_engine.MAKER_LEGACY_APP_BUCKETS
+)
+IMPORT_AREA_EVIDENCE = (
+    "Import area — downloads you drop here are triaged, not treated as a project or a maker. "
+    "It must be one folder name at the library root: nesting is refused. "
+    "The bundle queue walks through it and placement treats it as a pile, never a maker. "
+    "Leave it empty to turn this off."
+)
 
 
 @dataclass(frozen=True)
@@ -336,8 +354,15 @@ def curator_tunables_out() -> dict:
     values = get_curator_tunables()
     return {
         **values,
-        "defaults": {spec.field: spec.default for spec in CURATOR_TUNABLES},
-        "evidence": {spec.field: spec.evidence for spec in CURATOR_TUNABLES},
+        "import_area": get_import_area(),
+        "defaults": {
+            **{spec.field: spec.default for spec in CURATOR_TUNABLES},
+            "import_area": IMPORT_AREA_DEFAULT,
+        },
+        "evidence": {
+            **{spec.field: spec.evidence for spec in CURATOR_TUNABLES},
+            "import_area": IMPORT_AREA_EVIDENCE,
+        },
         "signposts": get_curator_signposts(),
         "signpost_defaults": {
             "words": sorted(maker_signposts.MAKER_POSITIVE_SIGNPOSTS),
@@ -362,6 +387,33 @@ def _read_signpost_list(key: str) -> list[str]:
     if not isinstance(parsed, list):
         return []
     return list(maker_signposts.normalise_words(parsed, strict=False))
+
+
+def validate_import_area(value: object) -> str:
+    """Validate one import-area folder name; raises ValueError naming what was refused."""
+    return curator_areas.validate_import_area(value, _IMPORT_AREA_RESERVED)
+
+
+def get_import_area() -> str:
+    """The library's configured import area, tolerant of a hand-edited bad row.
+
+    Absent or invalid falls back to the shipped default (`import`); a stored empty
+    string returns `""` (the concept is off). A bad row must never break a pass.
+    """
+    stored = get_setting(CURATOR_IMPORT_AREA_KEY)
+    if stored is None:
+        return IMPORT_AREA_DEFAULT
+    try:
+        return validate_import_area(stored)
+    except ValueError:
+        return IMPORT_AREA_DEFAULT
+
+
+def set_import_area(value: object, *, session: Optional[Session] = None) -> str:
+    """Validate and store the import area folder name; the caller commits."""
+    validated = validate_import_area(value)
+    set_setting(CURATOR_IMPORT_AREA_KEY, validated, session=session)
+    return validated
 
 
 def get_curator_signposts() -> dict:
@@ -424,8 +476,16 @@ def set_curator_tunables(values: dict, *, session: Optional[Session] = None) -> 
                 f"between {spec.minimum} and {spec.maximum}"
             )
         validated[spec.field] = value
+    # Validate EVERYTHING before any write: a bad import area on a direct service
+    # call must not leave the five numeric rows partially mutated.
+    validated_import_area: Optional[str] = None
+    if values.get("import_area") is not None:
+        validated_import_area = validate_import_area(values["import_area"])
     for spec in CURATOR_TUNABLES:
         set_setting(spec.key, str(validated[spec.field]), session=session)
+    if validated_import_area is not None:
+        set_setting(CURATOR_IMPORT_AREA_KEY, validated_import_area, session=session)
+        validated["import_area"] = validated_import_area
     # `signposts` is OPTIONAL: the numbers stay a required set so a save replaces
     # the whole numeric set, and a caller that does not touch the vocabulary does not
     # have to send it. Omitting it must LEAVE IT ALONE, not clear it.

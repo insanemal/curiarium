@@ -50,7 +50,7 @@ STATE_UNREADABLE = "unreadable"
 
 # The engine's readings for a row that is deliberately not a placement
 # candidate: a member of a bundle's tree, a nested duplicate, a container rule
-# row, the app's own drop zone, and the archive shapes whose zips are their own
+# row, the configured import area, and the archive shapes whose zips are their own
 # rows. `truncated` is NOT here (the pass stopped before measuring) and neither
 # are the TWO readings that are real faults: `unreadable-archive` (a backend
 # exists and the bytes will not open) and `no-backend` (an archive this library
@@ -747,7 +747,8 @@ class CachedDecision:
 
     * `STATE_DECIDED` - the engine decided the row from stored facts;
     * `STATE_NOT_CANDIDATE` - deliberately not a placement candidate: inside its
-      own bundle's tree, a container rule row, the import area, an archive;
+      own bundle's tree, a container rule row, the configured import area, an
+      archive;
     * `STATE_NEVER_MEASURED` - the pass stored no facts for the row, or stopped at
       a budget before measuring it;
     * `STATE_UNREADABLE` - a stored payload this module cannot read, or an archive
@@ -825,7 +826,7 @@ def _answers(session: Session, only: Optional[str] = None) -> Dict[str, CachedDe
     """Every cached decision, or just one row's, over ONE reconstructed listing.
 
     The scope is ALWAYS "" - a placement destination is a top-level folder, so
-    deciding inside a scope would propose `import/Pool/Artisan Guild/x`. A caller
+    deciding inside a scope would propose `<area>/<container>/x`. A caller
     that wants a subtree SELECTS from this answer; it never re-scopes it.
     """
     library = vocabulary_service.load(session)

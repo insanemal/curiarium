@@ -46,8 +46,19 @@
     "type": "object"
   },
   "CuratorTunablesIn": {
-    "description": "The five placement tunables, all required: a save replaces the whole set.\n\n`placement_container_min_children` (`Mf-y6hs`) is the fifth and a required field like\nthe other four, because a save replaces the whole numeric set - a four-field payload\nfrom an older client is refused rather than silently leaving the container floor at\nits stored value while the operator thinks they saved it.",
+    "description": "The five required placement numbers plus the optional settings beside them.\n\nA save replaces the whole numeric set: `placement_container_min_children`\n(`Mf-y6hs`) is the fifth and a required field like the other four, because a\nfour-field payload from an older client is refused rather than silently leaving the\ncontainer floor at its stored value while the operator thinks they saved it.\n\n`signposts` and `import_area` are OPTIONAL: omitted leaves the stored value alone;\n`import_area: \"\"` disables the concept, and a non-empty value is validated in\n`settings_service` (a bad folder name becomes a 422).",
     "properties": {
+      "import_area": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Import Area"
+      },
       "placement_container_min_children": {
         "maximum": 100.0,
         "minimum": 2.0,
@@ -97,12 +108,10 @@
     "type": "object"
   },
   "CuratorTunablesOut": {
-    "description": "Each value, the default this build ships, and the evidence beside it.",
+    "description": "Each value, the default this build ships, and the evidence beside it.\n\n`import_area` is overridden as a required string: GET always reports the EFFECTIVE\nfolder name (`\"\"` when the concept is off), never null. `defaults` is widened to\n`Any` because it carries the folder-name default beside the numeric ones.",
     "properties": {
       "defaults": {
-        "additionalProperties": {
-          "type": "number"
-        },
+        "additionalProperties": true,
         "default": {},
         "title": "Defaults",
         "type": "object"
@@ -114,6 +123,10 @@
         "default": {},
         "title": "Evidence",
         "type": "object"
+      },
+      "import_area": {
+        "title": "Import Area",
+        "type": "string"
       },
       "placement_container_min_children": {
         "maximum": 100.0,
@@ -156,6 +169,7 @@
       "placement_maker_pdf_pages",
       "placement_container_min_children",
       "signposts",
+      "import_area",
       "signpost_defaults"
     ],
     "title": "CuratorTunablesOut",

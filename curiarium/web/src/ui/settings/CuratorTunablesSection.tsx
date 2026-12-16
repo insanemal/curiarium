@@ -21,10 +21,10 @@ type FieldSpec = {
 };
 
 /**
- * The five numbers the Curator reads: the four placement rules and the queue-only
- * container child floor.
+ * The five numbers the Curator reads - the four placement rules and the
+ * queue-only container child floor - plus the one import-area folder name.
  *
- * Each field prints the shipped default and the sentence saying what the number
+ * Each field prints the shipped default and the sentence saying what the value
  * decides, because a bare number ("3") is not a configurable fact until the
  * operator knows it counts sibling drops. The evidence comes from the server's
  * own `evidence` map, so this screen never paraphrases a rule it does not own.
@@ -112,6 +112,14 @@ export default function CuratorTunablesSection({ state }: Props): ReactElement {
             />
           );
         })}
+        <Field
+          label="Import area — downloads you drop here are triaged, not treated as a project or a maker"
+          type="text"
+          value={draft.import_area}
+          hint={`Default: ${defaults.import_area}. ${evidence.import_area}`}
+          disabled={locked}
+          onChange={event => state.setField("import_area", event.target.value)}
+        />
         <div className="flex items-center gap-3 flex-wrap">
           {saveReason === null ? (
             <Button size="sm" variant="primary" onClick={() => void state.save()}>

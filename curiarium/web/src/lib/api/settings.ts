@@ -29,13 +29,15 @@ export type StorageSettings = {
 };
 
 /**
- * The five numbers the Curator reads, all required on the wire so a save
- * replaces the whole set instead of half of it.
+ * The five numbers the Curator reads plus the one import-area folder name. The
+ * client always sends the whole set so a save replaces it instead of half of it.
  *
  * The first three decide what a placement pass proposes, and the page cap is
  * evidence-time: both kinds ride the vocabulary revision. The container child
  * floor is neither - it shapes the NEXT suggest or rebuild queue and no
- * placement decision, so saving it leaves every cached call where it is.
+ * placement decision, so saving it leaves every cached call where it is. The
+ * import area is a per-library folder name that rides the vocabulary revision
+ * (a change re-decides cached placement rows); empty turns the concept off.
  */
 export type CuratorTunables = {
   placement_min_siblings: number;
@@ -43,6 +45,7 @@ export type CuratorTunables = {
   proposal_dominance_threshold: number;
   placement_maker_pdf_pages: number;
   placement_container_min_children: number;
+  import_area: string;
 };
 
 /** The signpost vocabulary this library's operator added, kept separate from
@@ -66,9 +69,9 @@ export async function getCuratorTunables(): Promise<CuratorTunablesOut> {
   return res.json();
 }
 
-/** Save the five numbers and the operator's signpost words together. The whole
- *  object goes every time, so a save replaces the set just as the numbers do;
- *  the server folds the words it stores. */
+/** Save the five numbers, the import area and the operator's signpost words
+ *  together. The whole object goes every time, so a save replaces the set just
+ *  as the numbers do; the server folds the words it stores. */
 export async function updateCuratorTunables(
   tunables: CuratorTunables,
   signposts: CuratorSignposts,

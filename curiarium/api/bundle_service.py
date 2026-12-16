@@ -12,12 +12,12 @@ vocabulary, is stated once at ``_build_candidates``: walk top-down; a `leave` or
 `archive-only` reading descends and offers no row; a claiming reading
 (``one-project``/``git-project``/``add-to-project``) is a row and descent stops; a
 split reading is a row and descent stops, because the split's children ARE the
-split. The app's ``import/`` area is transparent - it is the drop zone the import
-doors write into, so a row for it would offer the whole inbox and hide the
-products inside it. An archive - any suffix in ``proposal_engine.ARCHIVE_EXTS`` -
-is a row of its own through ``proposal_engine.measure_archive``/``propose_archive``,
-unless it is a duplicate, a member of an offered folder, or one of those folders'
-provenance.
+split. The library's configured import area (`settings_service.get_import_area()`) is
+transparent - it is the drop zone the import doors write into, so a row for it would
+offer the whole inbox and hide the products inside it. An archive - any suffix in
+``proposal_engine.ARCHIVE_EXTS`` - is a row of its own through
+``proposal_engine.measure_archive``/``propose_archive``, unless it is a duplicate, a
+member of an offered folder, or one of those folders' provenance.
 
 **The report is recomputed from disk on every read.** There is no cache, no
 stored candidate table and no migration: a directory added by ``rsync``, a folder
@@ -163,12 +163,6 @@ from models import Asset, Folder, Project
 # The storage root bundle keys are resolved against. A module global so tests can
 # point it at a temp tree exactly like ``library_scan.STORAGE``.
 STORAGE = db.STORAGE
-# The app's import drop zone, at the storage root. Transparent to the row walk: it
-# is where the import doors land a download, so a row for it would offer the whole
-# inbox as one project and stop the walk before the products inside it. No row,
-# no absorption - and its CHILDREN are read exactly like any other folder.
-IMPORT_AREA = "import"
-TRANSPARENT_DIRS = frozenset({IMPORT_AREA})
 # The engine readings that offer NO row and let the walk descend: there is nothing
 # to import in this folder itself, so the answer may be one of its children.
 DESCEND_SHAPES = frozenset({"leave", "archive-only"})
@@ -281,7 +275,9 @@ REFUSAL_MEMBER_OF_BUNDLE = "member-of-bundle"
 REFUSAL_LEAVE = "leave"
 REFUSAL_ARCHIVE_ONLY = "archive-only"
 REFUSAL_ARCHIVE_LEAVE = "archive-leave"
-# The app's import drop zone: never a row, never absorbing.
+# The library's configured import area: never a row, never absorbing. The folder
+# NAME is a per-library setting (`settings_service.get_import_area()`), matched by
+# `proposal_engine.is_import_area`; only this refusal code is fixed here.
 REFUSAL_IMPORT_AREA = "import-area"
 # A subtree the report's entry budget stopped before measuring. Offered nowhere,
 # because half a census cannot be ranked honestly.
@@ -483,7 +479,8 @@ def _walk_tree(root: Path) -> Tuple[Dict[str, List[Tuple[str, int]]], Dict[str, 
 #   * a SPLIT reading (`split-top-folders`/`split-model-folders`) is a row and
 #     descent stops too: the split's children ARE the split, so a row per child
 #     would offer the same files twice.
-#   * the app's `import/` area is transparent: never a row, never absorbing.
+#   * the library's configured import area is transparent: never a row, never
+#     absorbing (`proposal_engine.is_import_area(qualified, import_area)`).
 #   * an archive of ANY declared suffix is a row of its own through
 #     `measure_archive`/`propose_archive`, unless it is a duplicate, a member of an
 #     offered folder, or one of those folders' provenance (the twin), or its format
@@ -526,13 +523,19 @@ def _directory_rows(
     *,
     scope: str,
     project_keys: AbstractSet[str],
+    import_area: Optional[str] = None,
 ) -> Tuple[List[BundleCandidate], bool]:
     """Every directory ROW, top-down, and whether the entry bound stopped the walk.
 
     ``readings`` is the ledger half of the walk: the engine's word for every folder
     it looked at and did not offer, so ``_reconcile_refusals`` can name each one
     without measuring anything twice.
+
+    ``import_area`` is the configured import area to treat as transparent; ``None``
+    reads the stored setting (`""` is an explicit OFF and never falls back to it).
     """
+    if import_area is None:
+        import_area = settings_service.get_import_area()
     rows: List[BundleCandidate] = []
     truncated = False
     stack: List[str] = [""]
@@ -540,7 +543,7 @@ def _directory_rows(
         parent = stack.pop()
         for name in sorted(dirs_by_parent.get(parent, ()), key=lambda item: (item.casefold(), item)):
             rel_dir = f"{parent}/{name}" if parent else name
-            if rel_dir in TRANSPARENT_DIRS:
+            if proposal_engine.is_import_area(_qualify(scope, rel_dir), import_area):
                 readings[rel_dir] = REFUSAL_IMPORT_AREA
                 stack.append(rel_dir)
                 continue
@@ -644,6 +647,7 @@ def _build_candidates(
     *,
     scope: str = "",
     project_keys: AbstractSet[str] = frozenset(),
+    import_area: Optional[str] = None,
 ) -> Tuple[List[BundleCandidate], bool]:
     """Every ROW under ``root``, from the engine's own reading of each path.
 
@@ -653,12 +657,13 @@ def _build_candidates(
     rows are offered. ``suppressed`` holds the duplicate archives: a byte-identical
     copy is not a bundle of its own, so it is skipped here and reported once, in
     ``duplicates``. ``project_keys`` are storage-relative marker keys, handed to the
-    engine so an `add-to-project` reading is possible at all.
+    engine so an `add-to-project` reading is possible at all. ``import_area`` is the
+    transparent folder name to use (``None`` reads the stored setting).
     """
     folded = _subtree(files_by_dir)
     rows, truncated = _directory_rows(
         root, dirs_by_parent, folded, readings, refusals,
-        scope=scope, project_keys=project_keys,
+        scope=scope, project_keys=project_keys, import_area=import_area,
     )
     by_key: Dict[str, BundleCandidate] = {candidate.key: candidate for candidate in rows}
     offered_dirs = frozenset(by_key)
@@ -702,6 +707,7 @@ def scan_bundles(
     excluded_keys: AbstractSet[str] = frozenset(),
     project_keys: AbstractSet[str] = frozenset(),
     scope: str = "",
+    import_area: Optional[str] = None,
 ) -> BundleScan:
     """One walk of the storage tree: the rows plus the duplicate archives.
 
@@ -723,6 +729,9 @@ def scan_bundles(
     the walk root stands for, so a scoped report's rows answer the same keys a
     whole-storage one would.
 
+    ``import_area`` is the configured import area treated as transparent; ``None``
+    reads the stored setting and ``""`` switches the concept off.
+
     Byte-identical archives are one bundle, so the walk also groups duplicates by
     content hash and suppresses every copy from the archive pass.
     """
@@ -736,7 +745,7 @@ def scan_bundles(
     readings: Dict[str, str] = {}
     candidates, engine_truncated = _build_candidates(
         root, files_by_dir, dirs_by_parent, suppressed, refusals, readings,
-        scope=scope, project_keys=project_keys,
+        scope=scope, project_keys=project_keys, import_area=import_area,
     )
     bundle_dirs = {candidate.key for candidate in candidates if not candidate.is_archive}
     nested = _nested_archives(files_by_dir, bundle_dirs)
@@ -2589,7 +2598,13 @@ def build_report(*, path: str = "", limit: int = DEFAULT_LIMIT, include_dismisse
     return _never_measured_report(scope, root=root, limit=limit, include_dismissed=include_dismissed)
 
 
-def build_report_live(*, path: str = "", limit: int = DEFAULT_LIMIT, include_dismissed: bool = False) -> dict:
+def build_report_live(
+    *,
+    path: str = "",
+    limit: int = DEFAULT_LIMIT,
+    include_dismissed: bool = False,
+    import_area: Optional[str] = None,
+) -> dict:
     """The pre-cache live scan, for the measurement CLI/artifact generator only.
 
     `GET /bundles/detect` never calls this: the served report is the cache. The
@@ -2607,6 +2622,7 @@ def build_report_live(*, path: str = "", limit: int = DEFAULT_LIMIT, include_dis
         excluded_keys=_excluded_keys(scope, known=known),
         project_keys=known,
         scope=scope,
+        import_area=import_area,
     )
     return _report_from_scan(
         scan, root=root, scope=scope, limit=limit, include_dismissed=include_dismissed

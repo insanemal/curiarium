@@ -91,6 +91,7 @@ of the engine rather than a fix to it.
 """
 
 import argparse
+import dataclasses
 import hashlib
 import json
 import os
@@ -106,6 +107,7 @@ ENGINE_DIR = Path(__file__).resolve().parents[1] / "api"
 if str(ENGINE_DIR) not in sys.path:
     sys.path.insert(0, str(ENGINE_DIR))
 
+import curator_areas  # noqa: E402  (after the sys.path bootstrap, by construction)
 import proposal_engine  # noqa: E402  (after the sys.path bootstrap, by construction)
 
 DEFAULT_ROOT = "/mnt/ceph/3D_models"
@@ -547,6 +549,7 @@ def explain_report(
     statements: Sequence[dict] = (),
     containers: Optional[Mapping[str, int]] = None,
     scope: str = "",
+    tunables: proposal_engine.PlacementTunables = proposal_engine.DEFAULT_TUNABLES,
 ) -> str:
     """Every stage for one name, proposed or absent. Always exit 0: an absent name
     that cannot be explained is the next invisible bug, not a usage error.
@@ -562,17 +565,17 @@ def explain_report(
     `proposal_engine.explain_suggestion()`'s own answer: the harness renders it and
     decides nothing.
 
-    `containers` and `scope` are the SAME map and prefix the scan was given, passed
-    straight through: an explanation computed against a different container map than
-    the queue would be a second opinion, not a diagnostic. The map is also what prints
-    the child-folder count beside a `container` admission - the number the engine
-    scored, read off the one map that was scored.
+    `containers`, `scope` and `tunables` are the SAME values the scan was given,
+    passed straight through: an explanation computed against a different container map
+    or import area than the queue would be a second opinion, not a diagnostic. The map
+    is also what prints the child-folder count beside a `container` admission - the
+    number the engine scored, read off the one map that was scored.
     """
     key = proposal_engine.vocab_key(name)
     folded = proposal_engine.fold_name(name)
     explained = proposal_engine.explain_suggestion(
         name, levels, projects=projects, statements=statements,
-        containers=containers, scope=scope,
+        containers=containers, scope=scope, tunables=tunables,
     )
     out = [
         f"explain {name}",
@@ -580,7 +583,7 @@ def explain_report(
         f"  name-shape verdict {explained['refusal'] or 'passes every gate'}",
         "",
     ]
-    container_floor = proposal_engine.DEFAULT_TUNABLES.effective().container_min_children
+    container_floor = tunables.effective().container_min_children
     for entry in explained["entries"]:
         admitted = entry["admission"] or (
             "NONE (a component of a project, an app-owned area or legacy bucket, or a "
@@ -955,6 +958,14 @@ def run_db(args) -> int:
         session = Session(engine)
         rebuild_report = None
         try:
+            if getattr(args, "import_area", None) is not None:
+                # `get_import_area()` reads through its own session/connection, so an
+                # explicit `--import-area` override must be COMMITTED on the copy
+                # before `suggest()`/`_run_rebuild` can see it.
+                import settings_service
+
+                settings_service.set_import_area(args.import_area, session=session)
+                session.commit()
             if getattr(args, "rebuild", False):
                 rebuild_report = _run_rebuild(session, vocabulary_service, models, select, label)
                 result = rebuild_report["counts"]
@@ -1041,9 +1052,16 @@ def run_root(args) -> int:
         if _under("" if level["path"] in ROOT_PLACES else level["path"], prefixes)
     ]
 
+    area = (
+        args.import_area
+        if args.import_area is not None
+        else curator_areas.DEFAULT_IMPORT_AREA
+    )
+    tunables = dataclasses.replace(proposal_engine.DEFAULT_TUNABLES, import_area=area)
+
     projects: Optional[frozenset] = None
     if not args.no_projects:
-        report = proposal_engine.placement_rows(root)
+        report = proposal_engine.placement_rows(root, tunables=tunables)
         projects = frozenset(
             row["current"] for row in report["rows"] if _under(row["current"], prefixes)
         )
@@ -1100,7 +1118,7 @@ def run_root(args) -> int:
     scope = ""
     vocabulary = proposal_engine.maker_vocabulary(
         levels, projects=projects, statements=statements,
-        containers=containers, scope=scope,
+        containers=containers, scope=scope, tunables=tunables,
     )
     all_rows = suggestion_rows(vocabulary)
 
@@ -1122,7 +1140,7 @@ def run_root(args) -> int:
     if args.explain:
         print(explain_report(
             args.explain, levels, vocabulary, projects, statements,
-            containers=containers, scope=scope,
+            containers=containers, scope=scope, tunables=tunables,
         ))
         return 0
     # The measurement extent the artefact declares: the directory scopes the limit
@@ -1235,8 +1253,20 @@ def main(argv: Sequence[str]) -> int:
                              "on the TEMP COPY, report counts/by_tier/20 gone + 20 surviving "
                              "rows, and prove the undo restores the queue byte-for-byte. "
                              "--json also carries `names`, every surviving name in rank order")
+    parser.add_argument("--import-area", metavar="NAME", default=None,
+                        help="the configured import area folder name (one folder at the "
+                             "library root; empty disables the concept; default: 'import' "
+                             "in --root mode, else the stored setting in the --db copy)")
     args = parser.parse_args(list(argv))
 
+    if args.import_area is not None:
+        try:
+            curator_areas.validate_import_area(
+                args.import_area,
+                proposal_engine.MAKER_APP_OWNED | proposal_engine.MAKER_LEGACY_APP_BUCKETS,
+            )
+        except ValueError as error:
+            parser.error(str(error))
     if args.source and not args.db:
         parser.error("--source only means something with --db (offline mode reads --root)")
     if args.rebuild and not args.db:

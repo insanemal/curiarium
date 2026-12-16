@@ -433,3 +433,157 @@ def test_split_names_a_container_whose_children_are_rows(
     assert [row["current"] for row in split["rows"]] == ["Bundles/One", "Bundles/Two"]
     assert all(row["moves"] == 1 for row in split["rows"])
     assert split["containers"][0]["role"] == "split-container"
+
+
+# --- Mf-10ov: the per-library import area, through the CLI ------------------
+
+def test_default_placement_treats_import_as_the_split_container(
+    shim: ModuleType, tmp_path: Path, vocab: Path, capsys
+) -> None:
+    """No `--import-area`: the shipped default `import` is the split container.
+
+    Mutation: resolve a missing flag to `""` (off) and the landing zone stops lifting.
+    """
+    build_tree(tmp_path)
+    assert shim.main([
+        "--root", str(tmp_path), "--placement", "--vocabulary", str(vocab), "--json"
+    ]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["import_area"] == "import"
+    assert report["split_containers"] == ["import"]
+    containers = {container["path"]: container for container in report["containers"]}
+    assert containers["import"]["role"] == "split-container"
+    rows = {row["current"]: row for row in report["rows"]}
+    assert "import/Rookspire" in rows
+    assert "import" not in rows
+
+
+def test_the_import_area_flag_renames_the_split_container(
+    shim: ModuleType, tmp_path: Path, vocab: Path, capsys
+) -> None:
+    """`--import-area inbox`: inbox split, import ordinary.
+
+    Mutation: accept the flag without threading `tunables`/`split_containers` into
+    `placement_rows()` and the report still says `import`.
+    """
+    for drop in ("Drop One", "Drop Two"):
+        write_models(tmp_path / "inbox" / drop)
+    write_models(tmp_path / "import" / "Stray")
+    assert shim.main([
+        "--root", str(tmp_path), "--placement", "--vocabulary", str(vocab),
+        "--import-area", "inbox", "--json",
+    ]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["import_area"] == "inbox"
+    assert report["split_containers"] == ["inbox"]
+    containers = {container["path"]: container for container in report["containers"]}
+    assert containers["inbox"]["role"] == "split-container"
+    rows = {row["current"]: row for row in report["rows"]}
+    assert {"inbox/Drop One", "inbox/Drop Two"} <= set(rows)
+    assert "inbox" not in rows
+    assert "import" in rows, "import/ is an ordinary folder now"
+    assert not any(row["parent"] == "import" for row in report["rows"])
+    assert rows["import"]["moves"] == 0
+
+
+def test_an_empty_import_area_flag_turns_the_split_container_off(
+    shim: ModuleType, tmp_path: Path, vocab: Path, capsys
+) -> None:
+    """`--import-area ""`: the concept is off and the folder is an ordinary row.
+
+    Mutation: treat `""` as absent and fall back to the shipped default.
+    """
+    for drop in ("Drop One", "Drop Two"):
+        write_models(tmp_path / "inbox" / drop)
+    write_models(tmp_path / "import" / "Stray")
+    assert shim.main([
+        "--root", str(tmp_path), "--placement", "--vocabulary", str(vocab),
+        "--import-area", "", "--json",
+    ]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["import_area"] == ""
+    assert report["split_containers"] == []
+    containers = {container["path"]: container for container in report["containers"]}
+    assert containers.get("inbox", {}).get("role") != "split-container"
+    rows = {row["current"]: row for row in report["rows"]}
+    assert "inbox" in rows
+    assert "import" in rows
+    assert not any(name.startswith("inbox/") for name in rows)
+
+
+def test_the_split_flag_overrides_the_configured_area(
+    shim: ModuleType, tmp_path: Path, vocab: Path, capsys
+) -> None:
+    """An explicit `--split` list is the one used, and the artefact records both values.
+
+    Mutation: let the configured area append to an explicit `--split` (or replace it)
+    and `Pile` either stops lifting or `inbox` is lifted when it should not be.
+    """
+    for drop in ("One", "Two"):
+        write_models(tmp_path / "Pile" / drop)
+    write_models(tmp_path / "inbox" / "Drop One")
+    assert shim.main([
+        "--root", str(tmp_path), "--placement", "--vocabulary", str(vocab),
+        "--import-area", "inbox", "--split", "Pile", "--json",
+    ]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["import_area"] == "inbox"
+    assert report["split_containers"] == ["Pile"]
+    containers = {container["path"]: container for container in report["containers"]}
+    assert containers["Pile"]["role"] == "split-container"
+    assert containers.get("inbox", {}).get("role") != "split-container"
+    rows = {row["current"]: row for row in report["rows"]}
+    assert {"Pile/One", "Pile/Two"} <= set(rows)
+    assert "inbox" in rows
+
+
+def test_an_invalid_import_area_flag_exits_two(
+    shim: ModuleType, tmp_path: Path, vocab: Path, capsys
+) -> None:
+    """`--import-area a/b` is refused with argparse exit 2, before walking.
+
+    Mutation: validate in the engine after the walk starts (or not at all) and a
+    nested folder name is accepted and silently ignored by some consumers.
+    """
+    write_models(tmp_path / "Plain Product")
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as escaped:
+        shim.main([
+            "--root", str(tmp_path), "--placement", "--vocabulary", str(vocab),
+            "--import-area", "a/b", "--json",
+        ])
+    assert escaped.value.code == 2
+    err = capsys.readouterr().err
+    assert "import area" in err
+    assert "single folder name" in err
+
+
+def test_the_artefact_and_the_diff_header_carry_the_area_and_split_list(
+    shim: ModuleType, tmp_path: Path, vocab: Path, capsys
+) -> None:
+    """Both additive keys are on the artefact and repeated on both sides of a diff.
+
+    Mutation: drop them from `run_header()` and two reports from two different areas
+    diff as if the same split rule produced both bodies.
+    """
+    write_models(tmp_path / "import" / "Plain Product")
+    write_models(tmp_path / "Inbox Pile" / "Drop One")
+    write_models(tmp_path / "Inbox Pile" / "Drop Two")
+    assert shim.main([
+        "--root", str(tmp_path), "--placement", "--vocabulary", str(vocab), "--json"
+    ]) == 0
+    before = json.loads(capsys.readouterr().out)
+    assert before["import_area"] == "import"
+    assert before["split_containers"] == ["import"]
+    previous_path = tmp_path / "previous.json"
+    previous_path.write_text(json.dumps(before), encoding="utf-8")
+
+    assert shim.main([
+        "--root", str(tmp_path), "--placement", "--vocabulary", str(vocab),
+        "--import-area", "Inbox Pile", "--diff", str(previous_path), "--json",
+    ]) == 0
+    diff = json.loads(capsys.readouterr().out)
+    assert diff["header"]["before"]["import_area"] == "import"
+    assert diff["header"]["before"]["split_containers"] == ["import"]
+    assert diff["header"]["after"]["import_area"] == "Inbox Pile"
+    assert diff["header"]["after"]["split_containers"] == ["Inbox Pile"]

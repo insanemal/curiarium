@@ -293,7 +293,11 @@ def effective_signposts() -> maker_signposts.Signposts:
 
 
 def tunables(session: Optional[Session] = None) -> proposal_engine.PlacementTunables:
-    """The operator's five numbers as the engine's argument; reads settings only."""
+    """The per-library tunables and import area as the engine's argument.
+
+    Reads settings only: the five numbers plus the configured import area folder
+    name (`""` when the concept is off).
+    """
     values = settings_service.get_curator_tunables()
     return proposal_engine.PlacementTunables(
         min_siblings=int(values["placement_min_siblings"]),
@@ -301,6 +305,7 @@ def tunables(session: Optional[Session] = None) -> proposal_engine.PlacementTuna
         dominance_threshold=float(values["proposal_dominance_threshold"]),
         maker_pdf_pages=int(values["placement_maker_pdf_pages"]),
         container_min_children=int(values["placement_container_min_children"]),
+        import_area=settings_service.get_import_area(),
     )
 
 
@@ -346,6 +351,10 @@ def _revision_payload(session: Session, kinds: Sequence[str], with_tunables: boo
             "min_siblings": values["placement_min_siblings"],
             "creator_corroboration": values["placement_creator_corroboration"],
             "dominance_threshold": values["proposal_dominance_threshold"],
+            # The import area is a per-library DECISION input (walk rows + placement
+            # evidence/pile), NOT queue-only like `container_min_children`, so it
+            # MUST move the revision when it changes.
+            "import_area": settings_service.get_import_area(),
         }
     return payload
 

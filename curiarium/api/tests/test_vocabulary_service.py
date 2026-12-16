@@ -82,7 +82,11 @@ def _truncate() -> None:
         # A refused PAIR is a settings fact, not a row, so it outlives the vocabulary
         # tables it was decided against and has to be cleared beside them: a refusal
         # left behind by one test would silently filter the next one's proposals.
-        for key in (vocabulary_service.REJECTED_PAIRS_KEY, "curator.suggestion_run"):
+        for key in (
+            vocabulary_service.REJECTED_PAIRS_KEY,
+            "curator.suggestion_run",
+            settings_service.CURATOR_IMPORT_AREA_KEY,
+        ):
             session.execute(
                 text("DELETE FROM appconfig WHERE key = :key"),
                 {"key": key},
@@ -541,7 +545,9 @@ def test_a_signpost_edit_does_not_move_the_vocab_revision() -> None:
 
     Throwing away every cached decision for it would be a re-read of every archive for
     a cosmetic change, so the word lists are deliberately not in `_revision_payload`.
-    The contrast is a DECIDE-time number, which must move it.
+    The contrast is a DECIDE-time number, which must move it, and `Mf-y6hs`'s queue-only
+    container floor still does not move it either (`Mf-10ov` leaves that rule intact;
+    the per-library import area is a decision input and moves it - see the test below).
 
     Mutation: add the word lists to `_revision_payload` and this reds.
     """
@@ -576,6 +582,9 @@ def test_a_signpost_edit_does_not_move_the_vocab_revision() -> None:
         )
         with Session(engine) as session:
             assert vocabulary_service.revision(session) != before
+        assert settings_service.get_curator_tunables()["placement_container_min_children"] == 9, (
+            "Mf-10ov keeps the container floor queue-only: it still does not move the revision"
+        )
     finally:
         with Session(engine) as session:
             session.execute(text("DELETE FROM appconfig WHERE key LIKE 'curator.%'"))
@@ -2018,3 +2027,74 @@ def test_a_stamp_move_flips_stale_without_computing_anything(
     assert served["impact"]["computed_at"] == "2026-02-01T00:00:00+00:00"
 
 
+
+
+# --- Mf-10ov: the per-library import area moves the decision revisions ------
+
+
+def test_an_import_area_edit_moves_the_revisions_tunables_and_stamps() -> None:
+    """`curator.import_area` is a DECISION input, so every revision axis moves.
+
+    The walk rows (which folder is transparent) and placement's evidence/pile
+    treatment both read the setting, so `revision()`, BOTH maker and system revision
+    numbers, `tunables().import_area` and `current_stamps()` must move; the impact
+    rule stamp stays the current era `CURATOR_VERSION:PLACEMENT_RULE_SET_STAMP`.
+
+    Mutation: leave `import_area` out of `_revision_payload()` (or out of
+    `tunables()`) and a setting change re-decides nothing while the next walk already
+    serves a different row set.
+    """
+    try:
+        assert vocabulary_service.tunables().import_area == "import"
+        with Session(engine) as session:
+            before_revision = vocabulary_service.revision(session)
+            before_maker = vocabulary_service.maker_revision_number(session)
+            before_system = vocabulary_service.system_revision_number(session)
+            before_stamps = vocabulary_service.current_stamps(session)
+
+        settings_service.set_import_area("inbox")
+        curator_cache.invalidate_vocab_revision()
+        vocabulary_service.invalidate_current()
+
+        assert vocabulary_service.tunables().import_area == "inbox"
+        with Session(engine) as session:
+            after_revision = vocabulary_service.revision(session)
+            after_maker = vocabulary_service.maker_revision_number(session)
+            after_system = vocabulary_service.system_revision_number(session)
+            after_stamps = vocabulary_service.current_stamps(session)
+
+        assert after_revision != before_revision
+        assert after_maker != before_maker
+        assert after_system != before_system
+        assert after_stamps["impact_vocab_revision"] == after_maker
+        assert after_stamps["impact_system_vocab_revision"] == after_system
+        assert after_stamps["impact_vocab_revision"] != before_stamps["impact_vocab_revision"]
+        assert (
+            after_stamps["impact_system_vocab_revision"]
+            != before_stamps["impact_system_vocab_revision"]
+        )
+        assert after_stamps["impact_rule_stamp"] == (
+            f"{proposal_engine.CURATOR_VERSION}:{proposal_engine.PLACEMENT_RULE_SET_STAMP}"
+        )
+        assert proposal_engine.CURATOR_VERSION == 7
+        assert proposal_engine.PLACEMENT_RULE_SET_STAMP == (
+            "66516da19dab675bf81d4fe7e1deeefac07ba4ece1b437e4e59eb091ef45b915"
+        )
+
+        # Clearing to "" is a change too (off), not a return to the default sentinel in
+        # the payload: the revision moves again and tunables reports the empty value.
+        settings_service.set_import_area("")
+        curator_cache.invalidate_vocab_revision()
+        vocabulary_service.invalidate_current()
+        assert vocabulary_service.tunables().import_area == ""
+        with Session(engine) as session:
+            assert vocabulary_service.revision(session) != after_revision
+    finally:
+        with Session(engine) as session:
+            session.execute(
+                text("DELETE FROM appconfig WHERE key = :key"),
+                {"key": settings_service.CURATOR_IMPORT_AREA_KEY},
+            )
+            session.commit()
+        curator_cache.invalidate_vocab_revision()
+        vocabulary_service.invalidate_current()

@@ -30,6 +30,7 @@ function cleanInputs(overrides: Partial<DraftInputs> = {}): DraftInputs {
         proposal_dominance_threshold: 0.6,
         placement_maker_pdf_pages: 4,
         placement_container_min_children: 5,
+        import_area: "import",
       },
       initial: {
         placement_min_siblings: 3,
@@ -37,6 +38,7 @@ function cleanInputs(overrides: Partial<DraftInputs> = {}): DraftInputs {
         proposal_dominance_threshold: 0.6,
         placement_maker_pdf_pages: 4,
         placement_container_min_children: 5,
+        import_area: "import",
       },
     },
     ...overrides,
@@ -122,6 +124,7 @@ describe("dirtyDrafts", () => {
         proposal_dominance_threshold: 0.6,
         placement_maker_pdf_pages: 4,
         placement_container_min_children: 5,
+        import_area: "import",
       },
       initial: {
         placement_min_siblings: 3,
@@ -129,6 +132,7 @@ describe("dirtyDrafts", () => {
         proposal_dominance_threshold: 0.6,
         placement_maker_pdf_pages: 4,
         placement_container_min_children: 5,
+        import_area: "import",
       },
     };
 
@@ -152,6 +156,18 @@ describe("dirtyDrafts", () => {
     ]);
   });
 
+  it("counts a changed import area as a Curator draft", () => {
+    const saved = cleanInputs().curator;
+    const curator = {
+      draft: { ...saved.draft, import_area: "inbox" },
+      initial: saved.initial,
+    };
+
+    expect(dirtyDrafts(cleanInputs({ role: "admin", curator }))).toEqual([
+      { section: "curator", label: "Curator tunables" },
+    ]);
+  });
+
   it("lists the drafts in section order: network, enrichment, storage, curator", () => {
     const drafts = dirtyDrafts(
       cleanInputs({
@@ -165,6 +181,7 @@ describe("dirtyDrafts", () => {
             proposal_dominance_threshold: 0.6,
             placement_maker_pdf_pages: 4,
             placement_container_min_children: 5,
+            import_area: "import",
           },
           initial: {
             placement_min_siblings: 3,
@@ -172,6 +189,7 @@ describe("dirtyDrafts", () => {
             proposal_dominance_threshold: 0.6,
             placement_maker_pdf_pages: 4,
             placement_container_min_children: 5,
+            import_area: "import",
           },
         },
       }),

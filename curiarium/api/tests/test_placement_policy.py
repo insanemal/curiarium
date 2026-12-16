@@ -29,6 +29,7 @@ import hashlib
 import json
 import zipfile
 import zlib
+from dataclasses import replace
 from pathlib import Path
 from typing import List, Sequence
 
@@ -774,9 +775,10 @@ def test_placement_tables_are_captured_by_value(monkeypatch: pytest.MonkeyPatch)
     assert proposal_engine.placement_rule_set_stamp() != before
 
     tables = proposal_engine.placement_tables()
-    assert tables["PLACEMENT_SPLIT_CONTAINERS"] == list(
-        proposal_engine.PLACEMENT_SPLIT_CONTAINERS
+    assert "PLACEMENT_SPLIT_CONTAINERS" not in tables, (
+        "Mf-10ov: the import area is a per-library value, not a shipped table"
     )
+    assert not hasattr(proposal_engine, "PLACEMENT_SPLIT_CONTAINERS")
     assert "MAKER_CANONICAL" not in tables, "one library's makers left the engine"
     assert "SYSTEM_NAMES" not in tables, "one library's systems left the engine"
     assert "SYSTEM_MAKER" not in tables, "one library's defaults left the engine"
@@ -795,17 +797,17 @@ def test_the_placement_stamp_is_pinned_and_the_detect_stamp_did_not_move() -> No
     Mutation: add a placement constant to `rule_set_tables()` and the served
     `/bundles/detect` stamp moves for a rule the report never consults.
     """
-    assert proposal_engine.PLACEMENT_VERSION == "4"
+    assert proposal_engine.PLACEMENT_VERSION == "5"
     assert proposal_engine.PLACEMENT_RULE_SET_STAMP == (
         proposal_engine.placement_rule_set_stamp()
     )
     assert len(proposal_engine.PLACEMENT_RULE_SET_STAMP) == 64
     assert proposal_engine.PLACEMENT_RULE_SET_STAMP != proposal_engine.RULE_SET_STAMP
     assert proposal_engine.placement_rule_set() == {
-        "version": "4", "stamp": proposal_engine.PLACEMENT_RULE_SET_STAMP,
+        "version": "5", "stamp": proposal_engine.PLACEMENT_RULE_SET_STAMP,
     }
     assert proposal_engine.PLACEMENT_RULE_SET_STAMP == (
-        "d5af5770cd88816576f4d47575df16a78db2e4cbee8b3c7b8b328d3bda487394"
+        "66516da19dab675bf81d4fe7e1deeefac07ba4ece1b437e4e59eb091ef45b915"
     ), "a placement table changed: update this pin in the same commit, on purpose"
     assert proposal_engine.RULE_SET_STAMP == (
         "426f0e786d1ed62b972457a5b1bda28446c14bc50e78e74040504058f705629b"
@@ -1303,6 +1305,12 @@ def test_the_curator_and_reader_surfaces_are_classified_and_pinned(
     """
     assert set(proposal_engine.CURATOR_SURFACE_PINS) == set(
         range(1, proposal_engine.CURATOR_VERSION + 1)
+    )
+    assert proposal_engine.CURATOR_SURFACE_PINS[6] == (
+        "880130ce2c0c408f24d5f4dd3605107af9709381224aaabc59b91807cfac479d"
+    ), "the v6 pin stays the published literal"
+    assert proposal_engine.CURATOR_SURFACE_PINS[7] == (
+        "b749b21ae21da6cb0665f51b2275d60e384f7b74cc4d94c6af45e47f3b6e4939"
     )
     assert set(proposal_engine.DOC_READER_SURFACE_PINS) == set(
         range(1, proposal_engine.DOC_READER_VERSION + 1)
@@ -2013,26 +2021,34 @@ def test_no_placement_or_reader_stamp_moved_and_only_the_rank_stamp_did() -> Non
 
     A queue-only change that provably cannot move a placement decision moves NO stamp,
     and this is where that claim is checked against the literals a previous release
-    pinned:
+    pinned. `Mf-10ov` deliberately moved the placement era (the hardcoded split-
+    container key left `placement_tables()`, `PLACEMENT_VERSION` 4 -> 5 and
+    `CURATOR_VERSION` 6 -> 7) and the literals below are the CURRENT published ones:
 
-    * `CURATOR_VERSION` 6 and `DOC_READER_VERSION` 2 - the two re-measure/re-decide
-      keys, neither of which this ticket may move (a bump would re-run the whole
-      impact batch, ~297 s at 1283 rows, for a change that moves no file);
-    * `PLACEMENT_VERSION` "4" and both rule-set stamps, byte-identical;
-    * the pin sets stay `{1..6}` and `{1,2}`, so no new surface version was slipped in.
+    * `CURATOR_VERSION` 7 and `DOC_READER_VERSION` 2 - the reader stays at 2 because
+      no document kind, page cap, extractor or size cap moved;
+    * `PLACEMENT_VERSION` "5" and both rule-set stamps: the placement stamp moved
+      with the table removal, the detect stamp is byte-identical;
+    * the pin sets stay `{1..7}` and `{1,2}`, so no new surface version was slipped in;
+    * the v6 curator pin stays its published historical literal.
 
-    And the one stamp that DOES move: `rank_stamp`, because the lexicon widened. That
-    is the honest half - the queue's own staleness signal - and `THE_CURATOR.md` says
-    so in as many words.
+    And `rank_stamp` stays where the lexicon did: the queue's own staleness signal,
+    which `Mf-10ov` did not touch.
 
     Mutation: put one ticket word in `MAKER_STOPWORDS` (it is in `placement_tables()`)
     and every literal here reds.
     """
-    assert proposal_engine.CURATOR_VERSION == 6
+    assert proposal_engine.CURATOR_VERSION == 7
+    assert proposal_engine.CURATOR_SURFACE_PINS[6] == (
+        "880130ce2c0c408f24d5f4dd3605107af9709381224aaabc59b91807cfac479d"
+    )
+    assert proposal_engine.CURATOR_SURFACE_PINS[7] == (
+        "b749b21ae21da6cb0665f51b2275d60e384f7b74cc4d94c6af45e47f3b6e4939"
+    )
     assert proposal_engine.DOC_READER_VERSION == 2
-    assert proposal_engine.PLACEMENT_VERSION == "4"
+    assert proposal_engine.PLACEMENT_VERSION == "5"
     assert proposal_engine.PLACEMENT_RULE_SET_STAMP == (
-        "d5af5770cd88816576f4d47575df16a78db2e4cbee8b3c7b8b328d3bda487394"
+        "66516da19dab675bf81d4fe7e1deeefac07ba4ece1b437e4e59eb091ef45b915"
     )
     assert proposal_engine.RULE_SET_STAMP == (
         "426f0e786d1ed62b972457a5b1bda28446c14bc50e78e74040504058f705629b"
@@ -2086,3 +2102,314 @@ def test_no_placement_or_reader_stamp_moved_and_only_the_rank_stamp_did() -> Non
     ) != vocabulary_service.signpost_stamp(category_narrow), (
         "the category words alone move the rank stamp, and nothing else does"
     )
+
+
+# --- Mf-10ov: the per-library import area, as a split container ------------
+
+
+def test_the_default_artefact_carries_the_import_area_and_split_containers(
+    tmp_path: Path,
+) -> None:
+    """The artefact says WHICH area and split list decided it, default `import`.
+
+    Mutation: drop the additive keys and an artefact from one library's area cannot be
+    told apart from another's by anything but the rows.
+    """
+    write_models(tmp_path / "import" / "Rookspire")
+    report = report_for(tmp_path)
+    assert report["import_area"] == "import"
+    assert report["split_containers"] == ["import"]
+
+
+def test_a_configured_import_area_is_a_split_container_and_lifts_its_children(
+    tmp_path: Path,
+) -> None:
+    """Area `inbox`: the area is a pile, its children are rows, and no row is `inbox`.
+
+    Mutation: honour the setting only in placement's evidence note and `placement_rows`
+    collapses `inbox` into one row whose children never move.
+    """
+    for drop in ("Drop One", "Drop Two"):
+        write_models(tmp_path / "inbox" / drop)
+    report = report_for(
+        tmp_path, tunables=replace(proposal_engine.DEFAULT_TUNABLES, import_area="inbox")
+    )
+    assert report["import_area"] == "inbox"
+    assert report["split_containers"] == ["inbox"]
+    containers = {container["path"]: container for container in report["containers"]}
+    assert containers["inbox"]["role"] == "split-container"
+    assert containers["inbox"]["source"] == "split"
+    assert containers["inbox"]["promoted"] is False
+    rows = rows_by_current(report)
+    assert "inbox" not in rows
+    for name in ("inbox/Drop One", "inbox/Drop Two"):
+        assert name in rows
+        assert rows[name]["parent"] != "inbox"
+        assert rows[name]["proposed"] != name
+        assert rows[name]["moves"] == 1
+
+
+def test_an_empty_import_area_leaves_the_folder_ordinary(tmp_path: Path) -> None:
+    """Area `\"\"`: no split role, the folder is one row and its children are not lifted.
+
+    Mutation: treat `\"\"` as unset and fall back to `import`, or keep the split role
+    when the list is empty.
+    """
+    for drop in ("Drop One", "Drop Two"):
+        write_models(tmp_path / "inbox" / drop)
+    report = report_for(
+        tmp_path, tunables=replace(proposal_engine.DEFAULT_TUNABLES, import_area="")
+    )
+    assert report["import_area"] == ""
+    assert report["split_containers"] == []
+    rows = rows_by_current(report)
+    assert "inbox" in rows, "the folder is an ordinary top-level row when the concept is off"
+    assert not any(name.startswith("inbox/") for name in rows), "children are not lifted"
+    containers = {container["path"]: container for container in report["containers"]}
+    assert containers.get("inbox", {}).get("role") != "split-container"
+
+
+def test_an_explicit_split_override_wins_over_the_configured_area(tmp_path: Path) -> None:
+    """An explicit `split_containers` list is the one used, and the artefact shows it.
+
+    Mutation: prefer the configured area's name over the override, or report the
+    configured list in `split_containers` while deciding on the override.
+    """
+    for drop in ("One", "Two"):
+        write_models(tmp_path / "Pile" / drop)
+    for drop in ("Drop One", "Drop Two"):
+        write_models(tmp_path / "inbox" / drop)
+    report = report_for(
+        tmp_path,
+        tunables=replace(proposal_engine.DEFAULT_TUNABLES, import_area="inbox"),
+        split_containers=["Pile"],
+    )
+    assert report["import_area"] == "inbox", "the configured value is still reported"
+    assert report["split_containers"] == ["Pile"], "the resolved override is what was used"
+    containers = {container["path"]: container for container in report["containers"]}
+    assert containers["Pile"]["role"] == "split-container"
+    assert containers.get("inbox", {}).get("role") != "split-container"
+    rows = rows_by_current(report)
+    assert "Pile/One" in rows and "Pile/Two" in rows
+    assert "inbox" in rows, "the override replaced the configured area's split list"
+
+
+@pytest.mark.parametrize(
+    "library",
+    [
+        proposal_engine.LibraryVocabulary(
+            makers={proposal_engine.fold_name("Inbox"): "Inbox"}
+        ),
+        proposal_engine.LibraryVocabulary(
+            systems={proposal_engine.fold_name("Inbox"): "Inbox"}
+        ),
+    ],
+    ids=["declared-maker", "declared-system"],
+)
+def test_split_precedence_beats_a_declared_vendor_or_system_container(
+    tmp_path: Path, library: proposal_engine.LibraryVocabulary
+) -> None:
+    """The configured area stays a split container even when declared/demonstrated.
+
+    Mutation: put the split check after the system/vendor checks (or let the final
+    container loop re-read `source`/`promoted` from `vocabulary_final` for a split row)
+    and a declared `Inbox` reports `vendor-container` with `source: declared`.
+    """
+    for drop in ("One", "Two", "Three"):
+        write_models(tmp_path / "inbox" / f"Inbox - {drop}")
+    tunables = replace(proposal_engine.DEFAULT_TUNABLES, import_area="inbox")
+
+    configured = report_for(tmp_path, library=library, tunables=tunables)
+    containers = {container["path"]: container for container in configured["containers"]}
+    assert containers["inbox"]["role"] == "split-container"
+    assert containers["inbox"]["source"] == "split"
+    assert containers["inbox"]["promoted"] is False
+    assert "inbox" not in rows_by_current(configured)
+
+    off = report_for(
+        tmp_path,
+        library=library,
+        tunables=replace(proposal_engine.DEFAULT_TUNABLES, import_area=""),
+    )
+    off_containers = {container["path"]: container for container in off["containers"]}
+    assert off_containers["inbox"]["role"] != "split-container"
+    assert off_containers["inbox"]["role"] == (
+        "vendor-container"
+        if proposal_engine.fold_name("Inbox") in library.makers
+        else "system-container"
+    )
+
+
+def test_a_multi_word_area_never_matches_a_nested_path(tmp_path: Path) -> None:
+    """`Inbox Pile` is ONE folder name; it never matches the nested `Inbox/Pile`.
+
+    Mutation: compare with `_vendor_key` (space/punctuation folding) or accept a path
+    containing `/` and the nested `Inbox/Pile` is silently treated as the area.
+    """
+    assert proposal_engine.is_import_area("Inbox/Pile", "Inbox Pile") is False
+    assert proposal_engine.is_import_area("Inbox Pile", "Inbox Pile") is True
+    assert proposal_engine.is_import_area("inbox pile", "Inbox Pile") is True
+    assert proposal_engine.is_import_area("inbox", "Inbox") is True
+
+    for drop in ("Drop One", "Drop Two"):
+        write_models(tmp_path / "Inbox Pile" / drop)
+    write_models(tmp_path / "Inbox" / "Pile" / "Model")
+    tunables = replace(proposal_engine.DEFAULT_TUNABLES, import_area="Inbox Pile")
+    report = report_for(tmp_path, tunables=tunables)
+    containers = {container["path"]: container for container in report["containers"]}
+    assert containers["Inbox Pile"]["role"] == "split-container"
+    assert "Inbox/Pile" not in containers
+    rows = rows_by_current(report)
+    assert not any(name.startswith("Inbox/Pile/") for name in rows)
+
+    levels = proposal_engine.scan_levels(str(tmp_path))
+    facts = proposal_engine.measure(
+        str(tmp_path / "Inbox" / "Pile" / "Model"), "Inbox/Pile/Model"
+    )
+    nested_row = proposal_engine.placement(
+        facts, levels=levels, current="Inbox/Pile/Model", tunables=tunables, library=EMPTY
+    )
+    assert "'Inbox/Pile' is a split container" not in nested_row["evidence"]
+
+
+def test_the_configured_area_is_not_admitted_as_a_container(tmp_path: Path) -> None:
+    """Container admission excludes the configured multi-token area; `\"\"` admits it.
+
+    Mutation: drop the `not is_import_area(...)` term from `_suggested_entry()` and a
+    folder named like the configured area reaches the queue as a container at its
+    child-folder floor.
+    """
+    container = tmp_path / "Inbox Pile"
+    for child in ("One", "Two", "Three", "Four", "Five"):
+        write_models(container / child)
+    levels = proposal_engine.scan_levels(str(tmp_path))
+    containers = proposal_engine.container_counts(
+        proposal_engine.scan_model_paths(str(tmp_path))
+    )
+    assert containers["Inbox Pile"] == 5
+
+    configured = proposal_engine.maker_vocabulary(
+        levels,
+        containers=containers,
+        tunables=replace(proposal_engine.DEFAULT_TUNABLES, import_area="Inbox Pile"),
+    )
+    assert "inbox pile" not in configured["suggestions"], sorted(configured["suggestions"])
+
+    off = proposal_engine.maker_vocabulary(
+        levels,
+        containers=containers,
+        tunables=replace(proposal_engine.DEFAULT_TUNABLES, import_area=""),
+    )
+    assert "inbox pile" in off["suggestions"], sorted(off["suggestions"])
+    assert off["suggestions"]["inbox pile"]["tier"] == "container"
+
+
+def test_a_scoped_or_nested_qualified_path_is_not_the_area(tmp_path: Path) -> None:
+    """A child qualified `inbox/Child` or a nested `box/inbox` is never the area.
+
+    Mutation: match only the basename (or lower/casefold the whole path without the
+    single-component guard) and a scoped run skips every child of the scope, while a
+    nested same-named folder is hidden as the import area.
+    """
+    assert proposal_engine.is_import_area("inbox/Child", "inbox") is False
+    assert proposal_engine.is_import_area("box/inbox", "inbox") is False
+    assert proposal_engine.is_import_area("box/Inbox", "Inbox") is False
+
+    container = tmp_path / "Inbox Pile"
+    for child in ("One", "Two", "Three", "Four", "Five"):
+        write_models(container / child)
+    levels = proposal_engine.scan_levels(str(tmp_path))
+    containers = proposal_engine.container_counts(
+        proposal_engine.scan_model_paths(str(tmp_path))
+    )
+    scoped = proposal_engine.maker_vocabulary(
+        levels,
+        containers=containers,
+        scope="Parent",
+        tunables=replace(proposal_engine.DEFAULT_TUNABLES, import_area="Inbox Pile"),
+    )
+    assert "inbox pile" in scoped["suggestions"], sorted(scoped["suggestions"])
+
+    nested_root = tmp_path / "nested"
+    for child in ("One", "Two", "Three", "Four", "Five"):
+        write_models(nested_root / "box" / "Inbox Pile" / child)
+    nested_levels = proposal_engine.scan_levels(str(nested_root))
+    nested_containers = proposal_engine.container_counts(
+        proposal_engine.scan_model_paths(str(nested_root))
+    )
+    assert nested_containers["box/Inbox Pile"] == 5
+    nested = proposal_engine.maker_vocabulary(
+        nested_levels,
+        containers=nested_containers,
+        tunables=replace(proposal_engine.DEFAULT_TUNABLES, import_area="Inbox Pile"),
+    )
+    assert "inbox pile" in nested["suggestions"], sorted(nested["suggestions"])
+
+
+def test_the_configured_area_is_a_split_container_never_a_maker(tmp_path: Path) -> None:
+    """The top-level note names the configured area as a split container, no maker.
+
+    Mutation: build the note from the old hardcoded constant (or from no split list)
+    and the evidence sentence either disappears or names `import`.
+    """
+    write_models(tmp_path / "inbox" / "Lone Product")
+    report = report_for(
+        tmp_path, tunables=replace(proposal_engine.DEFAULT_TUNABLES, import_area="inbox")
+    )
+    row = rows_by_current(report)["inbox/Lone Product"]
+    assert row["rule"] == "top-level"
+    assert row["maker"] is None
+    assert "'inbox' is a split container, not a maker" in row["evidence"]
+    assert not [claim for claim in row["claims"] if claim["source"] == "ancestor"]
+
+
+def test_a_declared_area_is_never_ancestor_evidence_for_its_child(tmp_path: Path) -> None:
+    """A child under a declared/demonstrated area skips its ancestor claim; off admits it.
+
+    Mutation: pass no `split_names` to `_ancestor_maker` from `placement()` or
+    `row_maker()` and a declared `Inbox` leaks into every child's `claims` as
+    `source: ancestor` evidence (or becomes `ancestor-maker` when it should be
+    `top-level`).
+    """
+    child = tmp_path / "inbox" / "Drop One"
+    write_models(child)
+    levels = proposal_engine.scan_levels(str(tmp_path))
+    library = proposal_engine.LibraryVocabulary(
+        makers={proposal_engine.fold_name("Inbox"): "Inbox"}
+    )
+    facts = facts_for(child, library=library)
+    makers = {"inbox": {"canonical": "Inbox", "count": 3, "source": "declared"}}
+    off_tunables = replace(proposal_engine.DEFAULT_TUNABLES, import_area="")
+    on_tunables = replace(proposal_engine.DEFAULT_TUNABLES, import_area="inbox")
+
+    off_claims = proposal_engine.row_maker(
+        facts, levels=levels, current="inbox/Drop One", makers=makers,
+        tunables=off_tunables, library=library,
+    )
+    assert any(
+        claim["source"] == "ancestor" and claim["maker"] == "Inbox"
+        for claim in off_claims["claims"]
+    ), "with the concept off the declared folder IS eligible ancestor evidence"
+    on_claims = proposal_engine.row_maker(
+        facts, levels=levels, current="inbox/Drop One", makers=makers,
+        tunables=on_tunables, library=library,
+    )
+    assert not [
+        claim for claim in on_claims["claims"] if claim["source"] == "ancestor"
+    ]
+
+    off_row = proposal_engine.placement(
+        facts, levels=levels, current="inbox/Drop One", makers=makers,
+        library=library, tunables=off_tunables,
+    )
+    assert off_row["rule"] == "ancestor-maker"
+    assert off_row["maker"] == "Inbox"
+    assert off_row["moves"] == 0
+    on_row = proposal_engine.placement(
+        facts, levels=levels, current="inbox/Drop One", makers=makers,
+        library=library, tunables=on_tunables,
+    )
+    assert on_row["rule"] == "top-level"
+    assert on_row["maker"] is None
+    assert "'inbox' is a split container, not a maker" in on_row["evidence"]
+    assert not [claim for claim in on_row["claims"] if claim["source"] == "ancestor"]

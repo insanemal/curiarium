@@ -12,6 +12,7 @@ const DEFAULTS = {
   proposal_dominance_threshold: 0.6,
   placement_maker_pdf_pages: 4,
   placement_container_min_children: 5,
+  import_area: "import",
 };
 
 const EVIDENCE: CuratorTunablesState["evidence"] = {
@@ -21,7 +22,12 @@ const EVIDENCE: CuratorTunablesState["evidence"] = {
   placement_maker_pdf_pages: "How many PDF pages are read looking for a maker line.",
   placement_container_min_children:
     "How many immediate child folders must each hold a registered model before the Curator proposes the folder above them as a maker.",
+  import_area:
+    "Import area — downloads you drop here are triaged, not treated as a project or a maker. It must be one folder name at the library root: nesting is refused. The bundle queue walks through it and placement treats it as a pile, never a maker. Leave it empty to turn this off.",
 };
+
+const IMPORT_AREA_LABEL =
+  "Import area — downloads you drop here are triaged, not treated as a project or a maker";
 
 const SIGNPOSTS: CuratorSignposts = { words: ["Grimhollow"], anti_words: ["terrain"] };
 
@@ -71,6 +77,7 @@ describe("CuratorTunablesSection", () => {
       "Dominance threshold",
       "Maker document pages",
       "Container child folders",
+      IMPORT_AREA_LABEL,
     ]) {
       expect(screen.getByLabelText(label)).toBeTruthy();
     }
@@ -89,6 +96,37 @@ describe("CuratorTunablesSection", () => {
     expect(text).toContain(
       "Default: 5. How many immediate child folders must each hold a registered model before the Curator proposes the folder above them as a maker.",
     );
+  });
+
+  it("renders the import area as a text field labelled with what it does", () => {
+    renderSection();
+
+    const field = screen.getByLabelText(IMPORT_AREA_LABEL) as HTMLInputElement;
+    expect(field.type).toBe("text");
+    expect(field.value).toBe("import");
+  });
+
+  it("prints the import area's default and evidence sentence beside it", () => {
+    const { container } = renderSection();
+
+    expect(
+      screen.getByLabelText(IMPORT_AREA_LABEL).getAttribute("aria-describedby"),
+    ).toBeTruthy();
+    const text = container.textContent ?? "";
+    expect(text).toContain(
+      "Default: import. Import area — downloads you drop here are triaged, not treated as a project or a maker. It must be one folder name at the library root: nesting is refused. The bundle queue walks through it and placement treats it as a pile, never a maker. Leave it empty to turn this off.",
+    );
+  });
+
+  it("reports a typed import area to the hook, as a string", () => {
+    const state = makeState();
+    renderSection(state);
+
+    fireEvent.change(screen.getByLabelText(IMPORT_AREA_LABEL), {
+      target: { value: "inbox" },
+    });
+
+    expect(state.setField).toHaveBeenCalledWith("import_area", "inbox");
   });
 
   it("bounds the container child floor to 2..100 whole folders", () => {
@@ -169,6 +207,9 @@ describe("CuratorTunablesSection", () => {
     expect(
       (screen.getByLabelText("Container child folders") as HTMLInputElement).disabled,
     ).toBe(true);
+    expect((screen.getByLabelText(IMPORT_AREA_LABEL) as HTMLInputElement).disabled).toBe(
+      true,
+    );
     const save = screen.getByRole("button", { name: "Save tunables" }) as HTMLButtonElement;
     expect(save.disabled).toBe(true);
   });

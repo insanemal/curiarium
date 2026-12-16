@@ -435,28 +435,30 @@ def test_read_documents_false_still_mines_the_folder_name_and_opens_nothing(
 
 
 def test_the_versions_are_the_two_this_ticket_declares() -> None:
-    """`Mf-1ifv` moves `CURATOR_VERSION`; the reader stays at 2.
+    """`Mf-10ov` moves `CURATOR_VERSION` to 7; the reader stays at 2.
 
     `DOC_READER_VERSION` stays 2 because NO document kind, page cap, extractor or
-    size cap moved. `CURATOR_VERSION` goes to 6 because the `ancestor-maker` branch
-    stopped proposing a folder for an unpromoted container: the same row, on the same
-    bytes, now stays where it is, so every cached decision and every stored impact
-    number is re-decided. The earlier published pins stay; this ticket adds a new key
-    rather than rewriting them.
+    size cap moved. `CURATOR_VERSION` goes to 7 because the hardcoded split-container
+    folder name left the shipped placement tables (`PLACEMENT_SPLIT_CONTAINERS` is
+    gone; the configured import area is a per-library value) and placement's split
+    precedence/pile treatment changed with it, so every cached decision and every
+    stored impact number is re-decided. The earlier published pins stay; this ticket
+    adds a new key rather than rewriting them.
     """
-    assert proposal_engine._versions_block() == {"curator": 6, "doc_reader": 2}
+    assert proposal_engine._versions_block() == {"curator": 7, "doc_reader": 2}
 
 
-def test_the_curator_surface_is_pinned_under_version_six() -> None:
+def test_the_curator_surface_is_pinned_under_version_seven() -> None:
     """A changed curator surface is only green under a NEW key, which IS the bump.
 
-    The literal pins for 1-5 are written out so the history is a test, not a claim:
+    The literal pins for 1-6 are written out so the history is a test, not a claim:
     a published surface is never rewritten, and the only green fix for a changed
-    surface is a new key under a new version. `Mf-1ifv`'s v6 pin moves because
-    `PLACEMENT_VERSION` - a key of this surface - went 3 -> 4; the only green fix for
-    that is the new pin below.
+    surface is a new key under a new version. `Mf-10ov`'s v7 pin moves because
+    `PLACEMENT_SPLIT_CONTAINERS` left `placement_tables()` and `PLACEMENT_VERSION` -
+    a key of this surface - went 4 -> 5; the only green fix for that is the new pin
+    below while the v6 pin stays the published literal.
     """
-    assert set(proposal_engine.CURATOR_SURFACE_PINS) == {1, 2, 3, 4, 5, 6}
+    assert set(proposal_engine.CURATOR_SURFACE_PINS) == {1, 2, 3, 4, 5, 6, 7}
     assert proposal_engine.CURATOR_SURFACE_PINS[1] == (
         "a26d55dd1da9bdefadd8e2bbd2fb709d93f42273fe8a53ced0a66c49ee0370b7"
     )
@@ -475,7 +477,10 @@ def test_the_curator_surface_is_pinned_under_version_six() -> None:
     assert proposal_engine.CURATOR_SURFACE_PINS[6] == (
         "880130ce2c0c408f24d5f4dd3605107af9709381224aaabc59b91807cfac479d"
     )
-    assert proposal_engine.CURATOR_SURFACE_PINS[6] == proposal_engine.curator_surface_digest()
+    assert proposal_engine.CURATOR_SURFACE_PINS[7] == (
+        "b749b21ae21da6cb0665f51b2275d60e384f7b74cc4d94c6af45e47f3b6e4939"
+    )
+    assert proposal_engine.CURATOR_SURFACE_PINS[7] == proposal_engine.curator_surface_digest()
 
 
 def test_the_band_ladder_is_the_ladder_and_is_digest_visible(
@@ -517,22 +522,22 @@ def test_the_doc_reader_surface_is_pinned_under_version_two() -> None:
 
 
 def test_the_placement_stamp_moved_and_the_detect_stamp_did_not() -> None:
-    """`Mf-im8f` removed the declared vocabulary from the PLACEMENT tables.
+    """`Mf-10ov` removed the hardcoded split-container key from the PLACEMENT tables.
 
-    The three tables were one library's contents, so removing them is a placement
-    rule change and the stamp moves on purpose; the served detect rule set is
-    untouched, so its pin stays the published one.
+    `PLACEMENT_SPLIT_CONTAINERS` left `placement_tables()` (the configured import area
+    is a per-library value now), so the placement stamp moves on purpose while the
+    served detect rule set is untouched and its pin stays the published one.
 
     Mutation: fold a library name into `rule_set_tables()` "for discoverability" and
     every detect artefact in flight becomes incomparable to the ones before it.
     """
     assert proposal_engine.PLACEMENT_RULE_SET_STAMP == (
-        "d5af5770cd88816576f4d47575df16a78db2e4cbee8b3c7b8b328d3bda487394"
+        "66516da19dab675bf81d4fe7e1deeefac07ba4ece1b437e4e59eb091ef45b915"
     )
     assert proposal_engine.RULE_SET_STAMP == (
         "426f0e786d1ed62b972457a5b1bda28446c14bc50e78e74040504058f705629b"
     )
-    assert proposal_engine.PLACEMENT_VERSION == "4"
+    assert proposal_engine.PLACEMENT_VERSION == "5"
 
 
 def test_the_library_vocabulary_is_a_live_decision_input() -> None:

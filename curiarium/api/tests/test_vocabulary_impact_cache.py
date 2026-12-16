@@ -24,6 +24,7 @@ import models
 import operations_runner
 import operations_service
 import proposal_engine
+import settings_service
 import vocabulary_service
 from db import engine
 from migrations import run_migrations
@@ -33,9 +34,14 @@ def _wipe() -> None:
     with Session(engine) as session:
         for table in ("operation_step", "operation_lock", "operation", "curator_measure", "system", "maker"):
             session.execute(text(f"DELETE FROM {table}"))
+        session.execute(
+            text("DELETE FROM appconfig WHERE key = :key"),
+            {"key": settings_service.CURATOR_IMPORT_AREA_KEY},
+        )
         session.commit()
     curator_cache.invalidate_vocab_revision()
     curator_cache.invalidate_facts_fingerprint()
+    vocabulary_service.invalidate_current()
 
 
 @pytest.fixture(autouse=True)
@@ -303,3 +309,111 @@ def _system(name: str) -> dict:
             "rank_points": int(row.rank_points or 0),
             "rank_stamp": str(row.rank_stamp or ""),
         }
+
+
+def test_an_import_area_change_makes_stored_impact_stale_without_touching_numbers(
+    isolated: Path,
+) -> None:
+    """The per-library import area is a DECISION input: both vocabulary axes move.
+
+    `Mf-10ov` added `import_area` to `_revision_payload()`, so a setting change makes
+    every stored impact answer stale with `vocabulary-changed` AND
+    `system-vocabulary-changed`; a row whose era was also seeded from before the
+    current rule stamp adds `rules-changed`. The read path COMPARES, names the
+    reasons, and serves the last stored numbers unchanged - it repairs nothing.
+
+    Mutation: leave `import_area` out of `_revision_payload()` and a library that
+    renamed its drop zone keeps serving impact numbers computed for the old walk.
+    """
+    _seed_library(isolated)
+    with Session(engine) as session:
+        stamps = vocabulary_service.current_stamps(session)
+        vocabulary_service.record_impact(
+            session,
+            "maker",
+            "Print City",
+            {"kind": "maker", "name": "Print City", "rows": 7, "moves": 3, "bytes": 4096},
+            stamps,
+        )
+        vocabulary_service.record_impact(
+            session,
+            "system",
+            "Titan Forge",
+            {"kind": "system", "name": "Titan Forge", "rows": 4, "moves": 2, "bytes": 2048},
+            stamps,
+        )
+        vocabulary_service.record_impact(
+            session,
+            "maker",
+            "Kestrel Works",
+            {"kind": "maker", "name": "Kestrel Works", "rows": 2, "moves": 0, "bytes": 24},
+            {**stamps, "impact_rule_stamp": ERA_BEFORE_MF_1IFV},
+        )
+        session.commit()
+    before_maker = _maker("Print City")
+    before_system = _system("Titan Forge")
+    before_kestrel = _maker("Kestrel Works")
+
+    try:
+        settings_service.set_import_area("inbox")
+        curator_cache.invalidate_vocab_revision()
+        vocabulary_service.invalidate_current()
+
+        with Session(engine) as session:
+            current = vocabulary_service.current_stamps(session)
+            maker_row = session.exec(
+                select(models.VocabularyMaker).where(
+                    models.VocabularyMaker.canonical_name == "Print City"
+                )
+            ).one()
+            system_row = session.exec(
+                select(models.VocabularySystem).where(
+                    models.VocabularySystem.canonical_name == "Titan Forge"
+                )
+            ).one()
+            old_era_row = session.exec(
+                select(models.VocabularyMaker).where(
+                    models.VocabularyMaker.canonical_name == "Kestrel Works"
+                )
+            ).one()
+            maker_stale, maker_reasons = vocabulary_service.row_staleness(maker_row, current)
+            system_stale, system_reasons = vocabulary_service.row_staleness(system_row, current)
+            era_stale, era_reasons = vocabulary_service.row_staleness(old_era_row, current)
+            page = vocabulary_service.list_rows(session, limit=100, offset=0)
+
+        assert current["impact_rule_stamp"] == (
+            f"{proposal_engine.CURATOR_VERSION}:{proposal_engine.PLACEMENT_RULE_SET_STAMP}"
+        )
+        assert maker_stale is True
+        assert maker_reasons == ["vocabulary-changed", "system-vocabulary-changed"]
+        assert system_stale is True
+        assert system_reasons == ["vocabulary-changed", "system-vocabulary-changed"]
+        assert era_stale is True
+        assert era_reasons == [
+            "vocabulary-changed", "system-vocabulary-changed", "rules-changed",
+        ]
+
+        assert _maker("Print City") == before_maker, "a read repairs nothing"
+        assert _system("Titan Forge") == before_system, "a read repairs nothing"
+        assert _maker("Kestrel Works") == before_kestrel, "a read repairs nothing"
+        served = next(
+            entry for entry in page["makers"] if entry["canonical_name"] == "Print City"
+        )
+        assert served["impact"]["stale"] is True
+        assert served["impact"]["rows"] == 7, "the last stored number is still served"
+        assert served["impact"]["moves"] == 3
+        assert served["impact"]["bytes"] == 4096
+        assert page["impact"]["stale"] is True
+        assert "vocabulary-changed" in page["impact"]["stale_reasons"]
+        assert "system-vocabulary-changed" in page["impact"]["stale_reasons"]
+        assert "rules-changed" in page["impact"]["stale_reasons"]
+    finally:
+        with Session(engine) as session:
+            session.execute(
+                text("DELETE FROM appconfig WHERE key = :key"),
+                {"key": settings_service.CURATOR_IMPORT_AREA_KEY},
+            )
+            session.commit()
+        curator_cache.invalidate_vocab_revision()
+        curator_cache.invalidate_facts_fingerprint()
+        vocabulary_service.invalidate_current()

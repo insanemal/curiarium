@@ -4,6 +4,163 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.38.0] — 2026-12-16
+
+`Mf-10ov` — **one per-library `import_area` setting replaces the hardcoded `import`
+folder name: a folder the bundle queue walks through and placement treats as a pile,
+never a maker.**
+
+**The owner's design decision, quoted verbatim.** "I think the last two serve a
+purpose. For example the user downloading in a different app dropping things somewhere
+for this app to pick up. BUT it should be configurable. In this case both the
+'transparent' folder and the pile idea are both good. But are, probably tied to each
+other (so one config option for both) and should be configurable. Does that make
+sense?" The provenance matters here: `import` was the owner's own accidentally-created
+folder (never app-owned — "the fact the folder exists at all was an accident"), while
+`unsorted` stays a historic pre-fork MakersVault bucket. Neither is the app's; the
+behaviour those two constants served is a real one — a folder where downloads are
+dropped to triage later — so instead of removing the behaviour this release makes it
+one per-library setting.
+
+**What the setting IS.** Key `curator.import_area`, default `"import"`, and `""`
+turns the concept off. The value is ONE folder NAME at the library root: nesting is
+refused explicitly (`/` or `\`, leading/trailing whitespace, a leading dot, `.`/`..`,
+control characters, more than 255 UTF-8 bytes, and the reserved app areas `thumbs`,
+`.incoming`, `.trash`, `recovered`, `.snapshots`, `bundles`, `_source`, `unsorted`
+compared case-insensitively — `"UNSORTED"` is refused, `"unsorted!"` is allowed
+because the comparison is `curator_areas.area_key` (strip + casefold), with no
+punctuation folding). There is NO env var (it is a per-library value like the
+vocabulary, not a deployment default), NO migration (schema stays 24) and NO new route
+(112 stays). A tolerated bad stored row falls back to `"import"` rather than breaking
+a pass.
+
+**Where it is surfaced.** Settings → Curator has a text field labelled "Import area —
+downloads you drop here are triaged, not treated as a project or a maker", empty =
+off. On the API, `GET /settings/curator` always returns `import_area`, plus
+`defaults.import_area` and `evidence.import_area`; `POST /settings/curator` accepts
+`import_area` optionally — a five-field save still returns 200 and leaves it
+unchanged, and an invalid value is a 422. The audit event `settings.curator.update`
+carries `from`/`to` with `import_area` included only when the request provided it.
+
+**ONE source, and the three consumers.** NEW `curiarium/api/curator_areas.py` is the
+only home of the literal, the default, the matcher and the validator — zero imports,
+listed in `ALLOWED_APP_MODULES` with an AST test that proves it imports nothing.
+`proposal_engine.PLACEMENT_SPLIT_CONTAINERS` and the pair
+`bundle_service.IMPORT_AREA`/`TRANSPARENT_DIRS` are DELETED;
+`MAKER_CATEGORY_TOKENS` keeps `"import"` (a generic word gate, intended) and
+`bundle_service.REFUSAL_IMPORT_AREA == "import-area"` is kept. The three consumers
+read the one setting: (a) **bundle queue transparency** — no row for the area, rows
+for its children; a LEAF transparent folder refuses `import-area`, while one with
+offered children refuses `container-rule` by ancestor precedence in both the live and
+the cached ledger; (b) **placement pile/split container** — never a maker:
+split-container precedence over system/vendor, the ancestor-maker skip for a row
+beneath the area, and the evidence note `'<parent>' is a split container, not a
+maker`; (c) **`bundle_serialize`** — `library.import_area`, the `dirs_not_offered`
+prefix, and the walk override — and the offline CLIs `--import-area NAME` on
+`propose_import.py`, `suggest_vocabulary.py` and `bundle_serialize.py` (invalid →
+exit 2; precedence flag > stored setting > shipped default).
+
+**Invalidation: the area rides `vocab_revision`.** `import_area` enters
+`vocabulary_service._revision_payload()`, so a change moves `revision()`,
+`maker_revision_number()`, `system_revision_number()` and `current_stamps()`; cached
+rows report `STALE_CURATOR` after the 6.38.0 version bump and `STALE_VOCAB` after a
+plain setting change (freshness order is curator_version → rule_set_stamp →
+vocab_revision → system_vocab_revision). Stored impact numbers are untouched and
+marked stale until recomputed; facts-None stubs are re-measured (not re-decided).
+
+**What moved, and why.** `PLACEMENT_RULE_SET_STAMP`
+`d5af5770cd88816576f4d47575df16a78db2e4cbee8b3c7b8b328d3bda487394` →
+`66516da19dab675bf81d4fe7e1deeefac07ba4ece1b437e4e59eb091ef45b915` because the
+`PLACEMENT_SPLIT_CONTAINERS` key left `placement_tables()`; `PLACEMENT_VERSION` "4"
+→ "5"; `CURATOR_VERSION` 6 → 7 with a new
+`CURATOR_SURFACE_PINS[7] = b749b21ae21da6cb0665f51b2275d60e384f7b74cc4d94c6af45e47f3b6e4939`
+(`PINS[6]` kept historical; keys contiguous 1..7); `impact_rule_stamp` moves with
+`CURATOR_VERSION:PLACEMENT_RULE_SET_STAMP`. UNCHANGED because the detect rules and
+reader caps did not move: `RULE_SET_STAMP`
+`426f0e786d1ed62b972457a5b1bda28446c14bc50e78e74040504058f705629b`,
+`RULE_SET_VERSION` "2", `DOC_READER_VERSION` 2 +
+`DOC_READER_SURFACE_PINS[2] = b834ba875baad843ad4315a287d2070584c41cedb239ccee29cf1cb9e6a4e478`,
+and `signpost_stamp`/`rank_stamp`.
+
+**The owner-fixture acceptance, measured read-only.** Source `/tmp/fixture-owner.db`,
+sha256 `57ca5ff275b35fcb2e6e09ad293b151ce9f382516aaf1624f088b1d100745018` identical
+before and after every run; opened SQLite `mode=ro` and copied with `.backup()` into a
+temporary directory each time.
+
+* **Suggestion rebuild** (`suggest_vocabulary.py --db --source ... --rebuild --json`)
+  for the default `"import"`, `""` and `"inbox"`: IDENTICAL across the three — before
+  2 → after 105 suggested makers; `names` 105; `by_tier` documented 3, container 99,
+  sibling 1, tree 2; `gone` `["marble machine", "xbox360 shell"]`; undo restored 107
+  / skipped `[]` / byte-identical true; source unchanged yes. Why identical:
+  `suggest()`/rebuild read the CACHED tree (`curator_measure`), which already carries
+  the measured `import` subtree (no pass re-walks the disk in these runs); `import` is
+  a single token the ≥2-token gate refuses; transparency is a pass-time walk property.
+  The behaviour difference is proven by the synthetic/behaviour tests and by the
+  placement evidence note.
+* **`_derive`** count 105 with the same tiers for all three; `tunables().import_area`
+  and `get_import_area()` equal `"import"` / `""` / `"inbox"` respectively; the
+  vocabulary revisions MOVE on the setting: `revision()`
+  `1491210060515289ab4be9c7efc3ea2da4fc75d166d7c86b0cf9370fac9f895c` (default) vs
+  `50c9e9f42c94f922…` (empty) vs `3c87e4044195afc1…` (inbox);
+  `maker_revision_number()` 92625127367578920 / 363840076767645586 /
+  272606591941434108; `system_revision_number()` 458586114566374615 /
+  866731032008937617 / 967756961810778705; `impact_rule_stamp` is
+  `7:66516da19dab675bf81d4fe7e1deeefac07ba4ece1b437e4e59eb091ef45b915` for all three
+  (it carries the version/rule stamp, not the value).
+* **Placement** over the cached fixture rows (`placement_service.decisions`, the app's
+  own code): all 8596 cached rows identical across the three settings EXCEPT the
+  split-container evidence note — rows under `import/` carrying `'<parent>' is a split
+  container, not a maker`: 51 under default `"import"`, 0 under `""`, 0 under
+  `"inbox"`. `import/` subtree: 464 rows, 157 decided, 157 moves, rules site 106 /
+  top-level 51, states decided 157 / not-candidate 305 / unreadable 2. All cached
+  rows: 254 decided, 172 moves, rules casing-variant 1 / creator 1 / site 110 /
+  top-level 142, states decided 254 / never-measured 1272 / not-candidate 7058 /
+  unreadable 12. The cached `import` row itself is `not-candidate` /
+  `container-rule`.
+* **Fixture cache facts:** 8597 `curator_measure` rows (8596 with a decision); 124
+  named top-level folders (plus the root row) including `import` and `Artisan Guild`; `import` 465 cached
+  rows including itself / 328 immediate children; `Artisan Guild` 1261 including
+  itself / 80 immediate children; zero `inbox` paths. Cached rows still carry the
+  pre-6.38.0 stamps (sample: curator_version 5, rule_set_stamp `426f0e78…`,
+  vocab_revision 737454918399608045, system_vocab_revision 105418818800798568) and
+  the fixture carries no stored impact numbers, so stored-impact staleness
+  (`vocabulary-changed` / `system-vocabulary-changed` / `rules-changed`) is proven by
+  the new tests, not the fixture.
+* **Artisan Guild 55 rows / 0 moves:** the synthetic fixture test
+  `test_fifty_five_drops_under_one_container_are_fifty_five_rows_and_no_moves` green
+  unchanged, and a synthetic 55-drop tree measures 55 rows / 0 moves / rule
+  ancestor-maker / maker "Artisan Guild" under all three settings.
+* **Synthetic tree** (`Maker Works`, `import`, `inbox` with drops + Artisan Guild):
+  area `"import"` → `import` container role `split-container`, source `split`,
+  promoted false, its children `import/Drop 1..3` lifted, `inbox` an ordinary row;
+  area `"inbox"` → `inbox` split-container, `import` ordinary; area `""` → both
+  ordinary rows, artefact `split_containers: []`.
+
+**Sweep report (plan §8).** Fixed in scope here: `bundle_service.IMPORT_AREA` and
+`TRANSPARENT_DIRS`, `proposal_engine.PLACEMENT_SPLIT_CONTAINERS`, the
+`bundle_serialize` literal, the `propose_import` default, the `placement_tables()`
+key, CLI area threading, and stale prose in touched files; `import` stays in
+`MAKER_CATEGORY_TOKENS`. Out of scope, REPORTED to the scheduler for follow-up and
+NOT fixed here: (1) `Artisan Guild` comments in `move_service.py:438-439` and
+`operations_service.py:1168,1530` escape the ban-list audit
+(`tests/test_proposal_engine_matrix.py:747` scans only 4 modules;
+`tests/fixtures/no_library_vocabulary.json`); (2) `Vault` example/witness in ~27
+comment/docstring lines and not in `no_library_vocabulary.json`; (3) the owner mount
+default `/mnt/ceph/3D_models` in `suggest_vocabulary.py:111` and `propose_import.py:574`;
+(4) `import` in witness/example prose outside rules (`archive_service.py:3-4`,
+`bundle_drift.py:150,163`, `marker_paths.py:76-77`, `operations_service.py` prose,
+`proposal_engine.py` witness lines, `queue_bench.py:59,78`, fixtures/docs); (5)
+`folder_service.py:200,209` docstring examples still spell `elecrow`/`elecrow-files`;
+`elecrow` otherwise only in test fixtures; `Card Archive` appears only in
+tickets/measurements — no action. (Also note historical ADR 0010 prose still names the
+deleted `bundle_service.TRANSPARENT_DIRS`; ADRs are historical records and were not
+edited.)
+
+**Release 6.38.0** bumps `curiarium/api/version.py`, the web `package.json` and
+`package-lock.json`, README's three anchored claims, and regenerates the OpenAPI
+fixtures (`info.version`, the `/settings/curator` descriptions and the
+`CuratorTunablesIn`/`Out` component).
+
 ## [6.37.0] — 2026-12-15
 
 `Mf-csfr` — **`import` and `unsorted` were REMOVED from `MAKER_APP_OWNED`: neither was

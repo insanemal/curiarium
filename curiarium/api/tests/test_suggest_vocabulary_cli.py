@@ -1023,3 +1023,154 @@ def test_root_mode_admits_a_container_and_the_two_doors_agree(
     assert db_names == root_names, (
         f"--root proposed {sorted(root_names)}, --db proposed {sorted(db_names)}"
     )
+
+
+# --- Mf-10ov: the per-library import area, through both doors ---------------
+
+def test_root_mode_threads_the_import_area_tunables(
+    shim: ModuleType, tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """`--root --import-area` reaches `placement_rows(...)` as a tunable.
+
+    Mutation: accept the flag and leave `run_root()`'s `placement_rows()` call on
+    `DEFAULT_TUNABLES`, so project scopes are derived under the old area while the
+    rest of the run uses the new one.
+    """
+    tree = tmp_path / "tree"
+    for drop in ("Drop One", "Drop Two"):
+        write_models(tree / "Inbox Pile" / drop)
+    calls = []
+    original = proposal_engine.placement_rows
+
+    def spy(root, **kwargs):
+        calls.append(kwargs)
+        return original(root, **kwargs)
+
+    monkeypatch.setattr(proposal_engine, "placement_rows", spy)
+    code, out = run(shim, capsys, "--root", str(tree), "--json", "--import-area", "inbox")
+    assert code == 0, out
+    assert calls, "root mode must derive project scopes through placement_rows"
+    assert calls[-1]["tunables"].import_area == "inbox"
+
+
+def test_root_mode_container_admission_follows_the_import_area(
+    shim: ModuleType, tmp_path: Path, capsys
+) -> None:
+    """The configured area is not admitted as a container; `""` admits it.
+
+    Both runs use `--no-projects` so the container map is the ONLY rule that can
+    admit `Inbox Pile`; mutation: drop `tunables`/`import_area` from `maker_vocabulary`
+    or `explain_report` and one side stops matching the engine's own rule.
+    """
+    tree = tmp_path / "tree"
+    for child in ("One", "Two", "Three", "Four", "Five"):
+        write_models(tree / "Inbox Pile" / child)
+
+    code, out = run(
+        shim, capsys, "--root", str(tree), "--json", "--no-projects",
+        "--import-area", "Inbox Pile",
+    )
+    assert code == 0, out
+    names = {row["name"] for row in json.loads(out)["rows"]}
+    assert "Inbox Pile" not in names, "the configured area is excluded from admission"
+
+    code, odd = run(
+        shim, capsys, "--root", str(tree), "--json", "--no-projects",
+        "--import-area", "",
+    )
+    assert code == 0, odd
+    names_off = {row["name"] for row in json.loads(odd)["rows"]}
+    assert "Inbox Pile" in names_off, "with the concept off the same folder IS a container"
+
+    code, explained = run(
+        shim, capsys, "--root", str(tree), "--no-projects", "--import-area", "",
+        "--explain", "Inbox Pile",
+    )
+    assert code == 0, explained
+    assert "admission container" in explained, explained
+    assert "5 model-bearing child folder(s)" in explained, explained
+
+
+def test_db_mode_honours_a_stored_import_area_in_the_copy(
+    tmp_path: Path,
+) -> None:
+    """`--db` reads `curator.import_area` from the copied database, not the flag only.
+
+    Mutation: pass `DEFAULT_TUNABLES` into the product's suggest/rebuild instead of
+    reading the setting and a stored area is ignored until a pass restarts.
+    """
+    _tree, db_path = seed_container_library(tmp_path)
+    env = dict(os.environ, PYTHONPATH=str(SCRIPTS.parent / "api"))
+
+    def names() -> set:
+        result = subprocess.run(
+            [sys.executable, str(SHIM_PATH), "--db", "--source", str(db_path), "--json"],
+            capture_output=True, text=True, check=False, timeout=300, env=env,
+        )
+        assert result.returncode == 0, result.stderr[-2000:]
+        return {row["name"] for row in json.loads(result.stdout)["rows"]}
+
+    assert "Vexmoor Guild" in names(), "default import area adverts the container"
+
+    import sqlite3
+
+    connection = sqlite3.connect(db_path)
+    try:
+        connection.execute(
+            "INSERT INTO appconfig (key, value) VALUES (?, ?)",
+            ("curator.import_area", "Vexmoor Guild"),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+    assert "Vexmoor Guild" not in names(), "the stored area is read from the copy"
+
+
+def test_db_mode_commits_an_explicit_import_area_override_into_the_run(
+    tmp_path: Path,
+) -> None:
+    """`--db --import-area` is committed on the copy before suggest, and visible.
+
+    Mutation: apply the override only after `suggest()` (or to a separate session)
+    and the run still proposes the container name the override excluded.
+    """
+    _tree, db_path = seed_container_library(tmp_path)
+    env = dict(os.environ, PYTHONPATH=str(SCRIPTS.parent / "api"))
+    result = subprocess.run(
+        [
+            sys.executable, str(SHIM_PATH), "--db", "--source", str(db_path),
+            "--json", "--import-area", "Vexmoor Guild",
+        ],
+        capture_output=True, text=True, check=False, timeout=300, env=env,
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
+    names = {row["name"] for row in json.loads(result.stdout)["rows"]}
+    assert "Vexmoor Guild" not in names, (
+        "the explicit override must be committed before suggest() reads the setting"
+    )
+
+
+def test_an_invalid_import_area_exits_two_before_copying_the_source(
+    shim: ModuleType, tmp_path: Path, capsys
+) -> None:
+    """`--import-area a/b` is an argv error (exit 2), before `--db` touches a copy.
+
+    Mutation: validate after `run_db()` starts and the missing source's honest
+    "no such database" exit happens first (or a real source is copied before refusal).
+    """
+    missing = tmp_path / "missing.db"
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as escaped:
+        shim.main(["--db", "--source", str(missing), "--import-area", "a/b"])
+    assert escaped.value.code == 2
+    err = capsys.readouterr().err
+    assert "import area" in err
+    assert "no such database" not in err, "validation must run before the DB copy"
+    assert not missing.exists()
+
+    with pytest.raises(SystemExit) as root_escaped:
+        shim.main(["--root", str(tmp_path), "--import-area", "a/b"])
+    assert root_escaped.value.code == 2
+    root_err = capsys.readouterr().err
+    assert "import area" in root_err
+    assert "single folder name" in root_err

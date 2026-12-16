@@ -22,6 +22,7 @@ const UNSET: CuratorTunables = {
   proposal_dominance_threshold: 0,
   placement_maker_pdf_pages: 0,
   placement_container_min_children: 0,
+  import_area: "",
 };
 
 const FIELDS: readonly (keyof CuratorTunables)[] = [
@@ -30,6 +31,7 @@ const FIELDS: readonly (keyof CuratorTunables)[] = [
   "proposal_dominance_threshold",
   "placement_maker_pdf_pages",
   "placement_container_min_children",
+  "import_area",
 ];
 
 /** Nothing typed in either list: the shape a fresh load starts from. */
@@ -50,7 +52,7 @@ function sameSignposts(a: CuratorSignposts, b: CuratorSignposts): boolean {
   );
 }
 
-/** The five values off a wire answer, dropping `defaults` and `evidence`. */
+/** The six values off a wire answer, dropping `defaults` and `evidence`. */
 function valuesOf(data: CuratorTunables): CuratorTunables {
   return {
     placement_min_siblings: data.placement_min_siblings,
@@ -58,6 +60,7 @@ function valuesOf(data: CuratorTunables): CuratorTunables {
     proposal_dominance_threshold: data.proposal_dominance_threshold,
     placement_maker_pdf_pages: data.placement_maker_pdf_pages,
     placement_container_min_children: data.placement_container_min_children,
+    import_area: data.import_area,
   };
 }
 
@@ -73,7 +76,7 @@ export type CuratorTunablesState = {
   saving: boolean;
   /** A field differs from the last saved (or loaded) value. */
   dirty: boolean;
-  setField: (field: keyof CuratorTunables, value: number) => void;
+  setField: (field: keyof CuratorTunables, value: string | number) => void;
   /** The operator's own signpost words, as a draft a save will carry. */
   signposts: CuratorSignposts;
   /** The words the build ships, read-only, so the screen can list them. */
@@ -85,7 +88,8 @@ export type CuratorTunablesState = {
 };
 
 /**
- * The five Curator thresholds: one server read, one save, and a dirty flag.
+ * The five Curator thresholds and the import-area folder name: one server
+ * read, one save, and a dirty flag.
  *
  * The draft is separate from the loaded value so a load can never overwrite an
  * operator's typing, and only a save clears the difference - the same two-state
@@ -110,6 +114,7 @@ export function useCuratorTunables({
     proposal_dominance_threshold: "",
     placement_maker_pdf_pages: "",
     placement_container_min_children: "",
+    import_area: "",
   });
   const [status, setStatus] = React.useState<string | null>(null);
 
@@ -140,10 +145,13 @@ export function useCuratorTunables({
       setStatus(err instanceof Error ? err.message : "Failed to save the Curator's tunables."),
   });
 
-  const setField = React.useCallback((field: keyof CuratorTunables, value: number): void => {
-    setDraft(previous => ({ ...previous, [field]: value }));
-    setStatus(null);
-  }, []);
+  const setField = React.useCallback(
+    (field: keyof CuratorTunables, value: string | number): void => {
+      setDraft(previous => ({ ...previous, [field]: value }));
+      setStatus(null);
+    },
+    [],
+  );
 
   const setSignposts = React.useCallback((next: CuratorSignposts): void => {
     setSignpostsState(next);
