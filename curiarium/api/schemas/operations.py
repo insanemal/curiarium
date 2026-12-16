@@ -131,15 +131,22 @@ class OperationPlacementStayOut(BaseModel):
 
 
 class OperationPlacementUnconfirmedOut(BaseModel):
-  """One row held back because its maker is only a suggestion.
+  """One row whose maker is only a suggestion, or lifted out of the import area for it.
 
-  `href` is the server's own door to the queue that can confirm it, so a client
-  renders the link the plan named instead of inventing one.
+  `unconfirmed` are the rows BEHIND the unconfirmed maker, sorted by path: rows
+  REFUSED for it (disposition "refused", note "") and rows LIFTED TO THE TOP LEVEL
+  with the confirm-maker note (disposition "top-level", note `confirm '<maker>' and
+  re-run to file it under the maker`). It is not every refused row: collisions,
+  unreadables and archives carry no maker. `href` is the server's own door to the
+  queue that can confirm it, so a client renders the link the plan named instead
+  of inventing one.
   """
 
   path: str
   name: str
   href: str
+  disposition: str = "refused"
+  note: str = ""
 
 
 class OperationPlacementArchiveReadsOut(BaseModel):
@@ -158,9 +165,11 @@ class OperationPlacementOut(BaseModel):
   """The placement half of a review: what moving these rows would do, and why.
 
   `moves`/`stays`/`refused` are COUNTS and `stay`/`unconfirmed` are the rows
-  behind two of them; `sentence` is the server's summary, rendered verbatim, and
-  `nothing_reason` is non-null exactly when there is no work to approve - a plan
-  that cannot say why it moves nothing must not be served as an empty one.
+  behind two of them; `unconfirmed` are the unconfirmed-maker rows behind `refused`
+  and the top-level lifts, sorted by path; `sentence` is the server's summary,
+  rendered verbatim, and `nothing_reason` is non-null exactly when there is no work
+  to approve - a plan that cannot say why it moves nothing must not be served as an
+  empty one.
   `folders` is the set of destination folders the moves would create.
   `not_candidates` counts the rows that are deliberately not placement candidates
   (inside their own bundle's tree), which is a different fact from `refused` and

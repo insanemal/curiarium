@@ -595,6 +595,56 @@ describe("OperationReview", () => {
     expect(door?.textContent).toBe("confirm the maker first");
   });
 
+  it("renders a top-level lift out of the import area with the server's confirm-maker note", () => {
+    // The engine files an import-area row with an unconfirmed maker to the TOP
+    // level, not under the suggestion: the caveat says where it moves, states
+    // the server's note verbatim, and links the server's own confirm door.
+    const plan = makePlan({
+      workflow: "relocate",
+      review: makeReview({
+        workflow: "relocate",
+        moves: 1,
+        placement: {
+          moves: 1,
+          stays: 0,
+          refused: 0,
+          folders: [],
+          sentence: "1 project moves out of the import area, 0 stay, 0 refused - each refusal names the path and the reason it cannot move",
+          nothing_reason: null,
+          stay: [],
+          unconfirmed: [
+            {
+              path: "import/Stagetop Wave One",
+              name: "Stagetop",
+              href: "/review/vocabulary",
+              disposition: "top-level",
+              note: "confirm 'Stagetop' and re-run to file it under the maker",
+            },
+          ],
+          archive_reads: { read: 0, cached: 1 },
+        },
+      }),
+    });
+    const { container } = render(
+      <OperationReview
+        plan={plan}
+        action={{ kind: "action", label: "Move 1 project folder out of the import area" }}
+        busy={false}
+        onConfirm={vi.fn()}
+        dataPrefix="review"
+      />,
+    );
+
+    const caveat = container.querySelector("[data-review-placement-unconfirmed]");
+    expect(caveat?.textContent).toContain(
+      '"import/Stagetop Wave One" moves to the top level - confirm \'Stagetop\' and re-run to file it under the maker',
+    );
+    expect(caveat?.textContent).not.toContain("would be moved under");
+    const door = caveat?.querySelector("a");
+    expect(door?.getAttribute("href")).toBe("/review/vocabulary");
+    expect(door?.textContent).toBe("confirm the maker");
+  });
+
   it("renders the rebuild sentence verbatim, immediately above the one confirm", () => {
     // The sentence is the SERVER's: it is the one paragraph the operator reads
     // before pressing the button, so it is neither recomposed from the counts nor

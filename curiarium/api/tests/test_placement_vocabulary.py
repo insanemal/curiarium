@@ -949,3 +949,105 @@ def test_impact_and_impact_map_agree_with_the_reference(tmp_path: Path) -> None:
         assert got == placement_service._impact_reference(session, kind="maker", names=names)
         mapped = placement_service.impact_map(session, kind="maker", names=names)
         assert mapped == {proposal_engine.fold_name(item["name"]): item for item in got}
+
+
+# --- Mf-snso: the creator channel and the suggestion preview -------------
+
+
+def test_confirming_a_creator_re_decides_import_area_rows_the_key_channel_reaches(
+    tmp_path: Path,
+) -> None:
+    """AC-2: a creator confirmation changes an import-area row's destination.
+
+    Three creator-corroborated rows live strictly inside `import/`; the creator
+    name appears NOWHERE in their basename, ancestors or handle. Before confirming
+    it `import/<name>` lifts to the top level (`import-area` + confirm note);
+    confirming `Quillwright` files each under `Quillwright/<name>`. So the
+    creator metadata must be a row channel key (`Mf-snso`) or `ImpactBatch`
+    under-reports the confirmation.
+
+    Mutation: drop the creator channel from `_row_channel_keys` and
+    `batch.affected` misses the rows while `_impact_reference` answers 3 rows /
+    3 moves.
+    """
+    root = tmp_path / "storage"
+    _wipe_cache()
+    creator = "Quillwright"
+    rels = [f"import/{name}" for name in ("Alpha", "Beta", "Gamma")]
+    for rel in rels:
+        _dir_with_model(
+            root, rel, readme=f"Created by Thingiverse user {creator}\n"
+        )
+        _cache_row(root, rel)
+
+    with Session(engine) as session:
+        batch = placement_service.prepare_impact(session)
+    for rel in rels:
+        assert creator.casefold() not in rel.casefold(), "the path names no creator"
+        facts = batch.facts[rel]
+        assert facts.metadata["creator"]["value"] == creator
+        assert creator.casefold() not in facts.name.casefold()
+        assert not facts.provenance.get("unresolved"), "no handle names the creator"
+
+    preview_variants = placement_service.placement_variants_with(
+        batch.variants, batch.sizes, batch.by_raw, batch.by_resolved,
+        batch.library, "maker", creator,
+    )
+    affected = batch.affected("maker", creator, preview_variants)
+    assert set(rels) <= affected, sorted(affected)
+
+    answer = batch.impact("maker", [creator])[0]
+    assert answer["rows"] == 3
+    assert answer["moves"] == 3
+    with Session(engine) as session:
+        reference = placement_service._impact_reference(
+            session, kind="maker", names=[creator]
+        )[0]
+    assert answer == reference
+
+
+def test_with_suggestions_preview_files_import_rows_under_suggested_names(
+    tmp_path: Path,
+) -> None:
+    """AC-2: `with_suggestions=True` is a HYPOTHETICAL 'if confirmed' vocabulary.
+
+    The real `load()` excludes suggested rows, so the three import drops fall to
+    the top level (`import-area` with maker None); the preview library includes
+    the suggestion, so the same rows are decided as if confirmed and file under
+    `Grimhollow Forge/`. Pin the preview's deliberate difference.
+
+    Mutation: include suggested rows in `load()` and the real pass starts filing
+    work under names nobody confirmed; drop them from `with_suggestions` and the
+    preview tells the operator a suggestion changes nothing.
+    """
+    for product in ("Ruins", "Bridge", "Tower"):
+        _drop(tmp_path, GRIMHOLLOW, product)
+    with Session(engine) as session:
+        session.execute(
+            text(
+                "INSERT INTO maker (name, canonical_name, status, aliases_json, "
+                "evidence_json, witness_rows) VALUES (:name, :name, 'suggested', '[]', '[]', 3)"
+            ),
+            {"name": GRIMHOLLOW},
+        )
+        session.commit()
+
+    real_library = _library()
+    with Session(engine) as session:
+        preview_library = vocabulary_service.load(session, with_suggestions=True)
+    assert proposal_engine.fold_name(GRIMHOLLOW) not in real_library.makers
+    assert proposal_engine.fold_name(GRIMHOLLOW) in preview_library.makers
+
+    real_row = _row_report(tmp_path, real_library)["import/Grimhollow Forge - Ruins"]
+    preview_row = _row_report(tmp_path, preview_library)["import/Grimhollow Forge - Ruins"]
+
+    assert real_row["parent"] == ""
+    assert real_row["proposed"] == "Grimhollow Forge - Ruins"
+    assert real_row["rule"] == "top-level"
+    assert real_row["maker"] is None
+    assert "inside the import area" not in real_row["evidence"]
+
+    assert preview_row["parent"] == GRIMHOLLOW
+    assert preview_row["proposed"] == f"{GRIMHOLLOW}/Grimhollow Forge - Ruins"
+    assert preview_row["rule"] == "name-evidence"
+    assert preview_row["maker"] == GRIMHOLLOW

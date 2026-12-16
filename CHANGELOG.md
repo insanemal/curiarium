@@ -4,6 +4,103 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.39.0] — 2026-12-16
+
+`Mf-snso` — **the import area is emptied of projects: existing projects inside it
+are filed out to maker folders or the library top level.**
+
+**The owner's words, quoted verbatim.** "if it's not apparent, the import folder
+should be emptied of projects over time. Currently there are projects in the import
+folder, we should want to move even those existing projects out of that import
+folder into either maker folders or the parent folder." The import area declared by
+`curator.import_area` (`Mf-10ov`) is a triage pile; this release stops it being the
+home of 99% of the library.
+
+**The `import-area` filing rule (the ELEVENTH placement rule).** Appended to
+`PLACEMENT_RULES` after the ten evidence rules, applied as the filing override for
+any row strictly inside the configured import area (`curator.import_area`, default
+`import`; `""` disables it):
+
+- a **confirmed** maker (`library.maker_display`) files the project under its maker
+  folder `<maker>/<name>` as before;
+- an **unconfirmed** maker (mined, demonstrated or suggested) or an **undecided**
+  directory row is lifted to the **library top level** (`<name>`), `rule
+  import-area`, with the confirm-maker note `confirm '<maker>' and re-run to file it
+  under the maker` - no folder is created from a suggestion;
+- **no evidence** files to the top level (`rule top-level` unchanged);
+- **site folders are kept** (e.g. `import/X -> Thingiverse/X`: a site folder is a
+  placement folder, not a maker folder);
+- **archive rows are never directory-moved** by relocate; one whose destination
+  would sit inside the area is proposed at the top level with the archive sentence.
+
+**Same relocate workflow, no auto-move.** Nothing moves without the confirmed
+`relocate` operation (plan -> review -> confirm -> execute -> undo); the placement
+engine, cache and suggestion/impact paths still write no files. The review sentence
+and step summary say so when moves leave the area: all-out reads `N project(s) move
+out of the import area, M stay, K refused - each refusal names the path and the
+reason it cannot move` (mixed reads `N project(s) move (X out of the import area),
+M stay, K refused - ...`; the step summary becomes `move N project folder(s) out of
+the import area` or `move N project folder(s) under their maker and site folders and
+out of the import area`). `placement.unconfirmed` now carries `disposition
+("refused" | "top-level")` and `note`, sorted by path: the refused rows (disposition
+`refused`, `note ""`) and the top-level lifts (disposition `top-level` with the
+confirm-maker note) - not every refused row has a maker. The consent guard now
+refuses only when the destination is actually UNDER the unconfirmed maker (ancestor
+components, never the basename), so a top-level lift MOVES. Two new plan-time
+intra-plan refusals, each naming both paths: a project whose folder holds another
+project is never moved separately (nested source), and two projects cannot share
+one destination folder (duplicate or casefold-equal target). The bundle-create
+filing uses the same destination-aware consent boundary and carries the same
+disposition/note into the create-project `placement` block.
+
+**The move cap did NOT change, and there is NO setting that raises it.**
+`MAX_RELOCATE_MOVES = 400` stands; above it a plan is a plan-time 409 naming the
+count and the cap. No setting raises it and this release adds none - the remedy is
+narrowing the scope or `params.paths` as separate operations, each independently
+undoable. Measured: 151 projects in the import area plan 157 moves, which fits under
+400 in one run.
+
+**What moved, and why.** `PLACEMENT_RULE_SET_STAMP`
+`66516da19dab675bf81d4fe7e1deeefac07ba4ece1b437e4e59eb091ef45b915` →
+`bec11a3f8a3c7b990b70214b604f6204e0479be5cc6579caf17971e8ee6b5f58` because
+`PLACEMENT_RULES` gained `import-area`; `PLACEMENT_VERSION` "5" → "6";
+`CURATOR_VERSION` 7 → 8 with a new
+`CURATOR_SURFACE_PINS[8] = 92ba1cdf1878682d472aa3a18931b01d589cc900d4641eb65b3de5dea69cb666`
+(`PINS[1..7]` kept historical; keys contiguous 1..8); `impact_rule_stamp` moves with
+`CURATOR_VERSION:PLACEMENT_RULE_SET_STAMP`, so stored impacts read rules-changed
+until recomputed. UNCHANGED because the detect rules and reader caps did not move:
+`RULE_SET_STAMP`
+`426f0e786d1ed62b972457a5b1bda28446c14bc50e78e74040504058f705629b`,
+`RULE_SET_VERSION` "2", `DOC_READER_VERSION` 2 +
+`DOC_READER_SURFACE_PINS[2] = b834ba875baad843ad4315a287d2070584c41cedb239ccee29cf1cb9e6a4e478`,
+and `signpost_stamp`/`rank_stamp`. `curator.import_area` was already in
+`vocabulary_service._revision_payload()` (`Mf-10ov`), so both revision axes still
+move on a plain area edit and there is no new revision key; the 6.38.0 → 6.39.0
+upgrade reports `STALE_CURATOR` first. No new route (112 stays), no migration (schema
+stays 24), no new setting or env var.
+
+**The owner-fixture acceptance, measured read-only.** Source
+`/tmp/fixture-owner.db`, sha256
+`57ca5ff275b35fcb2e6e09ad293b151ce9f382516aaf1624f088b1d100745018` unchanged; opened
+read-only and copied with `.backup()`; execution on a synthetic temp storage tree:
+
+* before: **153 projects, 151 rooted inside `import/`** (144 direct project roots +
+  7 nested roots carried by three moving containers: 1 each in
+  `import/OutOfMarbles` and `import/xbox360_shell`, 5 in `import/endorphin`);
+* after the relocate plan+execute with target `import`: **0 projects left inside
+  `import/`**; **moves 157** = **61 top level** (51 top-level cascade rows + 10
+  lifted out of import: the 7 undecided rows and 3 creator-corroborated `Zemistr`
+  rows, which appear in `placement.unconfirmed` as `top-level` lifts with the
+  confirm-maker note) / **96 site folders** (92 Thingiverse + 4 Printables) / **0
+  confirmed-maker folders** (the fixture has 0 confirmed makers); stays 0;
+* refused **2** - the two unreadable loose zips
+  `import/Playstation_Eye_Mount_for_Ender_3__4092667(1).zip` and
+  `import/Playstation_Eye_Mount_for_Ender_3__4092667.zip`, named; `not_candidates`
+  306;
+* **Artisan Guild** outside the import area: unchanged, 0 moves;
+* **undo byte-identical** (file digest, folder rows, asset rows, parsed project
+  markers and project/bundle-drift answers all identical).
+
 ## [6.38.0] — 2026-12-16
 
 `Mf-10ov` — **one per-library `import_area` setting replaces the hardcoded `import`

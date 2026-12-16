@@ -86,6 +86,15 @@ def test_the_relocate_sentence_carries_no_placement_verb() -> None:
         "two moves, one stay": operations_service._relocate_sentence(
             moves=2, stays=1, refused=0
         ),
+        "two moves all out of the import area": operations_service._relocate_sentence(
+            moves=2, stays=0, refused=0, out_of_import=2
+        ),
+        "mixed moves with one out of the import area": operations_service._relocate_sentence(
+            moves=3, stays=1, refused=1, out_of_import=1
+        ),
+        "the confirm-maker note": (
+            "confirm 'Artisan Guild' and re-run to file it under the maker"
+        ),
     }
 
     for label, sentence in sentences.items():
@@ -117,7 +126,11 @@ def test_every_bundle_refusal_carries_no_placement_verb() -> None:
             answer=decision(decision={"kind": "undecided", "evidence": "no rule"})
         ),
         "an unconfirmed maker": refusal_reason(
-            answer=decision(maker="Artisan Guild", promoted=False)
+            answer=decision(
+                decision={"kind": "folder", "proposed": "Artisan Guild/Kit"},
+                maker="Artisan Guild",
+                promoted=False,
+            )
         ),
         "already in place": refusal_reason(
             answer=decision(decision={"rule": "the maker's own folder"}, in_place=True)

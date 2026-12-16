@@ -103,7 +103,20 @@ export type OperationPlacement = {
   sentence: string;
   nothing_reason: string | null;
   stay: { path: string; reason: string }[];
-  unconfirmed: { path: string; name: string; href: string }[];
+  /** The rows behind an UNCONFIRMED maker, sorted by path: rows REFUSED for it
+   *  (`disposition: "refused"`, `note: ""`) and rows LIFTED TO THE TOP LEVEL
+   *  out of the import area (`disposition: "top-level"`, `note` = `confirm
+   *  '<maker>' and re-run to file it under the maker`). Not every refused row
+   *  has a maker - collisions, unreadables and archives carry no entry here.
+   *  `disposition` and `note` are OPTIONAL because a client built against an
+   *  older API receives neither, and a missing disposition reads as `refused`. */
+  unconfirmed: {
+    path: string;
+    name: string;
+    href: string;
+    disposition?: string;
+    note?: string;
+  }[];
   archive_reads: { read: number; cached: number };
 };
 

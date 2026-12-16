@@ -195,18 +195,30 @@ export default function OperationReview(props: Props): React.ReactElement {
         </div>
       )}
 
-      {/* A maker the cache cannot corroborate is a caveat about the plan, not an
-          exclusion: the row still moves, into the folder the maker names. The
-          door that confirms the maker is the SERVER's, so its href is rendered
-          rather than guessed. */}
+      {/* Renders both the rows REFUSED for an unconfirmed maker (the row would
+          move under a name nobody confirmed, so it stays put) and the rows
+          LIFTED TO THE TOP LEVEL out of the import area (the move happens, and
+          the server's note says how to file it under the maker later). The door
+          that confirms the maker is the SERVER's, so its href is rendered rather
+          than guessed. An older API sends no disposition, which reads as the
+          refused branch. */}
       {(placement?.unconfirmed ?? []).map(entry => (
         <p
-          key={`${entry.path}-${entry.name}`}
+          key={`${entry.path}-${entry.name}-${entry.disposition ?? "refused"}`}
           className="review-detail-reason"
           {...flag("placement-unconfirmed")}
         >
-          {`"${entry.path}" would be moved under "${entry.name}", whose maker is not confirmed - `}
-          <a href={entry.href}>confirm the maker first</a>
+          {entry.disposition === "top-level" ? (
+            <>
+              {`"${entry.path}" moves to the top level - ${entry.note ?? ""} `}
+              <a href={entry.href}>confirm the maker</a>
+            </>
+          ) : (
+            <>
+              {`"${entry.path}" would be moved under "${entry.name}", whose maker is not confirmed - `}
+              <a href={entry.href}>confirm the maker first</a>
+            </>
+          )}
         </p>
       ))}
 

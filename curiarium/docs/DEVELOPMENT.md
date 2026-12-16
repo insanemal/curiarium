@@ -563,6 +563,28 @@ area is a per-library value, NOT a shipped rule table key: it is absent from
 `placement_tables()` and `rule_set_tables()` (there is no `PLACEMENT_SPLIT_CONTAINERS`
 key any more), so no folder name ships in a rule table.
 
+**The `import-area` rule empties the import area (`Mf-snso`).** It is the eleventh
+`PLACEMENT_RULES` entry, applied AFTER the ten evidence rules by
+`proposal_engine._file_out_of_import()` for rows where
+`_strictly_inside_import_area(rel, split)` holds (top component matched by
+`curator_areas.area_key`; `""` disables it; outside rows unchanged): a confirmed
+maker keeps `<maker>/<name>`, an unconfirmed maker or undecided directory row lifts
+to the library top level (`kind="project"`, `rule="import-area"`) with the
+confirm-maker note `confirm '<maker>' and re-run to file it under the maker`, no
+evidence files top level (`top-level` unchanged), site folders are kept, and archive
+rows are never made `kind="project"` or directory-moved. No auto-move: only the
+confirmed `relocate` (or bundle-create's prepended move) moves bytes. The planner
+(`operations_service._plan_relocate`) owns `_proposed_under_maker` (consent refused
+only when the destination is UNDER the unconfirmed maker), the two intra-plan
+refusals (nested source, duplicate/casefold-equal target, each naming both paths),
+the out-of-import review sentence and step summary, and `unconfirmed[]` entries
+carrying `disposition` (`refused` | `top-level`) and `note` sorted by path; the
+engine owns `_file_out_of_import` and `_strictly_inside_import_area`. The move cap
+is `MAX_RELOCATE_MOVES = 400` and no setting raises it - above the cap is a
+plan-time 409 naming the count and the cap; the remedy is narrowing the scope or
+`params.paths` as separate undoable operations (the owner fixture's 151 projects plan
+157 moves, under 400 in one run).
+
 A MAKER is a folder; a SYSTEM is catalogue metadata and is NEVER a folder. That
 distinction is why a product line can never become a maker folder.
 
@@ -927,14 +949,16 @@ since the systems evidence is mined out of text the reader was already extractin
 holds, the names the walk already listed), and the entry names come from a
 directory listing the walk had already taken, so a reader bump would re-peek every
 archive for an unchanged answer.
-`CURATOR_SURFACE_PINS` (`proposal_engine.py:3563`) now holds seven entries, keys
-contiguous `1`..`7`, each published surface kept and never rewritten: `1` with the
+`CURATOR_SURFACE_PINS` (`proposal_engine.py:3563`) now holds eight entries, keys
+contiguous `1`..`8`, each published surface kept and never rewritten: `1` with the
 old digest, `2` with the v2 surface
 `946825d0cb17301c0e6dcaadba59cec4088de42a3649359caadc75f4d948036c` (unchanged: a
 published surface is never rewritten), `3` with
 `d189c169ac80a672306516ce14aac1a24245aa09afc865f340add42775b2203a`, `4` and `5` their
-historical digests, `6` the `Mf-1ifv` surface (`880130ce...`), and `7` the `Mf-10ov`
-surface `b749b21ae21da6cb0665f51b2275d60e384f7b74cc4d94c6af45e47f3b6e4939`; contiguity
+historical digests, `6` the `Mf-1ifv` surface (`880130ce...`), `7` the `Mf-10ov`
+surface `b749b21ae21da6cb0665f51b2275d60e384f7b74cc4d94c6af45e47f3b6e4939`, and `8`
+the `Mf-snso` surface
+`92ba1cdf1878682d472aa3a18931b01d589cc900d4641eb65b3de5dea69cb666`; contiguity
 is the guard: a moved surface with an unbumped version is red, and a bump with
 no new pin is red too, so the only green fix is the bump.
 `curator_surface()` carries `SYSTEM_BANDS` - the evidence ladder - and nothing
@@ -943,16 +967,18 @@ module) at `Mf-im8f`, because a library's systems are its ROWS now and a surface
 cannot pin one operator's data. Reordering the ladder still moves the digest and
 needs a version; confirming or rejecting a system does not, because that is a
 `VOCAB_REVISION` change (a re-decide) rather than a rules change. `CURATOR_VERSION`
-is 7 and `PLACEMENT_VERSION` is 5, each with a pin under its new version - the
-only green fix a moved surface has. `Mf-10ov` is why both moved: the hardcoded
-split-container name left `placement_tables()` (`PLACEMENT_SPLIT_CONTAINERS` deleted;
-the import area is per-library, not a shipped rule), which moved
-`PLACEMENT_RULE_SET_STAMP` to
-`66516da19dab675bf81d4fe7e1deeefac07ba4ece1b437e4e59eb091ef45b915` and
-`PLACEMENT_VERSION` 4 -> 5, and `CURATOR_VERSION` 6 -> 7 because the pile/split
-decision reads the per-library setting; `RULE_SET_STAMP`, `RULE_SET_VERSION` "2",
-`DOC_READER_VERSION` 2 and the signpost stamps were untouched because the detect
-rules and reader caps did not move.
+is 8 and `PLACEMENT_VERSION` is 6, each with a pin under its new version - the
+only green fix a moved surface has. `Mf-10ov` moved `CURATOR_VERSION` 6 -> 7 and
+`PLACEMENT_VERSION` 4 -> 5 because the hardcoded split-container name left
+`placement_tables()` (`PLACEMENT_SPLIT_CONTAINERS` deleted; the import area is
+per-library, not a shipped rule). `Mf-snso` is why both moved again:
+`PLACEMENT_RULES` gained the `import-area` rule (`CURATOR_VERSION` 7 -> 8,
+`PLACEMENT_VERSION` 5 -> 6), which moved `PLACEMENT_RULE_SET_STAMP` to
+`bec11a3f8a3c7b990b70214b604f6204e0479be5cc6579caf17971e8ee6b5f58` (previously
+`66516da19dab675bf81d4fe7e1deeefac07ba4ece1b437e4e59eb091ef45b915`); `RULE_SET_STAMP`,
+`RULE_SET_VERSION` "2", `DOC_READER_VERSION` 2 and the signpost stamps were
+untouched because the detect rules and reader caps did not move, and
+`curator.import_area` was already in both revision payloads from `Mf-10ov`.
 
 **A change to a CODE path moves no table, so it has to move BOTH numbers.** The
 stamps above are built out of tables: `placement_rule_set_stamp()` hashes

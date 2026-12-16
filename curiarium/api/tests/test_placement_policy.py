@@ -188,7 +188,7 @@ def build_kestrel_works(root: Path) -> None:
 
 
 def build_every_rule(root: Path) -> None:
-    """One tree that makes all ten `PLACEMENT_RULES` ids fire, and nothing else."""
+    """One tree that makes all eleven `PLACEMENT_RULES` ids fire, and nothing else."""
     # top-level: no evidence at all.
     write_models(root / "Plain Product")
     # casing-variant: one maker spelled two ways.
@@ -207,15 +207,19 @@ def build_every_rule(root: Path) -> None:
     # document-maker: a maker only a document inside the row's own archive names.
     write_zip(root / "Doc Maker Drop.zip", [("README.txt", "Made by Rookspire Foundry\n"),
                                             ("model.stl", "solid\n")])
-    # creator: three rows under one parent sharing a creator.
-    for name in ("One", "Two", "Three"):
-        write_models(root / "import" / name)
-        write(root / "import" / name / "README.txt", "Created by Thingiverse user Quillwright\n")
+    # creator: three rows under one parent sharing a creator, OUTSIDE the import
+    # area so the cascade still names the creator's folder (`Mf-snso`).
+    for name in ("Creator One", "Creator Two", "Creator Three"):
+        write_models(root / name)
+        write(root / name / "README.txt", "Created by Thingiverse user Quillwright\n")
     # site: the only provenance is one provider.
     write_models(root / "Wall Mount")
     write(root / "Wall Mount" / "README.txt", "see https://www.thingiverse.com/thing:12345\n")
     # system-hold: a declared SYSTEM folder with no maker evidence.
     write_models(root / "Kestrel Grid" / "3rd party")
+    # import-area: an undecided directory strictly inside the configured area is
+    # filed out to the top level by the eleventh rule (Mf-snso).
+    write_models(root / "import" / "Mashup Thorn N Briar x Rookspire Foundry")
 
 
 # --- a maker container is already where its rows belong -------------------
@@ -435,16 +439,20 @@ def test_one_creator_is_attribution_not_a_maker(tmp_path: Path) -> None:
 def test_three_rows_sharing_a_creator_make_a_maker_folder(tmp_path: Path) -> None:
     """Three projects by one creator under one parent IS a body of work (`creator`).
 
+    The fixture lives OUTSIDE the import area: inside it the `Mf-snso` filing
+    override lifts an unconfirmed creator to the top level with a confirm note
+    (pinned by the companion test below).
+
     Mutation: require a numeric id or a site URL before a creator counts and the one
     attribution the library actually corroborates is never proposed.
     """
     for name in ("Alpha", "Beta", "Gamma"):
-        write_models(tmp_path / "import" / name)
-        write(tmp_path / "import" / name / "README.txt",
+        write_models(tmp_path / name)
+        write(tmp_path / name / "README.txt",
               "Created by Thingiverse user Quillwright\n")
     report = report_for(tmp_path)
 
-    rows = [row for row in report["rows"] if row["current"].startswith("import/")]
+    rows = sorted(report["rows"], key=lambda row: row["current"])
     assert len(rows) == 3
     for row in rows:
         assert row["rule"] == "creator"
@@ -797,17 +805,17 @@ def test_the_placement_stamp_is_pinned_and_the_detect_stamp_did_not_move() -> No
     Mutation: add a placement constant to `rule_set_tables()` and the served
     `/bundles/detect` stamp moves for a rule the report never consults.
     """
-    assert proposal_engine.PLACEMENT_VERSION == "5"
+    assert proposal_engine.PLACEMENT_VERSION == "6"
     assert proposal_engine.PLACEMENT_RULE_SET_STAMP == (
         proposal_engine.placement_rule_set_stamp()
     )
     assert len(proposal_engine.PLACEMENT_RULE_SET_STAMP) == 64
     assert proposal_engine.PLACEMENT_RULE_SET_STAMP != proposal_engine.RULE_SET_STAMP
     assert proposal_engine.placement_rule_set() == {
-        "version": "5", "stamp": proposal_engine.PLACEMENT_RULE_SET_STAMP,
+        "version": "6", "stamp": proposal_engine.PLACEMENT_RULE_SET_STAMP,
     }
     assert proposal_engine.PLACEMENT_RULE_SET_STAMP == (
-        "66516da19dab675bf81d4fe7e1deeefac07ba4ece1b437e4e59eb091ef45b915"
+        "bec11a3f8a3c7b990b70214b604f6204e0479be5cc6579caf17971e8ee6b5f58"
     ), "a placement table changed: update this pin in the same commit, on purpose"
     assert proposal_engine.RULE_SET_STAMP == (
         "426f0e786d1ed62b972457a5b1bda28446c14bc50e78e74040504058f705629b"
@@ -1272,7 +1280,7 @@ def test_kestrelgrid_separates_by_maker_and_holds_the_third_party(tmp_path: Path
 # --- AC-R: every emitted rule id is declared, every declared id is used ---
 
 def test_every_emitted_rule_id_is_declared_and_every_declared_id_is_emitted(tmp_path: Path) -> None:
-    """Ten ids in `PLACEMENT_RULES`, ten ids on the rows, one set.
+    """Eleven ids in `PLACEMENT_RULES`, eleven ids on the rows, one set.
 
     Mutation: a dead id inflates a version for a branch nothing can reach - and an
     undeclared id is a rule nobody can find in the cascade.
@@ -1658,12 +1666,14 @@ def test_the_ancestor_sentence_and_the_folder_it_proposes_agree(tmp_path: Path) 
     and the only difference between the two answers is ONE fact about the vocabulary
     - whether `Pool Works` (the folder the drop already sits in) has been confirmed.
     The layout is identical in both, so a branch that names a folder where it should
-    not is naming `Pool Works`, a folder that exists ONLY as a nested `import/`
-    child and never at the top level: a move that would create it there.
+    not is naming `Pool Works`, a folder that exists ONLY as a nested `Box/Pool Works`
+    child and never at the top level: a move that would create it there. The fixture
+    sits OUTSIDE the import area; the `Mf-snso` import-area companion is pinned by
+    its own test below.
 
     - UNPROMOTED: the run is demonstrated by 3 drops and no declaration, so it is
       container evidence and may name nothing. `parent` is the row's own parent
-      (`import/Pool Works`), `proposed == current`, `moves == 0`, and the sentence
+      (`Box/Pool Works`), `proposed == current`, `moves == 0`, and the sentence
       says no new folder is named - which is now true by construction.
     - PROMOTED: the same row under a confirmed `Pool Works` proposes `Pool Works`,
       `moves == 1`, and the sentence names the maker instead of denying a folder.
@@ -1681,8 +1691,8 @@ def test_the_ancestor_sentence_and_the_folder_it_proposes_agree(tmp_path: Path) 
         and would have turned Artisan Guild's 55 rows into 55 moves.
     """
     for drop in ("Sunken Kingdom", "Bloodright", "Scarlet Scourge"):
-        write_models(tmp_path / "import" / "Pool Works" / f"Pool Works - {drop}")
-    current = "import/Pool Works/Pool Works - Sunken Kingdom"
+        write_models(tmp_path / "Box" / "Pool Works" / f"Pool Works - {drop}")
+    current = "Box/Pool Works/Pool Works - Sunken Kingdom"
 
     levels = proposal_engine.scan_levels(str(tmp_path))
     facts = facts_for(tmp_path / current, library=EMPTY)
@@ -1713,7 +1723,7 @@ def test_the_ancestor_sentence_and_the_folder_it_proposes_agree(tmp_path: Path) 
         f"directions (says {says_no_folder}, names {names_a_folder})"
     )
     assert (row["parent"], row["proposed"], row["moves"]) == (
-        "import/Pool Works", current, 0
+        "Box/Pool Works", current, 0
     ), "an unpromoted container names nothing: the row stays in its own folder"
     assert (promoted["parent"], promoted["proposed"], promoted["moves"]) == (
         "Pool Works", "Pool Works/Pool Works - Sunken Kingdom", 1
@@ -2021,16 +2031,16 @@ def test_no_placement_or_reader_stamp_moved_and_only_the_rank_stamp_did() -> Non
 
     A queue-only change that provably cannot move a placement decision moves NO stamp,
     and this is where that claim is checked against the literals a previous release
-    pinned. `Mf-10ov` deliberately moved the placement era (the hardcoded split-
-    container key left `placement_tables()`, `PLACEMENT_VERSION` 4 -> 5 and
-    `CURATOR_VERSION` 6 -> 7) and the literals below are the CURRENT published ones:
+    pinned. `Mf-snso` deliberately moved the placement era (the `import-area` rule
+    appends to `PLACEMENT_RULES`, `PLACEMENT_VERSION` 5 -> 6, and `CURATOR_VERSION`
+    7 -> 8) and the literals below are the CURRENT published ones:
 
-    * `CURATOR_VERSION` 7 and `DOC_READER_VERSION` 2 - the reader stays at 2 because
+    * `CURATOR_VERSION` 8 and `DOC_READER_VERSION` 2 - the reader stays at 2 because
       no document kind, page cap, extractor or size cap moved;
-    * `PLACEMENT_VERSION` "5" and both rule-set stamps: the placement stamp moved
-      with the table removal, the detect stamp is byte-identical;
-    * the pin sets stay `{1..7}` and `{1,2}`, so no new surface version was slipped in;
-    * the v6 curator pin stays its published historical literal.
+    * `PLACEMENT_VERSION` "6" and both rule-set stamps: the placement stamp moved
+      with the new rule, the detect stamp is byte-identical;
+    * the pin sets stay `{1..8}` and `{1,2}`, so no new surface version was slipped in;
+    * the v7 curator pin stays its published historical literal beside the new v8.
 
     And `rank_stamp` stays where the lexicon did: the queue's own staleness signal,
     which `Mf-10ov` did not touch.
@@ -2038,17 +2048,20 @@ def test_no_placement_or_reader_stamp_moved_and_only_the_rank_stamp_did() -> Non
     Mutation: put one ticket word in `MAKER_STOPWORDS` (it is in `placement_tables()`)
     and every literal here reds.
     """
-    assert proposal_engine.CURATOR_VERSION == 7
+    assert proposal_engine.CURATOR_VERSION == 8
     assert proposal_engine.CURATOR_SURFACE_PINS[6] == (
         "880130ce2c0c408f24d5f4dd3605107af9709381224aaabc59b91807cfac479d"
     )
     assert proposal_engine.CURATOR_SURFACE_PINS[7] == (
         "b749b21ae21da6cb0665f51b2275d60e384f7b74cc4d94c6af45e47f3b6e4939"
     )
+    assert proposal_engine.CURATOR_SURFACE_PINS[8] == (
+        "92ba1cdf1878682d472aa3a18931b01d589cc900d4641eb65b3de5dea69cb666"
+    )
     assert proposal_engine.DOC_READER_VERSION == 2
-    assert proposal_engine.PLACEMENT_VERSION == "5"
+    assert proposal_engine.PLACEMENT_VERSION == "6"
     assert proposal_engine.PLACEMENT_RULE_SET_STAMP == (
-        "66516da19dab675bf81d4fe7e1deeefac07ba4ece1b437e4e59eb091ef45b915"
+        "bec11a3f8a3c7b990b70214b604f6204e0479be5cc6579caf17971e8ee6b5f58"
     )
     assert proposal_engine.RULE_SET_STAMP == (
         "426f0e786d1ed62b972457a5b1bda28446c14bc50e78e74040504058f705629b"
@@ -2413,3 +2426,555 @@ def test_a_declared_area_is_never_ancestor_evidence_for_its_child(tmp_path: Path
     assert on_row["maker"] is None
     assert "'inbox' is a split container, not a maker" in on_row["evidence"]
     assert not [claim for claim in on_row["claims"] if claim["source"] == "ancestor"]
+
+
+# --- Mf-snso: the import-area filing override -------------------------------
+
+
+def _inside_import(path: str, area: str = "import") -> bool:
+    """True when `path` is at or below the configured area's top component."""
+    return path == area or path.startswith(area + "/")
+
+
+def _assert_import_area_lift(row: dict, name: str, *, maker: str | None = None) -> None:
+    assert row["kind"] == "project", row
+    assert row["rule"] == "import-area", row
+    assert row["parent"] == "", row
+    assert row["proposed"] == name, row
+    assert row["moves"] == 1, row
+    assert "inside the import area 'import', so the folder moves out to the library top level" in (
+        row["evidence"]
+    ), row
+    if maker is None:
+        assert row["maker"] is None, row
+    else:
+        assert row["maker"] == maker, row
+        assert f"confirm '{maker}' and re-run to file it under the maker" in row["evidence"], row
+
+
+def test_an_unconfirmed_maker_inside_the_import_area_lifts_to_the_top_level_with_the_confirm_note(
+    tmp_path: Path,
+) -> None:
+    """`Mf-snso`: an unconfirmed creator suggestion inside `import/` files at the top level.
+
+    Mutation: let the unconfirmed `creator` suggestion create `Quillwright/<name>`
+    inside the import area and the consent boundary is broken by the new rule;
+    drop the confirm-maker note and the operator is not told how to reach the
+    maker folder.
+    """
+    for name in ("Alpha", "Beta", "Gamma"):
+        write_models(tmp_path / "import" / name)
+        write(tmp_path / "import" / name / "README.txt",
+              "Created by Thingiverse user Quillwright\n")
+    report = report_for(tmp_path)
+
+    rows = rows_by_current(report)
+    for name in ("Alpha", "Beta", "Gamma"):
+        row = rows[f"import/{name}"]
+        assert row["rule"] == "import-area"
+        assert row["proposed"] == name, "never an unconfirmed maker folder"
+        assert row["proposed"] != f"Quillwright/{name}"
+        assert row["maker"] == "Quillwright"
+        _assert_import_area_lift(row, name, maker="Quillwright")
+        assert "confirm 'Quillwright' and re-run to file it under the maker" in row["evidence"]
+
+
+def test_a_confirmed_maker_inside_the_import_area_keeps_its_cascade_folder(
+    tmp_path: Path,
+) -> None:
+    """A CONFIRMED maker (library `maker_display`) is not lifted: `<Maker>/<name>` stands.
+
+    Mutation: treat every maker evidence inside the area as an unconfirmed
+    suggestion and a confirmed maker's drops are flattened to the top level.
+    """
+    root = tmp_path / "declared"
+    for name in ("Alpha", "Beta", "Gamma"):
+        write_models(root / "import" / ("Mireglass Works - " + name))
+    rows = rows_by_current(report_for(root))
+    for name in ("Alpha", "Beta", "Gamma"):
+        row = rows[f"import/Mireglass Works - {name}"]
+        assert row["rule"] == "name-evidence"
+        assert row["kind"] == "project"
+        assert row["parent"] == "Mireglass Works"
+        assert row["proposed"] == f"Mireglass Works/Mireglass Works - {name}"
+        assert row["moves"] == 1
+        assert "inside the import area" not in row["evidence"]
+
+    creator_root = tmp_path / "creator"
+    for name in ("One", "Two", "Three"):
+        write_models(creator_root / "import" / name)
+        write(creator_root / "import" / name / "README.txt",
+              "Created by Thingiverse user Quillwright\n")
+    confirmed = proposal_engine.LibraryVocabulary(
+        makers={
+            **LIBRARY.makers,
+            proposal_engine.fold_name("Quillwright"): "Quillwright",
+        },
+        systems=LIBRARY.systems,
+        aliases=LIBRARY.aliases,
+    )
+    creator_rows = rows_by_current(report_for(creator_root, library=confirmed))
+    for name in ("One", "Two", "Three"):
+        row = creator_rows[f"import/{name}"]
+        assert row["rule"] == "creator"
+        assert row["parent"] == "Quillwright"
+        assert row["proposed"] == f"Quillwright/{name}"
+        assert row["moves"] == 1
+        assert "inside the import area" not in row["evidence"]
+
+
+def test_no_evidence_inside_the_import_area_moves_to_the_top_level(tmp_path: Path) -> None:
+    """A row with no evidence at all inside `import/` is still filed out, at the top.
+
+    Mutation: leave a no-evidence row where it landed (`moves == 0`) and the
+    import area is never emptied of its majority rows.
+    """
+    write_models(tmp_path / "import" / "Plain Drop")
+    row = rows_by_current(report_for(tmp_path))["import/Plain Drop"]
+    assert row["kind"] == "project"
+    assert row["rule"] == "top-level"
+    assert row["parent"] == ""
+    assert row["proposed"] == "Plain Drop"
+    assert row["moves"] == 1
+    assert row["maker"] is None
+    assert "inside the import area" not in row["evidence"]
+
+
+def test_undecided_and_in_place_rows_strictly_inside_the_import_area_become_project_moves(
+    tmp_path: Path,
+) -> None:
+    """Every undecided class inside the area is lifted to a top-level project move.
+
+    Mutation: leave an undecided directory row undecided inside the area and a
+    draft placement remains inside the import area; leave an unpromoted ancestor
+    in place (`moves == 0`) and the area is not emptied. A casing pair is
+    top-level-only (`placement_variants` scans the root listing), so its
+    class cannot occur strictly inside the area.
+    """
+    two = tmp_path / "two"
+    write_models(two / "import" / "Mashup Thorn N Briar x Rookspire Foundry")
+    row = rows_by_current(report_for(two))["import/Mashup Thorn N Briar x Rookspire Foundry"]
+    _assert_import_area_lift(row, "Mashup Thorn N Briar x Rookspire Foundry")
+    assert row["undecided"] is None
+    assert "names two different makers" in row["evidence"]
+
+    site = tmp_path / "site"
+    write_models(site / "import" / "Two Sites")
+    write(site / "import" / "Two Sites" / "README.txt",
+          "see https://www.thingiverse.com/thing:1 and https://www.printables.com/model/2\n")
+    row = rows_by_current(report_for(site))["import/Two Sites"]
+    _assert_import_area_lift(row, "Two Sites")
+    assert row["undecided"] is None
+    assert "provenance candidates disagree" in row["evidence"]
+
+    vendor = tmp_path / "vendor"
+    for name in ("Kestrel Works - Blue", "Kestrel Works - Red", "Kestrel Works - Green"):
+        write_models(vendor / "import" / "Grimhollow Forge" / name)
+    current = "import/Grimhollow Forge/Kestrel Works - Blue"
+    levels = proposal_engine.scan_levels(str(vendor))
+    facts = facts_for(vendor / current)
+    pre = proposal_engine._placement_decision(
+        facts, levels=levels, current=current, library=LIBRARY
+    )
+    assert pre["kind"] == "undecided" and pre["rule"] == "ambiguous-vendor"
+    post = proposal_engine.placement(facts, levels=levels, current=current, library=LIBRARY)
+    _assert_import_area_lift(post, "Kestrel Works - Blue")
+    assert post["undecided"] is None
+
+    system = tmp_path / "system"
+    write_models(system / "import" / "Kestrel Grid" / "3rd party")
+    current = "import/Kestrel Grid/3rd party"
+    levels = proposal_engine.scan_levels(str(system))
+    facts = facts_for(system / current)
+    pre = proposal_engine._placement_decision(
+        facts, levels=levels, current=current, library=LIBRARY
+    )
+    assert pre["kind"] == "undecided" and pre["rule"] == "system-hold"
+    post = proposal_engine.placement(facts, levels=levels, current=current, library=LIBRARY)
+    _assert_import_area_lift(post, "3rd party")
+    assert post["undecided"] is None
+
+    ancestor = tmp_path / "ancestor"
+    for drop in ("Sunken Kingdom", "Bloodright", "Scarlet Scourge"):
+        write_models(ancestor / "import" / "Pool Works" / f"Pool Works - {drop}")
+    current = "import/Pool Works/Pool Works - Sunken Kingdom"
+    levels = proposal_engine.scan_levels(str(ancestor))
+    facts = facts_for(ancestor / current, library=EMPTY)
+    pre = proposal_engine._placement_decision(
+        facts, levels=levels, current=current, library=EMPTY
+    )
+    assert pre["rule"] == "ancestor-maker" and pre["moves"] == 0
+    post = proposal_engine.placement(
+        facts, levels=levels, current=current, library=EMPTY
+    )
+    _assert_import_area_lift(post, "Pool Works - Sunken Kingdom", maker="Pool Works")
+    assert post["evidence"].endswith("file it under the maker")
+
+
+def test_every_decided_directory_row_strictly_inside_the_import_area_is_a_top_level_move(
+    tmp_path: Path,
+) -> None:
+    """THE INVARIANT: no decided directory row stays inside the configured area.
+
+    Mutation: any rule that leaves a move destination under `import/` or leaves a
+    directory row undecided inside it fails this sweep.
+    """
+    write_models(tmp_path / "import" / "Mashup Thorn N Briar x Rookspire Foundry")
+    write_models(tmp_path / "import" / "Plain Drop")
+    write_models(tmp_path / "import" / "Two Sites")
+    write(tmp_path / "import" / "Two Sites" / "README.txt",
+          "see https://www.thingiverse.com/thing:1 and https://www.printables.com/model/2\n")
+    for name in ("Alpha", "Beta", "Gamma"):
+        write_models(tmp_path / "import" / ("Mireglass Works - " + name))
+        write_models(tmp_path / "import" / name)
+        write(tmp_path / "import" / name / "README.txt",
+              "Created by Thingiverse user Quillwright\n")
+    write_zip(tmp_path / "import" / "Some Drop.zip", [("model.stl", "solid\n")])
+
+    report = report_for(tmp_path)
+    inside_rows = [
+        row for row in report["rows"]
+        if row["current"].startswith("import/")
+    ]
+    assert len(inside_rows) >= 8, "the sweep is vacuous without rows inside the area"
+    for row in inside_rows:
+        assert not _inside_import(row["proposed"]), row
+        if row["archive_only"]:
+            continue
+        assert row["kind"] == "project", row
+        assert row["moves"] == 1, row
+
+
+def test_an_archive_row_strictly_inside_the_import_area_is_never_a_directory_move(
+    tmp_path: Path,
+) -> None:
+    """A spans-folders archive inside the area stays undecided and is re-proposed at top level.
+
+    The `_folders_elsewhere` reset re-proposes `parent/name` (back inside the
+    area) and the archive branch of the override lifts it again WITHOUT turning
+    the row into `kind="project"` or changing its cascade rule.
+
+    Mutation: re-order the reset after the override and `proposed` points back
+    inside `import/`; let the archive branch set `kind="project"` and an archive
+    becomes a directory move.
+    """
+    write_zip(tmp_path / "import" / "Thing.zip", [("model.stl", "solid\n")])
+    write_models(tmp_path / "Box" / "Thing")
+    report = report_for(tmp_path)
+    row = rows_by_current(report)["import/Thing.zip"]
+
+    assert row["kind"] == "undecided"
+    assert row["undecided"] == "spans-folders"
+    assert row["rule"] == "top-level", "the archive keeps the cascade's own rule"
+    assert row["parent"] == ""
+    assert row["proposed"] == "Thing.zip"
+    assert row["moves"] == 1
+    assert "the archive's folder twin lives at 'Box/Thing'" in row["evidence"]
+    assert (
+        "inside the import area 'import', so the archive is proposed at the top level "
+        "(archives are not moved by relocate)" in row["evidence"]
+    )
+    assert report["undecided"][3]["members"] == ["import/Thing.zip"]
+
+
+def test_a_site_archive_row_inside_the_import_area_keeps_its_outside_site_folder(
+    tmp_path: Path,
+) -> None:
+    """An archive whose cascade destination is already outside the area is left alone.
+
+    Mutation: append the archive-inside-area sentence to a row proposed under
+    `Thingiverse/`, and the sentence contradicts the destination its own rule
+    chose.
+    """
+    write_zip(tmp_path / "import" / "Site Drop.zip", [("model.stl", "solid\n")])
+    path = tmp_path / "import" / "Site Drop.zip"
+    facts = proposal_engine.measure(str(path), "import/Site Drop.zip")
+    facts.provenance = {
+        "candidates": [{"provider": "thingiverse", "url": "https://www.thingiverse.com/thing:1",
+                        "subject_id": "1", "where": "filename", "confidence": "medium"}],
+        "unresolved": [], "confidence": "suggested",
+    }
+    levels = proposal_engine.scan_levels(str(tmp_path))
+    row = proposal_engine.placement(
+        facts, levels=levels, current="import/Site Drop.zip", library=LIBRARY
+    )
+    assert row["rule"] == "site"
+    assert row["kind"] == "project"
+    assert row["parent"] == "Thingiverse"
+    assert row["proposed"] == "Thingiverse/Site Drop.zip"
+    assert row["moves"] == 1
+    assert "inside the import area" not in row["evidence"]
+    assert "archive is proposed at the top level" not in row["evidence"]
+
+
+def test_an_archive_only_row_inside_the_import_area_keeps_its_cascade_decision(
+    tmp_path: Path,
+) -> None:
+    """`import/Some Drop.zip` has no maker evidence: the cascade's `top-level` stands.
+
+    Mutation: rewrite every archive row inside the area to `import-area` even
+    when its top-level destination is already outside the area.
+    """
+    write_zip(tmp_path / "import" / "Some Drop.zip", [("model.stl", "solid\n")])
+    report = report_for(tmp_path)
+    row = rows_by_current(report)["import/Some Drop.zip"]
+    assert row["archive_only"] is True
+    assert row["kind"] == "project"
+    assert row["rule"] == "top-level"
+    assert row["parent"] == ""
+    assert row["proposed"] == "Some Drop.zip"
+    assert row["moves"] == 1
+    assert "inside the import area" not in row["evidence"]
+
+
+def test_the_import_area_rule_uses_the_configured_area_and_disables_when_empty(
+    tmp_path: Path,
+) -> None:
+    """`inbox` is the area when configured; `import/` is ordinary; `""` disables the rule.
+
+    Mutation: hardcode `import` in the override and a library whose area is
+    `inbox` still lifts `import/` rows while leaving its own area alone; treat
+    `""` as the default and a disabled concept still files out `import/`.
+    """
+    root = tmp_path / "inbox-world"
+    write_models(root / "inbox" / "Mashup Thorn N Briar x Rookspire Foundry")
+    write_models(root / "import" / "Mashup Thorn N Briar x Rookspire Foundry")
+    tunables = replace(proposal_engine.DEFAULT_TUNABLES, import_area="inbox")
+    report = report_for(root, tunables=tunables)
+    rows = rows_by_current(report)
+    lifted = rows["inbox/Mashup Thorn N Briar x Rookspire Foundry"]
+    assert lifted["rule"] == "import-area"
+    assert lifted["kind"] == "project"
+    assert lifted["proposed"] == "Mashup Thorn N Briar x Rookspire Foundry"
+    assert "inside the import area 'inbox'" in lifted["evidence"]
+
+    ordinary = proposal_engine.placement(
+        facts_for(root / "import" / "Mashup Thorn N Briar x Rookspire Foundry"),
+        levels=proposal_engine.scan_levels(str(root)),
+        current="import/Mashup Thorn N Briar x Rookspire Foundry",
+        library=LIBRARY,
+        tunables=tunables,
+    )
+    assert ordinary["kind"] == "undecided"
+    assert ordinary["rule"] == "two-makers"
+    assert ordinary["undecided"] == "two-vendors"
+    assert ordinary["moves"] == 0
+    assert "inside the import area" not in ordinary["evidence"]
+
+    off_root = tmp_path / "off-world"
+    for name in ("A", "B", "C"):
+        write_models(off_root / "import" / name)
+        write(off_root / "import" / name / "README.txt",
+              "Created by Thingiverse user Quillwright\n")
+    levels = proposal_engine.scan_levels(str(off_root))
+    facts = facts_for(off_root / "import" / "A", library=EMPTY)
+    off = proposal_engine.placement(
+        facts, levels=levels, current="import/A", creator_rows=3, library=EMPTY,
+        tunables=replace(proposal_engine.DEFAULT_TUNABLES, import_area=""),
+    )
+    assert off["rule"] == "creator"
+    assert off["parent"] == "Quillwright"
+    assert off["proposed"] == "Quillwright/A"
+    assert "inside the import area" not in off["evidence"]
+    on = proposal_engine.placement(
+        facts, levels=levels, current="import/A", creator_rows=3, library=EMPTY,
+    )
+    assert on["rule"] == "import-area"
+    assert on["proposed"] == "A"
+
+
+def test_a_row_outside_the_import_area_is_byte_identical_to_its_cascade_decision(
+    tmp_path: Path,
+) -> None:
+    """The `import-area` rule touches no row outside the configured area.
+
+    Mutation: apply the override to every row and a `Mashup` two-maker row or a
+    site download outside `import/` changes rule/destination.
+    """
+    root = tmp_path / "outside"
+    write_models(root / "Plain Product")
+    write_models(root / "Mashup Thorn N Briar x Rookspire Foundry")
+    write_models(root / "Wall Mount")
+    write(root / "Wall Mount" / "README.txt",
+          "see https://www.thingiverse.com/thing:12345\n")
+    for drop in ("Sunken Kingdom", "Bloodright", "Scarlet Scourge"):
+        write_models(root / "Pool Works" / f"Pool Works - {drop}")
+    levels = proposal_engine.scan_levels(str(root))
+    for rel in (
+        "Plain Product",
+        "Mashup Thorn N Briar x Rookspire Foundry",
+        "Wall Mount",
+        "Pool Works/Pool Works - Sunken Kingdom",
+    ):
+        facts = facts_for(root / rel)
+        cascade = proposal_engine._placement_decision(
+            facts, levels=levels, current=rel, library=LIBRARY
+        )
+        decided = proposal_engine.placement(
+            facts, levels=levels, current=rel, library=LIBRARY
+        )
+        assert decided == cascade, rel
+        assert "inside the import area" not in decided["evidence"]
+
+
+def test_an_already_top_level_unconfirmed_maker_destination_is_left_alone(
+    tmp_path: Path,
+) -> None:
+    """Oracle note 2: an own-name/mined destination already at the top level gets no note.
+
+    `import/Gizmo Works` whose cascade destination is `Gizmo Works` is NOT
+    "under Gizmo Works" (the maker is the basename, not an ancestor), so the
+    confirm-maker note cannot truthfully say confirming it files it under the
+    maker - the own-name branch still proposes the top level.
+
+    Mutation: test `maker in proposed` instead of an ANCESTOR component and
+    this row gets a false confirm-maker sentence.
+    """
+    root = tmp_path / "own"
+    write_models(root / "import" / "Gizmo Works")
+    levels = proposal_engine.scan_levels(str(root))
+    facts = facts_for(root / "import" / "Gizmo Works", library=EMPTY)
+    makers = {
+        "gizmo works": {
+            "canonical": "Gizmo Works", "count": 3, "source": "mined",
+            "where": ["import/Gizmo Works"], "positions": {"prefix": 3},
+            "evidence": "mined by documents",
+        }
+    }
+    row = proposal_engine.placement(
+        facts, levels=levels, current="import/Gizmo Works", makers=makers, library=EMPTY,
+    )
+    assert row["rule"] == "ancestor-maker"
+    assert row["maker"] == "Gizmo Works"
+    assert row["parent"] == ""
+    assert row["proposed"] == "Gizmo Works"
+    assert row["moves"] == 1
+    assert "confirm 'Gizmo Works'" not in row["evidence"]
+    assert "inside the import area" not in row["evidence"]
+
+
+def test_placement_rows_harvest_eligibility_is_captured_before_the_import_lift(
+    tmp_path: Path,
+) -> None:
+    """Pre-lift harvest: `system-hold` and `top-level` inside the area are still harvested.
+
+    The import-area override re-tags a lifted row `import-area`; the pass-2
+    harvest filter reads the PRE-lift rule, so an archive-owning row inside the
+    area is still read. A document naming an UNCONFIRMED (mined) maker then
+    lifts to the top level with the confirm note, while one naming a CONFIRMED
+    maker re-decides under `<Maker>/<name>`.
+
+    Mutation: filter the harvest on the post-lift rule and the archive is never
+    opened; drop the re-lift after pass 2 and the mined maker invents a folder.
+    """
+    root = tmp_path / "system-hold"
+    library = proposal_engine.LibraryVocabulary(
+        makers={proposal_engine.fold_name("Rookspire Foundry"): "Rookspire Foundry"},
+        systems={proposal_engine.fold_name("import"): "Import"},
+    )
+    for name in ("Doc Drop", "Row A", "Row B"):
+        write_models(root / "import" / name)
+    write_zip(root / "import" / "Doc Drop" / "bundle.zip",
+              [("README.txt", "Made by Rookspire Foundry\n")])
+    write_zip(root / "import" / "Row B" / "bundle.zip",
+              [("README.txt", "Made by Rookspire Foundry\n")])
+    report = report_for(root, library=library)
+    rows = rows_by_current(report)
+
+    plain = rows["import/Row A"]
+    assert plain["rule"] == "import-area"
+    assert plain["kind"] == "project"
+    assert plain["proposed"] == "Row A"
+    assert plain["harvest"] is None
+    assert "is a system folder this library knows" in plain["evidence"]
+    assert "inside the import area 'import'" in plain["evidence"]
+
+    for name in ("Doc Drop", "Row B"):
+        row = rows[f"import/{name}"]
+        assert row["decision_pass"] == 2
+        assert row["harvest"] is not None, "the pre-lift system-hold/top-level harvest ran"
+        assert row["rule"] == "document-maker"
+        assert row["maker"] == "Rookspire Foundry"
+        assert row["proposed"] == f"Rookspire Foundry/{name}"
+
+    mined_root = tmp_path / "mined"
+    for name in ("Gizmo Works - A", "Gizmo Works - B", "Gizmo Works - C"):
+        write_models(mined_root / "import" / name)
+        write_zip(mined_root / "import" / name / "bundle.zip",
+                  [("README.txt", "Made by Gizmo Works\n")])
+    mined = report_for(mined_root, library=EMPTY)
+    for row in mined["rows"]:
+        assert row["harvest"] is not None
+        assert row["decision_pass"] == 2
+        assert row["rule"] == "import-area"
+        assert row["maker"] == "Gizmo Works"
+        assert row["proposed"] == row["name"]
+        assert row["moves"] == 1
+        assert "confirm 'Gizmo Works' and re-run to file it under the maker" in row["evidence"]
+
+
+def test_the_import_area_companion_to_the_mf_1ifv_biconditional(tmp_path: Path) -> None:
+    """`Mf-1ifv` inside the area: an unpromoted container row lifts to the top level.
+
+    Outside the area the unpromoted row stays in place (`moves == 0`, no folder
+    named); inside it the import-area filing moves it to the top level and
+    carries the confirm-maker note because `Pool Works` is only a suggestion.
+    """
+    for drop in ("Sunken Kingdom", "Bloodright", "Scarlet Scourge"):
+        write_models(tmp_path / "import" / "Pool Works" / f"Pool Works - {drop}")
+    current = "import/Pool Works/Pool Works - Sunken Kingdom"
+    levels = proposal_engine.scan_levels(str(tmp_path))
+    facts = facts_for(tmp_path / current, library=EMPTY)
+    row = proposal_engine.placement(
+        facts, levels=levels, current=current, library=EMPTY
+    )
+    _assert_import_area_lift(row, "Pool Works - Sunken Kingdom", maker="Pool Works")
+    assert "no new folder is named" in row["evidence"]
+    assert "confirm 'Pool Works' and re-run to file it under the maker" in row["evidence"]
+
+
+def test_a_top_level_archive_and_nested_folder_twin_outside_import_stay_spans_folders(
+    tmp_path: Path,
+) -> None:
+    """Outside the area the existing spans-folders case is unchanged.
+
+    `Thing.zip` at the top level and a folder twin nested under `Box/Thing/` is
+    still `undecided`/`spans-folders`, `moves == 0`, and carries no import-area
+    sentence (it is not inside `import/`).
+
+    Mutation: lift every spans-folders row or rewrite the evidence outside the
+    area and this reds.
+    """
+    write_zip(tmp_path / "Thing.zip", [("model.stl", "solid\n")])
+    write_models(tmp_path / "Box" / "Thing")
+    report = report_for(tmp_path)
+    row = rows_by_current(report)["Thing.zip"]
+    assert row["kind"] == "undecided"
+    assert row["undecided"] == "spans-folders"
+    assert row["rule"] == "top-level"
+    assert row["proposed"] == "Thing.zip"
+    assert row["moves"] == 0
+    assert "the archive's folder twin lives at 'Box/Thing'" in row["evidence"]
+    assert "inside the import area" not in row["evidence"]
+
+
+def test_a_site_row_strictly_inside_the_import_area_is_still_harvested(
+    tmp_path: Path,
+) -> None:
+    """A pre-lift `site` row inside the area is harvested and re-decided by its archive.
+
+    Mutation: capture harvest eligibility after the override or skip a row whose
+    post-lift rule was touched, and the archive's document never reaches pass 2.
+    """
+    write_models(tmp_path / "import" / "Site Harvest")
+    write(tmp_path / "import" / "Site Harvest" / "README.txt",
+          "see https://www.thingiverse.com/thing:12345\n")
+    write_zip(tmp_path / "import" / "Site Harvest" / "bundle.zip",
+              [("README.txt", "Made by Rookspire Foundry\n")])
+    report = report_for(tmp_path)
+    row = rows_by_current(report)["import/Site Harvest"]
+    assert row["harvest"] is not None, "the pre-lift site row was harvested"
+    assert row["decision_pass"] == 2
+    assert row["rule"] == "document-maker"
+    assert row["maker"] == "Rookspire Foundry"
+    assert row["proposed"] == "Rookspire Foundry/Site Harvest"

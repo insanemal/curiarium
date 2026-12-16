@@ -120,15 +120,56 @@ def _levels_from_cache(rows: Sequence[Tuple[str, object]]) -> List[dict]:
     ]
 
 
+def _creator_value(facts: object) -> Optional[str]:
+    """A row's measured creator name, or None when it has none."""
+    metadata = getattr(facts, "metadata", None) or {}
+    creator = metadata.get("creator") or {}
+    value = creator.get("value") if isinstance(creator, dict) else None
+    return value or None
+
+
+def _creator_groups(rows: Sequence[Tuple[str, object]]) -> Dict[Tuple[str, str], int]:
+    """How many rows share each `(parent, vendor)` creator group.
+
+    The EXACT grouping `placement_rows()` uses - `(_parent_of(rel) or ".",
+    _vendor_key(creator))` over every measured row - so a corroborated creator is
+    real evidence here too: the `creator` rule fires on >= `creator_corroboration`
+    rows in the group, and without this count every preview and planner answer
+    silently disagreed with the pass.
+    """
+    groups: Dict[Tuple[str, str], int] = {}
+    for rel, facts in rows:
+        value = _creator_value(facts)
+        if not value:
+            continue
+        key = (proposal_engine._parent_of(rel) or ".", proposal_engine._vendor_key(value))
+        groups[key] = groups.get(key, 0) + 1
+    return groups
+
+
+def _creator_rows(rel: str, facts: object, groups: Dict[Tuple[str, str], int]) -> int:
+    """This row's corroborating creator count, from its own `(parent, vendor)` group."""
+    value = _creator_value(facts)
+    if not value:
+        return 0
+    key = (proposal_engine._parent_of(rel) or ".", proposal_engine._vendor_key(value))
+    return groups.get(key, 0)
+
+
 def _decide_all(
     rows: Sequence[Tuple[str, object]],
     levels: Sequence[dict],
     library: proposal_engine.LibraryVocabulary,
     tunables: proposal_engine.PlacementTunables,
 ) -> Dict[str, dict]:
-    """Decide every cached row under one vocabulary; the baseline or a preview."""
+    """Decide every cached row under one vocabulary; the baseline or a preview.
+
+    `creator_rows` carries the same grouping `placement_rows()` uses, so a
+    corroborated creator is real evidence here as well.
+    """
     walk = proposal_engine.maker_vocabulary(levels, library=library, tunables=tunables)
     variants = proposal_engine.placement_variants(levels, library=library)
+    groups = _creator_groups(rows)
     decisions: Dict[str, dict] = {}
     for rel, facts in rows:
         try:
@@ -138,6 +179,7 @@ def _decide_all(
                 current=rel,
                 walk_vocabulary=walk,
                 variants=variants,
+                creator_rows=_creator_rows(rel, facts, groups),
                 library=library,
                 tunables=tunables,
             )
@@ -289,7 +331,7 @@ def _name_channel_keys(library: proposal_engine.LibraryVocabulary, own_key: str)
 def _row_channel_keys(rel: str, facts: object, library: proposal_engine.LibraryVocabulary) -> set:
     """Every channel key a cached row can be reached by, built ONCE per batch.
 
-    Four channels, exactly the ways `placement()` can read a name without walking:
+    Five channels, exactly the ways `placement()` can read a name without walking:
 
     (a) every unfiltered token run of the folded BASENAME - the row's own name, which
         `_sibling_run`, `_named_vendors` and the `own_record` branch read;
@@ -299,7 +341,12 @@ def _row_channel_keys(rel: str, facts: object, library: proposal_engine.LibraryV
         compact fold and its alias-resolved key - `_handle_key` compares compacts and
         resolves aliases before either;
     (d) the basename's own fold, as a run of length N (named separately because
-        `own_record = maker_map.get(own_key)` is an exact key read, not a run match).
+        `own_record = maker_map.get(own_key)` is an exact key read, not a run match);
+    (e) the metadata CREATOR name, folded: its token runs, its compact fold and its
+        alias-resolved key. Confirming a creator changes an import-area row's
+        destination - unconfirmed it lifts to the top level with a confirm-maker
+        note, confirmed it files under `Creator/<name>` (Mf-snso) - so without this
+        channel the impact preview under-reports a creator confirmation.
 
     Mutation: use `maker_tokens()` for (a)/(b) and a row whose only witness is a
     numeric or stopword-bearing run is never re-decided, so the preview silently
@@ -326,6 +373,17 @@ def _row_channel_keys(rel: str, facts: object, library: proposal_engine.LibraryV
                     continue
                 keys.add(handle.replace(" ", ""))
                 keys.add(library.maker_key(handle))
+    metadata = getattr(facts, "metadata", None) or {}
+    creator_entry = metadata.get("creator") or {}
+    creator = creator_entry.get("value") if isinstance(creator_entry, dict) else None
+    if creator:
+        creator_fold = _fold(creator)
+        if creator_fold:
+            keys |= _token_runs(creator_fold)
+            keys.add(creator_fold.replace(" ", ""))
+            resolved = library.maker_key(creator_fold)
+            keys.add(resolved)
+            keys.add(resolved.replace(" ", ""))
     keys.add(base)
     return keys
 
@@ -477,6 +535,10 @@ class ImpactBatch:
         self.tunables = tunables
         self.with_suggestions = with_suggestions
         self.facts: Dict[str, object] = {rel: facts for rel, facts in self.rows}
+        # ONE creator grouping for the baseline and every preview, keyed exactly as
+        # `placement_rows()` keys it: the `creator` rule needs the row's own group
+        # count, and recomputing it per preview would be a per-name scan of every row.
+        self.creator_groups = _creator_groups(self.rows)
         # ONE listing, one index, for the baseline pass and every preview: `levels` is
         # a per-batch fact and `_sibling_run` reads nothing else per row.
         self.tokens = proposal_engine.entry_token_index(levels)
@@ -504,6 +566,7 @@ class ImpactBatch:
                     current=rel,
                     walk_vocabulary=self.walk,
                     variants=self.variants,
+                    creator_rows=_creator_rows(rel, facts, self.creator_groups),
                     library=library,
                     tunables=tunables,
                     token_index=self.tokens,
@@ -558,7 +621,11 @@ class ImpactBatch:
         return rows
 
     def _delta(self, kind: str, name: str) -> Dict[str, int]:
-        """The three numbers for one name, from the affected rows only."""
+        """The three numbers for one name, from the affected rows only.
+
+        The preview passes the SAME `creator_rows` grouping `placement_rows()` uses,
+        so a corroborated creator is real evidence in every preview as well.
+        """
         preview_library = _with_name(self.library, kind, name)
         preview_walk = proposal_engine.maker_vocabulary_resolve(
             self.groups, library=preview_library, tunables=self.tunables,
@@ -585,6 +652,7 @@ class ImpactBatch:
                     current=rel,
                     walk_vocabulary=preview_walk,
                     variants=preview_variants,
+                    creator_rows=_creator_rows(rel, self.facts[rel], self.creator_groups),
                     library=preview_library,
                     tunables=self.tunables,
                     token_index=self.tokens,
@@ -760,6 +828,12 @@ class CachedDecision:
     answer, whatever its state - unlike `_decide_all`, which swallows a broken row
     because a preview must never blank. A planner has to REFUSE such a row by
     name, so silence is not an option here.
+
+    `promoted` and `confirmed` are two DIFFERENT facts about `maker`: `promoted` is
+    membership in the walk's makers (mined names included), while `confirmed` is the
+    library's own vocabulary (`maker_display`, aliases resolved). A mined maker inside
+    the import area is promoted but not confirmed, which is why the import-area lift
+    must read `confirmed`.
     """
 
     path: str
@@ -767,6 +841,7 @@ class CachedDecision:
     error: Optional[str] = None
     maker: Optional[str] = None
     promoted: bool = False
+    confirmed: bool = False
     suggestion: Optional[str] = None
     in_place: bool = False
     state: str = STATE_DECIDED
@@ -805,16 +880,30 @@ def _refused_state(decision: dict, reading: Optional[str]) -> Tuple[str, Optiona
 
 
 def _answer(
-    path: str, decision: dict, walk: Dict[str, dict], *, reading: Optional[str]
+    path: str,
+    decision: dict,
+    walk: Dict[str, dict],
+    *,
+    library: proposal_engine.LibraryVocabulary,
+    reading: Optional[str],
 ) -> CachedDecision:
-    """One decided row. `promoted` and `suggestion` are two DIFFERENT key spaces."""
+    """One decided row. `promoted` and `confirmed` are two different key spaces.
+
+    `promoted` is the walk's makers membership (mined included, what the planner's
+    consent rules always consulted); `confirmed` is the library's confirmed
+    vocabulary (`maker_display`, aliases resolved), which the engine's import-area
+    lift reads to tell a confirmed maker folder from a suggestion. Do not substitute
+    either for the other.
+    """
     maker = decision.get("maker") or None
     promoted = bool(maker) and proposal_engine.fold_name(maker) in (walk.get("makers") or {})
+    confirmed = bool(maker) and library.maker_display(_fold(maker)) is not None
     return CachedDecision(
         path=path,
         decision=decision,
         maker=maker,
         promoted=promoted,
+        confirmed=confirmed,
         suggestion=vocabulary_service.vocab_key(maker) if maker else None,
         in_place=int(decision.get("moves") or 0) == 0,
         state=STATE_DECIDED,
@@ -828,6 +917,10 @@ def _answers(session: Session, only: Optional[str] = None) -> Dict[str, CachedDe
     The scope is ALWAYS "" - a placement destination is a top-level folder, so
     deciding inside a scope would propose `<area>/<container>/x`. A caller
     that wants a subtree SELECTS from this answer; it never re-scopes it.
+
+    `creator_rows` is the same grouping `placement_rows()` uses, over EVERY measured
+    row (not just the one asked for), so a corroborated creator is real evidence in
+    every planner answer.
     """
     library = vocabulary_service.load(session)
     tunables = vocabulary_service.tunables(session)
@@ -880,6 +973,7 @@ def _answers(session: Session, only: Optional[str] = None) -> Dict[str, CachedDe
     levels = _levels_from_cache(pairs)
     walk = proposal_engine.maker_vocabulary(levels, library=library, tunables=tunables)
     variants = proposal_engine.placement_variants(levels, library=library)
+    groups = _creator_groups(pairs)
     answers: Dict[str, CachedDecision] = {}
     for path, facts in pairs:
         if only is not None and path != only:
@@ -891,6 +985,7 @@ def _answers(session: Session, only: Optional[str] = None) -> Dict[str, CachedDe
                 current=path,
                 walk_vocabulary=walk,
                 variants=variants,
+                creator_rows=_creator_rows(path, facts, groups),
                 library=library,
                 tunables=tunables,
             )
@@ -899,7 +994,7 @@ def _answers(session: Session, only: Optional[str] = None) -> Dict[str, CachedDe
                 path=path, state=STATE_UNREADABLE, error=f"{type(exc).__name__}: {exc}"
             )
             continue
-        answers[path] = _answer(path, decision, walk, reading=readings[path])
+        answers[path] = _answer(path, decision, walk, library=library, reading=readings[path])
     for path, answer in states.items():
         if only is not None and path != only:
             continue

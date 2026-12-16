@@ -439,7 +439,7 @@ and undo handlers enforce.
 | `import-link`        | contribute | no: uploads from a URL |
 | `enrich`             | contribute | no: fills only empty metadata fields |
 | `split-and-create`   | contribute | no: splits one directory into several projects in place |
-| `relocate`           | contribute | no: moves project folders under the maker and site folders placement proposes, off the Curator's cached evidence; it reads no bytes, renames nothing and removes nothing |
+| `relocate`           | contribute | no: moves project folders under the maker and site folders placement proposes, and files projects strictly inside the configured import area out of it (under a confirmed maker or the library top level), off the Curator's cached evidence; it reads no bytes, renames nothing and removes nothing |
 | `library-scan`       | contribute | no: it walks the library, registers the files it finds and stamps the ones it cannot as `missing_since`; it removes nothing, and the whole-library walk is bounded below |
 | `regenerate-thumbs`  | contribute | no: it writes only a `thumbs/*.png` the library was missing (`fill-gaps`, which never re-encodes one that exists) or re-encodes one stored below the current preview ceiling (`regenerate-stale`, which never fills a gap); no library file is touched, and a model's preview stays the browser's |
 | `mount-import`       | contribute | no: the boot walk registers what the mounted folder holds, copying into storage or referencing in place; it removes nothing, and no client can plan or submit it |
@@ -534,12 +534,17 @@ the reviewed digest. The level is the same as the deleted route's and the same a
 one `contribute` row and gains no new level. One thing did change in front of that
 create: when placement says the project's own folder belongs under a CONFIRMED
 maker folder, the planner prepends the move step `relocate` plans, and the review
-says `will be moved under <Maker>/` BEFORE the operator approves it. A maker who
-is only a suggestion moves nothing, so the row is reported as a refusal the review
-names with its `/review/vocabulary` link, exactly as `relocate` refuses it. The
-undo folds that move back first - restoring the folder rows the run retired - and
-then removes the project the create made, in that order, because the create's root
-is the move's destination.
+says `will be moved under <Maker>/` BEFORE the operator approves it. A row strictly
+inside the configured import area which the engine lifted to the library top level
+(`Mf-snso`) with an unconfirmed maker MOVES, and its `placement.unconfirmed` entry
+carries `disposition: "top-level"` and the note `confirm '<maker>' and re-run to
+file it under the maker`, so the review says why the folder left the import area; a
+row under an unconfirmed maker outside the area (or whose destination is actually
+under the suggestion) moves nothing and is reported as a refusal the review names
+with its `/review/vocabulary` link, `disposition: "refused"`, `note: ""`, exactly
+as `relocate` refuses it. The undo folds that move back first - restoring the folder
+rows the run retired - and then removes the project the create made, in that order,
+because the create's root is the move's destination.
 
 **`mount-import` is a SYSTEM operation, declared for cancel and undo
 (Mf-i9ko).** The server submits it at boot - `submitted_by: "system"`,
@@ -669,9 +674,14 @@ and the fold is offered while the server says it is still meaningful. The
 create half of that panel is untouched.
 
 `relocate` moves project folders under the maker and site folders placement
-proposes: it is the arrangement half of the Curator's work, where the pass
-measures and this workflow acts on what it measured. No route was added for it -
-a review is `POST /operations/plan`, a run is `POST /operations`, the fold is
+proposes, and files projects strictly inside the configured import area out of it
+(`Mf-snso`): under a CONFIRMED maker's folder, otherwise lifted to the library top
+level (an unconfirmed maker's row moves to the top level with the confirm-maker note
+`confirm '<maker>' and re-run to file it under the maker`; no evidence files top
+level unchanged; site folders are kept; archive rows are never directory-moved). It
+is the arrangement half of the Curator's work, where the pass measures and this
+workflow acts on what it measured. No route was added for it - a review is
+`POST /operations/plan`, a run is `POST /operations`, the fold is
 `POST /operations/{operation_id}/undo` - and the browser's door is "Move projects
 under their makers" (`ui/projects/PlaceDialog.tsx`), which mounts the shared plan panel
 rather than a preview of its own. One workflow, three targets: `""` is the whole
@@ -679,8 +689,12 @@ library, a folder is that subtree of the Curator's answer, and
 `params: {"paths": [...]}` is an explicit selection - a FILTER over that same
 library-wide answer, never a re-scope, because a placement destination is a
 top-level folder - and it is the only parameter the workflow takes, so an unknown
-one is a 400 naming it. A plan above 400 moves is a plan-time 409 naming the
-count and the cap, before any byte moves.
+one is a 400 naming it. The move cap is `MAX_RELOCATE_MOVES = 400` and NO setting
+raises it: a plan above the cap is a plan-time 409 naming the count and the cap,
+before any byte moves, and the remedy is narrowing the scope or naming fewer paths
+with `params.paths` as separate operations, each independently undoable. Measured on
+the owner fixture, the 151 projects inside `import/` plan 157 moves (61 top level,
+96 site folders), which fits under 400 in one run.
 
 What it does, and what it refuses to do, is the contract. Every destination,
 every stay and every refusal is read off the Curator's CACHED decision: the plan
@@ -692,8 +706,13 @@ placement decides a folder's PARENT, the folder keeps its own name, and a rename
 is the arrange axis's business. A row whose maker is only a SUGGESTION does not
 move - the review refuses it, names the maker and links `/review/vocabulary` -
 because the engine's `ancestor-maker` branch would otherwise move a row under a
-container nobody confirmed. And "no evidence" is never a silent move: a row
-already where placement wants it plans 0 moves with the engine's own reason,
+container nobody confirmed. That consent boundary holds only when the destination is
+actually UNDER the unconfirmed maker (an ancestor component, never the basename): a
+project strictly inside the import area is lifted to the top level by the engine's
+`import-area` rule and therefore MOVES, recorded in `placement.unconfirmed` with
+`disposition: "top-level"` and the confirm-maker note; refused entries carry
+`disposition: "refused"` and `note: ""`. And "no evidence" is never a silent move:
+a row already where placement wants it plans 0 moves with the engine's own reason,
 served as a 200 with its review rather than a 409 that could not carry one.
 
 Every collision is a refusal at PLAN time, with the colliding path named: a
@@ -701,16 +720,25 @@ destination that exists, a destination that would sit beside an existing folder
 differing only in case, a pinned row, a cross-device destination, a hidden or
 system destination, a source that is not on disk, and a destination inside another
 project. Those are `move_service.preflight_refusals`' questions, asked one pair at
-a time so each refusal keeps its own path and its own sentence, plus the one rule
-this planner owns: a project is never moved inside another project.
+a time so each refusal keeps its own path and its own sentence, plus the rules this
+planner owns: a project is never moved inside another project; a project whose
+folder holds another project is never moved separately (nested source, both paths
+named); and two projects cannot share one destination folder (duplicate or
+casefold-equal target, both paths named).
 
 The review carries the placement block, and it is what the operator reads before
 approving: `moves`, `stays` and `refused` are the counts, `folders` is the set of
 destination folders the moves would create, `sentence` is the server's summary
-rendered verbatim, `nothing_reason` is non-null exactly when there is no work to
-approve, `stay` and `unconfirmed` are the rows behind two of the counts, and
-`archive_reads` is the plan's own statement that it read nothing
-(`curiarium/api/schemas/operations.py`). The run is one `move` step over the
+rendered verbatim (when moves leave the import area it reads `N project(s) move
+out of the import area, M stay, K refused - each refusal names the path and the
+reason it cannot move`, or the mixed `N project(s) move (X out of the import area),
+...` form; the step summary follows), `nothing_reason` is non-null exactly when
+there is no work to approve, `stay` and `unconfirmed` are the rows behind two of
+the counts, and `archive_reads` is the plan's own statement that it read nothing
+(`curiarium/api/schemas/operations.py`). `unconfirmed` holds the rows behind an
+unconfirmed maker, sorted by path: refused rows (`disposition: "refused"`, `note:
+""`) and top-level lifts out of the import area (`disposition: "top-level"`, `note`
+= the confirm-maker note) - not every refused row has a maker. The run is one `move` step over the
 approved pairs, so the move ledger is the record: its undo folds those moves back,
 restores the folder rows the run retired for the directories it emptied, and
 retires the destination folders it emptied in turn. Its declared paths are the

@@ -102,6 +102,10 @@ the opposite fact and still is: it is the destination, in the folder's own spell
 the report never renames a folder that is already on disk. Only a move is ever
 refused for want of consent; a row that stays put is not a move, so the review shows
 it under "stays" with the engine's own sentence instead of "would be moved under X".
+Since `Mf-snso` a row strictly inside the configured import area is filed OUT of it
+instead (the `import-area` rule below): an unconfirmed maker's row lifts to the
+library top level with the confirm-maker note rather than staying put inside the
+area, while the in-place rule above still holds for rows outside the area.
 
 Then the surfaces a person actually meets.
 
@@ -124,10 +128,17 @@ The placement review is an operation, not a page. Its action label is **"Move un
 makers"**, and its review sentence is generated so the counts and the reason cannot
 drift apart: `N projects move, M stay, K refused - each refusal names the path and
 the reason it cannot move` (`_relocate_sentence` in `operations_service.py`). When
-nothing can be moved, the sentence says so instead, because "nothing to do" and
-"nothing permitted" are different facts. A third sentence covers the rows that were
-never a question at all: `nothing to move: M row(s) are already where placement
-wants them; N row(s) are inside the project's own tree and are not moved separately`.
+any move leaves the configured import area the sentence says so: all-out reads `N
+project(s) move out of the import area, M stay, K refused - each refusal names the
+path and the reason it cannot move`, and a mixed plan reads `N project(s) move (X
+out of the import area), M stay, K refused - ...`. The step summary follows: `move N
+project folder(s) out of the import area` when every move leaves the area, `move N
+project folder(s) under their maker and site folders and out of the import area`
+when only some do, and the old summary otherwise. When nothing can be moved, the
+sentence says so instead, because "nothing to do" and "nothing permitted" are
+different facts. A third sentence covers the rows that were never a question at
+all: `nothing to move: M row(s) are already where placement wants them; N row(s)
+are inside the project's own tree and are not moved separately`.
 
 **A cached row is in one of four states, and only one of them is a fault.**
 `placement_service.decisions()` answers every row the Curator has CACHED, and most
@@ -351,10 +362,13 @@ happened.
 decision moves no file: it changes what the Curator may *propose*, and a proposal
 still needs a person to accept it in the queue.
 
-**The ordered rule tuple is `PLACEMENT_RULES`** in `proposal_engine.py` — ten rules,
-in this order: `casing-variant`, `ambiguous-vendor`, `ancestor-maker`, `two-makers`,
-`document-maker`, `name-evidence`, `creator`, `site`, `system-hold`, `top-level`.
-The order is the priority: the first rule that can decide is the one that decides.
+**The ordered rule tuple is `PLACEMENT_RULES`** in `proposal_engine.py` — eleven
+rules, in this order: `casing-variant`, `ambiguous-vendor`, `ancestor-maker`,
+`two-makers`, `document-maker`, `name-evidence`, `creator`, `site`, `system-hold`,
+`top-level`, `import-area`. The order is the priority: the first rule that can
+decide is the one that decides. `import-area` is appended LAST and applied after
+the ten evidence rules as the filing override for rows strictly inside the
+configured import area.
 
 `PLACEMENT_MIN_SIBLINGS = 3` is the floor below which a shared name run is a
 coincidence rather than evidence (`proposal_engine.py`); an operator can move it
@@ -371,17 +385,61 @@ Settings → Curator or `POST /settings/curator`. It is deliberately absent from
 `placement_tables()`/`rule_set_tables()`/`curator_surface()`/`doc_reader_surface()`, and
 PRESENT in `_revision_payload()` so a change to it moves `vocab_revision`.
 
-**The import area is transparent to the queue walk and a pile to placement.** One
-setting, two consequences in two subsystems: the configured folder is transparent to
-the bundle queue walk — never a row itself, its children walked normally — and
-placement treats it as a pile/split container, never a maker (split-container
-precedence over system/vendor, skipped as ancestor evidence for a row beneath it,
-and the note `'<parent>' is a split container, not a maker`). The refusal the queue
-records follows the folder's shape: a LEAF transparent folder (no offered children)
-reads `import-area`, while one with offered children reads `container-rule` by the
-existing ancestor precedence in both the live and the cached ledger. With the default
-`import` the behaviour is unchanged; with a renamed area the old `import` folder
-becomes ordinary, and with `""` no folder is special.
+**The import area is transparent to the queue walk, a pile to placement, and
+emptied of projects by the `import-area` rule (`Mf-snso`).** One setting, three
+consequences: the configured folder is transparent to the bundle queue walk — never
+a row itself, its children walked normally — and placement treats it as a
+pile/split container, never a maker (split-container precedence over system/vendor,
+skipped as ancestor evidence for a row beneath it, and the note `'<parent>' is a
+split container, not a maker`). The refusal the queue records follows the folder's
+shape: a LEAF transparent folder (no offered children) reads `import-area`, while
+one with offered children reads `container-rule` by the existing ancestor precedence
+in both the live and the cached ledger. With the default `import` the walk/pile
+behaviour is unchanged; with a renamed area the old `import` folder becomes
+ordinary, and with `""` no folder is special.
+
+**Filing out of the import area is the eleventh rule, applied LAST.** Any decided
+directory row strictly inside the configured import area (top component matched by
+`curator_areas.area_key`; `""` disables the rule; rows outside are byte-identical
+to before) is filed OUT of it by `_file_out_of_import()` after the ten evidence
+rules:
+
+- a **confirmed** maker (`library.maker_display` — an operator-confirmed vocabulary
+  row or an alias of one, never a suggestion) keeps its visible destination
+  `<maker>/<name>`;
+- an **unconfirmed** maker (mined, demonstrated or suggested), or an undecided
+  directory row (ambiguous vendor/site, two makers, casing variant, system hold),
+  becomes `kind="project"`, `rule="import-area"`, and lifts to the **library top
+  level** (`<name>`), keeping the maker suggestion; its evidence appends `confirm
+  '<maker>' and re-run to file it under the maker` (no confirm note for a
+  conflicting-evidence undecided row); no folder is created from a suggestion;
+- **no evidence** files to the top level (`rule top-level` unchanged); a site
+  destination outside the area (e.g. `Thingiverse/X`) is kept — a site folder is a
+  placement folder, not a maker folder;
+- **archive rows** (`archive_only` or `kind="archive"`) are never made `kind
+  "project"` and never directory-moved by relocate; one whose destination would sit
+  inside the area is proposed at the top level with the archive sentence appended
+  (`archives are not moved by relocate`).
+
+The invariant: every decided directory row strictly inside the area is `kind
+"project"`, `moves == 1`, with `proposed` outside the area. Nothing moves
+without the confirmed `relocate` operation (or bundle-create's prepended move): the
+engine, cache and suggestion/impact paths write no files, so there is NO auto-move.
+On the review, `placement.unconfirmed` carries the rows BEHIND an unconfirmed maker,
+sorted by path: refused rows (`disposition: "refused"`, `note: ""`, rendered as
+before) and rows lifted to the top level (`disposition: "top-level"`, `note` =
+`confirm '<maker>' and re-run to file it under the maker`). It is not every refused
+row — collisions, unreadables and archives have no maker. The planner refuses for
+want of consent only when the destination is actually UNDER the unconfirmed maker
+(an ancestor component, never the basename), so a top-level lift MOVES. Two
+plan-time intra-plan refusals are named with both paths: a nested source (`a project
+whose folder holds another project is never moved separately`) and a duplicate or
+casefold-equal target (`two projects cannot share one destination folder`). The
+move cap is `MAX_RELOCATE_MOVES = 400` and there is NO setting that raises it;
+above it a plan is a plan-time 409 naming the count and the cap, and the remedy is
+narrowing the scope or `params.paths` as separate operations, each independently
+undoable. The owner fixture's 151 projects plan 157 moves, which fits under 400 in
+one run.
 
 ## What it will never do
 
@@ -443,7 +501,7 @@ the five, and the invalidation matrix follows from that:
   peek.
 - A **path fingerprint** change re-measures and re-peeks.
 
-`CURATOR_VERSION` and `DOC_READER_VERSION` are internal integers (6 and 2). Neither
+`CURATOR_VERSION` and `DOC_READER_VERSION` are internal integers (8 and 2). Neither
 appears on a bundle or a placement row; both are exposed only on
 `GET /curator/status`. `rule_set_stamp` is a stamp, not a version.
 
@@ -480,9 +538,18 @@ revisions and every stamp that folds them. An edit to the import area moves BOTH
 `vocab_revision` and `system_vocab_revision`; freshness checks `curator_version`, then
 `rule_set_stamp`, then `vocab_revision` before `system_vocab_revision`, so a plain
 setting change reports `STALE_VOCAB` (and the 6.38.0 upgrade, bumping
-`CURATOR_VERSION` 6 → 7, reports `STALE_CURATOR` first). Stored impact numbers are
-untouched and marked stale until recomputed; facts-None stubs are re-measured rather
-than re-decided.
+`CURATOR_VERSION` 6 → 7, and the 6.39.0 upgrade, bumping it 7 → 8, report
+`STALE_CURATOR` first). Stored impact numbers are untouched and marked stale until
+recomputed; facts-None stubs are re-measured rather than re-decided. `Mf-snso` moved
+`CURATOR_VERSION` 7 → 8 with `CURATOR_SURFACE_PINS[8] =
+92ba1cdf1878682d472aa3a18931b01d589cc900d4641eb65b3de5dea69cb666` (`PINS[1..7]` kept
+historical), `PLACEMENT_VERSION` "5" → "6", and `PLACEMENT_RULE_SET_STAMP` to
+`bec11a3f8a3c7b990b70214b604f6204e0479be5cc6579caf17971e8ee6b5f58` because
+`PLACEMENT_RULES` gained `import-area`; `RULE_SET_STAMP`, `RULE_SET_VERSION` "2",
+`DOC_READER_VERSION` 2 + `DOC_READER_SURFACE_PINS[2]` and the signpost/rank stamps
+were untouched because the detect rules and reader caps did not move, and
+`curator.import_area` was already in both revision payloads (`Mf-10ov`), so no new
+revision key was added.
 
 **These four stamps do not move when the queue's vocabulary widens, but the queue's
 own stamp does.** The signpost lexicon is out of the four for the reason above, and

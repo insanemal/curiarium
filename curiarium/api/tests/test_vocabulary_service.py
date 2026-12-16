@@ -2038,7 +2038,9 @@ def test_an_import_area_edit_moves_the_revisions_tunables_and_stamps() -> None:
     The walk rows (which folder is transparent) and placement's evidence/pile
     treatment both read the setting, so `revision()`, BOTH maker and system revision
     numbers, `tunables().import_area` and `current_stamps()` must move; the impact
-    rule stamp stays the current era `CURATOR_VERSION:PLACEMENT_RULE_SET_STAMP`.
+    rule stamp stays the current era `CURATOR_VERSION:PLACEMENT_RULE_SET_STAMP`
+    (`Mf-snso`: curator 8 and the new placement stamp) and the detect rule stamp is
+    unchanged.
 
     Mutation: leave `import_area` out of `_revision_payload()` (or out of
     `tunables()`) and a setting change re-decides nothing while the next walk already
@@ -2076,9 +2078,16 @@ def test_an_import_area_edit_moves_the_revisions_tunables_and_stamps() -> None:
         assert after_stamps["impact_rule_stamp"] == (
             f"{proposal_engine.CURATOR_VERSION}:{proposal_engine.PLACEMENT_RULE_SET_STAMP}"
         )
-        assert proposal_engine.CURATOR_VERSION == 7
+        assert proposal_engine.CURATOR_VERSION == 8
         assert proposal_engine.PLACEMENT_RULE_SET_STAMP == (
-            "66516da19dab675bf81d4fe7e1deeefac07ba4ece1b437e4e59eb091ef45b915"
+            "bec11a3f8a3c7b990b70214b604f6204e0479be5cc6579caf17971e8ee6b5f58"
+        )
+        assert proposal_engine.RULE_SET_STAMP == (
+            "426f0e786d1ed62b972457a5b1bda28446c14bc50e78e74040504058f705629b"
+        )
+        assert before_stamps["impact_rule_stamp"] == after_stamps["impact_rule_stamp"]
+        assert after_stamps["impact_rule_stamp"] == (
+            "8:bec11a3f8a3c7b990b70214b604f6204e0479be5cc6579caf17971e8ee6b5f58"
         )
 
         # Clearing to "" is a change too (off), not a return to the default sentinel in

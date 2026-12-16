@@ -802,9 +802,12 @@ def _plan_create_project_from_bundle(session: Session, key: str, params: dict) -
     destination before it writes anything, so `_bundle_filing` answers whether the
     folder moves and why not, and a `move` step is PREPENDED when it does - both
     the step list and the review then name the paths the files will LAND at, not
-    the ones they sit at now. Blast radius, stated: every bundle plan gains the
-    `placement` block and therefore a new `plan_digest`; when nothing moves the
-    steps and every other review key are unchanged, and the block says why.
+    the ones they sit at now. The placement block's `unconfirmed` entry carries the
+    filing's own disposition and note: `refused` for a row held back under an
+    unconfirmed maker, or `top-level` with the confirm-maker note for a row the
+    engine lifted out of the import area. Blast radius, stated: every bundle plan
+    gains the `placement` block and therefore a new `plan_digest`; when nothing
+    moves the steps and every other review key are unchanged, and the block says why.
     """
     bundle = _bundle_item_params(params.get("bundle"))
     item = bundle_service.BundleCreateItem(
@@ -1066,7 +1069,13 @@ def _plan_create_project_from_bundle(session: Session, key: str, params: dict) -
             sentence=placement_sentence if moves else filing["reason"],
             nothing_reason=None if moves else filing["reason"],
             unconfirmed=[
-                {"path": key, "name": filing["name"], "href": filing["href"]}
+                {
+                    "path": key,
+                    "name": filing["name"],
+                    "href": filing["href"],
+                    "disposition": filing.get("disposition", "refused"),
+                    "note": filing.get("note", ""),
+                }
             ]
             if filing.get("href")
             else [],
@@ -1171,12 +1180,19 @@ def _bundle_filing(session: Session, key: str, existing, answer) -> dict:
     this shape exists to prevent.
 
     The consent boundary is `_plan_relocate`'s, for the same reason: a maker who is
-    only a suggestion never names a folder this create moves into. It is asked of a
-    MOVE, not of a name - `not answer.in_place`, exactly as the relocate planner asks
-    it (`Mf-1ifv`), because a row the engine leaves where it is has nothing to refuse
-    and the engine's own sentence is the reason to show. A move placement wants but
-    the pair questions refuse is a plan-time 409 - never a `Clobbered` at run time,
-    after the create step has already written a project.
+    only a suggestion never names a folder this create moves into, and the boundary
+    only holds when the destination is actually UNDER that maker (the engine's
+    import-area filing lifts an unconfirmed row strictly inside the configured area
+    to the top level, `rule == "import-area"`, which is not a move under the
+    suggestion). A row the engine lifted to the top level therefore MOVES and
+    carries the unconfirmed-maker entry with disposition `top-level` and the
+    confirm-maker note, so the create-project `placement` block says why the folder
+    left the import area. It is asked of a MOVE, not of a name - `not answer.in_place`,
+    exactly as the relocate planner asks it (`Mf-1ifv`), because a row the engine
+    leaves where it is has nothing to refuse and the engine's own sentence is the
+    reason to show. A move placement wants but the pair questions refuse is a
+    plan-time 409 - never a `Clobbered` at run time, after the create step has
+    already written a project.
     """
     if existing is not None:
         return {
@@ -1215,7 +1231,12 @@ def _bundle_filing(session: Session, key: str, existing, answer) -> dict:
             "pair": None,
             "reason": f'the Curator could not decide "{key}": {decision.get("evidence") or ""}',
         }
-    if answer.maker and not answer.promoted and not answer.in_place:
+    if (
+        answer.maker
+        and not answer.promoted
+        and not answer.in_place
+        and _proposed_under_maker(str(decision.get("proposed") or ""), answer.maker)
+    ):
         return {
             "pair": None,
             "reason": (
@@ -1225,6 +1246,8 @@ def _bundle_filing(session: Session, key: str, existing, answer) -> dict:
             ),
             "name": answer.maker,
             "href": "/review/vocabulary",
+            "disposition": "refused",
+            "note": "",
         }
     if answer.in_place:
         return {
@@ -1247,7 +1270,21 @@ def _bundle_filing(session: Session, key: str, existing, answer) -> dict:
     findings = move_service.preflight_refusals([pair], session, move_service.storage_root())
     if findings:
         raise HTTPException(status_code=findings[0]["status"], detail=findings[0]["detail"])
-    return {"pair": pair, "reason": None}
+    filing = {"pair": pair, "reason": None}
+    proposed = str(decision.get("proposed") or "")
+    if (
+        decision.get("rule") == "import-area"
+        and answer.maker
+        and not answer.confirmed
+        and "/" not in proposed
+    ):
+        filing.update({
+            "name": answer.maker,
+            "href": "/review/vocabulary",
+            "disposition": "top-level",
+            "note": f"confirm '{answer.maker}' and re-run to file it under the maker",
+        })
+    return filing
 
 
 def _detection_marker(row: dict, shape: str, root_rel: str) -> dict:
@@ -1553,14 +1590,57 @@ UNREADABLE_REASON = (
 )
 
 
-def _relocate_sentence(moves: int, stays: int, refused: int, not_candidates: int = 0) -> str:
+def _proposed_under_maker(proposed: str, maker: Optional[str]) -> bool:
+    """True when any ANCESTOR component of `proposed` folds to the maker's name.
+
+    Never the basename: a top-level lift `import/Foo -> Foo` is not "under Foo",
+    which is what keeps an unconfirmed own-name proposal from reading as a move
+    into the suggestion's folder.
+    """
+    if not proposed or not maker:
+        return False
+    target = proposal_engine.fold_name(maker)
+    if not target:
+        return False
+    parts = [part for part in proposed.strip("/").split("/") if part]
+    return any(proposal_engine.fold_name(component) == target for component in parts[:-1])
+
+
+def _inside_import_area(path: str, area: str) -> bool:
+    """True when `path` sits strictly inside the configured import area folder."""
+    if not area or "/" not in path:
+        return False
+    return proposal_engine._split_name_match(path.split("/", 1)[0], (area,))
+
+
+def _relocate_sentence(
+    moves: int,
+    stays: int,
+    refused: int,
+    not_candidates: int = 0,
+    out_of_import: int = 0,
+) -> str:
     """The review's one sentence, so the counts and the reason cannot disagree.
 
     A plan with no moves ALWAYS states why, and the two zeros are two different
     facts: nothing to do is not the same as nothing permitted. A row that is not a
     candidate was never a question, so its count is its own clause rather than a
-    refusal.
+    refusal. Moves whose source sits inside the configured import area are the
+    import-area filing, so when any are present the sentence says how many of the
+    moves leave the import area.
     """
+    if moves and out_of_import == moves:
+        return (
+            f"{moves} project{'' if moves == 1 else 's'} move out of the import area, "
+            f"{stays} stay, {refused} refused - each refusal names the path and the "
+            "reason it cannot move"
+        )
+    if moves and 0 < out_of_import < moves:
+        return (
+            f"{moves} project{'' if moves == 1 else 's'} move ({out_of_import} out of the "
+            f"import area), {stays} stay, {refused} refused - each refusal names the path "
+            "and the reason it cannot move"
+        )
     if moves:
         return (
             f"{moves} project{'' if moves == 1 else 's'} move, {stays} stay, {refused} refused - "
@@ -1644,7 +1724,11 @@ def _plan_relocate(session: Session, target: str, params: dict) -> Tuple[list, d
     The engine may propose `parent=<a name nobody has confirmed>, moves == 1` - the
     `creator` rule does exactly that for a metadata creator that need not be a
     vocabulary member - so a planner that acted on `proposed` alone would invent a
-    folder named after a suggestion. The refusal therefore holds where the action is.
+    folder named after a suggestion. The refusal therefore holds where the action is,
+    and only when the destination is actually UNDER the unconfirmed maker: the
+    engine's import-area filing (`Mf-snso`) lifts a row inside the configured import
+    area to the library top level, and a top-level `import/Foo -> Foo` is not a move
+    under `Foo`.
 
     It does NOT hold for a row that is already in place, and that distinction is the
     whole of `Mf-1ifv`. Before it, the engine's `ancestor-maker` branch proposed the
@@ -1658,6 +1742,15 @@ def _plan_relocate(session: Session, target: str, params: dict) -> Tuple[list, d
     explanation with a fresh falsehood ("would be moved under X") and hide the
     sentence the row's operator is owed.
 
+    Rows strictly inside the configured import area are filed OUT of it by the
+    engine: a confirmed maker files under its folder, an unconfirmed maker or no
+    evidence files at the top level (`rule == "import-area"`). A top-level lift with
+    an unconfirmed maker is recorded in `placement.unconfirmed` with disposition
+    `top-level` and the confirm-maker note, alongside the refused rows that carry an
+    href (disposition `refused`), deduped and sorted by path. `placement.unconfirmed`
+    therefore lists both the refused unconfirmed-maker rows and the top-level lifts,
+    and the review sentence and step summary name the import-area moves.
+
     A zero-move plan is served 200 WITH its review: the review is what the operator
     needs to read, and a 409 could not carry it.
     """
@@ -1670,6 +1763,10 @@ def _plan_relocate(session: Session, target: str, params: dict) -> Tuple[list, d
     key = (target or "").strip().strip("/")
     named = _relocate_selection(key, params)
 
+    # The configured import area, resolved ONCE for the plan: a move whose SOURCE
+    # sits inside it is the filing override (`import-area`).
+    area = vocabulary_service.tunables(session).import_area
+
     answers = placement_service.decisions(session)
     if named is None:
         selected = sorted(path for path in answers if key == "" or _under(path, key))
@@ -1680,6 +1777,10 @@ def _plan_relocate(session: Session, target: str, params: dict) -> Tuple[list, d
     stays: List[dict] = []
     refused: List[dict] = []
     not_candidates: List[dict] = []
+    # Top-level lifts of unconfirmed makers, keyed by path: recorded here and
+    # surfaced in `placement.unconfirmed` only for the pairs that survive the
+    # cap/intra-plan/preflight checks.
+    lifted: dict = {}
     cached_reads = 0
     for path in selected:
         answer = answers.get(path)
@@ -1731,9 +1832,16 @@ def _plan_relocate(session: Session, target: str, params: dict) -> Tuple[list, d
                 "reason": f'the Curator could not decide "{path}": {decision.get("evidence") or ""}',
             })
             continue
-        if answer.maker and not answer.promoted and not answer.in_place:
+        if (
+            answer.maker
+            and not answer.promoted
+            and not answer.in_place
+            and _proposed_under_maker(str(decision.get("proposed") or ""), answer.maker)
+        ):
             # See the docstring: the consent boundary for a row the engine wants to
-            # MOVE. An in-place row is never a move, whatever named its folder.
+            # MOVE. An in-place row is never a move, whatever named its folder, and
+            # a destination NOT under the maker (a top-level import-area lift) is
+            # not a move under the suggestion either.
             refused.append({
                 "path": path,
                 "reason": (
@@ -1743,6 +1851,8 @@ def _plan_relocate(session: Session, target: str, params: dict) -> Tuple[list, d
                 ),
                 "name": answer.maker,
                 "href": "/review/vocabulary",
+                "disposition": "refused",
+                "note": "",
             })
             continue
         if answer.in_place:
@@ -1750,7 +1860,21 @@ def _plan_relocate(session: Session, target: str, params: dict) -> Tuple[list, d
             # the engine's own sentence, verbatim.
             stays.append({"path": path, "reason": decision.get("evidence") or ""})
             continue
-        moves.append(move_service.Pair(path, str(decision.get("proposed") or ""), "dir"))
+        proposed = str(decision.get("proposed") or "")
+        if (
+            decision.get("rule") == "import-area"
+            and answer.maker
+            and not answer.confirmed
+            and "/" not in proposed
+        ):
+            lifted[path] = {
+                "path": path,
+                "name": answer.maker,
+                "href": "/review/vocabulary",
+                "disposition": "top-level",
+                "note": f"confirm '{answer.maker}' and re-run to file it under the maker",
+            }
+        moves.append(move_service.Pair(path, proposed, "dir"))
 
     if len(moves) > MAX_RELOCATE_MOVES:
         raise HTTPException(
@@ -1763,10 +1887,38 @@ def _plan_relocate(session: Session, target: str, params: dict) -> Tuple[list, d
 
     # The pair questions are the primitive's, asked ONE PAIR AT A TIME so a
     # refusal keeps its own path and its own sentence: the batch answer names the
-    # paths only inside prose, and the review has to list them.
+    # paths only inside prose, and the review has to list them. Sorted by source
+    # first so an outer folder is seen before anything nested inside it, and the
+    # two intra-plan questions are asked before the primitive's own.
+    moves.sort(key=lambda pair: pair.source)
     root_path = move_service.storage_root()
     allowed: List[move_service.Pair] = []
+    seen_targets: dict = {}
     for pair in moves:
+        outer = next(
+            (other for other in allowed if pair.source.startswith(other.source + "/")),
+            None,
+        )
+        if outer is not None:
+            refused.append({
+                "path": pair.source,
+                "reason": (
+                    f'"{pair.source}" is inside the project folder "{outer.source}", and '
+                    "a project whose folder holds another project is never moved separately"
+                ),
+            })
+            continue
+        target_key = pair.target.casefold()
+        earlier = seen_targets.get(target_key)
+        if earlier is not None:
+            refused.append({
+                "path": pair.source,
+                "reason": (
+                    f'"{pair.source}" and "{earlier.source}" would both move to '
+                    f'"{pair.target}"; two projects cannot share one destination folder'
+                ),
+            })
+            continue
         inside = _project_root_above(session, pair.target)
         if inside is not None:
             refused.append({
@@ -1781,6 +1933,7 @@ def _plan_relocate(session: Session, target: str, params: dict) -> Tuple[list, d
         if findings:
             refused.append({"path": pair.source, "reason": findings[0]["detail"]})
             continue
+        seen_targets[target_key] = pair
         allowed.append(pair)
     moves = sorted(allowed, key=lambda pair: pair.source)
     stays.sort(key=lambda entry: entry["path"])
@@ -1788,13 +1941,25 @@ def _plan_relocate(session: Session, target: str, params: dict) -> Tuple[list, d
     not_candidates.sort(key=lambda entry: entry["path"])
 
     creates = sorted({os.path.dirname(pair.target) for pair in moves} - {"", "."})
-    sentence = _relocate_sentence(len(moves), len(stays), len(refused), len(not_candidates))
+    out_of_import = sum(1 for pair in moves if _inside_import_area(pair.source, area))
+    sentence = _relocate_sentence(
+        len(moves), len(stays), len(refused), len(not_candidates), out_of_import
+    )
     steps: List[dict] = []
     if moves:
+        if out_of_import == len(moves):
+            move_summary = f"move {len(moves)} project folder(s) out of the import area"
+        elif out_of_import:
+            move_summary = (
+                f"move {len(moves)} project folder(s) under their maker and site folders "
+                "and out of the import area"
+            )
+        else:
+            move_summary = f"move {len(moves)} project folder(s) under their maker and site folders"
         steps.append({
             "index": 0,
             "op": "move",
-            "summary": f"move {len(moves)} project folder(s) under their maker and site folders",
+            "summary": move_summary,
             "args": {
                 # `key` is the SCOPE the operator asked about, kept for the record;
                 # the moves themselves are absolute pairs.
@@ -1807,6 +1972,21 @@ def _plan_relocate(session: Session, target: str, params: dict) -> Tuple[list, d
                 "folders": _folders_of(session, [os.path.dirname(pair.source) for pair in moves]),
             },
         })
+    accepted_sources = {pair.source for pair in moves}
+    unconfirmed_entries = {
+        entry["path"]: {
+            "path": entry["path"],
+            "name": entry["name"],
+            "href": entry["href"],
+            "disposition": entry.get("disposition", "refused"),
+            "note": entry.get("note", ""),
+        }
+        for entry in refused
+        if entry.get("href")
+    }
+    for path, entry in lifted.items():
+        if path in accepted_sources:
+            unconfirmed_entries.setdefault(path, entry)
     review = {
         "workflow": "relocate",
         "target": key,
@@ -1836,11 +2016,7 @@ def _plan_relocate(session: Session, target: str, params: dict) -> Tuple[list, d
             sentence=sentence,
             nothing_reason=None if moves else sentence,
             stay=stays,
-            unconfirmed=[
-                {"path": entry["path"], "name": entry["name"], "href": entry["href"]}
-                for entry in refused
-                if entry.get("href")
-            ],
+            unconfirmed=[unconfirmed_entries[path] for path in sorted(unconfirmed_entries)],
             cached_reads=cached_reads,
         ),
     }

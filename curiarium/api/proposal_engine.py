@@ -3594,7 +3594,10 @@ def validate(root: str, labelled: Sequence[dict], project_keys: Sequence[str],
 # Version 5 is `Mf-10ov`: the hardcoded split-container folder name left the shipped
 # tables and the configured import area is a per-library value; placement's split
 # precedence and pile treatment changed code-only, which is why this moves.
-PLACEMENT_VERSION = "5"
+# Version 6 is `Mf-snso`: the `import-area` rule appends to `PLACEMENT_RULES` and the
+# filing override lifts projects strictly inside the configured import area out of
+# it (under a confirmed maker, otherwise the top level with a confirm-maker note).
+PLACEMENT_VERSION = "6"
 
 
 def _vendor_key(name: str) -> str:
@@ -3726,6 +3729,10 @@ PLACEMENT_RULES = (
     "system-hold",
     # 4. No evidence at all: the top level.
     "top-level",
+    # 5. A row strictly inside the configured import area is filed out of it: under a
+    #    CONFIRMED maker, otherwise lifted to the top level with a confirm-maker note.
+    #    Applied AFTER the ten evidence rules by `_file_out_of_import()`.
+    "import-area",
 )
 
 # The five classes of row the rules cannot decide, in report order. Always emitted,
@@ -3884,7 +3891,13 @@ PLACEMENT_ARCHIVE_SPILL_MAX = 64 * 1024 * 1024
 # configured import area is a per-library value) and placement's split precedence and
 # pile treatment changed with it. `PLACEMENT_VERSION` moves with it, and the import
 # area enters `vocabulary_service._revision_payload()` so a setting change re-decides.
-CURATOR_VERSION = 7
+#
+# `Mf-snso` bumps `CURATOR_VERSION` to 8 because the `import-area` rule appends to
+# `PLACEMENT_RULES`: a project or undecided directory strictly inside the configured
+# import area is filed out of it (top level, or under a CONFIRMED maker), and an
+# archive row whose destination would sit inside the area is proposed at the top
+# level. `PLACEMENT_VERSION` moves to 6 with it.
+CURATOR_VERSION = 8
 DOC_READER_VERSION = 2
 CURATOR_SURFACE_PINS = {
     1: "a26d55dd1da9bdefadd8e2bbd2fb709d93f42273fe8a53ced0a66c49ee0370b7",
@@ -3911,6 +3924,9 @@ CURATOR_SURFACE_PINS = {
     # configured import area is a per-library value now, never a shipped table) and
     # `PLACEMENT_VERSION` went 4 -> 5 with the split precedence/pile change.
     7: "b749b21ae21da6cb0665f51b2275d60e384f7b74cc4d94c6af45e47f3b6e4939",
+    # 8 moves because `PLACEMENT_RULES` gained the `import-area` rule and
+    # `PLACEMENT_VERSION` went 5 -> 6 for the import-area filing override (Mf-snso).
+    8: "92ba1cdf1878682d472aa3a18931b01d589cc900d4641eb65b3de5dea69cb666",
 }
 DOC_READER_SURFACE_PINS = {
     1: "7d34e9d5baaac1aba70e3a91dc8ebade7d95db7fa1c331dbf6a44829621df09d",
@@ -6520,7 +6536,7 @@ def row_maker(
     }
 
 
-def placement(
+def _placement_decision(
     facts: Facts,
     *,
     levels: Sequence[dict],
@@ -6536,7 +6552,7 @@ def placement(
     tunables: PlacementTunables = DEFAULT_TUNABLES,
     token_index: Optional[Mapping[str, EntryTokens]] = None,
 ) -> dict:
-    """Where this row's folder should live, and why. Renames nothing, moves nothing.
+    """The ten-rule evidence cascade for one row. `placement()` adds the import lift.
 
     `levels` is a REQUIRED keyword-only argument with no default on purpose: the
     vocabulary and the casing check are derived from ONE `scan_levels()` walk, and a
@@ -6559,9 +6575,11 @@ def placement(
     source, so a fresh install decides with an empty vocabulary and the default
     thresholds.
 
-    The rule order is FIXED and first-match-wins, and it is `PLACEMENT_RULES` in order:
-    casing-variant, ambiguous-vendor, ancestor-maker, two-makers, document-maker,
-    name-evidence, creator, site, system-hold, top-level. `two-makers` deliberately
+    The rule order is FIXED and first-match-wins, and it is `PLACEMENT_RULES` in order
+    (the ten evidence rules below; `placement()` applies the eleventh, `import-area`,
+    after this cascade): casing-variant, ambiguous-vendor, ancestor-maker, two-makers,
+    document-maker, name-evidence, creator, site, system-hold, top-level.
+    `two-makers` deliberately
     comes AFTER `ancestor-maker`: moving a collab drop out of its own maker's folder
     because its name mentions two makers would break a container row that already sits
     in the right place, and the folder it already sits in is the stronger fact.
@@ -6890,6 +6908,190 @@ def placement(
         notes.append(f"'{parent}' is a split container, not a maker")
     notes.append("no maker or site evidence: the top level is where projects without provenance live")
     return row("project", "top-level", "; ".join(notes), parent="")
+
+
+# --- import-area filing (Mf-snso) ------------------------------------------
+#
+# The configured import area is a triage zone (Mf-10ov), not a home: a project or an
+# undecided directory whose root is STRICTLY INSIDE it is filed out of it. A CONFIRMED
+# maker (the library's vocabulary, aliases resolved) sends the folder under the maker
+# folder through its own evidence rule; anything else - no evidence, a mined/
+# demonstrated/suggested name, an ambiguous row - lifts it to the library top level with
+# the confirm-maker note, because an unconfirmed name may never invent a folder. An
+# archive row is never turned into a directory move: its evidence only proposes a
+# destination, and the planner refuses archive rows before any move is made.
+
+def _strictly_inside_import_area(rel: str, split: Sequence[str]) -> bool:
+    """True when the row's path is at least one level BELOW a split/import folder.
+
+    Top component only (an empty `split` never matches, so `import_area=""` disables
+    the whole rule). `_split_name_match` compares by `curator_areas.area_key`, strip
+    and casefold, never `_vendor_key`'s punctuation folding.
+    """
+    return "/" in rel and _split_name_match(rel.split("/", 1)[0], split)
+
+
+def _proposed_inside_area(proposed: str, split: Sequence[str]) -> bool:
+    """True when a proposed DESTINATION sits inside the import area.
+
+    `proposed` is the destination path (`<parent>/<name>`, or `<name>` at the top
+    level): inside means its TOP component is the area itself (proposed == area) or
+    a folder under it. A top-level `proposed = "Name"` is never inside the area.
+    """
+    cleaned = (proposed or "").strip("/")
+    if not cleaned:
+        return False
+    if "/" in cleaned:
+        return _split_name_match(cleaned.split("/", 1)[0], split)
+    return _split_name_match(cleaned, split)
+
+
+def _proposed_under_maker(proposed: str, maker: Optional[str]) -> bool:
+    """True when any ANCESTOR component of `proposed` folds to the maker's name.
+
+    Never the basename: `import/Foo -> Foo` is not "under Foo", which is what keeps a
+    top-level own-name proposal from reading as the unconfirmed maker's folder.
+    """
+    if not proposed or not maker:
+        return False
+    target = fold_name(maker)
+    if not target:
+        return False
+    parts = [part for part in proposed.strip("/").split("/") if part]
+    return any(fold_name(component) == target for component in parts[:-1])
+
+
+def _maker_confirmed(maker: Optional[str], library: LibraryVocabulary) -> bool:
+    """True when the library's vocabulary confirms `maker` (aliases resolved)."""
+    return bool(maker) and library.maker_display(fold_name(maker)) is not None
+
+
+def _file_out_of_import(
+    record: dict,
+    *,
+    rel: str,
+    split: Sequence[str],
+    library: LibraryVocabulary,
+) -> dict:
+    """The `import-area` filing override, applied AFTER the evidence cascade.
+
+    Only rows STRICTLY inside the configured import area are touched; everything
+    outside is returned unchanged. A project row whose destination is already
+    outside the area and not under an unconfirmed maker (a site folder, a confirmed
+    `<maker>/<name>`, or a top-level `Name`) is left alone - including an
+    already-top-level own-name proposal, which must not acquire a false
+    confirm-maker note. A project row whose destination would sit inside the area,
+    or under an UNCONFIRMED maker, is lifted to the top level and tagged
+    `rule="import-area"`, keeping the maker suggestion and appending the reason
+    (plus the confirm-maker note when a maker is named). An undecided directory row
+    strictly inside the area becomes `kind="project"`, `rule="import-area"`, top
+    level (so the invariant holds: no decided directory row inside the area stays
+    undecided). An archive row keeps its kind/rule and is only reproposed at the
+    top level when its destination would be inside the area, with the archive
+    sentence (never `kind="project"`, never a directory move).
+    """
+    if not _strictly_inside_import_area(rel, split):
+        return record
+    proposed = record.get("proposed") or ""
+    maker = record.get("maker")
+    name = record["name"]
+    area_top = rel.split("/", 1)[0]
+    if record.get("archive_only") or record.get("kind") == "archive":
+        if not _proposed_inside_area(proposed, split):
+            return record
+        new_proposed = _rel_join("", name)
+        moves = 0 if _parent_of(new_proposed) == _parent_of(rel) else 1
+        evidence = (
+            f"{record.get('evidence') or ''}; inside the import area '{area_top}', so the "
+            f"archive is proposed at the top level (archives are not moved by relocate)"
+        )
+        return {
+            **record,
+            "parent": "",
+            "proposed": new_proposed,
+            "moves": moves,
+            "evidence": evidence,
+        }
+    kind = record.get("kind")
+    if kind == "project":
+        under_unconfirmed_maker = (
+            bool(maker) and not _maker_confirmed(maker, library)
+            and _proposed_under_maker(proposed, maker)
+        )
+        if not _proposed_inside_area(proposed, split) and not under_unconfirmed_maker:
+            return record
+    elif kind != "undecided":
+        return record
+    new_proposed = _rel_join("", name)
+    moves = 0 if _parent_of(new_proposed) == _parent_of(rel) else 1
+    lifted = {
+        **record,
+        "kind": "project",
+        "rule": "import-area",
+        "parent": "",
+        "proposed": new_proposed,
+        "moves": moves,
+    }
+    evidence = (
+        f"{record.get('evidence') or ''}; inside the import area '{area_top}', so the "
+        f"folder moves out to the library top level"
+    )
+    if maker and not _maker_confirmed(maker, library):
+        evidence += f"; confirm '{maker}' and re-run to file it under the maker"
+    lifted["evidence"] = evidence
+    if kind == "undecided":
+        lifted["undecided"] = None
+    return lifted
+
+
+def placement(
+    facts: Facts,
+    *,
+    levels: Sequence[dict],
+    current: Optional[str] = None,
+    walk_vocabulary: Optional[Dict[str, dict]] = None,
+    variants: Optional[List[dict]] = None,
+    creator_rows: int = 0,
+    split_containers: Optional[Sequence[str]] = None,
+    makers: Optional[Dict[str, dict]] = None,
+    archive_evidence: Optional[dict] = None,
+    documented: frozenset = frozenset(),
+    library: LibraryVocabulary = EMPTY_VOCABULARY,
+    tunables: PlacementTunables = DEFAULT_TUNABLES,
+    token_index: Optional[Mapping[str, EntryTokens]] = None,
+) -> dict:
+    """Where this row's folder should live, and why. Renames nothing, moves nothing.
+
+    The evidence cascade is `_placement_decision()`, which runs the ten evidence rules
+    in `PLACEMENT_RULES` order. This wrapper then applies the import-area filing
+    override (`_file_out_of_import()`): a row strictly inside the configured import
+    area leaves it for a confirmed maker folder or the library top level, with
+    `rule="import-area"` where the cascade's destination would have stayed inside
+    the area or under an unconfirmed maker. Rows outside the import area are
+    returned byte-for-byte as the cascade decided them.
+    """
+    rel = facts.rel if current is None else current
+    effective = tunables.effective()
+    split = (
+        tuple(split_containers) if split_containers is not None
+        else curator_areas.split_containers(effective.import_area)
+    )
+    record = _placement_decision(
+        facts,
+        levels=levels,
+        current=current,
+        walk_vocabulary=walk_vocabulary,
+        variants=variants,
+        creator_rows=creator_rows,
+        split_containers=split_containers,
+        makers=makers,
+        archive_evidence=archive_evidence,
+        documented=documented,
+        library=library,
+        tunables=tunables,
+        token_index=token_index,
+    )
+    return _file_out_of_import(record, rel=rel, split=split, library=library)
 
 
 # --- archive evidence: the census and the harvest (Mf-sfid) ----------------
@@ -8728,6 +8930,8 @@ def placement_rows(
         group_key = (_parent_of(rel) or ".", _vendor_key(creator))
         creator_groups[group_key] = creator_groups.get(group_key, 0) + 1
 
+    harvest_eligible: Dict[str, bool] = {}
+
     def decide(rel: str, vocabulary_used: Dict[str, dict],
                archive_evidence: Optional[dict], decision_pass: int) -> dict:
         facts = facts_by_rel[rel]
@@ -8735,7 +8939,7 @@ def placement_rows(
         creator_rows = (
             creator_groups.get((_parent_of(rel) or ".", _vendor_key(creator)), 0) if creator else 0
         )
-        record = placement(
+        record = _placement_decision(
             facts,
             levels=levels,
             current=rel,
@@ -8747,6 +8951,11 @@ def placement_rows(
             library=library,
             tunables=tunables,
         )
+        # Harvest eligibility is the PRE-LIFT rule: the import-area filing override
+        # re-tags a lifted row `import-area`, which must not lose the document harvest
+        # the cascade's own `site`/`top-level`/`system-hold` decision asked for.
+        harvest_eligible[rel] = record["rule"] in ("site", "top-level", "system-hold")
+        record = _file_out_of_import(record, rel=rel, split=split, library=library)
         record["decision_pass"] = decision_pass
         record["harvest"] = archive_evidence
         record["documents"] = list((archive_evidence or {}).get("documents") or [])
@@ -8770,6 +8979,11 @@ def placement_rows(
                     f"folders, so the row does not move until someone decides"
                 ),
             })
+            # The spans-folders reset re-proposes `parent/name`, which for an archive
+            # row inside the import area is back INSIDE the area: lift it again so no
+            # draft placement points into the import area (kind/undecided stay, the
+            # archive branch of `_file_out_of_import` only re-proposes the top level).
+            record = _file_out_of_import(record, rel=rel, split=split, library=library)
         return record
 
     rows = [decide(rel, vocabulary, None, 1) for rel in facts_by_rel]
@@ -8778,7 +8992,7 @@ def placement_rows(
     # only when the row owns an archive some available backend can open.
     harvested: Dict[str, dict] = {}
     for record in rows:
-        if record["rule"] not in ("site", "top-level", "system-hold"):
+        if not harvest_eligible.get(record["current"]):
             continue
         if not _harvest_targets(facts_by_rel[record["current"]].path):
             continue
