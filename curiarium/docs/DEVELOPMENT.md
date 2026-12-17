@@ -623,13 +623,15 @@ and never what is THERE:
 
 The rows live in `maker` and `system` (migration 22, seeded with NOTHING) and are
 owned by `curiarium/api/vocabulary_service.py`: `load`, `revision`, `suggest`, and the
-seven decisions `confirm`/`rename`/`merge`/`split`/`reject`/`add`/`reject_pair`, each
-one an audited batch with a `before`/`after` per row so `undo` is a replay. The review
-queue is `GET /curator/vocabulary` (since `Mf-hzk7` a PAGED SQL read of STORED impact
-numbers — `limit`/`offset`/`total`, `order` in rank/impact/name — plus `.../impact`, the
-one-name preview computed from CACHED facts, marked `hypothetical`, never handed to a
-pass) + `.../proposals` (pairs of suggested names that look like one name, each a
-QUESTION with both spellings and both witness counts) + the three mutating doors.
+eight decisions `confirm`/`rename`/`merge`/`split`/`reject`/`add`/`add_list`/
+`reject_pair`, each one an audited batch with a `before`/`after` per row so `undo` is
+a replay (`add_list` is the bulk door beside `add`: many typed names in one paste,
+one batch and one undo). The review queue is `GET /curator/vocabulary` (since
+`Mf-hzk7` a PAGED SQL read of STORED impact numbers — `limit`/`offset`/`total`,
+`order` in rank/impact/name — plus `.../impact`, the one-name preview computed from
+CACHED facts, marked `hypothetical`, never handed to a pass) + `.../proposals` (pairs
+of suggested names that look like one name, each a QUESTION with both spellings and
+both witness counts) + the three mutating doors.
 
 What stays in the engine, because it is generic LANGUAGE knowledge rather than a
 library's contents: `MAKER_STOPWORDS` (packaging words like `Supported`, `Bonus Set`,

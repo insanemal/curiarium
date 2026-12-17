@@ -13,11 +13,12 @@ confirms, and this module is where that data lives:
   with the evidence and the witness count beside each one;
 * `proposals()` shows the operator the pairs of SUGGESTED names that look like one
   name, and what a merge would move - computed from rows only, applied by nobody;
-* `confirm`/`rename`/`merge`/`split`/`reject`/`add` are the six row decisions, and
-  `reject_pair` is the seventh: it records that two NAMES are not one name, in one
-  settings row, and changes no row at all. Each one session, its rows, and an
-  `audit.stage(...)` event carrying a `batch` id and the `before`/`after` state so
-  `undo()` can replay it.
+* `confirm`/`rename`/`merge`/`split`/`reject`/`add`/`add_list` are the seven row
+  decisions, and `reject_pair` is the eighth: it records that two NAMES are not one
+  name, in one settings row, and changes no row at all. `add_list` is the bulk door:
+  many typed names in one paste, one batch, one audit event and one undo. Each one
+  session, its rows, and an `audit.stage(...)` event carrying a `batch` id and the
+  `before`/`after` state so `undo()` can replay it.
 
 Three invariants that the tests pin, and that a change here must not break:
 
@@ -69,6 +70,13 @@ STATUSES: Tuple[str, ...] = ("suggested", "confirmed", "rejected")
 # exist because the operator sorts by the number they are staring at. The ROUTE refuses
 # anything else with a 422; this module does not repeat that guard.
 ORDERS: Tuple[str, ...] = ("rank", "impact", "name")
+
+# One `add_list` paste is capped so a paste is one bounded write rather than an
+# unbounded import: above the cap the request is REFUSED whole (422), never chunked.
+# A name is capped too so one 10,000-character pasted line cannot become a row every
+# queue open has to render.
+ADD_LIST_MAX_LINES = 500
+NAME_MAX_LENGTH = 200
 
 # The pairs an operator has said are NOT the same name. ONE settings row, a JSON list
 # of "kind|key_a|key_b" with the two vocab keys sorted, oldest first. It is a settings
@@ -2225,7 +2233,23 @@ def rebuild(
 
 # --- decisions ---------------------------------------------------------------
 
-_DECISIONS = ("confirm", "rename", "merge", "split", "reject", "add", "reject_pair")
+_DECISIONS = ("confirm", "rename", "merge", "split", "reject", "add", "add_list",
+              "reject_pair")
+
+
+def name_problem(name: str) -> Optional[str]:
+    """Why one typed name cannot become a row, or None when it can.
+
+    The two tokens are the wire reasons `add_list` reports per refused line, and the
+    order is fixed: length first, then control characters. A 201-character line that
+    also carries a tab is reported once, as `too_long`, and the refusal never echoes
+    the name back.
+    """
+    if len(name) > NAME_MAX_LENGTH:
+        return "too_long"
+    if any(ord(character) < 32 or ord(character) == 127 for character in name):
+        return "control_character"
+    return None
 
 
 def _now() -> str:
@@ -2344,6 +2368,23 @@ def _canonical_taken(
         if with_aliases and any(vocab_key(alias) == wanted for alias in _aliases(row)):
             return True
     return False
+
+
+def _canonical_keys(session: Session, kind: str) -> set[str]:
+    """Every spelling already taken by a row of this kind, in VOCAB key space.
+
+    The same question `_canonical_taken(..., with_aliases=True)` asks one name at a
+    time, answered for every name in one scan so a 500-line paste reads the table
+    once. It adds `canonical_name` and every alias, and NOT `row.name`: the per-name
+    check compares those two columns only, and a scan that widened the question would
+    refuse a spelling the single `add` accepts.
+    """
+    keys: set[str] = set()
+    for row in session.exec(select(_MODEL[kind])).all():  # type: ignore[attr-defined]
+        keys.add(vocab_key(row.canonical_name))
+        for alias in _aliases(row):
+            keys.add(vocab_key(alias))
+    return keys
 
 
 def _pair_id(kind: str, left: str, right: str) -> str:
@@ -2528,6 +2569,77 @@ def proposals(session: Session) -> dict:
     return {"revision": revision(session), "pairs": pairs}
 
 
+def _maker_index(session: Session) -> Tuple[Dict[str, int], Dict[int, str]]:
+    """The maker table read ONCE: folded name -> first id, and id -> display name.
+
+    `by_fold` resolves a system's `maker` with `setdefault`, the same first-match-wins
+    the single `add` scan had when it broke on the first maker whose folded name
+    matched. `by_id` is what `row_out` renders the association from. One scan serves
+    both on an `add_list` paste so 500 systems are linked and rendered without 500
+    maker reads.
+    """
+    by_fold: Dict[str, int] = {}
+    by_id: Dict[int, str] = {}
+    for maker in session.exec(select(models.VocabularyMaker)).all():
+        maker_id = int(maker.id or 0)
+        by_id[maker_id] = maker.canonical_name
+        by_fold.setdefault(fold(maker.canonical_name), maker_id)
+    return by_fold, by_id
+
+
+def _create_added(
+    session: Session,
+    kind: str,
+    model,
+    *,
+    canonical: str,
+    aliases: Iterable[str],
+    maker: Optional[str],
+    actor: str,
+    stamp: str,
+    makers_by_key: Optional[Dict[str, int]] = None,
+) -> object:
+    """Build and add one operator-typed row; the caller flushes and journals it.
+
+    One shape for `add` and every created line of `add_list`: `confirmed`, the same
+    operator evidence entry, aliases stripped, deduped and sorted, and (for a system)
+    the maker association resolved against `makers_by_key` - one maker read per paste,
+    not one per line. The row is added but NOT flushed: `add_list` flushes the whole
+    paste once after its loop, and the journal snapshot is taken once the id exists.
+    """
+    cleaned = [str(alias).strip() for alias in aliases if str(alias).strip()]
+    evidence = {
+        "kind": "operator",
+        "where": actor,
+        "detail": "you typed this name; the engine never proposed it",
+    }
+    created = model(
+        name=canonical, canonical_name=canonical,
+        aliases_json=json.dumps(sorted(set(cleaned)), sort_keys=True),
+        status="confirmed", evidence_json=json.dumps([evidence], sort_keys=True),
+        witness_rows=0, decided_by=actor, decided_at=stamp,
+    )
+    if kind == "system" and maker:
+        if makers_by_key is None:
+            makers_by_key, _ = _maker_index(session)
+        maker_id = makers_by_key.get(fold(str(maker)))
+        if maker_id is not None:
+            created.maker_id = maker_id
+    session.add(created)
+    return created
+
+
+def _journal_created(kind: str, created, before: List[dict],
+                     changed: List[object]) -> None:
+    """Record one created row: the undo journal entry and the decision answer."""
+    before.append({
+        "action": "create",
+        "before": None,
+        "after": _snapshot(kind, created),
+    })
+    changed.append(created)
+
+
 def apply_decision(
     session: Session,
     ctx: Optional[audit.AuditContext],
@@ -2537,19 +2649,23 @@ def apply_decision(
 ) -> dict:
     """Apply one decision, in the caller's transaction, as an audited batch.
 
-    Seven decisions now. Six of them move ROWS - `confirm`, `rename`, `merge`,
-    `split`, `reject` and `add` - and each one journals every row it touched so undo
-    can replay it. The seventh, `reject_pair`, moves no row at all: it records that
-    two names are NOT the same name, which is a fact about a QUESTION, and it is
-    stored in the one settings row `REJECTED_PAIRS_KEY` names. That list is capped and
-    FIFO-pruned, so the oldest refusals can be asked about again; the CHANGELOG and
-    the proposals route say so rather than promising "never".
+    Eight decisions now. Seven of them move ROWS - `confirm`, `rename`, `merge`,
+    `split`, `reject`, `add` and `add_list` - and each one journals every row it
+    touched so undo can replay it. `add_list` is the bulk door: one paste of typed
+    names creates the new ones under one batch, one commit and one undo, and reports
+    per line why the rest were skipped. The eighth, `reject_pair`, moves no row at
+    all: it records that two names are NOT the same name, which is a fact about a
+    QUESTION, and it is stored in the one settings row `REJECTED_PAIRS_KEY` names.
+    That list is capped and FIFO-pruned, so the oldest refusals can be asked about
+    again; the CHANGELOG and the proposals route say so rather than promising
+    "never".
 
-    Returns `{"batch", "changed"}`. The caller stages nothing else: every row this
-    touches is emitted as one `vocabulary.decision` event carrying the batch id and
-    the row's `before`/`after`, which is both the audit trail and the undo journal.
-    `changed` is empty for `reject_pair`: a pair is not a row, and rendering a
-    settings list as one would be a lie on the wire.
+    Returns `{"batch", "changed", "add_list"}`: `add_list` is the per-line report
+    for the bulk door and None for the other actions. `changed` is empty for
+    `reject_pair`: a pair is not a row, and rendering a settings list as one would be
+    a lie on the wire. The caller stages nothing else: every row this touches is
+    emitted as one `vocabulary.decision` event carrying the batch id and the row's
+    `before`/`after`, which is both the audit trail and the undo journal.
     """
     action = str(decision.get("action") or "")
     if action not in _DECISIONS:
@@ -2559,6 +2675,8 @@ def apply_decision(
     batch = uuid.uuid4().hex
     before: List[dict] = []
     changed: List[object] = []
+    report: Optional[dict] = None
+    makers_by_id: Optional[Dict[int, str]] = None
     stamp = _now()
 
     def take(kind_name: str, row) -> None:
@@ -2703,37 +2821,100 @@ def apply_decision(
                            "after": _snapshot(kind, created)})
             changed.append(created)
 
-    else:  # add
+    elif action == "add_list":
+        names = [str(name) for name in decision.get("names") or []]
+        lines = len(names)
+        if lines == 0:
+            raise VocabularyError("names must name at least one line", "names")
+        if lines > ADD_LIST_MAX_LINES:
+            raise VocabularyError(
+                f"one paste can name at most {ADD_LIST_MAX_LINES} lines; "
+                f"this one named {lines}",
+                "names",
+            )
+        keys = _canonical_keys(session, kind)
+        maker = decision.get("maker")
+        makers_by_key: Optional[Dict[str, int]] = None
+        if kind == "system":
+            makers_by_key, makers_by_id = _maker_index(session)
+        seen: set[str] = set()
+        added = 0
+        already_exist = 0
+        duplicates_in_paste = 0
+        blanks = 0
+        invalid: List[dict] = []
+        created_rows: List[object] = []
+        for index, raw in enumerate(names, start=1):
+            # One element is ONE line: the client splits lines, the server only
+            # trims this element (so a per-element trailing `\r` is gone). An invalid
+            # line is reported before `seen`, so a repeated invalid line is reported
+            # twice as invalid rather than once as a duplicate.
+            line = raw.strip()
+            if not line:
+                blanks += 1
+                continue
+            problem = name_problem(line)
+            if problem is not None:
+                invalid.append({"line": index, "reason": problem})
+                continue
+            key = vocab_key(line)
+            if key in seen:
+                duplicates_in_paste += 1
+                continue
+            seen.add(key)
+            if key in keys:
+                already_exist += 1
+                continue
+            # `add_list` takes `names` and optional `maker` only: any `aliases` on
+            # the request are unused per action, so a paste must not stamp the same
+            # alias list onto every row or let a supplied alias enter the taken set.
+            created = _create_added(
+                session, kind, model, canonical=line,
+                aliases=[],
+                maker=maker, actor=actor, stamp=stamp,
+                makers_by_key=makers_by_key,
+            )
+            created_rows.append(created)
+            keys.add(key)
+            added += 1
+        # One flush for the whole paste: the journal snapshots below need the ids,
+        # and `changed` stays in paste order.
+        session.flush()
+        for created in created_rows:
+            _journal_created(kind, created, before, changed)
+        report = {
+            "lines": lines,
+            "added": added,
+            "already_exist": already_exist,
+            "duplicates_in_paste": duplicates_in_paste,
+            "blanks": blanks,
+            "invalid": invalid,
+        }
+
+    elif action == "add":
         canonical = str(decision.get("canonical_name") or "").strip()
         if not canonical:
             raise VocabularyError("canonical_name is required", "canonical_name")
+        problem = name_problem(canonical)
+        if problem == "too_long":
+            raise VocabularyError(
+                f"a name can be at most {NAME_MAX_LENGTH} characters",
+                "canonical_name",
+            )
+        if problem == "control_character":
+            raise VocabularyError(
+                "a name cannot contain control characters", "canonical_name"
+            )
         if _canonical_taken(session, kind, canonical, ignore=[], with_aliases=True):
             raise VocabularyError(f"'{canonical}' is already a {kind} in this library",
                                   "canonical_name")
-        aliases = [str(alias).strip() for alias in decision.get("aliases") or []
-                   if str(alias).strip()]
-        evidence = {
-            "kind": "operator",
-            "where": actor,
-            "detail": "you typed this name; the engine never proposed it",
-        }
-        created = model(
-            name=canonical, canonical_name=canonical,
-            aliases_json=json.dumps(sorted(set(aliases)), sort_keys=True),
-            status="confirmed", evidence_json=json.dumps([evidence], sort_keys=True),
-            witness_rows=0, decided_by=actor, decided_at=stamp,
+        created = _create_added(
+            session, kind, model, canonical=canonical,
+            aliases=decision.get("aliases") or [],
+            maker=decision.get("maker"), actor=actor, stamp=stamp,
         )
-        if kind == "system" and decision.get("maker"):
-            maker_key = fold(str(decision["maker"]))
-            for maker in session.exec(select(models.VocabularyMaker)).all():
-                if fold(maker.canonical_name) == maker_key:
-                    created.maker_id = int(maker.id or 0)
-                    break
-        session.add(created)
         session.flush()
-        before.append({"action": "create", "before": None,
-                       "after": _snapshot(kind, created)})
-        changed.append(created)
+        _journal_created(kind, created, before, changed)
 
     audit.stage(
         session,
@@ -2758,8 +2939,7 @@ def apply_decision(
     # A system's `maker` is resolved here too: the decision response is what the UI
     # re-renders the row from, so an association the operator just recorded has to be
     # visible in the answer that recorded it.
-    makers_by_id = None
-    if kind == "system":
+    if kind == "system" and makers_by_id is None:
         makers_by_id = {
             int(maker.id or 0): maker.canonical_name
             for maker in session.exec(select(models.VocabularyMaker)).all()
@@ -2768,12 +2948,15 @@ def apply_decision(
     # STORED: a decision moves names, not files, so it neither computes an impact nor
     # repairs a stamp - the next `vocabulary-impact` run does both.
     stamps = current_stamps(session)
+    signposts = effective_signposts()
     return {
         "batch": batch,
         "changed": [
-            row_out(kind, row, makers_by_id=makers_by_id, stamps=stamps)
+            row_out(kind, row, makers_by_id=makers_by_id, signposts=signposts,
+                    stamps=stamps)
             for row in changed if getattr(row, "id", None) is not None
         ],
+        "add_list": report,
     }
 
 

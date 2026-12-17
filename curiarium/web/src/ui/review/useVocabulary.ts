@@ -9,12 +9,14 @@ import {
   fetchVocabulary,
   undoVocabulary,
   type VocabularyDecision,
+  type VocabularyDecisionResult,
   type VocabularyKind,
   type VocabularyList,
   type VocabularyOrder,
   type VocabularyStatus,
   type VocabularyUndoResult,
 } from "../../lib/api/vocabulary";
+import { lastBatchAfter } from "./vocabularyRows";
 
 type Props = {
   /** Whether the queue is open. Nothing is fetched while it is not. */
@@ -78,8 +80,13 @@ export type VocabularyState = {
    * five of a filter that holds three pages.
    */
   setQuery: (patch: Partial<VocabularyQueryState>) => void;
-  /** Posts a decision and then re-reads the queue. Resolves true on success. */
-  decide: (decision: VocabularyDecision) => Promise<boolean>;
+  /**
+   * Posts a decision and then re-reads the queue. Resolves the server's answer
+   * on success and null on failure, so a caller that has something to show once
+   * a decision lands (the paste's own report) does not have to read it back out
+   * of state; a caller that only cares whether it worked tests truthiness.
+   */
+  decide: (decision: VocabularyDecision) => Promise<VocabularyDecisionResult | null>;
   /** Undoes the last decision batch, if there is one. */
   undo: () => Promise<boolean>;
 };
@@ -194,22 +201,25 @@ export function useVocabulary({ enabled, onUnauthorized }: Props): VocabularySta
   }, []);
 
   const decide = React.useCallback(
-    async (decision: VocabularyDecision): Promise<boolean> => {
+    async (decision: VocabularyDecision): Promise<VocabularyDecisionResult | null> => {
       setBusy(true);
       setActionError(null);
       setUndoResult(null);
       try {
         const result = await decideVocabulary(decision);
-        setLastBatch(result.batch);
+        // An `add_list` whose every line was already known, blank or refused
+        // changed no row, so its batch is NO Undo target: the door stays shut
+        // rather than offering to restore rows the server never wrote.
+        setLastBatch(lastBatchAfter(result));
         await load(true);
-        return true;
+        return result;
       } catch (err) {
         if (err instanceof UnauthorizedError) {
           onUnauthorized?.();
-          return false;
+          return null;
         }
         setActionError(errorText(err, DECISION_FALLBACK));
-        return false;
+        return null;
       } finally {
         setBusy(false);
       }

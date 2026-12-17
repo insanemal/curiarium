@@ -2117,7 +2117,7 @@
   },
   "/curator/vocabulary/decision": {
     "post": {
-      "description": "Apply one of the seven decisions as an audited batch.\n\nThe batch id is the undo handle: every row the decision touched is recorded with\nits `before` and `after`, so `POST /curator/vocabulary/undo` replays a record\ninstead of guessing what the operator meant. `reject_pair` is the seventh and the\nonly one that moves no row: it records that two names are NOT the same name, in\nthe one settings row the proposals panel listens to.",
+      "description": "Apply one of the eight decisions as an audited batch.\n\nThe batch id is the undo handle: every row the decision touched is recorded with\nits `before` and `after`, so `POST /curator/vocabulary/undo` replays a record\ninstead of guessing what the operator meant. `add_list` types many new names in\none paste under one batch and one undo, reporting what it did with every line.\n`reject_pair` is the eighth and the only one that moves no row: it records that\ntwo names are NOT the same name, in the one settings row the proposals panel\nlistens to.",
       "operationId": "vocabulary_decision_curator_vocabulary_decision_post",
       "requestBody": {
         "content": {

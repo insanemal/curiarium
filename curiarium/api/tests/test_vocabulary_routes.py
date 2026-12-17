@@ -886,3 +886,167 @@ def test_a_merge_of_fewer_than_two_ids_is_a_422_with_the_sentence_the_web_shows(
     assert [each["canonical_name"] for each in body["makers"]] == [STUDIO], (
         "a refused merge moves nothing"
     )
+
+
+# --- the bulk add_list door (Mf-qi0u) ---------------------------------------------
+#
+# One paste posts many names to the EXISTING decision route. The wire pins what the
+# operator reads back: the cap refusal, the per-line report, and the same
+# `"add_list": null` shape on ordinary decisions.
+
+
+def test_an_add_list_paste_is_capped_at_500_lines_and_an_empty_paste_is_refused(
+    client: TestClient,
+) -> None:
+    """AC-5: 501 lines is refused whole (not chunked), 500 lands, 0 is refused."""
+    over = client.post(
+        "/curator/vocabulary/decision",
+        json={
+            "action": "add_list", "kind": "maker",
+            "names": [f"Kestrel Paste {index:03d}" for index in range(501)],
+        },
+        headers=headers(client),
+    )
+    assert over.status_code == 422, over.text
+    assert over.json()["detail"] == (
+        "one paste can name at most 500 lines; this one named 501"
+    )
+    empty_queue = client.get("/curator/vocabulary", headers=headers(client)).json()
+    assert empty_queue["makers"] == [], "a refused paste writes nothing"
+
+    empty = client.post(
+        "/curator/vocabulary/decision",
+        json={"action": "add_list", "kind": "maker", "names": []},
+        headers=headers(client),
+    )
+    assert empty.status_code == 422, empty.text
+    assert empty.json()["detail"] == "names must name at least one line"
+
+    at_cap = decide(client, {
+        "action": "add_list", "kind": "maker",
+        "names": [f"Kestrel Paste {index:03d}" for index in range(500)],
+    })
+    assert at_cap["batch"]
+    assert at_cap["add_list"]["lines"] == 500
+    assert at_cap["add_list"]["added"] == 500
+    assert len(at_cap["changed"]) == 500
+    counts = client.get("/curator/vocabulary", headers=headers(client)).json()["counts"]
+    assert counts["confirmed"] == 500
+
+
+def test_an_add_list_paste_lands_confirmed_and_moves_the_queue_counts(
+    client: TestClient,
+) -> None:
+    """AC-7: the queue serves the new rows confirmed and `counts.confirmed` moved."""
+    decide(client, {"action": "add", "kind": "maker", "canonical_name": MOTH})
+    added = decide(client, {
+        "action": "add_list", "kind": "maker",
+        "names": [MOTH, GRIMHOLLOW, KESTREL],
+    })
+    assert added["add_list"] == {
+        "lines": 3,
+        "added": 2,
+        "already_exist": 1,
+        "duplicates_in_paste": 0,
+        "blanks": 0,
+        "invalid": [],
+    }
+
+    body = client.get("/curator/vocabulary", headers=headers(client)).json()
+    assert sorted(row["canonical_name"] for row in body["makers"]) == sorted(
+        [MOTH, GRIMHOLLOW, KESTREL]
+    )
+    assert all(row["status"] == "confirmed" for row in body["makers"])
+    assert body["counts"] == {"suggested": 0, "confirmed": 3, "rejected": 0}
+    assert body["totals"] == {"makers": 3, "systems": 0}
+
+
+def test_an_add_list_paste_undoes_through_the_undo_route_as_one_batch(
+    client: TestClient,
+) -> None:
+    """AC-3 on the wire: one batch id restores both rows and leaves the old one alone."""
+    decide(client, {"action": "add", "kind": "maker", "canonical_name": MOTH})
+    added = decide(client, {
+        "action": "add_list", "kind": "maker", "names": [GRIMHOLLOW, KESTREL],
+    })
+    undone = client.post(
+        "/curator/vocabulary/undo",
+        json={"batch": added["batch"]},
+        headers=headers(client),
+    )
+    assert undone.status_code == 200, undone.text
+    assert undone.json() == {"restored": 2, "skipped": []}
+
+    after = client.get("/curator/vocabulary", headers=headers(client)).json()
+    assert [row["canonical_name"] for row in after["makers"]] == [MOTH]
+    assert after["counts"]["confirmed"] == 1
+
+
+def test_an_ordinary_decision_serialises_add_list_null_on_the_wire(
+    client: TestClient,
+) -> None:
+    """WIRE PIN: every non-bulk decision body still carries `add_list` as null.
+
+    The schema default keeps one response shape; `response_model_exclude_none` would
+    silently drop the key from ordinary decisions and the client would have to guess
+    whether the field was absent or null.
+    """
+    response = client.post(
+        "/curator/vocabulary/decision",
+        json={"action": "add", "kind": "maker", "canonical_name": MOTH},
+        headers=headers(client),
+    )
+    assert response.status_code == 200, response.text
+    assert '"add_list":null' in response.text
+    created = response.json()
+    assert "add_list" in created and created["add_list"] is None
+    confirmed = decide(client, {
+        "action": "confirm", "kind": "maker", "ids": [created["changed"][0]["id"]],
+    })
+    assert "add_list" in confirmed and confirmed["add_list"] is None
+
+
+def test_add_list_trims_each_element_and_never_splits_one_into_two(
+    client: TestClient,
+) -> None:
+    """One element is one line: a per-element trailing `\r` is trimmed, not split."""
+    created = decide(client, {
+        "action": "add_list", "kind": "maker",
+        "names": [f"{GRIMHOLLOW}\r", f"{KESTREL}\n{MOTH}"],
+    })
+    assert created["add_list"]["added"] == 1
+    assert created["add_list"]["invalid"] == [
+        {"line": 2, "reason": "control_character"},
+    ]
+    body = client.get("/curator/vocabulary", headers=headers(client)).json()
+    assert [row["canonical_name"] for row in body["makers"]] == [GRIMHOLLOW]
+
+
+def test_add_list_reports_invalid_lines_by_number_and_reason_and_add_refuses_them(
+    client: TestClient,
+) -> None:
+    """AC-4 on the wire: the report never echoes a refused name; single `add` 422s too."""
+    too_long = "Kestrel " + "x" * 193
+    control = "Bad\x07Name"
+    created = decide(client, {
+        "action": "add_list", "kind": "maker",
+        "names": ["Kestrel One", too_long, control],
+    })
+    assert created["add_list"]["invalid"] == [
+        {"line": 2, "reason": "too_long"},
+        {"line": 3, "reason": "control_character"},
+    ]
+    dumped = json.dumps(created["add_list"])
+    assert too_long not in dumped and "Bad" not in dumped
+
+    for name, message in (
+        (too_long, "a name can be at most 200 characters"),
+        (control, "a name cannot contain control characters"),
+    ):
+        response = client.post(
+            "/curator/vocabulary/decision",
+            json={"action": "add", "kind": "maker", "canonical_name": name},
+            headers=headers(client),
+        )
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == message

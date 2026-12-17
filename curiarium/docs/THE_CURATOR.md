@@ -357,10 +357,12 @@ sentence of the counts before you confirm once, and it is undoable through both
 `curator.suggestion_run` completion marker, so the queue's empty state says the run
 happened.
 
-**The seven vocabulary decisions** are `confirm`, `rename`, `merge`, `split`,
-`reject`, `add` and `reject_pair` (`_DECISIONS` in `vocabulary_service.py`). A
-decision moves no file: it changes what the Curator may *propose*, and a proposal
-still needs a person to accept it in the queue.
+**The eight vocabulary decisions** are `confirm`, `rename`, `merge`, `split`,
+`reject`, `add`, `add_list` and `reject_pair` (`_DECISIONS` in
+`vocabulary_service.py`), where `add_list` is the bulk door beside `add`: many typed
+names in one paste, one batch and one undo. A decision moves no file: it changes what
+the Curator may *propose*, and a proposal still needs a person to accept it in the
+queue.
 
 **The ordered rule tuple is `PLACEMENT_RULES`** in `proposal_engine.py` — eleven
 rules, in this order: `casing-variant`, `ambiguous-vendor`, `ancestor-maker`,

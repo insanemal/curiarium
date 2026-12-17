@@ -8,7 +8,7 @@
 
 <p align="center">
   <img alt="status" src="https://img.shields.io/badge/status-pre--release-orange" />
-  <img alt="version" src="https://img.shields.io/badge/version-6.40.0-blue" />
+  <img alt="version" src="https://img.shields.io/badge/version-6.41.0-blue" />
   <img alt="licence" src="https://img.shields.io/badge/licence-MIT-green" />
   <img alt="images" src="https://img.shields.io/badge/images-ghcr.io%2Finsanemal-2496ed" />
 </p>
@@ -199,7 +199,7 @@ docker compose -f docker-compose.deploy.yml up -d
 curl -s http://localhost:5173/api/health
 ```
 
-The health check answers `{"ok":true,"auth_required":true,"version":"6.40.0"}`. Open
+The health check answers `{"ok":true,"auth_required":true,"version":"6.41.0"}`. Open
 <http://localhost:5173>: the first visit shows **Set up your administrator account**,
 which creates the first administrator — the password must be 12 characters or more — and
 signs you in. Then set
@@ -269,7 +269,7 @@ empty there. The deploy manifest fixes the in-container storage and database pat
 deploys), and the tags that a `v*` git tag publishes (`<major>.<minor>.<patch>`,
 `<major>.<minor>`, `<major>`, and `latest`). Pin a `sha-` or release tag if you want an
 upgrade to be a decision rather than a side effect. The current release is
-[6.40.0](CHANGELOG.md); what changed in it, and in every release before, is in the
+[6.41.0](CHANGELOG.md); what changed in it, and in every release before, is in the
 CHANGELOG.
 
 Each API tag except `latest` has a `-zfs` twin (`edge-zfs`, `sha-<short>-zfs`,

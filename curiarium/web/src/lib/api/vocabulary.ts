@@ -267,7 +267,40 @@ export type VocabularyDecision =
       canonical_name: string;
       aliases: string[];
       maker?: string | null;
-    };
+    }
+  | { action: "add_list"; kind: VocabularyKind; names: string[]; maker?: string | null };
+
+/** Why the server refused one pasted line, as a TOKEN and never a name.
+ *
+ *  The wire carries the reason and the line's own number, so a refusal can never
+ *  echo what the operator pasted into a sentence or a log; the screen words the
+ *  sentence from the token. `too_long` is above `NAME_MAX_LENGTH`,
+ *  `control_character` is a line no name can hold. */
+export type VocabularyAddListInvalidReason = "too_long" | "control_character";
+
+/** One refused line of a paste: WHICH element of `names` (1-based) and WHY.
+ *  `undefined`/`null` is not a case: every refusal names both. */
+export type VocabularyAddListInvalid = {
+  line: number;
+  reason: VocabularyAddListInvalidReason;
+};
+
+/** What one paste did, bucket by bucket.
+ *
+ *  A paste is never all-or-nothing: the server adds what it can and counts the
+ *  rest, so `added` is what changed the library and the four other numbers are
+ *  what did not (`already_exist`, a name the paste repeated,
+ *  `duplicates_in_paste`, a blank line, and one `invalid` entry per refused
+ *  line). `lines` is how many physical lines the client sent, so the buckets add
+ *  up to it and a reader can check the arithmetic. */
+export type VocabularyAddListReport = {
+  lines: number;
+  added: number;
+  already_exist: number;
+  duplicates_in_paste: number;
+  blanks: number;
+  invalid: VocabularyAddListInvalid[];
+};
 
 /** The answer to `GET /curator/vocabulary/impact`. */
 export type VocabularyImpactList = {
@@ -288,6 +321,11 @@ export type VocabularySuggestionResult = {
 export type VocabularyDecisionResult = {
   batch: string;
   changed: VocabularyRow[];
+  /** The paste's report, on `add_list` and ONLY on `add_list`: every other
+   *  decision's answer carries `add_list: null`, and an older server (or a test
+   *  stub) may omit the key altogether, so all three of an object, `null` and
+   *  `undefined` are ordinary answers here. */
+  add_list?: VocabularyAddListReport | null;
 };
 
 export type VocabularyUndoResult = {

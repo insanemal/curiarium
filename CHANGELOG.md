@@ -4,6 +4,99 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.41.0] — 2026-12-17
+
+`Mf-aq7q` — **the rows kebab Merge picks a target name and posts both ids.**
+
+`Mf-qi0u` — **Makers & Systems takes a list of names, one per line.**
+
+**The row Merge no longer sends the row on its own.** Per-row **Merge** posted
+`ids: [row.id]` and the server needs two ids, so Save was always a 422 while the
+inline field sat prefilled with the row's own name. Merge now opens a target picker
+that reads the existing `GET /curator/vocabulary` route (confirmed then suggested,
+`order=name`, at most 1000 per status and at most four reads), filters the names in
+memory, resolves an exact then case-insensitive match against a canonical name or an
+alias, and posts `{"action": "merge", "kind": <kind>, "ids": [row.id, target.id],
+"canonical_name": target.canonical_name}`. Rejected rows are never offered as a
+target.
+
+**Before Save the form says what the merge will do.** The server's rule is that the
+survivor is the first confirmed row in `ids`, so the form mirrors it: which row
+survives and under what name, the spelling kept as an alias, and that the survivor
+keeps its own count and evidence - the witness rows are NOT summed, so the 50-vs-1
+pair leaves the survivor at 1 rather than at 51. When the row with fewer rows is the
+one that survives, the form says so as a note and never as a refusal. Save is
+disabled with a reason until a different, resolved target is chosen: the row's own
+name or one of its aliases says a row cannot merge into itself, and an unknown name
+says there is no such name to merge into, with the read window it searched, and
+never advises adding it first (add refuses an existing canonical or alias). The
+`(suggested as ...)` hint is now gated on a suggested row. Bulk merging is unchanged:
+the bulk bar still offers Confirm, Reject, Undo and Clear only, and no bulk merge
+door was added. No new route, no new param, no new permission, and no OpenAPI or
+schema move - the API contract is what it was and the tests now pin it.
+
+**One paste adds a list of names.** `Mf-qi0u` adds one action to the EXISTING
+`POST /curator/vocabulary/decision`, so there is no new route, no new permission, no
+new audit action and no new request field: `names` and `maker` already existed, and
+`add_list` reads them as a list (one element is one line, at most 500 of them) with
+an optional `maker` linking a system's rows. One paste is one `batch`, one
+`vocabulary.decision` audit event and one undo, so a list of thirty names is
+reversed by the same single Undo as one. The server answers line by line, in a fixed
+order: a blank line is ignored, then the line is validated, then it is checked
+against the lines already seen in this paste, then against the names the library
+already holds, and only then created. A refused line is reported before the
+duplicate check, so a repeated bad line counts twice as invalid rather than once as
+a duplicate.
+
+The response carries a report beside the batch and the changed rows:
+`{lines, added, already_exist, duplicates_in_paste, blanks, invalid: [{line,
+reason}]}`. `lines` is how many elements were posted and the other four numbers plus
+`len(invalid)` partition it, so an operator can read that every line was accounted
+for exactly once. `reason` is one of `too_long` or `control_character` and `line` is
+the 1-based number of the element - the refused text is NEVER echoed, so a paste
+cannot reflect a long or control-laden line back onto the screen, and the screen
+words the sentence from the token (`Line 4: longer than 200 characters`). An empty
+`names` is refused with `names must name at least one line`.
+
+**Two caps, and a paste over the cap is refused whole.** `ADD_LIST_MAX_LINES = 500`
+and `NAME_MAX_LENGTH = 200`. A paste naming more than 500 lines is refused with a
+422 rather than chunked into two writes, because a paste is one bounded decision and
+not an unbounded import - the sentence is `one paste can name at most 500 lines; this
+one named 501`, and it is the server's own wording, so the dialog's closed door and a
+returned 422 read the same. `VocabularyAddListInvalidOut` and
+`VocabularyAddListReportOut` are the two new OpenAPI components, and
+`VocabularyDecisionOut` gains `add_list`.
+
+**Every decision response now also carries `"add_list": null`.** The field is always
+on the wire and is null for every action but `add_list`, so there is still ONE
+response shape and a client does not have to ask which decision it read. That is the
+only change to the existing answer, and it is additive.
+
+**The single `add` action gained the same two refusals.** A behaviour change: a name
+over 200 characters, or one holding a control character, is now a 422 on `add` too,
+with `a name can be at most 200 characters` or `a name cannot contain control
+characters`. The rule is one function, `vocabulary_service.name_problem`, read by
+both doors, with length checked first - a 201-character line that also carries a tab
+is reported once, as `too_long`.
+
+**In the client, a door and a dialog that stays open.** The Makers and Systems queues
+each gain a second door beside **Add a name**, labelled for the kind on screen: `Add
+a list of makers...` and `Add a list of systems...`. The dialog takes the paste (one
+name per line, blank lines ignored, a systems-only optional maker box), splits it into
+physical lines on CRLF, CR and LF, and posts the lines raw rather than trimming them -
+the web is not a normaliser and the server's report is the one account of what
+happened. A paste is never all-or-nothing, so the dialog STAYS OPEN after a send and
+shows the counts line and one entry per refused line by its number. A failure is
+reported inside the dialog, because the queue's own notice sits behind the scrim
+where the operator cannot see it. An `add_list` that added nothing (every line
+already known, blank or refused) leaves NO Undo door, rather than offering to undo a
+decision that never wrote a row. A viewer still gets neither the door nor the dialog.
+
+**Nothing else moved.** NO migration (schema stays 24), NO new route and NO new
+permission, NO new audit action, NO new setting and NO new env var, NO new dependency,
+and NO change to the audit tally or the route matrix: the two tickets are one web form
+that gains a target picker and one existing decision action that takes a list.
+
 ## [6.40.0] — 2026-12-17
 
 `Mf-jj3f` — **Review gains two queues: Projects to move and Files not in their

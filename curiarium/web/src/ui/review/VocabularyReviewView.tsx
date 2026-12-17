@@ -1,8 +1,9 @@
 import React from "react";
-import { Plus, Tags } from "lucide-react";
+import { ListPlus, Plus, Tags } from "lucide-react";
 
 import { projectsHref } from "../../lib/route";
 import type {
+  VocabularyDecisionResult,
   VocabularyKind,
   VocabularyList,
   VocabularyOrder,
@@ -18,6 +19,7 @@ import Field from "../primitives/Field";
 import Panel from "../primitives/Panel";
 import Segmented, { type SegmentedOption } from "../primitives/Segmented";
 import ReviewQueueView from "./ReviewQueueView";
+import VocabularyAddListDialog from "./VocabularyAddListDialog";
 import VocabularyBulkBar from "./VocabularyBulkBar";
 import VocabularyMergeForm from "./VocabularyMergeForm";
 import VocabularyProposals from "./VocabularyProposals";
@@ -302,6 +304,7 @@ function VocabularyQueueBody({
   const [renameValue, setRenameValue] = React.useState("");
   const [splitValue, setSplitValue] = React.useState("");
   const [addOpen, setAddOpen] = React.useState(false);
+  const [addListOpen, setAddListOpen] = React.useState(false);
   const [addName, setAddName] = React.useState("");
   const [addMaker, setAddMaker] = React.useState("");
 
@@ -386,11 +389,20 @@ function VocabularyQueueBody({
 
   const closeEditing = (): void => setEditing(null);
 
-  const decide = async (decision: Parameters<VocabularyState["decide"]>[0]): Promise<void> => {
-    const ok = await state.decide(decision);
-    if (!ok) return;
+  /**
+   * The queue's one decision door. Resolves the server's answer, or null when
+   * the decision failed - the bulk-add dialog reports what a paste did, while
+   * every other caller only cares that it worked. A success clears the selection
+   * and any row form, because both named rows this decision just moved.
+   */
+  const decide = async (
+    decision: Parameters<VocabularyState["decide"]>[0],
+  ): Promise<VocabularyDecisionResult | null> => {
+    const result = await state.decide(decision);
+    if (result === null) return null;
     setSelected([]);
     setEditing(null);
+    return result;
   };
 
   const confirmSelected = (): void => {
@@ -707,6 +719,15 @@ function VocabularyQueueBody({
             Add a name
           </Button>
         )}
+        {canContribute && (
+          // The bulk half of the same job: one name is the inline panel above,
+          // a list is this door. The label names the kind on screen so two
+          // queues' doors cannot be confused, and the icon is decorative.
+          <Button size="sm" onClick={() => setAddListOpen(open => !open)}>
+            <ListPlus className="h-4 w-4" aria-hidden="true" />
+            {kind === "maker" ? "Add a list of makers..." : "Add a list of systems..."}
+          </Button>
+        )}
         {canContribute && status === "suggested" && (
           // The second door on the suggestion queue: re-derive what is WAITING
           // under the current rules. It is an OPERATION like every other write
@@ -825,6 +846,17 @@ function VocabularyQueueBody({
             </Button>
           </div>
         </div>
+      )}
+
+      {/* LAST in the tree: the dialog is the surface on top of everything the
+          queue renders, and a viewer gets neither the door nor the dialog. */}
+      {canContribute && addListOpen && (
+        <VocabularyAddListDialog
+          kind={kind}
+          onDecide={decide}
+          actionError={state.actionError}
+          onClose={() => setAddListOpen(false)}
+        />
       )}
     </ReviewQueueView>
   );

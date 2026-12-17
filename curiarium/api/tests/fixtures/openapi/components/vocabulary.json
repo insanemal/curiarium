@@ -175,6 +175,65 @@
     "title": "CuratorTunablesOut",
     "type": "object"
   },
+  "VocabularyAddListInvalidOut": {
+    "description": "One line the bulk paste refused, by its 1-based line number and reason token.\n\n`reason` is one of `too_long` or `control_character`; the name itself is never\nechoed back, so a refused paste cannot reflect a long or control-laden line onto\nthe screen.",
+    "properties": {
+      "line": {
+        "title": "Line",
+        "type": "integer"
+      },
+      "reason": {
+        "title": "Reason",
+        "type": "string"
+      }
+    },
+    "required": [
+      "line",
+      "reason"
+    ],
+    "title": "VocabularyAddListInvalidOut",
+    "type": "object"
+  },
+  "VocabularyAddListReportOut": {
+    "description": "What one `add_list` paste did with every line it was given.\n\n`lines` is the number of elements posted, and `added`, `already_exist`,\n`duplicates_in_paste`, `blanks` and `len(invalid)` partition it, so the operator\ncan read that every line was accounted for exactly once. `invalid` names refused\nline numbers and reason tokens only, never the text.",
+    "properties": {
+      "added": {
+        "default": 0,
+        "title": "Added",
+        "type": "integer"
+      },
+      "already_exist": {
+        "default": 0,
+        "title": "Already Exist",
+        "type": "integer"
+      },
+      "blanks": {
+        "default": 0,
+        "title": "Blanks",
+        "type": "integer"
+      },
+      "duplicates_in_paste": {
+        "default": 0,
+        "title": "Duplicates In Paste",
+        "type": "integer"
+      },
+      "invalid": {
+        "default": [],
+        "items": {
+          "$ref": "#/components/schemas/VocabularyAddListInvalidOut"
+        },
+        "title": "Invalid",
+        "type": "array"
+      },
+      "lines": {
+        "default": 0,
+        "title": "Lines",
+        "type": "integer"
+      }
+    },
+    "title": "VocabularyAddListReportOut",
+    "type": "object"
+  },
   "VocabularyCountsOut": {
     "properties": {
       "confirmed": {
@@ -197,7 +256,7 @@
     "type": "object"
   },
   "VocabularyDecisionIn": {
-    "description": "One of the seven decisions. The unused fields are ignored per action.\n\n`confirm`/`reject` take `ids`; `rename` takes `id` + `canonical_name`; `merge`\ntakes `ids` + `canonical_name`; `split` takes `id` + `names`; `add` takes\n`canonical_name` (+ `aliases`, and `maker` for a system); `reject_pair` takes the\ntwo SPELLINGS in `names` and nothing else.",
+    "description": "One of the eight decisions. The unused fields are ignored per action.\n\n`confirm`/`reject` take `ids`; `rename` takes `id` + `canonical_name`; `merge`\ntakes `ids` + `canonical_name`; `split` takes `id` + `names`; `add` takes\n`canonical_name` (+ `aliases`, and `maker` for a system); `add_list` takes `names`\n(one element is one line, up to 500; `maker` links a system's rows); `reject_pair`\ntakes the two SPELLINGS in `names` and nothing else.",
     "properties": {
       "action": {
         "title": "Action",
@@ -274,6 +333,16 @@
   },
   "VocabularyDecisionOut": {
     "properties": {
+      "add_list": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/VocabularyAddListReportOut"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
       "batch": {
         "title": "Batch",
         "type": "string"

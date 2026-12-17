@@ -10,6 +10,9 @@
 
 import { formatBytes } from "../../lib/format";
 import type {
+  VocabularyAddListInvalid,
+  VocabularyAddListReport,
+  VocabularyDecisionResult,
   VocabularyEvidence,
   VocabularyKind,
   VocabularyList,
@@ -554,4 +557,121 @@ export function mergeShownNote(shown: number, matched: number): string | null {
     `Showing the first ${shown} of ${matched} names; type more of the name to ` +
     "narrow the list."
   );
+}
+
+/** How many characters one name may hold. The server refuses a longer pasted
+ *  line (`too_long`) rather than shortening it, and the screen words that
+ *  refusal from this number, so the sentence and the rule cannot drift. */
+export const NAME_MAX_LENGTH = 200;
+
+/** How many lines one paste may name. Above this the server refuses the WHOLE
+ *  paste with a 422, so the door closes here before a request is sent. */
+export const ADD_LIST_MAX_LINES = 500;
+
+/**
+ * The textarea's text as the paste's lines: one element per PHYSICAL line.
+ *
+ * The client splits and the server does not: every element of `names` is one
+ * line, sent RAW. Nothing is trimmed, folded or de-duplicated here, because the
+ * web is not a normaliser - the server strips each element and says what it did.
+ *
+ * CRLF and a bare CR break a line too (a paste from a Windows editor or an old
+ * Mac one). A single trailing newline TERMINATES the last line and does not
+ * open a blank one; a SECOND one is a blank line the operator typed, and the
+ * server counts it as a blank rather than as a name. An empty paste is no lines
+ * at all.
+ */
+export function pasteLines(text: string): string[] {
+  if (text === "") return [];
+  const lines = text.split(/\r\n|\r|\n/);
+  if (lines[lines.length - 1] === "") lines.pop();
+  return lines;
+}
+
+/** Why this paste cannot be sent, or null when it may be.
+ *
+ * The cap sentence is the SERVER's own, word for word: a paste above the cap is
+ * refused whole (422), so the operator reads the same sentence whether the door
+ * closed here or the request came back.
+ */
+export function addListRefusalReason(lines: readonly string[]): string | null {
+  if (lines.length === 0) return "Enter at least one name first";
+  if (lines.length > ADD_LIST_MAX_LINES) {
+    return `one paste can name at most ${ADD_LIST_MAX_LINES} lines; this one named ${lines.length}`;
+  }
+  return null;
+}
+
+/** A count and its noun, singular for exactly one. */
+function counted(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+/**
+ * What a paste did, in one status sentence.
+ *
+ * The added count is ALWAYS said, because it is the answer to the question the
+ * dialog asked; every other number is said only when it is nonzero, so a clean
+ * paste reads as one clause rather than as four zeroes. The `\u00b7` separator is
+ * the queue's own (`bulkSummary`, `rangeLine`), and the numbers are the
+ * server's - nothing here recounts the paste.
+ */
+export function addListCountsLine(report: VocabularyAddListReport): string {
+  const parts: string[] = [`Added ${counted(report.added, "name", "names")}`];
+  if (report.already_exist > 0) {
+    parts.push(
+      `${report.already_exist} ${report.already_exist === 1 ? "already exists" : "already exist"}`,
+    );
+  }
+  if (report.duplicates_in_paste > 0) {
+    parts.push(
+      `${counted(report.duplicates_in_paste, "duplicate", "duplicates")} in this paste`,
+    );
+  }
+  if (report.blanks > 0) {
+    parts.push(`${counted(report.blanks, "blank line", "blank lines")} ignored`);
+  }
+  if (report.invalid.length > 0) {
+    parts.push(`${counted(report.invalid.length, "line", "lines")} refused`);
+  }
+  return parts.join(" \u00b7 ");
+}
+
+/**
+ * One refused line, in the operator's words - by NUMBER only.
+ *
+ * The wire never echoes a name (the server sends a token and the line's index),
+ * so neither does this: a refusal that quoted the operator's own text back would
+ * be the one place a pasted name escaped the server's own stripping.
+ *
+ * The reason is read as a string on purpose: the token set is closed today, and
+ * one added later must still land as a sentence naming the line rather than as
+ * `undefined` in the list.
+ */
+export function addListInvalidLine(entry: VocabularyAddListInvalid): string {
+  const reason: string = entry.reason;
+  switch (reason) {
+    case "too_long":
+      return `Line ${entry.line}: longer than ${NAME_MAX_LENGTH} characters`;
+    case "control_character":
+      return `Line ${entry.line}: contains a control character`;
+    default:
+      if (reason.trim() === "") return `Line ${entry.line}: refused`;
+      return `Line ${entry.line}: refused (${reason})`;
+  }
+}
+
+/**
+ * The batch id Undo should target after this decision, or null for none.
+ *
+ * `add_list` is the one decision that can change NO row - a paste whose every
+ * line was already known, blank or refused - and a batch id from it must not
+ * become the Undo target: Undo would restore nothing and offer to undo a
+ * decision that never happened. Every OTHER answer carries `add_list: null` (and
+ * an older server or a stub omits the key), so the check is `=== 0` against the
+ * report's count and never a test of whether the report EXISTS: `null !==
+ * undefined` would leave a null report to be dereferenced.
+ */
+export function lastBatchAfter(result: VocabularyDecisionResult): string | null {
+  return result.add_list?.added === 0 ? null : result.batch;
 }

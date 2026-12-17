@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import type {
+  VocabularyAddListInvalid,
+  VocabularyAddListReport,
+  VocabularyDecisionResult,
   VocabularyEvidence,
   VocabularyList,
   VocabularyRow,
@@ -8,8 +11,13 @@ import type {
   VocabularyStatus,
 } from "../../lib/api/vocabulary";
 import {
+  ADD_LIST_MAX_LINES,
   MERGE_OWN_NAME_REASON,
   MERGE_SHOWN_LIMIT,
+  NAME_MAX_LENGTH,
+  addListCountsLine,
+  addListInvalidLine,
+  addListRefusalReason,
   bulkSummary,
   evidenceKindSentence,
   evidenceSentence,
@@ -17,6 +25,7 @@ import {
   groupByStatus,
   impactMeasuredSentence,
   impactSentence,
+  lastBatchAfter,
   mergeAbsorbed,
   mergeAliases,
   mergeCandidates,
@@ -27,6 +36,7 @@ import {
   mergeSaveReason,
   mergeShownNote,
   mergeSurvivor,
+  pasteLines,
   rangeLine,
   resolveMergeTarget,
   selectAll,
@@ -991,5 +1001,165 @@ describe("mergeShownNote", () => {
     expect(mergeShownNote(MERGE_SHOWN_LIMIT, 120)).toBe(
       "Showing the first 50 of 120 names; type more of the name to narrow the list.",
     );
+  });
+});
+
+describe("pasteLines", () => {
+  it("splits one name per physical line on LF, CRLF and a bare CR", () => {
+    expect(pasteLines("Alpha\nBeta\nGamma")).toEqual(["Alpha", "Beta", "Gamma"]);
+    expect(pasteLines("Alpha\r\nBeta\r\nGamma")).toEqual(["Alpha", "Beta", "Gamma"]);
+    expect(pasteLines("Alpha\rBeta\rGamma")).toEqual(["Alpha", "Beta", "Gamma"]);
+  });
+
+  it("drops exactly one trailing terminator and keeps a blank line the operator typed", () => {
+    // A trailing newline TERMINATES the last line; a second one is a blank line
+    // the operator typed, and the server counts it as a blank rather than as a name.
+    expect(pasteLines("a\r\nb\r\n")).toEqual(["a", "b"]);
+    expect(pasteLines("a\n\nb\n")).toEqual(["a", "", "b"]);
+    expect(pasteLines("a\nb\n\n")).toEqual(["a", "b", ""]);
+  });
+
+  it("is empty for an empty paste and never trims the raw line", () => {
+    // The web is not a normaliser: the server strips each element, so the line
+    // that goes on the wire is the line the operator pasted, byte for byte.
+    expect(pasteLines("")).toEqual([]);
+    expect(pasteLines("  Grimhollow Forge  \n\tKestrel Works")).toEqual([
+      "  Grimhollow Forge  ",
+      "\tKestrel Works",
+    ]);
+  });
+});
+
+describe("addListRefusalReason", () => {
+  it("permits a paste at the cap and refuses one line above it in the server's own words", () => {
+    const atCap = Array.from({ length: ADD_LIST_MAX_LINES }, () => "name");
+    const oneOver = Array.from({ length: ADD_LIST_MAX_LINES + 1 }, () => "name");
+
+    expect(addListRefusalReason(atCap)).toBeNull();
+    expect(addListRefusalReason(oneOver)).toBe(
+      "one paste can name at most 500 lines; this one named 501",
+    );
+  });
+
+  it("refuses an empty paste in the house voice", () => {
+    expect(addListRefusalReason([])).toBe("Enter at least one name first");
+  });
+});
+
+describe("addListCountsLine", () => {
+  /** The AC-1 fixture: a paste of five lines that ended every way one paste can. */
+  const AC1: VocabularyAddListReport = {
+    lines: 5,
+    added: 2,
+    already_exist: 1,
+    duplicates_in_paste: 1,
+    blanks: 1,
+    invalid: [],
+  };
+
+  it("names the added count and every nonzero outcome, and nothing else", () => {
+    expect(addListCountsLine(AC1)).toBe(
+      "Added 2 names \u00b7 1 already exists \u00b7 1 duplicate in this paste \u00b7 1 blank line ignored",
+    );
+  });
+
+  it("says only the added count when a clean paste landed whole", () => {
+    expect(
+      addListCountsLine({
+        lines: 1,
+        added: 1,
+        already_exist: 0,
+        duplicates_in_paste: 0,
+        blanks: 0,
+        invalid: [],
+      }),
+    ).toBe("Added 1 name");
+  });
+
+  it("names the refused lines beside the counts", () => {
+    expect(
+      addListCountsLine({
+        lines: 3,
+        added: 1,
+        already_exist: 0,
+        duplicates_in_paste: 0,
+        blanks: 0,
+        invalid: [
+          { line: 2, reason: "too_long" },
+          { line: 3, reason: "control_character" },
+        ],
+      }),
+    ).toBe("Added 1 name \u00b7 2 lines refused");
+  });
+
+  it("still speaks when nothing landed at all", () => {
+    expect(
+      addListCountsLine({
+        lines: 2,
+        added: 0,
+        already_exist: 2,
+        duplicates_in_paste: 0,
+        blanks: 0,
+        invalid: [],
+      }),
+    ).toBe("Added 0 names \u00b7 2 already exist");
+  });
+});
+
+describe("addListInvalidLine", () => {
+  it("pins the cap the sentence quotes", () => {
+    expect(NAME_MAX_LENGTH).toBe(200);
+  });
+
+  it("words each refusal token with its own line number", () => {
+    expect(addListInvalidLine({ line: 7, reason: "too_long" })).toBe(
+      "Line 7: longer than 200 characters",
+    );
+    expect(addListInvalidLine({ line: 9, reason: "control_character" })).toBe(
+      "Line 9: contains a control character",
+    );
+  });
+
+  it("keeps an unknown token readable and still names the line", () => {
+    // The server's reason set is closed today; a token added later must land as
+    // a sentence with the line number, never as `undefined` and never dropped.
+    const unknown = { line: 3, reason: "not_a_known_token" as VocabularyAddListInvalid["reason"] };
+    expect(addListInvalidLine(unknown)).toBe("Line 3: refused (not_a_known_token)");
+  });
+});
+
+describe("lastBatchAfter", () => {
+  const ADDED: VocabularyAddListReport = {
+    lines: 2,
+    added: 2,
+    already_exist: 0,
+    duplicates_in_paste: 0,
+    blanks: 0,
+    invalid: [],
+  };
+
+  it("keeps the batch on every other decision, whose answer carries add_list: null", () => {
+    // Every other decision's response now carries `add_list: null`, and a stub
+    // (or an older server) omits the key altogether: neither may crash, and both
+    // leave the Undo door exactly where it was.
+    expect(lastBatchAfter({ batch: "b", changed: [], add_list: null })).toBe("b");
+    expect(lastBatchAfter({ batch: "b", changed: [], add_list: undefined })).toBe("b");
+    expect(lastBatchAfter({ batch: "b", changed: [] })).toBe("b");
+  });
+
+  it("keeps the batch when the paste added something", () => {
+    expect(lastBatchAfter({ batch: "b", changed: [], add_list: ADDED })).toBe("b");
+  });
+
+  it("leaves nothing to undo when the paste added nothing", () => {
+    // A paste whose every line was already known, blank or refused changed no
+    // row, so its batch id must not become the Undo target behind the operator's
+    // back: Undo would restore nothing and claim a decision that never happened.
+    const empty: VocabularyDecisionResult = {
+      batch: "b",
+      changed: [],
+      add_list: { ...ADDED, added: 0, already_exist: 2 },
+    };
+    expect(lastBatchAfter(empty)).toBeNull();
   });
 });

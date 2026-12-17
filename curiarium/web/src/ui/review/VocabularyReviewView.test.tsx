@@ -21,14 +21,26 @@ vi.mock("../../lib/api/operations", async importOriginal => ({
 // The self-loading entry point owns the hook, so the domain module's read is the
 // one seam that shows what the queue ASKS for: the page, the filter and the order
 // are all request fields now, and nothing on this screen re-derives them.
-const vocabularyApi = vi.hoisted(() => ({ fetchVocabulary: vi.fn() }));
+//
+// The two writes are seams for the same reason: a suite that wants a decision
+// ANSWER injects it here rather than parsing a stubbed `fetch`, and the default
+// implementation below stays the real one so every suite that answers the route
+// through `fetch` still reaches it.
+const vocabularyApi = vi.hoisted(() => ({
+  fetchVocabulary: vi.fn(),
+  decideVocabulary: vi.fn(),
+  undoVocabulary: vi.fn(),
+}));
 vi.mock("../../lib/api/vocabulary", async importOriginal => ({
   ...(await importOriginal<typeof import("../../lib/api/vocabulary")>()),
   fetchVocabulary: vocabularyApi.fetchVocabulary,
+  decideVocabulary: vocabularyApi.decideVocabulary,
+  undoVocabulary: vocabularyApi.undoVocabulary,
 }));
 
 import type { OperationPlan } from "../../lib/api/operations";
 import type {
+  VocabularyAddListReport,
   VocabularyList,
   VocabularyRow,
   VocabularySignpost,
@@ -179,7 +191,7 @@ function makeState(overrides: Partial<VocabularyState> = {}): VocabularyState {
     lastRefreshedAt: null,
     refresh: vi.fn(async () => {}),
     setQuery: vi.fn(),
-    decide: vi.fn(async () => true),
+    decide: vi.fn(async () => ({ batch: "b", changed: [] })),
     undo: vi.fn(async () => true),
     ...overrides,
   };
@@ -235,8 +247,17 @@ afterEach(() => {
  * read. Answering it here keeps the suite off the network guard; this file cares
  * about the QUEUE, so an empty pair list is the whole answer it needs.
  */
-beforeEach(() => {
+beforeEach(async () => {
+  const actualVocabulary = await vi.importActual<typeof import("../../lib/api/vocabulary")>(
+    "../../lib/api/vocabulary",
+  );
   vocabularyApi.fetchVocabulary.mockReset();
+  vocabularyApi.decideVocabulary.mockReset();
+  vocabularyApi.undoVocabulary.mockReset();
+  // The real writes, so a suite that answers `/curator/vocabulary/decision`
+  // through the stubbed `fetch` keeps posting to it.
+  vocabularyApi.decideVocabulary.mockImplementation(actualVocabulary.decideVocabulary);
+  vocabularyApi.undoVocabulary.mockImplementation(actualVocabulary.undoVocabulary);
   operationsApi.planOperation.mockReset();
   operationsApi.submitOperation.mockReset();
   operationsApi.getOperation.mockReset();
@@ -1454,5 +1475,112 @@ describe("VocabularyReviewView: merging from the row kebab", () => {
     expect(
       within(suggestedRow).getByText("(suggested as suggested lower)"),
     ).toBeTruthy();
+  });
+});
+
+describe("VocabularyReviewView: the bulk add door", () => {
+  const MAKERS_DOOR = "Add a list of makers...";
+  const SYSTEMS_DOOR = "Add a list of systems...";
+
+  it("gives a viewer neither the door nor the dialog", () => {
+    renderView(makeState(), false);
+
+    expect(screen.queryByRole("button", { name: MAKERS_DOOR })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add a name" })).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("puts the door beside Add a name, and opens the dialog it names", () => {
+    renderView();
+
+    expect(screen.getByRole("button", { name: "Add a name" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: MAKERS_DOOR }));
+
+    expect(screen.getByRole("dialog", { name: "Add a list of makers" })).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "Names, one per line" })).toBeTruthy();
+    // A maker is its own name: the maker box belongs to the systems queue only.
+    expect(screen.queryByRole("textbox", { name: "Maker (optional)" })).toBeNull();
+  });
+
+  it("posts a five-line paste raw, one name per line, and never a maker", () => {
+    // The web is not a normaliser: every physical line is one element of `names`,
+    // untrimmed, and a blank line in the middle is the server's to count.
+    const state = makeState();
+    renderView(state);
+
+    fireEvent.click(screen.getByRole("button", { name: MAKERS_DOOR }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Names, one per line" }), {
+      target: { value: "  Grimhollow Forge \nKestrel Works\n\nMoth Studio\nCA 3D Studios\n" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add names" }));
+
+    expect(state.decide).toHaveBeenCalledWith({
+      action: "add_list",
+      kind: "maker",
+      names: ["  Grimhollow Forge ", "Kestrel Works", "", "Moth Studio", "CA 3D Studios"],
+    });
+    const posted = vi.mocked(state.decide).mock.calls[0][0];
+    expect("maker" in posted).toBe(false);
+  });
+
+  it("names the door and the dialog for the systems queue, with the maker box", () => {
+    renderView(makeState({ query: { ...DEFAULT_VOCABULARY_QUERY, kind: "system" } }));
+
+    expect(screen.queryByRole("button", { name: MAKERS_DOOR })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: SYSTEMS_DOOR }));
+
+    expect(screen.getByRole("dialog", { name: "Add a list of systems" })).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "Maker (optional)" })).toBeTruthy();
+  });
+});
+
+describe("VocabularyReviewView: undoing a paste that added nothing", () => {
+  /** Paste one name through the real hook and wait for the dialog's report. */
+  async function pasteOneName(report: VocabularyAddListReport): Promise<void> {
+    vocabularyApi.fetchVocabulary.mockResolvedValue(LIST);
+    vocabularyApi.decideVocabulary.mockResolvedValueOnce({
+      batch: "batch-1",
+      changed: [],
+      add_list: report,
+    });
+
+    render(<VocabularyReviewView canContribute />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Add a list of makers..." }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Names, one per line" }), {
+      target: { value: "Grimhollow Forge" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add names" }));
+    await waitFor(() => expect(document.querySelector("[role='status']")).toBeTruthy());
+  }
+
+  it("leaves no Undo door when the paste added nothing", async () => {
+    // Every line was already known: no row changed, so the batch id must not
+    // become the Undo target - with no selection the bar does not render at all.
+    await pasteOneName({
+      lines: 1,
+      added: 0,
+      already_exist: 1,
+      duplicates_in_paste: 0,
+      blanks: 0,
+      invalid: [],
+    });
+
+    expect(screen.getByText("Added 0 names \u00b7 1 already exists")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Undo last batch" })).toBeNull();
+  });
+
+  it("keeps the Undo door when the paste added a name", async () => {
+    await pasteOneName({
+      lines: 1,
+      added: 1,
+      already_exist: 0,
+      duplicates_in_paste: 0,
+      blanks: 0,
+      invalid: [],
+    });
+
+    expect(screen.getByText("Added 1 name")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Undo last batch" })).toBeTruthy();
   });
 });

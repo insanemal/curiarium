@@ -16,6 +16,8 @@ __all__ = [
   "CuratorSignpostsOut",
   "CuratorTunablesIn",
   "CuratorTunablesOut",
+  "VocabularyAddListInvalidOut",
+  "VocabularyAddListReportOut",
   "VocabularyCountsOut",
   "VocabularyDecisionIn",
   "VocabularyDecisionOut",
@@ -295,13 +297,43 @@ class VocabularySuggestOut(BaseModel):
   withdrawn_batch: str = ""
 
 
+class VocabularyAddListInvalidOut(BaseModel):
+  """One line the bulk paste refused, by its 1-based line number and reason token.
+
+  `reason` is one of `too_long` or `control_character`; the name itself is never
+  echoed back, so a refused paste cannot reflect a long or control-laden line onto
+  the screen.
+  """
+
+  line: int
+  reason: str
+
+
+class VocabularyAddListReportOut(BaseModel):
+  """What one `add_list` paste did with every line it was given.
+
+  `lines` is the number of elements posted, and `added`, `already_exist`,
+  `duplicates_in_paste`, `blanks` and `len(invalid)` partition it, so the operator
+  can read that every line was accounted for exactly once. `invalid` names refused
+  line numbers and reason tokens only, never the text.
+  """
+
+  lines: int = 0
+  added: int = 0
+  already_exist: int = 0
+  duplicates_in_paste: int = 0
+  blanks: int = 0
+  invalid: List[VocabularyAddListInvalidOut] = []
+
+
 class VocabularyDecisionIn(BaseModel):
-  """One of the seven decisions. The unused fields are ignored per action.
+  """One of the eight decisions. The unused fields are ignored per action.
 
   `confirm`/`reject` take `ids`; `rename` takes `id` + `canonical_name`; `merge`
   takes `ids` + `canonical_name`; `split` takes `id` + `names`; `add` takes
-  `canonical_name` (+ `aliases`, and `maker` for a system); `reject_pair` takes the
-  two SPELLINGS in `names` and nothing else.
+  `canonical_name` (+ `aliases`, and `maker` for a system); `add_list` takes `names`
+  (one element is one line, up to 500; `maker` links a system's rows); `reject_pair`
+  takes the two SPELLINGS in `names` and nothing else.
   """
 
   action: str
@@ -317,6 +349,9 @@ class VocabularyDecisionIn(BaseModel):
 class VocabularyDecisionOut(BaseModel):
   batch: str
   changed: List[VocabularyRowOut] = []
+  # The bulk door's per-line report, and null for every other action: the field is
+  # always on the wire so the client reads one response shape.
+  add_list: Optional[VocabularyAddListReportOut] = None
 
 
 class VocabularyUndoIn(BaseModel):

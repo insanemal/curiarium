@@ -294,13 +294,15 @@ def vocabulary_decision(
     request: Request,
     context: Optional[AuthContext] = Depends(require_contribute),
 ):
-    """Apply one of the seven decisions as an audited batch.
+    """Apply one of the eight decisions as an audited batch.
 
     The batch id is the undo handle: every row the decision touched is recorded with
     its `before` and `after`, so `POST /curator/vocabulary/undo` replays a record
-    instead of guessing what the operator meant. `reject_pair` is the seventh and the
-    only one that moves no row: it records that two names are NOT the same name, in
-    the one settings row the proposals panel listens to.
+    instead of guessing what the operator meant. `add_list` types many new names in
+    one paste under one batch and one undo, reporting what it did with every line.
+    `reject_pair` is the eighth and the only one that moves no row: it records that
+    two names are NOT the same name, in the one settings row the proposals panel
+    listens to.
     """
     try:
         with Session(engine) as session:

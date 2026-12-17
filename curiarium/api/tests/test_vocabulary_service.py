@@ -1,4 +1,4 @@
-"""The vocabulary service: load, revision, suggest, the seven decisions, and undo.
+"""The vocabulary service: load, revision, suggest, the eight decisions, and undo.
 
 The engine knows how to LOOK; this module is where "what THIS library has" lives. The
 tests below pin the four invariants the design rests on:
@@ -7,8 +7,9 @@ tests below pin the four invariants the design rests on:
 * a SUGGESTED name is never in `load().makers`, so nothing unconfirmed can move a file;
 * a REJECTED name is filtered at the SOURCE, so it cannot reappear in a suggestion;
 * a decision is one audited batch whose `before` state `undo` can replay - and the
-  seventh decision, `reject_pair`, is the one that is NOT a batch of rows: it moves
-  nothing and its "before" is a settings list, which `undo` puts back whole.
+  eighth decision, `reject_pair`, is the one that is NOT a batch of rows: it moves
+  nothing and its "before" is a settings list, which `undo` puts back whole. The
+  bulk door, `add_list`, types many rows under one batch and one undo.
 
 Every fixture name is INVENTED (`Grimhollow Forge`, `MOTH Studios`, `Kestrel Works`,
 `Kestrel Grid`): a test that only passes because of one operator's library is a bug in
@@ -23,9 +24,10 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Callable
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlmodel import Session, select
 
 import audit
@@ -2285,3 +2287,410 @@ def test_an_import_area_edit_moves_the_revisions_tunables_and_stamps() -> None:
             session.commit()
         curator_cache.invalidate_vocab_revision()
         vocabulary_service.invalidate_current()
+
+
+# --- Mf-qi0u: the bulk add_list door ----------------------------------------------
+#
+# `add_list` is one paste of typed names under ONE batch id, ONE audit event and ONE
+# undo. The per-line report answers "what did the server do with each line I pasted",
+# and its counts plus `invalid` have to partition `lines` exactly.
+
+
+def _add_list_report(result: dict) -> dict:
+    report = result["add_list"]
+    assert report["added"] + report["already_exist"] + report["duplicates_in_paste"] \
+        + len(report["invalid"]) + report["blanks"] == report["lines"], (
+            "every pasted line is accounted for exactly once"
+        )
+    return report
+
+
+def _statement_shape_for(call: Callable[[], None]) -> tuple[list[str], int]:
+    """The SQL one call ran and how many session FLUSHES it took.
+
+    One `session.flush()` of N objects may reach SQLite as N INSERT ... RETURNING
+    statements (SQLAlchemy fetches every primary key), so the statement count is not
+    the boundedness claim; the FLUSH count is - one flush for the whole paste, not
+    one per line. The statements are kept so a test can count maker-table reads by
+    name.
+    """
+    statements: list[str] = []
+    flushes = 0
+
+    def record(conn, cursor, statement, parameters, context, executemany) -> None:
+        statements.append(statement)
+
+    def count_flush(session, flush_context) -> None:
+        nonlocal flushes
+        flushes += 1
+
+    event.listen(engine, "before_cursor_execute", record)
+    event.listen(Session, "after_flush", count_flush)
+    try:
+        call()
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+        event.remove(Session, "after_flush", count_flush)
+    return statements, flushes
+
+
+def _decision_events(batch: str) -> list[dict]:
+    with Session(engine) as session:
+        rows = session.execute(
+            text(
+                "SELECT detail_json FROM audit_events WHERE action = :action "
+                "AND json_extract(detail_json, '$.batch') = :batch"
+            ),
+            {"action": audit.VOCABULARY_DECISION, "batch": batch},
+        ).fetchall()
+    return [json.loads(row[0]) for row in rows]
+
+
+def test_add_list_creates_only_the_new_names_and_reports_every_line() -> None:
+    """AC-1: one paste, two new rows; existing, repeated and blank lines are counted.
+
+    Mutation: let the folded duplicate create a second row (or count a blank as added)
+    and the invariant breaks while the answer promises rows that are not there.
+    """
+    _decide({"action": "add", "kind": "maker", "canonical_name": MOTH})
+
+    result = _decide({
+        "action": "add_list", "kind": "maker",
+        "names": [MOTH, "Kestrel Works", "Grimhollow Forge", "kestrel  works", ""],
+    })
+
+    assert result["batch"]
+    assert len(result["changed"]) == 2
+    report = _add_list_report(result)
+    assert report == {
+        "lines": 5,
+        "added": 2,
+        "already_exist": 1,
+        "duplicates_in_paste": 1,
+        "blanks": 1,
+        "invalid": [],
+    }
+    assert {row["canonical_name"] for row in result["changed"]} == {
+        "Kestrel Works", "Grimhollow Forge",
+    }
+    for row in result["changed"]:
+        assert row["status"] == "confirmed"
+        assert row["decided_by"] == "operator"
+        assert row["evidence"] == [{
+            "kind": "operator",
+            "where": "operator",
+            "detail": "you typed this name; the engine never proposed it",
+        }]
+    assert sorted(_maker_names()) == sorted([MOTH, "Kestrel Works", "Grimhollow Forge"])
+
+
+def test_add_list_counts_a_repeated_existing_name_as_one_already_exist_and_one_duplicate() -> None:
+    """The pinned repeat case: an existing row's name pasted twice is 1 + 1, not 2.
+
+    Mutation: check "already exists" before "seen in this paste" and the second line
+    is counted twice, breaking the partition the operator reads off the report.
+    """
+    _decide({"action": "add", "kind": "maker", "canonical_name": MOTH})
+    result = _decide({"action": "add_list", "kind": "maker", "names": [MOTH, MOTH]})
+    report = _add_list_report(result)
+    assert report == {
+        "lines": 2,
+        "added": 0,
+        "already_exist": 1,
+        "duplicates_in_paste": 1,
+        "blanks": 0,
+        "invalid": [],
+    }
+    assert result["changed"] == []
+
+
+def test_add_list_treats_suggested_rejected_and_alias_rows_as_already_existing() -> None:
+    """AC-2: any status and any recorded alias is taken, in VOCAB key space.
+
+    Mutation: check only confirmed rows, or only canonical names, and the paste mints
+    a second row for a name already asked about or already recorded as an alias of a
+    row in this library.
+    """
+    _seed_rows([
+        ("maker", "Kestrel Suggested", "suggested", 2),
+        ("maker", "Kestrel Rejected", "rejected", 1),
+        ("maker", "Kestrel Alias Holder", "confirmed", 1),
+    ])
+    with Session(engine) as session:
+        holder = session.exec(
+            select(models.VocabularyMaker).where(
+                models.VocabularyMaker.canonical_name == "Kestrel Alias Holder"
+            )
+        ).one()
+        holder.aliases_json = json.dumps(["Kestrel Known Alias"])
+        session.add(holder)
+        session.commit()
+
+    result = _decide({
+        "action": "add_list", "kind": "maker",
+        "names": [
+            "Kestrel Suggested", "Kestrel Rejected", "Kestrel Known Alias",
+            "Kestrel Fresh",
+        ],
+    })
+
+    report = _add_list_report(result)
+    assert report == {
+        "lines": 4,
+        "added": 1,
+        "already_exist": 3,
+        "duplicates_in_paste": 0,
+        "blanks": 0,
+        "invalid": [],
+    }
+    assert [row["canonical_name"] for row in result["changed"]] == ["Kestrel Fresh"]
+    assert len(_maker_names()) == 4
+
+
+def test_canonical_keys_answers_every_spelling_the_per_name_check_answers() -> None:
+    """One scan of the kind's rows says exactly what `_canonical_taken` says per name.
+
+    It keeps the inherited rule too: `row.name` is NOT a taken spelling, only
+    `canonical_name` and the aliases are, because the per-name check compares those
+    two columns and a scan that widened the question would refuse names `add` accepts.
+    """
+    with Session(engine) as session:
+        session.add(models.VocabularyMaker(
+            name="Display Only Name", canonical_name="Kestrel Works",
+            aliases_json=json.dumps(["Kestrel Workshop", "K3STR3L Grid"]),
+            status="confirmed", evidence_json="[]", witness_rows=1,
+        ))
+        session.add(models.VocabularyMaker(
+            name="Grimhollow Forge", canonical_name="Grimhollow Forge",
+            aliases_json=json.dumps(["Grim Hollow  Forge"]),
+            status="suggested", evidence_json="[]", witness_rows=2,
+        ))
+        session.commit()
+
+    candidates = [
+        "kestrel works", "KESTREL   WORKS", "kestrel workshop", "K3STR3L Grid",
+        "k3str3l grid", "Grim Hollow Forge", "Grimhollow Forge", "Display Only Name",
+        "Kestrel Unknown", "K3STR3L Unknown", "New Name",
+    ]
+    with Session(engine) as session:
+        keys = vocabulary_service._canonical_keys(session, "maker")
+        for name in candidates:
+            assert (vocabulary_service.vocab_key(name) in keys) == (
+                vocabulary_service._canonical_taken(
+                    session, "maker", name, ignore=[], with_aliases=True
+                )
+            ), name
+        assert vocabulary_service.vocab_key("Display Only Name") not in keys, (
+            "the stored `name` column is not a spelling the check compares"
+        )
+        assert vocabulary_service._canonical_keys(session, "system") == set()
+
+
+def test_add_list_journals_one_event_and_one_undo_removes_every_added_row() -> None:
+    """AC-3: one batch id, one audit event, and undo removes exactly what it added."""
+    _decide({"action": "add", "kind": "maker", "canonical_name": MOTH})
+    result = _decide({
+        "action": "add_list", "kind": "maker",
+        "names": ["Kestrel Works", "Grimhollow Forge", MOTH],
+    })
+    assert _add_list_report(result)["added"] == 2
+
+    events = _decision_events(result["batch"])
+    assert len(events) == 1, "one paste, one audited batch"
+    assert events[0]["action"] == "add_list"
+    assert len(events[0]["rows"]) == 2
+    assert [row["after"]["canonical_name"] for row in events[0]["rows"]] == [
+        "Kestrel Works", "Grimhollow Forge",
+    ]
+    assert all(row["before"] is None for row in events[0]["rows"])
+
+    with Session(engine) as session:
+        restored = vocabulary_service.undo(
+            session, _ctx(), result["batch"], actor="operator"
+        )
+    assert restored == {"restored": 2, "skipped": []}
+    assert _maker_names() == [MOTH], "the pre-existing row is untouched"
+
+
+def test_add_list_at_the_cap_adds_500_lines_in_one_batch_and_one_undo() -> None:
+    """The cap is a REFUSAL, not a chunk: 500 is added whole under one batch and one undo."""
+    names = [f"Kestrel Paste {index:03d}" for index in range(500)]
+    result = _decide({"action": "add_list", "kind": "maker", "names": names})
+    report = _add_list_report(result)
+    assert report["lines"] == 500 and report["added"] == 500
+    assert len(result["changed"]) == 500
+    assert len({row["id"] for row in result["changed"]}) == 500
+    assert len(_decision_events(result["batch"])) == 1
+    assert len(_maker_names()) == 500
+
+    with Session(engine) as session:
+        restored = vocabulary_service.undo(
+            session, _ctx(), result["batch"], actor="operator"
+        )
+    assert restored == {"restored": 500, "skipped": []}
+    assert _maker_names() == []
+
+
+def test_a_500_line_system_paste_reads_the_maker_table_once_and_flushes_once() -> None:
+    """A 500-line paste is bounded work: one maker read and one paste flush, not 500.
+
+    Mutation: resolve the maker per line (500 SELECTs) or call `session.flush()` per
+    line (500 flushes) and the paste is not the one bounded batch it claims to be.
+    """
+    maker = _decide({"action": "add", "kind": "maker", "canonical_name": KESTREL})
+    maker_id = maker["changed"][0]["id"]
+    names = [f"Kestrel Bulk {index:03d}" for index in range(500)]
+    statements, flushes = _statement_shape_for(lambda: _decide({
+        "action": "add_list", "kind": "system", "names": names, "maker": KESTREL,
+    }))
+    # The revision digest `current_stamps` reads the maker table in id order; the
+    # link read is the unordered one, and it must happen once, not once per line.
+    maker_reads = [
+        statement for statement in statements
+        if "FROM maker" in statement
+        and not statement.rstrip().endswith("ORDER BY maker.id")
+    ]
+    assert len(maker_reads) == 1, (
+        f"the maker table is read once for the whole paste: {maker_reads}"
+    )
+    assert flushes <= 2, (
+        f"500 lines took {flushes} flushes: one for the paste and at most one for the "
+        "audit event, never one per line"
+    )
+    with Session(engine) as session:
+        rows = session.exec(select(models.VocabularySystem)).all()
+    assert len(rows) == 500
+    assert all(row.maker_id == maker_id for row in rows)
+
+
+def test_name_problem_length_comes_first_and_control_characters_second() -> None:
+    """The two wire reason tokens, in a fixed order, and `None` for an ordinary name."""
+    assert vocabulary_service.name_problem("Grimhollow Forge") is None
+    assert vocabulary_service.name_problem("a" * 200) is None
+    assert vocabulary_service.name_problem("a" * 201) == "too_long"
+    assert vocabulary_service.name_problem("a" * 200 + "\x07") == "too_long", (
+        "length is checked before control characters, so the line is reported once"
+    )
+    assert vocabulary_service.name_problem("Bad\x07Name") == "control_character"
+    assert vocabulary_service.name_problem("Bad\x7fName") == "control_character"
+
+
+def test_add_list_and_add_refuse_long_and_control_names_without_echoing_them() -> None:
+    """AC-4: invalid lines are reported by line number and token, never by name.
+
+    Mutation: echo the refused name in `invalid`, or let `add_list` create one of
+    these rows, and the report either reflects a 201-character/control string back
+    onto the screen or stores a name the single `add` door refuses.
+    """
+    too_long = "Kestrel " + "x" * 193
+    assert len(too_long) == 201
+    control = "Bad\x07Name"
+    names = [
+        "Kestrel One", "Kestrel Two", "Kestrel Three", "Kestrel Four",
+        "Kestrel Five", "Kestrel Six", too_long, "Kestrel Eight", control,
+        "Kestrel Ten",
+    ]
+    result = _decide({"action": "add_list", "kind": "maker", "names": names})
+    report = _add_list_report(result)
+    assert report["invalid"] == [
+        {"line": 7, "reason": "too_long"},
+        {"line": 9, "reason": "control_character"},
+    ]
+    assert report["added"] == 8
+    assert report["lines"] == 10
+    created = {row["canonical_name"] for row in result["changed"]}
+    assert "Kestrel One" in created and "Kestrel Ten" in created
+    dumped = json.dumps(report)
+    assert too_long not in dumped and "Bad" not in dumped and "\x07" not in dumped, (
+        "the report carries line numbers and reason tokens only, never the refused name"
+    )
+    assert len(_maker_names()) == 8
+
+    for name, message in (
+        (too_long, "a name can be at most 200 characters"),
+        (control, "a name cannot contain control characters"),
+    ):
+        with pytest.raises(vocabulary_service.VocabularyError) as error:
+            _decide({"action": "add", "kind": "maker", "canonical_name": name})
+        assert str(error.value) == message
+        assert error.value.field == "canonical_name"
+        assert name not in message
+
+
+def test_add_list_refuses_an_empty_paste_and_more_than_500_lines() -> None:
+    with pytest.raises(vocabulary_service.VocabularyError) as error:
+        _decide({"action": "add_list", "kind": "maker", "names": []})
+    assert str(error.value) == "names must name at least one line"
+    assert error.value.field == "names"
+
+    with pytest.raises(vocabulary_service.VocabularyError) as over:
+        _decide({
+            "action": "add_list", "kind": "maker",
+            "names": [f"Name {index}" for index in range(501)],
+        })
+    assert str(over.value) == "one paste can name at most 500 lines; this one named 501"
+    assert over.value.field == "names"
+    assert _maker_names() == [], "a refused paste writes nothing"
+
+
+def test_add_list_links_every_created_system_to_the_named_maker() -> None:
+    """`maker` links every row the paste creates; a maker-kind paste ignores it."""
+    maker = _decide({"action": "add", "kind": "maker", "canonical_name": KESTREL})
+    maker_id = maker["changed"][0]["id"]
+    result = _decide({
+        "action": "add_list", "kind": "system",
+        "names": ["Kestrel Grid", "Kestrel Vault"], "maker": KESTREL,
+    })
+    assert _add_list_report(result)["added"] == 2
+    for row in result["changed"]:
+        assert row["maker"] == KESTREL
+        assert row["maker_id"] == maker_id
+
+    ignored = _decide({
+        "action": "add_list", "kind": "maker",
+        "names": ["Grimhollow Forge", "MOTH Studios"], "maker": KESTREL,
+    })
+    assert _add_list_report(ignored)["added"] == 2
+    assert sorted(_maker_names()) == sorted([KESTREL, "Grimhollow Forge", "MOTH Studios"])
+
+
+def test_add_list_ignores_aliases_on_the_request_and_never_marks_them_taken() -> None:
+    """CONTRACT: `add_list` takes `names` and optional `maker` only.
+
+    The field is unused for this action, so a stray `aliases` list must neither be
+    stamped onto every created row nor enter the taken set mid-paste - otherwise a
+    later pasted line that spells one of those supplied aliases is counted
+    `already_exist` instead of being added.
+    """
+    result = _decide({
+        "action": "add_list", "kind": "maker",
+        "names": ["Kestrel One", "Some Alias", "Kestrel Two"],
+        "aliases": ["Some Alias"],
+    })
+    report = _add_list_report(result)
+    assert report == {
+        "lines": 3,
+        "added": 3,
+        "already_exist": 0,
+        "duplicates_in_paste": 0,
+        "blanks": 0,
+        "invalid": [],
+    }
+    assert [row["canonical_name"] for row in result["changed"]] == [
+        "Kestrel One", "Some Alias", "Kestrel Two",
+    ]
+    assert all(row["aliases"] == [] for row in result["changed"]), (
+        "the unused `aliases` field is not attached to the rows a paste creates"
+    )
+    events = _decision_events(result["batch"])
+    assert all(row["after"]["aliases"] == [] for row in events[0]["rows"])
+
+
+def test_a_single_add_still_returns_one_batch_and_reports_no_add_list() -> None:
+    """WIRE PIN: an ordinary decision's service dict carries `add_list` as None."""
+    result = _decide({"action": "add", "kind": "maker", "canonical_name": MOTH})
+    assert result["batch"]
+    assert len(result["changed"]) == 1
+    assert result["changed"][0]["canonical_name"] == MOTH
+    assert result["changed"][0]["status"] == "confirmed"
+    assert "add_list" in result and result["add_list"] is None
