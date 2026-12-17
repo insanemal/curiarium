@@ -358,3 +358,200 @@ export function impactMeasuredSentence(row: VocabularyRow): string | null {
   if (!row.impact.stale) return null;
   return `Last measured ${new Date(row.impact.computed_at).toLocaleString()}; it is not current any more.`;
 }
+
+/** How many candidate names the picker's listbox renders at once. */
+export const MERGE_SHOWN_LIMIT = 50;
+
+/** Why Save is refused when the typed name is the source row's own name. */
+export const MERGE_OWN_NAME_REASON =
+  "Choose a different name: a row cannot merge into itself.";
+
+/** The rows the merge picker may offer: the other names of this kind.
+ *
+ * Drops the source row itself and every REJECTED row. A rejected name is a
+ * decision the operator already made, and the server's merge would silently
+ * resurrect it as an alias. Order is the order the reads served: confirmed
+ * first, then suggested, so a decided name is offered ahead of an undecided one.
+ */
+export function mergeCandidates(
+  rows: readonly VocabularyRow[],
+  source: VocabularyRow,
+): VocabularyRow[] {
+  return rows.filter(row => row.id !== source.id && row.status !== "rejected");
+}
+
+/** True when the typed value names the SOURCE row itself - its canonical
+ *  spelling or one of its aliases, case-insensitively. False for an empty or
+ *  blank value. */
+export function mergeOwnName(source: VocabularyRow, typed: string): boolean {
+  const name = typed.trim().toLowerCase();
+  if (name === "") return false;
+  if (source.canonical_name.toLowerCase() === name) return true;
+  return source.aliases.some(alias => alias.toLowerCase() === name);
+}
+
+/** The candidate rows a typed fragment narrows to: a case-insensitive
+ *  substring match on the canonical spelling OR any alias. An empty query
+ *  returns the whole list. */
+export function mergeFiltered(
+  candidates: readonly VocabularyRow[],
+  query: string,
+): VocabularyRow[] {
+  const needle = query.trim().toLowerCase();
+  if (needle === "") return [...candidates];
+  return candidates.filter(
+    row =>
+      row.canonical_name.toLowerCase().includes(needle) ||
+      row.aliases.some(alias => alias.toLowerCase().includes(needle)),
+  );
+}
+
+/** The candidate a typed value names, or null.
+ *
+ * EXACT match on canonical then alias, THEN case-insensitive match on canonical
+ * then alias - so typing `moth studios` picks `MOTH Studios`, and an exact
+ * spelling always wins over a case-insensitive coincidence. First match in list
+ * order wins within each pass.
+ */
+export function resolveMergeTarget(
+  candidates: readonly VocabularyRow[],
+  typed: string,
+): VocabularyRow | null {
+  const name = typed.trim();
+  if (name === "") return null;
+  const exactCanonical = candidates.find(row => row.canonical_name === name);
+  if (exactCanonical !== undefined) return exactCanonical;
+  const exactAlias = candidates.find(row => row.aliases.includes(name));
+  if (exactAlias !== undefined) return exactAlias;
+  const lower = name.toLowerCase();
+  const foldCanonical = candidates.find(row => row.canonical_name.toLowerCase() === lower);
+  if (foldCanonical !== undefined) return foldCanonical;
+  const foldAlias = candidates.find(row =>
+    row.aliases.some(alias => alias.toLowerCase() === lower),
+  );
+  return foldAlias ?? null;
+}
+
+/** Which row survives the merge.
+ *
+ * Mirrors the SERVER's rule exactly (`vocabulary_service.py` merge):
+ * `target = next((row for row in rows if row.status == "confirmed"), rows[0])`
+ * over the ids order `[source, target]`. So the TARGET row survives only when it
+ * is confirmed and the source is not; otherwise the SOURCE survives (and, when
+ * the two spellings differ, is renamed to the target's canonical name).
+ */
+export function mergeSurvivor(source: VocabularyRow, target: VocabularyRow): VocabularyRow {
+  if (target.status === "confirmed" && source.status !== "confirmed") return target;
+  return source;
+}
+
+/** The row that disappears: the other of `mergeSurvivor`. */
+export function mergeAbsorbed(source: VocabularyRow, target: VocabularyRow): VocabularyRow {
+  return mergeSurvivor(source, target).id === source.id ? target : source;
+}
+
+/** The aliases the surviving row will carry after the merge, sorted.
+ *
+ * Both rows' existing aliases plus every canonical spelling that is not the
+ * surviving name - the server's exact construction. `canonical_name` posted is
+ * the target's own spelling, so the target's canonical is never repeated as an
+ * alias while a differing source spelling always is.
+ */
+export function mergeAliases(source: VocabularyRow, target: VocabularyRow): string[] {
+  const aliases = new Set<string>([...source.aliases, ...target.aliases]);
+  if (source.canonical_name !== target.canonical_name) aliases.add(source.canonical_name);
+  return [...aliases].sort();
+}
+
+/** What the merge will do, in 3 or 4 sentences, in the operator's words.
+ *
+ * The sentences are pinned by unit tests byte-for-byte: each branch of the
+ * server's merge - which row survives and under what name, the kept alias, the
+ * count and evidence that are NOT summed, and the rarer-spelling note - is said
+ * once here and never re-derived on the screen. The note is a note, never a
+ * refusal.
+ */
+export function mergeOutcome(source: VocabularyRow, target: VocabularyRow): string[] {
+  const survivor = mergeSurvivor(source, target);
+  const absorbed = mergeAbsorbed(source, target);
+  const targetSurvives = survivor.id === target.id;
+  const sentences: string[] = [];
+  if (targetSurvives) {
+    sentences.push(
+      `"${target.canonical_name}" survives; "${source.canonical_name}" merges into it.`,
+    );
+  } else {
+    sentences.push(
+      `"${source.canonical_name}" survives and is renamed to "${target.canonical_name}".`,
+    );
+  }
+  sentences.push(
+    `"${source.canonical_name}" is kept as an alias, so the surviving row covers ` +
+      `${1 + mergeAliases(source, target).length} spellings.`,
+  );
+  const survivorVerb = survivor.witness_rows === 1 ? "row carries" : "rows carry";
+  const absorbedVerb = absorbed.witness_rows === 1 ? "is" : "are";
+  sentences.push(
+    `The survivor keeps its own count and evidence - ${survivor.witness_rows} ` +
+      `${survivorVerb} this name - and the other row's ${absorbed.witness_rows} ` +
+      `${absorbedVerb} not added.`,
+  );
+  if (absorbed.witness_rows > survivor.witness_rows) {
+    sentences.push(
+      `Note: this keeps the row with fewer rows behind it - ${survivor.witness_rows} ` +
+        `against ${absorbed.witness_rows}.`,
+    );
+  }
+  return sentences;
+}
+
+/** Why Save cannot act yet, or null when the merge may be sent.
+ *
+ * PRECEDENCE: empty field, then a resolvable target (enabled), then the source
+ * row's own name or alias (a row is never its own target, and the field starts
+ * EMPTY), then the short unknown-name reason (the form renders the window-aware
+ * `unknownTargetSentence` beside it).
+ */
+export function mergeSaveReason(
+  source: VocabularyRow,
+  candidates: readonly VocabularyRow[],
+  typed: string,
+): string | null {
+  const name = typed.trim();
+  if (name === "") return "Choose a name to merge into.";
+  if (resolveMergeTarget(candidates, name) !== null) return null;
+  if (mergeOwnName(source, name)) return MERGE_OWN_NAME_REASON;
+  return `No name "${name}" to merge into.`;
+}
+
+/** The honest unknown-target sentence, with the window disclosure.
+ *
+ * It must NEVER tell the operator to add the name first: the server's `add`
+ * refuses any name that already exists as a canonical OR an alias, of any
+ * status, so "add it first" promises an action that cannot succeed.
+ */
+export function unknownTargetSentence(typed: string, listed: number, total: number): string {
+  const name = typed.trim();
+  const suffix = "Check the spelling, or use Rename to change this row's name instead.";
+  if (listed >= total) {
+    return `No name "${name}" to merge into. ${suffix}`;
+  }
+  return (
+    `No name "${name}" among the ${listed} ${listed === 1 ? "name" : "names"} listed here; ` +
+    `the library has ${total} ${total === 1 ? "name" : "names"} of this kind. ${suffix}`
+  );
+}
+
+/** The window disclosure under the merge field: `Listing <read> of <total> names.` */
+export function mergeListingSentence(read: number, total: number): string {
+  return `Listing ${read} of ${total} names.`;
+}
+
+/** The listbox cap disclosure, or null when every match is rendered. */
+export function mergeShownNote(shown: number, matched: number): string | null {
+  if (matched <= shown) return null;
+  return (
+    `Showing the first ${shown} of ${matched} names; type more of the name to ` +
+    "narrow the list."
+  );
+}

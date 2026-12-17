@@ -764,3 +764,125 @@ def test_a_stored_impact_is_served_with_its_as_of_and_stale_flag(client: TestCli
     assert after["impact"]["stale"] is True
     assert after["impact"]["as_of"] is None
     assert "vocabulary-changed" in after["impact"]["stale_reasons"]
+
+
+# --- the merge over HTTP (Mf-aq7q) -------------------------------------------------
+#
+# The service owns the merge's arithmetic; these pin what the ROUTE promises about it:
+# one audited batch with an undo that puts both rows back, a 200 where the UNIQUE index
+# could have made a 500, and a 422 whose `detail` is the sentence the web notice shows.
+
+
+def _maker_id(client: TestClient, name: str) -> int:
+    """The id of the confirmed maker just added - `add` answers with the row it wrote."""
+    created = decide(client, {"action": "add", "kind": "maker", "canonical_name": name})
+    return int(created["changed"][0]["id"])
+
+
+def test_a_merge_over_http_leaves_one_row_and_its_batch_undoes_it(client: TestClient) -> None:
+    """The whole merge, end to end over HTTP: one row survives and the journal puts both back.
+
+    Two spellings the queue knows as two makers, merged into one. The answer names the
+    row that survived (`changed` has exactly one entry, because a merge is one maker
+    answering), the queue then serves ONE confirmed maker carrying the loser's spelling
+    as its alias, and the batch id the answer carries is the undo handle that replays
+    both rows' `before` states - original spellings, empty aliases, both confirmed.
+
+    Mutation: answer `changed` with both rows, or drop the loser from the journal, and
+    the operator is told two makers survived a merge, or loses the spelling they merged
+    away.
+    """
+    ids = [_maker_id(client, name) for name in (STUDIO, STUDIOS)]
+
+    merged = decide(client, {
+        "action": "merge", "kind": "maker", "ids": ids, "canonical_name": STUDIO,
+    })
+    assert merged["batch"], "the batch id is the undo handle"
+    assert len(merged["changed"]) == 1, "a merge answers with the ONE maker that survived"
+    row = merged["changed"][0]
+    assert row["canonical_name"] == STUDIO
+    assert row["aliases"] == [STUDIOS]
+    assert row["status"] == "confirmed"
+
+    body = client.get(
+        "/curator/vocabulary",
+        params={"kind": "maker", "status": "confirmed"},
+        headers=headers(client),
+    ).json()
+    assert [each["canonical_name"] for each in body["makers"]] == [STUDIO]
+    assert body["makers"][0]["aliases"] == [STUDIOS]
+    assert [each["id"] for each in body["makers"]] == [ids[0]], "the other row is gone"
+
+    undone = client.post(
+        "/curator/vocabulary/undo",
+        json={"batch": merged["batch"]},
+        headers=headers(client),
+    )
+    assert undone.status_code == 200, undone.text
+    after = client.get(
+        "/curator/vocabulary", params={"kind": "maker"}, headers=headers(client)
+    ).json()
+    assert sorted(each["canonical_name"] for each in after["makers"]) == sorted(
+        [STUDIO, STUDIOS]
+    )
+    assert sorted(each["id"] for each in after["makers"]) == sorted(ids)
+    assert [each["aliases"] for each in after["makers"]] == [[], []], (
+        "the undo replays both rows' before states, not just the names"
+    )
+
+
+def test_a_merge_onto_the_losers_spelling_is_a_200_over_http(client: TestClient) -> None:
+    """The UNIQUE-ordering path is a 200 on the wire, never a 500.
+
+    `canonical_name` carries a UNIQUE (NOCASE) index and the loser still holds the
+    spelling the operator chose to keep, so the service deletes before it assigns. The
+    service test pins that ordering; this one pins what the ROUTE promises about it: no
+    `IntegrityError` escapes as a 500, the answer names the surviving spelling, and the
+    queue serves exactly one row wearing it.
+
+    Mutation: assign the new name before deleting the loser and this test answers 500
+    instead of 200.
+    """
+    ids = [_maker_id(client, name) for name in (STUDIO, STUDIOS)]
+
+    merged = decide(client, {
+        "action": "merge", "kind": "maker", "ids": ids, "canonical_name": STUDIOS,
+    })
+    assert merged["changed"][0]["canonical_name"] == STUDIOS
+    assert merged["changed"][0]["aliases"] == [STUDIO]
+
+    body = client.get(
+        "/curator/vocabulary", params={"kind": "maker"}, headers=headers(client)
+    ).json()
+    assert [each["canonical_name"] for each in body["makers"]] == [STUDIOS]
+
+
+def test_a_merge_of_fewer_than_two_ids_is_a_422_with_the_sentence_the_web_shows(
+    client: TestClient,
+) -> None:
+    """The refusal is one id short of a merge, and the wire carries the web's own words.
+
+    A merge of one row (or none) is not a merge: the service raises `VocabularyError`,
+    the route turns it into a 422, and `detail` is the exact sentence the web notice
+    puts in front of the operator - so the notice reads the server's reason rather than
+    inventing one. The row is untouched either way.
+
+    Mutation: answer 200 with a renamed/no-op row, or replace `detail` with the
+    exception class, and the notice says something the operator cannot act on.
+    """
+    maker_id = _maker_id(client, STUDIO)
+    for ids in ([maker_id], []):
+        response = client.post(
+            "/curator/vocabulary/decision",
+            json={"action": "merge", "kind": "maker", "ids": ids, "canonical_name": "X"},
+            headers=headers(client),
+        )
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == "merge needs at least two rows"
+
+    body = client.get(
+        "/curator/vocabulary", params={"kind": "maker"}, headers=headers(client)
+    ).json()
+    assert [each["canonical_name"] for each in body["makers"]] == [STUDIO], (
+        "a refused merge moves nothing"
+    )
