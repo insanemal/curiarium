@@ -13,7 +13,10 @@ tests below pin the four invariants the design rests on:
 Every fixture name is INVENTED (`Grimhollow Forge`, `MOTH Studios`, `Kestrel Works`,
 `Kestrel Grid`): a test that only passes because of one operator's library is a bug in
 this ticket, and the acceptance fixture for those names lives in
-`test_placement_vocabulary.py` as DATA.
+`test_placement_vocabulary.py` as DATA. The one exception is the merge pair reported
+from the owner's database (`Mf-aq7q`): those two spellings are the reported CASE, and
+they are seeded here rather than read from a library, so every assertion about them is
+about the merge's arithmetic and not about anyone's rows.
 """
 
 from __future__ import annotations
@@ -48,6 +51,13 @@ GRID = "Kestrel Grid"
 LEET = "V3LLM00R Forge"
 PLAIN = "Vellmoor Forge"
 LOWERED = "vellmoor  forge"
+# The pair REPORTED from the owner's database (`Mf-aq7q`), not a library fixture: a
+# SUGGESTED spelling the walk witnessed fifty times beside a CONFIRMED one the operator
+# had already answered, spelled without the space. Every assertion about it is about the
+# ARITHMETIC (which row survives, and what `witness_rows` becomes), which is the same
+# for any two names.
+CA3D_SUGGESTED = "CA 3D Studios"
+CA3D_CONFIRMED = "CA3d Studios"
 
 _TABLES = (
     "project_asset", "assetfile", "curator_measure", "project", "asset", "folder",
@@ -1139,6 +1149,174 @@ def test_merging_onto_a_spelling_the_loser_holds_does_not_collide() -> None:
     assert len(rows) == 1
     assert rows[0]["canonical_name"] == MOTH, "the operator's chosen spelling survived"
     assert rows[0]["aliases"] == ["Moth Studio"], "and the old spelling still names it"
+
+
+def _seed_reported_twin() -> tuple[int, int]:
+    """The reported pair, seeded directly: 50 witnesses SUGGESTED, 1 CONFIRMED.
+
+    Written straight down rather than through `suggest()` because the case is about a
+    ROW's witness count meeting another row's decision, and the walk is not what is on
+    trial. Returns `(suggested_id, confirmed_id)`.
+    """
+    with Session(engine) as session:
+        session.add(models.VocabularyMaker(
+            name=CA3D_SUGGESTED, canonical_name=CA3D_SUGGESTED, status="suggested",
+            evidence_json="[]", witness_rows=50,
+        ))
+        session.add(models.VocabularyMaker(
+            name=CA3D_CONFIRMED, canonical_name=CA3D_CONFIRMED, status="confirmed",
+            evidence_json="[]", witness_rows=1,
+        ))
+        session.commit()
+    return _row_id("maker", CA3D_SUGGESTED), _row_id("maker", CA3D_CONFIRMED)
+
+
+def test_merging_a_fifty_witness_suggestion_into_a_confirmed_row_keeps_the_decision() -> None:
+    """The reported case: 50 witnesses do NOT outvote the row the operator confirmed.
+
+    `CA 3D Studios` (`suggested`, `witness_rows == 50`) meets the already-decided
+    `CA3d Studios` (`confirmed`, `witness_rows == 1`). The survivor is the first
+    CONFIRMED row in `ids` - never the bigger count - and its `witness_rows` stays 1:
+    the merge SUMS nothing, so the row keeps reporting the evidence it always had. 50 or
+    51 would both claim a body of evidence that is no longer this row's, and the
+    surviving row's stored `name` is not rewritten either (`canonical_name` is what the
+    operator chose; `name` is the name the row was written with).
+
+    Mutation: pick the survivor by witness count, or add the two rows' `witness_rows`
+    together, and a guess deletes the operator's confirmed spelling and the survivor
+    claims 51 witnesses.
+    """
+    suggested_id, confirmed_id = _seed_reported_twin()
+    merged = _decide({
+        "action": "merge", "kind": "maker", "ids": [suggested_id, confirmed_id],
+        "canonical_name": CA3D_SUGGESTED,
+    })
+    assert merged["batch"]
+
+    with Session(engine) as session:
+        rows = vocabulary_service.list_rows(session)["makers"]
+        assert session.get(models.VocabularyMaker, suggested_id) is None, "the loser is gone"
+    assert len(rows) == 1, "the merge answers with one maker"
+    row = rows[0]
+    assert row["id"] == confirmed_id, "the CONFIRMED row survived, not the 50-witness one"
+    assert row["status"] == "confirmed"
+    assert row["canonical_name"] == CA3D_SUGGESTED, "the operator's chosen spelling"
+    assert row["aliases"] == [CA3D_CONFIRMED], "the confirmed spelling still names it"
+    assert row["witness_rows"] == 1, (
+        "the counts are NOT summed: neither the loser's 50 nor their 51"
+    )
+    assert row["name"] == CA3D_CONFIRMED, "the stored name is left as the row was written"
+
+
+def test_the_client_order_of_the_reported_pair_keeps_the_confirmed_rows_spelling() -> None:
+    """The kebab merge posts the TARGET's own spelling, and the survivor does not move.
+
+    The operator opens the Merge door on the `suggested` row and picks the `confirmed`
+    one as the target, so the client posts `ids=[suggested, confirmed]` with
+    `canonical_name` set to the target's spelling - the very same `ids` order as the
+    panel posts, and the other row's name. The survivor is still the first CONFIRMED
+    row in `ids` (that is the whole rule), so the result is the confirmed row carrying
+    its own spelling, the suggestion's spelling as its alias, and its own one witness.
+
+    Mutation: let a supplied `canonical_name` re-aim the survivor (or take `ids[0]`) and
+    the row the operator picked as the target is the one that gets deleted.
+    """
+    suggested_id, confirmed_id = _seed_reported_twin()
+    _decide({
+        "action": "merge", "kind": "maker", "ids": [suggested_id, confirmed_id],
+        "canonical_name": CA3D_CONFIRMED,
+    })
+
+    with Session(engine) as session:
+        rows = vocabulary_service.list_rows(session)["makers"]
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["id"] == confirmed_id, "the target the operator picked is the survivor"
+    assert row["status"] == "confirmed"
+    assert row["canonical_name"] == CA3D_CONFIRMED
+    assert row["aliases"] == [CA3D_SUGGESTED]
+    assert row["witness_rows"] == 1
+
+
+@pytest.mark.parametrize(
+    ("first_status", "second_status", "survivor_index"),
+    [
+        ("suggested", "suggested", 0),
+        ("suggested", "confirmed", 1),
+        ("confirmed", "suggested", 0),
+        ("confirmed", "confirmed", 0),
+    ],
+)
+def test_the_merge_survivor_is_the_first_confirmed_row_in_ids(
+    first_status: str, second_status: str, survivor_index: int
+) -> None:
+    """The ONE survivor rule, over all four status pairings: the client's source of truth.
+
+    `target = next((row for row in rows if row.status == "confirmed"), rows[0])`: scan
+    `ids` in the order they were POSTED and take the first row that is already confirmed,
+    else the first row. The web helper (`mergeSurvivor`) mirrors exactly this so the
+    dialog can name the row that will go before anything is posted - and this table is
+    what keeps the two from drifting: with `canonical_name` left blank the surviving
+    spelling IS the target's, so both "which row survived" and "which name won" are
+    readable off one answer.
+
+    Mutation: prefer the last confirmed row, or the first row regardless of status, and
+    two of these four cases flip.
+    """
+    spellings = (KESTREL, "Kestrel Workshop")
+    with Session(engine) as session:
+        for index, status in enumerate((first_status, second_status)):
+            session.add(models.VocabularyMaker(
+                name=spellings[index], canonical_name=spellings[index], status=status,
+                evidence_json="[]", witness_rows=1,
+            ))
+        session.commit()
+    ids = [_row_id("maker", spelling) for spelling in spellings]
+
+    _decide({"action": "merge", "kind": "maker", "ids": ids})
+
+    with Session(engine) as session:
+        rows = vocabulary_service.list_rows(session)["makers"]
+    assert len(rows) == 1
+    row = rows[0]
+    survivor, loser = spellings[survivor_index], spellings[1 - survivor_index]
+    assert row["id"] == ids[survivor_index], f"{survivor} is the survivor"
+    assert row["canonical_name"] == survivor, "a blank canonical defaults to the target's"
+    assert row["aliases"] == [loser], "and the loser's spelling still names it"
+    assert row["status"] == "confirmed"
+
+
+def test_the_pairs_panel_never_offers_a_suggested_vs_confirmed_twin() -> None:
+    """AC-9: only `suggested` rows take part, so the per-row Merge door is the only way.
+
+    Two spellings the pair engine WOULD ask about - `Moth Studio` and `MOTH Studios` -
+    and the same two rows once one of them is confirmed: `proposals()` drops every row
+    whose status is not `suggested`, so the pair panel can never offer a
+    suggested-vs-confirmed twin, which is why the per-row Merge door is the only route
+    for it. The first half of the test is the control that proves the seed is live: with
+    both rows still suggested the pair IS proposed.
+
+    Mutation: let a confirmed row into the pair walk and the queue asks the operator a
+    question they already answered - and the row they answered it on is one Accept could
+    then merge away.
+    """
+    with Session(engine) as session:
+        for spelling in ("Moth Studio", MOTH):
+            session.add(models.VocabularyMaker(
+                name=spelling, canonical_name=spelling, status="suggested",
+                evidence_json="[]", witness_rows=3,
+            ))
+        session.commit()
+
+    with Session(engine) as session:
+        pairs = vocabulary_service.proposals(session)["pairs"]
+    assert len(pairs) == 1, "the seed is live: two suggested spellings are proposed"
+    assert set(pairs[0]["names"]) == {"Moth Studio", MOTH}
+
+    _decide({"action": "confirm", "kind": "maker", "ids": [_row_id("maker", MOTH)]})
+
+    with Session(engine) as session:
+        assert vocabulary_service.proposals(session)["pairs"] == []
 
 
 # --- cached-only suggestion input (Mf-hjl5) ----------------------------------

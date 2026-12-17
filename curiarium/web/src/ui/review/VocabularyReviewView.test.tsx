@@ -928,3 +928,531 @@ describe("VocabularyReviewView: the rebuild door", () => {
     expect(screen.getAllByRole("button", { name: "Find makers and systems" })).toHaveLength(1);
   });
 });
+
+describe("VocabularyReviewView: merging from the row kebab", () => {
+  function mergeRow(
+    id: number,
+    canonical: string,
+    status: VocabularyRow["status"],
+    witnessRows: number,
+    aliases: string[] = [],
+  ): VocabularyRow {
+    return makeRow({
+      id,
+      name: canonical,
+      canonical_name: canonical,
+      aliases,
+      status,
+      witness_rows: witnessRows,
+    });
+  }
+
+  function listWith(makers: VocabularyRow[]): VocabularyList {
+    return {
+      ...LIST,
+      makers,
+      systems: [],
+      counts: counts(makers.length, 0, 0),
+      totals: { makers: makers.length, systems: 0 },
+      kind_counts: { maker: counts(makers.length, 0, 0), system: counts() },
+    };
+  }
+
+  /** Route the merge picker's reads by status: confirmed first, then suggested. */
+  function mergeRead(
+    confirmed: VocabularyRow[],
+    suggested: VocabularyRow[],
+    opts?: { totals?: { confirmed: number; suggested: number } },
+  ): void {
+    vocabularyApi.fetchVocabulary.mockImplementation(
+      async (query: { status?: string; offset?: number; limit?: number }) => {
+        const status = query.status ?? "suggested";
+        const rows = status === "confirmed" ? confirmed : status === "suggested" ? suggested : [];
+        const offset = query.offset ?? 0;
+        const limit = query.limit ?? 100;
+        const page = rows.slice(offset, offset + limit);
+        const total =
+          opts?.totals === undefined
+            ? rows.length
+            : status === "confirmed"
+              ? opts.totals.confirmed
+              : opts.totals.suggested;
+        return {
+          ...listWith(page),
+          totals: { makers: total, systems: 0 },
+          offset,
+          limit,
+        };
+      },
+    );
+  }
+
+  function openMerge(name: string): HTMLInputElement {
+    const menu = openRowMenu(name);
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Merge" }));
+    return screen.getByLabelText("Merge into") as HTMLInputElement;
+  }
+
+  function saveButton(): HTMLButtonElement {
+    return screen.getByRole("button", { name: "Save merge" }) as HTMLButtonElement;
+  }
+
+  it("opens an empty picker with Save disabled until a target is chosen", async () => {
+    mergeRead([mergeRow(2, "Kestrel Works", "confirmed", 1)], []);
+    renderView();
+
+    const field = openMerge("Grimhollow Forge");
+
+    // The field starts EMPTY: a row is never prefilled with its own name.
+    expect(field.value).toBe("");
+    const save = saveButton();
+    await waitFor(() => expect(save.title).toBe("Choose a name to merge into."));
+    expect(save.disabled).toBe(true);
+    expect(save.className).not.toContain("btn-primary");
+    await waitFor(() =>
+      expect(document.querySelector("[data-vocabulary-merge-listing]")?.textContent).toBe(
+        "Listing 1 of 1 names.",
+      ),
+    );
+  });
+
+  it("lists the other names of the same kind, dropping the source and rejected rows", async () => {
+    mergeRead(
+      [mergeRow(2, "Kestrel Works", "confirmed", 1)],
+      [
+        mergeRow(1, "Grimhollow Forge", "suggested", 2),
+        mergeRow(3, "Moth Studio", "suggested", 1),
+        mergeRow(4, "Rejected Name", "rejected", 0),
+      ],
+    );
+    renderView();
+
+    openMerge("Grimhollow Forge");
+
+    const listbox = await screen.findByRole("listbox", { name: "Names to merge into" });
+    expect(within(listbox).getByRole("option", { name: "Kestrel Works" })).toBeTruthy();
+    expect(within(listbox).getByRole("option", { name: "Moth Studio" })).toBeTruthy();
+    expect(within(listbox).queryByRole("option", { name: "Rejected Name" })).toBeNull();
+    expect(within(listbox).queryByRole("option", { name: "Grimhollow Forge" })).toBeNull();
+    expect(saveButton().disabled).toBe(true);
+  });
+
+  it("resolves a typed canonical name and posts the merge on Save", async () => {
+    const state = makeState();
+    mergeRead([mergeRow(2, "Kestrel Works", "confirmed", 2)], []);
+    renderView(state);
+
+    const field = openMerge("Grimhollow Forge");
+    await screen.findByRole("option", { name: "Kestrel Works" });
+    fireEvent.change(field, { target: { value: "Kestrel Works" } });
+
+    expect(document.querySelector("[data-vocabulary-merge-outcome]")?.textContent).toContain(
+      '"Kestrel Works" survives; "Grimhollow Forge" merges into it.',
+    );
+    expect(saveButton().disabled).toBe(false);
+    fireEvent.click(saveButton());
+
+    expect(state.decide).toHaveBeenCalledWith({
+      action: "merge",
+      kind: "maker",
+      ids: [1, 2],
+      canonical_name: "Kestrel Works",
+    });
+  });
+
+  it("resolves a typed alias to the owning row and posts the same merge", async () => {
+    const state = makeState();
+    mergeRead([mergeRow(2, "Kestrel Works", "confirmed", 2, ["Kestrel"])], []);
+    renderView(state);
+
+    const field = openMerge("Grimhollow Forge");
+    await screen.findByRole("option", { name: "Kestrel Works" });
+    fireEvent.change(field, { target: { value: "kestrel" } });
+
+    expect(document.querySelector("[data-vocabulary-merge-outcome]")).toBeTruthy();
+    fireEvent.click(saveButton());
+
+    expect(state.decide).toHaveBeenCalledWith({
+      action: "merge",
+      kind: "maker",
+      ids: [1, 2],
+      canonical_name: "Kestrel Works",
+    });
+  });
+
+  it("fills the field from a clicked listbox option and resolves it", async () => {
+    mergeRead([mergeRow(2, "Kestrel Works", "confirmed", 2)], []);
+    renderView();
+
+    const field = openMerge("Grimhollow Forge");
+    const option = await screen.findByRole("option", { name: "Kestrel Works" });
+    fireEvent.click(option);
+
+    expect(field.value).toBe("Kestrel Works");
+    expect(document.querySelector("[data-vocabulary-merge-outcome]")?.textContent).toContain(
+      '"Kestrel Works" survives',
+    );
+    expect(saveButton().disabled).toBe(false);
+  });
+
+  it("picks the active option with the keyboard while focus stays in the field", async () => {
+    mergeRead(
+      [mergeRow(2, "Kestrel Works", "confirmed", 2)],
+      [mergeRow(3, "Moth Studio", "suggested", 1)],
+    );
+    renderView();
+
+    const field = openMerge("Grimhollow Forge");
+    await screen.findByRole("option", { name: "Kestrel Works" });
+    field.focus();
+    fireEvent.keyDown(field, { key: "ArrowDown" });
+    expect(field.getAttribute("aria-activedescendant")).toBeTruthy();
+    fireEvent.keyDown(field, { key: "Enter" });
+
+    expect(field.value).toBe("Kestrel Works");
+    expect(document.activeElement).toBe(field);
+    expect(saveButton().disabled).toBe(false);
+  });
+
+  it("refuses the row's own name and says why without calling it unknown", async () => {
+    const state = makeState();
+    mergeRead([mergeRow(2, "Kestrel Works", "confirmed", 2)], []);
+    renderView(state);
+
+    const field = openMerge("Grimhollow Forge");
+    await screen.findByRole("option", { name: "Kestrel Works" });
+    fireEvent.change(field, { target: { value: "Grimhollow Forge" } });
+
+    expect(document.querySelector("[data-vocabulary-merge-own]")?.textContent).toBe(
+      "Choose a different name: a row cannot merge into itself.",
+    );
+    expect(document.querySelector("[data-vocabulary-merge-unknown]")).toBeNull();
+    const save = saveButton();
+    expect(save.disabled).toBe(true);
+    expect(save.title).toBe("Choose a different name: a row cannot merge into itself.");
+    fireEvent.click(save);
+    expect(state.decide).not.toHaveBeenCalled();
+  });
+
+  it("refuses the row's own alias and says why without calling it unknown", async () => {
+    const state = makeState({
+      list: listWith([mergeRow(1, "Grimhollow Forge", "suggested", 2, ["Grimhollow"])]),
+    });
+    mergeRead([mergeRow(2, "Kestrel Works", "confirmed", 2)], []);
+    renderView(state);
+
+    fireEvent.click(screen.getByRole("button", { name: "More actions for Grimhollow Forge" }));
+    const menu = screen.getByRole("menu", { name: "More actions for Grimhollow Forge" });
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Merge" }));
+    const field = screen.getByLabelText("Merge into") as HTMLInputElement;
+    await screen.findByRole("option", { name: "Kestrel Works" });
+    fireEvent.change(field, { target: { value: "grimhollow" } });
+
+    expect(document.querySelector("[data-vocabulary-merge-own]")?.textContent).toBe(
+      "Choose a different name: a row cannot merge into itself.",
+    );
+    expect(document.querySelector("[data-vocabulary-merge-unknown]")).toBeNull();
+    const save = saveButton();
+    expect(save.disabled).toBe(true);
+    expect(save.title).toBe("Choose a different name: a row cannot merge into itself.");
+    fireEvent.click(save);
+    expect(state.decide).not.toHaveBeenCalled();
+  });
+
+  it("reads confirmed then suggested names, and pages a full first page at offset 500", async () => {
+    const confirmed = Array.from({ length: 500 }, (_, index) =>
+      mergeRow(1000 + index, `Confirmed ${index}`, "confirmed", 1),
+    );
+    vocabularyApi.fetchVocabulary.mockImplementation(
+      async (query: { status?: string; offset?: number; limit?: number }) => {
+        const offset = query.offset ?? 0;
+        if (query.status === "confirmed") {
+          const page =
+            offset === 0 ? confirmed : [mergeRow(2000, "Last Confirmed", "confirmed", 1)];
+          return {
+            ...listWith(page),
+            totals: { makers: 501, systems: 0 },
+            offset,
+            limit: query.limit ?? 100,
+          };
+        }
+        return {
+          ...listWith([]),
+          totals: { makers: 0, systems: 0 },
+          offset,
+          limit: query.limit ?? 100,
+        };
+      },
+    );
+    renderView();
+
+    openMerge("Grimhollow Forge");
+
+    await waitFor(() =>
+      expect(document.querySelector("[data-vocabulary-merge-listing]")).toBeTruthy(),
+    );
+    const queries = vocabularyApi.fetchVocabulary.mock.calls.map(call => call[0]);
+    expect(queries).toEqual([
+      { kind: "maker", status: "confirmed", order: "name", limit: 500, offset: 0 },
+      { kind: "maker", status: "confirmed", order: "name", limit: 500, offset: 500 },
+      { kind: "maker", status: "suggested", order: "name", limit: 500, offset: 0 },
+    ]);
+  });
+
+  it("treats an unknown typed name as unknown and never tells the operator to add it", async () => {
+    const state = makeState();
+    mergeRead([mergeRow(2, "Kestrel Works", "confirmed", 2)], [], {
+      totals: { confirmed: 4, suggested: 8 },
+    });
+    renderView(state);
+
+    const field = openMerge("Grimhollow Forge");
+    await screen.findByRole("option", { name: "Kestrel Works" });
+    fireEvent.change(field, { target: { value: "Totally Unknown" } });
+
+    const sentence = document.querySelector("[data-vocabulary-merge-unknown]");
+    expect(sentence?.textContent).toBe(
+      'No name "Totally Unknown" among the 1 name listed here; the library has 12 names of this kind. ' +
+        "Check the spelling, or use Rename to change this row's name instead.",
+    );
+    expect(sentence?.textContent ?? "").not.toMatch(/add it/i);
+    const save = saveButton();
+    expect(save.disabled).toBe(true);
+    expect(save.title).toBe('No name "Totally Unknown" to merge into.');
+    fireEvent.click(save);
+    expect(state.decide).not.toHaveBeenCalled();
+  });
+
+  it("treats a name that exists only as a rejected row as unknown", async () => {
+    const state = makeState();
+    mergeRead([], [mergeRow(4, "Rejected Name", "rejected", 0)]);
+    renderView(state);
+
+    const field = openMerge("Grimhollow Forge");
+    await waitFor(() =>
+      expect(document.querySelector("[data-vocabulary-merge-listing]")).toBeTruthy(),
+    );
+    expect(screen.queryByRole("option", { name: "Rejected Name" })).toBeNull();
+    fireEvent.change(field, { target: { value: "Rejected Name" } });
+
+    expect(document.querySelector("[data-vocabulary-merge-unknown]")).toBeTruthy();
+    expect(saveButton().disabled).toBe(true);
+    fireEvent.click(saveButton());
+    expect(state.decide).not.toHaveBeenCalled();
+  });
+
+  it("renders the rarer-spelling note but keeps Save enabled for the live 50-vs-1 merge", async () => {
+    const source = mergeRow(1, "CA 3D Studios", "suggested", 50);
+    const target = mergeRow(2, "CA3d Studios", "confirmed", 1);
+    const state = makeState({ list: listWith([source, target]) });
+    mergeRead([target], [source]);
+    renderView(state);
+
+    const field = openMerge("CA 3D Studios");
+    await screen.findByRole("option", { name: "CA3d Studios" });
+    fireEvent.change(field, { target: { value: "CA3d Studios" } });
+
+    const note = document.querySelector("[data-vocabulary-merge-note]");
+    expect(note?.textContent).toBe(
+      "Note: this keeps the row with fewer rows behind it - 1 against 50.",
+    );
+    expect(saveButton().disabled).toBe(false);
+    fireEvent.click(saveButton());
+
+    expect(state.decide).toHaveBeenCalledWith({
+      action: "merge",
+      kind: "maker",
+      ids: [1, 2],
+      canonical_name: "CA3d Studios",
+    });
+  });
+
+  it("says the confirmed source survives and is renamed when merged into a suggested spelling", async () => {
+    const source = mergeRow(1, "CA3d Studios", "confirmed", 1);
+    const target = mergeRow(2, "CA 3D Studios", "suggested", 50);
+    const state = makeState({ list: listWith([source, target]) });
+    mergeRead([source], [target]);
+    renderView(state);
+
+    const field = openMerge("CA3d Studios");
+    await screen.findByRole("option", { name: "CA 3D Studios" });
+    fireEvent.change(field, { target: { value: "CA 3D Studios" } });
+
+    expect(document.querySelector("[data-vocabulary-merge-outcome]")?.textContent).toContain(
+      '"CA3d Studios" survives and is renamed to "CA 3D Studios".',
+    );
+    expect(saveButton().disabled).toBe(false);
+    fireEvent.click(saveButton());
+
+    expect(state.decide).toHaveBeenCalledWith({
+      action: "merge",
+      kind: "maker",
+      ids: [1, 2],
+      canonical_name: "CA 3D Studios",
+    });
+  });
+
+  it("re-reads the queue after a successful merge and shows the surviving row", async () => {
+    const source = mergeRow(1, "CA 3D Studios", "suggested", 50);
+    const target = mergeRow(2, "CA3d Studios", "confirmed", 1);
+    const merged = mergeRow(2, "CA3d Studios", "confirmed", 1, ["CA 3D Studios"]);
+    const posts: unknown[] = [];
+    let mergedNow = false;
+
+    vocabularyApi.fetchVocabulary.mockImplementation(async (query: { status?: string }) => {
+      const status = query.status ?? "suggested";
+      if (status === "confirmed") return listWith([target]);
+      if (status === "suggested") return listWith(mergedNow ? [merged] : [source]);
+      return listWith([]);
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes("/curator/vocabulary/decision")) {
+          posts.push(JSON.parse(String(init?.body ?? "{}")));
+          mergedNow = true;
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ batch: "batch-1", changed: [] }),
+            text: async (): Promise<string> => "",
+            headers: new Headers(),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ revision: "r1", pairs: [] }),
+          text: async (): Promise<string> => "",
+          headers: new Headers(),
+        };
+      }),
+    );
+
+    render(<VocabularyReviewView canContribute />);
+
+    await screen.findByRole("button", { name: "More actions for CA 3D Studios" });
+    const field = openMerge("CA 3D Studios");
+    await screen.findByRole("option", { name: "CA3d Studios" });
+    fireEvent.change(field, { target: { value: "CA3d Studios" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save merge" }));
+
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toEqual({
+      action: "merge",
+      kind: "maker",
+      ids: [1, 2],
+      canonical_name: "CA3d Studios",
+    });
+    await waitFor(() =>
+      expect(document.querySelector('[data-vocabulary-form="merge"]')).toBeNull(),
+    );
+    await waitFor(() => expect(screen.getByText("CA3d Studios (2 spellings)")).toBeTruthy());
+  });
+
+  it("keeps the merge form open and shows the server's refusal", async () => {
+    const source = mergeRow(1, "CA 3D Studios", "suggested", 50);
+    const target = mergeRow(2, "CA3d Studios", "confirmed", 1);
+
+    vocabularyApi.fetchVocabulary.mockImplementation(async (query: { status?: string }) => {
+      const status = query.status ?? "suggested";
+      if (status === "confirmed") return listWith([target]);
+      if (status === "suggested") return listWith([source]);
+      return listWith([]);
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/curator/vocabulary/decision")) {
+          const body = JSON.stringify({ detail: "merge needs at least two rows" });
+          return {
+            ok: false,
+            status: 422,
+            json: async () => ({ detail: "merge needs at least two rows" }),
+            text: async (): Promise<string> => body,
+            headers: new Headers(),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ revision: "r1", pairs: [] }),
+          text: async (): Promise<string> => "",
+          headers: new Headers(),
+        };
+      }),
+    );
+
+    render(<VocabularyReviewView canContribute />);
+
+    await screen.findByRole("button", { name: "More actions for CA 3D Studios" });
+    const field = openMerge("CA 3D Studios");
+    await screen.findByRole("option", { name: "CA3d Studios" });
+    fireEvent.change(field, { target: { value: "CA3d Studios" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save merge" }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toContain("merge needs at least two rows"),
+    );
+    expect(document.querySelector('[data-vocabulary-form="merge"]')).toBeTruthy();
+  });
+
+  it("shows a failed candidate read with a Try again button and a disabled Save", async () => {
+    const state = makeState();
+    vocabularyApi.fetchVocabulary.mockRejectedValue(new Error("The names could not be read."));
+    renderView(state);
+
+    openMerge("Grimhollow Forge");
+
+    await waitFor(() =>
+      expect(document.querySelector(".review-notice")?.textContent).toBe(
+        "The names could not be read.",
+      ),
+    );
+    const save = saveButton();
+    expect(save.disabled).toBe(true);
+    expect(save.title).toBe("The names could not be read.");
+    fireEvent.click(save);
+    expect(state.decide).not.toHaveBeenCalled();
+
+    const callsBefore = vocabularyApi.fetchVocabulary.mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(vocabularyApi.fetchVocabulary.mock.calls.length).toBeGreaterThan(callsBefore),
+    );
+  });
+
+  it("shows the suggested-as hint only on a suggested row whose name differs", () => {
+    const list: VocabularyList = {
+      ...LIST,
+      makers: [
+        makeRow({
+          id: 1,
+          name: "lowercase maker",
+          canonical_name: "Lowercase Maker",
+          status: "confirmed",
+        }),
+        makeRow({
+          id: 2,
+          name: "suggested lower",
+          canonical_name: "Suggested Lower",
+          status: "suggested",
+        }),
+      ],
+      totals: { makers: 2, systems: 0 },
+    };
+    renderView(makeState({ list }));
+
+    const confirmedRow = document.querySelector('[data-vocabulary-row="1"]') as HTMLElement;
+    expect(within(confirmedRow).queryByText(/suggested as/)).toBeNull();
+
+    const suggestedRow = document.querySelector('[data-vocabulary-row="2"]') as HTMLElement;
+    expect(
+      within(suggestedRow).getByText("(suggested as suggested lower)"),
+    ).toBeTruthy();
+  });
+});

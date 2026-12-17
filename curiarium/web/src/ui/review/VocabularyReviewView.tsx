@@ -19,6 +19,7 @@ import Panel from "../primitives/Panel";
 import Segmented, { type SegmentedOption } from "../primitives/Segmented";
 import ReviewQueueView from "./ReviewQueueView";
 import VocabularyBulkBar from "./VocabularyBulkBar";
+import VocabularyMergeForm from "./VocabularyMergeForm";
 import VocabularyProposals from "./VocabularyProposals";
 import { describeQueueCount } from "./useReviewCounts";
 import { VOCABULARY_PAGE_SIZE, useVocabulary, type VocabularyState } from "./useVocabulary";
@@ -299,7 +300,6 @@ function VocabularyQueueBody({
   const [selected, setSelected] = React.useState<number[]>([]);
   const [editing, setEditing] = React.useState<Editing | null>(null);
   const [renameValue, setRenameValue] = React.useState("");
-  const [mergeValue, setMergeValue] = React.useState("");
   const [splitValue, setSplitValue] = React.useState("");
   const [addOpen, setAddOpen] = React.useState(false);
   const [addName, setAddName] = React.useState("");
@@ -378,8 +378,9 @@ function VocabularyQueueBody({
 
   const startEditing = (row: VocabularyRow, mode: Editing["mode"]): void => {
     setEditing({ id: row.id, mode });
+    // Merge is NOT seeded with the row's own name: a row is never its own merge
+    // target, so the picker starts empty and the operator names a different row.
     if (mode === "rename") setRenameValue(row.canonical_name);
-    if (mode === "merge") setMergeValue(row.canonical_name);
     if (mode === "split") setSplitValue(row.aliases.length > 0 ? row.aliases.join(", ") : "");
   };
 
@@ -406,10 +407,15 @@ function VocabularyQueueBody({
     if (name === "") return;
     void decide({ action: "rename", kind, id: row.id, canonical_name: name });
   };
-  const submitMerge = (row: VocabularyRow): void => {
-    const name = mergeValue.trim();
-    if (name === "") return;
-    void decide({ action: "merge", kind, ids: [row.id], canonical_name: name });
+  // The picker resolved a real target row, so the decision names both ids in
+  // source-then-target order and posts the target's own spelling as canonical.
+  const mergeInto = (row: VocabularyRow, target: VocabularyRow): void => {
+    void decide({
+      action: "merge",
+      kind,
+      ids: [row.id, target.id],
+      canonical_name: target.canonical_name,
+    });
   };
   const submitSplit = (row: VocabularyRow): void => {
     const names = splitValue
@@ -555,7 +561,9 @@ function VocabularyQueueBody({
                   <div className="flex flex-col gap-0.5">
                     <span className="n" title={row.canonical_name}>
                       {spellingSentence(row)}
-                      {row.canonical_name !== row.name && (
+                      {/* Only a SUGGESTED row's stored name is a suggestion; a
+                          confirmed row's spelling is the operator's own choice. */}
+                      {row.status === "suggested" && row.canonical_name !== row.name && (
                         <span className="opacity-70"> (suggested as {row.name})</span>
                       )}
                     </span>
@@ -608,43 +616,46 @@ function VocabularyQueueBody({
                 <tr data-vocabulary-form={editing.mode}>
                   <td colSpan={canContribute ? 7 : 5}>
                     <Panel gap={2}>
-                      {editing.mode === "rename" && (
-                        <Field
-                          label="Canonical name"
-                          value={renameValue}
-                          onChange={event => setRenameValue(event.target.value)}
+                      {editing.mode === "merge" ? (
+                        <VocabularyMergeForm
+                          row={row}
+                          busy={state.busy}
+                          onMerge={target => mergeInto(row, target)}
+                          onCancel={closeEditing}
                         />
+                      ) : (
+                        <>
+                          {editing.mode === "rename" && (
+                            <Field
+                              label="Canonical name"
+                              value={renameValue}
+                              onChange={event => setRenameValue(event.target.value)}
+                            />
+                          )}
+                          {editing.mode === "split" && (
+                            <Field
+                              label="Names, comma separated"
+                              value={splitValue}
+                              onChange={event => setSplitValue(event.target.value)}
+                            />
+                          )}
+                          <div className="flex flex-wrap gap-2">
+                            <Button
+                              size="sm"
+                              variant="primary"
+                              onClick={() => {
+                                if (editing.mode === "rename") submitRename(row);
+                                else submitSplit(row);
+                              }}
+                            >
+                              Save {editing.mode}
+                            </Button>
+                            <Button size="sm" variant="ghost" onClick={closeEditing}>
+                              Cancel
+                            </Button>
+                          </div>
+                        </>
                       )}
-                      {editing.mode === "merge" && (
-                        <Field
-                          label="Canonical name for the merge"
-                          value={mergeValue}
-                          onChange={event => setMergeValue(event.target.value)}
-                        />
-                      )}
-                      {editing.mode === "split" && (
-                        <Field
-                          label="Names, comma separated"
-                          value={splitValue}
-                          onChange={event => setSplitValue(event.target.value)}
-                        />
-                      )}
-                      <div className="flex flex-wrap gap-2">
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          onClick={() => {
-                            if (editing.mode === "rename") submitRename(row);
-                            else if (editing.mode === "merge") submitMerge(row);
-                            else submitSplit(row);
-                          }}
-                        >
-                          Save {editing.mode}
-                        </Button>
-                        <Button size="sm" variant="ghost" onClick={closeEditing}>
-                          Cancel
-                        </Button>
-                      </div>
                     </Panel>
                   </td>
                 </tr>

@@ -5,8 +5,11 @@ import type {
   VocabularyList,
   VocabularyRow,
   VocabularySignpost,
+  VocabularyStatus,
 } from "../../lib/api/vocabulary";
 import {
+  MERGE_OWN_NAME_REASON,
+  MERGE_SHOWN_LIMIT,
   bulkSummary,
   evidenceKindSentence,
   evidenceSentence,
@@ -14,7 +17,18 @@ import {
   groupByStatus,
   impactMeasuredSentence,
   impactSentence,
+  mergeAbsorbed,
+  mergeAliases,
+  mergeCandidates,
+  mergeFiltered,
+  mergeListingSentence,
+  mergeOutcome,
+  mergeOwnName,
+  mergeSaveReason,
+  mergeShownNote,
+  mergeSurvivor,
   rangeLine,
+  resolveMergeTarget,
   selectAll,
   signpostHint,
   spellingCount,
@@ -22,6 +36,7 @@ import {
   staleNotice,
   staleReasonWords,
   toggle,
+  unknownTargetSentence,
   visibleRows,
 } from "./vocabularyRows";
 
@@ -615,5 +630,366 @@ describe("impactMeasuredSentence", () => {
 
     expect(impactMeasuredSentence(row)).toContain("Last measured ");
     expect(impactMeasuredSentence(row)).toContain("not current");
+  });
+});
+
+function mergeRow(
+  id: number,
+  canonical: string,
+  status: VocabularyStatus,
+  witnessRows: number,
+  aliases: string[] = [],
+): VocabularyRow {
+  return makeRow({
+    id,
+    name: canonical,
+    canonical_name: canonical,
+    aliases,
+    status,
+    witness_rows: witnessRows,
+  });
+}
+
+describe("mergeCandidates", () => {
+  const source = mergeRow(1, "CA 3D Studios", "suggested", 50);
+
+  it("drops the source row and every rejected row", () => {
+    const rows = [
+      mergeRow(2, "CA3d Studios", "confirmed", 1),
+      source,
+      mergeRow(3, "Rejected Name", "rejected", 0),
+      mergeRow(4, "Another Suggestion", "suggested", 2),
+    ];
+
+    expect(mergeCandidates(rows, source).map(row => row.id)).toEqual([2, 4]);
+  });
+
+  it("keeps the confirmed-then-suggested order the reads served", () => {
+    const rows = [
+      mergeRow(2, "Confirmed One", "confirmed", 1),
+      mergeRow(3, "Confirmed Two", "confirmed", 1),
+      mergeRow(4, "Suggested One", "suggested", 1),
+    ];
+
+    expect(mergeCandidates(rows, source).map(row => row.status)).toEqual([
+      "confirmed",
+      "confirmed",
+      "suggested",
+    ]);
+  });
+});
+
+describe("mergeOwnName", () => {
+  const source = mergeRow(1, "Moth Studio", "suggested", 1, ["Moth Alias"]);
+
+  it.each<[string, string, boolean]>([
+    ["its own canonical name", "Moth Studio", true],
+    ["its own canonical name in another case", "moth studio", true],
+    ["its own canonical name with surrounding space", "  Moth Studio  ", true],
+    ["one of its own aliases case-insensitively", "moth alias", true],
+    ["another row's name", "Kestrel Works", false],
+    ["an empty value", "", false],
+    ["a blank value", "   ", false],
+  ])("answers %s as %s", (_label, typed, expected) => {
+    expect(mergeOwnName(source, typed)).toBe(expected);
+  });
+});
+
+describe("mergeFiltered", () => {
+  const candidates = [
+    mergeRow(1, "CA3d Studios", "confirmed", 1),
+    mergeRow(2, "Moth Studio", "confirmed", 1, ["MOTH Studios"]),
+    mergeRow(3, "Kestrel Works", "suggested", 1),
+  ];
+
+  it("matches a canonical spelling case-insensitively", () => {
+    expect(mergeFiltered(candidates, "ca3d").map(row => row.id)).toEqual([1]);
+  });
+
+  it("matches an alias case-insensitively", () => {
+    expect(mergeFiltered(candidates, "moth studios").map(row => row.id)).toEqual([2]);
+  });
+
+  it("returns the whole list for an empty query", () => {
+    expect(mergeFiltered(candidates, "").map(row => row.id)).toEqual([1, 2, 3]);
+    expect(mergeFiltered(candidates, "   ").map(row => row.id)).toEqual([1, 2, 3]);
+  });
+});
+
+describe("resolveMergeTarget", () => {
+  const candidates = [
+    mergeRow(1, "Moth Studio", "confirmed", 1),
+    mergeRow(2, "MOTH Studios", "confirmed", 1, ["Moth Works"]),
+    mergeRow(3, "ca3d studios", "suggested", 1),
+  ];
+
+  it.each<[string, string, number | null]>([
+    ["exact canonical", "Moth Studio", 1],
+    ["exact alias", "Moth Works", 2],
+    ["case-insensitive canonical", "moth studios", 2],
+    ["case-insensitive alias", "moth works", 2],
+    ["whitespace trimmed", "  Moth Studio  ", 1],
+    ["no match", "Nothing Here", null],
+    ["empty", "", null],
+  ])("resolves a %s typed value", (_label, typed, expected) => {
+    expect(resolveMergeTarget(candidates, typed)?.id ?? null).toBe(expected);
+  });
+
+  it("prefers an exact spelling over an earlier case-insensitive coincidence", () => {
+    // The lowercase row comes first, but exactness wins: the exact passes run
+    // before the case-insensitive ones.
+    const rows = [
+      mergeRow(10, "moth studio", "confirmed", 1),
+      mergeRow(11, "Moth Studio", "confirmed", 1),
+    ];
+
+    expect(resolveMergeTarget(rows, "Moth Studio")?.id).toBe(11);
+  });
+
+  it("prefers an exact canonical over an exact alias on another row", () => {
+    const rows = [
+      mergeRow(10, "Other Name", "confirmed", 1, ["Moth Studio"]),
+      mergeRow(11, "Moth Studio", "confirmed", 1),
+    ];
+
+    expect(resolveMergeTarget(rows, "Moth Studio")?.id).toBe(11);
+  });
+});
+
+describe("mergeSurvivor and mergeAbsorbed", () => {
+  it.each<[string, VocabularyStatus, VocabularyStatus, number]>([
+    ["suggested into confirmed", "suggested", "confirmed", 2],
+    ["confirmed into suggested", "confirmed", "suggested", 1],
+    ["confirmed into confirmed", "confirmed", "confirmed", 1],
+    ["suggested into suggested", "suggested", "suggested", 1],
+  ])("keeps the server's survivor for %s", (_label, sourceStatus, targetStatus, expected) => {
+    const source = mergeRow(1, "CA3d Studios", sourceStatus, 1);
+    const target = mergeRow(2, "CA 3D Studios", targetStatus, 1);
+
+    const survivor = mergeSurvivor(source, target);
+    const absorbed = mergeAbsorbed(source, target);
+
+    expect(survivor.id).toBe(expected);
+    expect(absorbed.id).toBe(expected === 1 ? 2 : 1);
+  });
+});
+
+describe("mergeAliases", () => {
+  it("keeps the source spelling as an alias of the confirmed target", () => {
+    const source = mergeRow(1, "CA 3D Studios", "suggested", 50);
+    const target = mergeRow(2, "CA3d Studios", "confirmed", 1);
+
+    expect(mergeAliases(source, target)).toEqual(["CA 3D Studios"]);
+  });
+
+  it("carries both rows' existing aliases, sorted and de-duplicated", () => {
+    const source = mergeRow(1, "Moth Studio", "suggested", 1, ["Moth Studios"]);
+    const target = mergeRow(2, "MOTH Studios", "confirmed", 1, ["Moth Studio Co"]);
+
+    expect(mergeAliases(source, target)).toEqual([
+      "Moth Studio",
+      "Moth Studio Co",
+      "Moth Studios",
+    ]);
+  });
+});
+
+describe("mergeOutcome", () => {
+  it("words the live 50-vs-1 merge: the confirmed target survives and the note says so", () => {
+    const source = mergeRow(1, "CA 3D Studios", "suggested", 50);
+    const target = mergeRow(2, "CA3d Studios", "confirmed", 1);
+
+    expect(mergeOutcome(source, target)).toEqual([
+      '"CA3d Studios" survives; "CA 3D Studios" merges into it.',
+      '"CA 3D Studios" is kept as an alias, so the surviving row covers 2 spellings.',
+      "The survivor keeps its own count and evidence - 1 row carries this name - and the other row's 50 are not added.",
+      "Note: this keeps the row with fewer rows behind it - 1 against 50.",
+    ]);
+  });
+
+  it("words the reverse direction: the confirmed source survives and is renamed", () => {
+    const source = mergeRow(1, "CA3d Studios", "confirmed", 1);
+    const target = mergeRow(2, "CA 3D Studios", "suggested", 50);
+
+    expect(mergeOutcome(source, target)).toEqual([
+      '"CA3d Studios" survives and is renamed to "CA 3D Studios".',
+      '"CA3d Studios" is kept as an alias, so the surviving row covers 2 spellings.',
+      "The survivor keeps its own count and evidence - 1 row carries this name - and the other row's 50 are not added.",
+      "Note: this keeps the row with fewer rows behind it - 1 against 50.",
+    ]);
+  });
+
+  it("pluralises the survivor's count and numbers the covered spellings", () => {
+    const source = mergeRow(1, "CA 3D Studios", "suggested", 1, ["CA Three D"]);
+    const target = mergeRow(2, "CA3d Studios", "confirmed", 3, ["3D Co"]);
+
+    const sentences = mergeOutcome(source, target);
+
+    expect(sentences[1]).toBe(
+      '"CA 3D Studios" is kept as an alias, so the surviving row covers 4 spellings.',
+    );
+    expect(sentences[2]).toBe(
+      "The survivor keeps its own count and evidence - 3 rows carry this name - and the other row's 1 is not added.",
+    );
+  });
+
+  it("words a single survivor row as one row that carries the name", () => {
+    const source = mergeRow(1, "CA 3D Studios", "suggested", 5);
+    const target = mergeRow(2, "CA3d Studios", "confirmed", 1);
+
+    expect(mergeOutcome(source, target)[2]).toBe(
+      "The survivor keeps its own count and evidence - 1 row carries this name - and the other row's 5 are not added.",
+    );
+  });
+
+  it("words a single absorbed row as one row that is not added", () => {
+    const source = mergeRow(1, "CA 3D Studios", "suggested", 1);
+    const target = mergeRow(2, "CA3d Studios", "confirmed", 5);
+
+    expect(mergeOutcome(source, target)[2]).toBe(
+      "The survivor keeps its own count and evidence - 5 rows carry this name - and the other row's 1 is not added.",
+    );
+  });
+
+  it.each<[string, VocabularyStatus, VocabularyStatus, number, number, string | null]>([
+    [
+      "target survives, source larger",
+      "suggested",
+      "confirmed",
+      5,
+      2,
+      "Note: this keeps the row with fewer rows behind it - 2 against 5.",
+    ],
+    ["target survives, source smaller", "suggested", "confirmed", 1, 2, null],
+    ["target survives, equal", "suggested", "confirmed", 2, 2, null],
+    [
+      "source survives, target larger",
+      "confirmed",
+      "suggested",
+      2,
+      5,
+      "Note: this keeps the row with fewer rows behind it - 2 against 5.",
+    ],
+    ["source survives, target smaller", "confirmed", "suggested", 2, 1, null],
+    ["source survives, equal", "confirmed", "suggested", 2, 2, null],
+    [
+      "confirmed source, target larger",
+      "confirmed",
+      "confirmed",
+      2,
+      5,
+      "Note: this keeps the row with fewer rows behind it - 2 against 5.",
+    ],
+    ["confirmed source, target smaller", "confirmed", "confirmed", 2, 1, null],
+    ["confirmed source, equal", "confirmed", "confirmed", 2, 2, null],
+    [
+      "suggested source, target larger",
+      "suggested",
+      "suggested",
+      2,
+      5,
+      "Note: this keeps the row with fewer rows behind it - 2 against 5.",
+    ],
+    ["suggested source, target smaller", "suggested", "suggested", 2, 1, null],
+    ["suggested source, equal", "suggested", "suggested", 2, 2, null],
+  ])(
+    "adds the note only when the absorbed row has more witnesses (%s)",
+    (_label, sourceStatus, targetStatus, sourceWitness, targetWitness, note) => {
+      const source = mergeRow(1, "CA 3D Studios", sourceStatus, sourceWitness);
+      const target = mergeRow(2, "CA3d Studios", targetStatus, targetWitness);
+
+      const sentences = mergeOutcome(source, target);
+
+      if (note === null) {
+        expect(sentences).toHaveLength(3);
+        expect(sentences.some(sentence => sentence.startsWith("Note: "))).toBe(false);
+      } else {
+        expect(sentences).toHaveLength(4);
+        expect(sentences[3]).toBe(note);
+      }
+    },
+  );
+});
+
+describe("mergeSaveReason", () => {
+  const source = mergeRow(1, "Moth Studio", "suggested", 1, ["Moth Alias"]);
+  const candidates = [
+    mergeRow(2, "Moth Studios", "confirmed", 1),
+    mergeRow(3, "Kestrel Works", "confirmed", 1),
+  ];
+
+  it.each<[string, string, string | null]>([
+    ["an empty field", "", "Choose a name to merge into."],
+    ["whitespace only", "   ", "Choose a name to merge into."],
+    ["a resolvable name", "Kestrel Works", null],
+    ["the source's own canonical name", "Moth Studio", MERGE_OWN_NAME_REASON],
+    ["the source's own canonical name in another case", "moth studio", MERGE_OWN_NAME_REASON],
+    ["the source's own alias case-insensitively", "moth alias", MERGE_OWN_NAME_REASON],
+    ["an unknown name", "Nothing Here", 'No name "Nothing Here" to merge into.'],
+    ["an unknown name with surrounding space", "  Nothing Here  ", 'No name "Nothing Here" to merge into.'],
+  ])("gives the reason for %s", (_label, typed, expected) => {
+    expect(mergeSaveReason(source, candidates, typed)).toBe(expected);
+  });
+
+  it("refuses the own name with the shared reason, after a resolvable target wins", () => {
+    // A resolvable candidate always wins over the own-name refusal: the source is
+    // not in `candidates` in production, and a row whose name resolves is a target.
+    expect(mergeSaveReason(source, candidates, "Moth Studio")).toBe(MERGE_OWN_NAME_REASON);
+    expect(
+      mergeSaveReason(
+        source,
+        [...candidates, mergeRow(9, "Moth Studio", "confirmed", 1)],
+        "Moth Studio",
+      ),
+    ).toBeNull();
+  });
+});
+
+describe("unknownTargetSentence", () => {
+  it("says the typed name is unknown when the whole list was read", () => {
+    expect(unknownTargetSentence("  CA3d Studio  ", 12, 12)).toBe(
+      'No name "CA3d Studio" to merge into. Check the spelling, or use Rename to change this row\'s name instead.',
+    );
+  });
+
+  it("names the window when only part of the library was listed", () => {
+    expect(unknownTargetSentence("CA3d Studio", 50, 412)).toBe(
+      'No name "CA3d Studio" among the 50 names listed here; the library has 412 names of this kind. Check the spelling, or use Rename to change this row\'s name instead.',
+    );
+  });
+
+  it("pluralises the listed and total counts for exactly one name", () => {
+    expect(unknownTargetSentence("CA3d Studio", 1, 12)).toBe(
+      'No name "CA3d Studio" among the 1 name listed here; the library has 12 names of this kind. Check the spelling, or use Rename to change this row\'s name instead.',
+    );
+    expect(unknownTargetSentence("CA3d Studio", 0, 1)).toBe(
+      'No name "CA3d Studio" among the 0 names listed here; the library has 1 name of this kind. Check the spelling, or use Rename to change this row\'s name instead.',
+    );
+  });
+
+  it("never tells the operator to add the name first", () => {
+    // The server's `add` refuses any name that already exists as a canonical or an
+    // alias, of any status, so "add it first" promises an action that cannot succeed.
+    expect(unknownTargetSentence("Moth Studio", 3, 3)).not.toMatch(/add it/i);
+    expect(unknownTargetSentence("Moth Studio", 3, 10)).not.toMatch(/add it/i);
+  });
+});
+
+describe("mergeListingSentence", () => {
+  it("states the window the picker read", () => {
+    expect(mergeListingSentence(50, 412)).toBe("Listing 50 of 412 names.");
+  });
+});
+
+describe("mergeShownNote", () => {
+  it("says nothing while every match is rendered", () => {
+    expect(mergeShownNote(MERGE_SHOWN_LIMIT, MERGE_SHOWN_LIMIT)).toBeNull();
+    expect(mergeShownNote(MERGE_SHOWN_LIMIT, 12)).toBeNull();
+  });
+
+  it("names the cap and how to narrow the list", () => {
+    expect(mergeShownNote(MERGE_SHOWN_LIMIT, 120)).toBe(
+      "Showing the first 50 of 120 names; type more of the name to narrow the list.",
+    );
   });
 });
