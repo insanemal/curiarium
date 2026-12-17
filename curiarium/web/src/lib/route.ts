@@ -18,14 +18,20 @@ export type LibraryScope = "all" | "unfiled" | "folder";
  *  added without one. New keys are APPENDED, never inserted: `resolveQueue`
  *  falls back to the first visible row, and a key inserted earlier would move
  *  every role's default destination. (`ui/review/queues.ts` imports this type
- *  from here - the key set is part of the URL map.) */
+ *  from here - the key set is part of the URL map.)
+ *
+ *  `placement` is Projects to move and `adoptions` is Files not in their
+ *  project: the two review queues that read the placement and adopt censuses
+ *  the library already holds, appended last so no role's fallback moved. */
 export type ReviewQueueKey =
   | "bundles"
   | "imports"
   | "missing"
   | "trash"
   | "operations"
-  | "vocabulary";
+  | "vocabulary"
+  | "placement"
+  | "adoptions";
 
 /** The key set as data, so the parser can recognise a queue token without a
  *  second list to keep in step. Order is `QUEUES`' order. */
@@ -36,6 +42,8 @@ export const REVIEW_QUEUE_KEYS: readonly ReviewQueueKey[] = [
   "trash",
   "operations",
   "vocabulary",
+  "placement",
+  "adoptions",
 ];
 
 /**

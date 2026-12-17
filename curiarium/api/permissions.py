@@ -276,6 +276,10 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], str] = {
     ("POST", "/download/zip"): READ,
     ("GET", "/folders"): READ,
     ("GET", "/projects"): READ,
+    # A read of cached placement answers: rows and counts, nothing written and no folder walked.
+    ("GET", "/projects/placement"): READ,
+    # A read of the adopt census: one registered-index read plus three SELECTs, nothing probed on disk.
+    ("GET", "/projects/adoptions"): READ,
     # A report computed from disk on demand; it writes nothing, so a viewer reads it.
     ("GET", "/bundles/detect"): READ,
     # The Curator's engine triple, its budgets and its last pass cost/coverage: a

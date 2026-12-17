@@ -282,6 +282,17 @@ describe("countAwaitingText", () => {
     expect(countAwaitingText(0, "bundle")).toBe("0 bundles awaiting a decision");
     expect(countAwaitingText(12, "dismissal")).toBe("12 dismissals awaiting a decision");
   });
+
+  it("takes an explicit plural so a phrase pluralises its head noun", () => {
+    // "project to move" pluralises the HEAD; appending an "s" to the tail would
+    // read "project to moves".
+    expect(countAwaitingText(1, "project to move", "projects to move")).toBe(
+      "1 project to move awaiting a decision",
+    );
+    expect(countAwaitingText(12, "project to move", "projects to move")).toBe(
+      "12 projects to move awaiting a decision",
+    );
+  });
 });
 
 describe("importsBadgeCount (AC-8)", () => {
@@ -397,6 +408,31 @@ describe("describeQueueCount", () => {
     expect(describeQueueCount("operations", 3)).toBe("3 operations in flight");
     expect(describeQueueCount("operations", 3)).not.toBe("3 imports running");
   });
+
+  // Projects to move counts decisions outstanding, and says MOVE: "file" as a
+  // placement verb is the one word the queue never speaks.
+  it("words the placement count as projects to move", () => {
+    expect(describeQueueCount("placement", null)).toBe("Count unavailable");
+    expect(describeQueueCount("placement", 1)).toBe("1 project to move awaiting a decision");
+    expect(describeQueueCount("placement", 12)).toBe("12 projects to move awaiting a decision");
+  });
+
+  // Files not in their project counts the files an adopt would add: `file` is a
+  // NOUN here, so the count says "files to adopt".
+  it("words the adoptions count as files to adopt", () => {
+    expect(describeQueueCount("adoptions", null)).toBe("Count unavailable");
+    expect(describeQueueCount("adoptions", 1)).toBe("1 file to adopt awaiting a decision");
+    expect(describeQueueCount("adoptions", 12)).toBe("12 files to adopt awaiting a decision");
+  });
+
+  // Appended LAST: neither new key may borrow the imports wording, which states
+  // a fact for zero and would describe a different queue entirely.
+  it("never lets the two new keys fall through to the imports wording", () => {
+    expect(describeQueueCount("placement", 0)).not.toBe("No import currently running");
+    expect(describeQueueCount("adoptions", 0)).not.toBe("No import currently running");
+    expect(describeQueueCount("placement", 0)).toBe("0 projects to move awaiting a decision");
+    expect(describeQueueCount("adoptions", 0)).toBe("0 files to adopt awaiting a decision");
+  });
 });
 
 describe("missingBadgeCount (Mf-1tx3)", () => {
@@ -452,7 +488,16 @@ describe("useReviewCounts", () => {
 
     const initial = result.current;
     // Every count is exercised: the memo must depend on all four primitives.
-    expect(initial).toEqual({ bundles: 1, imports: 0, missing: 2, trash: 2, operations: null, vocabulary: null });
+    expect(initial).toEqual({
+      bundles: 1,
+      imports: 0,
+      missing: 2,
+      trash: 2,
+      operations: null,
+      vocabulary: null,
+      placement: null,
+      adoptions: null,
+    });
 
     // Fresh state objects with the same numbers must not churn the nav.
     rerender({
@@ -540,6 +585,42 @@ describe("useReviewCounts", () => {
 
     expect(result.current.operations).toBeNull();
   });
+
+  // The two new counts were appended with `= null` defaults so an older call
+  // site still compiles; the returned object still carries all eight keys.
+  it("defaults the two new counts to null and still returns all eight keys", () => {
+    const { result } = renderHook(() =>
+      useReviewCounts(makeState(null), importsState(), null, null, null, null),
+    );
+
+    expect(result.current.placement).toBeNull();
+    expect(result.current.adoptions).toBeNull();
+    expect(Object.keys(result.current).sort()).toEqual([
+      "adoptions",
+      "bundles",
+      "imports",
+      "missing",
+      "operations",
+      "placement",
+      "trash",
+      "vocabulary",
+    ]);
+  });
+
+  it("returns the placement and adoption counts the queues report", () => {
+    const { result, rerender } = renderHook(
+      ({ placement, adoptions }: { placement: number | null; adoptions: number | null }) =>
+        useReviewCounts(makeState(null), importsState(), null, null, null, null, placement, adoptions),
+      { initialProps: { placement: null as number | null, adoptions: null as number | null } },
+    );
+
+    expect(result.current.placement).toBeNull();
+    expect(result.current.adoptions).toBeNull();
+
+    rerender({ placement: 12, adoptions: 3 });
+    expect(result.current.placement).toBe(12);
+    expect(result.current.adoptions).toBe(3);
+  });
 });
 
 describe("tabCountText", () => {
@@ -551,6 +632,10 @@ describe("tabCountText", () => {
     expect(tabCountText("imports", 0)).toBe("0");
     expect(tabCountText("missing", 417)).toBe("417");
     expect(tabCountText("trash", 2)).toBe("2");
+    // The two appended queues count decisions too, so their pills are the bare
+    // number with no unit.
+    expect(tabCountText("placement", 5)).toBe("5");
+    expect(tabCountText("adoptions", 3)).toBe("3");
   });
 
   it("prints the unit on the one count that is not a decision count", () => {
@@ -564,7 +649,15 @@ describe("tabCountText", () => {
   it("keeps the en dash unknown, without a unit", () => {
     // "– in flight" would claim a count the queue has not read yet; the dash is
     // the whole answer.
-    for (const key of ["bundles", "imports", "missing", "trash", "operations"] as const) {
+    for (const key of [
+      "bundles",
+      "imports",
+      "missing",
+      "trash",
+      "operations",
+      "placement",
+      "adoptions",
+    ] as const) {
       expect(tabCountText(key, null)).toBe("\u2013");
     }
   });

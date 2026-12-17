@@ -10,6 +10,7 @@ import bundle_drift
 import bundle_service
 import project_create_service
 import project_service
+import review_queue_service
 import vocabulary_service
 from auth import AuthContext
 from db import engine
@@ -18,7 +19,9 @@ from permissions import require_contribute, require_read, require_write
 from routers.asset_helpers import apply_asset_filters, apply_asset_order, asset_page, require_asset_ids
 from routers.presenters import project_to_out, to_out
 from schemas import (
+    AdoptionQueueOut,
     AssetOut,
+    PlacementQueueOut,
     ProjectAssetsRequest,
     ProjectDriftOut,
     ProjectIn,
@@ -221,6 +224,49 @@ def project_bundle_drift(project_id: str, _: Optional[AuthContext] = Depends(req
         root_members=tree.get("root_members") or 0,
         truncated=bool(tree.get("truncated")),
     )
+
+
+@router.get("/projects/placement", response_model=PlacementQueueOut)
+def projects_placement(
+    project: Optional[str] = Query(
+        default=None, description="one project id: that root's queue instead of the whole library"
+    ),
+    _: Optional[AuthContext] = Depends(require_read),
+):
+    """REVIEW → Projects to move: what placement would move, from cached answers only.
+
+    A READ of the rows the Curator already holds, never a pass and never a walk: the
+    rows, the counts beside them and the blocked-by-an-unconfirmed-maker flag are
+    `placement_service`'s own answers, and the consent rule is the very function the
+    planner calls, so the queue and the `relocate` plan cannot disagree about whether
+    a maker still has to be confirmed. The plan makes the last checks itself (a
+    destination already taken, a folder inside another project, the move preflight),
+    so a row is a proposal the plan confirms, never a promise. The action a row opens
+    is the existing
+    `POST /operations/plan {"workflow":"relocate","params":{"paths":[...]}}`; this
+    route adds no workflow and nothing to the planner.
+
+    `?project=<id>` answers that project's root alone, and a marker naming no
+    walkable folder answers an empty queue with no placement read at all.
+    """
+    with Session(engine) as s:
+        return review_queue_service.placement_queue(s, project)
+
+
+@router.get("/projects/adoptions", response_model=AdoptionQueueOut)
+def projects_adoptions(_: Optional[AuthContext] = Depends(require_read)):
+    """REVIEW → Files not in their project: each project's adopt census.
+
+    One row per project whose adopt plan would add files, with the count that plan's
+    own `review.members` answers: the registered index under the marker's root, minus
+    the excluded groups, minus the member rules, minus the files the project already
+    holds. Four reads (five statements with the session read) for the whole library,
+    and no file opened, probed or stat'ed. The plan makes the last checks itself (a
+    scan in flight, a file on disk this library has not registered), so a row is the
+    plan's own count, not a promise that the adopt will run.
+    """
+    with Session(engine) as s:
+        return review_queue_service.adoption_queue(s)
 
 
 @router.post("/project/{project_id}/assets", response_model=ProjectMembersOut)

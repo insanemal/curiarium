@@ -29,7 +29,26 @@ vi.mock("../lib/api", () => ({
   refreshToken: vi.fn(),
 }));
 
-vi.mock("../lib/api/projects", () => ({ listProjects: listProjectsSpy }));
+vi.mock("../lib/api/projects", () => ({
+  listProjects: listProjectsSpy,
+  getPlacementQueue: vi.fn(async () => ({
+    rows: [],
+    counts: {
+      moves: 0,
+      blocked: 0,
+      decided: 0,
+      in_place: 0,
+      never_measured: 0,
+      not_candidate: 0,
+      unreadable: 0,
+    },
+    import_area: "",
+  })),
+  getAdoptionQueue: vi.fn(async () => ({
+    rows: [],
+    counts: { projects: 0, files: 0, unreadable: 0 },
+  })),
+}));
 
 vi.mock("../lib/api/settings", () => ({
   getImportRuns: vi.fn(async () => ({ runs: [], total: 0, limit: 1, offset: 0 })),

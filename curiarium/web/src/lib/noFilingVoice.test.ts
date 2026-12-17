@@ -72,6 +72,10 @@ const BANNED: readonly { phrase: string; pattern: RegExp }[] = [
   { phrase: "filed separately", pattern: /\bfiled separately\b/i },
   { phrase: "Filing cancelled", pattern: /\bfiling cancelled\b/i },
   { phrase: "Undo filing", pattern: /\bundo filing\b/i },
+  { phrase: "projects to file", pattern: /\bprojects to file\b/i },
+  { phrase: "to be filed", pattern: /\bto be filed\b/i },
+  { phrase: "file the project", pattern: /\bfile the project\b/i },
+  { phrase: "file it under", pattern: /\bfile it under\b/i },
 ];
 
 /**
@@ -156,12 +160,19 @@ describe("no filing voice in placement copy", () => {
     expect(scanLine('"each row filed separately"')).toEqual(["filed separately"]);
     expect(scanLine('"Filing cancelled. Nothing moved."')).toEqual(["Filing cancelled"]);
     expect(scanLine('undoLabel: "Undo filing"')).toEqual(["Undo filing"]);
+    expect(scanLine('"Projects to file"')).toEqual(["projects to file"]);
+    expect(scanLine('"this project is to be filed"')).toEqual(["to be filed"]);
+    expect(scanLine('"file the project under Arcane"')).toEqual(["file the project"]);
+    expect(scanLine('"file it under Arcane"')).toEqual(["file it under"]);
 
     // And what it must leave alone: the noun, the library scope, and the wire
     // token. `unfiled` is not `filed under`, and `file projects` in a sentence
     // is not `File projects` as the verb phrase the chip speaks.
     expect(scanLine('"Add files"')).toEqual([]);
+    expect(scanLine('"All files"')).toEqual([]);
     expect(scanLine('"171 files added"')).toEqual([]);
+    expect(scanLine("const fileCount = rows.length;")).toEqual([]);
+    expect(scanLine('label: "Files not in their project"')).toEqual([]);
     expect(scanLine("const scope = unfiled ? \"Unfiled\" : \"All files\";")).toEqual([]);
     expect(scanLine('action: "file-archive"')).toEqual([]);
     expect(scanLine('kind: "file"')).toEqual([]);

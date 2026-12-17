@@ -1,11 +1,12 @@
 import { Layers3 } from "lucide-react";
-import type { ReactElement } from "react";
+import { Fragment, type ReactElement } from "react";
 
 import { fileUrl, type Project } from "../../lib/api";
 import { sourceChipLabel } from "../../lib/provenance";
 import { useFileGrants } from "../../lib/useFileGrants";
 import LicenceChip from "../LicenceChip";
 import { PreviewThumb } from "../PreviewThumb";
+import Checkbox from "../primitives/Checkbox";
 import { NO_PROJECT_SYSTEMS, projectSystems, projectSystemsLabel } from "./projectsIndex";
 
 /** The card's own pill: the source host as plain text (no link inside a button). */
@@ -60,6 +61,12 @@ function noCover(className: string, iconClassName: string): ReactElement {
 type Props = {
   projects: readonly Project[];
   onOpenProject: (id: string) => void;
+  /** The ticked project ids. Absent reads as nothing ticked. */
+  selected?: ReadonlySet<string>;
+  /** Ticks one card. Absent means the grid offers no tick at all. */
+  onToggleSelect?: (id: string) => void;
+  /** The ids the host OFFERS a tick for. Absent means every card is on offer. */
+  selectable?: ReadonlySet<string>;
 };
 
 /**
@@ -73,63 +80,96 @@ type Props = {
  * every project's `description`, and a card that prints it says nothing about
  * the project while pushing the useful facts off the card.
  */
-export default function ProjectCardGrid({ projects, onOpenProject }: Props): ReactElement {
+export default function ProjectCardGrid({
+  projects,
+  onOpenProject,
+  selected,
+  onToggleSelect,
+  selectable,
+}: Props): ReactElement {
   useFileGrants(projects.map(project => project.cover_thumb_url));
+  // Aliased to a `const` so the tick's handler keeps the narrowing inside its
+  // closure.
+  const toggleCard = onToggleSelect;
+
+  /** One card as one `<button>`: the whole card opens the project. */
+  const renderCard = (project: Project): ReactElement => {
+    const systems = projectSystems(project);
+    return (
+      <button
+        type="button"
+        data-project-card={project.id}
+        aria-label={`Open project ${project.name}`}
+        onClick={() => onOpenProject(project.id)}
+        className="flex flex-col overflow-hidden rounded-lg border border-panel bg-panel-soft text-left transition-colors hover:bg-panel-strong"
+      >
+        <ProjectCover project={project} className="project-card-cover w-full object-cover" />
+        <span className="flex min-w-0 flex-col gap-1 p-3">
+          <span className="truncate font-medium">{project.name}</span>
+          <span className="text-xs opacity-70">
+            {project.asset_count} file{project.asset_count === 1 ? "" : "s"}
+          </span>
+          {project.creator && (
+            <span className="text-xs text-muted">By {project.creator}</span>
+          )}
+          {/* Provenance row: text only, because the whole card is one
+              button and an anchor inside it would be invalid HTML. */}
+          <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
+            <LicenceChip licence={project.licence} licenceUrl={project.licence_url} />
+            {project.source_url && (
+              <span data-source-chip="true" title={project.source_url} className={SOURCE_CHIP}>
+                <span className="truncate">{sourceChipLabel(project.source_url)}</span>
+              </span>
+            )}
+            {/* One chip per system, in the stored order, or the en dash
+                when the project holds none - never an empty gap, never
+                "0". Text and spans only, for the reason above. */}
+            <span
+              data-systems-chip="true"
+              title={projectSystemsLabel(project)}
+              className="flex min-w-0 flex-wrap items-center gap-1.5"
+            >
+              {systems.length === 0 ? (
+                <span className="text-subtle">{NO_PROJECT_SYSTEMS}</span>
+              ) : (
+                systems.map(system => (
+                  <span key={system} className={SYSTEM_CHIP}>
+                    {system}
+                  </span>
+                ))
+              )}
+            </span>
+          </span>
+        </span>
+      </button>
+    );
+  };
+
   return (
     <div
       className="grid gap-4"
       style={{ gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))" }}
     >
       {projects.map(project => {
-        const systems = projectSystems(project);
+        const card = renderCard(project);
+        if (toggleCard === undefined) {
+          // No tick asked for: the grid's DOM is exactly the card buttons.
+          return <Fragment key={project.id}>{card}</Fragment>;
+        }
+        // The card is ONE `<button>`, so the tick can never go inside it: a
+        // neutral shell holds the tick first and the unchanged card beside it.
         return (
-          <button
-            key={project.id}
-            type="button"
-            data-project-card={project.id}
-            aria-label={`Open project ${project.name}`}
-            onClick={() => onOpenProject(project.id)}
-            className="flex flex-col overflow-hidden rounded-lg border border-panel bg-panel-soft text-left transition-colors hover:bg-panel-strong"
-          >
-            <ProjectCover project={project} className="project-card-cover w-full object-cover" />
-            <span className="flex min-w-0 flex-col gap-1 p-3">
-              <span className="truncate font-medium">{project.name}</span>
-              <span className="text-xs opacity-70">
-                {project.asset_count} file{project.asset_count === 1 ? "" : "s"}
-              </span>
-              {project.creator && (
-                <span className="text-xs text-muted">By {project.creator}</span>
-              )}
-              {/* Provenance row: text only, because the whole card is one
-                  button and an anchor inside it would be invalid HTML. */}
-              <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
-                <LicenceChip licence={project.licence} licenceUrl={project.licence_url} />
-                {project.source_url && (
-                  <span data-source-chip="true" title={project.source_url} className={SOURCE_CHIP}>
-                    <span className="truncate">{sourceChipLabel(project.source_url)}</span>
-                  </span>
-                )}
-                {/* One chip per system, in the stored order, or the en dash
-                    when the project holds none - never an empty gap, never
-                    "0". Text and spans only, for the reason above. */}
-                <span
-                  data-systems-chip="true"
-                  title={projectSystemsLabel(project)}
-                  className="flex min-w-0 flex-wrap items-center gap-1.5"
-                >
-                  {systems.length === 0 ? (
-                    <span className="text-subtle">{NO_PROJECT_SYSTEMS}</span>
-                  ) : (
-                    systems.map(system => (
-                      <span key={system} className={SYSTEM_CHIP}>
-                        {system}
-                      </span>
-                    ))
-                  )}
-                </span>
-              </span>
-            </span>
-          </button>
+          <div key={project.id} className="project-card-shell">
+            {(selectable === undefined || selectable.has(project.id)) && (
+              <Checkbox
+                ariaLabel={`Select ${project.name}`}
+                checked={selected?.has(project.id) ?? false}
+                onChange={() => toggleCard(project.id)}
+                data-project-select={project.id}
+              />
+            )}
+            {card}
+          </div>
         );
       })}
     </div>

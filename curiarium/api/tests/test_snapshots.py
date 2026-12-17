@@ -1020,10 +1020,10 @@ def test_audit_docs_describe_the_snapshot_actions() -> None:
     # Oracle note (Mf-769p plan gate): the Oracle asked that this pin be updated
     # to the corrected tally AND stay byte-identical to docs/AUDIT.md after
     # whitespace normalisation, keeping the "The matrix has ..." lead - so the
-    # assertion below is the exact sentence the docs carry (112 routes, 46 GET,
+    # assertion below is the exact sentence the docs carry (114 routes, 48 GET,
     # 66 remaining = 50 audited + 16 exempt), not a substring of it.
     assert (
-        "The matrix has 112 routes, 46 of them `GET`; the remaining 66 split into 50 audited keys and 16 exempt keys."
+        "The matrix has 114 routes, 48 of them `GET`; the remaining 66 split into 50 audited keys and 16 exempt keys."
         in " ".join(text.split())
     )
     assert "fail-loud" in text

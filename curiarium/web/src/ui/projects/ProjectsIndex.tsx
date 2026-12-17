@@ -16,7 +16,7 @@ import Empty from "../primitives/Empty";
 import Field from "../primitives/Field";
 import PageHeader from "../primitives/PageHeader";
 import { useVirtualRows } from "../useVirtualRows";
-import PlaceDialog from "./PlaceDialog";
+import PlaceDialog, { placeTargetFor } from "./PlaceDialog";
 import ProjectCardGrid from "./ProjectCardGrid";
 import ProjectsTable from "./ProjectsTable";
 import ProjectsToolbar from "./ProjectsToolbar";
@@ -176,6 +176,8 @@ type Props = {
   /** Scroll container the list is virtualised against (the app's `<main>`). */
   scrollElementRef?: RefObject<HTMLElement | null>;
   onOpenProject: (id: string) => void;
+  /** Fires when the queued move completes (forwarded to the move door). */
+  onChanged?: () => void;
 };
 
 /**
@@ -253,6 +255,7 @@ export default function ProjectsIndex({
   canContribute,
   scrollElementRef,
   onOpenProject,
+  onChanged,
 }: Props): ReactElement {
   const {
     viewMode,
@@ -275,9 +278,53 @@ export default function ProjectsIndex({
   const systemsOptions = useMemo(() => systemFilterOptions(projects), [projects]);
   const countLabel = projectCountLabel(ordered.length, projects.length, filters);
 
-  // The library-wide filing door is a dialog over the list, not a mode of it:
+  // The library-wide move door is a dialog over the list, not a mode of it:
   // the list keeps its search, its sort and its window while the plan is read.
   const [placing, setPlacing] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
+
+  // The folder each SHOWN project would move under, in the order the list paints
+  // them. A project whose marker names no folder cannot be moved by path, so it
+  // is never offered a tick and can never reach `params.paths`.
+  const shownRoots = useMemo(() => {
+    const roots: { id: string; path: string }[] = [];
+    for (const project of ordered) {
+      const path = placeTargetFor(project);
+      if (path !== null) roots.push({ id: project.id, path });
+    }
+    return roots;
+  }, [ordered]);
+  const selectableIds = useMemo(() => new Set(shownRoots.map(root => root.id)), [shownRoots]);
+
+  // The PRUNED selection: a tick the list no longer shows, or no longer offers,
+  // is dropped rather than sent. A ticked project the plan finds in place is NOT
+  // filtered out here - the plan answers it as a stay and the dialog shows it.
+  const pickedRoots = useMemo(
+    () => shownRoots.filter(root => selectedIds.has(root.id)),
+    [shownRoots, selectedIds],
+  );
+  // Two projects can share one walk root, so the same folder can be ticked twice:
+  // the plan takes `params.paths`, and one folder named twice is one move.
+  const pickedPaths = useMemo(() => {
+    const seen = new Set<string>();
+    const paths: string[] = [];
+    for (const root of pickedRoots) {
+      if (seen.has(root.path)) continue;
+      seen.add(root.path);
+      paths.push(root.path);
+    }
+    return paths;
+  }, [pickedRoots]);
+  const pickedIds = useMemo(() => new Set(pickedRoots.map(root => root.id)), [pickedRoots]);
+
+  const toggleSelected = useCallback((id: string) => {
+    setSelectedIds(current => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
 
   // The virtualiser is a hook, so it is called unconditionally and the window is
   // applied to the ordered list; the grid branch simply ignores both.
@@ -342,12 +389,15 @@ export default function ProjectsIndex({
         viewMode={viewMode}
         onViewModeChange={index.setViewMode}
         onPlace={canContribute ? () => setPlacing(true) : undefined}
+        selectedCount={pickedRoots.length}
       />
       {placing && canContribute && (
         <div data-projects-place-dialog>
           <PlaceDialog
             target=""
+            paths={pickedPaths.length > 0 ? pickedPaths : undefined}
             canContribute={canContribute}
+            onChanged={onChanged}
             onClose={() => setPlacing(false)}
           />
         </div>
@@ -369,7 +419,13 @@ export default function ProjectsIndex({
           <p>{projectHiddenCountLabel(ordered.length, projects.length)}</p>
         </Empty>
       ) : viewMode === "grid" ? (
-        <ProjectCardGrid projects={ordered} onOpenProject={onOpenProject} />
+        <ProjectCardGrid
+          projects={ordered}
+          onOpenProject={onOpenProject}
+          selected={pickedIds}
+          onToggleSelect={canContribute ? toggleSelected : undefined}
+          selectable={selectableIds}
+        />
       ) : (
         <ProjectsTable
           virtual={virtual}
@@ -377,6 +433,9 @@ export default function ProjectsIndex({
           sort={sort}
           onSortKey={index.setSortKey}
           onOpenProject={onOpenProject}
+          selected={pickedIds}
+          onToggleSelect={canContribute ? toggleSelected : undefined}
+          selectable={selectableIds}
         />
       )}
     </>

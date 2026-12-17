@@ -198,7 +198,7 @@ export default function OperationReview(props: Props): React.ReactElement {
       {/* Renders both the rows REFUSED for an unconfirmed maker (the row would
           move under a name nobody confirmed, so it stays put) and the rows
           LIFTED TO THE TOP LEVEL out of the import area (the move happens, and
-          the server's note says how to file it under the maker later). The door
+          the server's note says how to put it under the maker later). The door
           that confirms the maker is the SERVER's, so its href is rendered rather
           than guessed. An older API sends no disposition, which reads as the
           refused branch. */}

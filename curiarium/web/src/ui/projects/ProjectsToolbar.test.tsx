@@ -216,4 +216,23 @@ describe("ProjectsToolbar", () => {
     );
     expect(screen.getByRole("button", { name: "Sort ascending" })).toBeTruthy();
   });
+
+  it("names the whole library while nothing is ticked", () => {
+    // Absent and 0 are the same intent: the door moves the whole library.
+    render(<ProjectsToolbar {...toolbarProps({ onPlace: vi.fn() })} />);
+    expect(screen.getByRole("button", { name: "Move projects under their makers…" })).toBeTruthy();
+
+    cleanup();
+    render(<ProjectsToolbar {...toolbarProps({ onPlace: vi.fn(), selectedCount: 0 })} />);
+    expect(screen.getByRole("button", { name: "Move projects under their makers…" })).toBeTruthy();
+  });
+
+  it("counts the ticked projects in the move chip", () => {
+    render(<ProjectsToolbar {...toolbarProps({ onPlace: vi.fn(), selectedCount: 1 })} />);
+    expect(screen.getByRole("button", { name: "Move 1 project…" })).toBeTruthy();
+
+    cleanup();
+    render(<ProjectsToolbar {...toolbarProps({ onPlace: vi.fn(), selectedCount: 3 })} />);
+    expect(screen.getByRole("button", { name: "Move 3 projects…" })).toBeTruthy();
+  });
 });

@@ -1,5 +1,7 @@
 import {
+  FilePlus2,
   FileWarning,
+  FolderInput,
   FolderUp,
   ListChecks,
   PackageSearch,
@@ -43,6 +45,13 @@ export type ReviewQueue = {
  * Makers & Systems follows it: the vocabulary GETs are READ, so a viewer reads
  * the queue, while every decision and settings save is CONTRIBUTE/ADMIN and the
  * queue hides its controls below contributor.
+ *
+ * Both appended queues are the same split once more: `GET /projects/placement`
+ * and `GET /projects/adoptions` are READ, so a viewer reads the queue while
+ * every move and every add is CONTRIBUTE-or-hidden inside it. Their rows were
+ * appended LAST so no role's fallback default moved. The placement rows say
+ * move/moved and never "file"; the adoption queue keeps `file` as a NOUN, which
+ * is why its label names the files themselves.
  */
 export const QUEUES: readonly ReviewQueue[] = [
   { key: "bundles", label: "Bundles to confirm", minRole: "contributor", icon: PackageSearch },
@@ -51,6 +60,8 @@ export const QUEUES: readonly ReviewQueue[] = [
   { key: "trash", label: "Trash", minRole: "viewer", icon: Trash2 },
   { key: "operations", label: "Operations", minRole: "viewer", icon: ListChecks },
   { key: "vocabulary", label: "Makers & Systems", minRole: "viewer", icon: Tags },
+  { key: "placement", label: "Projects to move", minRole: "viewer", icon: FolderInput },
+  { key: "adoptions", label: "Files not in their project", minRole: "viewer", icon: FilePlus2 },
 ];
 
 /**

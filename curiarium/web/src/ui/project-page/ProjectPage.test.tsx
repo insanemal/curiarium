@@ -38,10 +38,14 @@ vi.mock("../../lib/api/systems", async importOriginal => ({
 // The drift read is imported from the DOMAIN module, not the barrel mocked
 // above - the same rule `useBundleDetect.ts` documents. The original module is
 // spread back so every other export keeps working.
-const driftApi = vi.hoisted(() => ({ getProjectBundleDrift: vi.fn() }));
+const driftApi = vi.hoisted(() => ({
+  getProjectBundleDrift: vi.fn(),
+  getPlacementQueue: vi.fn(),
+}));
 vi.mock("../../lib/api/projects", async importOriginal => ({
   ...(await importOriginal<typeof import("../../lib/api/projects")>()),
   getProjectBundleDrift: driftApi.getProjectBundleDrift,
+  getPlacementQueue: driftApi.getPlacementQueue,
 }));
 
 // The split door reads the operations module directly, so it is mocked there.
@@ -100,7 +104,10 @@ import {
 } from "../../lib/api";
 import { saveResponseToDisk } from "../../lib/download";
 import {
+  getPlacementQueue,
   getProjectBundleDrift,
+  type PlacementCounts,
+  type PlacementQueue,
   type ProjectBundleDrift,
   type ProjectGroupNode,
 } from "../../lib/api/projects";
@@ -131,6 +138,7 @@ const uploadAssetMock = vi.mocked(uploadAsset);
 const uploadAssetFileMock = vi.mocked(uploadAssetFile);
 const saveResponseToDiskMock = vi.mocked(saveResponseToDisk);
 const getProjectBundleDriftMock = vi.mocked(getProjectBundleDrift);
+const getPlacementQueueMock = vi.mocked(getPlacementQueue);
 const planOperationMock = vi.mocked(planOperation);
 const submitOperationMock = vi.mocked(submitOperation);
 const getOperationMock = vi.mocked(getOperation);
@@ -206,6 +214,20 @@ const members: Asset[] = [
   }),
 ];
 
+const EMPTY_PLACEMENT_COUNTS: PlacementCounts = {
+  moves: 0,
+  blocked: 0,
+  decided: 0,
+  in_place: 0,
+  never_measured: 0,
+  not_candidate: 0,
+  unreadable: 0,
+};
+
+function emptyPlacementQueue(overrides: Partial<PlacementQueue> = {}): PlacementQueue {
+  return { rows: [], counts: EMPTY_PLACEMENT_COUNTS, import_area: "import", ...overrides };
+}
+
 type Props = ComponentProps<typeof ProjectPage>;
 
 function pageProps(overrides: Partial<Props> = {}): Props {
@@ -269,6 +291,10 @@ beforeEach(() => {
   // Default: a project with no folder identity. Most fixtures carry no
   // `_bundle` marker, so this answer is never even asked for.
   getProjectBundleDriftMock.mockResolvedValue(driftAnswer());
+  // Default: placement answers an empty queue, so no case has a move door
+  // unless it says so.
+  getPlacementQueueMock.mockReset();
+  getPlacementQueueMock.mockResolvedValue(emptyPlacementQueue());
   uploadAssetMock.mockImplementation(async (uploadedFile: File) =>
     makeAsset({ id: "new1", name: "Widget", filename: uploadedFile.name, size: uploadedFile.size }),
   );
@@ -2448,5 +2474,46 @@ describe("ProjectPage Mf-9ooc: the notice, the tree and the identity", () => {
 
     const dialog = screen.getByRole("dialog", { name: "Fill in from source" });
     expect(dialog.querySelector("[data-project-enrich]")).not.toBeNull();
+  });
+});
+
+// --- Placement door arming (Mf-jj3f, web group E) ------------------------
+
+describe("ProjectPage placement read arming", () => {
+  it("AC-6: reads placement once, by project id, for a contributor on a marked project", async () => {
+    renderPage({ project: makeProject({ metadata_json: { _bundle: BUNDLE_MARKER } }) });
+
+    await waitFor(() => expect(getPlacementQueueMock).toHaveBeenCalledWith("p1"));
+    expect(getPlacementQueueMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("AC-6: never reads placement for a project with no _bundle marker", async () => {
+    renderPage();
+    await awaitMembers();
+
+    expect(getPlacementQueueMock).not.toHaveBeenCalled();
+  });
+
+  it("AC-6: never reads placement for a viewer, even when the marker is present", async () => {
+    renderPage({
+      canContribute: false,
+      canDelete: false,
+      project: makeProject({ metadata_json: { _bundle: BUNDLE_MARKER } }),
+    });
+    await awaitMembers();
+
+    expect(getPlacementQueueMock).not.toHaveBeenCalled();
+  });
+
+  it("AC-6: an assetsVersion bump triggers exactly one more placement read", async () => {
+    const project = makeProject({ metadata_json: { _bundle: BUNDLE_MARKER } });
+    const { rerender } = renderPage({ project, assetsVersion: 0 });
+
+    await waitFor(() => expect(getPlacementQueueMock).toHaveBeenCalledTimes(1));
+
+    rerender(<ProjectPage {...pageProps({ project, assetsVersion: 1 })} />);
+
+    await waitFor(() => expect(getPlacementQueueMock).toHaveBeenCalledTimes(2));
+    expect(getPlacementQueueMock).toHaveBeenLastCalledWith("p1");
   });
 });

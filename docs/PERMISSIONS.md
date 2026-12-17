@@ -259,7 +259,7 @@ are in
 
 ## The route matrix
 
-Paths are FastAPI templates exactly as declared. 112 routes: 11 public, 41 read,
+Paths are FastAPI templates exactly as declared. 114 routes: 11 public, 43 read,
 28 contribute, 12 write, 20 admin.
 
 The collection/instance templates are deliberately asymmetric: the collection is
@@ -314,6 +314,8 @@ vs `/folder/{folder_id}`. Match on the template, not on the noun.
 | GET    | `/folder/{folder_id}/delete-preview`    | pure SELECT that counts what a delete would remove |
 | GET    | `/folder/{folder_id}/download`          | download a folder as a zip |
 | GET    | `/projects`                             | list projects with their member counts |
+| GET    | `/projects/placement`                   | REVIEW → Projects to move: the rows placement would move (and the rows an unconfirmed maker blocks), read from cached answers; rows read, nothing written, no folder walked |
+| GET    | `/projects/adoptions`                   | REVIEW → Files not in their project: each project's adopt census, the same count the adopt plan answers as `review.members`; four SELECTs, nothing probed on disk |
 | GET    | `/project/{project_id}/assets`          | list one project's member assets |
 | GET    | `/project/{project_id}/bundle-drift`    | asks whether a bundle project's folder has grown; one prefix SELECT over registered rows, writes nothing |
 | GET    | `/trash`                                | list the trash |

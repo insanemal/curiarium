@@ -970,6 +970,18 @@ def call_project_bundle_drift(client: TestClient, headers: dict[str, str], ids: 
     return client.get(f"/project/{ids.project_id}/bundle-drift", headers=headers)
 
 
+def call_projects_placement(client: TestClient, headers: dict[str, str], ids: Ids, monkeypatch: pytest.MonkeyPatch) -> Response:
+    # Mf-jj3f: the whole-library placement queue. A read of cached answers, and
+    # an empty cache still answers a full body with zero counts.
+    return client.get("/projects/placement", headers=headers)
+
+
+def call_projects_adoptions(client: TestClient, headers: dict[str, str], ids: Ids, monkeypatch: pytest.MonkeyPatch) -> Response:
+    # Mf-jj3f: the whole-library adopt census. No project is adoptable in the
+    # sweeps' seed, so the route answers an empty row list.
+    return client.get("/projects/adoptions", headers=headers)
+
+
 def call_add_project_assets(client: TestClient, headers: dict[str, str], ids: Ids, monkeypatch: pytest.MonkeyPatch) -> Response:
     # Idempotent either way: the first pass adds, a repeat skips, both are a 200.
     return client.post(
@@ -1356,6 +1368,8 @@ CALLS: dict[tuple[str, str], CallSpec] = {
     ("DELETE", "/project/{project_id}"): call_delete_project,
     ("GET", "/project/{project_id}/assets"): call_project_assets,
     ("GET", "/project/{project_id}/bundle-drift"): call_project_bundle_drift,
+    ("GET", "/projects/placement"): call_projects_placement,
+    ("GET", "/projects/adoptions"): call_projects_adoptions,
     ("POST", "/project/{project_id}/assets"): call_add_project_assets,
     ("DELETE", "/project/{project_id}/assets"): call_remove_project_assets,
     ("GET", "/bundles/detect"): call_bundle_report,
@@ -1493,6 +1507,8 @@ EXPECTED_STATUS: dict[tuple[str, str], int] = {
     ("DELETE", "/project/{project_id}"): 200,
     ("GET", "/project/{project_id}/assets"): 200,
     ("GET", "/project/{project_id}/bundle-drift"): 200,
+    ("GET", "/projects/placement"): 200,
+    ("GET", "/projects/adoptions"): 200,
     ("POST", "/project/{project_id}/assets"): 200,
     ("DELETE", "/project/{project_id}/assets"): 200,
     ("GET", "/bundles/detect"): 200,
@@ -1639,7 +1655,7 @@ def test_a_route_declared_on_the_app_instead_of_a_router_is_caught() -> None:
 
 
 def test_the_matrix_is_the_documented_size() -> None:
-    """The matrix is pinned at 112 routes - 11 public / 41 read / 28 contribute / 12 write / 20 admin.
+    """The matrix is pinned at 114 routes - 11 public / 43 read / 28 contribute / 12 write / 20 admin.
 
     A new route means updating this pin and docs/PERMISSIONS.md together. The
     per-level counts are pinned as well as the total on purpose: a route that
@@ -1686,7 +1702,10 @@ def test_the_matrix_is_the_documented_size() -> None:
     trio - the bulk route plus the single-row acknowledge and unacknowledge - all
     three CONTRIBUTE with no workflow escalation, because acknowledging removes
     nothing and touches only the ledger row's two stamps. So the total rose
-    109 -> 112 and contribute 25 -> 28.
+    109 -> 112 and contribute 25 -> 28. Mf-jj3f adds the two Review queues - GET
+    /projects/placement and GET /projects/adoptions, both reads - so the total rose
+    112 -> 114 and read 41 -> 43: neither queue writes anything, and a GET is never
+    audited.
     """
     counts = {
         level: len(keys_at(level))
@@ -1695,10 +1714,10 @@ def test_the_matrix_is_the_documented_size() -> None:
     # Mf-im8f adds the vocabulary queue and the tunables, Mf-qkkg its proposals
     # read and Mf-769p the acknowledgement trio: the split is spelled out below
     # rather than guessed at.
-    assert len(permissions.ROUTE_PERMISSIONS) == 112, counts
+    assert len(permissions.ROUTE_PERMISSIONS) == 114, counts
     assert counts == {
         permissions.PUBLIC: 11,
-        permissions.READ: 41,
+        permissions.READ: 43,
         permissions.CONTRIBUTE: 28,
         permissions.WRITE: 12,
         permissions.ADMIN: 20,

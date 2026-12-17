@@ -4,6 +4,85 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.40.0] — 2026-12-17
+
+`Mf-jj3f` — **Review gains two queues: Projects to move and Files not in their
+project.**
+
+**Two READ routes, and nothing else on the matrix.** `GET /projects/placement` (the
+Projects-to-move queue) and `GET /projects/adoptions` (the Files-not-in-their-project
+queue) are both READ, so the matrix moves 112 → 114 (read 41 → 43, `GET` 46 → 48). The
+audit tally does not move at all: 62 actions, 50 audited route keys, 16 exempt keys -
+a `GET` is exempt by construction, so `docs/AUDIT.md`'s "remaining 66 split into 50
+audited keys and 16 exempt keys" still holds, with the two new routes counted among
+the 48 `GET`s.
+
+**Projects to move (`GET /projects/placement`).** One row per cached folder placement
+would MOVE: `path`, `name`, the destination `proposed`, the `maker` it was read as, the
+`rule` that fired, whether the row sits strictly inside the configured import area
+(`import_area`, answered beside the response's own `import_area` name so a per-library
+area (`Mf-10ov`) is what both follow), the owning `project_id`, and `blocked`. An
+in-place row, a never-measured row, a not-candidate row, an unreadable row and an
+`undecided` decision are COUNTS, never rows - `counts` carries `moves`, `blocked`, `decided`, `in_place`,
+`never_measured`, `not_candidate` and `unreadable` - which is what lets the client tell
+"run a pass" apart from "nothing to move". A row whose only obstacle is an unconfirmed
+maker is listed with `blocked: {"maker", "href"}` pointing at `/review/vocabulary`, and
+it is counted in `blocked`, never in `moves`: the consent rule is
+`placement_service.unconfirmed_maker_blocker`, the same function the `relocate` and
+bundle-create planners call, so the queue and the plan cannot disagree about the
+maker - one rule, two readers. The queue reads the CACHED proposal, not a promise the
+plan will accept it: the plan re-checks every pair before it moves anything and can
+still refuse a row (a destination already taken, a folder inside another project).
+`?project=<id>` answers that project's own root alone (its subfolders are never offered
+there; an unknown id is a 404); a
+marker that names no walkable folder answers an empty queue with every count zero and
+no placement read at all. The bulk action opens the SAME `relocate` workflow through
+`params.paths` - nothing new in the planner (`RELOCATE_PARAMS` already carried
+`paths`), one move per named queue row whose target is the row's own `proposed`.
+
+**Files not in their project (`GET /projects/adoptions`).** One row per project whose
+adopt plan would add files, with `project_id`, `name`, `root`, `count` and `sample` (the
+first three adoptable files' storage paths). The count IS the adopt plan's own census,
+not a second opinion: the registered index under the marker's walk root, minus the
+groups the marker records as excluded, minus the three member rules (a group that is
+already its own project, a file the last scan flagged missing, a file another project
+already holds), minus the files the project already holds - exactly what
+`POST /operations/plan {"workflow":"adopt","target":<id>}` answers as
+`review.members`. The whole library costs FOUR reads (five statements with the session
+read: registered index, project rows, flagged-missing ids, memberships) however many
+projects it holds, and the census
+touches no file: ZERO `os.stat`/`os.path.isfile` calls and ZERO folder reads. A project
+with nothing to add is not a row; a marker naming no walkable folder is counted in
+`counts.unreadable`, and `counts.projects`/`counts.files` are always the rows' own
+totals. The count is the plan's census, not a promise it will run: the plan still
+refuses when a scan is running or when a file on disk is not registered in the library.
+
+**One owner for the placement consent rule.** `proposed_under_maker` and
+`inside_import_area` moved into `placement_service` (verbatim) and now have ONE
+implementation each; `placement_service.unconfirmed_maker_blocker` is the shared
+refusal, read by the relocate planner, the bundle-create planner and the new queue.
+`placement_service.decisions_with_area`/`decide_with_area` thread the effective import
+area out of the ONE tunables read the answers already made, so the queue's area costs
+no extra statement; `decisions`/`decide` keep their signatures and behaviour. The
+member rule split into the pure `operations_service.excluded_members` (importable, no
+session) beside its session wrapper, ordered by storage path (asset id as tie-break) so
+the planner and the batched census agree on the sample. The placement queue costs 11
+statements for the whole library and 11 scoped (2 when the marker names no walkable
+root), and the adopt census 5 - all of them constant however large the library grows.
+
+**In the client.** The per-project placement button now renders only when placement
+would actually MOVE the project: an in-place, not-candidate, never-measured or blocked
+row shows no button, and a row blocked only by an unconfirmed maker shows the
+`Confirm '<maker>' first` link to the vocabulary queue instead. The owner's rename is
+applied throughout: the queue is **Projects to move**, never "Projects to file", while
+the adoption queue stays **Files not in their project** because `file` is the noun
+there; the web copy guard (`noFilingVoice`) is strengthened to read the same voice.
+
+**Nothing else moved.** NO migration (schema stays 24), NO new setting and NO new env
+var, NO stamp moves - the engine's placement/detect rules, reader caps and surface pins
+are untouched - and NO new workflow: both queues open the existing `relocate` and
+`adopt` plans.
+
 ## [6.39.0] — 2026-12-16
 
 `Mf-snso` — **the import area is emptied of projects: existing projects inside it

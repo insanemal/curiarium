@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 
 import type { Project } from "../../lib/api";
 
@@ -156,5 +156,54 @@ describe("ProjectCardGrid", () => {
     expect(document.querySelector('[data-project-card="p1"] img')).not.toBeNull();
     expect(document.querySelector('[data-project-card="p2"] img')).toBeNull();
     expect(document.querySelector('[data-project-card="p2"] svg')).not.toBeNull();
+  });
+
+  it("puts the tick outside the card button, since the card is one control", () => {
+    // The card is ONE `<button>`: a checkbox inside it would be a nested control
+    // in an invalid DOM. The tick is the card's sibling in a neutral shell.
+    const onToggleSelect = vi.fn();
+    render(
+      <ProjectCardGrid
+        projects={[
+          makeProject({ id: "p1", name: "Hydra" }),
+          makeProject({ id: "p2", name: "Solo" }),
+        ]}
+        onOpenProject={vi.fn()}
+        onToggleSelect={onToggleSelect}
+      />,
+    );
+
+    const card = screen.getByRole("button", { name: "Open project Hydra" });
+    const box = screen.getByRole("checkbox", { name: "Select Hydra" });
+    expect(card.contains(box)).toBe(false);
+    expect(box.getAttribute("data-project-select")).toBe("p1");
+    // The shell holds the tick first and the unchanged card button beside it.
+    const shell = card.parentElement as HTMLElement;
+    expect(shell.className).toBe("project-card-shell");
+    expect(shell.firstElementChild).toBe(box);
+    expect(screen.getAllByRole("checkbox")).toHaveLength(2);
+
+    fireEvent.click(box);
+    expect(onToggleSelect).toHaveBeenCalledTimes(1);
+    expect(onToggleSelect).toHaveBeenCalledWith("p1");
+  });
+
+  it("renders exactly its plain button cards when the host gives no selection callback", () => {
+    render(
+      <ProjectCardGrid
+        projects={[
+          makeProject({ id: "p1", name: "Hydra" }),
+          makeProject({ id: "p2", name: "Solo" }),
+        ]}
+        onOpenProject={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+    const cards = Array.from(document.querySelectorAll("[data-project-card]"));
+    expect(cards).toHaveLength(2);
+    expect(cards.every(card => card.tagName === "BUTTON")).toBe(true);
+    // No shell wrapper crept into the grid: each card is still a direct child.
+    expect(document.querySelector(".project-card-shell")).toBeNull();
   });
 });

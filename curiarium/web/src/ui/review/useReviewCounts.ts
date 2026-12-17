@@ -10,7 +10,10 @@ import { needsDecision } from "./bundleRows";
 import type { BundleDetectState } from "./useBundleDetect";
 import type { MountImportState } from "./useMountImport";
 
-/** Closed on purpose: every queue the REVIEW group renders has a key here. */
+/** Closed on purpose: every queue the REVIEW group renders has a key here.
+ *  `placement` (Projects to move) and `adoptions` (Files not in their project)
+ *  were APPENDED after `vocabulary`: both are fetch-on-entry reads, so their
+ *  count is `null` until the queue has been opened - never a fabricated zero. */
 export type ReviewCounts = {
   bundles: number | null;
   imports: number | null;
@@ -18,6 +21,8 @@ export type ReviewCounts = {
   trash: number | null;
   operations: number | null;
   vocabulary: number | null;
+  placement: number | null;
+  adoptions: number | null;
 };
 
 /**
@@ -103,10 +108,18 @@ export function tabCountText(key: ReviewQueueKey, count: number | null): string 
  * The one wording a count uses in a nav label, a tooltip and a queue header, so
  * the badge and the queue cannot describe the same number two ways. Capitalised
  * because every caller starts a sentence with it.
+ *
+ * `plural` exists for a noun that is a phrase: "project to move" pluralises its
+ * HEAD ("projects to move"), which appending an "s" to the tail cannot do. It
+ * defaults to `${noun}s`, so the one-word nouns need not spell it.
  */
-export function countAwaitingText(count: number | null, noun: string): string {
+export function countAwaitingText(
+  count: number | null,
+  noun: string,
+  plural: string = `${noun}s`,
+): string {
   if (count === null) return "Count unavailable";
-  return `${count} ${count === 1 ? noun : `${noun}s`} awaiting a decision`;
+  return `${count} ${count === 1 ? noun : plural} awaiting a decision`;
 }
 
 /**
@@ -118,6 +131,14 @@ export function describeQueueCount(key: ReviewQueueKey, count: number | null): s
   if (key === "bundles") return countAwaitingText(count, "bundle");
   if (key === "missing") return countAwaitingText(count, "missing file");
   if (key === "vocabulary") return countAwaitingText(count, "name");
+  // Projects to move counts decisions outstanding and speaks move: the queue's
+  // own verb, never the filing one.
+  if (key === "placement") {
+    return countAwaitingText(count, "project to move", "projects to move");
+  }
+  // Files not in their project counts the files an adopt would add; `file` is
+  // a NOUN here.
+  if (key === "adoptions") return countAwaitingText(count, "file to adopt", "files to adopt");
   // A trashed entry does not await a decision, so the "awaiting a decision"
   // wording would lie, and "The trash is empty" would lie again when a purge
   // just failed and left rows behind. State the count instead.
@@ -142,13 +163,18 @@ export function describeQueueCount(key: ReviewQueueKey, count: number | null): s
 }
 
 /**
- * The nav's five counts, from five independent sources. `trash` and
- * `operations` are required because those two queues close the set: a caller
- * that has not opened one yet passes `null`, which renders as a dash rather than
- * a fake zero. Both are fetch-on-entry (`GET /trash` walks every entry;
- * `GET /operations` is a ledger read), so the app must not pay either read on
- * load - the badge is a dash until the queue has been opened once, the same
- * `–`-until-known rule the trash badge documents.
+ * The nav's eight counts, from independent sources. `trash` and `operations` are
+ * required because those two queues close the set: a caller that has not opened
+ * one yet passes `null`, which renders as a dash rather than a fake zero. Both
+ * are fetch-on-entry (`GET /trash` walks every entry; `GET /operations` is a
+ * ledger read), so the app must not pay either read on load - the badge is a
+ * dash until the queue has been opened once, the same `–`-until-known rule the
+ * trash badge documents.
+ *
+ * `placement` and `adoptions` are the two appended queues and default to `null`
+ * so a call site that predates them still compiles: the returned object always
+ * carries all eight keys, and the two defaulted ones read as a dash, never a
+ * zero, until the caller passes what the queue read.
  */
 export function useReviewCounts(
   bundle: BundleDetectState,
@@ -157,6 +183,8 @@ export function useReviewCounts(
   trash: TrashList | null,
   operations: number | null,
   vocabulary: VocabularyList | null,
+  placement: number | null = null,
+  adoptions: number | null = null,
 ): ReviewCounts {
   const bundles = React.useMemo(() => bundleBadgeCount(bundle.report), [bundle.report]);
   const importsCount = importsBadgeCount(imports);
@@ -175,7 +203,18 @@ export function useReviewCounts(
       trash: trashCount,
       operations,
       vocabulary: vocabularyCount,
+      placement,
+      adoptions,
     }),
-    [bundles, importsCount, missing, trashCount, operations, vocabularyCount],
+    [
+      bundles,
+      importsCount,
+      missing,
+      trashCount,
+      operations,
+      vocabularyCount,
+      placement,
+      adoptions,
+    ],
   );
 }

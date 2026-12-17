@@ -4,6 +4,7 @@ import type { Project } from "../../lib/api";
 import { formatBytes, formatDate } from "../../lib/format";
 import { useFileGrants } from "../../lib/useFileGrants";
 import VirtualTable, { type VirtualTableColumn } from "../asset-grid/VirtualTable";
+import Checkbox from "../primitives/Checkbox";
 import type { VirtualRowsResult } from "../useVirtualRows";
 import { ProjectCover } from "./ProjectCardGrid";
 import {
@@ -25,6 +26,12 @@ type Props = {
   sort: ProjectSort;
   onSortKey: (key: ProjectSortKey) => void;
   onOpenProject: (id: string) => void;
+  /** The ticked project ids. Absent reads as nothing ticked. */
+  selected?: ReadonlySet<string>;
+  /** Ticks one row. Absent means the table offers no tick at all. */
+  onToggleSelect?: (id: string) => void;
+  /** The ids the host OFFERS a tick for. Absent means every row is on offer. */
+  selectable?: ReadonlySet<string>;
 };
 
 /**
@@ -81,8 +88,15 @@ export default function ProjectsTable({
   sort,
   onSortKey,
   onOpenProject,
+  selected,
+  onToggleSelect,
+  selectable,
 }: Props): ReactElement {
   useFileGrants(rows.map(project => project.cover_thumb_url));
+
+  // Aliased to a `const` so the tick's handler keeps the narrowing below inside
+  // its closure.
+  const toggleRow = onToggleSelect;
 
   const openFromRow = (event: MouseEvent<HTMLTableRowElement>, id: string) => {
     if (onAControl(event.target)) return;
@@ -128,6 +142,18 @@ export default function ProjectsTable({
             onClick={event => openFromRow(event, project.id)}
           >
             <td>
+              {/* The tick sits INSIDE the Name cell as a SIBLING of the name
+                  control: no new column, and the row's one named control stays
+                  the name button. */}
+              {toggleRow !== undefined &&
+                (selectable === undefined || selectable.has(project.id)) && (
+                  <Checkbox
+                    ariaLabel={`Select ${project.name}`}
+                    checked={selected?.has(project.id) ?? false}
+                    onChange={() => toggleRow(project.id)}
+                    data-project-select={project.id}
+                  />
+                )}
               <button
                 type="button"
                 className="namecell"

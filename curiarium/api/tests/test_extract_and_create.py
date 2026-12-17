@@ -1245,19 +1245,23 @@ def test_the_deleted_route_is_reconciled_in_every_count() -> None:
     contribute), so 112 (11/41/28/12/20), GET still 46, ACTIONS 62 (the
     operation.acknowledge and operation.unacknowledge pair) and ROUTE_ACTIONS 50
     (the three routes that carry them), EXEMPT 16: none of the three is a GET.
+    Mf-jj3f adds the two Review queues (GET /projects/placement and GET
+    /projects/adoptions), both reads, so 114 (11/43/28/12/20) and GET 48, with the
+    audit tally unchanged at 62 / 50 / 16 because a GET is never audited.
     """
     # Mf-im8f adds the vocabulary queue (two reads, three contribute) and the
     # Curator's tunables (two admin), so 108 = 101 + 7, and its three new actions
     # (vocabulary.decision, vocabulary.undo, settings.curator.update) plus the four
     # routes that carry them take the audit tally to 60 / 47. Mf-qkkg adds one read
     # (the proposals panel) and no action at all. Mf-769p adds three contribute
-    # routes and two actions, so 112 / 62 / 50.
-    assert len(permissions.ROUTE_PERMISSIONS) == 112
+    # routes and two actions, so 112 / 62 / 50. Mf-jj3f adds two read routes and
+    # no action at all, so 114 / 62 / 50 and GET 48.
+    assert len(permissions.ROUTE_PERMISSIONS) == 114
     by_level: dict[str, int] = {}
     for level in permissions.ROUTE_PERMISSIONS.values():
         by_level[level] = by_level.get(level, 0) + 1
-    assert by_level == {"public": 11, "read": 41, "contribute": 28, "write": 12, "admin": 20}
-    assert sum(1 for method, _path in permissions.ROUTE_PERMISSIONS if method == "GET") == 46
+    assert by_level == {"public": 11, "read": 43, "contribute": 28, "write": 12, "admin": 20}
+    assert sum(1 for method, _path in permissions.ROUTE_PERMISSIONS if method == "GET") == 48
     assert len(audit.ACTIONS) == 62
     assert len(audit.ROUTE_ACTIONS) == 50
     assert len(audit.EXEMPT_ROUTES) == 16

@@ -2,6 +2,7 @@ import { Download, FolderInput, Layers3, MoreHorizontal, Plus } from "lucide-rea
 import { useState, type ReactElement } from "react";
 
 import type { Project } from "../../lib/api";
+import type { PlacementRow } from "../../lib/api/projects";
 import { formatBytes, formatDate } from "../../lib/format";
 import { sourceHostLabel } from "../../lib/provenance";
 import { projectsHref } from "../../lib/route";
@@ -9,10 +10,11 @@ import Button from "../primitives/Button";
 import { Menu } from "../primitives/Menu";
 import PageHeader from "../primitives/PageHeader";
 import LicenceChip from "../LicenceChip";
-import { PLACEMENT_PROJECT_ACTION_LABEL } from "../operations/operationView";
+import Link from "../Link";
 import { PreviewThumb } from "../PreviewThumb";
-import PlaceDialog, { placeTargetFor } from "../projects/PlaceDialog";
+import PlaceDialog from "../projects/PlaceDialog";
 import { NO_PROJECT_SYSTEMS, projectSystems, projectSystemsLabel } from "../projects/projectsIndex";
+import { confirmMakerLabel, moveLabel } from "../review/placementRows";
 
 type Props = {
   project: Project;
@@ -35,6 +37,13 @@ type Props = {
   onOpenInSlicer: () => void;
   /** The one way back off the page; its accessible name never changes. */
   onBack: () => void;
+  /** The placement answer for THIS project's folder. Absent/null = no door: the
+   *  project is already in place, has no evidence, or the read has not landed. */
+  placementRow?: PlacementRow | null;
+  /** The library's effective import-area folder name, used by the row's label. */
+  placementImportArea?: string;
+  /** Refresh signal for a queued move this header opened (forwarded to the dialog). */
+  onPlaceChanged?: () => void;
 };
 
 /**
@@ -72,13 +81,18 @@ export default function ProjectPageHeader({
   slicerLabel,
   onOpenInSlicer,
   onBack,
+  placementRow = null,
+  placementImportArea = "",
+  onPlaceChanged,
 }: Props): ReactElement {
   const sourceLabel = project.source_url ? sourceHostLabel(project.source_url) : null;
   const systems = projectSystems(project);
   const files = `${project.asset_count} file${project.asset_count === 1 ? "" : "s"}`;
-  // The placement door moves THIS project by its own root, so a project without
-  // a `_bundle.key` has no door at all: there is no scope to move by.
-  const placeRoot = placeTargetFor(project);
+  // The placement door is shown ONLY when placement would actually move this
+  // project: the row the read answered for this folder, refused for nothing.
+  const movableRow =
+    canContribute && placementRow !== null && placementRow.blocked === null ? placementRow : null;
+  const blockedBy = canContribute && placementRow !== null ? placementRow.blocked : null;
   const [placing, setPlacing] = useState(false);
 
   return (
@@ -215,11 +229,16 @@ export default function ProjectPageHeader({
                 Add files
               </Button>
             )}
-            {canContribute && placeRoot !== null && (
+            {movableRow !== null && (
               <Button variant="secondary" data-project-place onClick={() => setPlacing(true)}>
                 <FolderInput aria-hidden="true" />
-                {PLACEMENT_PROJECT_ACTION_LABEL}
+                {moveLabel(movableRow, placementImportArea)}
               </Button>
+            )}
+            {blockedBy !== null && (
+              <Link to={blockedBy.href} data-project-confirm-maker>
+                {confirmMakerLabel(blockedBy.maker)}
+              </Link>
             )}
             <Menu
               label="Project actions: edit details, fill in from source, delete"
@@ -265,10 +284,12 @@ export default function ProjectPageHeader({
           </>
         }
       />
-      {placing && canContribute && placeRoot !== null && (
+      {placing && movableRow !== null && (
         <PlaceDialog
-          target={placeRoot}
+          target=""
+          paths={[movableRow.path]}
           canContribute={canContribute}
+          onChanged={onPlaceChanged}
           onClose={() => setPlacing(false)}
         />
       )}

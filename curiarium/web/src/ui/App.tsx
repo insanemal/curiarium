@@ -77,14 +77,18 @@ import {
 import { currentPath, navigate } from "../lib/navigation";
 import { useRoute } from "./useRoute";
 import { useActiveWork } from "./operations/useActiveWork";
+import AdoptionsReviewView from "./review/AdoptionsReviewView";
 import BundleReviewView from "./review/BundleReviewView";
 import ImportsReviewView from "./review/ImportsReviewView";
 import MissingFilesReviewView from "./review/MissingFilesReviewView";
+import PlacementReviewView from "./review/PlacementReviewView";
 import TrashQueueView from "./review/TrashQueue";
 import VocabularyReviewView from "./review/VocabularyReviewView";
+import { useAdoptionQueue } from "./review/useAdoptionQueue";
 import { useBundleDetect } from "./review/useBundleDetect";
 import { useMountImport } from "./review/useMountImport";
 import { useLibraryScan } from "./review/useLibraryScan";
+import { usePlacementQueue } from "./review/usePlacementQueue";
 import { useReviewCounts } from "./review/useReviewCounts";
 import { queueLabel, resolveQueue } from "./review/queues";
 import ReviewQueueTabs from "./review/ReviewQueueTabs";
@@ -476,6 +480,19 @@ export default function App() {
     enabled: canRead && reviewOpen && resolvedQueue === "vocabulary",
     onUnauthorized: handleUnauthorized,
   });
+  // The two appended queues are READ surfaces armed by their own key and never
+  // by app load: each badge is an en dash until the queue is opened once, and a
+  // change of `assetsVersion` refetches what is on screen.
+  const placementReview = usePlacementQueue({
+    enabled: canRead && reviewOpen && resolvedQueue === "placement",
+    assetsVersion,
+    onUnauthorized: handleUnauthorized,
+  });
+  const adoptionReview = useAdoptionQueue({
+    enabled: canRead && reviewOpen && resolvedQueue === "adoptions",
+    assetsVersion,
+    onUnauthorized: handleUnauthorized,
+  });
   // The missing badge costs no extra request: it reads the `/assets/counts`
   // number App already fetches for the sidebar.
   const reviewCounts = useReviewCounts(
@@ -485,6 +502,8 @@ export default function App() {
     trashReview.trash,
     operationsReview.activeCount,
     vocabularyReview.list,
+    placementReview.queue?.counts.moves ?? null,
+    adoptionReview.queue?.counts.files ?? null,
   );
 
   // The bundle tab is the only queue whose count comes from an async walk, so it
@@ -1261,6 +1280,21 @@ export default function App() {
                         canContribute={canContribute}
                         onChanged={handleAssetsChanged}
                         onUnauthorized={handleUnauthorized}
+                      />
+                    )}
+                    {resolvedQueue === "placement" && (
+                      <PlacementReviewView
+                        state={placementReview}
+                        canContribute={canContribute}
+                        onChanged={handleAssetsChanged}
+                        onUnauthorized={handleUnauthorized}
+                      />
+                    )}
+                    {resolvedQueue === "adoptions" && (
+                      <AdoptionsReviewView
+                        state={adoptionReview}
+                        canContribute={canContribute}
+                        onChanged={handleAssetsChanged}
                       />
                     )}
                   </div>

@@ -87,6 +87,17 @@ function renderTable({
   sort = { key: "name", dir: "asc" } as ProjectSort,
   onSortKey = vi.fn(),
   onOpenProject = vi.fn(),
+  selected,
+  onToggleSelect,
+  selectable,
+}: {
+  rows?: Project[];
+  sort?: ProjectSort;
+  onSortKey?: (key: ProjectSortKey) => void;
+  onOpenProject?: (id: string) => void;
+  selected?: ReadonlySet<string>;
+  onToggleSelect?: (id: string) => void;
+  selectable?: ReadonlySet<string>;
 } = {}) {
   render(
     <ProjectsTable
@@ -95,6 +106,9 @@ function renderTable({
       sort={sort}
       onSortKey={onSortKey}
       onOpenProject={onOpenProject}
+      selected={selected}
+      onToggleSelect={onToggleSelect}
+      selectable={selectable}
     />,
   );
   return { onSortKey, onOpenProject };
@@ -275,5 +289,58 @@ describe("ProjectsTable", () => {
     // Creator belongs to the 1024 block, so its absence here proves the pins
     // above landed in the right blocks rather than in any block at all.
     expect(phone).not.toMatch(/\.col-creator/);
+  });
+
+  it("offers one tick per row inside the Name cell when the host asks for selection", () => {
+    const onToggleSelect = vi.fn();
+    renderTable({ onToggleSelect });
+
+    const boxes = screen.getAllByRole("checkbox");
+    expect(boxes.map(box => box.getAttribute("aria-label"))).toEqual([
+      "Select Hydra",
+      "Select Solo",
+    ]);
+    // The tick sits BESIDE the name control, not inside it: the card's open
+    // button stays one named control, and the tick is its own sibling.
+    const row = document.querySelector('[data-project-row="p2"]') as HTMLElement;
+    const nameCell = within(row).getAllByRole("cell")[0];
+    const soloBox = within(row).getByRole("checkbox", { name: "Select Solo" });
+    expect(nameCell.contains(soloBox)).toBe(true);
+    expect(soloBox.getAttribute("data-project-select")).toBe("p2");
+    expect(
+      within(row).getByRole("button", { name: "Open project Solo" }).contains(soloBox),
+    ).toBe(false);
+
+    fireEvent.click(soloBox);
+    expect(onToggleSelect).toHaveBeenCalledTimes(1);
+    expect(onToggleSelect).toHaveBeenCalledWith("p2");
+  });
+
+  it("offers no tick at all when the host gives no selection callback", () => {
+    renderTable();
+
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+    expect(document.querySelector("[data-project-select]")).toBeNull();
+  });
+
+  it("withholds the tick from a project the host does not offer for selection", () => {
+    renderTable({ onToggleSelect: vi.fn(), selectable: new Set(["p1"]) });
+
+    expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+    expect(screen.getByRole("checkbox", { name: "Select Hydra" })).toBeTruthy();
+    expect(screen.queryByRole("checkbox", { name: "Select Solo" })).toBeNull();
+  });
+
+  it("keeps the eight headers when a row is ticked", () => {
+    const onToggleSelect = vi.fn();
+    renderTable({ onToggleSelect });
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Hydra" }));
+
+    const headers = screen
+      .getAllByRole("columnheader")
+      .map(header => (header.textContent ?? "").replace(/\s[↑↓]$/, ""));
+    expect(headers).toHaveLength(8);
+    expect(headers[0]).toBe("Name");
   });
 });

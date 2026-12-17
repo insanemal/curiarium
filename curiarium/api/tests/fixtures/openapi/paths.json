@@ -4295,6 +4295,84 @@
       "summary": "Create Project"
     }
   },
+  "/projects/adoptions": {
+    "get": {
+      "description": "REVIEW \u2192 Files not in their project: each project's adopt census.\n\nOne row per project whose adopt plan would add files, with the count that plan's\nown `review.members` answers: the registered index under the marker's root, minus\nthe excluded groups, minus the member rules, minus the files the project already\nholds. Four reads (five statements with the session read) for the whole library,\nand no file opened, probed or stat'ed. The plan makes the last checks itself (a\nscan in flight, a file on disk this library has not registered), so a row is the\nplan's own count, not a promise that the adopt will run.",
+      "operationId": "projects_adoptions_projects_adoptions_get",
+      "responses": {
+        "200": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdoptionQueueOut"
+              }
+            }
+          },
+          "description": "Successful Response"
+        }
+      },
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ],
+      "summary": "Projects Adoptions"
+    }
+  },
+  "/projects/placement": {
+    "get": {
+      "description": "REVIEW \u2192 Projects to move: what placement would move, from cached answers only.\n\nA READ of the rows the Curator already holds, never a pass and never a walk: the\nrows, the counts beside them and the blocked-by-an-unconfirmed-maker flag are\n`placement_service`'s own answers, and the consent rule is the very function the\nplanner calls, so the queue and the `relocate` plan cannot disagree about whether\na maker still has to be confirmed. The plan makes the last checks itself (a\ndestination already taken, a folder inside another project, the move preflight),\nso a row is a proposal the plan confirms, never a promise. The action a row opens\nis the existing\n`POST /operations/plan {\"workflow\":\"relocate\",\"params\":{\"paths\":[...]}}`; this\nroute adds no workflow and nothing to the planner.\n\n`?project=<id>` answers that project's root alone, and a marker naming no\nwalkable folder answers an empty queue with no placement read at all.",
+      "operationId": "projects_placement_projects_placement_get",
+      "parameters": [
+        {
+          "description": "one project id: that root's queue instead of the whole library",
+          "in": "query",
+          "name": "project",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "one project id: that root's queue instead of the whole library",
+            "title": "Project"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlacementQueueOut"
+              }
+            }
+          },
+          "description": "Successful Response"
+        },
+        "422": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          },
+          "description": "Validation Error"
+        }
+      },
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ],
+      "summary": "Projects Placement"
+    }
+  },
   "/refresh": {
     "post": {
       "operationId": "refresh_token_refresh_post",

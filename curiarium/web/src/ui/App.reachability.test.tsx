@@ -19,7 +19,7 @@ vi.mock("../lib/api", () => ({
   refreshToken: vi.fn(),
 }));
 
-// The six queue hooks read their own endpoints from these domain modules; the
+// The eight queue hooks read their own endpoints from these domain modules; the
 // shapes are the real ones so a hook may render its count without throwing.
 vi.mock("../lib/api/bundles", () => ({
   getBundleReport: vi.fn(),
@@ -59,6 +59,30 @@ vi.mock("../lib/api/vocabulary", () => ({
   })),
   decideVocabulary: vi.fn(),
   undoVocabulary: vi.fn(),
+}));
+
+// The placement and adoptions hooks read their own endpoints from the projects
+// domain module, never the barrel mocked above: empty queues keep the two
+// appended queues off the network when the matrix visits their destinations.
+vi.mock("../lib/api/projects", async importOriginal => ({
+  ...(await importOriginal<typeof import("../lib/api/projects")>()),
+  getPlacementQueue: vi.fn(async () => ({
+    rows: [],
+    counts: {
+      moves: 0,
+      blocked: 0,
+      decided: 0,
+      in_place: 0,
+      never_measured: 0,
+      not_candidate: 0,
+      unreadable: 0,
+    },
+    import_area: "",
+  })),
+  getAdoptionQueue: vi.fn(async () => ({
+    rows: [],
+    counts: { projects: 0, files: 0, unreadable: 0 },
+  })),
 }));
 
 // The shell's active-work chip is three `GET /operations` reads at every App
@@ -123,7 +147,7 @@ vi.mock("./AuditLog", async () => {
 vi.mock("./UploadQueuePanel", () => ({ default: () => null }));
 vi.mock("./Login", () => ({ default: () => null }));
 
-// The six queue views are markers only: a cell proves which queue the App
+// The eight queue views are markers only: a cell proves which queue the App
 // mounted, and the hooks that fetch stay App-owned and real.
 vi.mock("./review/BundleReviewView", async () => {
   const react = await import("react");
@@ -157,6 +181,20 @@ vi.mock("./review/VocabularyReviewView", async () => {
   return {
     default: () =>
       react.createElement("div", { "data-testid": "vocabulary-review-view" }, "Vocabulary queue"),
+  };
+});
+vi.mock("./review/PlacementReviewView", async () => {
+  const react = await import("react");
+  return {
+    default: () =>
+      react.createElement("div", { "data-testid": "placement-review-view" }, "Placement queue"),
+  };
+});
+vi.mock("./review/AdoptionsReviewView", async () => {
+  const react = await import("react");
+  return {
+    default: () =>
+      react.createElement("div", { "data-testid": "adoptions-review-view" }, "Adoptions queue"),
   };
 });
 vi.mock("./operations/OperationsQueue", async () => {
@@ -200,6 +238,8 @@ const QUEUE_ORDER: readonly ReviewQueueKey[] = [
   "trash",
   "operations",
   "vocabulary",
+  "placement",
+  "adoptions",
 ];
 
 const QUEUE_LABELS: Record<ReviewQueueKey, string> = {
@@ -209,6 +249,8 @@ const QUEUE_LABELS: Record<ReviewQueueKey, string> = {
   trash: "Trash",
   operations: "Operations",
   vocabulary: "Makers & Systems",
+  placement: "Projects to move",
+  adoptions: "Files not in their project",
 };
 
 const QUEUE_MARKERS: Record<ReviewQueueKey, string> = {
@@ -218,15 +260,44 @@ const QUEUE_MARKERS: Record<ReviewQueueKey, string> = {
   trash: "trash-review-view",
   operations: "operations-review-view",
   vocabulary: "vocabulary-review-view",
+  placement: "placement-review-view",
+  adoptions: "adoptions-review-view",
 };
 
 // Written out literally rather than derived from `visibleQueues`, so the test
 // states the threshold table instead of echoing the implementation of it.
 const VISIBLE_QUEUES: Record<Role, readonly ReviewQueueKey[]> = {
-  viewer: ["imports", "missing", "trash", "operations", "vocabulary"],
-  contributor: ["bundles", "imports", "missing", "trash", "operations", "vocabulary"],
-  editor: ["bundles", "imports", "missing", "trash", "operations", "vocabulary"],
-  admin: ["bundles", "imports", "missing", "trash", "operations", "vocabulary"],
+  viewer: ["imports", "missing", "trash", "operations", "vocabulary", "placement", "adoptions"],
+  contributor: [
+    "bundles",
+    "imports",
+    "missing",
+    "trash",
+    "operations",
+    "vocabulary",
+    "placement",
+    "adoptions",
+  ],
+  editor: [
+    "bundles",
+    "imports",
+    "missing",
+    "trash",
+    "operations",
+    "vocabulary",
+    "placement",
+    "adoptions",
+  ],
+  admin: [
+    "bundles",
+    "imports",
+    "missing",
+    "trash",
+    "operations",
+    "vocabulary",
+    "placement",
+    "adoptions",
+  ],
 };
 
 // The queue a bare `/review` resolves to: a viewer lands on `imports`, everyone
@@ -300,6 +371,20 @@ const DESTINATIONS: readonly Destination[] = [
     link: "Review",
     queue: "vocabulary",
     marker: "vocabulary-review-view",
+  },
+  {
+    name: "Review: placement",
+    path: "/review/placement",
+    link: "Review",
+    queue: "placement",
+    marker: "placement-review-view",
+  },
+  {
+    name: "Review: adoptions",
+    path: "/review/adoptions",
+    link: "Review",
+    queue: "adoptions",
+    marker: "adoptions-review-view",
   },
   { name: "Settings", path: "/settings", link: "Settings", marker: "settings-view" },
   { name: "Settings: theme", path: "/settings/theme", link: "Settings", marker: "settings-view" },
@@ -844,7 +929,7 @@ describe("App review destination lifecycle (AC-3, AC-6)", () => {
     );
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: "End" });
     expect(document.activeElement, `${context}: End moves focus to the last tab`).toBe(
-      screen.getByRole("tab", { name: /^Makers & Systems/ }),
+      screen.getByRole("tab", { name: /^Files not in their project/ }),
     );
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: "Home" });
     expect(document.activeElement, `${context}: Home moves focus to the first tab`).toBe(bundlesTab);

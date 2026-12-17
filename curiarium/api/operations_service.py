@@ -83,7 +83,7 @@ import posixpath
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import List, NamedTuple, Optional, Sequence, Tuple
+from typing import AbstractSet, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 from urllib.parse import urlparse
 
 from fastapi import HTTPException, Request
@@ -519,14 +519,22 @@ def _group_of(rel_path: str) -> str:
     return rel_path.split("/", 1)[0] if "/" in rel_path else ""
 
 
-def _excluded_members(
-    session: Session, key: str, entries: Sequence, existing
+def excluded_members(
+    key: str,
+    entries: Sequence,
+    *,
+    known_keys: AbstractSet[str],
+    missing_ids: AbstractSet[str],
+    owners: Mapping[str, Tuple[str, str]],
+    project_id: Optional[str],
 ) -> Tuple[list, List[dict]]:
-    """THE member rule: which of a path's registered files a create would leave out.
+    """THE member rule, pure: which of a path's registered files a create would leave out.
 
     Extracted from the `create-project` planner so ONE rule serves both planners -
     a split's per-folder review and a whole-folder create must not be able to
-    disagree about whether a file is a member. Three exclusions, in this order:
+    disagree about whether a file is a member - and the batched adopt census in
+    `review_queue_service`, which hands in the same facts read once for the whole
+    library instead of once per project. Three exclusions, in this order:
 
       1. a first-level group that is already its own project is excluded wholesale;
       2. a file the last scan flagged missing is not a member;
@@ -534,51 +542,40 @@ def _excluded_members(
          one. The project this plan's own create would dedupe to is not "another"
          - its members are exactly what a re-run attaches.
 
-    Returns `(kept entries, excluded)`; `excluded` carries the current storage
-    path (what the operator sees on disk now) and a human reason.
+    `known_keys` is the set of storage-relative project keys, `missing_ids` the
+    asset ids the last scan flagged missing, `owners` the asset id -> (project id,
+    project name) membership map and `project_id` the project this plan would
+    extend (None for a create). Nothing here reads a row: the same four facts are
+    what make the batched census cost no statements per project.
+
+    Returns `(kept entries, excluded)`; `kept` is ordered by the asset's storage
+    path (asset id as tie-break) so the planners and the batched census agree on
+    the order, and `excluded` carries the current storage path (what the operator
+    sees on disk now) and a human reason.
     """
     excluded: List[dict] = []
 
     # 1. A group that is already its own project is excluded wholesale.
-    known = bundle_service.known_project_keys(session)
     groups = {_group_of(entry.rel_path) for entry in entries}
-    excluded_groups = {group_name for group_name in groups if group_name and f"{key}/{group_name}" in known}
+    excluded_groups = {group_name for group_name in groups if group_name and f"{key}/{group_name}" in known_keys}
     for group_name in sorted(excluded_groups):
         excluded.append(
             {"path": f"{key}/{group_name}", "reason": "this directory is already its own project"}
         )
     remaining = [entry for entry in entries if _group_of(entry.rel_path) not in excluded_groups]
 
-    # One query for the Asset rows, one for the membership map; no per-member reads.
-    member_ids = [entry.asset.id for entry in remaining]
-    asset_rows = (
-        {asset.id: asset for asset in session.exec(select(Asset).where(Asset.id.in_(member_ids)))}
-        if member_ids
-        else {}
-    )
-    membership: dict = {}
-    if member_ids:
-        statement = (
-            select(ProjectAsset.asset_id, Project.id, Project.name)
-            .join(Project, Project.id == ProjectAsset.project_id)
-            .where(ProjectAsset.asset_id.in_(member_ids))
-        )
-        for asset_id, project_id, project_name in session.exec(statement):
-            membership[asset_id] = (project_id, project_name)
-
     # 2. A file the last scan flagged missing is not a member.
-    missing_ids = set()
+    missing_removed = set()
     for entry in remaining:
-        asset = asset_rows.get(entry.asset.id)
-        if asset is not None and asset.missing_since:
+        if entry.asset.id in missing_ids:
             excluded.append(
                 {
-                    "path": asset.storage_path or entry.asset.path,
+                    "path": entry.asset.path,
                     "reason": "the file is missing from disk (flagged by the last scan)",
                 }
             )
-            missing_ids.add(entry.asset.id)
-    after_missing = [entry for entry in remaining if entry.asset.id not in missing_ids]
+            missing_removed.add(entry.asset.id)
+    after_missing = [entry for entry in remaining if entry.asset.id not in missing_removed]
 
     # 3. A file already a member of ANOTHER project is not a member of a second
     #    one. The project this plan's own create would dedupe to is not "another":
@@ -586,18 +583,48 @@ def _excluded_members(
     #    make a second review of the same row answer "nothing to create".
     member_removed = set()
     for entry in after_missing:
-        owner = membership.get(entry.asset.id)
-        if owner is None or (existing is not None and owner[0] == existing.project.id):
+        owner = owners.get(entry.asset.id)
+        if owner is None or (project_id is not None and owner[0] == project_id):
             continue
-        asset = asset_rows[entry.asset.id]
         excluded.append(
             {
-                "path": asset.storage_path or entry.asset.path,
+                "path": entry.asset.path,
                 "reason": f"already a member of project {owner[1]!r}",
             }
         )
         member_removed.add(entry.asset.id)
-    return [entry for entry in after_missing if entry.asset.id not in member_removed], excluded
+    kept = [entry for entry in after_missing if entry.asset.id not in member_removed]
+    kept.sort(key=lambda entry: (entry.asset.path, entry.asset.id))
+    return kept, excluded
+
+
+def _excluded_members(
+    session: Session, key: str, entries: Sequence, existing
+) -> Tuple[list, List[dict]]:
+    """`excluded_members` over a session: the four facts the rule needs, read once."""
+    member_ids = [entry.asset.id for entry in entries]
+    missing_ids: AbstractSet[str] = (
+        set(session.exec(select(Asset.id).where(Asset.missing_since.is_not(None))))
+        if member_ids
+        else frozenset()
+    )
+    owners: Dict[str, Tuple[str, str]] = {}
+    if member_ids:
+        statement = (
+            select(ProjectAsset.asset_id, Project.id, Project.name)
+            .join(Project, Project.id == ProjectAsset.project_id)
+            .where(ProjectAsset.asset_id.in_(member_ids))
+        )
+        for asset_id, project_id, project_name in session.exec(statement):
+            owners[asset_id] = (project_id, project_name)
+    return excluded_members(
+        key,
+        entries,
+        known_keys=bundle_service.known_project_keys(session),
+        missing_ids=missing_ids,
+        owners=owners,
+        project_id=existing.project.id if existing is not None else None,
+    )
 
 
 # The whole param surface of `create-project`: the project's name, and the
@@ -1231,21 +1258,18 @@ def _bundle_filing(session: Session, key: str, existing, answer) -> dict:
             "pair": None,
             "reason": f'the Curator could not decide "{key}": {decision.get("evidence") or ""}',
         }
-    if (
-        answer.maker
-        and not answer.promoted
-        and not answer.in_place
-        and _proposed_under_maker(str(decision.get("proposed") or ""), answer.maker)
-    ):
+    blocker = placement_service.unconfirmed_maker_blocker(answer)
+    if blocker is not None:
+        maker = blocker["maker"]
         return {
             "pair": None,
             "reason": (
-                f'"{key}" would be moved under "{answer.maker}" if "{answer.maker}" were '
+                f'"{key}" would be moved under "{maker}" if "{maker}" were '
                 "confirmed, but it is only a suggestion, so nothing moves - confirm the "
                 "maker first at /review/vocabulary"
             ),
-            "name": answer.maker,
-            "href": "/review/vocabulary",
+            "name": maker,
+            "href": blocker["href"],
             "disposition": "refused",
             "note": "",
         }
@@ -1590,29 +1614,6 @@ UNREADABLE_REASON = (
 )
 
 
-def _proposed_under_maker(proposed: str, maker: Optional[str]) -> bool:
-    """True when any ANCESTOR component of `proposed` folds to the maker's name.
-
-    Never the basename: a top-level lift `import/Foo -> Foo` is not "under Foo",
-    which is what keeps an unconfirmed own-name proposal from reading as a move
-    into the suggestion's folder.
-    """
-    if not proposed or not maker:
-        return False
-    target = proposal_engine.fold_name(maker)
-    if not target:
-        return False
-    parts = [part for part in proposed.strip("/").split("/") if part]
-    return any(proposal_engine.fold_name(component) == target for component in parts[:-1])
-
-
-def _inside_import_area(path: str, area: str) -> bool:
-    """True when `path` sits strictly inside the configured import area folder."""
-    if not area or "/" not in path:
-        return False
-    return proposal_engine._split_name_match(path.split("/", 1)[0], (area,))
-
-
 def _relocate_sentence(
     moves: int,
     stays: int,
@@ -1832,25 +1833,22 @@ def _plan_relocate(session: Session, target: str, params: dict) -> Tuple[list, d
                 "reason": f'the Curator could not decide "{path}": {decision.get("evidence") or ""}',
             })
             continue
-        if (
-            answer.maker
-            and not answer.promoted
-            and not answer.in_place
-            and _proposed_under_maker(str(decision.get("proposed") or ""), answer.maker)
-        ):
+        blocker = placement_service.unconfirmed_maker_blocker(answer)
+        if blocker is not None:
             # See the docstring: the consent boundary for a row the engine wants to
             # MOVE. An in-place row is never a move, whatever named its folder, and
             # a destination NOT under the maker (a top-level import-area lift) is
             # not a move under the suggestion either.
+            maker = blocker["maker"]
             refused.append({
                 "path": path,
                 "reason": (
-                    f'"{path}" would be moved under "{answer.maker}" if "{answer.maker}" '
+                    f'"{path}" would be moved under "{maker}" if "{maker}" '
                     "were confirmed, but it is only a suggestion, so nothing moves - "
                     "confirm the maker first at /review/vocabulary"
                 ),
-                "name": answer.maker,
-                "href": "/review/vocabulary",
+                "name": maker,
+                "href": blocker["href"],
                 "disposition": "refused",
                 "note": "",
             })
@@ -1941,7 +1939,9 @@ def _plan_relocate(session: Session, target: str, params: dict) -> Tuple[list, d
     not_candidates.sort(key=lambda entry: entry["path"])
 
     creates = sorted({os.path.dirname(pair.target) for pair in moves} - {"", "."})
-    out_of_import = sum(1 for pair in moves if _inside_import_area(pair.source, area))
+    out_of_import = sum(
+        1 for pair in moves if placement_service.inside_import_area(pair.source, area)
+    )
     sentence = _relocate_sentence(
         len(moves), len(stays), len(refused), len(not_candidates), out_of_import
     )

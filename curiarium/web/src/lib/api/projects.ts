@@ -248,3 +248,100 @@ export async function getProjectBundleDrift(projectId: string): Promise<ProjectB
   assertOk(res, "Failed to read the project's bundle drift");
   return res.json();
 }
+
+/** Why a row placement would move is refused: a maker nobody has confirmed yet.
+ *  `maker` is the unconfirmed name the refusal names and `href` is the queue the
+ *  operator confirms it in, so the row's own action and the planner's refusal
+ *  point at the same place. */
+export type PlacementBlocker = { maker: string; href: string };
+
+/** One cached folder the Projects-to-move queue offers. `proposed` is the
+ *  destination placement proposes and `rule` the rule that named it - either is
+ *  `null` when the cached answer named neither (`PlacementRowOut` declares both
+ *  optional and defaults them to `None`), so a row quotes a destination only
+ *  when it has one; `maker` is the name the row was read as (if any) and
+ *  `blocked` the refusal when an unconfirmed maker is the only thing standing in
+ *  the way. `project_id` is the project whose tree covers the row, or `null`
+ *  when no project owns it, and `import_area` says whether the row sits strictly
+ *  inside the library's configured import area. */
+export type PlacementRow = {
+  path: string;
+  name: string;
+  project_id: string | null;
+  proposed: string | null;
+  maker: string | null;
+  rule: string | null;
+  import_area: boolean;
+  blocked: PlacementBlocker | null;
+};
+
+/** What the Projects-to-move queue counted beside its rows. `moves` is the rows a
+ *  relocate plan would actually move and `blocked` the rows only an unconfirmed
+ *  maker stands in front of; every other bucket says why a row is NOT a queue
+ *  row, and a `never_measured` above zero is what lets the client say "run a pass"
+ *  instead of "nothing to move". */
+export type PlacementCounts = {
+  moves: number;
+  blocked: number;
+  decided: number;
+  in_place: number;
+  never_measured: number;
+  not_candidate: number;
+  unreadable: number;
+};
+
+/** The Projects-to-move queue: the rows, the counts beside them, and the
+ *  `import_area` folder every row's own flag was decided against. */
+export type PlacementQueue = {
+  rows: PlacementRow[];
+  counts: PlacementCounts;
+  import_area: string;
+};
+
+/** One project whose adopt plan would add files. `root` is the storage-relative
+ *  folder the project's marker names, `count` is exactly what the adopt plan
+ *  answers as `review.members`, and `sample` is the first three of those files'
+ *  storage paths. */
+export type AdoptionRow = {
+  project_id: string;
+  name: string;
+  root: string;
+  count: number;
+  sample: string[];
+};
+
+/** What the Files-not-in-their-project queue counted: `projects` is `len(rows)`
+ *  and `files` the sum of every row's `count`; `unreadable` is the projects whose
+ *  marker names no walkable folder, a census that cannot be measured rather than
+ *  a zero. */
+export type AdoptionCounts = { projects: number; files: number; unreadable: number };
+
+/** The Files-not-in-their-project queue: one row per project whose adopt plan
+ *  would add files, with the plan's own count. */
+export type AdoptionQueue = { rows: AdoptionRow[]; counts: AdoptionCounts };
+
+/**
+ * Reads the Projects-to-move queue: what placement would MOVE, from the cached
+ * answers alone - no pass and no walk. `projectId` narrows the read to that
+ * project's walk root; a project whose marker names no walkable folder answers an
+ * empty queue. The move a row opens is a relocate plan, never anything this read
+ * does. READ on the server, so a viewer reads it.
+ */
+export async function getPlacementQueue(projectId?: string): Promise<PlacementQueue> {
+  const query = projectId ? `?project=${encodeURIComponent(projectId)}` : "";
+  const res = await fetch(`${apiBase()}/projects/placement${query}`, { headers: authHeaders() });
+  assertOk(res, "Failed to read the projects to move");
+  return res.json();
+}
+
+/**
+ * Reads the Files-not-in-their-project queue: each project's adopt census, the
+ * count an adopt plan would add. One read for the whole library, and no file
+ * opened, probed or stat'ed. READ on the server, so a viewer reads it while the
+ * adopt itself stays CONTRIBUTE.
+ */
+export async function getAdoptionQueue(): Promise<AdoptionQueue> {
+  const res = await fetch(`${apiBase()}/projects/adoptions`, { headers: authHeaders() });
+  assertOk(res, "Failed to read the files waiting to be adopted");
+  return res.json();
+}

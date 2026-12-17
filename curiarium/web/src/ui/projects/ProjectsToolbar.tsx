@@ -17,6 +17,7 @@ import { Menu } from "../primitives/Menu";
 import SearchField from "../primitives/SearchField";
 import Segmented from "../primitives/Segmented";
 import Select from "../primitives/Select";
+import { bulkMoveLabel } from "../review/placementRows";
 import {
   PROJECT_SORT_KEYS,
   PROJECT_SORT_LABELS,
@@ -46,6 +47,8 @@ type Props = {
   /** Open the library-wide "move projects under their makers" dialog. Absent
    *  when the viewer may not contribute, or when the host mounts no dialog. */
   onPlace?: () => void;
+  /** How many shown projects are ticked. 0 or absent keeps the whole-library label. */
+  selectedCount?: number;
 };
 
 /**
@@ -127,6 +130,7 @@ export default function ProjectsToolbar({
   viewMode,
   onViewModeChange,
   onPlace,
+  selectedCount,
 }: Props): ReactElement {
   return (
     <div className="sticky-bar" data-projects-toolbar>
@@ -197,7 +201,9 @@ export default function ProjectsToolbar({
             keeps it visibly second to the page's "New project". */}
         {onPlace !== undefined && (
           <button type="button" className="chip" data-projects-place onClick={onPlace}>
-            {PLACEMENT_ACTION_OPEN_LABEL}
+            {selectedCount !== undefined && selectedCount > 0
+              ? `${bulkMoveLabel(selectedCount)}…`
+              : PLACEMENT_ACTION_OPEN_LABEL}
           </button>
         )}
         <Segmented

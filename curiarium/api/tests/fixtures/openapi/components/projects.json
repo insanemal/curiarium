@@ -1,4 +1,249 @@
 {
+  "AdoptionCountsOut": {
+    "description": "What the Files-not-in-their-project queue counted beside its rows.\n\n`projects` is `len(rows)` and `files` is the sum of every row's `count`, so the\ntwo always agree with the rows; `unreadable` is the projects whose marker names no\nwalkable folder, which is a census that cannot be measured rather than a zero.",
+    "properties": {
+      "files": {
+        "default": 0,
+        "title": "Files",
+        "type": "integer"
+      },
+      "projects": {
+        "default": 0,
+        "title": "Projects",
+        "type": "integer"
+      },
+      "unreadable": {
+        "default": 0,
+        "title": "Unreadable",
+        "type": "integer"
+      }
+    },
+    "title": "AdoptionCountsOut",
+    "type": "object"
+  },
+  "AdoptionQueueOut": {
+    "description": "The Files-not-in-their-project queue: one row per project with a non-zero census.",
+    "properties": {
+      "counts": {
+        "$ref": "#/components/schemas/AdoptionCountsOut"
+      },
+      "rows": {
+        "default": [],
+        "items": {
+          "$ref": "#/components/schemas/AdoptionRowOut"
+        },
+        "title": "Rows",
+        "type": "array"
+      }
+    },
+    "required": [
+      "counts"
+    ],
+    "title": "AdoptionQueueOut",
+    "type": "object"
+  },
+  "AdoptionRowOut": {
+    "description": "One project whose adopt plan would add files, with the plan's own count.\n\n`root` is the storage-relative folder the project's marker names, `count` is\nexactly what `POST /operations/plan {\"workflow\":\"adopt\",\"target\":<id>}` answers\nas `review.members`, and `sample` is the first three of those files' storage\npaths, so a row can be read without opening a plan.",
+    "properties": {
+      "count": {
+        "title": "Count",
+        "type": "integer"
+      },
+      "name": {
+        "title": "Name",
+        "type": "string"
+      },
+      "project_id": {
+        "title": "Project Id",
+        "type": "string"
+      },
+      "root": {
+        "title": "Root",
+        "type": "string"
+      },
+      "sample": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "title": "Sample",
+        "type": "array"
+      }
+    },
+    "required": [
+      "project_id",
+      "name",
+      "root",
+      "count"
+    ],
+    "title": "AdoptionRowOut",
+    "type": "object"
+  },
+  "PlacementBlockerOut": {
+    "description": "Why a row placement would move is refused: a maker nobody has confirmed yet.\n\n`maker` is the unconfirmed name the refusal names and `href` is the queue the\noperator confirms it in, so the row's own action and the planner's refusal - which\ncarries the same two values - can never point at two different places.",
+    "properties": {
+      "href": {
+        "title": "Href",
+        "type": "string"
+      },
+      "maker": {
+        "title": "Maker",
+        "type": "string"
+      }
+    },
+    "required": [
+      "maker",
+      "href"
+    ],
+    "title": "PlacementBlockerOut",
+    "type": "object"
+  },
+  "PlacementCountsOut": {
+    "description": "What the placement queue counted beside the rows it serves.\n\n`moves` is the rows a `relocate` plan would actually move and `blocked` the rows\nonly an unconfirmed maker stands in front of; every other bucket is a row that is\nNOT a queue row, and each says why: already where placement wants it, never\nmeasured by a pass, not a candidate, or unreadable. A `never_measured` count above\nzero is what lets the client say \"run a pass\" instead of \"nothing to move\".",
+    "properties": {
+      "blocked": {
+        "default": 0,
+        "title": "Blocked",
+        "type": "integer"
+      },
+      "decided": {
+        "default": 0,
+        "title": "Decided",
+        "type": "integer"
+      },
+      "in_place": {
+        "default": 0,
+        "title": "In Place",
+        "type": "integer"
+      },
+      "moves": {
+        "default": 0,
+        "title": "Moves",
+        "type": "integer"
+      },
+      "never_measured": {
+        "default": 0,
+        "title": "Never Measured",
+        "type": "integer"
+      },
+      "not_candidate": {
+        "default": 0,
+        "title": "Not Candidate",
+        "type": "integer"
+      },
+      "unreadable": {
+        "default": 0,
+        "title": "Unreadable",
+        "type": "integer"
+      }
+    },
+    "title": "PlacementCountsOut",
+    "type": "object"
+  },
+  "PlacementQueueOut": {
+    "description": "The Projects-to-move queue: the rows plus the counts beside them.\n\n`import_area` names the library's effective configured import area, which is the\nfolder every row's own `import_area` flag was decided against.",
+    "properties": {
+      "counts": {
+        "$ref": "#/components/schemas/PlacementCountsOut"
+      },
+      "import_area": {
+        "title": "Import Area",
+        "type": "string"
+      },
+      "rows": {
+        "default": [],
+        "items": {
+          "$ref": "#/components/schemas/PlacementRowOut"
+        },
+        "title": "Rows",
+        "type": "array"
+      }
+    },
+    "required": [
+      "counts",
+      "import_area"
+    ],
+    "title": "PlacementQueueOut",
+    "type": "object"
+  },
+  "PlacementRowOut": {
+    "description": "One cached folder the Projects-to-move queue offers.\n\n`proposed` is the destination the engine proposes and `rule` the rule that named\nit, `maker` the name the row was read as (if any) and `blocked` the refusal when\nan unconfirmed maker is the only thing in the way. `project_id` is the project\nwhose walk root covers the row, or `null` when no project owns it; `import_area`\nsays whether the row sits strictly inside the library's configured import area.",
+    "properties": {
+      "blocked": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/PlacementBlockerOut"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "import_area": {
+        "default": false,
+        "title": "Import Area",
+        "type": "boolean"
+      },
+      "maker": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Maker"
+      },
+      "name": {
+        "title": "Name",
+        "type": "string"
+      },
+      "path": {
+        "title": "Path",
+        "type": "string"
+      },
+      "project_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Project Id"
+      },
+      "proposed": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Proposed"
+      },
+      "rule": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Rule"
+      }
+    },
+    "required": [
+      "path",
+      "name"
+    ],
+    "title": "PlacementRowOut",
+    "type": "object"
+  },
   "ProjectAssetsRequest": {
     "properties": {
       "asset_ids": {

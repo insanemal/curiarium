@@ -7,12 +7,19 @@ import Link from "../Link";
 import OperationPanel from "../operations/OperationPanel";
 import { PLACEMENT_ACTION_LABEL } from "../operations/operationView";
 import Dialog from "../primitives/Dialog";
+import { bulkMoveLabel } from "../review/placementRows";
 
 type Props = {
   /** The library-relative scope: "" covers the whole library, a project's own
    *  root moves just that project. */
   target: string;
+  /** Explicit library-relative paths to move. When given and non-empty the
+   *  dialog skips the confirmed-maker preflight: the rows already say which
+   *  folders move, so nothing here needs to ask about makers first. */
+  paths?: readonly string[];
   canContribute: boolean;
+  /** Fires when the queued operation completes (forwarded to the panel). */
+  onChanged?: () => void;
   onClose: () => void;
 };
 
@@ -48,6 +55,10 @@ type Props = {
  *  `reading` and `failed` are separate states, never "empty": a queue that could
  *  not be read must not be rendered as a queue with nothing in it, or a network
  *  failure would read as "you have no makers".
+ *
+ *  The question is asked ONLY for a library-wide move: when the dialog names the
+ *  paths itself (`paths`), the operator's ticked rows already say what moves and
+ *  no maker has to be confirmed first.
  */
 type Preflight =
   | { state: "reading" }
@@ -71,7 +82,17 @@ function hasConfirmedMaker(list: VocabularyList): boolean {
   return list.kind_counts.maker.confirmed > 0;
 }
 
-export default function PlaceDialog({ target, canContribute, onClose }: Props): ReactElement {
+export default function PlaceDialog({
+  target,
+  paths,
+  canContribute,
+  onChanged,
+  onClose,
+}: Props): ReactElement {
+  // An explicit path list IS the answer to "what moves": the rows the operator
+  // ticked already name the folders, so the maker question below has nothing to
+  // ask and no read to issue.
+  const explicit = paths && paths.length > 0 ? paths : null;
   // A viewer reads nothing and plans nothing: the vocabulary read is a CONTRIBUTE
   // door's preflight, and the host is expected not to mount this dialog over one.
   const [preflight, setPreflight] = React.useState<Preflight>(
@@ -80,7 +101,7 @@ export default function PlaceDialog({ target, canContribute, onClose }: Props): 
   const [attempt, setAttempt] = React.useState(0);
 
   React.useEffect(() => {
-    if (!canContribute) return undefined;
+    if (explicit !== null || !canContribute) return undefined;
     let live = true;
     setPreflight({ state: "reading" });
     // The narrow question: the cheapest request that answers it. One kind and one
@@ -101,10 +122,25 @@ export default function PlaceDialog({ target, canContribute, onClose }: Props): 
     return () => {
       live = false;
     };
-  }, [canContribute, attempt]);
+  }, [canContribute, attempt, explicit]);
 
+  let title: string = PLACEMENT_ACTION_LABEL;
   let body: React.ReactNode;
-  if (preflight.state !== "confirmed") {
+  if (explicit !== null) {
+    // The ticked rows move by path, so the panel is the one plan over exactly
+    // those folders and nothing is asked about makers first.
+    title = bulkMoveLabel(explicit.length);
+    body = (
+      <OperationPanel
+        workflow="relocate"
+        target=""
+        params={{ paths: [...explicit] }}
+        canContribute={canContribute}
+        onChanged={onChanged}
+        dataPrefix="place"
+      />
+    );
+  } else if (preflight.state !== "confirmed") {
     // No plan is read until the answer is known: an operation panel mounted beside
     // a failed or still-running preflight would queue a relocate the operator has
     // not been told is empty.
@@ -141,6 +177,7 @@ export default function PlaceDialog({ target, canContribute, onClose }: Props): 
         workflow="relocate"
         target={target}
         canContribute={canContribute}
+        onChanged={onChanged}
         dataPrefix="place"
       />
     );
@@ -151,7 +188,14 @@ export default function PlaceDialog({ target, canContribute, onClose }: Props): 
       labelledBy="place-dialog-title"
       size="m"
       onClose={onClose}
-      head={<h2 id="place-dialog-title">{PLACEMENT_ACTION_LABEL}</h2>}
+      head={
+        <h2
+          id="place-dialog-title"
+          data-place-paths={explicit !== null ? String(explicit.length) : undefined}
+        >
+          {title}
+        </h2>
+      }
       bodyClassName="flex flex-col gap-3 text-sm"
       foot={
         <button type="button" className="btn btn-secondary" onClick={onClose}>
@@ -172,16 +216,27 @@ function isNonBlankString(value: unknown): value is string {
 }
 
 /**
- * The library-relative root a project's files live under, from its `_bundle`
- * marker, or null when it has none.
+ * The folder a project's files live under, from its `_bundle` marker, or null
+ * when it has none: the folder the server would move.
+ *
+ * The rule mirrors the server's own (Mf-jj3f Decision 26): `rel_dir` first, since
+ * both doors record it and a zip-project may set it while its `key` is an
+ * identity; then a marker carrying a `source` answers null, because its `key`
+ * names a remote identity and no folder in this library; else the detection
+ * door's `key`, which IS the storage-relative folder.
  *
  * `metadata_json` is untrusted JSON, so a `_bundle` that is not an object - or a
- * key that is not a non-blank string - is no root rather than a throw. A project
- * with no root cannot be moved by scope, and the door shows no button for it.
+ * field that is not a non-blank string - is no folder rather than a throw. A
+ * project with no folder cannot be moved by scope, and the door shows no button
+ * for it.
  */
 export function placeTargetFor(project: Project): string | null {
   const bundle: unknown = project.metadata_json?._bundle;
   if (typeof bundle !== "object" || bundle === null || Array.isArray(bundle)) return null;
-  const key = (bundle as Record<string, unknown>).key;
+  const marker = bundle as Record<string, unknown>;
+  const relDir = marker.rel_dir;
+  if (isNonBlankString(relDir)) return relDir.trim();
+  if (marker.source) return null;
+  const key = marker.key;
   return isNonBlankString(key) ? key.trim() : null;
 }

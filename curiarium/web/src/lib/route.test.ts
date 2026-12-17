@@ -19,7 +19,7 @@ import {
   type Route,
 } from "./route";
 
-/** The five queue keys spelled out, so the parser's data and this list are
+/** The eight queue keys spelled out, so the parser's data and this list are
  *  compared rather than one being read off the other. */
 const QUEUE_KEYS: ReviewQueueKey[] = [
   "bundles",
@@ -28,6 +28,8 @@ const QUEUE_KEYS: ReviewQueueKey[] = [
   "trash",
   "operations",
   "vocabulary",
+  "placement",
+  "adoptions",
 ];
 
 /** One row of the URL map: a path and the destination it names. */
@@ -66,6 +68,8 @@ describe("parseRoute", () => {
     // token collapses to "the role's first visible queue" instead of notFound.
     parsesAs([
       ["/review/operations", { name: "review", queue: "operations" }],
+      ["/review/placement", { name: "review", queue: "placement" }],
+      ["/review/adoptions", { name: "review", queue: "adoptions" }],
       ["/review", { name: "review", queue: null }],
       ["/review/bogus", { name: "review", queue: null }],
     ]);
@@ -149,9 +153,12 @@ describe("href formatters", () => {
     parsesAs(rows);
   });
 
-  it("covers exactly the six review queues", () => {
+  it("covers exactly the eight review queues", () => {
     expect(REVIEW_QUEUE_KEYS).toEqual(QUEUE_KEYS);
     for (const key of QUEUE_KEYS) expect(reviewHref(key)).toBe(`/review/${key}`);
+    expect(reviewHref("placement")).toBe("/review/placement");
+    expect(reviewHref("adoptions")).toBe("/review/adoptions");
+    expect(parseRoute("/review/placement")).toEqual({ name: "review", queue: "placement" });
   });
 
   it("the asset href round-trips and the bundle prefix is not a page", () => {

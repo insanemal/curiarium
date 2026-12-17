@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 // The panel reads and writes the domain module directly, so the mock lives
 // there. The original is spread back so every other export keeps working - the
@@ -354,18 +354,137 @@ describe("PlaceDialog", () => {
     expect(operationsApi.submitOperation).not.toHaveBeenCalled();
   });
 
-  it("reads the placement root off the bundle marker, and null from anything unusable", () => {
-    // `metadata_json` is untrusted: a marker that is not an object, or a key that
-    // is not a non-blank string, is no root rather than a throw - and the door
-    // must not appear for a project with no root.
+  it("plans the explicit paths without ever asking about makers", async () => {
+    // Two ticked projects already say which folders move, so the dialog must
+    // plan straight away: no vocabulary read, params.paths as given, and a head
+    // that counts the projects rather than naming the whole library.
+    const { container } = render(
+      <PlaceDialog
+        target=""
+        paths={["A/Foo", "B/Bar"]}
+        canContribute
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByRole("heading", { name: "Move 2 projects" })).toBeTruthy();
+    await waitFor(() =>
+      expect(planOperationMock).toHaveBeenCalledWith({
+        workflow: "relocate",
+        target: "",
+        params: { paths: ["A/Foo", "B/Bar"] },
+      }),
+    );
+    expect(fetchVocabularyMock).not.toHaveBeenCalled();
+    expect(container.querySelector("[data-place-paths]")?.getAttribute("data-place-paths")).toBe(
+      "2",
+    );
+  });
+
+  it("names the one ticked project in the singular", async () => {
+    render(<PlaceDialog target="" paths={["A/Foo"]} canContribute onClose={vi.fn()} />);
+
+    expect(await screen.findByRole("heading", { name: "Move 1 project" })).toBeTruthy();
+    await waitFor(() =>
+      expect(planOperationMock).toHaveBeenCalledWith({
+        workflow: "relocate",
+        target: "",
+        params: { paths: ["A/Foo"] },
+      }),
+    );
+    expect(fetchVocabularyMock).not.toHaveBeenCalled();
+  });
+
+  it("still plans explicit paths on a library holding zero confirmed makers", async () => {
+    // The preflight exists to explain why the library-wide move is empty, and a
+    // move over ticked projects needs no maker to be chosen first.
+    fetchVocabularyMock.mockResolvedValue(makeVocabulary([]));
+
+    render(<PlaceDialog target="" paths={["A/Foo"]} canContribute onClose={vi.fn()} />);
+
+    expect(await screen.findByRole("heading", { name: "Move 1 project" })).toBeTruthy();
+    expect(screen.queryByText("Confirm makers first.")).toBeNull();
+    await waitFor(() =>
+      expect(planOperationMock).toHaveBeenCalledWith({
+        workflow: "relocate",
+        target: "",
+        params: { paths: ["A/Foo"] },
+      }),
+    );
+    expect(fetchVocabularyMock).not.toHaveBeenCalled();
+  });
+
+  it("forwards the panel's completion callback to onChanged", async () => {
+    const onChanged = vi.fn();
+    planOperationMock.mockResolvedValue(
+      makePlan({
+        review: makeReview({
+          moves: 1,
+          members: 1,
+          placement: makePlacement({ moves: 1, folders: ["Maker 1"] }),
+        }),
+      }),
+    );
+    operationsApi.submitOperation.mockResolvedValue({
+      id: "op-place-1",
+      workflow: "relocate",
+      target: "",
+      status: "done",
+      submitted_by: "u1",
+      created_at: "2026-01-01T00:00:00Z",
+      started_at: null,
+      finished_at: "2026-01-01T00:00:01Z",
+      error: null,
+      undo_state: "available",
+      superseded_by: null,
+      steps: [],
+    });
+
+    const { container } = render(
+      <PlaceDialog
+        target=""
+        paths={["A/Foo"]}
+        canContribute
+        onChanged={onChanged}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const action = await waitFor(() => {
+      const button = container.querySelector<HTMLButtonElement>("[data-place-action-button]");
+      if (button === null) throw new Error("expected the plan's one action button");
+      return button;
+    });
+    await act(async () => {
+      fireEvent.click(action);
+    });
+
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+  });
+
+  it("mirrors the server's folder rule for the root a project moves under", () => {
+    // `metadata_json` is untrusted, so a marker that is not an object, or a
+    // field that is not a non-blank string, is no root rather than a throw - and
+    // the door must not appear for a project with no root. The order is the
+    // server's: `rel_dir` first, then a `source` marker's identity key answers
+    // null, then the detection door's `key`.
     const withMarker = (metadata_json: Record<string, unknown>): Project =>
       ({ metadata_json }) as Project;
 
     expect(placeTargetFor(withMarker({ _bundle: { key: " Stagetop/Wave One " } }))).toBe(
       "Stagetop/Wave One",
     );
+    expect(placeTargetFor(withMarker({ _bundle: { key: "A", rel_dir: "R" } }))).toBe("R");
+    expect(
+      placeTargetFor(withMarker({ _bundle: { key: "zip-project:x", source: "https://x" } })),
+    ).toBeNull();
+    expect(
+      placeTargetFor(withMarker({ _bundle: { key: "K", source: "https://x", rel_dir: "R" } })),
+    ).toBe("R");
     expect(placeTargetFor(withMarker({}))).toBeNull();
     expect(placeTargetFor(withMarker({ _bundle: "not-a-dict" }))).toBeNull();
+    expect(placeTargetFor(withMarker({ _bundle: [] }))).toBeNull();
     expect(placeTargetFor(withMarker({ _bundle: { key: 42 } }))).toBeNull();
+    expect(placeTargetFor(withMarker({ _bundle: { key: "   " } }))).toBeNull();
   });
 });

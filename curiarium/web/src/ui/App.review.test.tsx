@@ -82,6 +82,30 @@ vi.mock("../lib/api/operations", async importOriginal => ({
   submitOperation: operationsApi.submitOperation,
 }));
 
+// The placement and adoptions hooks read the projects domain module, never the
+// barrel mocked above. The original is spread back so `listProjects` keeps its
+// real shape while the two appended queues answer with comparable counts.
+vi.mock("../lib/api/projects", async importOriginal => ({
+  ...(await importOriginal<typeof import("../lib/api/projects")>()),
+  getPlacementQueue: vi.fn(async () => ({
+    rows: [],
+    counts: {
+      moves: 2,
+      blocked: 0,
+      decided: 2,
+      in_place: 0,
+      never_measured: 0,
+      not_candidate: 0,
+      unreadable: 0,
+    },
+    import_area: "import",
+  })),
+  getAdoptionQueue: vi.fn(async () => ({
+    rows: [],
+    counts: { projects: 0, files: 0, unreadable: 0 },
+  })),
+}));
+
 // A viewer's Review entry resolves to the imports queue, so its run read has to
 // answer without touching the network - and so does every other queue the
 // addressability witnesses open (the missing queue reads the scan status, the
@@ -1083,7 +1107,16 @@ describe("App project list hand-off", () => {
 
 describe("the Review queue is part of the address (AC-1)", () => {
   /** An admin sees every queue, so the whole key set is addressable at once. */
-  const KEYS = ["bundles", "imports", "missing", "trash", "operations", "vocabulary"] as const;
+  const KEYS = [
+    "bundles",
+    "imports",
+    "missing",
+    "trash",
+    "operations",
+    "vocabulary",
+    "placement",
+    "adoptions",
+  ] as const;
 
   function renderAsAdmin(): Promise<void> {
     vi.mocked(getMe).mockResolvedValue({
@@ -1099,7 +1132,7 @@ describe("the Review queue is part of the address (AC-1)", () => {
 
   /** The count a queue's OWN header announces.
    *
-   *  All six queues reuse `ReviewQueueView`, whose `.review-queue-count` prints
+   *  All eight queues reuse `ReviewQueueView`, whose `.review-queue-count` prints
    *  the same number the tab does - plus a word of its own where the queue names
    *  its unit (the bundle pill reads "1 awaiting", the operations pill "1 in
    *  flight"), so the compared part is the NUMBER, which is the one thing the
@@ -1112,13 +1145,15 @@ describe("the Review queue is part of the address (AC-1)", () => {
       trash: "Trash",
       operations: "Operations",
       vocabulary: "Makers & Systems",
+      placement: "Projects to move",
+      adoptions: "Files not in their project",
     }[key];
     const region = screen.getByRole("region", { name: title });
     const pill = region.querySelector(".review-queue-count")?.textContent ?? "";
     return pill.match(/^(\d+|\u2013)/)?.[0] ?? pill;
   }
 
-  it("gives each of the six queues a tab whose count is the number that queue announces", async () => {
+  it("gives each of the eight queues a tab whose count is the number that queue announces", async () => {
     // The ticket's item 1: ONE number used in two places, not five plausible
     // numbers. So every leg is given a DIFFERENT value, and the assertion is
     // equality between the tab's count and the queue header's own - five zeroes
@@ -1165,6 +1200,20 @@ describe("the Review queue is part of the address (AC-1)", () => {
       // the header must agree on.
       expect(queueBadgeText(key).match(/^(\d+|\u2013)/)?.[0]).toBe(queueHeaderCount(key));
     }
+  });
+
+  it("pins the placement tab badge to the moves count its queue header announces", async () => {
+    // The placement queue answers 2 moves from the mocked read: both the tab
+    // badge and the header pill must print that one number, never a dash or a
+    // fabricated zero.
+    await renderAsAdmin();
+    fireEvent.click(openQueueLink());
+    await screen.findByRole("grid", { name: "Bundles to confirm" });
+
+    fireEvent.click(queueTab("placement"));
+    await waitFor(() => expect(pathname()).toBe("/review/placement"));
+    await waitFor(() => expect(queueHeaderCount("placement")).toBe("2"));
+    expect(queueBadgeText("placement")).toBe(queueHeaderCount("placement"));
   });
 
   it("every queue is addressable at /review/:queue and the URL follows the tab", async () => {

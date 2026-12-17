@@ -694,9 +694,9 @@ def test_there_is_no_curator_vocabulary_rebuild_route_and_the_register_is_pinned
     assert "vocabulary-rebuild" not in operations_service.NO_UNDO_WORKFLOWS
     # The rebuild adds no HTTP route of its own: it goes through the generic
     # operation door. Mf-769p's acknowledgement trio moved the matrix total to 112
-    # without adding a rebuild route, which is what the absence assertion below
-    # keeps.
-    assert len(permissions.ROUTE_PERMISSIONS) == 112, "the new door adds no HTTP route"
+    # without adding a rebuild route, and Mf-jj3f's two Review queue reads moved it
+    # to 114 the same way, which is what the absence assertion below keeps.
+    assert len(permissions.ROUTE_PERMISSIONS) == 114, "the new door adds no HTTP route"
     assert not any(
         path == "/curator/vocabulary/rebuild" for (_method, path) in permissions.ROUTE_PERMISSIONS
     )

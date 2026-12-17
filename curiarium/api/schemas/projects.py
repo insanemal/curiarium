@@ -7,6 +7,13 @@ from pydantic import BaseModel, ConfigDict, model_validator
 from .batch import BatchFailure
 
 __all__ = [
+  "AdoptionCountsOut",
+  "AdoptionQueueOut",
+  "AdoptionRowOut",
+  "PlacementBlockerOut",
+  "PlacementCountsOut",
+  "PlacementQueueOut",
+  "PlacementRowOut",
   "ProjectAssetsRequest",
   "ProjectDriftOut",
   "ProjectGroupNodeOut",
@@ -200,3 +207,102 @@ class ProjectDriftOut(BaseModel):
   groups: List[ProjectGroupNodeOut] = []
   root_members: int = 0
   truncated: bool = False
+
+
+class PlacementBlockerOut(BaseModel):
+  """Why a row placement would move is refused: a maker nobody has confirmed yet.
+
+  `maker` is the unconfirmed name the refusal names and `href` is the queue the
+  operator confirms it in, so the row's own action and the planner's refusal - which
+  carries the same two values - can never point at two different places.
+  """
+
+  maker: str
+  href: str
+
+
+class PlacementCountsOut(BaseModel):
+  """What the placement queue counted beside the rows it serves.
+
+  `moves` is the rows a `relocate` plan would actually move and `blocked` the rows
+  only an unconfirmed maker stands in front of; every other bucket is a row that is
+  NOT a queue row, and each says why: already where placement wants it, never
+  measured by a pass, not a candidate, or unreadable. A `never_measured` count above
+  zero is what lets the client say "run a pass" instead of "nothing to move".
+  """
+
+  moves: int = 0
+  blocked: int = 0
+  decided: int = 0
+  in_place: int = 0
+  never_measured: int = 0
+  not_candidate: int = 0
+  unreadable: int = 0
+
+
+class PlacementRowOut(BaseModel):
+  """One cached folder the Projects-to-move queue offers.
+
+  `proposed` is the destination the engine proposes and `rule` the rule that named
+  it, `maker` the name the row was read as (if any) and `blocked` the refusal when
+  an unconfirmed maker is the only thing in the way. `project_id` is the project
+  whose walk root covers the row, or `null` when no project owns it; `import_area`
+  says whether the row sits strictly inside the library's configured import area.
+  """
+
+  path: str
+  name: str
+  project_id: Optional[str] = None
+  proposed: Optional[str] = None
+  maker: Optional[str] = None
+  rule: Optional[str] = None
+  import_area: bool = False
+  blocked: Optional[PlacementBlockerOut] = None
+
+
+class PlacementQueueOut(BaseModel):
+  """The Projects-to-move queue: the rows plus the counts beside them.
+
+  `import_area` names the library's effective configured import area, which is the
+  folder every row's own `import_area` flag was decided against.
+  """
+
+  rows: List[PlacementRowOut] = []
+  counts: PlacementCountsOut
+  import_area: str
+
+
+class AdoptionCountsOut(BaseModel):
+  """What the Files-not-in-their-project queue counted beside its rows.
+
+  `projects` is `len(rows)` and `files` is the sum of every row's `count`, so the
+  two always agree with the rows; `unreadable` is the projects whose marker names no
+  walkable folder, which is a census that cannot be measured rather than a zero.
+  """
+
+  projects: int = 0
+  files: int = 0
+  unreadable: int = 0
+
+
+class AdoptionRowOut(BaseModel):
+  """One project whose adopt plan would add files, with the plan's own count.
+
+  `root` is the storage-relative folder the project's marker names, `count` is
+  exactly what `POST /operations/plan {"workflow":"adopt","target":<id>}` answers
+  as `review.members`, and `sample` is the first three of those files' storage
+  paths, so a row can be read without opening a plan.
+  """
+
+  project_id: str
+  name: str
+  root: str
+  count: int
+  sample: List[str] = []
+
+
+class AdoptionQueueOut(BaseModel):
+  """The Files-not-in-their-project queue: one row per project with a non-zero census."""
+
+  rows: List[AdoptionRowOut] = []
+  counts: AdoptionCountsOut

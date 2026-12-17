@@ -41,6 +41,7 @@ import { pendingRowsOf } from "./projectPageCounts";
 import { useProjectAdoptPlan } from "./useProjectAdoptPlan";
 import { useProjectDrift } from "./useProjectDrift";
 import { useProjectMembers } from "./useProjectMembers";
+import { useProjectPlacement } from "./useProjectPlacement";
 import { useProjectUploader } from "./useProjectUploader";
 
 export type ProjectPageProps = {
@@ -183,6 +184,16 @@ function ProjectPageBody({
   });
 
   const { drift, tree } = useProjectDrift({ projectId: project.id, hasMarker, assetsVersion });
+
+  // The header's placement door reads ONE row for this project's folder, and
+  // only for a contributor on a project that carries a `_bundle` marker: an
+  // unarmed read issues no request at all.
+  const placement = useProjectPlacement({
+    projectId: project.id,
+    enabled: canContribute && hasMarker,
+    assetsVersion,
+    onUnauthorized,
+  });
 
   const adopt = useProjectAdoptPlan({
     projectId: project.id,
@@ -381,6 +392,9 @@ function ProjectPageBody({
         slicerLabel={canOpenInSlicer ? slicerLabel : null}
         onOpenInSlicer={() => void openInSlicer()}
         onBack={onClose}
+        placementRow={placement.row}
+        placementImportArea={placement.importArea}
+        onPlaceChanged={onAssetsChanged}
       />
 
       <ProjectDriftBanner

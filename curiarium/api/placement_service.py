@@ -76,6 +76,29 @@ NOT_CANDIDATE_READINGS = frozenset(
 YIELD_EVERY_ROWS = 64
 
 
+def proposed_under_maker(proposed: str, maker: Optional[str]) -> bool:
+    """True when any ANCESTOR component of `proposed` folds to the maker's name.
+
+    Never the basename: a top-level lift `import/Foo -> Foo` is not "under Foo",
+    which is what keeps an unconfirmed own-name proposal from reading as a move
+    into the suggestion's folder.
+    """
+    if not proposed or not maker:
+        return False
+    target = proposal_engine.fold_name(maker)
+    if not target:
+        return False
+    parts = [part for part in proposed.strip("/").split("/") if part]
+    return any(proposal_engine.fold_name(component) == target for component in parts[:-1])
+
+
+def inside_import_area(path: str, area: str) -> bool:
+    """True when `path` sits strictly inside the configured import area folder."""
+    if not area or "/" not in path:
+        return False
+    return proposal_engine._split_name_match(path.split("/", 1)[0], (area,))
+
+
 def _fold(name: str) -> str:
     return proposal_engine.fold_name(name)
 
@@ -911,7 +934,30 @@ def _answer(
     )
 
 
-def _answers(session: Session, only: Optional[str] = None) -> Dict[str, CachedDecision]:
+def unconfirmed_maker_blocker(answer: Optional[CachedDecision]) -> Optional[dict]:
+    """The consent refusal when a row's ONLY obstacle is an unconfirmed maker, else None.
+
+    THE one place the rule is spelled: the relocate planner's refusal, the bundle
+    create's refusal and the placement queue's `blocked` flag all read this, so the
+    queue can never offer a row the planner would refuse (or hide one it would
+    move). It holds only for a row that would MOVE (`not answer.in_place`) into a
+    destination actually UNDER the suggestion (`proposed_under_maker`): a row the
+    engine leaves where it is has nothing to refuse, and a top-level lift out of
+    the import area is not a move under the maker.
+    """
+    if answer is None or answer.state != STATE_DECIDED:
+        return None
+    if not answer.maker or answer.promoted or answer.in_place:
+        return None
+    proposed = str((answer.decision or {}).get("proposed") or "")
+    if not proposed_under_maker(proposed, answer.maker):
+        return None
+    return {"maker": answer.maker, "href": "/review/vocabulary"}
+
+
+def _answers_with_area(
+    session: Session, only: Optional[str] = None
+) -> Tuple[Dict[str, CachedDecision], str]:
     """Every cached decision, or just one row's, over ONE reconstructed listing.
 
     The scope is ALWAYS "" - a placement destination is a top-level folder, so
@@ -921,6 +967,9 @@ def _answers(session: Session, only: Optional[str] = None) -> Dict[str, CachedDe
     `creator_rows` is the same grouping `placement_rows()` uses, over EVERY measured
     row (not just the one asked for), so a corroborated creator is real evidence in
     every planner answer.
+
+    The effective import area rides the ONE `vocabulary_service.tunables` call the
+    answers already make, so a reader that needs both pays no extra statement.
     """
     library = vocabulary_service.load(session)
     tunables = vocabulary_service.tunables(session)
@@ -999,7 +1048,12 @@ def _answers(session: Session, only: Optional[str] = None) -> Dict[str, CachedDe
         if only is not None and path != only:
             continue
         answers[path] = answer
-    return answers
+    return answers, tunables.import_area
+
+
+def _answers(session: Session, only: Optional[str] = None) -> Dict[str, CachedDecision]:
+    """`_answers_with_area`, the answers alone."""
+    return _answers_with_area(session, only)[0]
 
 
 def decisions(session: Session) -> Dict[str, CachedDecision]:
@@ -1011,6 +1065,11 @@ def decisions(session: Session) -> Dict[str, CachedDecision]:
     return _answers(session)
 
 
+def decisions_with_area(session: Session) -> Tuple[Dict[str, CachedDecision], str]:
+    """`decisions(session)` plus the effective import area, for one tunables read."""
+    return _answers_with_area(session)
+
+
 def decide(session: Session, path: str) -> Optional[CachedDecision]:
     """One row's cached answer, or None when no pass has measured it.
 
@@ -1019,3 +1078,10 @@ def decide(session: Session, path: str) -> Optional[CachedDecision]:
     """
     key = (path or "").strip().strip("/")
     return _answers(session, only=key).get(key)
+
+
+def decide_with_area(session: Session, path: str) -> Tuple[Optional[CachedDecision], str]:
+    """`decide(session, path)` plus the effective import area, for one tunables read."""
+    key = (path or "").strip().strip("/")
+    answers, area = _answers_with_area(session, only=key)
+    return answers.get(key), area
