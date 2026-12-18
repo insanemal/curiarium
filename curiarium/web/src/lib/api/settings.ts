@@ -33,8 +33,9 @@ export type StorageSettings = {
  * client always sends the whole set so a save replaces it instead of half of it.
  *
  * The first three decide what a placement pass proposes, and the page cap is
- * evidence-time: both kinds ride the vocabulary revision. The container child
- * floor is neither - it shapes the NEXT suggest or rebuild queue and no
+ * evidence-time: both kinds ride the vocabulary revision. The container drops
+ * floor (drops are immediate child folders or direct registered managed archives)
+ * is neither - it shapes the NEXT suggest or rebuild queue and no
  * placement decision, so saving it leaves every cached call where it is. The
  * import area is a per-library folder name that rides the vocabulary revision
  * (a change re-decides cached placement rows); empty turns the concept off.

@@ -2005,6 +2005,67 @@ def test_the_suggestion_inputs_cannot_change_a_placement_decision(tmp_path: Path
     )
 
 
+def _decision_tuples(report: dict) -> list:
+    """`placement_rows()`' rows reduced to the tuple a rule change would move."""
+    return [
+        (row["current"], row["proposed"], row["parent"], row["rule"], row["moves"])
+        for row in report["rows"]
+    ]
+
+
+def test_archive_drops_leave_groups_makers_candidates_and_placement_byte_identical(
+    tmp_path: Path,
+) -> None:
+    """AC-6: counting a direct archive as a drop is SUGGESTION-only, byte for byte.
+
+    `Emberfall Works` is a container holding five direct `.zip` archives and no model
+    folders. `Mf-o55s` makes the queue count those archives as drops (`containers` plus
+    `container_min_children=2` admits the folder at the `container` tier); this is the
+    guard that the rule reaches NOTHING placement reads: the decision tuples
+    `placement_rows()` reports are identical before and after the archives arrive, and
+    `makers`, `candidates` and the `groups` map are byte-identical with and without the
+    container map and the floor of 2.
+
+    Mutation: read `container_counts()` inside `placement()` or
+    `maker_vocabulary_groups()` and the five archive drops turn a row's parent, rule or
+    moves - or move a `groups` key - on the way past.
+    """
+    container = tmp_path / "Emberfall Works"
+    container.mkdir(parents=True)
+    before = _decision_tuples(
+        proposal_engine.placement_rows(str(tmp_path), read_documents=False)
+    )
+    for name in ("Atlas", "Beacon", "Cinder", "Dusk", "Ember"):
+        write_bytes(container / f"{name}.zip", b"PK\x05\x06" + b"\x00" * 18)
+    report = proposal_engine.placement_rows(str(tmp_path), read_documents=False)
+    after = _decision_tuples(report)
+    assert after == before, "an archive drop moved a placement decision"
+    assert all(row["moves"] == 0 for row in report["rows"])
+
+    levels = proposal_engine.scan_levels(str(tmp_path))
+    containers = proposal_engine.container_counts(
+        proposal_engine.scan_model_paths(str(tmp_path))
+    )
+    assert containers.get("Emberfall Works", 0) == 5, containers
+    folded = proposal_engine.fold_name("Emberfall Works")
+    contained = proposal_engine.maker_vocabulary(
+        levels,
+        containers=containers,
+        scope="Kestrel Vault",
+        tunables=proposal_engine.PlacementTunables(container_min_children=2),
+    )
+    assert contained["suggestions"][folded]["tier"] == "container"
+    wide = proposal_engine.maker_vocabulary(levels)
+    assert contained["makers"] == wide["makers"]
+    assert contained["candidates"] == wide["candidates"]
+    assert proposal_engine.maker_vocabulary_groups(
+        levels,
+        containers=containers,
+        scope="Kestrel Vault",
+        tunables=proposal_engine.PlacementTunables(container_min_children=2),
+    )["groups"] == proposal_engine.maker_vocabulary_groups(levels)["groups"]
+
+
 def narrow_signposts():
     """The shipped lexicon with the two tickets' queue-only words taken back out.
 
@@ -2290,7 +2351,7 @@ def test_the_configured_area_is_not_admitted_as_a_container(tmp_path: Path) -> N
 
     Mutation: drop the `not is_import_area(...)` term from `_suggested_entry()` and a
     folder named like the configured area reaches the queue as a container at its
-    child-folder floor.
+    container drops floor.
     """
     container = tmp_path / "Inbox Pile"
     for child in ("One", "Two", "Three", "Four", "Five"):

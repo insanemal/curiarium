@@ -311,15 +311,16 @@ CURATOR_TUNABLES: tuple[TunableSpec, ...] = (
         minimum=2,
         maximum=100,
         integral=True,
-        label="Container child folders",
+        label="Container drops",
         evidence=(
-            "How many immediate child folders must each hold a registered model before "
-            "the Curator proposes the folder above them as a maker. The default 5 was "
-            "measured on a real library: its Arid Hills Gaming folder has exactly five "
-            "model-bearing child folders, so a floor of 8 could not admit it while five "
-            "does. A child count, not a drop count: the floor is 2 because one child "
-            "folder is one drop, and this number changes the next suggest or rebuild, "
-            "never a file already placed."
+            "How many drops a folder must hold before the Curator proposes the folder "
+            "above them as a maker. A drop is an immediate child folder holding a "
+            "registered model somewhere in its subtree, or a registered managed archive "
+            "sitting directly in the folder. The default 5 was measured on a real "
+            "library: its Arid Hills Gaming folder has exactly five drops, so a floor of "
+            "8 could not admit it while five does. The floor is 2 because one drop is "
+            "one drop, and this number changes the next suggest or rebuild, never a file "
+            "already placed."
         ),
     ),
 )

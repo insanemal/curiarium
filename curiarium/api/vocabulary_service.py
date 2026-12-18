@@ -1006,7 +1006,7 @@ def _cached_tree(session: Session, scope: str = "") -> dict:
       sorted (`""` is the library root);
     * `files` - parent path -> `[(name, ext)]`, the files the cached rows name;
     * `children` - parent path -> the sorted names of its immediate subdirectories;
-    * `models` - the MANAGED MODEL PATHS, sorted, scope-relative.
+    * `models` - every MANAGED asset path, sorted, scope-relative (no suffix filter).
 
     Who is a witness is the same rule `_cached_levels()` states: a row whose bytes
     this library MANAGES. An asset carrying a `source_path` is a mount reference
@@ -1019,9 +1019,13 @@ def _cached_tree(session: Session, scope: str = "") -> dict:
 
     `models` is the SECOND query of this read and is deliberately narrower: a row in
     `asset` with `storage_path IS NOT NULL AND source_path IS NULL` - the walk's
-    managed-content predicate, with NO suffix filter - because a container is scored
-    by the REGISTERED models its child folders hold, not by the supporting files or the
-    measured archives beside them.
+    managed-content predicate, with NO suffix filter. It is not only models: a
+    container is scored by its DROPS (`Mf-o55s`), so this list carries every managed
+    asset, and `container_counts()` counts a drop as a registered model held in one of
+    the folder's immediate child folders OR a registered managed archive asset sitting
+    directly in the folder. Supporting files and `curator_measure` archive rows are
+    not `asset` rows and never reach this list, and a reference asset (`source_path`
+    set) points at a tree this library does not manage, so it is not a model either.
     """
     root = scope.strip("/")
     prefix = f"{root}/" if root else ""

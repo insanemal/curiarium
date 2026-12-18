@@ -918,7 +918,7 @@ def test_a_db_rebuild_reports_counts_and_proves_the_undo(shim: ModuleType, tmp_p
 
 
 def seed_container_library(tmp_path: Path) -> tuple[Path, Path]:
-    """A container of five model-bearing child folders, and the rows that describe it.
+    """A container of five drop folders, and the rows that describe it.
 
     NO PDF, NO stored project rows: on a bare walk the only rule that can admit
     `Vexmoor Guild` is the container count, so a PASS here cannot be the document or a
@@ -969,7 +969,7 @@ def test_root_mode_admits_a_container_and_the_two_doors_agree(
 ) -> None:
     """AC-8: `--root` scores containers the way the queue does, and the doors agree.
 
-    `Vexmoor Guild` holds five model-bearing child folders, states no PDF and has NO
+    `Vexmoor Guild` holds five drop folders, states no PDF and has NO
     stored project rows at all, so nothing but its five-child container count can let
     it through: no document statement and no stored scope is in play.
     Both doors must list it: `--root` computes the map with
@@ -1010,7 +1010,9 @@ def test_root_mode_admits_a_container_and_the_two_doors_agree(
     )
     assert code == 0, explained
     assert "admission container" in explained, explained
-    assert "5 model-bearing child folder(s)" in explained, explained
+    assert (
+        "container 5 drop(s) - folders or archives, the floor is 5 (`container_counts()`)"
+    ) in explained, explained
 
     result = subprocess.run(
         [sys.executable, str(SHIM_PATH), "--db", "--source", str(db_path), "--json"],
@@ -1088,7 +1090,131 @@ def test_root_mode_container_admission_follows_the_import_area(
     )
     assert code == 0, explained
     assert "admission container" in explained, explained
-    assert "5 model-bearing child folder(s)" in explained, explained
+    assert (
+        "container 5 drop(s) - folders or archives, the floor is 5 (`container_counts()`)"
+    ) in explained, explained
+
+
+#: The two archive-drop containers the two doors must agree about: five direct
+#: `.zip` drops in `Grimhollow Forge`, and one child folder holding a registered model
+#: (`Vault/model.stl`) beside four direct `.zip` drops in `Vexmoor Guild`.
+ARCHIVE_DROPS = ("Atlas", "Beacon", "Cinder", "Dusk", "Ember")
+MIXED_ARCHIVES = ("Fathom", "Glimmer", "Harrow", "Ivory")
+
+
+def write_archive_drop(path: Path) -> None:
+    """One archive drop: a real (empty) zip on disk, so the walk sees an archive."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("readme.txt", "solid\n")
+
+
+def seed_archive_containers(tmp_path: Path) -> tuple[Path, Path]:
+    """Two archive-drop containers, and the database rows describing the SAME tree.
+
+    `Grimhollow Forge` holds five direct `.zip` drops; `Vexmoor Guild` holds one child
+    folder holding a registered model (`Vault/model.stl`) beside four direct `.zip` drops.
+    Neither states a PDF and neither has a stored project row, so on BOTH doors the
+    container count is the only rule that can admit either name. Every directory is a
+    `folder` row and every file is a managed `asset` row (`storage_path` set,
+    `source_path` NULL) - the predicate `_cached_tree()` reads for `container_counts()`.
+    """
+    from sqlalchemy import create_engine
+    from sqlmodel import Session
+
+    import models
+    from migrations import run_migrations
+
+    tree = tmp_path / "tree"
+    for name in ARCHIVE_DROPS:
+        write_archive_drop(tree / "Grimhollow Forge" / f"{name}.zip")
+    write_models(tree / "Vexmoor Guild" / "Vault")
+    for name in MIXED_ARCHIVES:
+        write_archive_drop(tree / "Vexmoor Guild" / f"{name}.zip")
+
+    db_path = tmp_path / "archive_drops.db"
+    engine = create_engine(f"sqlite:///{db_path}")
+    run_migrations(engine)
+    try:
+        with Session(engine) as session:
+            for level in proposal_engine.scan_levels(str(tree)):
+                if level["path"] == ".":
+                    continue
+                session.add(models.Folder(
+                    name=level["path"].rsplit("/", 1)[-1],
+                    storage_path=level["path"],
+                ))
+            for rel in proposal_engine.scan_model_paths(str(tree)):
+                session.add(models.Asset(
+                    name=Path(rel).stem,
+                    filename=Path(rel).name,
+                    mime="application/octet-stream",
+                    size=10,
+                    storage_path=rel,
+                ))
+            session.commit()
+    finally:
+        engine.dispose()
+    return tree, db_path
+
+
+def test_root_and_db_doors_agree_on_archive_drops_and_explain_prints_drops(
+    shim: ModuleType, tmp_path: Path, capsys
+) -> None:
+    """AC-3: a direct archive is a DROP on both doors, and `--explain` prints drops.
+
+    `Grimhollow Forge` holds five direct `.zip` drops and `Vexmoor Guild` holds one child
+    folder holding a registered model beside four direct `.zip` drops - five drops each. No
+    document statement and no stored project scope is in play (`--no-projects` on the
+    walk; no `project` row in the database), so the container count is the ONLY rule
+    that can admit either name, and the two doors must agree about it name by name.
+
+    Mutation: drop the archive branch from `container_counts()` and neither door sees
+    the drops; keep the JSON payload's row/evidence `tier`/`source`/`projects` off the
+    `--db` side and the two documents stop being diffable name by name.
+    """
+    tree, db_path = seed_archive_containers(tmp_path)
+    capsys.readouterr()
+
+    code, out = run(shim, capsys, "--root", str(tree), "--json", "--no-projects")
+    assert code == 0, out
+    root_rows = {row["name"]: row for row in json.loads(out)["rows"]}
+
+    result = subprocess.run(
+        [sys.executable, str(SHIM_PATH), "--db", "--source", str(db_path), "--json"],
+        capture_output=True, text=True, check=False, timeout=300,
+        env=dict(os.environ, PYTHONPATH=str(SCRIPTS.parent / "api")),
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
+    db_rows = {row["name"]: row for row in json.loads(result.stdout)["rows"]}
+
+    assert set(root_rows) == set(db_rows), (
+        f"--root proposed {sorted(root_rows)}, --db proposed {sorted(db_rows)}"
+    )
+    for name in ("Grimhollow Forge", "Vexmoor Guild"):
+        assert name in root_rows, sorted(root_rows)
+        for door, row in (("--root", root_rows[name]), ("--db", db_rows[name])):
+            assert row.get("tier") == "container", (door, row)
+            assert row.get("source") == "container", (door, row)
+            assert row.get("projects") == 5, (door, row)
+            evidence = row.get("evidence") or []
+            assert [entry.get("source") for entry in evidence] == ["container"], (
+                door, evidence,
+            )
+            assert [entry.get("projects") for entry in evidence] == [5], (door, evidence)
+
+    code, explained = run(
+        shim, capsys, "--root", str(tree), "--no-projects", "--explain", "Grimhollow Forge"
+    )
+    assert code == 0, explained
+    assert "admission container" in explained, explained
+    assert (
+        "container 5 drop(s) - folders or archives, the floor is 5 (`container_counts()`)"
+    ) in explained, "the explain line counts drops, folders or archives"
+
+    code, headline = run(shim, capsys, "--root", str(tree), "--no-projects")
+    assert code == 0, headline
+    assert "scored by drop count - folders or archives" in headline, headline
 
 
 def test_db_mode_honours_a_stored_import_area_in_the_copy(

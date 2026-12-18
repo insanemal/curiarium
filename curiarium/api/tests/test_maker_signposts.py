@@ -289,16 +289,16 @@ def test_a_document_named_container_above_its_projects_is_proposed_with_its_hand
 ) -> None:
     """AC-1, the container topology: the vendor FOLDER is the maker, and a PDF says so.
 
-    `Arid Hills Gaming` holds five model-bearing child folders and is not itself a
-    project, so it is admitted by the CONTAINER tier (`container_counts()`) - the tier
-    `Mf-y6hs` puts in place of the retired `ancestor` one. It then carries its document
-    as evidence: the `@handle` from the page (an ownership claim, which may ADMIT) and
-    the Author line (attribution, which may only corroborate). The email address beside
-    them is not a handle and must not appear.
+    `Arid Hills Gaming` holds five drops - five child folders each holding a registered
+    model - and is not itself a project, so it is admitted by the CONTAINER tier
+    (`container_counts()`) - the tier `Mf-y6hs` puts in place of the retired `ancestor`
+    one. It then carries its document as evidence: the `@handle` from the page (an
+    ownership claim, which may ADMIT) and the Author line (attribution, which may only
+    corroborate). The email address beside them is not a handle and must not appear.
 
-    Mutation: drop the container tier (or count models instead of child folders) and
-    the owner's own acceptance case is absent again; drop the handle reader and it is
-    proposed with no document evidence.
+    Mutation: drop the container tier (or count models instead of drops) and the owner's
+    own acceptance case is absent again; drop the handle reader and it is proposed with
+    no document evidence.
     """
     build_report_tree(tmp_path)
     levels = proposal_engine.scan_levels(str(tmp_path))
@@ -317,7 +317,7 @@ def test_a_document_named_container_above_its_projects_is_proposed_with_its_hand
     record = proposals["Arid Hills Gaming"]
     assert record["tier"] == "documented"
     assert record["source"] == "documented"
-    assert record["projects"] == 5, "the container holds five model-bearing child folders"
+    assert record["projects"] == 5, "the container holds five drops - five child folders"
     handles = [item for item in record["documents"] if item["kind"] == "handle"]
     assert [item["name"] for item in handles] == ["AridHillsGaming"], (
         "the page states @AridHillsGaming; the email address beside it is not a handle"
@@ -447,10 +447,10 @@ def test_the_same_name_below_a_project_is_a_component_and_above_it_is_a_maker(
 
     `Emberfall Works` is the SAME string in both trees and the only difference is where
     it sits. Above the projects it is the vendor CONTAINER the drops are filed under -
-    five model-bearing child folders, so `container_counts()` admits it; below it, it is
-    a sub-folder of a product - a component - and the walk cannot tell the two apart by
-    name, which is the ticket's first diagnosis. Mutation: drop the `projects` /
-    per-ENTRY admission and both placements are proposed.
+    five drop folders, so `container_counts()` admits it; below it, it is a sub-folder
+    of a product - a component - and the walk cannot tell the two apart by name, which
+    is the ticket's first diagnosis. Mutation: drop the `projects` / per-ENTRY admission
+    and both placements are proposed.
 
     `below` is also the case the owner's live tree proved: `Hand L` under a model is a
     hand, `Hand L` above one would be a maker.
@@ -487,18 +487,18 @@ def test_the_same_name_below_a_project_is_a_component_and_above_it_is_a_maker(
 
 
 def test_four_child_folders_are_below_the_container_floor(tmp_path: Path) -> None:
-    """AC-2: the floor is INCLUSIVE at five, so four children are one short.
+    """AC-2: the floor is INCLUSIVE at five, so four drops are one short.
 
-    `Sablebridge Works` holds five model-bearing child folders, `Vexmoor Guild` holds
-    four, and the child folders do NOT repeat the parent's name - so the only rule that
-    can admit either is the container count. The measured default is 5 (not the
-    ticket's 8): a real library holds a root folder with exactly five such children, so
-    a strict `>` would silently lose it. Raising the floor to 6 refuses the five-child
-    folder, which is what proves the number is read rather than assumed.
+    `Sablebridge Works` holds five drop folders, `Vexmoor Guild` holds four, and the
+    drops do NOT repeat the parent's name - so the only rule that can admit either is
+    the container count. The measured default is 5 (not the ticket's 8): a real library
+    holds a root folder with exactly five such drops, so a strict `>` would silently
+    lose it. Raising the floor to 6 refuses the five-drop folder, which is what proves
+    the number is read rather than assumed.
 
     Mutation: admit on `>` instead of `>=` and `Sablebridge Works` leaves the queue;
-    count models instead of child folders and the four-child folder has four models and
-    still would not admit - but a folder with five models in ONE child would.
+    count models instead of drops and the four-drop folder has four models and still
+    would not admit - but a folder with five models in ONE drop would.
     """
     storage = tmp_path / "storage"
     for child in ("Vault", "Loom", "Fen", "Kiln", "Mill"):
@@ -517,7 +517,7 @@ def test_four_child_folders_are_below_the_container_floor(tmp_path: Path) -> Non
     assert "Sablebridge Works" in proposed, sorted(proposed)
     assert proposed["Sablebridge Works"]["tier"] == "container"
     assert proposed["Sablebridge Works"]["projects"] == 5
-    assert "Vexmoor Guild" not in proposed, "four child folders are below the floor of five"
+    assert "Vexmoor Guild" not in proposed, "four drop folders are below the floor of five"
 
     at_six = proposal_engine.maker_vocabulary(
         levels,
@@ -526,7 +526,63 @@ def test_four_child_folders_are_below_the_container_floor(tmp_path: Path) -> Non
     )
     assert "Sablebridge Works" not in {
         record["canonical"] for record in at_six["suggestions"].values()
-    }, "five child folders are below a floor of six"
+    }, "five drop folders are below a floor of six"
+
+
+def _archives(folder: str, count: int) -> list:
+    """`count` direct archive drops of MIXED suffixes beside the folder's own name."""
+    suffixes = sorted(proposal_engine.ARCHIVE_EXTS)
+    return [
+        f"{folder}/Drop {index:03d}{suffixes[index % len(suffixes)]}"
+        for index in range(count)
+    ]
+
+
+def test_archive_drops_count_in_the_container_shape_without_twin_dedupe() -> None:
+    """AC-2: the four measured vendor shapes, as pure `container_counts()` arithmetic.
+
+    Each folder's score is its immediate DROP children: a child folder whose subtree
+    holds a registered model, or a registered managed archive sitting directly in the
+    folder. `Vexmoor Guild` is 74 (73 direct archives of mixed `ARCHIVE_EXTS` suffixes
+    plus one child folder holding a registered model), `Sablebridge Works` 48 and
+    `Grimhollow Atelier` 42 (direct archives only), and `Emberfall Works` 6 (3 child
+    folders holding registered models plus 3 direct archives).
+
+    There is NO twin dedupe inside `container_counts()`: `Emberfall Works` names a child
+    folder `Vault` and its own archive `Vault.tar` beside it, and both are immediate
+    children, so they count TWICE. A model sitting directly in the folder adds nothing
+    (the loose-file case has its own guard in `test_vocabulary_service.py`), and the
+    library root (`""`) is never a key even when an archive sits at the root.
+
+    Mutation: count child folders only and 74/48/42 fall to 1/0/0 and 6 to 3; dedupe a
+    folder's archive twin and `Emberfall Works` scores 5 instead of 6.
+    """
+    model_bearing = "Vexmoor Guild/Pack/model.stl"
+    containers = proposal_engine.container_counts(
+        _archives("Vexmoor Guild", 73) + [model_bearing]
+    )
+    assert containers == {"Vexmoor Guild": 74}, containers
+
+    assert proposal_engine.container_counts(_archives("Sablebridge Works", 48)) == {
+        "Sablebridge Works": 48,
+    }
+    assert proposal_engine.container_counts(_archives("Grimhollow Atelier", 42)) == {
+        "Grimhollow Atelier": 42,
+    }
+
+    twins = [
+        f"Emberfall Works/{child}/model.stl" for child in ("Vault", "Loom", "Fen")
+    ] + [
+        f"Emberfall Works/{child}.tar" for child in ("Vault", "Loom", "Fen")
+    ]
+    assert proposal_engine.container_counts(twins) == {"Emberfall Works": 6}, (
+        "a child folder and its own `.tar` beside it are TWO immediate children"
+    )
+
+    assert proposal_engine.container_counts(["root.zip"]) == {}
+    assert "" not in proposal_engine.container_counts(["root.zip"]), (
+        "the library root is never a container key"
+    )
 
 
 def test_a_documented_entry_inside_a_project_is_admitted_and_a_creator_alone_is_not(

@@ -198,13 +198,18 @@ facts a pass already stored.
 **The `ancestor` tier is retired, and `container` replaces it.** The queue used to
 propose any folder sitting above a project root, which is how `marble machine`
 (`import/OutOfMarbles`) and `xbox360 shell` (`import`) came to be queued as makers.
-A folder is now proposed as a maker because its own IMMEDIATE child folders each
-hold registered managed models — an `asset` row with `storage_path IS NOT NULL AND
-source_path IS NULL`, no suffix filter — over the visible cached paths at ANY depth
-(children and models may lie deeper than the walk), with hidden and app-owned
-segments excluded exactly as the placement visibility rule excludes them. Only
-folders that appear as walk-level entries (depth <= `PLACEMENT_SCAN_DEPTH` = 3) are
-candidates. `suggestion_admission` no longer answers ancestry (it answers `tree` for
+A folder is now proposed as a maker because it holds enough DROPS: an IMMEDIATE
+child folder that holds a registered managed model somewhere in its subtree — an
+`asset` row with `storage_path IS NOT NULL AND source_path IS NULL`, no suffix
+filter — over the visible cached paths at ANY depth (children and models may lie
+deeper than the walk), OR a registered managed archive (suffix `.zip`/`.7z`/`.rar`/
+`.tar`/`.gz`/`.tgz`) sitting directly in the folder; a loose non-archive file
+directly in the folder is not a drop. There is no twin dedupe: a child folder `X`
+and an archive `X.tar` beside it are two drops and both count. Hidden and
+app-owned segments are excluded exactly as the placement visibility rule excludes
+them. Only folders that appear as walk-level entries (depth <=
+`PLACEMENT_SCAN_DEPTH` = 3) are candidates. `suggestion_admission` no longer
+answers ancestry (it answers `tree` for
 a project root and nothing for a strictly-inside entry), `_strict_ancestors` is gone
 from the suggestion path, and document admission is evaluated BEFORE any scope
 refusal so a document-only name above the projects is not killed by the retirement.
@@ -220,12 +225,12 @@ folder with EXACTLY FIVE immediate child folders that each hold managed models �
 `Kickstarter_Stretch_Goals_Part_1` 11 and `Steampunk` 22 — so at N=8 it is never
 admitted and the ticket's own acceptance (100-200 names AND `Arid Hills Gaming`
 among them) is unsatisfiable. The ticket's own 149/80/53 numbers do not reproduce
-either: the fixture has 142 folders at >=8 model-bearing children and 409 at >=5,
+either: the fixture has 142 folders at >=8 drops and 409 at >=5,
 and the real rebuilt queue at N=8 lands around 48-52, below the band. The default is
 **5**, the admit test is INCLUSIVE (`child_count >= container_min_children`), and the
 boundary is load-bearing: a floor of eight cannot admit the five-child folder, and
 exactly five children admits at five. `PlacementTunables.container_min_children`
-clamps at 2 (`effective()`), because one model-bearing child folder is one drop; the
+clamps at 2 (`effective()`), because one drop is one drop; the
 settings key is `curator.placement_container_min_children`, the wire field is
 `placement_container_min_children` (`ge=2, le=100`, required), the env var is
 `CURATOR_PLACEMENT_CONTAINER_MIN_CHILDREN`, and its evidence sentence names the
@@ -233,8 +238,12 @@ measured five. It is QUEUE-ONLY: it changes the next suggest/rebuild queue and m
 no stamp — it is deliberately absent from `placement_tables()`, `rule_set_tables()`,
 `curator_surface()`, `doc_reader_surface()` and `_revision_payload()`, so
 `vocab_revision` and `maker_revision_number()` do not move when it is edited, and the
-decide-time numbers stay at three. The import area below is the opposite KIND of
-per-library value: it changes the walk and placement's pile treatment, so it IS in
+decide-time numbers stay at three. Drops are not deduped against twins: on the
+Artisan Guild fixture a child folder and its `.tar` beside it both count, so the
+folder reads 80 drops (50 folders + 30 archives) where dedupe would report 55, and
+Cyber Forge's three folders + three archives read 6. The import area below is the
+opposite KIND of per-library value: it changes the walk and placement's pile
+treatment, so it IS in
 `_revision_payload()` and an edit to it moves `vocab_revision` (a queue-only knob
 moves nothing; a decision input must).
 
@@ -263,7 +272,7 @@ behind it, so a row you cannot place is a row you can question:
 | `source` | what it means | what the row shows you |
 | --- | --- | --- |
 | `documented` | a document a pass already read names it | the file, its page, and its `@handle` if it states one |
-| `container` | the entry is a folder whose immediate child folders each hold a registered model | a container of N drop-shaped folders |
+| `container` | the entry is a folder holding enough drops (immediate child folders each holding a registered model, or registered managed archives sitting directly in the folder) | a container of N drops - folders or archives |
 | `ancestor` (legacy) | a row stored by an older build: the entry is a folder ABOVE the projects it holds | an ancestor folder of N projects |
 | `sibling` | N project names spell the same run | N project names share this run |
 | `tree` | the entry IS a project folder | that project's own name |
@@ -378,8 +387,10 @@ with `CURATOR_PLACEMENT_MIN_SIBLINGS` in `config.py`, alongside the other tunabl
 listed in [architecture/CONFIGURATION.md](architecture/CONFIGURATION.md). There are
 FIVE tunables: three decide-time numbers (`min_siblings`, `creator_corroboration`,
 `dominance_threshold`), one evidence-time cap (`maker_pdf_pages`), and the
-QUEUE-ONLY container floor `container_min_children` (`Mf-y6hs`), which changes the
-next suggest/rebuild queue and nothing already placed. Beside those five numbers is
+QUEUE-ONLY container drops floor `container_min_children` (`Mf-y6hs`), which counts
+drops (immediate child folders holding a model or direct registered managed
+archives) and changes the next suggest/rebuild queue and nothing already placed.
+Beside those five numbers is
 the per-library import area folder name (`Mf-10ov`): key `curator.import_area`,
 default `import`, `""` off, ONE folder name at the library root (nesting is refused),
 and NOT an env var — a per-library value like the vocabulary, edited in
@@ -531,9 +542,9 @@ that went stale on a word edit would re-measure every name to reorder a list.
 `decided_at` and `decided_by` are out because when a person decided changes no
 decision. `placement_maker_pdf_pages` is out because it is evidence-time — it changes
 what a pass READS, and the impact answer is computed from facts already read. The
-container floor `placement_container_min_children` is out for the same reason the
-signpost lexicon is (`Mf-y6hs`): it shapes the next suggest/rebuild queue and no
-placement decision, so it enters no stamp and no `revision()`. The import area
+container drops floor `placement_container_min_children` is out for the same reason
+the signpost lexicon is (`Mf-y6hs`): it shapes the next suggest/rebuild queue
+and no placement decision, so it enters no stamp and no `revision()`. The import area
 `curator.import_area` is IN by contrast: it is a per-library decision input that
 changes the walk and placement's evidence/pile treatment, so an edit to it moves both
 revisions and every stamp that folds them. An edit to the import area moves BOTH

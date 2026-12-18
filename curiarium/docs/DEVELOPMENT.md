@@ -607,7 +607,8 @@ and never what is THERE:
   `container_min_children` (`curator.placement_container_min_children` in the
   settings, `CURATOR_PLACEMENT_CONTAINER_MIN_CHILDREN` in `config.py`, default 5,
   clamping at 2), is QUEUE-ONLY: it shapes the next suggest/rebuild queue (a folder
-  with at least this many immediate model-bearing child folders) and moves no stamp
+  with at least this many drops - immediate child folders holding a registered model
+  or direct registered managed archives) and moves no stamp
   and no `revision()` - it is deliberately absent from `placement_tables()`,
   `rule_set_tables()`, `curator_surface()`, `doc_reader_surface()` and
   `_revision_payload()`, so the decide-time numbers stay at three. The SIXTH field,
@@ -787,9 +788,9 @@ row PLUS the three decide-time tunables AND the import area (`Mf-10ov`), which i
 per-library decision input, NOT queue-only; `curator_cache.vocab_revision()` memoises it
 and every vocabulary/tunables writer invalidates the memo, and the tests prove
 `archives_opened == 0` and `bytes_read == 0` after a bump. The page cap still rides the
-PEEK axis instead, so raising it cannot silently do nothing, and the container floor
-`container_min_children` is still queue-only and absent from `_revision_payload()`. A
-reader-cap edit moves
+PEEK axis instead, so raising it cannot silently do nothing, and the container drops
+floor `container_min_children` is still queue-only and absent from
+`_revision_payload()`. A reader-cap edit moves
 `PLACEMENT_RULE_SET_STAMP` and `DOC_READER_VERSION` and not `CURATOR_VERSION`, which
 is the safe direction: a moved stamp can force more recomputation, never less.
 

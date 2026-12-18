@@ -21,7 +21,7 @@ const EVIDENCE: CuratorTunablesState["evidence"] = {
   proposal_dominance_threshold: "The share of a folder's models one child must hold.",
   placement_maker_pdf_pages: "How many PDF pages are read looking for a maker line.",
   placement_container_min_children:
-    "How many immediate child folders must each hold a registered model before the Curator proposes the folder above them as a maker.",
+    "How many drops a folder must hold before the Curator proposes the folder above them as a maker. A drop is an immediate child folder holding a registered model somewhere in its subtree, or a registered managed archive sitting directly in the folder. The default 5 was measured on a real library: its Arid Hills Gaming folder has exactly five drops, so a floor of 8 could not admit it while five does. The floor is 2 because one drop is one drop, and this number changes the next suggest or rebuild, never a file already placed.",
   import_area:
     "Import area — downloads you drop here are triaged, not treated as a project or a maker. It must be one folder name at the library root: nesting is refused. The bundle queue walks through it and placement treats it as a pile, never a maker. Leave it empty to turn this off.",
 };
@@ -76,7 +76,7 @@ describe("CuratorTunablesSection", () => {
       "Creator corroboration",
       "Dominance threshold",
       "Maker document pages",
-      "Container child folders",
+      "Container drops",
       IMPORT_AREA_LABEL,
     ]) {
       expect(screen.getByLabelText(label)).toBeTruthy();
@@ -94,7 +94,7 @@ describe("CuratorTunablesSection", () => {
     expect(text).toContain("Default: 0.6. The share of a folder's models one child must hold.");
     expect(text).toContain("Default: 4. How many PDF pages are read looking for a maker line.");
     expect(text).toContain(
-      "Default: 5. How many immediate child folders must each hold a registered model before the Curator proposes the folder above them as a maker.",
+      "Default: 5. How many drops a folder must hold before the Curator proposes the folder above them as a maker. A drop is an immediate child folder holding a registered model somewhere in its subtree, or a registered managed archive sitting directly in the folder. The default 5 was measured on a real library: its Arid Hills Gaming folder has exactly five drops, so a floor of 8 could not admit it while five does. The floor is 2 because one drop is one drop, and this number changes the next suggest or rebuild, never a file already placed.",
     );
   });
 
@@ -129,10 +129,10 @@ describe("CuratorTunablesSection", () => {
     expect(state.setField).toHaveBeenCalledWith("import_area", "inbox");
   });
 
-  it("bounds the container child floor to 2..100 whole folders", () => {
+  it("bounds the container drops floor to 2..100 whole drops", () => {
     renderSection();
 
-    const field = screen.getByLabelText("Container child folders") as HTMLInputElement;
+    const field = screen.getByLabelText("Container drops") as HTMLInputElement;
     expect(field.type).toBe("number");
     expect(field.min).toBe("2");
     expect(field.max).toBe("100");
@@ -140,11 +140,11 @@ describe("CuratorTunablesSection", () => {
     expect(field.value).toBe("5");
   });
 
-  it("reports a typed container child floor to the hook, as a number", () => {
+  it("reports a typed container drops floor to the hook, as a number", () => {
     const state = makeState();
     renderSection(state);
 
-    fireEvent.change(screen.getByLabelText("Container child folders"), {
+    fireEvent.change(screen.getByLabelText("Container drops"), {
       target: { value: "7" },
     });
 
@@ -159,7 +159,7 @@ describe("CuratorTunablesSection", () => {
     renderSection(state);
 
     expect(
-      (screen.getByLabelText("Container child folders") as HTMLInputElement).value,
+      (screen.getByLabelText("Container drops") as HTMLInputElement).value,
     ).toBe("8");
   });
 
@@ -205,7 +205,7 @@ describe("CuratorTunablesSection", () => {
 
     expect((screen.getByLabelText("Sibling floor") as HTMLInputElement).disabled).toBe(true);
     expect(
-      (screen.getByLabelText("Container child folders") as HTMLInputElement).disabled,
+      (screen.getByLabelText("Container drops") as HTMLInputElement).disabled,
     ).toBe(true);
     expect((screen.getByLabelText(IMPORT_AREA_LABEL) as HTMLInputElement).disabled).toBe(
       true,

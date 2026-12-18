@@ -97,6 +97,9 @@ def test_the_defaults_are_the_defaults_and_each_carries_its_evidence(
     assert "5" in body["evidence"]["placement_container_min_children"], (
         "the container floor states the measured 5, which is why the default is 5"
     )
+    assert "measured" in body["evidence"]["placement_container_min_children"], (
+        "the sentence says the 5 was measured on a real library, not guessed"
+    )
     assert body["import_area"] == "import"
     assert body["defaults"]["import_area"] == "import"
     assert (
@@ -276,9 +279,9 @@ def test_the_container_floor_is_a_setting_and_five_children_are_admitted_at_five
     """AC-1: the fifth tunable is a setting, and moving it moves the queue.
 
     The measured default is 5, not 8: the owner's own library holds a folder with
-    EXACTLY five model-bearing child folders, so the admit test is INCLUSIVE and five
-    children admit at five. Raising the floor to 6 refuses the same folder, which is
-    what proves the number is READ rather than hardcoded.
+    EXACTLY five drop folders, so the admit test is INCLUSIVE and five drops admit at
+    five. Raising the floor to 6 refuses the same folder, which is what proves the
+    number is READ rather than hardcoded.
 
     Mutation: hardcode `count > 5` (strict) and `Sablebridge Works` disappears from
     the queue at the default; hardcode 5 and the save below changes nothing.
@@ -303,7 +306,7 @@ def test_the_container_floor_is_a_setting_and_five_children_are_admitted_at_five
     assert "sablebridge works" in at_five["suggestions"], sorted(at_five["suggestions"])
     assert at_five["suggestions"]["sablebridge works"]["tier"] == "container"
     assert at_five["suggestions"]["sablebridge works"]["projects"] == 5, (
-        "the score is the number of model-bearing child folders"
+        "the score is the number of drops: child folders or direct archives"
     )
 
     response = client.post(
@@ -322,6 +325,61 @@ def test_the_container_floor_is_a_setting_and_five_children_are_admitted_at_five
     )
     assert "sablebridge works" not in at_six["suggestions"], (
         "five children are below a floor of six"
+    )
+
+
+def test_the_container_floor_counts_archive_drops_and_evidence_keeps_five_measured(
+    client: TestClient,
+) -> None:
+    """AC-4: the floor counts a direct managed archive as a DROP, and says 5 measured.
+
+    `Sablebridge Works` holds five direct `.zip` drops and no child folders, so the
+    container tier can admit it ONLY if a direct archive is scored as a drop. The
+    default floor of 5 admits it with `projects` 5 and the container evidence sentence;
+    raising the floor to 6 through the settings door refuses the same folder, which is
+    what proves the number is read rather than hardcoded.
+
+    Mutation: count child folders only and the folder scores 0 and is never proposed;
+    hardcode 5 and the saved floor of 6 changes nothing.
+    """
+    storage = Path(db.STORAGE)
+    container = storage / "Sablebridge Works"
+    container.mkdir(parents=True)
+    for name in ("Atlas", "Beacon", "Cinder", "Dusk", "Ember"):
+        (container / f"{name}.zip").write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+    levels = proposal_engine.scan_levels(str(storage))
+    containers = proposal_engine.container_counts(
+        proposal_engine.scan_model_paths(str(storage))
+    )
+    assert containers.get("Sablebridge Works", 0) == 5, containers
+
+    at_five = proposal_engine.maker_vocabulary(
+        levels,
+        containers=containers,
+        tunables=proposal_engine.PlacementTunables(),
+    )
+    assert "sablebridge works" in at_five["suggestions"], sorted(at_five["suggestions"])
+    record = at_five["suggestions"]["sablebridge works"]
+    assert record["tier"] == "container"
+    assert record["projects"] == 5, "five direct archives are five drops"
+    assert "5 drops - folders or archives - share this run" in record["evidence"], record
+
+    response = client.post(
+        "/settings/curator",
+        json={**DEFAULTS, "placement_container_min_children": 6},
+        headers=admin_headers(client),
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["placement_container_min_children"] == 6
+
+    with Session(engine) as session:
+        tunables = vocabulary_service.tunables(session)
+    assert tunables.container_min_children == 6
+    at_six = proposal_engine.maker_vocabulary(
+        levels, containers=containers, tunables=tunables,
+    )
+    assert "sablebridge works" not in at_six["suggestions"], (
+        "five archive drops are below a floor of six"
     )
 
 

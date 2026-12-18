@@ -273,14 +273,14 @@ describe("evidence sentences", () => {
       "a handle a document states",
     ],
     [
-      "container of five child folders",
+      "container of five drops",
       { kind: "folder", where: "Arid Hills Gaming", detail: "", source: "container", projects: 5 },
-      "a container of 5 drop-shaped folders",
+      "a container of 5 drops - folders or archives",
     ],
     [
-      "container without a child count",
+      "container without a drop count",
       { kind: "folder", where: "Arid Hills Gaming", detail: "", source: "container" },
-      "a container of drop-shaped folders",
+      "a container of drops - folders or archives",
     ],
     [
       "legacy ancestor one",
@@ -351,16 +351,16 @@ describe("evidence sentences", () => {
     );
   });
 
-  it("words a container-admitted row by its child-folder count", () => {
-    // The queue admits a folder by how many of its child folders hold a model, so the
-    // count beside the phrase is child FOLDERS and never project roots.
+  it("words a container-admitted row by its drop count", () => {
+    // The queue admits a folder by how many DROPS it holds - child folders or direct
+    // archives - so the count beside the phrase is drops and never project roots.
     const row = makeRow({
       evidence: [
         { kind: "folder", where: "Arid Hills Gaming", detail: "", source: "container", projects: 5 },
       ],
     });
     expect(evidenceSentence(row)).toBe(
-      "Evidence: a container of 5 drop-shaped folders (a folder name: Arid Hills Gaming).",
+      "Evidence: a container of 5 drops - folders or archives (a folder name: Arid Hills Gaming).",
     );
   });
 

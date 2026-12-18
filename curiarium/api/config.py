@@ -230,10 +230,12 @@ CURATOR_SCRATCH_MAX_MB = env_int("CURATOR_SCRATCH_MAX_MB", 1024)
 # `CURATOR_PLACEMENT_CONTAINER_MIN_CHILDREN` (`Mf-y6hs`) is a THIRD kind: it decides
 # which folders the SUGGESTION QUEUE may propose as a container, so it changes the next
 # suggest/rebuild and no placement decision at all - which is why it is in no stamp and
-# no `vocab_revision` (the decide-time numbers stay three). The default 5 is MEASURED,
-# not the ticket's 8: the owner's library holds a root folder with exactly five
-# model-bearing child folders, so a floor of 8 cannot admit the case the rule exists
-# for. The admit test is inclusive, so five children admit at five.
+# no `vocab_revision` (the decide-time numbers stay three). It counts DROPS (`Mf-o55s`):
+# an immediate child folder holding a registered model somewhere in its subtree, or a
+# registered managed archive sitting directly in the folder. The default 5 is MEASURED,
+# not the ticket's 8: the owner's library holds a root folder with exactly five drops, so
+# a floor of 8 cannot admit the case the rule exists for. The admit test is inclusive, so
+# five drops admit at five.
 CURATOR_PLACEMENT_MIN_SIBLINGS = env_int("CURATOR_PLACEMENT_MIN_SIBLINGS", 3)
 CURATOR_PLACEMENT_CREATOR_CORROBORATION = env_int("CURATOR_PLACEMENT_CREATOR_CORROBORATION", 3)
 CURATOR_PROPOSAL_DOMINANCE_THRESHOLD = env_float("CURATOR_PROPOSAL_DOMINANCE_THRESHOLD", 0.75)

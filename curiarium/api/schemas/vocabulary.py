@@ -48,11 +48,13 @@ class VocabularyEvidenceOut(BaseModel):
   `source` and `projects` were added by `Mf-994l` as ADDITIVE keys and answer the
   question the operator can act on and the place cannot: WHICH rule admitted the name
   - `documented`, `container` (a folder whose immediate child folders each hold a
-    registered model - the tier `Mf-y6hs` puts in place of the retired `ancestor` one),
-    `sibling` (project names sharing the run) or `tree` (the entry IS one project) -
-  and how many counts stand behind it: project roots for `tree`/`sibling`, model-bearing
-  child folders for `container`. A row queued before this build carries neither and
-  the client reads the blank as "older row", never as `tree`. A row stored by an older
+    registered model OR that holds registered managed archive drops directly - the
+    tier `Mf-y6hs` puts in place of the retired `ancestor` one), `sibling` (project
+    names sharing the run) or `tree` (the entry IS one project) - and how many counts
+    standing behind it: project roots for `tree`/`sibling`, drops behind it (child
+    folders holding registered models, or direct registered managed archives) for
+    `container`. A row queued before this build carries neither and the client reads
+    the blank as "older row", never as `tree`. A row stored by an older
   build can still say `ancestor`, which the client reads as the historical fact it is.
   Because the place is still `(kind, where)`, an `evidence_json` upgrade MERGES on that
   pair and does not duplicate a place: only the reason is refreshed.

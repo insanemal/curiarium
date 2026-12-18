@@ -238,7 +238,9 @@ class PlacementTunables:
 
     `container_min_children` is the fifth number and a THIRD kind of input
     (`Mf-y6hs`): it decides which folders the SUGGESTION QUEUE may propose as a
-    container of drop folders, so it changes the next `suggest()`/rebuild and NOT a
+    container of drops - a drop being an immediate child folder holding a registered
+    model somewhere in its subtree OR a registered managed archive sitting directly in
+    the folder (`Mf-o55s`) - so it changes the next `suggest()`/rebuild and NOT a
     single placement decision. That is why it enters no stamp and no `revision()` -
     it is deliberately absent from `placement_tables()`, `rule_set_tables()`,
     `curator_surface()`, `doc_reader_surface()` and `_revision_payload()`, and the
@@ -257,9 +259,11 @@ class PlacementTunables:
     dominance_threshold: float = 0.75
     maker_pdf_pages: int = 48
     # The measured default is 5, not the ticket's 8: the owner's own library holds a
-    # folder with EXACTLY FIVE model-bearing child folders, so a floor of 8 cannot
-    # admit the case the rule exists for. The admit test is INCLUSIVE
-    # (`child_count >= container_min_children`), so five children admit at five.
+    # folder with EXACTLY FIVE drops, so a floor of 8 cannot admit the case the rule
+    # exists for. A drop is an immediate child folder holding a registered model
+    # somewhere in its subtree, or a registered managed archive sitting directly in the
+    # folder (`Mf-o55s`). The admit test is INCLUSIVE
+    # (`child_count >= container_min_children`), so five drops admit at five.
     container_min_children: int = 5
     import_area: str = curator_areas.DEFAULT_IMPORT_AREA
 
@@ -272,9 +276,8 @@ class PlacementTunables:
         validate. The settings door validates as well, on write - this is the belt
         to that braces, not a replacement for it.
 
-        `container_min_children` clamps at 2 rather than 1: one model-bearing child
-        folder is one drop, and a floor of 1 would let every folder in the library
-        be a container.
+        `container_min_children` clamps at 2 rather than 1: one drop is one drop, and
+        a floor of 1 would let every folder in the library be a container.
         """
         return PlacementTunables(
             min_siblings=max(1, int(self.min_siblings)),
@@ -3897,6 +3900,19 @@ PLACEMENT_ARCHIVE_SPILL_MAX = 64 * 1024 * 1024
 # import area is filed out of it (top level, or under a CONFIRMED maker), and an
 # archive row whose destination would sit inside the area is proposed at the top
 # level. `PLACEMENT_VERSION` moves to 6 with it.
+#
+# `Mf-o55s` moves NO pin and NO version, for `Mf-y6hs`'s reason: it makes a registered
+# managed archive sitting directly in a folder count as a DROP in `container_counts()`,
+# which is suggestion-only. `container_counts()` feeds only
+# `vocabulary_service._derive()`/`suggest()` and the CLI's `run_root()`, and it is
+# absent from `placement_tables()`, `rule_set_tables()`, this surface,
+# `doc_reader_surface()` and `vocabulary_service._revision_payload()`. So
+# `CURATOR_VERSION` stays 8, `PLACEMENT_VERSION` stays 6,
+# `PLACEMENT_RULE_SET_STAMP`/`RULE_SET_*` stay put, `DOC_READER_VERSION` stays 2, the
+# pins below are untouched (a new digest would repeat an old one, and bumping
+# `CURATOR_VERSION` would wrongly mark every stored impact row rules-changed and
+# re-decide caches though no placement decision moved) and the schema stays 24 because
+# there is no migration.
 CURATOR_VERSION = 8
 DOC_READER_VERSION = 2
 CURATOR_SURFACE_PINS = {
@@ -4726,8 +4742,9 @@ def _twin_archive(entry: dict, directory_names: AbstractSet[str]) -> bool:
 # now fires: `suggest()` passes the document statements the cached fact bags hold
 # (`document_statements`), so a maker a PDF names outranks one the tree merely
 # repeats - which is what puts a document-named vendor in the list at all.
-# `container` next: a folder whose immediate child folders each hold registered
-# models is a maker's catalogue, and `Mf-y6hs` REPLACES the retired `ancestor` tier
+# `container` next: a folder holding enough drops - immediate child folders holding
+# registered models, or registered managed archives sitting directly in it (`Mf-o55s`)
+# - is a maker's catalogue, and `Mf-y6hs` REPLACES the retired `ancestor` tier
 # with it (a vendor folder above the projects it holds was the rule that proposed
 # `marble machine` and `xbox360 shell` from a folder that merely held a project).
 # Then `sibling` (two project names sharing the run), then `tree` (the entry IS one
@@ -4740,7 +4757,13 @@ _SUGGESTION_TIER = {"documented": 0, "container": 1, "sibling": 2, "tree": 3, "n
 
 
 def container_counts(model_paths: Iterable[str]) -> Dict[str, int]:
-    """A container's score: how many immediate child FOLDERS hold a registered model.
+    """A container's score: how many DROPS an immediate folder holds.
+
+    A drop is an immediate child FOLDER whose subtree holds a registered model OR a
+    registered managed ARCHIVE sitting directly in the folder (a suffix in
+    `ARCHIVE_EXTS`, `Mf-o55s`). Loose non-archive files directly in the folder score
+    nothing: the rule is about a catalogue of drop folders and downloads, not about a
+    folder with `.stl` files in it.
 
     Pure, and the ONE arithmetic both doors to the queue share: `suggest()` feeds it
     the managed model paths `vocabulary_service._cached_tree()` read out of the
@@ -4749,11 +4772,14 @@ def container_counts(model_paths: Iterable[str]) -> Dict[str, int]:
     source_path IS NULL` - the walk's managed-content predicate, with NO suffix
     filter - so this function adds none either.
 
-    The COUNT is of child folders, never of models: `Arid Hills Gaming` holds five
-    immediate child folders each of which holds at least one model somewhere below
-    it, which is what makes it a container at the measured floor of 5. A model
-    sitting DIRECTLY in the folder scores nothing - the rule is about a catalogue of
-    drop folders, not about a folder with files in it.
+    The COUNT is of drops, never of models: `Arid Hills Gaming` holds five drops,
+    which is what makes it a container at the measured floor of 5. There is NO twin
+    dedupe inside this arithmetic (`Mf-o55s`, an operator decision): a child folder `X`
+    and its own archive `X.tar` beside it are TWO immediate children of the folder
+    above and both count. Measured on the owner's library one vendor folder scored 80
+    (50 drop folders + 30 direct archives; dedupe would have read 55) and another
+    scored 6 (3 drop folders + 3 direct archives); dedupe would change 28 scores and
+    drop six folders below the floor, so it is deliberately not done here.
 
     Every proper ancestor directory of a model scores one for its own parent, at ANY
     depth, so a child folder may lie BELOW the walk and a model may lie deeper
@@ -4779,6 +4805,16 @@ def container_counts(model_paths: Iterable[str]) -> Dict[str, int]:
             if parent.count("/") + 1 > PLACEMENT_SCAN_DEPTH:
                 continue
             children.setdefault(parent, set()).add("/".join(parts[:size]))
+        # `Mf-o55s`: a registered managed ARCHIVE sitting directly in a folder is one of
+        # that folder's drops. The path already passed the hidden/`APP_OWNED` skip
+        # above, and the depth bound bounds candidates only, exactly as it does for the
+        # ancestor loop. The set holds the archive path itself, so a child folder `X`
+        # and its own archive `X.tar` beside it are two entries and BOTH count - there
+        # is no twin dedupe here on purpose. The library root (`""`) is never a key.
+        if os.path.splitext(parts[-1])[1].lower() in ARCHIVE_EXTS:
+            parent = "/".join(parts[:-1])
+            if parent and parent.count("/") + 1 <= PLACEMENT_SCAN_DEPTH:
+                children.setdefault(parent, set()).add(cleaned)
     return {parent: len(kids) for parent, kids in sorted(children.items())}
 
 
@@ -4884,14 +4920,15 @@ def _project_tier(
     `tree` for an entry that IS a project root (one root behind it) and `name` for a
     bare walk, which is the no-topology answer. `None` for everything else, including
     the two cases that have their own admission now: a folder strictly inside a
-    project (refused, see `_inside_project()`) and a container of drop folders
+    project (refused, see `_inside_project()`) and a container of drops
     (`container_counts()`).
 
     A bare walk (`projects is None`) is NOT an admission answer by itself: `_suggested_entry()`
     answers `name` for everything it proposes EXCEPT a container, which is admitted as
-    `container` by its model-bearing child count - a folder's topology is not a claim
-    about which projects exist, so a fresh install keeps its whole queue rather than
-    losing it to a rule about project scopes.
+    `container` by its drop count (immediate child folders holding a registered model,
+    or registered managed archives sitting directly in the folder) - a folder's
+    topology is not a claim about which projects exist, so a fresh install keeps its
+    whole queue rather than losing it to a rule about project scopes.
     """
     tier = suggestion_admission(entry_path, project_roots)
     if tier is None:
@@ -4941,11 +4978,13 @@ def _suggested_entry(
         would otherwise kill a document-only name that sits above the projects;
     (d) the SCOPE: a project root is `tree` (or `sibling`), an entry strictly INSIDE
         a project is refused unless a document admits it, a container at or above
-        `container_min_children` model-bearing child folders is `container` (with
-        `behind` its child count), a document-admitted entry outside any scope is
-        `documented`, and a bare walk (`projects is None`) answers `name` for
-        everything EXCEPT a container, which is admitted as `container` by the same
-        child count - the container tier is a folder-TOPOLOGY admission, so a library
+        `container_min_children` drops is `container` (with `behind` its drop count),
+        a document-admitted entry outside any scope is `documented`, and a bare walk
+        (`projects is None`) answers `name` for everything EXCEPT a container, which
+        is admitted as `container` by the same drop count - a drop is an immediate
+        child folder holding a registered model or a registered managed archive
+        sitting directly in the folder - the container tier is a folder-TOPOLOGY
+        admission, so a library
         that names no project must not lose its queue to the project-scope rule;
     (e) documents present -> the tier is `documented`.
 
@@ -4988,8 +5027,9 @@ def _suggested_entry(
     # (d) the scope, and the container that replaced the retired `ancestor` tier.
     tier, projects_behind = _project_tier(entry_path, project_roots)
     child_count = int((containers or {}).get(entry_path, 0) or 0)
-    # A container is admitted by its FOLDER TOPOLOGY (N model-bearing immediate child
-    # folders), not by which projects the library names, so this is read in the bare
+    # A container is admitted by its FOLDER TOPOLOGY (N drops: immediate child folders
+    # holding a registered model, or registered managed archives sitting directly in
+    # the folder), not by which projects the library names, so this is read in the bare
     # walk too: a fresh install has no project rows at all, and losing its whole queue
     # to a rule about project scopes would be the scope rule outranking the evidence.
     container_admitted = (
@@ -5075,9 +5115,11 @@ def maker_vocabulary_groups(
     PROJECT-SOURCE admission and nothing else - the token gates are name rules and
     always run.
 
-    `containers` is `container_counts()`'s map, `{directory: model-bearing child
-    folders}`, and `scope` is the library-relative prefix the walk was scoped to. Both
-    are QUEUE-ONLY inputs: `containers` admits a folder by its child count (the tier
+    `containers` is `container_counts()`'s map, `{directory: drops}` - drops being
+    immediate child folders holding a registered model, or registered managed archives
+    sitting directly in the folder (`Mf-o55s`) - and `scope` is the library-relative
+    prefix the walk was scoped to. Both
+    are QUEUE-ONLY inputs: `containers` admits a folder by its drop count (the tier
     `Mf-y6hs` puts in place of the retired `ancestor` one) and `scope` lets the
     app-owned refusal be asked on the FULL library-relative path rather than the
     scope-stripped one. Neither can touch `groups` - it is built from `per_level`
@@ -5177,7 +5219,8 @@ def maker_vocabulary_groups(
         # byte-identical or `placement()` moves a file. A run admitted by a DOCUMENT or
         # by a CONTAINER keeps its witnesses below the floor, because the floor exists
         # to keep a COINCIDENCE out, and a document a PDF states or a folder holding N
-        # model-bearing child folders is not a coincidence. `sibling` and `tree`
+        # drops (child folders holding registered models, or direct registered managed
+        # archives) is not a coincidence. `sibling` and `tree`
         # deliberately do NOT bypass it: two project names are two witnesses, and one
         # project is one.
         for key, slot in suggested_here.items():
@@ -5373,17 +5416,28 @@ def maker_vocabulary_resolve(
                 f"({', '.join(name for name, _ in spellings.items())}); the signpost score is "
                 f"{annotation['points']}"
             )
+        resolved_tier = "documented" if documented_member else tier
+        # `Mf-o55s`: a container's honest reason is its DROP COUNT, not the witness
+        # count. A container is ONE entry at one level, so the tree sentence would
+        # report "1 distinct drop(s)" beside the signpost score while 74 drops stand
+        # behind the name. This sentence WINS over the multi-spelling one above when
+        # both apply: the drops are what admitted the name, whatever its spellings.
+        if resolved_tier == "container" and behind > 0:
+            evidence = (
+                f"{behind} drops - folders or archives - share this run; "
+                f"the signpost score is {annotation['points']}"
+            )
         suggestions[name_key] = {
             "canonical": display or canonical or _suggested_canonical(spellings) or name_key,
             "count": count,
             "twins_ignored": twins,
             "where": where,
-            "tier": "documented" if documented_member else tier,
+            "tier": resolved_tier,
             # Which rule ADMITTED this name, and how many project roots stand behind
             # it: the two things the queue row's evidence has to say out loud, because
             # the operator's judgement is the only backstop (`Mf-994l` D). They ride
             # the record, never the accumulator, so placement reads none of this.
-            "source": "documented" if documented_member else tier,
+            "source": resolved_tier,
             "projects": behind,
             "documents": documents,
             "signpost": annotation,
@@ -5462,8 +5516,10 @@ def maker_vocabulary(
     `statements` is what `document_statements()` read out of cached facts: it makes a
     name `documented`, adds the document to its evidence, and lets a HANDLE bypass the
     floor, while a bare `creator` only corroborates. `containers` is
-    `container_counts()`'s map - a folder whose immediate child folders each hold a
-    registered model is proposed at the `container` tier, which `Mf-y6hs` puts in
+    `container_counts()`'s map - a folder holding at least `container_min_children`
+    drops, where a drop is an immediate child folder holding a registered model
+    somewhere in its subtree OR a registered managed archive sitting directly in the
+    folder (`Mf-o55s`), is proposed at the `container` tier, which `Mf-y6hs` puts in
     place of the retired `ancestor` tier. `scope` is the library-relative prefix a
     scoped run walked, read only so the queue-only `MAKER_APP_OWNED`/
     `MAKER_LEGACY_APP_BUCKETS` refusal can be asked on the full path. All four
@@ -5475,7 +5531,8 @@ def maker_vocabulary(
     Record fields are `canonical`, `count`, `twins_ignored`, `where`, `tier`
     (`documented`/`container`/`sibling`/`tree`/`name`), `source` (which rule admitted
     it, for the row's own sentence), `projects` (how many project roots - or, for a
-    container, model-bearing child folders - stand behind it), `documents` (the
+    container, drops - immediate child folders holding registered models or direct
+    registered managed archives - stand behind it), `documents` (the
     cached document statements that name it), `signpost` (the annotation PARTS, never
     a sentence), `evidence`, `vendor_keys` (the fold-space keys this record collapsed)
     and `spellings` (spelling -> witness count, summed across the group). A run the
@@ -5550,8 +5607,9 @@ def suggestion_evidence(record: dict) -> List[dict]:
     it came from. `source` is the tier that admitted the row - `documented`,
     `container`, `sibling`, `tree` or `name` (a row stored by an older build can still
     say `ancestor`, which is read as the historical fact it is) - and `projects` is
-    that tier's own count: project roots for `tree`/`sibling`, model-bearing child
-    folders for `container`.
+    that tier's own count: project roots for `tree`/`sibling`, drops for `container`
+    (immediate child folders holding registered models, or registered managed archives
+    sitting directly in the folder).
     """
     source = str(record.get("source") or record.get("tier") or "tree")
     behind = int(record.get("projects") or 0)

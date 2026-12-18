@@ -33,8 +33,9 @@ TWO MODES, and they answer the same question from two sides:
   with `scan_levels()`, derives the project scopes from the engine's own
   `placement_rows()` report, measures a live `Facts` bag per project (document
   evidence), scores the CONTAINER map the way the queue does - `scan_model_paths()`
-  then `container_counts()`, so a folder holding `container_min_children`
-  model-bearing child folders is a `container` for both doors - and prints
+  then `container_counts()`, so a folder holding `container_min_children` drops (an
+  immediate child folder holding registered models, or a direct registered managed
+  archive - `Mf-o55s`) is a `container` for both doors - and prints
   `maker_vocabulary()`'s queue. No database, no FastAPI.
 * `--db` is the LIVE READ-ONLY half. It copies the source database into a temp
   directory through SQLite's own `.backup()` - the source is opened `mode=ro` on the
@@ -67,7 +68,8 @@ refused (the pre-gate `_maker_token_ok` reasons, plus the queue-only gate ledger
 `proposal_engine.suggestion_refusal` exists in this build), and its rank in the final
 list. Each entry prints the ADMISSION tier the engine gave it - `documented`,
 `container`, `sibling`, `tree`, `name`, or `NONE` - and a `container` admission also
-prints the child-folder count it was scored on. The `ancestor` tier is RETIRED
+prints the drop count it was scored on (an immediate child folder holding registered
+models, or a direct registered managed archive). The `ancestor` tier is RETIRED
 (`Mf-y6hs`): a folder above the projects is a container at best, so nothing here
 answers `ancestor` any more.
 
@@ -177,29 +179,47 @@ def suggestion_rows(vocabulary: dict) -> List[dict]:
 def queue_rows(page: dict) -> List[dict]:
     """`vocabulary_service.list_rows()`' maker rows, in the same row shape.
 
-    The evidence entries are the product's own (`kind`, `where`, `detail`), so the
-    `--db` output is the same document as the `--root` output and the two can be
-    diffed name by name. `rank_points` is the STORED rank the queue sorts by.
+    The evidence entries are the product's own (`kind`, `where`, `detail`), plus the
+    ADDITIVE `source` and `projects` an entry carries when it has them, so the `--db`
+    output is the same document as the `--root` output: the two doors agree on the
+    admission fields (`tier`/`source`/`projects`, and `evidence[].{source,projects}`)
+    as well as on `kind`/`where`/`detail`, and can be diffed name by name. `rank_points`
+    is the STORED rank the queue sorts by.
     """
     rows: List[dict] = []
     for item in page.get("makers") or []:
         name = str(item.get("canonical_name") or item.get("name") or "")
-        evidence = [
-            {
+        evidence: List[dict] = []
+        for entry in item.get("evidence") or []:
+            if not isinstance(entry, dict):
+                continue
+            witness = {
                 "kind": str(entry.get("kind") or ""),
                 "where": str(entry.get("where") or ""),
                 "detail": str(entry.get("detail") or ""),
             }
-            for entry in item.get("evidence") or []
-            if isinstance(entry, dict)
-        ]
+            source = str(entry.get("source") or "")
+            if source:
+                witness["source"] = source
+            if entry.get("projects") is not None:
+                witness["projects"] = int(entry.get("projects") or 0)
+            evidence.append(witness)
+        # The row's own admission fields, read off its evidence: a row stored by an
+        # older build carries no `source` and reads as `suggested`, which is what this
+        # door always said.
+        source = next(
+            (entry["source"] for entry in evidence if entry.get("source")), ""
+        )
+        projects = max((int(entry.get("projects") or 0) for entry in evidence), default=0)
         rows.append({
             "name": name,
             "witness_rows": int(item.get("witness_rows") or 0),
             "spellings": [str(alias) for alias in item.get("aliases") or [] if str(alias) != name],
             "evidence": evidence,
             "sentence": evidence[0]["detail"] if evidence else "",
-            "tier": "suggested",
+            "tier": source or "suggested",
+            "source": source,
+            "projects": projects,
             "rank_points": int(item.get("rank_points") or 0),
         })
     return rows
@@ -254,8 +274,11 @@ def payload(source: str, rows: Sequence[dict], scopes: Optional[dict] = None) ->
 
     `source` says WHICH door produced it (`suggest_vocabulary --root <path>` or the
     database URL), so two artefacts that disagree can be told apart before anyone
-    argues about a name. Additive keys are allowed; `name`, `witness_rows` and
-    `evidence[].{kind,where,detail}` are not optional.
+    argues about a name. Additive keys are allowed; `name`, `witness_rows`,
+    `evidence[].{kind,where,detail}` and `spellings` are not optional. The row-level
+    `tier`/`source`/`projects` and the `evidence[].{source,projects}` keys are additive
+    admission fields (`Mf-o55s`) that BOTH doors emit alike, so a `--root` and a `--db`
+    artefact can be compared name by name.
 
     `scopes` and `truncated` are the additive extent of MEASUREMENT, so a bounded run
     can never masquerade as a full one - diffing a sample against the whole tree
@@ -284,10 +307,10 @@ def payload(source: str, rows: Sequence[dict], scopes: Optional[dict] = None) ->
                 "name": row["name"],
                 "witness_rows": row["witness_rows"],
                 "spellings": list(row["spellings"]),
-                "evidence": [
-                    {"kind": item["kind"], "where": item["where"], "detail": item["detail"]}
-                    for item in row["evidence"]
-                ],
+                "evidence": [_payload_evidence(item) for item in row["evidence"]],
+                "tier": str(row.get("tier") or ""),
+                "source": str(row.get("source") or ""),
+                "projects": int(row.get("projects") or 0),
             }
             for row in rows
         ],
@@ -371,6 +394,20 @@ def render_diff(diff: dict, limit: int = 0) -> str:
         + (f"; {hidden} not printed (--top {limit})" if hidden else "")
     )
     return "\n".join(out)
+
+
+def _payload_evidence(item: dict) -> dict:
+    """One evidence entry as `--json` carries it: the required three plus the additive two.
+
+    `source` and `projects` are emitted only when the entry has them, so an artefact from
+    an older door keeps its shape while `--root` and `--db` agree on a current one.
+    """
+    entry = {"kind": item["kind"], "where": item["where"], "detail": item["detail"]}
+    if item.get("source"):
+        entry["source"] = str(item["source"])
+    if item.get("projects") is not None:
+        entry["projects"] = int(item["projects"] or 0)
+    return entry
 
 
 def diff_payload(previous: Optional[dict], source: str, rows: Sequence[dict]) -> dict:
@@ -568,8 +605,10 @@ def explain_report(
     `containers`, `scope` and `tunables` are the SAME values the scan was given,
     passed straight through: an explanation computed against a different container map
     or import area than the queue would be a second opinion, not a diagnostic. The map
-    is also what prints the child-folder count beside a `container` admission - the
-    number the engine scored, read off the one map that was scored.
+    is also what prints the drop count beside a `container` admission - the number the
+    engine scored, read off the one map that was scored. A drop is an immediate child
+    folder holding a registered model, or a registered managed archive sitting directly
+    in the folder (`Mf-o55s`).
     """
     key = proposal_engine.vocab_key(name)
     folded = proposal_engine.fold_name(name)
@@ -591,12 +630,12 @@ def explain_report(
         )
         out.append(f"  admission {admitted}   entry {entry['entry']}")
         if entry["admission"] == "container":
-            # The child count the engine scored, read off the ONE map it was given -
+            # The drop count the engine scored, read off the ONE map it was given -
             # a count derived again here could disagree with the admission above it.
             children = int((containers or {}).get(entry["entry"], 0) or 0)
             out.append(
-                f"  container {children} model-bearing child folder(s), "
-                f"the floor is {container_floor} (`container_counts()`)"
+                f"  container {children} drop(s) - folders or archives, the floor is "
+                f"{container_floor} (`container_counts()`)"
             )
         out.append(
             f"  tier {entry['tier'] or '-'}   witnesses {entry['witnesses']}   "
@@ -1102,8 +1141,10 @@ def run_root(args) -> int:
     statements = proposal_engine.document_statements(facts)
     # The CONTAINER map, computed exactly the way the queue computes it: the visible
     # model paths of the tree (`scan_model_paths()`, no suffix filter, hidden and
-    # `APP_OWNED` segments skipped) and then `container_counts()`'s child-folder
-    # arithmetic. `vocabulary_service._derive()` feeds those same two functions the
+    # `APP_OWNED` segments skipped) and then `container_counts()`'s drop arithmetic
+    # (immediate child folders holding a registered model, or direct registered managed
+    # archives sitting in the folder - no twin dedupe, `Mf-o55s`).
+    # `vocabulary_service._derive()` feeds those same two functions the
     # model paths it read out of the cache, so `--root` and `--db` admit the same
     # folders at the `container` tier - a second count here is how the harness starts
     # disagreeing with the product it exists to check.
@@ -1135,7 +1176,7 @@ def run_root(args) -> int:
         f"statement(s) in them"
         + (f"   (--facts-limit {args.facts_limit} of {len(dir_scopes)} scopes)"
            if limited else ""),
-        f"containers {len(containers)} folder(s) scored by model-bearing child count",
+        f"containers {len(containers)} folder(s) scored by drop count - folders or archives",
     ]
     if args.explain:
         print(explain_report(

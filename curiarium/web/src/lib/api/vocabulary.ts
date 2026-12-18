@@ -12,14 +12,17 @@ export type VocabularyStatus = "suggested" | "confirmed" | "rejected";
 export type VocabularyEvidenceKind = "document" | "folder" | "handle" | "name" | "operator";
 
 /** Which rule admitted a name into the queue: a document that names it, a folder
- *  whose child folders each hold a registered model, project names sharing the run,
- *  or the entry being one project. `name` is the engine's "no project topology"
+ *  holding enough drops (immediate child folders each holding a registered model,
+ *  or registered managed archives sitting directly in the folder), project names
+ *  sharing the run, or the entry being one project. `name` is the engine's "no
+ *  project topology"
  *  answer: it is not a claim about a project at all, so the screen says nothing for
  *  it. `undefined` means the row was stored before the field existed, which is also
  *  "not known" and never "tree".
  *
  *  `container` (Mf-y6hs) replaced `ancestor` in the queue: a vendor folder is now
- *  admitted by how many of its immediate child folders hold a model, not by standing
+ *  admitted by how many drops it holds - immediate child folders holding a model or
+ *  registered managed archives sitting directly in the folder - not by standing
  *  above the projects. `ancestor` is LEGACY - a row stored by an older build can still
  *  carry it, and the screen reads it as the historical fact it is rather than
  *  re-wording a stored row. */
@@ -36,8 +39,9 @@ export type VocabularyEvidenceSource =
  *
  *  `source` and `projects` are additive (Mf-994l): the queue can say WHERE a name
  *  came from and how many counts stand behind it - project roots for `tree` and
- *  `sibling`, model-bearing child folders for `container` - which is the difference
- *  between "a container of 5 drop-shaped folders" and "a component in one". Both are
+ *  `sibling`, drops (child folders or direct registered managed archives) for
+ *  `container` - which is the difference between "a container of 5 drops - folders
+ *  or archives" and "a component in one". Both are
  *  optional because a row stored by an older build carries neither, and the screen
  *  says nothing rather than guessing. */
 export type VocabularyEvidence = {

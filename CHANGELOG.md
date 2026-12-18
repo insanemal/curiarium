@@ -4,6 +4,58 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.45.0] — 2026-12-18
+
+`Mf-o55s` — **a container of drops now counts registered managed archives sitting directly in the folder beside child folders that hold registered models.**
+
+**Fix A: one folder, two kinds of drop.** `container_counts()` still scores every
+immediate child folder whose subtree holds a registered model, and now also scores a
+registered managed archive sitting directly in the folder (`.zip`, `.7z`, `.rar`,
+`.tar`, `.gz`, `.tgz` — `ARCHIVE_EXTS`). A loose direct `.stl` still scores nothing:
+the rule is still about a catalogue of drops and downloads, not a folder with files in
+it. The root is never a key (`""`), the floor stays `container_min_children = 5`
+(inclusive, clamped at 2), and the depth bound (`PLACEMENT_SCAN_DEPTH`), hidden-segment
+skip and `APP_OWNED` skip are unchanged. **There is no twin dedupe** — a child folder
+`X` and its own archive `X.tar` beside it are two immediate children and both count.
+Measured on the owner's library that is Artisan Guild = 50 drop folders + 30 direct
+archives = 80 (dedupe would have read 55) and Cyber Forge = 3 drop folders + 3 direct
+archives = 6; dedupe would change 28 scores and drop 6 folders below the floor, so it
+is deliberately not done.
+
+**Evidence sentence.** A container-tier record's `detail` now reads
+`${behind} drops - folders or archives - share this run; the signpost score is ...`
+(one wording for the server, `--explain` and the web copy); the tree-tier sentence is
+unchanged. Both doors agree: `vocabulary_service._derive()` reads `_cached_tree()`'s
+managed assets and `suggest_vocabulary.py` walks `scan_model_paths()`, and CLI `--json`
+carries the additive admission fields (`tier`/`source`/`projects` on rows and
+`evidence[].{source,projects}`), with the `--explain` container line and headline
+updated to say drops — folders or archives.
+
+**Fixture measurements on the owner's read-only database.** Derive 105 -> 129
+(+24, 0 removed); the queue 107 -> 131 (including 2 legacy rows). Loot Studios 74,
+Titan Forge 48, folder `Lord of the Print` -> canonical suggestion `Lord of` 42, Cyber
+Forge 6 — all admitted with tier/source `container` — plus 20 other archive vendors
+(EmanG 117, Epic Miniatures 88, Cast N Play 56, Dave Graffam 11, Dragonlock 49, etc.).
+
+**Fix B decision: Arcanum Workshop is still NOT auto-suggested in 6.45.0.** A gated
+vendor-prefix rule measured root-only +4 extra names (total 133), all-levels +44
+(total 173) and ANY-run +198 (total 327, past the 100-200 band) with noise such as
+`ca 3d`, `crippled god`, `universal guard`, `tempest legion`, `creality ender`,
+`trash can`, `slathaai of` and `archvillain games`. Only 1 of the 44 all-levels extras
+is the wanted `Arcanum Workshop`, so this is deferred to a follow-up ticket for a
+narrower top-level sibling-folder rule. Veto condition: if the ticket's acceptance
+criteria were read as requiring all five vendors to be auto-proposed, the root-only
+variant (total 133) would ship instead — never all-levels or ANY-run.
+
+**No internal stamp moves.** `CURATOR_VERSION` stays 8 (with an `Mf-o55s` note),
+`PLACEMENT_VERSION` stays 6, `PLACEMENT_RULE_SET_STAMP` and `RULE_SET_*` are unchanged,
+`DOC_READER_VERSION` stays 2, the surface pins are unchanged, and the schema stays 24
+with no migration. `container_min_children` stays queue-only and absent from
+`_revision_payload()`: `container_counts()` is suggestion-only and no placement
+decision moved. Docs and web copy were updated to "folders or archives", and the three
+OpenAPI fixtures were regenerated (`document.json` `info.version` 6.45.0, plus the
+`components/vocabulary.json` and `paths.json` docstring drift).
+
 ## [6.44.0] — 2026-12-18
 
 `Mf-88az` — **`API_WORKERS` lets the API serve on more than one worker, behind a flock

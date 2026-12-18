@@ -146,7 +146,9 @@ def get_curator_settings(_: Optional[AuthContext] = Depends(require_admin)):
     """The placement tunables and the import area, each with its DEFAULT and evidence.
 
     Defaults, not laws: the sibling floor, the creator floor, the dominance ratio, the
-    maker page cap and the container child-folder floor were measured on real mounts, so
+    maker page cap and the container drops floor (each drop is an immediate child
+    folder holding a registered model or a registered managed archive sitting directly
+    in the folder) were measured on real mounts, so
     every library may move them. The evidence sentence is served rather than written in
     the component so a change to what the number DOES changes the sentence in the same
     place. The per-library import area folder name (`import_area`) rides beside them
@@ -173,7 +175,10 @@ def update_curator_settings(
     silently do nothing. `placement_container_min_children` (`Mf-y6hs`) is a third
     kind: it shapes the NEXT suggest or rebuild queue and no placement decision, so it
     is not a `vocab_revision` reason either - saving it leaves every cached decision
-    where it is.
+    where it is. It counts DROPS (`Mf-o55s`): an immediate child folder holding a
+    registered model somewhere in its subtree, or a registered managed archive sitting
+    directly in the folder, so a folder of direct archive downloads can be proposed
+    like a folder of drop folders.
 
     `import_area` (`Mf-10ov`) is a per-library folder setting that changes both the
     bundle walk and placement's evidence/pile treatment, so it rides `vocab_revision`

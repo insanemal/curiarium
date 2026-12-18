@@ -1588,6 +1588,221 @@ def test_a_container_needs_registered_assets_not_empty_folders() -> None:
     assert "Grimhollow Atelier" not in _maker_names()
 
 
+# --- Mf-o55s: a direct managed archive is a container DROP ------------------
+
+
+#: Five direct archive drops whose tokens are distinct, so no sibling run is mined
+#: and the only name the tree demonstrates is the container folder above them.
+_ARCHIVE_DROPS = ("Atlas", "Beacon", "Cinder", "Dusk", "Ember")
+
+
+def _seed_managed_drops(storage: Path, paths: list[str]) -> None:
+    """Write `paths` under `storage` and register each as a MANAGED asset row.
+
+    The folder tree is cached through `_cache_the_tree()` and every file is registered
+    with `_managed_asset()` (`storage_path` set, `source_path` NULL) - the predicate
+    `_cached_tree()` reads for `container_counts()`.
+    """
+    for relative in paths:
+        target = storage / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if Path(relative).suffix.lower() in proposal_engine.ARCHIVE_EXTS:
+            target.write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+        else:
+            target.write_text("solid\n", encoding="utf-8")
+    _cache_the_tree(storage)
+    with Session(engine) as session:
+        for relative in paths:
+            _managed_asset(session, relative)
+        session.commit()
+
+
+def test_direct_managed_archives_score_as_container_drops() -> None:
+    """AC-1: five direct managed archives ARE five drops, so the folder is a container.
+
+    `Grimhollow Forge` is not a project, states no PDF and has no stored scope: the
+    only rule that can admit it is `container_counts()`, and the only things directly
+    inside it are five registered archive assets (`storage_path` set, `source_path`
+    NULL). Its signpost score is 2 (the suffix `forge`), so the row's reason is the
+    container sentence with the DROP COUNT behind it - never the single folder entry.
+
+    Mutation: count child folders only and the five archives read as nothing, so the
+    folder never reaches the operator.
+    """
+    storage = Path(db.STORAGE)
+    _seed_managed_drops(
+        storage, [f"{GRIMHOLLOW}/{name}.zip" for name in _ARCHIVE_DROPS],
+    )
+
+    with Session(engine) as session:
+        tree = vocabulary_service._cached_tree(session, "")
+    containers = proposal_engine.container_counts(tree["models"])
+    assert containers.get(GRIMHOLLOW, 0) == 5, containers
+
+    with Session(engine) as session:
+        vocabulary_service.suggest(session, scope="")
+    with Session(engine) as session:
+        rows = vocabulary_service.list_rows(session)
+    row = next(row for row in rows["makers"] if row["canonical_name"] == GRIMHOLLOW)
+    assert row["status"] == "suggested"
+    evidence = row["evidence"][0]
+    assert evidence["source"] == "container", evidence
+    assert evidence["projects"] == 5, "the five direct archives are five drops"
+    assert evidence["detail"] == (
+        "5 drops - folders or archives - share this run; the signpost score is 2"
+    )
+
+
+def test_four_direct_archives_are_below_the_container_floor() -> None:
+    """AC-1: four archive drops are one short of the measured floor of five.
+
+    `Bramblehollow Works` holds four direct managed archives. The map scores the
+    folder at 4 - the count is read, not rounded - and the queue does not propose it.
+
+    Mutation: score any folder holding an archive, or admit on the wrong side of the
+    floor, and the four-drop folder becomes a maker.
+    """
+    storage = Path(db.STORAGE)
+    folder = "Bramblehollow Works"
+    _seed_managed_drops(
+        storage, [f"{folder}/{name}.zip" for name in _ARCHIVE_DROPS[:4]],
+    )
+
+    with Session(engine) as session:
+        tree = vocabulary_service._cached_tree(session, "")
+    containers = proposal_engine.container_counts(tree["models"])
+    assert containers.get(folder, 0) == 4, containers
+
+    with Session(engine) as session:
+        vocabulary_service.suggest(session, scope="")
+    assert folder not in _maker_names()
+
+
+def test_loose_model_files_directly_in_a_folder_score_nothing() -> None:
+    """AC-1: a loose `.stl` sitting DIRECTLY in a folder is not a drop.
+
+    Five registered `.stl` files directly inside `Quiet Fen Atelier` add nothing to
+    `container_counts()`: the rule is about drop folders and direct archives, never
+    about loose files, so the folder scores nothing and is not proposed.
+
+    Mutation: stretch the archive branch to any suffix and five loose models make
+    their parent a maker.
+    """
+    storage = Path(db.STORAGE)
+    folder = "Quiet Fen Atelier"
+    _seed_managed_drops(
+        storage, [f"{folder}/{name}.stl" for name in _ARCHIVE_DROPS],
+    )
+
+    with Session(engine) as session:
+        tree = vocabulary_service._cached_tree(session, "")
+    containers = proposal_engine.container_counts(tree["models"])
+    assert containers.get(folder, 0) == 0, containers
+
+    with Session(engine) as session:
+        vocabulary_service.suggest(session, scope="")
+    assert folder not in _maker_names()
+
+
+def test_archives_in_app_owned_or_reference_are_not_container_drops() -> None:
+    """AC-1: an archive under `thumbs`/`.trash`, or a mount REFERENCE, is not a drop.
+
+    `container_counts()` inherits both exclusions from the walk it mirrors: a hidden or
+    `APP_OWNED` segment is skipped exactly as `read_dir` skips it, and a reference asset
+    (`source_path` set) points at a tree this library does not manage, so
+    `_cached_tree()` never hands its path over as a model.
+
+    Mutation: drop the hidden/app-owned guard and a `thumbs` archive scores; drop the
+    `source_path IS NULL` predicate and a reference archive becomes a fifth drop.
+    """
+    assert proposal_engine.container_counts([
+        "Grimhollow Keep/thumbs/Atlas.zip",
+        "Grimhollow Keep/.trash/Beacon.zip",
+        "Grimhollow Keep/.incoming/Cinder.zip",
+        "Grimhollow Keep/recovered/Dusk.zip",
+        "Grimhollow Keep/.snapshots/Ember.zip",
+    ]) == {}, "hidden and APP_OWNED segments are skipped, never counted"
+
+    storage = Path(db.STORAGE)
+    folder = "Grimhollow Keep"
+    _seed_managed_drops(
+        storage, [f"{folder}/{name}.zip" for name in _ARCHIVE_DROPS[:4]],
+    )
+    with Session(engine) as session:
+        _managed_asset(session, f"{folder}/Reference.zip", reference=True)
+        session.commit()
+
+    with Session(engine) as session:
+        tree = vocabulary_service._cached_tree(session, "")
+    assert f"{folder}/Reference.zip" not in tree["models"], (
+        "a reference asset (source_path set) is not a managed model path"
+    )
+    containers = proposal_engine.container_counts(tree["models"])
+    assert containers.get(folder, 0) == 4, containers
+
+    with Session(engine) as session:
+        vocabulary_service.suggest(session, scope="")
+    assert folder not in _maker_names(), (
+        "four managed archives plus a reference are one short of the floor of five"
+    )
+
+
+def test_four_child_folders_plus_one_archive_reach_the_floor_and_floor_six_refuses_five_archives() -> None:
+    """AC-1: the floor counts BOTH kinds of drop, and it is the tunable's number.
+
+    `Emberfall Works` holds four child folders (each holding a registered model) AND one
+    direct managed archive - five drops, so the default floor of 5 admits it at the
+    `container` tier with `projects` 5. `Sablebridge Works` holds five direct managed
+    archives: admitted at the default and refused when `container_min_children` is 6,
+    which is what proves the floor is READ rather than assumed.
+
+    Mutation: count child folders only and `Emberfall Works` scores 4 while
+    `Sablebridge Works` scores 0; hardcode 5 and the floor-of-6 run still admits it.
+    """
+    storage = Path(db.STORAGE)
+    children = ("Vault", "Loom", "Fen", "Kiln")
+    mixed = "Emberfall Works"
+    _seed_managed_drops(
+        storage,
+        [f"{mixed}/{child}/{child.lower()}.stl" for child in children]
+        + [f"{mixed}/Cairn.zip"],
+    )
+    archive_only = "Sablebridge Works"
+    _seed_managed_drops(
+        storage, [f"{archive_only}/{name}.zip" for name in _ARCHIVE_DROPS],
+    )
+
+    with Session(engine) as session:
+        tree = vocabulary_service._cached_tree(session, "")
+    walk = vocabulary_service._levels_from_tree(tree)
+    containers = proposal_engine.container_counts(tree["models"])
+    assert containers.get(mixed, 0) == 5, containers
+    assert containers.get(archive_only, 0) == 5, containers
+
+    at_five = proposal_engine.maker_vocabulary(
+        walk,
+        containers=containers,
+        tunables=proposal_engine.PlacementTunables(),
+    )
+    mixed_record = at_five["suggestions"].get("emberfall works")
+    assert mixed_record is not None, sorted(at_five["suggestions"])
+    assert mixed_record["tier"] == "container"
+    assert mixed_record["source"] == "container"
+    assert mixed_record["projects"] == 5, (
+        "four child folders plus one direct archive are five drops"
+    )
+    assert "sablebridge works" in at_five["suggestions"], sorted(at_five["suggestions"])
+
+    at_six = proposal_engine.maker_vocabulary(
+        walk,
+        containers=containers,
+        tunables=proposal_engine.PlacementTunables(container_min_children=6),
+    )
+    assert "sablebridge works" not in at_six["suggestions"], (
+        "five archive drops are below a floor of six"
+    )
+
+
 def test_app_owned_areas_are_not_maker_candidates() -> None:
     """AC-1/AC-4: the queue declines the app's own areas AND the one legacy bucket.
 

@@ -22,7 +22,7 @@ type FieldSpec = {
 
 /**
  * The five numbers the Curator reads - the four placement rules and the
- * queue-only container child floor - plus the one import-area folder name.
+ * queue-only container drops floor - plus the one import-area folder name.
  *
  * Each field prints the shipped default and the sentence saying what the value
  * decides, because a bare number ("3") is not a configurable fact until the
@@ -57,7 +57,7 @@ const SPECS: readonly FieldSpec[] = [
   },
   {
     field: "placement_container_min_children",
-    label: "Container child folders",
+    label: "Container drops",
     min: 2,
     max: 100,
     step: 1,
@@ -88,7 +88,7 @@ export default function CuratorTunablesSection({ state }: Props): ReactElement {
           <div className="text-lg font-semibold">Naming thresholds</div>
           <p className="text-sm opacity-70">
             These numbers decide what the Curator proposes. A change applies to the next
-            suggestion run; nothing already confirmed is renamed, and the container child
+            suggestion run; nothing already confirmed is renamed, and the container drop
             floor changes only the next queue, never a file already placed.
           </p>
         </div>

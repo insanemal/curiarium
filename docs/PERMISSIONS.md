@@ -408,7 +408,7 @@ one whole-library scan per ten minutes; a folder scan has no cooldown.
 | GET    | `/settings/storage`            | settings namespace is admin-only |
 | POST   | `/settings/storage`            | storage template governs every future upload |
 | GET    | `/settings/curator`            | settings namespace is admin-only: the five placement tunables and the per-library import area folder setting beside the signposts, each with its default and evidence |
-| POST   | `/settings/curator`            | mutates settings: the sibling floor, the creator floor, the dominance ratio, the maker page cap, the container child-folder floor and the per-library import area folder (plus the optional signposts) |
+| POST   | `/settings/curator`            | mutates settings: the sibling floor, the creator floor, the dominance ratio, the maker page cap, the container drops floor (each drop is an immediate child folder holding a registered model or a registered managed archive sitting directly in the folder) and the per-library import area folder (plus the optional signposts) |
 | POST   | `/users`                       | user administration |
 | GET    | `/users`                       | user administration |
 | PATCH  | `/users/{user_id}`             | user administration (including role changes) |
