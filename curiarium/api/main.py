@@ -7,8 +7,9 @@ middleware and the compatibility re-exports described below.
 Why the database tail boots on a thread (Mf-argm): plain uvicorn
 (uvicorn[standard]==0.52.1) runs `lifespan.startup()` BEFORE `loop.create_server`,
 so a request is never served before boot finishes and the API has no
-"listening but not ready" window. `api/Dockerfile:95` relies on that ordering: it
-runs `uvicorn main:app` with no pre-bound socket. Booting the database tail on
+"listening but not ready" window. The container starts through `api/serve.py`
+(`uvicorn.run("main:app", ...)`), which relies on that same
+lifespan-before-serve ordering. Booting the database tail on
 the `boot` daemon thread (the shipped default, `readiness.BOOT_INLINE = False`)
 is what creates the window - the socket binds while migrations run - and the
 readiness middleware is what makes it safe, because nothing reaches a route
@@ -36,6 +37,7 @@ import audit
 import auth
 import db_retry
 import first_run
+import leader
 import login_throttle as login_throttle_module
 import oidc
 import permissions
@@ -163,17 +165,45 @@ async def lifespan(_app: FastAPI):
     # post-`yield` `.set()` calls can never race their creation.
     operations_stop = threading.Event()
     session_prune_stop = threading.Event()
-    if readiness.BOOT_INLINE:
-        # The tests' pinned path, and today's behaviour: an exception here
-        # propagates and stops the boot. Never `os._exit` on this path, it would
-        # kill the pytest process.
-        _boot_database(operations_stop, session_prune_stop)
+    leader_stop = threading.Event()
+    # The leader gate (Mf-88az): engaged only when more than one worker can
+    # exist, so the single-worker default takes no lock and writes no marker.
+    needed = leader.leader_needed()
+    claim = None
+    if needed:
+        leader.check_worker_compatibility()
+        claim = leader.claim()
+        if claim is not None:
+            leader.hold(claim)
+            log.info("startup leader: this process owns the startup lock")
+    if claim is not None or not needed:
+        # None-safe sweep: the single-worker default always sweeps exactly as
+        # today; a gated leader skips it only when it is REPLACING a dead leader,
+        # whose siblings may hold a live upload in .incoming (sweep_staging_dir
+        # unlinks every file).
+        sweep = True if claim is None else not claim.replacing
+        if readiness.BOOT_INLINE:
+            # The tests' pinned path, and today's behaviour: an exception here
+            # propagates and stops the boot. Never `os._exit` on this path, it would
+            # kill the pytest process.
+            _boot_database(operations_stop, session_prune_stop, sweep=sweep)
+        else:
+            readiness.mark_starting(readiness.STARTING_REASON)
+            threading.Thread(
+                target=_boot_database_thread,
+                args=(operations_stop, session_prune_stop, sweep),
+                name="boot",
+                daemon=True,
+            ).start()
     else:
-        readiness.mark_starting(readiness.STARTING_REASON)
+        # A follower: serve requests only, and open the readiness gate once the
+        # leader publishes its boot marker (never against a half-migrated
+        # database).
+        readiness.mark_starting(readiness.WAITING_FOR_LEADER_REASON)
         threading.Thread(
-            target=_boot_database_thread,
-            args=(operations_stop, session_prune_stop),
-            name="boot",
+            target=leader.follow,
+            args=(leader_stop, operations_stop, session_prune_stop),
+            name="leader-follower",
             daemon=True,
         ).start()
     yield
@@ -181,9 +211,12 @@ async def lifespan(_app: FastAPI):
     # exit; this one is held precisely so shutdown can stop it.
     session_prune_stop.set()
     operations_stop.set()
+    leader_stop.set()
+    # Releases the initial claim AND a takeover claim; a no-op for a follower.
+    leader.release_held()
 
 
-def _boot_database(operations_stop: threading.Event, session_prune_stop: threading.Event) -> None:
+def _boot_database(operations_stop: threading.Event, session_prune_stop: threading.Event, sweep: bool = True) -> None:
     """Everything that needs the database, in boot order, ending in `mark_ready()`."""
     run_migrations(engine)
     # After the migrations, because the answer needs the users table. One line, and
@@ -210,8 +243,10 @@ def _boot_database(operations_stop: threading.Event, session_prune_stop: threadi
         threading.Thread(target=operations_runner.run_forever, args=(operations_stop,), daemon=True).start()
     # Runs after `run_migrations` and before the readiness gate opens, so a
     # single-process deployment cannot have an in-flight upload for the sweep to
-    # race.
-    asset_service.sweep_staging_dir()
+    # race. A gated leader [Mf-88az] skips it when it replaces a dead leader: the
+    # sibling workers are already serving and may hold a live upload in .incoming.
+    if sweep:
+        asset_service.sweep_staging_dir()
     threading.Thread(target=backfill_embedded_thumbnails, daemon=True).start()
     # The counter has to be repaired for pre-v13 rows before listings stop
     # statting; one names-only scandir plus chunked updates, so it is cheap and
@@ -244,12 +279,15 @@ def _boot_database(operations_stop: threading.Event, session_prune_stop: threadi
     # LAST line of the boot: only now may the readiness middleware let a request
     # through to a database that is fully migrated and guarded.
     readiness.mark_ready()
+    # The marker followers poll: a no-op unless this process holds the leader claim,
+    # so the single-worker default writes nothing.
+    leader.publish_ready()
 
 
-def _boot_database_thread(operations_stop: threading.Event, session_prune_stop: threading.Event) -> None:
+def _boot_database_thread(operations_stop: threading.Event, session_prune_stop: threading.Event, sweep: bool = True) -> None:
     """Run the database boot on the `boot` thread, dying loudly if it cannot finish."""
     try:
-        _boot_database(operations_stop, session_prune_stop)
+        _boot_database(operations_stop, session_prune_stop, sweep)
     except BaseException:
         # A boot thread that cannot finish must never leave the API answering
         # "starting" forever: today's fail-fast/crash-loop contract is preserved

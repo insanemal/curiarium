@@ -158,6 +158,11 @@ NEW_KEYS: set[str] = {
     # CONFIGURATION.md row; listing it here is what makes the fallback-equality,
     # .env.example and docs-row checks run at all.
     "CURATOR_PLACEMENT_CONTAINER_MIN_CHILDREN",
+    # API worker processes (Mf-88az). Forwarded with the code default 1 as the
+    # fallback, documented in .env.example and given a CONFIGURATION.md row;
+    # listing it here is what switches on the fallback-equality, .env.example and
+    # CONFIGURATION.md row checks at all.
+    "API_WORKERS",
 }
 
 PYTHON_SOURCES = ("config.py", "auth.py", "db.py", "main.py", "import_resolvers.py")

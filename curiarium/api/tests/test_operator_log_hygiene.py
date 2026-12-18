@@ -34,6 +34,9 @@ SMOKE_SCRIPT_PATH = CURIARIUM_ROOT / "scripts" / "container-smoke.sh"
 # and are deliberately not part of the skip decision below.
 DOCKERFILE_PATH = API_ROOT / "Dockerfile"
 AUTH_MODULE_PATH = API_ROOT / "auth.py"
+# The container CMD's launcher (Mf-88az): it owns the uvicorn.run() call and
+# therefore the access_log setting.
+LAUNCHER_MODULE_PATH = API_ROOT / "serve.py"
 
 # The host-only half of the guard: none of these paths can exist inside the API
 # image, because the image builds from `curiarium/api` alone.
@@ -118,14 +121,14 @@ def _nginx_directives_text(text: str) -> str:
     return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
 
 
-def _uvicorn_cmd_line() -> str:
+def _container_cmd_line() -> str:
     lines = [
         line.strip()
         for line in _read_guarded(DOCKERFILE_PATH).splitlines()
-        if line.strip().startswith("CMD ") and "uvicorn" in line
+        if line.strip().startswith("CMD ") and ("uvicorn" in line or "serve.py" in line)
     ]
     assert len(lines) == 1, (
-        f"api/Dockerfile must hold exactly one CMD line running uvicorn, found: {lines}"
+        f"api/Dockerfile must hold exactly one CMD line running the API launcher, found: {lines}"
     )
     return lines[0]
 
@@ -135,7 +138,7 @@ def _smoke_script() -> str:
 
 
 def test_every_guarded_path_exists() -> None:
-    for path in (*HOST_ONLY_PATHS, DOCKERFILE_PATH, AUTH_MODULE_PATH):
+    for path in (*HOST_ONLY_PATHS, DOCKERFILE_PATH, AUTH_MODULE_PATH, LAUNCHER_MODULE_PATH):
         assert path.exists(), f"guarded path {path} is missing"
 
 
@@ -199,11 +202,16 @@ def test_nginx_access_log_records_the_upstream_outcome() -> None:
         )
 
 
-def test_dockerfile_runtime_command_disables_the_uvicorn_access_log() -> None:
-    line = _uvicorn_cmd_line()
-    assert '"--no-access-log"' in line, (
-        "the uvicorn CMD does not pass --no-access-log, so the full request line with its "
-        f"signed grant query string reaches the container log: {line}"
+def test_the_launcher_disables_the_uvicorn_access_log() -> None:
+    line = _container_cmd_line()
+    assert "serve.py" in line, (
+        "the container CMD must start the API through serve.py, which owns the uvicorn.run() "
+        f"call and its access_log setting: {line}"
+    )
+    launcher = _read_guarded(LAUNCHER_MODULE_PATH)
+    assert "access_log=False" in launcher, (
+        "serve.py does not pass access_log=False to uvicorn.run(), so the full request line "
+        "with its signed grant query string reaches the container log"
     )
 
 

@@ -8,6 +8,11 @@ services:
       - PGID=${PGID:-1000}
       - FILE_STORAGE=/app/storage
       - DB_URL=sqlite:////app/data/curiarium.db
+      # API worker processes (Mf-88az). The fallback MUST stay 1: that is the code
+      # default and today's behaviour (one process, no leader lock, no gate).
+      # Above 1 the workers elect a leader by flock; never exceed the box's
+      # cores, and SQLite still serialises writes across processes.
+      - API_WORKERS=${API_WORKERS:-1}
       - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:5173}
       # Local source build only. The published sample credentials are accepted
       # here so `docker compose up` works out of the box; never expose this

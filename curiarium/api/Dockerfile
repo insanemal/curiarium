@@ -90,6 +90,9 @@ RUN mkdir -p /app/storage /app/data
 
 EXPOSE 8000
 ENTRYPOINT ["docker-entrypoint.sh"]
-# uvicorn's access log records the full request line, query string included, and
-# that now carries a short-lived signed file grant (M3-7bb7).
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+# The launcher owns the uvicorn.run() call: uvicorn's access log records the full
+# request line, query string included, and that now carries a short-lived signed
+# file grant (M3-7bb7), so `serve.py` passes access_log=False. `python serve.py`
+# puts /app (the `COPY . .` target, the WORKDIR) on sys.path as the script's own
+# directory; the port defaults to 8000 and argv[1] overrides it.
+CMD ["python", "serve.py"]

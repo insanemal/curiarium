@@ -4,6 +4,52 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.44.0] — 2026-12-18
+
+`Mf-88az` — **`API_WORKERS` lets the API serve on more than one worker, behind a flock
+leader gate.**
+
+**`API_WORKERS` defaults to `1`, which is today's behaviour bit for bit.** At `1` the one
+process leads, serves and runs every singleton exactly as before. Above `1` the worker
+processes elect one leader by a lock file (`curiarium-leader.lock` in the database
+directory) and only that leader runs the boot and the migrations and every per-process
+singleton: the operations dispatcher (including the nightly Curator due-check), the
+snapshot scheduler, the mount import, the thumbnail and metadata backfills, the session
+prune, and, on a clean start, the `.incoming` staging sweep (a leader replacing a dead
+one skips that sweep while its siblings serve; see `CONFIGURATION.md`). The other
+workers serve requests only, and open their readiness gate when the leader publishes
+`curiarium-leader.ready`. A dead
+leader is replaced without a human: the kernel releases the flock, uvicorn respawns the
+worker, and the followers retry the lock every 5 s. A worker that cannot become leader
+still serves.
+
+**The container starts through `curiarium/api/serve.py`.** The new module is the
+entrypoint (`CMD ["python", "serve.py"]`) and the one place `API_WORKERS` becomes
+uvicorn's `--workers`; a bad value — `0` or a non-integer — refuses loudly rather than
+starting something else. The variable is forwarded through both compose manifests
+(`${API_WORKERS:-1}`) and `.env.example`, and documented in
+`docs/architecture/CONFIGURATION.md` with the honest caveat: SQLite still serialises
+WRITES across processes, so this buys request isolation and CPU headroom for reads, not
+write throughput — and it must never be set above the box's cores.
+
+**Above `1` it is refused with `OIDC_ENABLED`.** The SSO pending-state and handoff
+stores are in-process, so the combination is refused at the launcher before any worker
+spawns, and again in the lifespan guard. The login throttle buckets and the library-scan
+status remain per-process, and nothing here changes that.
+
+**The ticket's GIL-starvation premise was not reproducible, and no yield was added.** On
+a 175-pair relocate fixture the `/health` p95 while the relocate ran in the same uvicorn
+worker was ~1.5 ms, and a DB read ~4 ms. 66% of the move step's measured time was 176
+per-pair `_close()` Session-open+commit cycles and the rest per-file filesystem work.
+The owner's 11 s for 175 moves is most likely filesystem latency on his disk — and that
+is an INFERENCE from a tmpfs fixture, not a measurement on his hardware or filesystem.
+No behaviour in the relocate code changed, and those commits are not batched here; the
+batching is recorded as a follow-up, not done in this release.
+
+**Nothing else moved.** NO API change, NO schema change (schema stays 24, no migration),
+NO route and NO permission change, NO OpenAPI contract change (the fixture's
+`info.version` mirrors the app version), and NO new dependency.
+
 ## [6.43.0] — 2026-12-18
 
 `Mf-lx7x` — **the Adoptions queue adopts every ticked project in one dialog.**

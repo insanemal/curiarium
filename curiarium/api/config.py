@@ -136,6 +136,14 @@ SNAPSHOT_SCHEDULE_HOURS = env_int("SNAPSHOT_SCHEDULE_HOURS", 24)
 SNAPSHOT_SCHEDULE_CHECK_SECONDS = env_int("SNAPSHOT_SCHEDULE_CHECK_SECONDS", 300)
 SNAPSHOT_SCHEDULE_START_DELAY_SECONDS = env_int("SNAPSHOT_SCHEDULE_START_DELAY_SECONDS", 60)
 
+# How many uvicorn worker processes serve the API (Mf-88az). 1 is today's behaviour
+# bit for bit: one process, no leader lock, no gate. Above 1 the workers elect a
+# leader by flock (see `leader.py`); only the leader runs the boot, the migrations and
+# the per-process singletons, the rest serve requests only. Never exceed the box's
+# cores. SQLite still serialises writes, so this buys request isolation and CPU
+# headroom for reads, not write throughput.
+API_WORKERS = env_int("API_WORKERS", 1)
+
 # BTRFS snapshots are opt-in through a privileged sidecar: an empty URL means
 # disabled (the default), never broken. The health probe runs inside every
 # capability detection, so its timeout is a hardcoded budget rather than an

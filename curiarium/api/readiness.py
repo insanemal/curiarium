@@ -11,8 +11,9 @@ Two states, and only two:
 Why this module exists at all: plain uvicorn (uvicorn[standard]==0.52.1) runs
 ``lifespan.startup()`` BEFORE ``loop.create_server``, so today a request is never
 served before boot finishes and "listening but not ready" does not exist. That is
-also why ``api/Dockerfile:95`` can run ``uvicorn main:app`` with no pre-bound
-socket: nothing can connect until the lifespan returns. The threaded boot below
+also why the container starts through ``api/serve.py``, which still calls
+``uvicorn.run("main:app", ...)`` and relies on the same ordering: nothing can
+connect until the lifespan returns. The threaded boot below
 is what creates a listening-but-not-ready window, and this middleware is what
 makes that window safe - nothing reaches a route until the state is ``ready``.
 The state is only meaningful because of the pair: a gate with nothing behind it
@@ -33,6 +34,11 @@ from fastapi.responses import JSONResponse
 STARTING = "starting"
 READY = "ready"
 STARTING_REASON = "The API is starting up: the database is not ready yet."
+# A follower worker under `API_WORKERS > 1` (Mf-88az): it serves requests, and
+# this is why it cannot answer yet. The leader's boot marker opens the gate.
+WAITING_FOR_LEADER_REASON = (
+    "The API is starting up: waiting for the leading worker to finish the schema migrations."
+)
 RETRY_AFTER = "2"
 HEALTH_PATH = "/health"
 

@@ -37,6 +37,7 @@ that keeps these forwards and fallbacks honest is
 | `CHOWN_MODE` | `minimal` | API entrypoint; `recursive` opts into a full data-tree ownership repair. |
 | `FILE_STORAGE` | `./storage` in code; `/app/storage` in Compose | Managed primary, thumbnail, and bundle root. |
 | `DB_URL` | `sqlite:///./curiarium.db` in code | SQLAlchemy database URL; Compose uses `/app/data/curiarium.db`. |
+| `API_WORKERS` | `1` | API launcher (`api/serve.py`); uvicorn worker processes. Above 1 the workers elect one leader by a lock file in the database directory and only the leader boots: the migrations, the operations dispatcher (incl. the nightly Curator due-check), the snapshot scheduler, the mount import, the thumbnail/metadata backfills, the session prune and the `.incoming` staging sweep. The others serve requests only and open their readiness gate when the leader publishes its boot marker. Never exceed the box's cores: SQLite serialises writes across processes, so this buys request isolation and CPU headroom for reads, not write throughput. Above 1 it is not usable with `OIDC_ENABLED` (the launcher refuses before spawning any worker, and the lifespan guard refuses again); the login throttle buckets and the library-scan status are per-process. A multi-worker stack that replaces a dead leader does not sweep the upload staging directory (`.incoming`) at boot, because a sibling may hold a live upload: crash leftovers stay until a clean stop/start. Conversely a leader-only restart (SIGTERM to the leader worker alone, uvicorn respawns it) leaves no marker, so the replacement DOES sweep while siblings serve and can remove a live sibling upload. |
 | `AUTH_FIRST_RUN_SETUP` | unset (false) | Opts into the first-run setup window (`GET`/`POST /auth/first-run/setup`), which creates the first administrator from the browser and closes itself with that row. Both routes 404 while it is off. See "First-run administrator setup" below and ADR 0009. |
 | `AUTH_MODE` | `auto` | Which login paths exist: `auto` (legacy: on iff the `AUTH_USERNAME`/`AUTH_PASSWORD` pair is set), `local` (password only, SSO refused), `both`, `oidc` (SSO required, local passwords refused), `off`. Empty means `auto`; an unknown value refuses the boot. |
 | `AUTH_USERNAME` | `admin` | Username of the break-glass admin, accepted only while the users table is empty, so a real user account always disables it. |
@@ -300,12 +301,25 @@ existing group list has silently widened the gate the group list was narrowing.
 **SSO is correct for a single uvicorn process only.** The pending-state store
 (state, nonce, PKCE verifier) and the handoff-code store are in-process dicts in
 `api/oidc.py`. They die with the process, which costs an in-flight login a retry
-after a restart, and they are not shared between workers. The API runs one
-uvicorn process with no `--workers`, so today that is correct; raising the worker
-count would split `/auth/oidc/start` and `/auth/oidc/callback` across processes
-that cannot see each other's state and the flow would fail at random. A shared
-store (a table with an expiry, or Redis) is a prerequisite for multiple workers,
-not a follow-up. The design and its residual risks are in
+after a restart, and they are not shared between workers. `API_WORKERS` above 1
+is therefore REFUSED while `OIDC_ENABLED` is true: `api/serve.py` refuses before
+`uvicorn.run`, and the lifespan guard refuses again. Both arms are needed -
+a refusal inside a spawned worker would exit the child with `STARTUP_FAILURE`
+while `uvicorn.run()` returns normally and `serve.py` would exit 0, looking like
+a clean stop. The single-process assumption therefore holds by construction, and
+the worker count can only be raised once a shared store exists: a shared store (a
+table with an expiry, or Redis) is a prerequisite for multiple workers, not a
+follow-up.
+
+**The residual is stated, not hidden.** `API_WORKERS=1` with a hand-rolled
+`uvicorn main:app --workers 2` and OIDC on is NOT caught, because the refusal
+keys on `API_WORKERS`; that combination still splits
+`/auth/oidc/start` and `/auth/oidc/callback` across processes that cannot see
+each other's state, and the flow fails at random. Two other pieces of state are
+per-process as well: the login throttle buckets (`api/login_throttle.py`), so N
+workers means N x the attempt budget, and the library-scan status and slot
+(`api/library_scan.py`), so two concurrent scans are possible across workers.
+The design and its residual risks are in
 [ADR 0006](../adr/0006-oidc-sso-flow-and-role-policy.md).
 
 ### Cosmos Cloud as the provider
