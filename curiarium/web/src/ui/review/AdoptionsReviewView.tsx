@@ -53,9 +53,10 @@ const NO_ROWS: readonly AdoptionRow[] = [];
  * folder holds files that are not part of it.
  *
  * It is a READ surface with ONE door per row and one bulk door, both opening
- * `AdoptBatchDialog`, which runs the same adopt plan the project page shows -
- * one project at a time, because a plan cannot cover two. Nothing is added
- * until that dialog's plan is confirmed.
+ * `AdoptBatchDialog`, which runs the same adopt plan the project page shows. An
+ * adopt plan covers one project, so a row's door plans that one project and the
+ * bulk door lists every ticked project and submits one adopt per project from a
+ * single confirm. Nothing is added until that dialog's plans are confirmed.
  *
  * The rows are the shared `VirtualTable`'s native table: the sort by Project is
  * render-only, and every tick, the batch payload and the dialog stay in the

@@ -2,10 +2,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-// The view opens `AdoptBatchDialog`, which mounts a real `OperationPanel`, so
-// the panel's domain module is mocked here - the same seam
-// `OperationPanel.test.tsx` installs. The original is spread back so every other
-// export keeps working.
+// The view opens `AdoptBatchDialog`, whose per-project runners plan, submit and
+// poll through the operations domain module, so that module is mocked here - the
+// same seam `OperationPanel.test.tsx` installs. The original is spread back so
+// every other export keeps working.
 const operationsApi = vi.hoisted(() => ({
   planOperation: vi.fn(),
   submitOperation: vi.fn(),
@@ -145,17 +145,21 @@ function makeQueue(overrides: Partial<AdoptionQueue> = {}): AdoptionQueue {
   return { rows: [], counts: makeCounts(), ...overrides };
 }
 
+/** Each row's own file count, so a plan's `members` is the count the row shows. */
+const ROW_MEMBERS: Record<string, number> = { p1: 3, p2: 2, p3: 1 };
+
 /** An adopt plan for one target, with the row's own file count in it. */
 function makeAdoptPlan(target: string): OperationPlan {
+  const members = ROW_MEMBERS[target] ?? 2;
   const review: Review = {
     workflow: "adopt",
     target,
     moves: 0,
     creates: 0,
-    adopts: 1,
+    adopts: members,
     deletes: 0,
-    members: 2,
-    groups: [{ name: "Core", members: 2, models: 2 }],
+    members,
+    groups: [{ name: "Core", members, models: members }],
     cover: null,
     excluded: [],
     existing_project_id: null,
@@ -167,7 +171,7 @@ function makeAdoptPlan(target: string): OperationPlan {
     plan_id: `plan-${target}`,
     workflow: "adopt",
     target,
-    steps: [{ index: 0, op: "adopt", summary: "add 2 files" }],
+    steps: [{ index: 0, op: "adopt", summary: `add ${members} files` }],
     review,
   };
 }
@@ -272,38 +276,59 @@ describe("AdoptionsReviewView", () => {
     );
   });
 
-  it("ticks two projects into a two-project batch whose dialog plans the first one alone", async () => {
-    // One adopt plan takes ONE project, so the batch dialog is sequential: the
-    // first target is the only one planned, and the progress line names it.
+  it("ticks three projects into one batch dialog that lists all three and confirms once", async () => {
+    // The bulk dialog is ONE review over the whole selection: every ticked
+    // project is listed with its own counts, and one confirm would add them all.
     const queue = makeQueue({
       rows: [
         makeRow({ project_id: "p1", name: "Alpha", count: 3 }),
         makeRow({ project_id: "p2", name: "Beta", count: 2, sample: ["Beta/x.stl"] }),
+        makeRow({ project_id: "p3", name: "Gamma", count: 1, sample: ["Gamma/y.stl"] }),
       ],
-      counts: makeCounts({ projects: 2, files: 5 }),
+      counts: makeCounts({ projects: 3, files: 6 }),
     });
     const { container } = renderView(queue);
 
     fireEvent.click(screen.getByRole("checkbox", { name: "Select Alpha" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Select Beta" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Gamma" }));
 
     const bulk = container.querySelector("[data-adoption-bulk]") as HTMLButtonElement;
     expect(bulk).not.toBeNull();
-    expect(bulk.textContent).toBe("Add files in 2 projects");
+    expect(bulk.textContent).toBe("Add files in 3 projects");
     fireEvent.click(bulk);
 
     await waitFor(() => expect(screen.getByRole("dialog")).toBeTruthy());
-    expect(container.querySelector("[data-adopt-progress]")?.textContent).toBe(
-      "Project 1 of 2 - Alpha",
-    );
+    const dialog = screen.getByRole("dialog");
     await waitFor(() =>
-      expect(planOperationMock).toHaveBeenCalledWith({
-        workflow: "adopt",
-        target: "p1",
-        params: {},
-      }),
+      expect(dialog.querySelectorAll("[data-adopt-batch-project]")).toHaveLength(3),
     );
-    expect(planOperationMock).toHaveBeenCalledTimes(1);
+    const items = Array.from(dialog.querySelectorAll("[data-adopt-batch-project]"));
+    expect(items.map(item => item.getAttribute("data-adopt-batch-project"))).toEqual([
+      "p1",
+      "p2",
+      "p3",
+    ]);
+    expect(items.map(item => item.querySelector("h3")?.textContent)).toEqual([
+      "Alpha",
+      "Beta",
+      "Gamma",
+    ]);
+    expect(items[0].querySelector("[data-adopt-batch-project-facts]")?.textContent).toBe(
+      "Add 3 files in 1 group - Core 3",
+    );
+
+    await waitFor(() =>
+      expect(dialog.querySelector("[data-adopt-batch-total]")?.textContent).toBe(
+        "Adding 6 files to 3 projects",
+      ),
+    );
+    const submits = dialog.querySelectorAll("[data-adopt-batch-submit]");
+    expect(submits).toHaveLength(1);
+    expect(submits[0].textContent).toBe("Add all 6 files to 3 projects");
+    // No per-project wizard controls survive in the batch dialog.
+    expect(dialog.querySelector("[data-adopt-batch-next]")).toBeNull();
+    expect(dialog.querySelector("[data-adopt-batch-skip]")).toBeNull();
   });
 
   it("offers Select all shown before the first tick, in the table header", () => {
@@ -539,8 +564,8 @@ describe("AdoptionsReviewView", () => {
 
   it("sorts by Project from the header button while the batch stays in queue order", async () => {
     // The header button is the ONLY sort control: first click ascending, second
-    // descending. A batch adds one project at a time, so the order it walks them
-    // in must stay the queue's, whatever the table is sorted by.
+    // descending. The batch lists and plans the projects in the queue's own
+    // order, whatever the table is currently sorted by.
     const queue = makeQueue({
       rows: [
         makeRow({ project_id: "p3", name: "Zulu", root: "Zulu" }),
@@ -572,10 +597,16 @@ describe("AdoptionsReviewView", () => {
     fireEvent.click(bulk);
 
     await waitFor(() => expect(screen.getByRole("dialog")).toBeTruthy());
-    // The batch walks the queue's order: Zulu is first, not Alpha.
-    expect(container.querySelector("[data-adopt-progress]")?.textContent).toBe(
-      "Project 1 of 2 - Zulu",
+    const dialog = screen.getByRole("dialog");
+    // The batch lists them in the queue's order: Zulu is first, not Alpha.
+    await waitFor(() =>
+      expect(
+        Array.from(dialog.querySelectorAll("[data-adopt-batch-project]")).map(node =>
+          node.getAttribute("data-adopt-batch-project"),
+        ),
+      ).toEqual(["p3", "p1"]),
     );
+    // Both are planned, in that same order.
     await waitFor(() =>
       expect(planOperationMock).toHaveBeenCalledWith({
         workflow: "adopt",
@@ -583,6 +614,14 @@ describe("AdoptionsReviewView", () => {
         params: {},
       }),
     );
+    await waitFor(() =>
+      expect(planOperationMock).toHaveBeenCalledWith({
+        workflow: "adopt",
+        target: "p1",
+        params: {},
+      }),
+    );
+    expect(planOperationMock).toHaveBeenCalledTimes(2);
   });
 
   it("puts the bulk bar after the table and keeps the dialog as the last child", async () => {

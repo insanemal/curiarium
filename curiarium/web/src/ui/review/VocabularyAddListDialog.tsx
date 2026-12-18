@@ -111,7 +111,9 @@ export default function VocabularyAddListDialog({
           </Button>
           {/* A disabled primary is not allowed (§6.1), and this door is closed
               until the paste can be sent, so it wears the secondary look with its
-              reason instead - the AdoptBatchDialog precedent. */}
+              reason instead - the OperationPanel TriggerButton precedent
+              (OperationPanel.tsx), where a gate renders secondary with its
+              reason and only a BUSY door keeps the primary look. */}
           <Button
             data-vocabulary-add-list-submit
             {...disabledWithReason(submitting ? IN_FLIGHT_REASON : refusal)}

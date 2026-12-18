@@ -4,6 +4,37 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.43.0] — 2026-12-18
+
+`Mf-lx7x` — **the Adoptions queue adopts every ticked project in one dialog.**
+
+**One dialog, one confirm, N adopt plans.** Ticking more than one project and pressing
+the bulk bar's button now opens a single dialog that lists every selected project in
+the queue's own row order: its name and, once its plan has been read, the files and
+groups it will add and the files it leaves out with the server's reasons. A project the
+server refuses — a group excluded from the project, or a folder whose files are all
+already in the project — is named in the dialog with the server's sentence verbatim
+before anything is confirmed, and is left out of the confirm's file and project count,
+so the label states what the click will actually do. One outcome-labelled primary button
+(`Add all 47 files to 6 projects`) submits one adopt operation per eligible project, each
+with its own plan id and its own idempotency key, so a second click in the same gesture
+sends nothing further, and every plan lands as its own row in the Operations queue and
+stays individually undoable. There is no batch undo, no Next/Skip step and no
+per-project confirm.
+
+**A failure names the project; the rest still ran.** A refused submit is folded into that
+project's own state rather than rejecting, so one failure does not stop the others: the
+failed project's row carries the server's sentence verbatim, and the dialog states how
+many projects did not queue and that the rest still ran with nothing rolled back. A
+project that already has an adopt in flight is named and not queued a second time, and
+closing the dialog mid-round still lets every captured submit run. The single-project
+flow is unchanged: one target opens the old wizard with its `Project 1 of 1 - ...`
+heading, its `Finish` button and its own `OperationPanel`.
+
+**Nothing else moved.** NO API change, NO schema change (schema stays 24), NO route and
+NO permission change, NO OpenAPI contract change (the fixture's `info.version` mirrors
+the app version), and NO new dependency.
+
 ## [6.42.0] — 2026-12-18
 
 `Mf-l2sf` — **the two Review queues move onto the shared table grammar.**
