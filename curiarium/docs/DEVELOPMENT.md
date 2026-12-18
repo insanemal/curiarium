@@ -462,6 +462,29 @@ turn the answer into a usage error. `--no-projects` passes `projects=None`, whic
 turns project-scope admission off and leaves the token gates running, because the two
 switches are separate on purpose.
 
+**The whole-name rule (`Mf-tysi`) is the queue's one departure from token windows.** An
+entry admitted at `container` or `documented` tier is proposed under the WHOLE name
+via `proposal_engine._evidence_canonical(name, final_tier, documents, run_canonical)`,
+called at the end of `_suggested_entry()` once the tier is known: a container folder
+keeps its own name (`.strip()`, surrounding whitespace only, never a token window),
+and a documented entry whose matched `documents` hold a non-handle statement keeps that
+statement's name whole (trailing parenthetical preserved; deterministic: trimmed name
+casefold-equal to the entry name first, else first sorted by `(casefold, name)`). A
+handle-only `documented` entry and the run-mined tiers (`tree`, `sibling`, `name`) keep
+the run canonical, which may be a sub-run. When the whole name is chosen,
+`key = _vendor_key(canonical)` and `display = canonical`; otherwise
+key/display/canonical are unchanged. Because a whole name may carry a packaging word, `suggestion_refusal()`
+reports `packaging-word` for a name the queue legitimately proposes: `suggest()`'s
+withdrawal loop SKIPS any `suggested` row whose stored evidence has an entry with
+`source` in `{"container", "documented"}` (legacy rows with no `source` and
+document-only/handle-only rows are unchanged), and `--explain` prints a note beside a
+refused `name-shape verdict` saying the verdict is about the TOKEN SHAPE only. The
+upgrade caveat is the same one `suggest()` has always had: it is upsert-only, so old
+shortened rows such as `Lord of` remain beside the new whole-named rows until
+`vocabulary-rebuild` clears them. Acceptance fixtures live in
+`test_placement_vocabulary.py`, `test_maker_signposts.py`,
+`test_vocabulary_service.py` and `test_suggest_vocabulary_cli.py`.
+
 `--top N` bounds only what is PRINTED — the queue and the `--diff` lists — so the
 document evidence is measured over every project scope and a documented maker cannot
 vanish because someone asked for one screen of text. `--facts-limit N` is the only
@@ -660,7 +683,11 @@ system points at it or if the row has been decided. Document witnesses name a fi
 handle witnesses an identity, not a place the scan visits. Since `Mf-zlfy` the
 whole-library `vocabulary-rebuild` operation re-derives the queue under the current
 rules AND the full admission rules, clearing `suggested` rows the rules no longer
-propose and keeping every confirmed or rejected row untouched.
+propose and keeping every confirmed or rejected row untouched. Since `Mf-tysi`, a
+`container` or `documented` suggestion takes its WHOLE folder or document name rather
+than a token window, and the withdrawal SKIPS a row whose stored evidence has a
+`container` or `documented` source because its whole name may carry a packaging word;
+the run-mined tiers and handle-only documents keep the run canonical.
 
 The similarity arithmetic is the second zero-import sibling, `curiarium/api/name_similarity.py`:
 Jaro-Winkler, token overlap, the structural prefix test and the blocked pair walk are

@@ -1217,6 +1217,107 @@ def test_root_and_db_doors_agree_on_archive_drops_and_explain_prints_drops(
     assert "scored by drop count - folders or archives" in headline, headline
 
 
+def seed_stopword_container(tmp_path: Path) -> tuple[Path, Path]:
+    """One stopword container of five direct archives, and the rows describing it.
+
+    `Vexmoor of the Print` holds five direct `.zip` drops and no child folders, so
+    after the whole-name rule both doors must propose the folder name WHOLE. Every
+    directory is a `folder` row and every file is a managed `asset` row
+    (`storage_path` set, `source_path` NULL) - the predicate `_cached_tree()` reads
+    for `container_counts()`.
+    """
+    from sqlalchemy import create_engine
+    from sqlmodel import Session
+
+    import models
+    from migrations import run_migrations
+
+    tree = tmp_path / "tree"
+    folder = "Vexmoor of the Print"
+    for name in ARCHIVE_DROPS:
+        write_archive_drop(tree / folder / f"{name}.zip")
+
+    db_path = tmp_path / "stopword_container.db"
+    engine = create_engine(f"sqlite:///{db_path}")
+    run_migrations(engine)
+    try:
+        with Session(engine) as session:
+            for level in proposal_engine.scan_levels(str(tree)):
+                if level["path"] == ".":
+                    continue
+                session.add(models.Folder(
+                    name=level["path"].rsplit("/", 1)[-1],
+                    storage_path=level["path"],
+                ))
+            for rel in proposal_engine.scan_model_paths(str(tree)):
+                session.add(models.Asset(
+                    name=Path(rel).stem,
+                    filename=Path(rel).name,
+                    mime="application/octet-stream",
+                    size=10,
+                    storage_path=rel,
+                ))
+            session.commit()
+    finally:
+        engine.dispose()
+    return tree, db_path
+
+
+def test_root_and_db_doors_agree_on_a_stopword_container_and_explain_says_so(
+    shim: ModuleType, tmp_path: Path, capsys
+) -> None:
+    """A stopword container is proposed WHOLE by both doors, and explain says why.
+
+    `Vexmoor of the Print` holds five direct archives. `--root --no-projects` (a bare
+    walk; without `--no-projects` a project-root container is tree tier) and `--db`
+    must agree on the whole name, and `--explain` prints the `packaging-word`
+    name-shape verdict plus the honest note that the admission tier is what proposed
+    the whole name.
+
+    Mutation: take the token window for a container and both doors say `Vexmoor of`;
+    drop the note and explain implies the refusal is the whole answer.
+    """
+    tree, db_path = seed_stopword_container(tmp_path)
+    capsys.readouterr()
+
+    code, out = run(shim, capsys, "--root", str(tree), "--json", "--no-projects")
+    assert code == 0, out
+    root_rows = {row["name"]: row for row in json.loads(out)["rows"]}
+
+    result = subprocess.run(
+        [sys.executable, str(SHIM_PATH), "--db", "--source", str(db_path), "--json"],
+        capture_output=True, text=True, check=False, timeout=300,
+        env=dict(os.environ, PYTHONPATH=str(SCRIPTS.parent / "api")),
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
+    db_rows = {row["name"]: row for row in json.loads(result.stdout)["rows"]}
+
+    assert set(root_rows) == set(db_rows) == {"Vexmoor of the Print"}, (
+        sorted(root_rows), sorted(db_rows)
+    )
+    for door, row in (
+        ("--root", root_rows["Vexmoor of the Print"]),
+        ("--db", db_rows["Vexmoor of the Print"]),
+    ):
+        assert row["tier"] == "container", (door, row)
+        assert row["source"] == "container", (door, row)
+        assert row["projects"] == 5, (door, row)
+        assert row["witness_rows"] == 1, (door, row)
+
+    code, explained = run(
+        shim, capsys, "--root", str(tree), "--no-projects", "--explain",
+        "Vexmoor of the Print",
+    )
+    assert code == 0, explained
+    assert "name-shape verdict packaging-word" in explained, explained
+    assert "admission container" in explained, explained
+    assert (
+        "container 5 drop(s) - folders or archives, the floor is 5 (`container_counts()`)"
+    ) in explained, explained
+    assert "canonical Vexmoor of the Print" in explained, explained
+    assert "proposes its folder or document name WHOLE" in explained, explained
+
+
 def test_db_mode_honours_a_stored_import_area_in_the_copy(
     tmp_path: Path,
 ) -> None:

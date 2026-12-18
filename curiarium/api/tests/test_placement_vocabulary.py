@@ -1051,3 +1051,41 @@ def test_with_suggestions_preview_files_import_rows_under_suggested_names(
     assert preview_row["proposed"] == f"{GRIMHOLLOW}/Grimhollow Forge - Ruins"
     assert preview_row["rule"] == "name-evidence"
     assert preview_row["maker"] == GRIMHOLLOW
+
+
+def test_a_container_takes_the_whole_folder_name_not_a_token_window(
+    tmp_path: Path,
+) -> None:
+    """A container folder holds 42 direct archives, and its whole name is the suggestion.
+
+    `Lord of the Print` holds 42 direct archive files, so `container_counts()` scores
+    it as a container and admits it. Its only surviving token run is `Lord of`, because
+    `the` and `print` are `MAKER_STOPWORDS`; the whole-name rule for a container keeps
+    the folder's own name instead of that window, while the archive stems (`Drop 000`
+    and so on) mine no run at all.
+
+    Mutation: keep the run canonical for a container and this row reads `Lord of`.
+    """
+    root = tmp_path / "library"
+    folder = root / "Lord of the Print"
+    folder.mkdir(parents=True)
+    suffixes = sorted(proposal_engine.ARCHIVE_EXTS)
+    for index in range(42):
+        name = f"Drop {index:03d}{suffixes[index % len(suffixes)]}"
+        (folder / name).write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+
+    levels = proposal_engine.scan_levels(str(root))
+    containers = proposal_engine.container_counts(
+        proposal_engine.scan_model_paths(str(root))
+    )
+    assert containers == {"Lord of the Print": 42}, containers
+    vocabulary = proposal_engine.maker_vocabulary(levels, containers=containers)
+    suggestions = vocabulary["suggestions"]
+    assert "lord of the print" in suggestions, sorted(suggestions)
+    assert len(suggestions) == 1, sorted(suggestions)
+    record = suggestions["lord of the print"]
+    assert record["canonical"] == "Lord of the Print"
+    assert record["tier"] == "container"
+    assert record["source"] == "container"
+    assert record["projects"] == 42, "the 42 direct archives are 42 drops"
+    assert record["count"] == 1, "one folder entry witnesses the name"

@@ -247,6 +247,23 @@ treatment, so it IS in
 `_revision_payload()` and an edit to it moves `vocab_revision` (a queue-only knob
 moves nothing; a decision input must).
 
+**A name the evidence admitted is proposed WHOLE, never a token window.** `Mf-tysi`: a
+`container` entry is proposed under the folder's own name (`.strip()`, surrounding
+whitespace trimmed only, never a token window), and a `documented` entry is proposed
+under the document's stated name (`.strip()` whole, a trailing parenthetical preserved
+such as `Grimhollow Atelier (Studio)`), chosen deterministically among the non-handle
+statements behind the entry: a statement whose trimmed name casefold-equals the entry
+name wins, else the first sorted by `(casefold, name)`. A `documented` entry with only
+HANDLE evidence, and every run-mined tier (`tree`, `sibling`, `name`), keep the run
+canonical, which may be a sub-run. The reason is that a folder's whole name is not
+itself a run: `Lord of the Print` holds 42 direct archives so it is a container, but
+its only surviving run is `Lord of` because `the` and `print` are packaging words, and
+proposing that would queue half a company name. The consequence is honest: a whole
+name may carry packaging words, so `suggestion_refusal()` can report `packaging-word`
+for a name the queue still proposes — the admission tier decides, not the name-shape
+verdict. This is QUEUE-ONLY: placement, `makers`, `candidates` and every snapshot are
+untouched.
+
 **The app's own areas and one legacy bucket are refused by the QUEUE only, so
 `import` stays coverable.** `proposal_engine.MAKER_APP_OWNED` is a casefolded,
 queue-only set of the SEVEN live app areas — `thumbs`, `.incoming`, `.trash`,
@@ -342,6 +359,13 @@ up after it.** The schema stays 24. Stale rows an older build stored with source
 `suggest()` is upsert-only it does NOT withdraw them: only a `--rebuild` clears them.
 Run the rebuild, not a suggestion, after upgrading.
 
+**An upgraded library keeps its old shortened rows beside the new whole-named ones
+(`Mf-tysi`).** Because `suggest()` is upsert-only and the withdrawal guard exempts a
+row whose stored evidence carries a `container` or `documented` source, an upgraded
+library that already stored `Lord of` keeps it beside the new `Lord of the Print`
+row, and a plain suggest withdraws nothing. Run `vocabulary-rebuild` after upgrading:
+its delete pass clears the stale shortened rows.
+
 The withdrawal is still a deletion you did not ask for, so it has four guards. It
 runs WHOLE-LIBRARY (no scope), because "no token window survives" is a claim about
 every level. It SAW THE ROW: every FOLDER that row's own stored evidence names must
@@ -353,6 +377,13 @@ against the row.) Only UNDECIDED rows are touched; a confirmed or rejected row i
 yours. And a row a system points at is kept. It is reversible — the withdrawal is
 journalled like any other batch, so undo puts the rows back — and the next run
 withdraws them again, because the name is still a part.
+
+**A `container` or `documented` row is exempt from the withdrawal (`Mf-tysi`).** A
+`suggested` row whose stored evidence has any entry with `source` in
+`{"container", "documented"}` is SKIPPED by the withdrawal, because its whole name may
+carry a packaging word that `suggestion_refusal()` reports (the refusal is about token
+shape only; the admission tier admitted the whole name). Legacy rows with no `source`,
+and a row whose evidence is document-only or handle-only, keep the old behaviour.
 
 `vocabulary-rebuild` is the wider door, submitted through the same
 `POST /operations/plan` + `POST /operations` as any other operation (no new HTTP

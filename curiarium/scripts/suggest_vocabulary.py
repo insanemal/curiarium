@@ -73,6 +73,15 @@ models, or a direct registered managed archive). The `ancestor` tier is RETIRED
 (`Mf-y6hs`): a folder above the projects is a container at best, so nothing here
 answers `ancestor` any more.
 
+A suggestion admitted at the `container` or `documented` tier takes its folder or
+document name WHOLE (whitespace trimmed only), never a token window (`Mf-tysi`), so a
+proposed canonical may carry packaging words (`of`, `the`, `print`) and
+`proposal_engine.suggestion_refusal()` - the `name-shape verdict` line - can report
+`packaging-word` for a name the queue legitimately proposes. That verdict is a claim
+about the TOKEN SHAPE only; the admission tier is what admitted the name, and
+`--explain` prints that note beside a refusal. The run-mined tiers (`tree`, `sibling`,
+`name`) and handle-only documents keep the run canonical, which may be a sub-run.
+
 `--db --rebuild --json` carries the whole-library rebuild report: `before_count` and
 `after_count`, the `counts` census (its `by_tier` keys are the rebuild's own tier
 order - `documented`, `container`, `sibling`, `tree`, `name`, `unjudged` - with
@@ -620,8 +629,17 @@ def explain_report(
         f"explain {name}",
         f"  vocab key {key!r}   folded {folded!r}",
         f"  name-shape verdict {explained['refusal'] or 'passes every gate'}",
-        "",
     ]
+    if explained["refusal"]:
+        # `Mf-tysi`: a refused name shape is not the whole answer - a `container` or
+        # `documented` admission proposes a whole folder/document name, which may carry
+        # a packaging word the verdict refuses. Say so beside the verdict.
+        out.append(
+            "  note the verdict above is about the TOKEN SHAPE only: a `container` or "
+            "`documented` admission proposes its folder or document name WHOLE, so a "
+            "proposed name may carry packaging words"
+        )
+    out.append("")
     container_floor = tunables.effective().container_min_children
     for entry in explained["entries"]:
         admitted = entry["admission"] or (

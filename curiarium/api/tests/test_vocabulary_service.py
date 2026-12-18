@@ -1653,6 +1653,49 @@ def test_direct_managed_archives_score_as_container_drops() -> None:
     )
 
 
+def test_a_stopword_container_stores_its_whole_name_and_survives_the_next_suggest() -> None:
+    """A container whose full name carries stopwords is stored whole and survives.
+
+    Five direct managed archives make `Vexmoor of the Print` a container. The first
+    `suggest()` stores the whole folder name with `witness_rows` 1, `container`
+    evidence, and `projects` 5; the name-shape verdict is `packaging-word`. The second
+    `suggest()` must not withdraw it because its stored evidence carries a container
+    source.
+
+    Mutation: drop the withdrawal guard and the second suggest deletes the row; drop
+    the whole-name rule and the first stores `Vexmoor of`.
+    """
+    storage = Path(db.STORAGE)
+    folder = "Vexmoor of the Print"
+    _seed_managed_drops(storage, [f"{folder}/{name}.zip" for name in _ARCHIVE_DROPS])
+
+    with Session(engine) as session:
+        vocabulary_service.suggest(session, scope="")
+    with Session(engine) as session:
+        rows = vocabulary_service.list_rows(session)
+    makers = rows["makers"]
+    row = next(row for row in makers if row["canonical_name"] == folder)
+    assert row["status"] == "suggested"
+    assert row["witness_rows"] == 1
+    evidence = row["evidence"][0]
+    assert evidence["source"] == "container"
+    assert evidence["projects"] == 5
+    assert evidence["detail"] == (
+        "5 drops - folders or archives - share this run; the signpost score is 0"
+    )
+    assert proposal_engine.suggestion_refusal(folder) == "packaging-word"
+
+    with Session(engine) as session:
+        second = vocabulary_service.suggest(session, scope="")
+    assert second["withdrawn"] == 0, "a container-source row is exempt from the withdrawal"
+    with Session(engine) as session:
+        names = [
+            row["canonical_name"]
+            for row in vocabulary_service.list_rows(session)["makers"]
+        ]
+    assert folder in names, "the whole-named row is still in the queue"
+
+
 def test_four_direct_archives_are_below_the_container_floor() -> None:
     """AC-1: four archive drops are one short of the measured floor of five.
 

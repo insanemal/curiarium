@@ -4,6 +4,105 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.46.0] — 2026-12-18
+
+`Mf-tysi` — **a suggestion admitted as a `container` or a `documented` maker now takes
+the WHOLE folder or document name, never a token window.**
+
+**Root cause.** `_suggested_entry()` picked the canonical spelling from the TOKEN
+WINDOWS (`canonical = prefix if chosen is not None else best["display"]`). A folder's
+name is mined into 2..4-token runs that reject any window containing a
+`MAKER_STOPWORDS` word, and the whole name is not itself a run: `Lord of the Print`
+holds 42 direct archives so `container_counts()` admits the folder, but its only
+surviving run is `Lord of` (`the` and `print` are packaging words; `of` is not),
+`chosen` is None, and the canonical fell back to `best["display"]` — half a company
+name. The shortened row then passed `suggestion_refusal()` (it contains no packaging
+word), so nothing flagged it.
+
+**The whole-name rule.** New queue-only helper `_evidence_canonical(name, final_tier,
+documents, run_canonical)` in `proposal_engine.py`, called at the end of
+`_suggested_entry()` once the final tier is known. The predicate, exactly: (1)
+`final_tier == "documented"` and the already-matched `documents` list holds a
+non-handle statement (`kind != "handle"`) → the statement's own name `.strip()` whole,
+deterministic: a statement whose trimmed name casefold-equals the entry's trimmed name
+wins, else the first sorted by `(casefold, name)`; a trailing parenthetical is
+preserved (`Grimhollow Atelier (Studio)`); (2) else `final_tier == "container"` → the
+folder's own name `.strip()` whole (surrounding whitespace only, never a token window);
+(3) else — run-mined `tree`/`sibling`/`name`, or a HANDLE-only `documented` entry — the
+run canonical is unchanged, because a handle (`@SomeMaker`) is an identity, not a
+display name, and a project-root family such as `Grimhollow Keep_ 3D-Printable Card
+Filing System 1..3` stays its prefix run `Grimhollow Keep`. When the whole name is
+chosen the admitted record takes `key = _vendor_key(canonical)`, `display = canonical`,
+`canonical = canonical`; otherwise key/display/canonical are unchanged. Placement,
+`makers`, `candidates` and every snapshot are untouched — this is the suggestion half
+only.
+
+**Withdrawal guard.** A whole name may carry packaging words, so
+`suggestion_refusal()` reports `packaging-word` for a name the queue legitimately
+proposes; without a guard the next `suggest()` would delete it. `suggest()`'s
+withdrawal loop now SKIPS any `suggested` row whose stored evidence has an entry with
+`source` in `{"container", "documented"}`. Legacy rows with no `source` and
+document-only/handle-only rows are unchanged, and every existing withdrawal test stays
+green. `_derive()`'s rejected-spelling filter also checks `vocab_key(canonical)`
+beside `vocab_key(key)`.
+
+**CLI.** `curiarium/scripts/suggest_vocabulary.py`'s docstring states the rule, and
+`--explain` prints an honest note beside a refused `name-shape verdict`: the verdict is
+about the TOKEN SHAPE only, a `container` or `documented` admission proposes its
+folder/document name WHOLE, so a proposed name may carry packaging words.
+
+**Acceptance tests (red-before recorded).** `test_placement_vocabulary.py`: folder
+`Lord of the Print` holding 42 direct archives, bare walk (`projects=None`),
+`container_counts` == `{"Lord of the Print": 42}`, canonical `Lord of the Print`, key
+`lord of the print`, tier/source `container`, `projects` 42, `count` 1 (red-before:
+canonical `Lord of`, key `lord of`). `test_maker_signposts.py`: stopword container
+`Vexmoor of the Print` (5 direct archives) keeps the whole name (red-before `Vexmoor
+of`); documented creator `Grimhollow Atelier (Studio)` with a three-root project
+family (`Grimhollow Atelier Studio - <product>`) keeps the trailing parenthetical —
+the creator `admits: False`, so the three roots clear the floor honestly (red-before
+`Grimhollow Atelier Studio`); project-root run-mined family `Grimhollow Keep_
+3D-Printable Card Filing System 1..3` stays `Grimhollow Keep`.
+`test_vocabulary_service.py`: 5 direct managed archives under `Vexmoor of the Print`
+store the whole name, `witness_rows` 1, evidence `source` `container` and `projects`
+5, and the second `suggest()` returns `withdrawn` 0 with the row still present.
+`test_suggest_vocabulary_cli.py`: `--root --no-projects` and `--db` agree on the
+stopword container (whole name, tier/source `container`, projects 5), and `--explain`
+prints `packaging-word` plus the note (a project-root container without
+`--no-projects` is `tree` tier/run-mined).
+
+**Fixture measurements on the owner's read-only database** (`--db --source
+/tmp/fixture-owner.db --json`, source sha256
+`57ca5ff275b35fcb2e6e09ad293b151ce9f382516aaf1624f088b1d100745018` unchanged): queue
+131 → 191 rows (+60): 100 appeared, 40 disappeared, 4 changed. `Lord of` → `Lord of the
+Print` (container, 42 drops, projects 42). Loot Studios 74, Titan Forge 48, Cyber Forge
+6 unchanged; Artisan Guild documented 80/55 unchanged. The 40 disappeared are
+shortened token-window rows whose containers now propose whole folder names: `CA 3D
+Studios` → 50 per-product `CA 3D Studios - <date> - <product>` rows, `H3LL Creator` →
+three `H3LL Creator - 2025-0x` rows, `DM Stash` 14 → `DM Stash` 5 + `DM Stash - 01_2024
+- Adventure Calls` 14, `Station Forge` 34 → six whole-name rows (5/9/31/34/15/12
+drops), and the like. `--db --rebuild --json` derive 129 → 189 (`by_tier` container
+183, documented 3, sibling 1, tree 2, name 0, unjudged 0), clears the 2 legacy
+`ancestor` rows (`marble machine`, `xbox360 shell`), creates 189, undo byte-identical
+(`restored` 191); `Lord of` is not among the surviving names and `Lord of the Print`
+is.
+
+**Upgrade caveat.** `suggest()` is upsert-only: an upgraded library that already
+stored a shortened container row (e.g. `Lord of`) keeps it beside the new whole-named
+row, and the withdrawal guard deliberately exempts it (its stored evidence carries a
+`container` source), so a plain suggest withdraws nothing. Run `vocabulary-rebuild`
+after upgrading: its delete pass clears the stale shortened row (simulated on a seeded
+DB: `Vexmoor of` + `Vexmoor of the Print` both present after two suggest runs with
+`withdrawn` 0; `_plan_rebuild` clears 1 and keeps 1). `THE_CURATOR.md` and
+`DEVELOPMENT.md` say the same.
+
+**No internal stamp moves.** `CURATOR_VERSION` stays 8, `PLACEMENT_VERSION` stays 6,
+`DOC_READER_VERSION` stays 2, `CURATOR_SURFACE_PINS`, the `DOC_READER` pins,
+`RULE_SET_VERSION`/`RULE_SET_STAMP` and `PLACEMENT_RULE_SET_STAMP` are unchanged;
+schema stays 24 with no migration; `container_min_children` stays 5 and queue-only,
+absent from `_revision_payload()`. OpenAPI fixture
+`curiarium/api/tests/fixtures/openapi/document.json` `info.version` regenerated to
+6.46.0 (only that field changed; `paths.json` and `components/` untouched).
+
 ## [6.45.0] — 2026-12-18
 
 `Mf-o55s` — **a container of drops now counts registered managed archives sitting directly in the folder beside child folders that hold registered models.**

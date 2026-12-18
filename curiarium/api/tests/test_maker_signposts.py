@@ -768,3 +768,109 @@ def test_a_numbered_family_is_proposed_and_explained_by_the_same_helper(
         "Fates End"
     )
     assert proposal_engine._suggestion_prefix("import") is None
+
+
+def test_a_container_with_packaging_words_keeps_its_whole_folder_name(
+    tmp_path: Path,
+) -> None:
+    """A container named with packaging words keeps its whole folder name.
+
+    `Vexmoor of the Print` holds five direct archives, so `container_counts()` admits
+    it at the `container` tier. Its only surviving token run is `Vexmoor of`, because
+    `the` and `print` are `MAKER_STOPWORDS`; the whole-name rule for a container keeps
+    the folder's whole name instead of that window.
+
+    Mutation: take `best["display"]` for a container canonical and this row reads
+    `Vexmoor of`.
+    """
+    root = tmp_path / "library"
+    folder = root / "Vexmoor of the Print"
+    folder.mkdir(parents=True)
+    suffixes = sorted(proposal_engine.ARCHIVE_EXTS)
+    for index in range(5):
+        name = f"Drop {index:03d}{suffixes[index % len(suffixes)]}"
+        (folder / name).write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+
+    levels = proposal_engine.scan_levels(str(root))
+    containers = proposal_engine.container_counts(
+        proposal_engine.scan_model_paths(str(root))
+    )
+    assert containers == {"Vexmoor of the Print": 5}, containers
+    vocabulary = proposal_engine.maker_vocabulary(levels, containers=containers)
+    record = vocabulary["suggestions"]["vexmoor of the print"]
+    assert record["canonical"] == "Vexmoor of the Print"
+    assert record["tier"] == "container"
+    assert record["source"] == "container"
+    assert record["projects"] == 5
+    assert record["count"] == 1
+
+
+def test_a_documented_creator_keeps_the_trailing_parenthetical_whole(
+    tmp_path: Path,
+) -> None:
+    """A documented creator is proposed under the document's whole name.
+
+    Three project roots spell the same run `Grimhollow Atelier Studio`, and one PDF's
+    Author states the maker with a trailing parenthetical `Grimhollow Atelier (Studio)`.
+    The creator only corroborates (`admits` is False), so the three project roots are
+    what clear the floor honestly. The whole-name rule for a documented (non-handle
+    creator) tier makes the canonical the document's own name, parenthetical included.
+
+    Mutation: keep the run canonical for a documented creator and the parenthetical
+    is lost.
+    """
+    root = tmp_path / "library"
+    for product in ("Lantern", "Mill", "Kiln"):
+        write_drop(root / f"Grimhollow Atelier Studio - {product}")
+    write_pdf(
+        root / "Grimhollow Atelier Studio - Lantern" / "flyer.pdf",
+        "Grimhollow Atelier Studio\n",
+        author="Grimhollow Atelier (Studio)",
+    )
+    projects = frozenset(
+        f"Grimhollow Atelier Studio - {product}" for product in ("Lantern", "Mill", "Kiln")
+    )
+    bags = [
+        proposal_engine.measure(str(root / project), project)
+        for project in sorted(projects)
+    ]
+    statements = proposal_engine.document_statements(bags)
+    levels = proposal_engine.scan_levels(str(root))
+    vocabulary = proposal_engine.maker_vocabulary(
+        levels, projects=projects, statements=statements
+    )
+    record = vocabulary["suggestions"]["grimhollow atelier studio"]
+    assert record["canonical"] == "Grimhollow Atelier (Studio)"
+    assert record["tier"] == "documented"
+    assert record["source"] == "documented"
+    assert record["count"] == 3, (
+        "the three project roots are the three witnesses that clear the floor"
+    )
+    assert [item["name"] for item in record["documents"]] == [
+        "Grimhollow Atelier (Studio)"
+    ]
+
+
+def test_a_project_root_run_mined_family_keeps_its_run_canonical(tmp_path: Path) -> None:
+    """A project-root run-mined family keeps its run canonical, not the whole name.
+
+    The three project roots form one numbered family whose prefix run is
+    `Grimhollow Keep`. Only the `container` and `documented` tiers take the whole
+    folder/document name; a run-mined `sibling`/`tree` tier keeps the run canonical.
+
+    Mutation: apply the whole-name rule to every tier and the row becomes the whole
+    folder name.
+    """
+    root = tmp_path / "library"
+    projects = []
+    for index in (1, 2, 3):
+        name = f"Grimhollow Keep_ 3D-Printable Card Filing System {index}"
+        write_drop(root / name)
+        projects.append(name)
+    levels = proposal_engine.scan_levels(str(root))
+    vocabulary = proposal_engine.maker_vocabulary(levels, projects=frozenset(projects))
+    record = vocabulary["suggestions"]["grimhollow keep"]
+    assert record["canonical"] == "Grimhollow Keep"
+    assert record["tier"] in ("sibling", "tree")
+    assert record["count"] == 3
+    assert all(record["canonical"] != name for name in projects)

@@ -1569,9 +1569,12 @@ def _derive(session: Session, scope: str = "") -> dict:
                 rejected_names.add(folded)
     maker_proposals: List[dict] = []
     for key, record in vocabulary.get("suggestions", {}).items():
-        if vocab_key(key) in rejected_names:
-            continue
         canonical = record.get("canonical") or key
+        # `Mf-tysi`: a whole-name suggestion's key is `_vendor_key(canonical)`, which
+        # `vocab_key(key)` already folds - the canonical is checked too so a rejected
+        # spelling cannot come back under a key that folds differently.
+        if vocab_key(key) in rejected_names or vocab_key(canonical) in rejected_names:
+            continue
         maker_proposals.append({
             "name": canonical,
             "record": record,
@@ -1750,6 +1753,19 @@ def suggest(
             if row.status != "suggested":
                 continue
             if proposal_engine.suggestion_refusal(row.canonical_name, hints) is None:
+                continue
+            # `Mf-tysi`: a row whose stored evidence says a CONTAINER or a DOCUMENT
+            # admitted it carries a whole folder/document name, and a real name may
+            # carry a packaging word (`of`, `the`, `print`). The refusal above is a
+            # claim about the TOKEN SHAPE, not about the evidence, so it must not
+            # delete a name the evidence itself admitted: skip a row whose stored
+            # evidence has any entry with a `container` or `documented` source. A
+            # legacy row (no `source`) and a document-only or handle-only row are
+            # unchanged.
+            if any(
+                str(entry.get("source") or "") in {"container", "documented"}
+                for entry in _evidence(row)
+            ):
                 continue
             # Only a row this run actually SAW: every place its stored evidence names
             # must be a level the walk covered. `PLACEMENT_SCAN_DEPTH` is a documented

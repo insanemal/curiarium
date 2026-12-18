@@ -4942,6 +4942,60 @@ def _project_tier(
     return "tree", 1
 
 
+def _evidence_canonical(
+    name: str,
+    final_tier: str,
+    documents: Sequence[dict],
+    run_canonical: str,
+) -> str:
+    """The WHOLE spelling a `container` or `documented` entry is proposed under, or the run.
+
+    `Mf-tysi`, the whole-name rule: a `container` or `documented` admission is a claim
+    about a FOLDER or a DOCUMENT, so the name that admission is about is that folder's
+    or that document's OWN name, trimmed of surrounding whitespace only - never a token
+    window. A container folder's only surviving token run can be half its name when a
+    packaging word splits it: `Vexmoor of the Print` mines `Vexmoor of` because `the`
+    and `print` are stopwords, so the folder's own name is what the queue proposes. A
+    document's own name is the name the document states, so a trailing parenthetical
+    (`Grimhollow Atelier (Studio)`) is kept whole.
+
+    Two tiers are exempt on purpose. A `documented` entry with ONLY handle evidence
+    keeps the run canonical, because a handle such as `@SomeMaker` is an identity, not
+    a display name the document ever spelled out. Every run-mined tier (`tree`,
+    `sibling`, `name`) keeps the run too, so a project-root family whose numbers split
+    a `_`-separated name stays its prefix run (`Grimhollow Keep`), not a folder name
+    nobody should file under. This is the SUGGESTION half only: the whole name is
+    queue-only and never reaches `groups`, `makers`, `candidates` or placement.
+
+    The chosen name is deterministic: among the non-handle statements behind this
+    entry, the ones whose trimmed name folds to `name` itself win, and otherwise the
+    first in folded order does. When the whole name happens to equal the run canonical
+    string - a documented `Sablebridge Works` beside the run `Sablebridge Works` - the
+    caller's `canonical != run_canonical` test sees nothing to switch, and `best`'s
+    own key and display already spell it.
+    """
+    if final_tier == "documented":
+        stated = [
+            str(item.get("name") or "").strip()
+            for item in documents
+            if str(item.get("kind") or "") != "handle"
+        ]
+        stated = [value for value in stated if value]
+        if not stated:
+            return run_canonical
+        folded = name.strip().casefold()
+        matching = sorted(
+            (value for value in stated if value.casefold() == folded),
+            key=lambda value: (value.casefold(), value),
+        )
+        if matching:
+            return matching[0]
+        return sorted(stated, key=lambda value: (value.casefold(), value))[0]
+    if final_tier == "container":
+        return name.strip()
+    return run_canonical
+
+
 def _suggested_entry(
     entry: dict,
     level_path: str,
@@ -4993,6 +5047,15 @@ def _suggested_entry(
     called `Vendor Name Here` ranks `Vendor Name` as its best two-token run and
     `best_run` prefers the shorter one, so proposing that would queue half a company
     name.
+
+    The WHOLE-NAME rule (`Mf-tysi`) runs last because it needs the final tier: a
+    `container` entry is proposed under the folder's own name and a `documented` entry
+    under the document's stated name (`_evidence_canonical()`), whitespace trimmed only.
+    A container folder `Vexmoor of the Print` therefore keeps its packaging words, and a
+    documented creator `Grimhollow Atelier (Studio)` keeps its parenthetical, while
+    handle-only documents and the run-mined tiers (`tree`, `sibling`, `name`) keep the
+    run canonical - so a project-root family such as `Grimhollow Keep` stays its prefix
+    run.
     """
     entry_path = entry["name"] if level_path in ("", ".") else f"{level_path}/{entry['name']}"
     scope_prefix = scope.strip("/")
@@ -5066,12 +5129,21 @@ def _suggested_entry(
             return None
     # (e) a document naming the run makes the tier `documented`, admits or not; only
     # an ADMITTING document (`admits`) bypasses the floor with it.
+    final_tier = "documented" if documents else tier
+    # `Mf-tysi`: the whole-name rule, applied ONCE to the final tier so the canonical,
+    # the key and the display cannot disagree about which name this entry proposes. A
+    # `container` keeps its folder name and a `documented` its document name, nobody
+    # else - and when the whole name equals the run canonical there is nothing to
+    # switch, so `best`'s own key and display already spell it.
+    run_canonical = canonical
+    canonical = _evidence_canonical(name, final_tier, documents, run_canonical)
+    whole = canonical != run_canonical
     return {
-        "key": best["key"],
-        "display": best["display"],
+        "key": _vendor_key(canonical) if whole else best["key"],
+        "display": canonical if whole else best["display"],
         "canonical": canonical,
         "best": best,
-        "tier": "documented" if documents else tier,
+        "tier": final_tier,
         "behind": behind if tier == "container" else max(
             behind, sibling_counts.get(best["key"], 0)
         ),
