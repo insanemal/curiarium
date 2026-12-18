@@ -512,7 +512,8 @@ html, body, #root { height: 100%; }
   .workspace-drawer-toggle,
   .review-tab,
   .review-refresh,
-  .review-filter {
+  .review-filter,
+  .project-card-shell > .check {
     transition: background-color var(--mv-dur-fast) var(--mv-ease),
       border-color var(--mv-dur-fast) var(--mv-ease),
       color var(--mv-dur-fast) var(--mv-ease),
@@ -613,6 +614,46 @@ html, body, #root { height: 100%; }
   .project-card-cover {
     aspect-ratio: var(--mv-project-cover-aspect);
   }
+
+  /* The project card's selection shell (Mf-vopu). Now that a tick is offered,
+     the card button sits inside this wrapper, so the WRAPPER is the grid item
+     and must be the thing that fills the cell (`width: 100%`). The card
+     button's own `width: auto` is fit-content once it stops being the grid
+     item, so `> button { width: 100% }` restores the pre-tick stretch.
+     `min-width: 0` is the grid item's automatic-minimum guard (a grid item's
+     default `min-width: auto` is a floor, not a measured cause of the
+     widening), and `flex: 1 1 auto` (not `flex: 1`, whose 0% basis would let
+     an overflow-hidden content-sized shell collapse) stretches the card to
+     the row height. The tick is the asset grid's `.card .over` corner
+     mechanism: out of flow, opacity 0, revealed on hover, :focus-within and
+     :checked so it stays keyboard reachable without taking flow space. Its
+     fade comes from the shared motion-ledger rule above, not from a
+     transition of its own. `lib/noRulelessComponentClass.test.ts` guards this
+     class so a wrapper cannot exist without its rule again. */
+  .project-card-shell {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    min-width: 0;
+  }
+  .project-card-shell > button {
+    width: 100%;
+    flex: 1 1 auto;
+  }
+  .project-card-shell > .check {
+    position: absolute;
+    inset: 6px auto auto 6px;
+    z-index: 1;
+    width: 24px;
+    height: 24px;
+    background: color-mix(in srgb, var(--mv-surface-1) 85%, transparent);
+    opacity: 0;
+  }
+  .project-card-shell:hover > .check,
+  .project-card-shell:focus-within > .check,
+  .project-card-shell > .check:checked { opacity: 1; }
+  .project-card-shell > .check:checked { background: var(--mv-accent); }
 
   /* The overlay layer: the select checkbox left, the kebab right. Hidden until
      the card is hovered, selected, or any card is selected - the last case is

@@ -238,6 +238,7 @@ const HOVER_COLOUR = [
   ".review-tab",
   ".review-refresh",
   ".review-filter",
+  ".project-card-shell > .check",
 ];
 
 /** The properties row 1 may animate: colour, and the two surfaces it paints. */
