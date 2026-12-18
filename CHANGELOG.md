@@ -4,6 +4,70 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.42.0] — 2026-12-18
+
+`Mf-l2sf` — **the two Review queues move onto the shared table grammar.**
+
+`Mf-vopu` — **the project card shell fills its cell and the tick overlays the corner.**
+
+**Projects to move and Files not in their project are tables now.** Both queues were a
+loose `<ul>` of run-together spans, so a row's destination, its rule and its action had
+no column to sit under and a reader could not scan the queue by heading. Both are the
+same `VirtualTable` shell the Library and the bundle queue already use: a native
+`<table>` with `scope="col"` headers - no `role="grid"` and no row tab stop - inside the
+queue's `.review-list`. The Project header is the one sort control (first click
+ascending, second descending); the sort is render-only, so every tick, the bulk payload
+and the batch dialog still walk the queue's own row order, and a descending sort
+reverses the name tie-break with it (two roots or two projects can share a display
+name). The header checkbox is now the select-all control - reachable before the first
+tick, exact in its indeterminate state, and no longer a loose div above the list - and
+the bulk bar sits below the table, where its button is joined by a `N selected` live
+region so a screen reader hears the selection change without the button being re-read.
+The dialog stays the queue's last child.
+
+Each row now owns its cells: the checkbox (contributors, and never on a blocked
+Placement row), the name as a link when a project owns the row and a plain `span.n` when
+none does, the destination - or, for a blocked row, the same sentence as before in the
+Moves-to cell - the rule (an en dash when the cache named none) and the action. A ticked
+row is painted `.is-selected` on the row itself. A Placement row carries a `title` with
+its name, its destination or refusal and its rule, because the Rule column is hidden at
+768px; an Adoptions row carries its project name and its sample paths.
+
+**Seven of the eight ruleless class names are gone; the eighth gained a rule.**
+`.placement-rows`, `.adoption-rows`, `.placement-bulk`, `.adoption-bulk`,
+`.placement-select-all`, `.adoption-select-all` and `.review-select-all` were hooks no
+stylesheet ever styled, and the table's own grammar replaces them. `.review-note` stays
+on the adoptions footnote and gained a real rule of its own, so no class name the two
+queues render does nothing. The two queue tables take their row air from the same
+`--mv-density-row-pad-y` token the bundle table uses, scoped to
+`[data-placement-table]` / `[data-adoption-table]` so no other table inherits it.
+
+**Narrow widths budget the columns instead of squeezing them.** Inside the existing 768px
+block - no new media query - the Placement queue drops Rule and hands its width to Moves
+to, the Adoptions queue hands the remainder to Files, and Project and Action take fixed
+shares (34% and 6.5rem). Hiding a column without an absorbing neighbour leaves a dead band
+at the table's right edge, so the absorber takes `width: 100%` in the same edit. The move
+door's label is a whole sentence, so `.btn` in the Action cell stays on one ellipsised
+line rather than wrapping the row three lines tall. Both views accept an optional
+`scrollElementRef`, which `App` now threads from `<main>` the way it already did for the
+Library and the bundle queue, so the windows virtualise against the real scroller.
+
+**The project card shell fills its cell and its tick overlays the corner.** `Mf-jj3f`
+added the tick wrapper without a stylesheet rule, so the shell became the grid item and
+the card button shrink-wrapped its content: a one-character name painted 72x147 beside a
+sixty-character name at 460x467, and the in-flow tick pushed the card down 27px.
+`.project-card-shell` is a relative flex column at 100% width with `min-width: 0`, its
+button fills it (`flex: 1 1 auto`, not `flex: 1`, whose 0% basis would collapse a
+content-sized shell), and the tick is the asset grid's out-of-flow corner overlay,
+revealed on hover, `:focus-within` and `:checked`. Its fade joins the shared motion
+ledger rather than declaring a transition of its own, `motion.test.ts` pins the tick in
+the `HOVER_COLOUR` selector, and the new `noRulelessComponentClass` guard fails any
+component-shaped class used in `ui/projects` with no rule in `index.css`.
+
+**Nothing else moved.** NO API change, NO schema change (schema stays 24), NO route and
+NO permission change, NO OpenAPI contract change (the fixture's `info.version` mirrors
+the app version), and NO new dependency.
+
 ## [6.41.0] — 2026-12-17
 
 `Mf-aq7q` — **the rows kebab Merge picks a target name and posts both ids.**

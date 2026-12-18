@@ -7,6 +7,7 @@ import {
   moveLabel,
   placementEmptyWhy,
   selectAllState,
+  sortPlacementRows,
   tickedPaths,
 } from "./placementRows";
 
@@ -149,6 +150,62 @@ describe("tickedPaths", () => {
 
   it("answers an empty list when nothing is ticked", () => {
     expect(tickedPaths(shown, new Set())).toEqual([]);
+  });
+});
+
+describe("sortPlacementRows", () => {
+  // Queue order is the server's: not alphabetical, so a no-op sort is visible.
+  const queueOrder = [
+    row({ path: "Zulu/z.stl", name: "Zulu" }),
+    row({ path: "Alpha/a.stl", name: "Alpha" }),
+    row({ path: "Mike/m.stl", name: "Mike" }),
+  ];
+
+  it("sorts ascending by name on the raw key", () => {
+    expect(sortPlacementRows(queueOrder, "asc").map(row => row.name)).toEqual([
+      "Alpha",
+      "Mike",
+      "Zulu",
+    ]);
+  });
+
+  it("sorts descending by name", () => {
+    expect(sortPlacementRows(queueOrder, "desc").map(row => row.name)).toEqual([
+      "Zulu",
+      "Mike",
+      "Alpha",
+    ]);
+  });
+
+  it("breaks a name tie on the path, and reverses the whole comparison", () => {
+    // Two rows can carry the same display name (one folder name, two roots), so
+    // the tie-break is the path. The direction multiplies the COMBINED comparison,
+    // so descending reverses the ties too - a stable sort on a reversed array
+    // would leave them ascending and make the order depend on the queue's.
+    const tied = [
+      row({ path: "b/same.stl", name: "same" }),
+      row({ path: "a/same.stl", name: "same" }),
+    ];
+
+    expect(sortPlacementRows(tied, "asc").map(row => row.path)).toEqual([
+      "a/same.stl",
+      "b/same.stl",
+    ]);
+    expect(sortPlacementRows(tied, "desc").map(row => row.path)).toEqual([
+      "b/same.stl",
+      "a/same.stl",
+    ]);
+  });
+
+  it("returns a new array and leaves the input queue order untouched", () => {
+    const snapshot = queueOrder.map(row => row.path);
+    const sorted = sortPlacementRows(queueOrder, "asc");
+
+    expect(sorted).not.toBe(queueOrder);
+    expect(queueOrder.map(row => row.path)).toEqual(snapshot);
+    expect(snapshot).toEqual(["Zulu/z.stl", "Alpha/a.stl", "Mike/m.stl"]);
+    // A copy of the rows, not the same references re-ordered in place.
+    expect(sortPlacementRows(queueOrder, "asc")).toEqual(sorted);
   });
 });
 

@@ -1,13 +1,15 @@
-import { useState, type ReactElement } from "react";
+import { useMemo, useState, type ReactElement, type RefObject, type TableHTMLAttributes } from "react";
 import { FolderInput } from "lucide-react";
 
 import type { PlacementCounts, PlacementRow } from "../../lib/api/projects";
 import { projectHref } from "../../lib/route";
 import Link from "../Link";
 import PlaceDialog from "../projects/PlaceDialog";
+import VirtualTable, { type VirtualTableColumn } from "../asset-grid/VirtualTable";
 import Button from "../primitives/Button";
 import Checkbox from "../primitives/Checkbox";
 import Empty from "../primitives/Empty";
+import { useVirtualRows } from "../useVirtualRows";
 import ReviewQueueView from "./ReviewQueueView";
 import {
   blockedSentence,
@@ -16,6 +18,7 @@ import {
   moveLabel,
   placementEmptyWhy,
   selectAllState,
+  sortPlacementRows,
   tickedPaths,
   type PlacementEmpty,
 } from "./placementRows";
@@ -36,6 +39,8 @@ type Props = {
    * session expiry and the shell signs the operator out from there.
    */
   onUnauthorized?: () => void;
+  /** The app's `<main>`, so the list virtualises against the real scroller. */
+  scrollElementRef?: RefObject<HTMLElement | null>;
 };
 
 /** The two empty answers the queue may give, and the words each one owns. */
@@ -67,6 +72,24 @@ function countsLine(counts: PlacementCounts): string {
   return parts.join(" \u00b7 ");
 }
 
+/** The en dash a cell reads when the row has no destination or no rule. */
+const DASH = "\u2013";
+
+/** A queue that has not answered yet has no rows: one stable array, so the
+ *  sort's memo is not rebuilt on every render of an empty queue. */
+const NO_ROWS: readonly PlacementRow[] = [];
+
+/**
+ * The row's own tooltip: the name, where it would go (or why it cannot) and the
+ * rule that decided it. The Rule column is hidden at 768px, so the row has to
+ * carry that sentence itself or a phone loses it.
+ */
+function rowTitle(row: PlacementRow, importArea: string): string {
+  const outcome =
+    row.blocked === null ? moveLabel(row, importArea) : blockedSentence(row);
+  return `${row.name} \u00b7 ${outcome} \u00b7 Rule: ${row.rule ?? DASH}`;
+}
+
 /**
  * The Projects-to-move review queue: one row per cached folder placement would
  * move, or would move if an unconfirmed maker were confirmed.
@@ -75,6 +98,10 @@ function countsLine(counts: PlacementCounts): string {
  * same `PlaceDialog` the Projects page uses, so the plan the operator reviews
  * here and the plan the Projects page shows cannot drift. Nothing moves until
  * that dialog's plan is confirmed - this view only reads the cache.
+ *
+ * The rows are the shared `VirtualTable`'s native table: the sort by Project is
+ * render-only, and every tick, the bulk payload and the dialog stay in the
+ * queue's own row order.
  *
  * A viewer reads the rows, the names and the sentences. Every write - the row
  * checkbox, the select-all control, the move door, the bulk bar, the dialog and
@@ -85,12 +112,16 @@ export default function PlacementReviewView({
   state,
   canContribute,
   onChanged,
+  scrollElementRef,
 }: Props): ReactElement {
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
   const [dialog, setDialog] = useState<{ paths: string[] } | null>(null);
+  // `null` is the queue's own row order: nothing is sorted until the header is
+  // asked, so the list a reader opens the queue on is the server's order.
+  const [sortDir, setSortDir] = useState<"asc" | "desc" | null>(null);
 
   const queue = state.queue;
-  const rows = queue === null ? [] : queue.rows;
+  const rows = queue === null ? NO_ROWS : queue.rows;
   const importArea = queue === null ? "" : queue.import_area;
   const count = queue === null ? null : queue.counts.moves;
   // Only a row that offers a move may be ticked: a blocked row has no checkbox,
@@ -99,10 +130,44 @@ export default function PlacementReviewView({
 
   // The tick set is PRUNED against the rows on screen every render, so a
   // refresh that drops a row drops its tick with it: a bulk move can never
-  // carry a path the operator can no longer read.
+  // carry a path the operator can no longer read. Everything here reads the
+  // UNSORTED rows, so a sorted table still sends the queue's own order.
   const prunedPaths = tickedPaths(tickable, ticked);
   const pruned = new Set(prunedPaths);
   const selectAll = selectAllState(tickable, ticked);
+
+  const sortedRows = useMemo(
+    () => (sortDir === null ? rows : sortPlacementRows(rows, sortDir)),
+    [rows, sortDir],
+  );
+  const virtualItems = useMemo(() => sortedRows.map(row => ({ id: row.path })), [sortedRows]);
+  const virtual = useVirtualRows({
+    scrollElementRef,
+    items: virtualItems,
+    cols: 1,
+    mode: "list",
+  });
+  const painted = sortedRows.slice(virtual.startRow, virtual.endRow + 1);
+
+  const columns: readonly VirtualTableColumn[] = [
+    {
+      key: "select",
+      className: "fit",
+      label:
+        canContribute && rows.length > 0 ? (
+          <Checkbox
+            ariaLabel="Select all shown"
+            checked={selectAll === "all"}
+            indeterminate={selectAll === "some"}
+            onChange={toggleAll}
+          />
+        ) : null,
+    },
+    { key: "project", label: "Project", className: "col-project", sortKey: "name" },
+    { key: "moves", label: "Moves to", className: "col-moves" },
+    { key: "rule", label: "Rule", className: "fit col-rule" },
+    { key: "action", label: "Action", className: "col-action" },
+  ];
 
   function toggle(path: string): void {
     setTicked(previous => {
@@ -143,28 +208,112 @@ export default function PlacementReviewView({
       </Empty>
     );
   } else {
+    // The DOM keeps its own marker so this table is distinguishable from the
+    // other queues' and the Library's.
+    const tableProps = { "data-placement-table": true } as TableHTMLAttributes<HTMLTableElement>;
     body = (
-      <ul className="review-list placement-rows">
-        {rows.map(row => (
-          <li key={row.path} data-placement-row={row.path}>
-            {canContribute && row.blocked === null && (
-              <Checkbox
-                ariaLabel={`Select ${row.name}`}
-                checked={pruned.has(row.path)}
-                onChange={() => toggle(row.path)}
-                data-placement-select={row.path}
-              />
-            )}
-            <RowName row={row} />
-            <RowOutcome
-              row={row}
-              canContribute={canContribute}
-              importArea={importArea}
-              onOpen={() => setDialog({ paths: [row.path] })}
-            />
-          </li>
-        ))}
-      </ul>
+      <div className="review-list">
+        <VirtualTable
+          virtual={virtual}
+          rows={painted}
+          rowKey={row => row.path}
+          columns={columns}
+          cellCount={5}
+          colWidths={["36px", "22%", "auto", "104px", "190px"]}
+          tableProps={tableProps}
+          ariaLabel="Projects to move"
+          sort={{
+            key: sortDir === null ? "" : "name",
+            dir: sortDir ?? "asc",
+            onSort: () => setSortDir(previous => (previous === "asc" ? "desc" : "asc")),
+          }}
+          renderRow={(row, rowIndex, rowRef) => {
+            const blocked = row.blocked;
+            const ruleText = row.rule ?? DASH;
+            // A blocked row's Moves-to cell holds its refusal, not a destination,
+            // so the cell's tooltip is the same sentence the cell prints.
+            const movesTitle = blocked === null ? row.proposed ?? DASH : blockedSentence(row);
+            return (
+              <tr
+                ref={rowRef}
+                data-row-index={rowIndex}
+                data-placement-row={row.path}
+                className={pruned.has(row.path) ? "is-selected" : undefined}
+                title={rowTitle(row, importArea)}
+              >
+                <td className="fit">
+                  {canContribute && blocked === null && (
+                    <Checkbox
+                      ariaLabel={`Select ${row.name}`}
+                      checked={pruned.has(row.path)}
+                      onChange={() => toggle(row.path)}
+                      data-placement-select={row.path}
+                    />
+                  )}
+                </td>
+                <td className="col-project">
+                  <div className="namecell">
+                    {row.project_id !== null ? (
+                      <Link
+                        to={projectHref(row.project_id)}
+                        className="n"
+                        title={row.name}
+                      >
+                        {row.name}
+                      </Link>
+                    ) : (
+                      <span className="n" title={row.name}>
+                        {row.name}
+                      </span>
+                    )}
+                  </div>
+                </td>
+                <td className="col-moves" title={movesTitle}>
+                  {blocked === null ? (
+                    row.proposed ?? DASH
+                  ) : (
+                    <span data-placement-blocked={row.path}>{blockedSentence(row)}</span>
+                  )}
+                </td>
+                <td className="fit col-rule" title={ruleText}>
+                  {ruleText}
+                </td>
+                <td className="col-action">
+                  {blocked === null ? (
+                    canContribute ? (
+                      <Button
+                        variant="secondary"
+                        data-placement-door={row.path}
+                        title={moveLabel(row, importArea)}
+                        onClick={() => setDialog({ paths: [row.path] })}
+                      >
+                        {moveLabel(row, importArea)}
+                      </Button>
+                    ) : (
+                      <span
+                        data-placement-outcome={row.path}
+                        title={moveLabel(row, importArea)}
+                      >
+                        {moveLabel(row, importArea)}
+                      </span>
+                    )
+                  ) : (
+                    canContribute && (
+                      <Link
+                        to={blocked.href}
+                        data-placement-confirm={row.path}
+                        title={confirmMakerLabel(blocked.maker)}
+                      >
+                        {confirmMakerLabel(blocked.maker)}
+                      </Link>
+                    )
+                  )}
+                </td>
+              </tr>
+            );
+          }}
+        />
+      </div>
     );
   }
 
@@ -190,19 +339,9 @@ export default function PlacementReviewView({
         ) : undefined
       }
     >
-      {canContribute && rows.length > 0 && (
-        <div className="review-select-all placement-select-all">
-          <Checkbox
-            label="Select all shown"
-            checked={selectAll === "all"}
-            indeterminate={selectAll === "some"}
-            onChange={toggleAll}
-          />
-        </div>
-      )}
       {body}
       {canContribute && prunedPaths.length > 0 && (
-        <div className="review-bulk placement-bulk" role="group" aria-label="Move projects">
+        <div className="review-bulk" role="group" aria-label="Move projects">
           <Button
             variant="primary"
             data-placement-bulk
@@ -210,6 +349,9 @@ export default function PlacementReviewView({
           >
             {bulkMoveLabel(prunedPaths.length)}
           </Button>
+          <span className="review-selection" aria-live="polite">
+            {`${prunedPaths.length} selected`}
+          </span>
         </div>
       )}
       {/* The dialog is the queue's LAST child, outside every action slot: a
@@ -225,51 +367,5 @@ export default function PlacementReviewView({
         />
       )}
     </ReviewQueueView>
-  );
-}
-
-/** The row's name: a link when a project owns the folder, else plain text. */
-function RowName({ row }: { row: PlacementRow }): ReactElement {
-  if (row.project_id !== null) {
-    return <Link to={projectHref(row.project_id)}>{row.name}</Link>;
-  }
-  return <span>{row.name}</span>;
-}
-
-/**
- * What the row offers, in the one form its role and its blocker allow: a move
- * door, a plain outcome for a viewer, or the blocked sentence with (for a
- * contributor) the one link that unblocks it.
- */
-function RowOutcome({
-  row,
-  canContribute,
-  importArea,
-  onOpen,
-}: {
-  row: PlacementRow;
-  canContribute: boolean;
-  importArea: string;
-  onOpen: () => void;
-}): ReactElement {
-  if (row.blocked === null) {
-    if (canContribute) {
-      return (
-        <Button variant="secondary" data-placement-door={row.path} onClick={onOpen}>
-          {moveLabel(row, importArea)}
-        </Button>
-      );
-    }
-    return <span data-placement-outcome={row.path}>{moveLabel(row, importArea)}</span>;
-  }
-  return (
-    <>
-      <span data-placement-blocked={row.path}>{blockedSentence(row)}</span>
-      {canContribute && (
-        <Link to={row.blocked.href} data-placement-confirm={row.path}>
-          {confirmMakerLabel(row.blocked.maker)}
-        </Link>
-      )}
-    </>
   );
 }

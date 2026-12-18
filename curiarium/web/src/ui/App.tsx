@@ -1288,6 +1288,7 @@ export default function App() {
                         canContribute={canContribute}
                         onChanged={handleAssetsChanged}
                         onUnauthorized={handleUnauthorized}
+                        scrollElementRef={mainScrollRef}
                       />
                     )}
                     {resolvedQueue === "adoptions" && (
@@ -1295,6 +1296,7 @@ export default function App() {
                         state={adoptionReview}
                         canContribute={canContribute}
                         onChanged={handleAssetsChanged}
+                        scrollElementRef={mainScrollRef}
                       />
                     )}
                   </div>

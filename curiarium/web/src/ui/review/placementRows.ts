@@ -75,6 +75,26 @@ export function tickedPaths(rows: readonly PlacementRow[], ticked: ReadonlySet<s
   return rows.filter(row => ticked.has(row.path)).map(row => row.path);
 }
 
+/**
+ * The rows in display order for a table sorted by the Project column.
+ *
+ * Render-only: the queue's own row order is what a bulk move sends and what the
+ * dialog walks, so this copies the array and never touches the caller's. The
+ * comparison is by `name`, tie-broken on `path` (two roots can carry the same
+ * display name), and the direction multiplies the COMBINED result so a
+ * descending sort reverses the ties too instead of leaving them in the queue's
+ * order.
+ */
+export function sortPlacementRows(
+  rows: readonly PlacementRow[],
+  dir: "asc" | "desc",
+): PlacementRow[] {
+  const sign = dir === "desc" ? -1 : 1;
+  return [...rows].sort(
+    (a, b) => sign * (a.name.localeCompare(b.name) || a.path.localeCompare(b.path)),
+  );
+}
+
 /** Which empty state the Projects-to-move queue shows when it has no rows. */
 export type PlacementEmpty = "never-measured" | "nothing-to-move";
 

@@ -1471,6 +1471,11 @@ html, body, #root { height: 100%; }
 
   .review-selection { @apply ml-auto text-[11px]; color: var(--mv-text-subtle); }
 
+  /* The adoptions footnote: a sentence beside the queue, not a control. It keeps
+     a rule of its own so the class stays a real hook rather than an orphan name
+     (Mf-l2sf). */
+  .review-note { @apply text-[12px]; color: var(--mv-text-subtle); }
+
   .review-layout {
     @apply grid items-start gap-3;
     grid-template-columns: minmax(0, 1fr) 22rem;
@@ -1687,6 +1692,14 @@ html, body, #root { height: 100%; }
      the padding above and below it. Scoped to the bundle table, because the
      Library and the project list keep their own row height. */
   [data-bundle-table] tbody td {
+    padding-block: var(--mv-density-row-pad-y);
+  }
+
+  /* The two Review queues ride the same shared VirtualTable shell and keep the
+     bundle table's row air, scoped to their own tables so no other table
+     inherits it. */
+  [data-placement-table] tbody td,
+  [data-adoption-table] tbody td {
     padding-block: var(--mv-density-row-pad-y);
   }
 
@@ -3267,6 +3280,31 @@ html, body, #root { height: 100%; }
        10px. `col-status` is this rule's own hook, on the header and on the cell
        like the `col-*` above, so no other table's fit cell loses the cap. */
     .table td.fit.col-status { max-width: none; }
+
+    /* The two Review queues give up their Rule column (Placement) and their
+       sibling columns, and hand the width to the destination: Moves to for
+       Projects to move, Files for Files not in their project. Hiding a column
+       without an absorbing neighbour leaves a dead band at the table's right
+       edge (the same trap the bundle queue's Contents/Confidence unit above
+       documents), so the absorber takes `width: 100%` in the same edit.
+       The Action column is budgeted in rem so the move door's whole sentence
+       cannot push the table wider than the body: `.btn` there stays on one
+       ellipsised line instead of wrapping the row to three lines tall. */
+    .col-rule { display: none; }
+    .col-moves { width: 100%; }
+    .col-files { width: 100%; }
+    .table th.col-project,
+    .table td.col-project { width: 34%; }
+    .table th.col-action,
+    .table td.col-action { width: 6.5rem; }
+    .table td.col-action .btn {
+      display: inline-block;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      vertical-align: middle;
+    }
 
     /* Mf-i6as: a STRUCTURED project at a phone width. `.project-body`'s
        288px rail never narrowed, so at 390 the grid split 358px into 288 + 70
