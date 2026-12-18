@@ -1696,6 +1696,226 @@ def test_a_stopword_container_stores_its_whole_name_and_survives_the_next_sugges
     assert folder in names, "the whole-named row is still in the queue"
 
 
+# --- Mf-qvn9: a drop-shaped container of a maker the vocabulary knows --------
+
+#: The drop-shaped container every DB-door test below uses: a `container` whose
+#: whole folder name starts with the maker `Grimhollow Forge` and then carries a
+#: year and a qualifier (`- 2026 - Extra`), and which holds five direct archives of
+#: its own so it is admitted at the container tier on HEAD.
+_DROP_CONTAINER = f"{GRIMHOLLOW} - 2026 - Extra"
+#: Distinct from `_ARCHIVE_DROPS` because `asset.name` is unique per folder at the
+#: root (`idx_asset_folder_name_unique`): two root containers cannot share a filename.
+_DROP_ARCHIVE_DROPS = ("Falcon", "Glacier", "Harbor", "Ivory", "Jasper")
+
+
+def test_a_confirmed_row_suppresses_the_drop_shaped_container() -> None:
+    """AC-4 (`Mf-qvn9`): a CONFIRMED maker row is prefix authority for its drops.
+
+    `Grimhollow Forge` holds five direct managed archives and the operator confirmed
+    it; the sibling folder `Grimhollow Forge - 2026 - Extra` holds five of its own.
+    Both are containers by drop count, and under Oracle Option B the confirmed row IS
+    the known authority that removes the second from the queue: the queue-only
+    post-pass reads the candidate's `canonical`, folds with `_vendor_key` (plus
+    `_compact`) and matches only at the candidate's whole-token boundary
+    (`Grimhollow Forge` -> `grimhollowforge`), so only the parent is proposed.
+
+    Mutation: drop the post-pass from `maker_vocabulary_resolve` and both containers
+    are proposed; compare with `vocab_key` and the drop's own numeric tokens fold
+    differently while a leet maker name stops matching at all.
+    """
+    storage = Path(db.STORAGE)
+    _seed_managed_drops(storage, [
+        *(f"{GRIMHOLLOW}/{name}.zip" for name in _ARCHIVE_DROPS),
+        *(f"{_DROP_CONTAINER}/{name}.zip" for name in _DROP_ARCHIVE_DROPS),
+    ])
+    _decide({"action": "add", "kind": "maker", "canonical_name": GRIMHOLLOW})
+
+    _suggest()
+
+    names = _maker_names()
+    assert GRIMHOLLOW in names, names
+    assert _DROP_CONTAINER not in names, (
+        "a container that is a drop of a maker the vocabulary already knows is not proposed"
+    )
+
+
+def test_a_rejected_row_suppresses_the_drop_shaped_container() -> None:
+    """AC-4 (`Mf-qvn9`): a REJECTED maker name is prefix authority too.
+
+    `Grimhollow Forge` is rejected and is NOT a folder in this tree: the only cached
+    folder is `Grimhollow Forge - 2026 - Extra` (five direct managed archives). HEAD's
+    rejected filter compares vocab keys for EQUALITY, so a container that only STARTS
+    WITH the rejected name survives it; the drop-prefix post-pass reads
+    `library.rejected` (folded) as known authority and refuses to propose the drop.
+
+    Mutation: leave `library.rejected` out of the known prefix set and the rejected
+    maker's drop-shaped container is proposed again.
+    """
+    storage = Path(db.STORAGE)
+    _seed_managed_drops(
+        storage, [f"{_DROP_CONTAINER}/{name}.zip" for name in _ARCHIVE_DROPS],
+    )
+    with Session(engine) as session:
+        session.add(models.VocabularyMaker(
+            name=GRIMHOLLOW, canonical_name=GRIMHOLLOW, status="rejected",
+            evidence_json="[]", witness_rows=1,
+        ))
+        session.commit()
+
+    _suggest()
+
+    assert _DROP_CONTAINER not in _maker_names()
+
+
+def test_a_stored_suggested_row_confers_no_prefix_authority() -> None:
+    """GREEN-BEFORE guard: Option B - a stored `suggested` row is not a known maker.
+
+    `Grimhollow Forge` exists only as a stored `suggested` row whose folder is absent
+    from the cached tree, and the only folder in the tree is its drop-shaped container
+    `Grimhollow Forge - 2026 - Extra` (five direct managed archives). A stored
+    `suggested` row confers NO prefix authority, so there is no same-run parent and no
+    confirmed/rejected row to match, and the drop is still proposed.
+
+    This already passes on HEAD because HEAD has no drop rule at all; it pins the
+    Option B boundary a future change must keep: giving stored suggested rows
+    authority would silently drop a container whose maker the operator never
+    confirmed.
+
+    Mutation: seed the known-authority set from every row in the maker table
+    regardless of status and the drop stops being proposed.
+    """
+    storage = Path(db.STORAGE)
+    _seed_managed_drops(
+        storage, [f"{_DROP_CONTAINER}/{name}.zip" for name in _ARCHIVE_DROPS],
+    )
+    with Session(engine) as session:
+        session.add(models.VocabularyMaker(
+            name=GRIMHOLLOW, canonical_name=GRIMHOLLOW, status="suggested",
+            evidence_json="[]", witness_rows=4,
+        ))
+        session.commit()
+
+    _suggest()
+
+    assert _DROP_CONTAINER in _maker_names()
+
+
+def test_a_suggested_rows_alias_confers_no_prefix_authority() -> None:
+    """GREEN-BEFORE guard: the alias leak `load()` leaves must be filtered out.
+
+    `vocabulary_service.load()` stores the aliases of `suggested` rows into
+    `library.aliases` (`vocabulary_service.py:225-233`), so a `suggested` row
+    `Grimhollow Forge` carrying the alias `Grimhollow Works` puts `grimhollow works`
+    in that map even though its owner `grimhollow forge` is NOT in `library.makers`.
+    The known-authority set may accept an alias key only when its OWNER value is a
+    key in `library.makers`, so the only folder here - `Grimhollow Works - 2026 -
+    Extra` (five managed archives) - is still proposed.
+
+    This passes on HEAD because HEAD has no drop rule; it pins the predicate's alias
+    filter against the leak `load()` leaves behind.
+
+    Mutation: read every key of `library.aliases` as authority regardless of its
+    owner and the suggested row's alias silently drops the container.
+    """
+    storage = Path(db.STORAGE)
+    drop = "Grimhollow Works - 2026 - Extra"
+    _seed_managed_drops(storage, [f"{drop}/{name}.zip" for name in _ARCHIVE_DROPS])
+    with Session(engine) as session:
+        session.add(models.VocabularyMaker(
+            name=GRIMHOLLOW, canonical_name=GRIMHOLLOW, status="suggested",
+            evidence_json="[]", witness_rows=4,
+            aliases_json=json.dumps(["Grimhollow Works"], sort_keys=True),
+        ))
+        session.commit()
+
+    _suggest()
+
+    assert drop in _maker_names()
+
+
+def test_a_confirmed_rows_alias_suppresses_the_drop_shaped_container() -> None:
+    """AC-4 (`Mf-qvn9`): a CONFIRMED row's alias IS prefix authority, unlike suggested.
+
+    The operator confirmed `Vexmoor Guild` and recorded the alias `Vexmoor Works`
+    (`_decide add`). The only folder in the tree is `Vexmoor Works - 2026 - Extra`
+    (five direct managed archives): a drop of the confirmed alias. The alias's OWNER
+    value is a key in `library.makers`, so the post-pass reads `vexmoor works`
+    (`vexmoorworks`) as known authority and does not propose the drop.
+
+    Mutation: drop the alias arm of the known-authority set and the container comes
+    back; accept an alias without checking its owner and the suggested-row alias test
+    above reds instead.
+    """
+    storage = Path(db.STORAGE)
+    drop = "Vexmoor Works - 2026 - Extra"
+    _seed_managed_drops(storage, [f"{drop}/{name}.zip" for name in _ARCHIVE_DROPS])
+    _decide({
+        "action": "add", "kind": "maker", "canonical_name": "Vexmoor Guild",
+        "aliases": ["Vexmoor Works"],
+    })
+
+    _suggest()
+
+    assert drop not in _maker_names()
+
+
+def test_a_stored_suggested_drop_row_survives_a_second_suggest() -> None:
+    """GREEN-BEFORE guard: the drop rule stops PROPOSING; it adds no delete path.
+
+    A live queue may already hold a `suggested` row for the drop-shaped container
+    `Grimhollow Forge - 2026 - Extra` (seeded with evidence `source: "container"`, the
+    Mf-994l exemption against the withdrawal pass for a whole-name row whose token
+    shape is refused as `numeric-token`). The parent `Grimhollow Forge` is confirmed
+    and its folder is cached with five direct managed archives. `suggest()` is
+    upsert-only: the rule stops proposing the drop, the stored row is NOT withdrawn on
+    either pass (`withdrawn == 0`), and it is not duplicated.
+
+    This passes on HEAD because HEAD proposes the drop, which refreshes that same row
+    through the same `vocab_key` match; it pins that the rule did not smuggle in a
+    deletion path for an already-stored drop row. Clearing such a row is the
+    whole-library rebuild's job.
+
+    Mutation: make the drop rule delete matching stored rows during `suggest()` and
+    the second pass reports a withdrawal; seed the row without the container evidence
+    source and the Mf-994l withdrawal pass takes it for its numeric token.
+    """
+    storage = Path(db.STORAGE)
+    _seed_managed_drops(storage, [
+        *(f"{GRIMHOLLOW}/{name}.zip" for name in _ARCHIVE_DROPS),
+        *(f"{_DROP_CONTAINER}/{name}.zip" for name in _DROP_ARCHIVE_DROPS),
+    ])
+    _decide({"action": "add", "kind": "maker", "canonical_name": GRIMHOLLOW})
+    evidence = [{
+        "kind": "folder",
+        "where": _DROP_CONTAINER,
+        "detail": (
+            "5 drops - folders or archives - share this run; the signpost score is 0"
+        ),
+        "source": "container",
+        "projects": 5,
+    }]
+    with Session(engine) as session:
+        session.add(models.VocabularyMaker(
+            name=_DROP_CONTAINER, canonical_name=_DROP_CONTAINER,
+            status="suggested",
+            evidence_json=json.dumps(evidence, sort_keys=True), witness_rows=1,
+        ))
+        session.commit()
+
+    _suggest()
+    with Session(engine) as session:
+        second = vocabulary_service.suggest(session, _ctx(), scope="", actor="operator")
+
+    assert second["withdrawn"] == 0, "a container-source stored row is not withdrawn"
+    assert _DROP_CONTAINER in _maker_names(), "the stored drop row is still in the queue"
+    with Session(engine) as session:
+        stored = [
+            row.canonical_name for row in session.exec(select(models.VocabularyMaker)).all()
+            if row.canonical_name == _DROP_CONTAINER
+        ]
+    assert len(stored) == 1, "the stored drop row is left alone, never duplicated"
+
+
 def test_four_direct_archives_are_below_the_container_floor() -> None:
     """AC-1: four archive drops are one short of the measured floor of five.
 

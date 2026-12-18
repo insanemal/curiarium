@@ -1167,3 +1167,132 @@ def test_suggest_alone_leaves_a_stale_ancestor_row_until_rebuild() -> None:
 
     _rebuild(operation_id="op-stale-ancestor-after-suggest")
     assert "Sablebridge Ancients" not in _names(), "the rebuild is what deletes it"
+
+
+# --- 11: `Mf-qvn9` drop-shaped containers and the rebuild as the fixpoint ---
+
+#: Five direct archive names, so a folder holding them is a container at the floor.
+_ARCHIVE_NAMES = ("Atlas", "Beacon", "Cinder", "Dusk", "Ember")
+#: Distinct from `_ARCHIVE_NAMES` because `asset.name` is unique per folder at the
+#: root (`idx_asset_folder_name_unique`): two root containers cannot share a filename.
+_DROP_ARCHIVE_NAMES = ("Falcon", "Glacier", "Harbor", "Ivory", "Jasper")
+
+
+def _archive_container(name: str, products: tuple[str, ...] = _ARCHIVE_NAMES) -> None:
+    """One container folder row and five direct managed archive `asset` rows.
+
+    The cached facts `_derive()` reads: a Folder for the folder itself and five
+    managed `Asset` rows (`storage_path` set, `source_path` NULL) sitting directly in
+    it, which `container_counts()` scores as five drops. No real file is written
+    because `suggest()` and `rebuild()` read cached rows only.
+    """
+    _folders([name])
+    with Session(engine) as session:
+        for product in products:
+            session.add(models.Asset(
+                name=product,
+                filename=f"{product}.zip",
+                mime="application/octet-stream",
+                size=10,
+                storage_path=f"{name}/{product}.zip",
+            ))
+        session.commit()
+
+
+def test_suggest_leaves_a_stored_drop_row_and_rebuild_clears_it_while_the_parent_is_proposed() -> None:
+    """AC-5 (`Mf-qvn9`): the drop-prefix rule stops PROPOSING; the rebuild is the delete.
+
+    `Grimhollow Forge` holds five direct managed archives and its drop-shaped sibling
+    `Grimhollow Forge - 2026 - Extra` holds five more; a stored `suggested` row for the
+    drop already sits in the queue with container evidence (which is what exempts it
+    from the Mf-994l withdrawal pass in `suggest()`). Both containers derive as
+    proposals on HEAD, and `suggest()` is upsert-only, so the stored drop row survives
+    that pass; the whole-library rebuild then deletes it in ONE pass while the parent
+    whole-name container is created and kept.
+
+    Mutation: leave the drop in the suggestion set and the rebuild matches the stored
+    row and keeps it (`clear == 0`, the drop stays in the queue); delete the stored row
+    from `suggest()` and the withdrawal count would red instead.
+    """
+    parent = "Grimhollow Forge"
+    drop = "Grimhollow Forge - 2026 - Extra"
+    _archive_container(parent)
+    _archive_container(drop, _DROP_ARCHIVE_NAMES)
+    _maker(drop, witness_rows=1, evidence=[
+        {
+            "kind": "folder", "where": drop,
+            "detail": (
+                "5 drops - folders or archives - share this run; the signpost score is 0"
+            ),
+            "source": "container", "projects": 5,
+        },
+    ])
+
+    with Session(engine) as session:
+        vocabulary_service.suggest(session, _ctx(), scope="", actor="operator")
+    assert drop in _names(), "suggest() is upsert-only: the stored drop row survives it"
+    assert parent in _names(), "the parent container is proposed on the same run"
+    assert _plan_counts()["clear"] == 1, (
+        "the rebuild's delete pass clears the row the rules no longer propose"
+    )
+
+    result = _rebuild(operation_id="op-drop-after-suggest")
+    assert result["clear"] == 1, result
+    assert result["by_tier"]["container"] == 1, result["by_tier"]
+    names = _names()
+    assert parent in names, "the parent whole-name container is proposed"
+    assert drop not in names, "the rebuild removed the drop-shaped row"
+
+
+def test_a_stale_shortened_row_confers_no_authority_and_the_whole_name_is_proposed() -> None:
+    """GREEN-BEFORE guard (anchor AC-5): a stored shortened `suggested` row is not a maker.
+
+    `Grimhollow of the Forge` is a container (five direct managed archives) whose
+    whole folder name carries a packaging word; the queue already holds a stored
+    `suggested` row `Grimhollow of` from an earlier build (evidence source `container`,
+    so the Mf-994l withdrawal pass leaves it alone). Under Option B a stored
+    `suggested` row confers NO prefix authority, so the whole name is still proposed -
+    `Grimhollow of` is not in the known set - and the rebuild clears the stale row in
+    the same pass. This passes on HEAD because HEAD has no drop rule at all and its
+    whole-name container rule (`Mf-tysi`) already proposes the folder WHOLE; it pins
+    Option B: reading stored suggested rows as authority would let `Grimhollow of`
+    drop the whole-name container and keep the stale row for ever.
+
+    Mutation: seed the known prefix set from stored `suggested` rows and
+    `Grimhollow of the Forge` stops being proposed (and the stale row is kept).
+    """
+    whole = "Grimhollow of the Forge"
+    stale = "Grimhollow of"
+    _archive_container(whole)
+    _maker(stale, witness_rows=3, evidence=[
+        {
+            "kind": "folder", "where": whole,
+            "detail": (
+                "5 drops - folders or archives - share this run; the signpost score is 0"
+            ),
+            "source": "container", "projects": 5,
+        },
+    ])
+
+    with Session(engine) as session:
+        vocabulary_service.suggest(session, _ctx(), scope="", actor="operator")
+    names = _names()
+    assert whole in names, "the whole-name container is proposed"
+    assert stale in names, "suggest() is upsert-only: the stale row is left in the queue"
+    with Session(engine) as session:
+        row = session.exec(
+            select(models.VocabularyMaker).where(
+                models.VocabularyMaker.canonical_name == whole
+            )
+        ).one()
+        stored_evidence = json.loads(row.evidence_json or "[]")
+    assert stored_evidence and stored_evidence[0]["source"] == "container", stored_evidence
+    assert _plan_counts()["clear"] == 1, (
+        "the stale shortened row is what the rebuild clears"
+    )
+
+    result = _rebuild(operation_id="op-stale-shortened")
+    assert result["clear"] == 1, result
+    assert whole in _names(), "the whole-name container survives the rebuild"
+    assert stale not in _names(), "the stale shortened row is gone"
+

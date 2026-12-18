@@ -26,6 +26,7 @@ and the last tests pin both stamps and both engine versions separately.
 """
 
 import hashlib
+import inspect
 import json
 import zipfile
 import zlib
@@ -1878,7 +1879,11 @@ def test_the_suggestion_inputs_cannot_change_a_placement_decision(tmp_path: Path
       which changes which folders the QUEUE may propose as a container;
     * the queue-only `MAKER_APP_OWNED`/`MAKER_LEGACY_APP_BUCKETS` refusal, the
       category gate and the numeric-prefix helper, which are not inputs at all but are
-      the other rules `Mf-y6hs` and `Mf-csfr` added.
+      the other rules `Mf-y6hs` and `Mf-csfr` added;
+    * `Mf-qvn9`'s drop post-pass, which removes a `container`-tier suggestion whose
+      whole-token compact name starts with a maker the vocabulary already knows - a
+      POST-PASS over `suggestions`, so no constant may reach a decide-time table and
+      `maker_vocabulary()` may gain no keyword for it.
 
     `suggestions` is allowed to differ and that is the point: it is the one map no
     placement rule reads (`_container_half` reads `makers`, `_named_vendors` reads
@@ -2003,6 +2008,61 @@ def test_the_suggestion_inputs_cannot_change_a_placement_decision(tmp_path: Path
             "groups"
         ]
     )
+
+    # `Mf-qvn9`: the drop post-pass is one more queue-only rule, and it too leaves every
+    # placement input byte-identical. `Grimhollow Forge` holds five child model drops and
+    # `Grimhollow Forge - 2026 - Extra` holds five direct archives, so BOTH are containers
+    # - and the second names itself a drop of the first. The containers map is what makes
+    # both containers, so it is the map that reaches the pass: with it the queue must stop
+    # proposing the drop, and without it the tree holds no container at all. Nothing
+    # placement reads may notice which of the two happened.
+    drops_root = tmp_path / "drops"
+    for product in ("Ruins", "Mill", "Kiln", "Loom", "Fen"):
+        write_models(drops_root / "Grimhollow Forge" / product)
+    drop_folder = drops_root / "Grimhollow Forge - 2026 - Extra"
+    for index in range(5):
+        write_bytes(
+            drop_folder / f"Drop {index:03d}.zip", b"PK\x05\x06" + b"\x00" * 18
+        )
+    drop_levels = proposal_engine.scan_levels(str(drops_root))
+    drop_containers = proposal_engine.container_counts(
+        proposal_engine.scan_model_paths(str(drops_root))
+    )
+    assert drop_containers == {
+        "Grimhollow Forge": 5,
+        "Grimhollow Forge - 2026 - Extra": 5,
+    }, drop_containers
+    drop_wide = proposal_engine.maker_vocabulary(drop_levels)
+    drop_contained = proposal_engine.maker_vocabulary(
+        drop_levels, containers=drop_containers
+    )
+    drop_proposed = {
+        record["canonical"] for record in drop_contained["suggestions"].values()
+    }
+    assert "Grimhollow Forge" in drop_proposed, sorted(drop_proposed)
+    assert "Grimhollow Forge - 2026 - Extra" not in drop_proposed, (
+        "a container named as a drop of a maker the vocabulary knows is not a new name"
+    )
+    assert drop_contained["makers"] == drop_wide["makers"]
+    assert drop_contained["candidates"] == drop_wide["candidates"]
+    assert proposal_engine.maker_vocabulary_groups(
+        drop_levels, containers=drop_containers
+    )["groups"] == proposal_engine.maker_vocabulary_groups(drop_levels)["groups"]
+
+    # The pass is a POST-PASS over `suggestions`, so no named constant may reach a
+    # decide-time table and `maker_vocabulary()` may gain no keyword: the operator's
+    # confirmed and rejected names already arrive as the `library` argument.
+    for table in (
+        proposal_engine.rule_set_tables(), proposal_engine.placement_tables()
+    ):
+        assert not {"SUGGESTION_DROPS", "DROPS", "MAKER_DROPS"} & set(table), sorted(
+            table
+        )
+    assert "drops" not in proposal_engine.curator_surface()
+    assert list(inspect.signature(proposal_engine.maker_vocabulary).parameters) == [
+        "levels", "documented", "projects", "statements", "containers", "scope",
+        "library", "tunables", "signposts",
+    ], "the drop pass adds NO keyword: the authority already arrives as `library`"
 
 
 def _decision_tuples(report: dict) -> list:

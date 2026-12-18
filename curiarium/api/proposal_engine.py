@@ -5331,6 +5331,152 @@ def maker_vocabulary_groups(
     }
 
 
+def _drop_known_names(
+    suggestions: Mapping[str, dict], library: LibraryVocabulary
+) -> Dict[str, Tuple[int, str]]:
+    """Every name the DROP rule already knows: compact spelling -> (precedence, display).
+
+    The authority a `container`-tier suggestion is asked against, and the reason the
+    operator stops being shown one drop-shaped row per release (`Mf-qvn9`). A folder
+    called `Grimhollow Forge - 2026 - Extra` names a maker the vocabulary already
+    knows, so proposing it asks the operator the same question a second time with a
+    year attached.
+
+    The map is keyed by `_compact()` - lowercase, non-alphanumerics removed - and NOT
+    by `vocab_key`. Compaction is the comparison a DOCUMENT and a FOLDER are already
+    matched by, and it is what folds two spellings of one name together while keeping
+    the whole token list in the key: `_compact('Vexmoor Guild') ==
+    _compact('VexmoorGuild')`. `vocab_key` leet-folds only the tokens that contain a
+    letter, so `Wave5` reads `waves`, `Bot1` reads `botl` and `3D` reads `ed`: a
+    release number would become a name fragment, which is the opposite of what a
+    prefix authority is for.
+
+    THREE sources, in PRECEDENCE order, and the precedence is what makes the answer a
+    NAME rather than a key:
+
+    * 0 - this run's own PRE-FILTER `suggestions`, every tier, before the post-pass
+      removes anything: each record's `canonical` and every key of its `spellings`,
+      displayed as the record's canonical. This is the whole authority a bare walk
+      has, and it is what lets a drop see the parent the SAME run proposes;
+    * 1 - the operator's CONFIRMED makers: every key and every display spelling of
+      `library.makers`, plus every key of `library.aliases` whose OWNER value is a
+      key in `library.makers` (displayed as that maker's confirmed spelling). The
+      owner check is load-bearing: `vocabulary_service.load()` also files the aliases
+      of `suggested` rows into `library.aliases`, so an unguarded read would let a
+      stored SUGGESTION confer authority;
+    * 2 - the REJECTED keys, `library.rejected`: a name the operator already said no
+      to is not a new name either, and a rejected name has no confirmed spelling, so
+      the folded key itself is the only display there is.
+
+    Oracle Option B, stated here because the accepted consequence is real: stored
+    `suggested` rows confer NO prefix authority. A suggested maker whose own folder
+    is outside this run's proposals therefore no longer suppresses its drops, and a
+    stale shortened row an older build stored can never drop the whole-name container
+    that replaces it (the whole-library rebuild clears the stale row and proposes the
+    whole name in one pass).
+
+    Determinism is part of the contract, so a display is never chosen by iterating a
+    set: for one compact spelling the better entry wins on `(precedence,
+    display.casefold(), display)` and an empty compact is skipped outright. Mutation:
+    keep the first entry a rejected-key iteration yielded and the ledger names
+    whichever authority the hash seed reached first.
+    """
+    known: Dict[str, Tuple[int, str]] = {}
+
+    def note(name: str, display: str, precedence: int) -> None:
+        """File one spelling under its compact, keeping the better display for it."""
+        compact = _compact(name)
+        if not compact or not display:
+            return
+        current = known.get(compact)
+        if current is None or (precedence, display.casefold(), display) < (
+            current[0], current[1].casefold(), current[1]
+        ):
+            known[compact] = (precedence, display)
+
+    for name_key in sorted(suggestions):
+        record = suggestions[name_key]
+        display = str(record.get("canonical") or "")
+        if display:
+            note(display, display, 0)
+        for spelling in sorted(record.get("spellings") or {}):
+            note(spelling, display or str(spelling), 0)
+    for key in sorted(library.makers):
+        display = str(library.makers[key] or key)
+        note(key, display, 1)
+        note(display, display, 1)
+    for alias in sorted(library.aliases):
+        owner = library.aliases[alias]
+        if owner not in library.makers:
+            continue
+        note(alias, str(library.makers[owner] or alias), 1)
+    for key in sorted(library.rejected):
+        note(key, key, 2)
+    return known
+
+
+def _drop_of(
+    canonical: str, tier: str, known: Mapping[str, Tuple[int, str]]
+) -> Optional[str]:
+    """The maker display ONE suggestion record is a DROP of, or `None` (`Mf-qvn9`).
+
+    The predicate behind the queue-only post-pass in `maker_vocabulary_resolve()`: a
+    `container`-tier suggestion whose whole-token compact name STARTS WITH a name in
+    `_drop_known_names()` is a release of a maker the operator has already been shown,
+    not a new one. Nothing here can move a file - `makers`/`candidates` are built
+    before the pass runs and are never read again.
+
+    `tier != 'container'` answers first, so a `documented`, `sibling`, `tree` or `name`
+    record is never dropped: a `documented` canonical is a document's own statement of
+    a name, which is exactly the judgement the operator has already been shown, and a
+    project root is a folder the placement rules named.
+
+    The candidate string is the record's `canonical` - what `_derive()` writes as the
+    row's `name` - split into `_vendor_key()` tokens. NO SEPARATOR IS ENUMERATED:
+    `_vendor_key` maps every run of non-alphanumerics (`' - '`, `-`, `_`, `:`, `.`,
+    `,`, `/`, brackets, whitespace) to ONE token boundary, so `'<Maker> - ...'`,
+    `'<Maker>: ...'`, `'<Maker> ...'` and `'<Maker>_...'` all match and this rule
+    never looks for a dash or for a year. Fewer than two tokens is `None`: a
+    one-token name has no proper prefix to look for.
+
+    The match is the LONGEST proper token prefix - `k` runs from `len(tokens) - 1`
+    down to 1 and the first compact hit wins - so a confirmed `Grimhollow Forge` is
+    named over a rejected `grimhollow` when both stand at the front of the folder.
+    EQUALITY IS NEVER A MATCH, structurally: `k < len(tokens)` means a name is never a
+    proper prefix of itself, so a maker folder this tree demonstrates is proposed as
+    the container it is rather than dropped as a drop of itself.
+
+    An authority name that is ONE token is matched the same way, so a confirmed
+    single-token maker does suppress every container whose first token it is. The
+    trade is stated rather than hidden: a one-token company name is rare, and only the
+    operator's own confirmed and rejected names can be one.
+
+    The leet limitation is deliberate and pinned by a test: `_vendor_key` + `_compact`
+    does NOT equate `V3LLM00R Forge` with `Vellmoor Forge`, because the leet fold is
+    not part of the prefix authority. `_derive()`'s rejected-spelling filter keeps its
+    `vocab_key` fold for its own question; this predicate compares a name to a name.
+
+    ONE PASS IS THE FIXPOINT, which is why the caller runs this once: if X is a drop of
+    maker M then M's compact ends at a token boundary of X, so any Y whose name starts
+    with X's whole token list already matches M at the same `k`.
+
+    Mutation: compare compact substrings rather than whole-token prefixes and a
+    container that merely MENTIONS a maker (`Ruins of Vexmoor`) is dropped too; walk
+    `k` upwards and the ledger names the shortest name the folder starts with instead
+    of the maker it is a drop of.
+    """
+    if tier != "container":
+        return None
+    tokens = _vendor_key(canonical).split()
+    if len(tokens) < 2:
+        return None
+    for size in range(len(tokens) - 1, 0, -1):
+        entry = known.get("".join(tokens[:size]))
+        if entry is not None:
+            return entry[1]
+    return None
+
+
 def maker_vocabulary_resolve(
     groups: Dict[str, object],
     *,
@@ -5353,6 +5499,15 @@ def maker_vocabulary_resolve(
 
     `_suggestion_order` stays here, not in the scan: it is the OUTPUT ordering of
     `suggestions`, and a resolve is the only place an ordering may exist.
+
+    FOUR keys come back. `makers` and `candidates` are built above in FOLD space and
+    nothing after that point reads them again; `suggestions` is the collapsed,
+    signpost-ranked view in `_suggestion_order`; and `drops` is the LEDGER of the
+    `Mf-qvn9` drop-prefix post-pass - `{dropped canonical: maker display}`, sorted
+    deterministically by `(maker casefold, maker, canonical casefold, canonical)`.
+    `drops` is additive and is what `explain_suggestion()` answers a missing name
+    from; a dropped record is ABSENT from `suggestions`, which is the point, because
+    `suggest()` writes rows from that map and from nowhere else.
     """
     scanned: Dict[str, Dict[str, dict]] = groups["groups"]
     twins_ignored: Dict[str, int] = groups["twins_ignored"]
@@ -5517,8 +5672,36 @@ def maker_vocabulary_resolve(
             "vendor_keys": list(members),
             "spellings": dict(spellings),
         }
-    ordered = dict(sorted(suggestions.items(), key=_suggestion_order))
-    return {"makers": makers, "candidates": candidates, "suggestions": ordered}
+
+    # `Mf-qvn9`: the ONE drop-prefix post-pass, over the FINISHED `suggestions` map -
+    # after the `vocab_key` collapse, so the record it reads is the one whose `tier`
+    # and `canonical` the operator would have been shown, and before the output
+    # ordering. `known` is built from that map AS IT STANDS, every record of this run
+    # and every tier, so the authority is what the walk proposed plus the operator's
+    # confirmed and rejected names - never a stored `suggested` row (Oracle Option B).
+    # ONE pass is the fixpoint: a drop's maker's compact ends at a token boundary of
+    # the drop, so anything starting with the drop already matches that maker.
+    known = _drop_known_names(suggestions, library)
+    drops: Dict[str, str] = {}
+    kept: Dict[str, dict] = {}
+    for name_key in sorted(suggestions):
+        record = suggestions[name_key]
+        canonical = str(record.get("canonical") or "")
+        maker = _drop_of(canonical, str(record.get("tier") or ""), known)
+        if maker is None:
+            kept[name_key] = record
+            continue
+        drops[canonical] = maker
+    ordered = dict(sorted(kept.items(), key=_suggestion_order))
+    return {
+        "makers": makers,
+        "candidates": candidates,
+        "suggestions": ordered,
+        "drops": dict(sorted(
+            drops.items(),
+            key=lambda item: (item[1].casefold(), item[1], item[0].casefold(), item[0]),
+        )),
+    }
 
 
 def maker_vocabulary(
@@ -5533,7 +5716,7 @@ def maker_vocabulary(
     tunables: PlacementTunables = DEFAULT_TUNABLES,
     signposts: Optional[maker_signposts.Signposts] = None,
 ) -> Dict[str, dict]:
-    """The makers this tree demonstrates, as `{"makers", "candidates", "suggestions"}`.
+    """The makers this tree demonstrates, as `{"makers", "candidates", "suggestions", "drops"}`.
 
     A token run is maker evidence only when it is shared by `tunables.min_siblings`
     DISTINCT DROPS AT ONE POSITION CLASS, or when the operator CONFIRMED it
@@ -5580,6 +5763,27 @@ def maker_vocabulary(
     move a file. Mutation: rank `candidates` itself and the queue collapses but
     `_container_half`/`placement()` start reading a scored list; collapse in FOLD space
     and a placement key gains a `1 -> l` fold the folder tree does not have.
+
+    `drops` is the additive FOURTH key, the ledger of the queue-only
+    drop-prefix post-pass (`Mf-qvn9`): `{dropped canonical: maker display}` for every
+    `container`-tier suggestion whose whole-token compact name starts with a maker the
+    vocabulary already knows (`_drop_known_names()` / `_drop_of()`). Those records are
+    REMOVED from `suggestions` and are ABSENT from it - the operator is not asked
+    again whether a `Grimhollow Forge - 2026 - Extra` folder is a new studio - and the
+    ledger is what `explain_suggestion()` answers such a name from instead of claiming
+    it was never admitted. The rule is QUEUE-ONLY and cannot move a file: it is one
+    post-pass over the finished map, `makers`/`candidates` are built before it and
+    never read again, and no keyword was added for it - the authority already arrives
+    through `library` (`_with_demonstrated_containers()` rebuilds a dict carrying only
+    `makers`/`candidates`, so its callers must not assume the `drops` key there).
+
+    The authority is Oracle Option B: this run's own PRE-FILTER `suggestions` (every
+    tier, the only source a bare walk has), the operator's CONFIRMED makers and the
+    aliases that point at one, and `library.rejected`. Stored `suggested` rows confer
+    NO prefix authority; the accepted consequence is that a suggested maker whose own
+    folder is outside this run's proposals no longer suppresses its drops, and the
+    whole-library rebuild is what clears a stale stored row while proposing the whole
+    name.
 
     `projects`, `statements`, `containers` and `scope` are the SUGGESTION half's
     inputs and reach nothing else. `projects` is the set of walk-relative PROJECT
@@ -5759,8 +5963,19 @@ def explain_suggestion(
     Returned keys: `name`, `folded`, `refusal` (the name-shape verdict),
     `entries` (one block per entry whose windows mention this name, with each window's
     verdict, the admission tier and the gates' own verdicts), `proposed`, `record`
-    (the final suggestion, or None) and `rank` (its 1-based position in the ordered
-    queue, or None).
+    (the final suggestion, or None), `rank` (its 1-based position in the ordered
+    queue, or None) and `drop_of` (the maker display this name is a DROP of, from the
+    `drops` ledger of the `Mf-qvn9` post-pass, or None).
+
+    `drop_of` is the one answer a `suggestions` lookup cannot give: a container the
+    drop-prefix post-pass REMOVED is absent from the final list, so answering "no
+    suggestion is this name" would tell the operator the name was never admitted when
+    the truth is that it was admitted and then recognised as a drop of a known maker.
+    The lookup is by COMPACT/FOLDED spelling (`_compact` or `_vendor_key`), not exact
+    canonical only, because the caller's spelling need not be the record's - and it
+    reads the same `maker_vocabulary()` this call already ran with the caller's
+    `library`, so no new argument arrives for it. `drop_of` is None for a proposed
+    name and for anything that is not a dropped container.
     """
     resolved = maker_signposts.DEFAULT_SIGNPOSTS if signposts is None else signposts
     effective = tunables.effective()
@@ -5817,6 +6032,17 @@ def explain_suggestion(
         if _compact(item.get("canonical") or "") == compact or key == folded:
             record, rank = item, position
             break
+    # `Mf-qvn9`: a container the drop-prefix post-pass removed is ABSENT from
+    # `suggestions`, and "no suggestion is this name" would be the wrong answer - it
+    # was admitted and then recognised as a drop. Read the deterministic ledger by
+    # compact/folded spelling rather than exact canonical only, so the caller's
+    # spelling of the folder does not have to be the record's.
+    drop_of: Optional[str] = None
+    if record is None:
+        for dropped, maker in (vocabulary.get("drops") or {}).items():
+            if _compact(dropped) == compact or _vendor_key(dropped) == folded:
+                drop_of = maker
+                break
     return {
         "name": name,
         "folded": folded,
@@ -5825,6 +6051,7 @@ def explain_suggestion(
         "proposed": record is not None,
         "record": record,
         "rank": rank,
+        "drop_of": drop_of,
     }
 
 

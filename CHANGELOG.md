@@ -4,6 +4,142 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.47.0] — 2026-12-18
+
+`Mf-qvn9` — **a `container`-tier suggestion whose name starts with a maker the
+vocabulary already knows is a DROP of that maker and is no longer proposed.**
+
+**Root cause.** `Mf-tysi` took a container's whole folder name, so a release folder that
+is itself deep enough to be a container now arrives whole instead of collapsing to its
+prefix: on the owner's fixture (measured on `/tmp/fixture-owner.db`, read-only copy)
+**76 of the 183 container suggestions are drop-shaped** as the ticket counted them (a
+`' - '` or a year in the name; the regex below scores 77 of 183) and most start with a
+maker name that is already a suggestion or a confirmed row
+— `CA 3D Studios - 2023-12 - Beast Samurai` (7) … 15+ like it, `Station Forge - 202211`
+(34), `Station Forge - 202210` (31), `Dragonlock - Terrain & Minis` (49), `OMC- Portal
+of Horrors` (31). Before `Mf-tysi` those collapsed to the prefix (`CA 3D Studios`,
+`Station Forge`) or were cut; now the whole folder name is the suggestion, so a drop
+folder that has >= 5 child drops itself is proposed as its own maker.
+
+**The drop-of rule.** One QUEUE-ONLY POST-PASS in `proposal_engine.maker_vocabulary_resolve()`,
+AFTER the `vocab_key` collapse and BEFORE `_suggestion_order`, over the FINISHED
+`suggestions` map: helpers `_drop_known_names(suggestions, library)` and `_drop_of(canonical,
+tier, known)` sit just above it. A matching record is REMOVED from `suggestions` and
+recorded in the additive FOURTH return key `drops` = `{dropped canonical: maker
+display}`, sorted deterministically by `(maker casefold, maker, canonical casefold,
+canonical)`. **The predicate, exactly:** the candidate string is the record's
+`canonical` (what `_derive()` writes as the row's `name`); `tier` must be `container`
+(a `documented`, `sibling`, `tree` or `name` record is a document's statement or a
+placement verdict and is never dropped); `tokens = _vendor_key(canonical).split()`, at
+least two tokens; a match iff some `1 <= k <= len(tokens) - 1` has
+`"".join(tokens[:k])` in the known compact set, and the LONGEST `k` wins. **Fold:**
+`_vendor_key` (one space between words, no case) plus `_compact` (lowercase,
+non-alphanumerics removed), compared only at the candidate's whole-TOKEN boundaries — and
+NOT `vocab_key`, which leet-folds only tokens that contain a letter (`Wave5`→`waves`,
+`Bot1`→`botl`, `3D`→`ed`), so a release number would become a name fragment, and which
+does not unify the ticket's folded pair either (`vocab_key('CA 3D Studios')` =
+`ca ed studios` vs `vocab_key('CA3d Studios')` = `caed studios`) while `_compact` unifies
+both as `ca3dstudios`. **Separators:** none are enumerated — `_vendor_key` maps every run
+of non-alphanumerics (`' - '`, `-`, `_`, `:`, `.`, `,`, `/`, brackets, whitespace) to ONE
+token boundary, so `'<Maker> - ...'`, `'<Maker>: ...'`, `'<Maker> ...'` and `'<Maker>_...'`
+all match, and the rule never looks for a dash or for a year. **Self-match is excluded
+structurally:** `k < len(tokens)`, equality is never a match, so a maker folder is still
+proposed as the container it is. **One pass is the fixpoint:** if X is a drop of M, M's
+compact ends at a token boundary of X, so any Y starting with X's whole token list
+already matches M at the same `k`. **Leet limitation, deliberate and pinned by a test:**
+`_vendor_key` + `_compact` does NOT equate `V3LLM00R Forge` with `Vellmoor Forge`; the
+leet fold is not part of the prefix authority (`_derive()`'s rejected-spelling filter
+keeps its own `vocab_key` fold). **One-token authority trade, stated honestly:** a
+confirmed single-token maker name would suppress every container whose first token it
+is; no authority name on the fixture is single-token.
+
+**Authority — Oracle Option B: this run's proposals, the confirmed rows and the rejected
+keys; stored `suggested` rows confer NO prefix authority.** Three sources, in precedence
+order: (0) this run's own PRE-FILTER `suggestions` (every tier: each record's `canonical`
+and its `spellings`); (1) `library.makers` keys and displays (CONFIRMED), plus
+`library.aliases` keys ONLY where the alias's owner value is a key in `library.makers`
+(`vocabulary_service.load()` also stores the aliases of `suggested` rows into
+`library.aliases`, so the owner check is load-bearing and pinned by a test); (2)
+`library.rejected` keys. Accepted consequence: a suggested maker whose own folder is
+outside this run's proposals no longer suppresses its drops, and a stale pre-6.46.0
+shortened stored row (the `Lord of the` shape) can never drop the whole-name container
+that replaces it — the batch's one-pass rebuild clears the stale row and keeps/creates
+the whole name. **Two doors, one predicate:** `--db` passes `library = load(session)`, so
+its known set is confirmed + confirmed-owned aliases + rejected + this run's proposals;
+`--root` passes NO library, so its known set is this run's proposals only; they can
+differ only where the database holds a confirmed or rejected name the tree does not
+show. `vocabulary_service.py` changed DOCSTRINGS ONLY.
+
+**The rule is queue-only and cannot move a file.** `makers` and `candidates` are
+byte-identical with and without it; `maker_vocabulary()` keeps its exact signature (no
+new keyword — the authority already arrives through `library`); `_suggested_entry()`,
+`maker_vocabulary_groups()` and `_with_demonstrated_containers()` are unedited (note:
+`_with_demonstrated_containers()` rebuilds a dict carrying only `makers`/`candidates`, so
+no caller may assume the 4th key there); NO new `SUGGESTION_GATES` code exists (the
+omission is a post-pass, not a `suggestion_refusal` verdict) and no new constant joins
+`rule_set_tables()`/`placement_tables()`.
+
+**The ledger, and `--explain`.** `explain_suggestion()` gained the additive key `drop_of`
+(the maker display a name is a drop of, else `None`), looked up in `drops` by
+compact/folded spelling rather than exact canonical only, and the CLI `--explain` prints
+one honest line — `    not proposed: it is a drop of <Maker> - a container whose name
+starts with a maker the vocabulary already knows` — instead of claiming the name was
+never admitted. `--explain` is still `--root` only (`--db` is a `parser.error`,
+unchanged).
+
+**Acceptance tests (red-before recorded in `.plans/batch-135/red-before-Mf-qvn9.log`:
+11 failed, 262 passed).** RED tests: `test_maker_signposts.py::test_a_drop_shaped_container_of_a_known_maker_is_removed_whatever_the_separator`,
+`::test_a_container_starting_with_a_rejected_maker_is_suppressed_too`,
+`::test_a_documented_container_survives_the_drop_pass_while_a_container_does_not`,
+`::test_the_longest_known_prefix_wins_over_a_shorter_rejected_one`;
+`test_placement_vocabulary.py::test_a_drop_shaped_container_is_not_proposed_while_the_makers_it_names_stay_whole`;
+`test_vocabulary_service.py::test_a_confirmed_row_suppresses_the_drop_shaped_container`,
+`::test_a_rejected_row_suppresses_the_drop_shaped_container`,
+`::test_a_confirmed_rows_alias_suppresses_the_drop_shaped_container`;
+`test_vocabulary_rebuild.py::test_suggest_leaves_a_stored_drop_row_and_rebuild_clears_it_while_the_parent_is_proposed`;
+`test_suggest_vocabulary_cli.py::test_root_and_db_doors_agree_on_a_drop_of_a_known_container_and_explain_says_so`;
+`test_placement_policy.py::test_the_suggestion_inputs_cannot_change_a_placement_decision`
+(extended). GREEN-BEFORE guards — labelled honestly, they cannot red on HEAD because HEAD
+has no drop rule: `test_maker_signposts.py::test_a_maker_never_suppresses_its_own_container_name`
+and `::test_the_leet_spelling_is_not_part_of_the_prefix_authority`;
+`test_vocabulary_service.py::test_a_stored_suggested_row_confers_no_prefix_authority`,
+`::test_a_suggested_rows_alias_confers_no_prefix_authority`,
+`::test_a_stored_suggested_drop_row_survives_a_second_suggest`;
+`test_vocabulary_rebuild.py::test_a_stale_shortened_row_confers_no_authority_and_the_whole_name_is_proposed`.
+
+**Fixture measurements on the owner's read-only database** (`--db --source
+/tmp/fixture-owner.db`, source sha256
+`57ca5ff275b35fcb2e6e09ad293b151ce9f382516aaf1624f088b1d100745018` unchanged before and
+after): queue **191 → 131** rows; container **183 → 123** (documented 3, tree 2, ancestor
+2 legacy, sibling 1) — inside the owner's 100-200 band and above 100. **60 removed:** 50
+`CA 3D Studios - <date> - <product>` rows at k=3 (e.g. `CA 3D Studios - 2023-12 - Beast
+Samurai`, dropped as a release of `CA3d Studios` — one compact spelling, `ca3dstudios`),
+5 `Station Forge` rows at k=2 (`Station Forge - 202209` … `- 202301`), plus
+`DM Stash - 01_2024 - Adventure Calls`, `Lost Hobbyist 2022-04`, `Faldorn Hobgoblins
+(Adventurers)`, `Slathaai of House Mora (Presupported)` and `Svartwood Trolls
+(Presupported)`. **20 drop-shaped rows kept** (the regex-drop-shaped count is 77; 57 of
+those 77 plus 3 parenthetical-variant drops are the 60 removed, so 20 stay). Genuine
+containers kept whole: `Lord of the Print`, `Loot Studios`, `Titan Forge`, `Cyber Forge`,
+`Arid Hills Gaming`, `Artisan Guild`. A second `suggest()` on the fixture copy withdraws
+0, and `--db --rebuild` undo is byte-identical.
+
+**Upgrade caveat.** The rule changes what is PROPOSED and nothing about what is STORED,
+and it adds NO deletion path: only stored drop-shaped rows whose stored evidence `source`
+is `container` or `documented` are exempt from `suggest()`'s withdrawal (the `Mf-tysi`
+exemption), so a plain suggest leaves them queued — run `vocabulary-rebuild` after
+upgrading (its delete pass clears them in one pass while the parent maker is proposed).
+Legacy rows with no such source are still withdrawn by the existing `Mf-994l` rules.
+`THE_CURATOR.md` and `DEVELOPMENT.md` say the same.
+
+**No internal stamp moves.** `CURATOR_VERSION` stays 8, `PLACEMENT_VERSION` stays "6",
+`DOC_READER_VERSION` stays 2, `RULE_SET_VERSION` stays "2", `RULE_SET_STAMP` and
+`PLACEMENT_RULE_SET_STAMP` are unchanged, `CURATOR_SURFACE_PINS` and
+`DOC_READER_SURFACE_PINS` are unchanged, `_revision_payload()`/`maker_revision_number()`/
+`impact_rule_stamp` are unchanged, `container_min_children` stays 5 (queue-only, absent
+from `_revision_payload()`), and schema stays 24 with no migration. OpenAPI fixture
+`curiarium/api/tests/fixtures/openapi/document.json` `info.version` regenerated to
+6.47.0 (only that field changed; `paths.json` and `components/` untouched).
+
 ## [6.46.0] — 2026-12-18
 
 `Mf-tysi` — **a suggestion admitted as a `container` or a `documented` maker now takes

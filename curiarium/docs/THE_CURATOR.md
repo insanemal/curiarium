@@ -264,6 +264,29 @@ for a name the queue still proposes — the admission tier decides, not the name
 verdict. This is QUEUE-ONLY: placement, `makers`, `candidates` and every snapshot are
 untouched.
 
+**A folder that starts with a maker you already know is a DROP of that maker, not a new
+studio (`Mf-qvn9`).** Taking a container's whole folder name is what makes this
+necessary: a release folder that is itself deep enough to be a container used to
+collapse to its prefix, and now arrives beside its own maker —
+`CA 3D Studios - 2023-12 - Beast Samurai` beside `CA3d Studios`, the two spellings
+matched as one name (`_compact` reads `ca3dstudios` for both). One queue-only pass
+now removes any `container`-tier suggestion whose name STARTS WITH a name the
+vocabulary already knows — a maker you confirmed, a name you rejected, or a name the
+same run is proposing — and records it as a drop of that maker rather than asking you
+whether it is a new company. The prefix is compared at WHOLE TOKEN boundaries and
+never enumerates a separator: `<Maker> - ...`, `<Maker>: ...`, `<Maker> ...` and
+`<Maker>_...` all count, and nothing ever looks for a dash or for a year. It is not a
+substring rule: `Loot Studio Stuff` is not a drop of `Loot Studios`, and a maker folder
+is never a drop of itself, so the makers you keep stay whole — `Lord of the Print`,
+`Loot Studios`, `Titan Forge`, `Cyber Forge`, `Arid Hills Gaming` and `Artisan Guild`
+are still proposed as the containers they are. A `documented` name is a document's own
+statement and is never dropped this way, only a container. `--explain` answers a name
+removed for this reason honestly — `not proposed: it is a drop of <Maker>` — instead of
+saying no suggestion was ever this name. Stored `suggested` rows confer no authority
+here: only what you confirmed, what you rejected and what this run proposes can drop a
+folder. This is QUEUE-ONLY: placement, `makers`, `candidates` and every snapshot are
+untouched.
+
 **The app's own areas and one legacy bucket are refused by the QUEUE only, so
 `import` stays coverable.** `proposal_engine.MAKER_APP_OWNED` is a casefolded,
 queue-only set of the SEVEN live app areas — `thumbs`, `.incoming`, `.trash`,
@@ -365,6 +388,16 @@ row whose stored evidence carries a `container` or `documented` source, an upgra
 library that already stored `Lord of` keeps it beside the new `Lord of the Print`
 row, and a plain suggest withdraws nothing. Run `vocabulary-rebuild` after upgrading:
 its delete pass clears the stale shortened rows.
+
+**An upgraded library also keeps its old drop-shaped rows until you rebuild
+(`Mf-qvn9`).** The drop-of rule stops PROPOSING a container that is a release of a maker
+you already know; it deletes nothing. A `suggested` drop-shaped row already stored whose
+stored evidence `source` is `container` or `documented` is NOT withdrawn by `suggest()`
+— that evidence is what the `Mf-tysi` exemption above protects from the withdrawal pass
+— so a plain suggest leaves it queued. Run `vocabulary-rebuild` after upgrading: its
+delete pass clears such a row in one pass while the parent maker is proposed. Legacy
+rows whose stored evidence carries no such `source` are still withdrawn by the existing
+`Mf-994l` rules.
 
 The withdrawal is still a deletion you did not ask for, so it has four guards. It
 runs WHOLE-LIBRARY (no scope), because "no token window survives" is a claim about

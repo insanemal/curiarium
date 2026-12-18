@@ -874,3 +874,284 @@ def test_a_project_root_run_mined_family_keeps_its_run_canonical(tmp_path: Path)
     assert record["tier"] in ("sibling", "tree")
     assert record["count"] == 3
     assert all(record["canonical"] != name for name in projects)
+
+
+# --- Mf-qvn9: a container named as a DROP of a maker the vocabulary knows -----
+#
+# A queue-only post-pass over the finished `suggestions` map removes the records the
+# operator would have to reject one by one: a `container`-tier folder whose name STARTS
+# WITH a maker the vocabulary already knows (`<Maker> - 2026 - Extra`). The names below
+# are invented, like every other name in this file (`tests/fixtures/`
+# `no_library_vocabulary.json` is what keeps a real library's names out of the source).
+
+
+def write_container(folder: Path, drops: int = 5) -> None:
+    """`drops` direct archive files: the shape `container_counts()` scores as a container.
+
+    Five is the shipped floor (`container_min_children`), and a direct archive is one
+    drop without any model folder under it, so one call makes `folder` a container
+    candidate at the measured minimum and nothing else.
+    """
+    folder.mkdir(parents=True, exist_ok=True)
+    suffixes = sorted(proposal_engine.ARCHIVE_EXTS)
+    for index in range(drops):
+        name = f"Drop {index:03d}{suffixes[index % len(suffixes)]}"
+        (folder / name).write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+
+
+def _confirmed(name: str) -> proposal_engine.LibraryVocabulary:
+    """One maker CONFIRMED in the library - a row, not a folder in the tree.
+
+    Deliberately not a folder here: a same-run parent would make the authority the
+    tree's own proposal instead of the operator's row, and the drop's ledger entry
+    would then be right for the wrong reason.
+    """
+    return proposal_engine.LibraryVocabulary(
+        makers={proposal_engine.fold_name(name): name}
+    )
+
+
+def _folded_container_tree(tmp_path: Path, *names: str) -> tuple:
+    """`levels` and `container_counts()` for one folder per name, five archives each."""
+    root = tmp_path / "library"
+    for name in names:
+        write_container(root / name, 5)
+    levels = proposal_engine.scan_levels(str(root))
+    containers = proposal_engine.container_counts(
+        proposal_engine.scan_model_paths(str(root))
+    )
+    assert containers == {name: 5 for name in names}, containers
+    return levels, containers
+
+
+def test_a_drop_shaped_container_of_a_known_maker_is_removed_whatever_the_separator(
+    tmp_path: Path,
+) -> None:
+    """AC-3, the separator table: every run of non-alphanumerics is a token boundary.
+
+    `Grimhollow Forge` is CONFIRMED in the library and four container folders name
+    themselves a drop of it. `_vendor_key()` is the fold every vocabulary key already
+    uses and it maps every run of non-alphanumerics to one space, so ` - `, `: `, ` `
+    and `_` are the SAME boundary and the whole-token compact prefix `grimhollowforge`
+    matches all four: `Grimhollow Forge - Ruins`, `Grimhollow Forge: Mill`,
+    `Grimhollow Forge Deluxe Box` and `Grimhollow Forge_Wave`. No separator is
+    enumerated, and the rule never looks for a dash or a year.
+
+    The four PRODUCT words differ on purpose. Two folds that agree collapse into ONE
+    `suggestions` record through `vocab_key` (`- Ruins` beside `: Ruins` would fold to
+    one key), and the ledger is keyed by the record's own canonical spelling, so a
+    shared product word would leave three ledger entries to assert instead of four.
+
+    Mutation: enumerate ` - ` as the only separator and the other three are proposed
+    again; drop the post-pass and all four are, which is what HEAD does.
+    """
+    names = (
+        "Grimhollow Forge - Ruins",
+        "Grimhollow Forge: Mill",
+        "Grimhollow Forge Deluxe Box",
+        "Grimhollow Forge_Wave",
+    )
+    levels, containers = _folded_container_tree(tmp_path, *names)
+    library = _confirmed("Grimhollow Forge")
+    vocabulary = proposal_engine.maker_vocabulary(
+        levels, containers=containers, library=library
+    )
+    proposed = {record["canonical"] for record in vocabulary["suggestions"].values()}
+    still_proposed = sorted(proposed & set(names))
+    assert not still_proposed, f"a drop of a confirmed maker is not a new name: {still_proposed}"
+    assert "drops" in vocabulary, (
+        "maker_vocabulary() carries the drop ledger as its fourth key"
+    )
+    assert vocabulary["drops"] == {name: "Grimhollow Forge" for name in names}, (
+        "each removed container is a drop of the maker the operator confirmed"
+    )
+    # The queue and `--explain` cannot disagree: the record is gone from `suggestions`
+    # AND the explanation says which maker it is a drop of, rather than claiming the
+    # name was never admitted.
+    dropped = proposal_engine.explain_suggestion(
+        "Grimhollow Forge - Ruins", levels, containers=containers, library=library
+    )
+    assert dropped["proposed"] is False
+    assert dropped["drop_of"] == "Grimhollow Forge"
+    assert proposal_engine.explain_suggestion(
+        "Grimhollow Forge Deluxe Box", levels, containers=containers, library=library
+    )["drop_of"] == "Grimhollow Forge"
+    # The pass reads and writes NOTHING placement consults: `makers`/`candidates` are
+    # byte-identical with and without the container map the pass is reached through.
+    without = proposal_engine.maker_vocabulary(levels, library=library)
+    assert vocabulary["makers"] == without["makers"]
+    assert vocabulary["candidates"] == without["candidates"]
+
+
+def test_a_container_starting_with_a_rejected_maker_is_suppressed_too(
+    tmp_path: Path,
+) -> None:
+    """AC-3: a rejected name is not a new name either, and HEAD's filter is exact-key only.
+
+    `grimhollow forge` is REJECTED and the folder is `Grimhollow Forge - 2026 - Extra`,
+    whose own key (`grimhollow forge 2026 extra`) is not the rejected one - so the
+    exact-key filter in `maker_vocabulary_resolve`'s first step lets it through and HEAD
+    PROPOSES it. The ledger names the authority that matched: a rejected key has no
+    confirmed display, so the folded key itself is the only name there is.
+
+    Mutation: leave `library.rejected` out of the prefix authority and a name the
+    operator already said no to comes back under a longer spelling.
+    """
+    levels, containers = _folded_container_tree(tmp_path, "Grimhollow Forge - 2026 - Extra")
+    vocabulary = proposal_engine.maker_vocabulary(
+        levels,
+        containers=containers,
+        library=proposal_engine.LibraryVocabulary(
+            rejected=frozenset({proposal_engine.fold_name("Grimhollow Forge")}),
+        ),
+    )
+    assert "Grimhollow Forge - 2026 - Extra" not in {
+        record["canonical"] for record in vocabulary["suggestions"].values()
+    }, "a container starting with a REJECTED maker is the rejected name, not a new one"
+    assert vocabulary["drops"] == {
+        "Grimhollow Forge - 2026 - Extra": proposal_engine.fold_name("Grimhollow Forge"),
+    }, "with no confirmed display the folded rejected key is the only authority there is"
+
+
+def test_a_maker_never_suppresses_its_own_container_name(tmp_path: Path) -> None:
+    """GREEN-BEFORE guard: a name is never a PROPER prefix of itself.
+
+    `Grimhollow Forge` is the operator's CONFIRMED maker and the folder holding five
+    archives is spelled exactly that. The match runs over `1 <= k < len(tokens)`, so the
+    only candidate prefix is `grimhollow` and equality is never a match: a maker this
+    tree demonstrates is proposed as the container it is rather than dropped as a drop
+    of itself. This is a GUARD - HEAD proposes it for the absence of any pass at all -
+    and it is the one place where a `k <= len(tokens)` loop would quietly empty the
+    queue of every maker folder the operator confirmed.
+
+    Mutation: include `k == len(tokens)` and the whole maker folder disappears from the
+    queue with itself named as the maker it is a drop of.
+    """
+    levels, containers = _folded_container_tree(tmp_path, "Grimhollow Forge")
+    vocabulary = proposal_engine.maker_vocabulary(
+        levels, containers=containers, library=_confirmed("Grimhollow Forge")
+    )
+    assert "grimhollow forge" in vocabulary["suggestions"], sorted(vocabulary["suggestions"])
+    assert vocabulary["suggestions"]["grimhollow forge"]["canonical"] == "Grimhollow Forge"
+    assert vocabulary["suggestions"]["grimhollow forge"]["tier"] == "container"
+    assert "Grimhollow Forge" not in (vocabulary.get("drops") or {}), (
+        "a maker never suppresses itself"
+    )
+
+
+def test_a_documented_container_survives_the_drop_pass_while_a_container_does_not(
+    tmp_path: Path,
+) -> None:
+    """The rule is `container`-tier only: a DOCUMENTED drop-shaped name is the operator's.
+
+    Two drop-shaped containers sit under the confirmed `Grimhollow Forge`, both holding
+    five direct archives:
+
+    * `Grimhollow Forge Ruins` is named by a document (`creator`, which corroborates and
+      does not admit), so its tier is `documented` and its canonical is the document's
+      own statement of the name - a three-token name whose compact prefix
+      `grimhollowforge` DOES match the confirmed maker;
+    * `Grimhollow Forge - Kiln` has no document and is a plain `container`.
+
+    The post-pass reads `tier == "container"`, so the documented row stays proposed
+    (GREEN-BEFORE guard: HEAD proposes it because it proposes everything) and the
+    container row is dropped (RED-before, and the assertion that reds this test on HEAD).
+    A `documented` name is a document's claim about a maker, which is exactly the
+    judgement the operator has already been shown.
+
+    Mutation: drop on the prefix alone, ignoring the tier, and the documented row goes
+    too - the queue then deletes evidence a document stated.
+    """
+    root = tmp_path / "library"
+    for name in ("Grimhollow Forge Ruins", "Grimhollow Forge - Kiln"):
+        write_container(root / name, 5)
+    statements = [
+        {"name": "Grimhollow Forge Ruins", "kind": "creator",
+         "where": "readme.txt", "admits": False}
+    ]
+    levels = proposal_engine.scan_levels(str(root))
+    containers = proposal_engine.container_counts(
+        proposal_engine.scan_model_paths(str(root))
+    )
+    assert containers == {"Grimhollow Forge Ruins": 5, "Grimhollow Forge - Kiln": 5}, (
+        containers
+    )
+    vocabulary = proposal_engine.maker_vocabulary(
+        levels,
+        containers=containers,
+        statements=statements,
+        library=_confirmed("Grimhollow Forge"),
+    )
+    proposed = {record["canonical"]: record for record in vocabulary["suggestions"].values()}
+    assert proposed["Grimhollow Forge Ruins"]["tier"] == "documented"
+    assert "Grimhollow Forge - Kiln" not in proposed, (
+        "a container-tier drop of a known maker is removed"
+    )
+    assert vocabulary["drops"] == {"Grimhollow Forge - Kiln": "Grimhollow Forge"}
+
+
+def test_the_longest_known_prefix_wins_over_a_shorter_rejected_one(tmp_path: Path) -> None:
+    """AC-3: the ledger names the LONGEST match, not whichever key a set yielded first.
+
+    `Grimhollow Forge` is CONFIRMED and `grimhollow` is REJECTED, so the container
+    `Grimhollow Forge - 2026 - Extra` matches at k=2 (`grimhollowforge`, the confirmed
+    display) and at k=1 (`grimhollow`, the rejected key). The longer prefix is the name
+    this folder is a drop of, so the ledger must say `Grimhollow Forge`.
+
+    Mutation: take the first or the shortest match and the ledger says `grimhollow`;
+    choose the display by iterating a set or a frozenset and the answer is whichever
+    order the hash seed gave this run.
+    """
+    levels, containers = _folded_container_tree(tmp_path, "Grimhollow Forge - 2026 - Extra")
+    vocabulary = proposal_engine.maker_vocabulary(
+        levels,
+        containers=containers,
+        library=proposal_engine.LibraryVocabulary(
+            makers={proposal_engine.fold_name("Grimhollow Forge"): "Grimhollow Forge"},
+            rejected=frozenset({"grimhollow"}),
+        ),
+    )
+    assert vocabulary["drops"] == {
+        "Grimhollow Forge - 2026 - Extra": "Grimhollow Forge"
+    }, "k=2 beats the k=1 rejected key: the longest proper prefix is the maker"
+    # And a second run of the same tree answers identically: no set order reaches the
+    # ledger.
+    again = proposal_engine.maker_vocabulary(
+        levels,
+        containers=containers,
+        library=proposal_engine.LibraryVocabulary(
+            makers={proposal_engine.fold_name("Grimhollow Forge"): "Grimhollow Forge"},
+            rejected=frozenset({"grimhollow"}),
+        ),
+    )
+    assert again["drops"] == vocabulary["drops"]
+
+
+def test_the_leet_spelling_is_not_part_of_the_prefix_authority(tmp_path: Path) -> None:
+    """GREEN-BEFORE guard, a DOCUMENTED limitation: the leet fold is not authority here.
+
+    `Vellmoor Forge` is CONFIRMED and the container is spelled `V3LLM00R Forge - Wave 2`.
+    The prefix fold is `_vendor_key` + `_compact`, which compares a name to a name and
+    NOT a leet spelling to a plain one: `v3llm00rforge != vellmoorforge`. `vocab_key`
+    would equate the two and is deliberately not the fold here, because it leets only
+    tokens that contain a letter - `Wave5` -> `waves`, `Bot1` -> `botl`, `3D` -> `ed` -
+    so a release number would become a name fragment. The consequence is deliberate and
+    pinned: the queue proposes `V3LLM00R Forge - Wave 2` under its own spelling. HEAD
+    proposes it (there is no pass) and this guard keeps it proposed after one.
+
+    Mutation: use `vocab_key` as the prefix fold and this row becomes a drop of
+    `Vellmoor Forge` while every mixed alphanumeric token in the library starts folding
+    onto a word.
+    """
+    levels, containers = _folded_container_tree(tmp_path, "V3LLM00R Forge - Wave 2")
+    vocabulary = proposal_engine.maker_vocabulary(
+        levels, containers=containers, library=_confirmed("Vellmoor Forge")
+    )
+    proposed = {record["canonical"] for record in vocabulary["suggestions"].values()}
+    assert "V3LLM00R Forge - Wave 2" in proposed, sorted(proposed)
+    assert "V3LLM00R Forge - Wave 2" not in (vocabulary.get("drops") or {}), (
+        "the leet fold is deliberately NOT part of the prefix authority"
+    )
+    assert proposal_engine.fold_name("V3LLM00R Forge") != proposal_engine.fold_name(
+        "Vellmoor Forge"
+    ), "the fold that would have to equate them is not the one this rule uses"

@@ -196,6 +196,15 @@ def _spellings(row) -> List[str]:
 def load(session: Session, *, with_suggestions: bool = False) -> proposal_engine.LibraryVocabulary:
     """The engine's vocabulary argument: CONFIRMED rows, plus aliases and rejections.
 
+    The alias map holds a trap worth saying out loud: `aliases` is filled for every
+    ACCEPTED row, so it carries the aliases of `suggested` rows too, each pointing at
+    that suggested row's folded key. A consumer that treats an alias KEY as authority
+    therefore accepts a name the operator never confirmed. The rule is the owner value:
+    an alias key may be read only when `aliases[alias]` is itself a key in `makers`.
+    The queue's drop-prefix predicate (`proposal_engine._drop_known_names`, `Mf-qvn9`)
+    does exactly that check, and the wider fact it defends is that a stored `suggested`
+    row confers NO prefix authority anywhere.
+
     `with_suggestions` exists for the PREVIEW path only. It returns a vocabulary in
     which `suggested` rows are also present, so `placement_service` can show the
     operator what confirming one WOULD do. Nothing else may pass it: a preview that
@@ -1544,6 +1553,15 @@ def _derive(session: Session, scope: str = "") -> dict:
     paths `container_counts()` scores containers over cannot disagree. `containers`
     and `scope` reach the engine's SUGGESTION half only - `groups`, `makers` and
     `candidates` are byte-identical with and without them.
+
+    `library = load(session)` is also the vocabulary SOURCE the `Mf-qvn9` drop-prefix
+    post-pass reads, which is why `--db` needs no code of its own for that rule: the DB
+    door's known set is the CONFIRMED maker keys and their displays, the alias keys
+    whose owner value is a confirmed maker key, the `library.rejected` keys, plus this
+    run's own PRE-FILTER `suggestions` (every tier, straight out of
+    `maker_vocabulary()`). A stored `suggested` row confers no authority - neither
+    directly nor through the alias map - so a suggestion cannot drop a container of
+    itself.
     """
     library = load(session)
     tree = _cached_tree(session, scope)
@@ -1679,6 +1697,18 @@ def suggest(
       against fold-space rejections would never match; re-reading the rejected ROWS
       and folding their spellings is what makes "a rejected spelling suppresses its
       folded twin" true without touching the placement key.
+
+    THE UPGRADE CAVEAT, stated precisely, because `Mf-qvn9`'s drop-prefix rule changes
+    what is PROPOSED and nothing about what is STORED: the rule stops PROPOSING a
+    `container`-tier suggestion that is a drop of a maker the vocabulary already knows,
+    and it adds NO deletion path here. An already-stored drop-shaped `suggested` row
+    whose stored evidence `source` is `container` or `documented` is NOT withdrawn by
+    `suggest()` - that evidence is what the `Mf-994l` exemption protects from the
+    withdrawal pass, which would otherwise refuse the row's token shape as
+    `numeric-token`. Clearing such a row is `rebuild()`'s job (its delete pass is
+    unchanged: suggested, not proposed, not declined_kept, coverable, not pointed-at),
+    so the operator runs `vocabulary-rebuild`. Legacy rows whose stored evidence carries
+    no such `source` are still withdrawn by the existing `Mf-994l` rules.
     """
     derived = _derive(session, scope)
     # Read ONCE: `maker_vocabulary` ranked with it and the rank pass below stamps

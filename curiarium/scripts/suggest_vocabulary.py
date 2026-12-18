@@ -82,6 +82,32 @@ about the TOKEN SHAPE only; the admission tier is what admitted the name, and
 `--explain` prints that note beside a refusal. The run-mined tiers (`tree`, `sibling`,
 `name`) and handle-only documents keep the run canonical, which may be a sub-run.
 
+One queue-only POST-PASS sits over that finished list (`Mf-qvn9`): a `container`-tier
+suggestion whose name STARTS WITH a maker the vocabulary already knows is a DROP of
+that maker, not a new one, so it is removed from the queue and recorded in the
+engine's `drops` ledger (`{dropped canonical: maker display}`). The tier test is what
+keeps it narrow - a `documented`, `sibling`, `tree` or `name` record is a document's
+statement or a placement verdict and is never dropped. The candidate's `canonical`
+splits into `_vendor_key()` tokens, which maps every run of non-alphanumerics
+(` - `, `-`, `_`, `:`, `.`, `,`, `/`, brackets, whitespace) to ONE boundary, so NO
+separator is enumerated and the rule never looks for a dash or a year. Both sides fold
+with `_compact` (lowercase, non-alphanumerics removed) and compare only at the
+candidate's whole-TOKEN boundaries, which is why `_compact` and not `vocab_key`:
+compaction is the fold a document and a folder are already matched by, while
+`vocab_key` leet-folds only tokens that contain a letter (`Wave5` -> `waves`, `Bot1`
+-> `botl`, `3D` -> `ed`) and would turn a release number into a name fragment. The leet
+limitation is deliberate and pinned: `V3LLM00R Forge` is NOT equated with `Vellmoor
+Forge`, so it is proposed under its own spelling. The LONGEST proper token prefix wins
+and a name is never a proper prefix of itself, so a maker folder is still proposed as
+the container it is. The rule is QUEUE-ONLY - one pass over the finished map, no
+placement input read or written, and one pass is the fixpoint. Its authority is Oracle
+Option B: on `--db` the confirmed makers (and the aliases whose owner is one), the
+rejected keys and this run's own PRE-FILTER proposals; on `--root` THIS RUN's
+proposals only, because no `library` is passed to the engine here; a stored
+`suggested` row confers NO prefix authority on either door. `--explain` prints the
+drop-of line for a name that is absent for that reason, so the operator is not told
+the name was never admitted.
+
 `--db --rebuild --json` carries the whole-library rebuild report: `before_count` and
 `after_count`, the `counts` census (its `by_tier` keys are the rebuild's own tier
 order - `documented`, `container`, `sibling`, `tree`, `name`, `unjudged` - with
@@ -618,6 +644,12 @@ def explain_report(
     engine scored, read off the one map that was scored. A drop is an immediate child
     folder holding a registered model, or a registered managed archive sitting directly
     in the folder (`Mf-o55s`).
+
+    A name that is absent from the queue because it is a DROP of a known maker
+    (`Mf-qvn9`) is answered as that and not as "never admitted": `explain_suggestion()`
+    reports the maker display as `drop_of`, and this renderer prints the drop-of line
+    under (d) beside the suggestion count, in the words the operator reads the rule as
+    (a container whose name starts with a maker the vocabulary already knows).
     """
     key = proposal_engine.vocab_key(name)
     folded = proposal_engine.fold_name(name)
@@ -725,6 +757,12 @@ def explain_report(
             break
     if record is None:
         out.append(f"    no: none of this build's {len(suggestions)} suggestions is this name")
+        drop_of = explained.get("drop_of")
+        if drop_of:
+            out.append(
+                f"    not proposed: it is a drop of {drop_of} - a container whose name "
+                "starts with a maker the vocabulary already knows"
+            )
         for candidate_key in (vocabulary.get("candidates") or {}):
             if candidate_key == folded or proposal_engine.vocab_key(candidate_key) == key:
                 out.append(
@@ -1297,7 +1335,9 @@ def main(argv: Sequence[str]) -> int:
     parser.add_argument("--explain", metavar="NAME",
                         help="dump every stage for one name (offline only): the entries, their "
                              "runs, why each was refused, the admission tier (documented, "
-                             "container, sibling, tree, name) and its rank. Exits 0 either way")
+                             "container, sibling, tree, name) and its rank. A name absent "
+                             "because it is a drop of a known maker is answered as that (the "
+                             "drop-of line), not as never admitted. Exits 0 either way")
     parser.add_argument("--no-projects", action="store_true",
                         help="skip the placement report, so the engine sees a bare walk with "
                              "no project scopes")

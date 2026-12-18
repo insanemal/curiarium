@@ -1318,6 +1318,120 @@ def test_root_and_db_doors_agree_on_a_stopword_container_and_explain_says_so(
     assert "proposes its folder or document name WHOLE" in explained, explained
 
 
+def seed_drop_family(tmp_path: Path) -> tuple[Path, Path]:
+    """A container and its drop-shaped sibling, and the rows describing the SAME tree.
+
+    `Grimhollow Forge` holds five direct `.zip` drops and
+    `Grimhollow Forge - 2026 - Extra` holds five of its own. Neither states a PDF, and
+    the database fixture carries no `project` rows at all, so on BOTH doors the
+    container count is the only rule that can admit either folder - and the
+    drop-prefix rule is what keeps the second out. Every directory is a `folder` row
+    and every file is a managed `asset` row (`storage_path` set, `source_path` NULL) -
+    the predicate `_cached_tree()` reads for `container_counts()`.
+    """
+    from sqlalchemy import create_engine
+    from sqlmodel import Session
+
+    import models
+    from migrations import run_migrations
+
+    tree = tmp_path / "tree"
+    # Distinct filenames per folder: `asset.name` is unique per folder at the root
+    # (`idx_asset_folder_name_unique`), so two root containers cannot share a name.
+    drop_drops = ("Falcon", "Glacier", "Harbor", "Ivory", "Jasper")
+    for container, names in (
+        ("Grimhollow Forge", ARCHIVE_DROPS),
+        ("Grimhollow Forge - 2026 - Extra", drop_drops),
+    ):
+        for name in names:
+            write_archive_drop(tree / container / f"{name}.zip")
+
+    db_path = tmp_path / "drop_family.db"
+    engine = create_engine(f"sqlite:///{db_path}")
+    run_migrations(engine)
+    try:
+        with Session(engine) as session:
+            for level in proposal_engine.scan_levels(str(tree)):
+                if level["path"] == ".":
+                    continue
+                session.add(models.Folder(
+                    name=level["path"].rsplit("/", 1)[-1],
+                    storage_path=level["path"],
+                ))
+            for rel in proposal_engine.scan_model_paths(str(tree)):
+                session.add(models.Asset(
+                    name=Path(rel).stem,
+                    filename=Path(rel).name,
+                    mime="application/octet-stream",
+                    size=10,
+                    storage_path=rel,
+                ))
+            session.commit()
+    finally:
+        engine.dispose()
+    return tree, db_path
+
+
+def test_root_and_db_doors_agree_on_a_drop_of_a_known_container_and_explain_says_so(
+    shim: ModuleType, tmp_path: Path, capsys
+) -> None:
+    """AC-6 (`Mf-qvn9`): the two doors agree that a drop of a known maker is not proposed.
+
+    `Grimhollow Forge` holds five direct `.zip` drops and its drop-shaped sibling
+    `Grimhollow Forge - 2026 - Extra` holds five of its own. `--root --no-projects` (a
+    bare walk - without `--no-projects`, `placement_rows()` makes each container a
+    project root, tier `tree`, and the container-only rule cannot fire) and `--db`
+    (whose fixture carries no `project` rows) must AGREE: the parent container is
+    proposed and the drop is absent from BOTH, because the parent is the same-run
+    known authority the drop's name starts with at a whole-token boundary.
+    `--explain` on the drop prints the drop-of line rather than an admission claim.
+
+    Mutation: drop the post-pass and both doors propose the drop-shaped container
+    again; print the normal admission block for the drop in `--explain` and the
+    operator is told a name is proposed that the queue never stored.
+    """
+    tree, db_path = seed_drop_family(tmp_path)
+    capsys.readouterr()
+
+    code, out = run(shim, capsys, "--root", str(tree), "--json", "--no-projects")
+    assert code == 0, out
+    root_rows = {row["name"]: row for row in json.loads(out)["rows"]}
+
+    result = subprocess.run(
+        [sys.executable, str(SHIM_PATH), "--db", "--source", str(db_path), "--json"],
+        capture_output=True, text=True, check=False, timeout=300,
+        env=dict(os.environ, PYTHONPATH=str(SCRIPTS.parent / "api")),
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
+    db_rows = {row["name"]: row for row in json.loads(result.stdout)["rows"]}
+
+    assert set(root_rows) == set(db_rows), (
+        f"--root proposed {sorted(root_rows)}, --db proposed {sorted(db_rows)}"
+    )
+    parent = "Grimhollow Forge"
+    drop = "Grimhollow Forge - 2026 - Extra"
+    assert parent in root_rows and parent in db_rows, sorted(root_rows)
+    for door, row in (("--root", root_rows[parent]), ("--db", db_rows[parent])):
+        assert row.get("tier") == "container", (door, row)
+        assert row.get("source") == "container", (door, row)
+        assert row.get("projects") == 5, (door, row)
+    assert drop not in root_rows, (
+        "--root proposed a container that is a drop of a maker it already knows"
+    )
+    assert drop not in db_rows, (
+        "--db proposed a container that is a drop of a maker it already knows"
+    )
+
+    code, explained = run(
+        shim, capsys, "--root", str(tree), "--no-projects", "--explain", drop
+    )
+    assert code == 0, explained
+    assert f"not proposed: it is a drop of {parent}" in explained, explained
+    assert (
+        "a container whose name starts with a maker the vocabulary already knows"
+    ) in explained, explained
+
+
 def test_db_mode_honours_a_stored_import_area_in_the_copy(
     tmp_path: Path,
 ) -> None:

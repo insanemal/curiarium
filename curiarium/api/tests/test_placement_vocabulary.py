@@ -1089,3 +1089,126 @@ def test_a_container_takes_the_whole_folder_name_not_a_token_window(
     assert record["source"] == "container"
     assert record["projects"] == 42, "the 42 direct archives are 42 drops"
     assert record["count"] == 1, "one folder entry witnesses the name"
+
+
+def _archive_container(root: Path, name: str, count: int = 5) -> None:
+    """`count` direct archive files in one folder: the container shape, no model below."""
+    folder = root / name
+    folder.mkdir(parents=True, exist_ok=True)
+    suffixes = sorted(proposal_engine.ARCHIVE_EXTS)
+    for index in range(count):
+        (folder / f"Drop {index:03d}{suffixes[index % len(suffixes)]}").write_bytes(
+            b"PK\x05\x06" + b"\x00" * 18
+        )
+
+
+def test_a_drop_shaped_container_is_not_proposed_while_the_makers_it_names_stay_whole(
+    tmp_path: Path,
+) -> None:
+    """Mf-qvn9 (AC-3): the owner's CA family, and the keeps that must NOT fold with it.
+
+    `CA3d Studios` is a container of five child FOLDERS (`Wave 01`..`Wave 05`, each
+    holding five direct archives), so it scores five drops and each child is a
+    container too - the children are never proposed because `Wave 01` carries a numeric
+    token and no window of it survives the token gates. `CA 3D Studios - 2023-12 - Beast
+    Samurai` is the DROP-shaped container: a folder holding five direct archives whose
+    name starts with a maker this run already proposes, spelled with SPACES the maker
+    itself does not use.
+
+    The fold is `_vendor_key` + `_compact` compared at the candidate's whole-TOKEN
+    boundaries, and NOT `vocab_key`: `_compact("CA 3D Studios") ==
+    _compact("CA3d Studios") == "ca3dstudios"` at the k=3 token boundary, so the drop is
+    removed and the ledger says which maker it is a drop of - while `vocab_key` would
+    read `ca ed studios` against `caed studios` and never equate them.
+
+    `Lord of the Print - Wave 2` is a drop for the same reason (k=4, the whole confirmed
+    name), and `Loot Studio Stuff` is the boundary GUARD: its k=2 compact prefix is
+    `lootstudio`, which is not `lootstudios`, so `Loot Studios` does not suppress it.
+    `Lord of the Print`, `Loot Studios`, `Titan Forge`, `Cyber Forge` and `Arid Hills
+    Gaming` all stay whole: no proper prefix of their names is a name the vocabulary
+    knows.
+
+    Mutation: fold with `vocab_key` and the CA drop (and every leet-spelled maker) is
+    proposed again; compare without the whole-token boundary and `Loot Studio Stuff`
+    disappears from the queue; pick the shortest prefix or a set-order display and the
+    ledger names the wrong maker.
+    """
+    root = tmp_path / "library"
+    for index in range(1, 6):
+        _archive_container(root, f"CA3d Studios/Wave 0{index}")
+    _archive_container(root, "CA 3D Studios - 2023-12 - Beast Samurai")
+    for name in ("Lord of the Print", "Loot Studios", "Titan Forge", "Cyber Forge",
+                 "Arid Hills Gaming"):
+        _archive_container(root, name)
+    _archive_container(root, "Lord of the Print - Wave 2")
+    _archive_container(root, "Loot Studio Stuff")
+
+    levels = proposal_engine.scan_levels(str(root))
+    containers = proposal_engine.container_counts(
+        proposal_engine.scan_model_paths(str(root))
+    )
+    assert containers == {
+        "Arid Hills Gaming": 5,
+        "CA 3D Studios - 2023-12 - Beast Samurai": 5,
+        "CA3d Studios": 5,
+        "CA3d Studios/Wave 01": 5,
+        "CA3d Studios/Wave 02": 5,
+        "CA3d Studios/Wave 03": 5,
+        "CA3d Studios/Wave 04": 5,
+        "CA3d Studios/Wave 05": 5,
+        "Cyber Forge": 5,
+        "Loot Studio Stuff": 5,
+        "Loot Studios": 5,
+        "Lord of the Print": 5,
+        "Lord of the Print - Wave 2": 5,
+        "Titan Forge": 5,
+    }, containers
+    vocabulary = proposal_engine.maker_vocabulary(levels, containers=containers)
+    proposed = {record["canonical"]: record for record in vocabulary["suggestions"].values()}
+
+    # The parent is proposed WHOLE and at the container tier, reached by its five drops.
+    assert proposed["CA3d Studios"]["tier"] == "container"
+    assert proposed["CA3d Studios"]["source"] == "container"
+    assert proposed["CA3d Studios"]["projects"] == 5
+    # The drop is ABSENT from the queue and PRESENT in the ledger, named by the maker it
+    # is a drop of - the same-run parent, since this test confirms no maker in the library.
+    assert "CA 3D Studios - 2023-12 - Beast Samurai" not in proposed, sorted(proposed)
+    assert "Lord of the Print - Wave 2" not in proposed, sorted(proposed)
+    assert vocabulary["drops"] == {
+        "CA 3D Studios - 2023-12 - Beast Samurai": "CA3d Studios",
+        "Lord of the Print - Wave 2": "Lord of the Print",
+    }, "only the two drop-shaped containers are removed, and each names its maker"
+    # The `Wave 0N` children are containers too, and NOT ONE of them is proposed: a
+    # numeric token refuses every window, so the fixture cannot propose them by accident.
+    assert not [name for name in proposed if name.startswith("CA3d Studios/")], sorted(
+        proposed
+    )
+    # The boundary GUARD: `lootstudio` is not `lootstudios`, so the whole-TOKEN compact
+    # comparison leaves `Loot Studio Stuff` in the queue though `Loot Studios` is there.
+    assert "Loot Studio Stuff" in proposed, (
+        "lootstudio != lootstudios: `Loot Studios` is not a whole-token prefix of it"
+    )
+    # The genuine containers stay whole, at the container tier, five drops behind each.
+    for name in ("Lord of the Print", "Loot Studios", "Titan Forge", "Cyber Forge",
+                 "Arid Hills Gaming", "Loot Studio Stuff"):
+        record = proposed[name]
+        assert record["canonical"] == name, f"{name} must keep its whole folder name"
+        assert record["tier"] == "container", name
+        assert record["projects"] == 5, name
+
+    # The other door: the operator's own CONFIRMED row for the maker, folded with
+    # `fold_name`. The drop is still dropped, and the ledger still resolves to a
+    # CA3d-spelling display.
+    confirmed = proposal_engine.maker_vocabulary(
+        levels,
+        containers=containers,
+        library=proposal_engine.LibraryVocabulary(
+            makers={proposal_engine.fold_name("CA3d Studios"): "CA3d Studios"}
+        ),
+    )
+    confirmed_names = {record["canonical"] for record in confirmed["suggestions"].values()}
+    assert "CA3d Studios" in confirmed_names
+    assert "CA 3D Studios - 2023-12 - Beast Samurai" not in confirmed_names
+    assert "CA3d" in confirmed["drops"]["CA 3D Studios - 2023-12 - Beast Samurai"], (
+        "the ledger's display is the operator's spelling of the maker, not the folder's"
+    )
