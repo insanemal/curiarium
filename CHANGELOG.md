@@ -4,6 +4,69 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## [6.48.0] — 2026-12-19
+
+`Mf-qfok` — **a `container` of drops is a maker whatever its name spells: the queue's
+name gates are relaxed for CONTAINER-TIER evidence only, and only for two name shapes.**
+
+**Root cause.** The coverage scan of the owner's live library (2026-12-18, read-only)
+found the queue refusing names that are makers: `BigMrTong` is a one-token maker name
+refused by `no-token-window`, and five folders were refused by `numeric-token` for a
+trailing digit (a real maker folder of 112 drops among them). A folder holding the
+floor's five drops is a maker whatever its token count; the gates that were built to stop
+a PRODUCT being called a maker were also stopping a CONTAINER being called one.
+
+**The rule.** Two pure helpers in `proposal_engine`: `_container_name_shape(tokens)`
+reads exactly two shapes off `suggestion_refusal()`'s own token extraction
+(`[A-Za-z0-9']+` runs, apostrophes stripped) — `"single"` for ONE token carrying a
+letter, and `"trailing"` for two or more tokens whose LAST is a one- or two-digit number
+and whose earlier tokens all carry a letter; everything else is `None` (a pure-numeric
+single token, a three-digit tail, two numeric tokens, an ordinary multi-token name).
+`suggestion_refusal(name, signposts=None, *, tier=None)` gained the keyword-only `tier`:
+the default is byte-identical to 6.47.0, and `tier="container"` skips exactly three gates
+— `no-token-window` for `"single"`, `numeric-token` for `"trailing"`, and
+`no-vendor-prefix` whenever a shape was recognised. No new `SUGGESTION_GATES` reason, no
+new named constant, and `MAKER_STOPWORDS`, `MAKER_CATEGORY_TOKENS` and
+`MAKER_NEGATIVE_SIGNPOSTS` are untouched. In `_suggested_entry()` the container facts are
+hoisted above the run gate (`_container_admitted()` is the unchanged `Mf-y6hs`
+folder-topology expression; `_container_scope()` is the ONE shared predicate —
+`container_admitted` and (`project_roots is None` or (`tier != "tree"` and not
+`_inside_project(...)`))), and when no token run survives but the entry is a container in
+scope whose tier-aware refusal is `None`, a `best` is SYNTHESIZED from the folder's own
+trimmed name and the entry walks the unchanged documents/scope/`_evidence_canonical`
+path — so a container beside a document still ends `documented` and is still explained as
+container evidence. `explain_suggestion()`'s top-level refusal is the same predicate's
+tier-aware answer, and `--explain` prints one stage-(c) line explaining the synthesized
+admission. The floor stays 5, and a project root, an entry inside a project, a
+below-floor folder, a site-named folder and the configured import area get no relaxation.
+`gate_verdict()`, `gate_tally()` and `suggest()`'s withdrawal pass keep the strict
+default, so a run-mined single-token stored row is still withdrawn.
+
+**Measured on a fresh read-only `.backup()` of the owner's fixture** (source sha256
+`c37d20bb…` unchanged; artefacts `.plans/measurements/batch-136-fixture-after.json` and
+`.plans/measurements/batch-136-fixture-summary-Mf-qfok.txt`, which names all 30 new
+rows): the stored suggested queue goes **124 → 154** (+30, 0 removed; container 122 →
+152, tree 2), post-drop 121 → 151, the `drops` ledger unchanged at 67, the Artisan Guild
+row unchanged at 55 witnesses / 0 impact rows / 0 moves, and a second `suggest()`
+withdraws nothing. All 30 new rows are single-token or short-trailing-number containers
+with at least five drops; nested product/category rows (for example a generic noun
+`Figure`, admitted explicitly as a queue row the operator can reject and never counted as
+a real maker hit) are queue additions under the existing level-agnostic container rule.
+Two named findings stay: a real maker refused by the `print` packaging-word stopword, and
+a one-drop maker folder below the container floor. Owner scorecard on the empty-library
+run against the 21 confirmed rows: 19 hits (the same 19, the five manual adds included —
+four of them are hits, one is a miss), 2 named misses, 110 → 140 queue rows that are not
+confirmed (the operator's queue, not noise), and all 8 rejected rows excluded. No
+sibling-folder rule ships: the re-measurement (root-only 8 names / 5 new product
+families; all-levels 106 names / 81 after the drop rule, all product lines) is recorded
+on `Mf-sxmi`, which stays deferred. Queue-only: `makers`, `candidates`, `groups` and
+every placement decision are byte-identical with and without the container map,
+`maker_vocabulary()`'s signature is unchanged, no new constant reached
+`rule_set_tables()`, `placement_tables()`, `curator_surface()` or `doc_reader_surface()`,
+and no stamp, pin, revision payload or schema moved (`CURATOR_VERSION` 8,
+`PLACEMENT_VERSION` "6", `DOC_READER_VERSION` 2, `RULE_SET_VERSION` "2", schema 24, no
+migration).
+
 ## [6.47.0] — 2026-12-18
 
 `Mf-qvn9` — **a `container`-tier suggestion whose name starts with a maker the

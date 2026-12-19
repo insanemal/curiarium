@@ -3172,3 +3172,31 @@ def test_a_single_add_still_returns_one_batch_and_reports_no_add_list() -> None:
     assert result["changed"][0]["canonical_name"] == MOTH
     assert result["changed"][0]["status"] == "confirmed"
     assert "add_list" in result and result["add_list"] is None
+
+
+def test_a_run_mined_single_token_stored_row_is_still_withdrawn() -> None:
+    """A legacy single-token row is still withdrawn; the container tier exists beside it.
+
+    A stored `suggested` maker row for the single token `Kestrel`, with folder evidence
+    at `library` and NO `source` field (the pre-ticket/run-mined shape), is withdrawn by
+    a whole-library `suggest()`: `suggest()` keeps the STRICT `suggestion_refusal()`
+    default for the withdrawal pass, where `Kestrel` is `no-token-window`. The
+    container-tier relaxation is a separate question (`tier="container"` answers
+    `None`), so the existence of the relaxation must not rescue stored noise.
+
+    Mutation: pass `tier="container"` to the withdrawal call and this legacy row is
+    kept forever; drop the withdrawal pass and it stays in the queue.
+    """
+    with Session(engine) as session:
+        _seed_cached_suggestion_levels(session)
+    _pre_ticket_row("Kestrel", "library")
+
+    run = _suggest()
+
+    assert run["withdrawn"] == 1, "a legacy single-token row is still noise"
+    assert "Kestrel" not in _maker_names()
+    assert proposal_engine.suggestion_refusal("Kestrel") == "no-token-window"
+    assert proposal_engine.suggestion_refusal("Kestrel", tier="container") is None, (
+        "the withdrawal kept the strict default while the container tier exists"
+    )
+

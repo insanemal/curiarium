@@ -71,7 +71,9 @@ list. Each entry prints the ADMISSION tier the engine gave it - `documented`,
 prints the drop count it was scored on (an immediate child folder holding registered
 models, or a direct registered managed archive). The `ancestor` tier is RETIRED
 (`Mf-y6hs`): a folder above the projects is a container at best, so nothing here
-answers `ancestor` any more.
+answers `ancestor` any more. A `container` entry with no surviving run is admitted
+under its own folder name (whitespace trimmed) by the container-tier name gates, and
+the stage (c) block prints that line.
 
 A suggestion admitted at the `container` or `documented` tier takes its folder or
 document name WHOLE (whitespace trimmed only), never a token window (`Mf-tysi`), so a
@@ -576,6 +578,9 @@ def gate_verdict(name: str) -> Optional[str]:
     `suggestion_refusal` is newer than this harness in some builds, so it is asked
     through `getattr` and a build without it says so instead of pretending the gate
     passed. `None` ALSO means the gate passed; `gate_available()` tells the two apart.
+    The refusal is asked with its STRICT default (`tier=None`): `Mf-qfok`'s
+    container-tier relaxation belongs to names container EVIDENCE admitted, and this
+    harness answers for a run's NAME SHAPE.
     """
     refusal = getattr(proposal_engine, "suggestion_refusal", None)
     if refusal is None:
@@ -595,7 +600,8 @@ def gate_tally(levels: Sequence[dict]) -> Counter:
     suggester declined, and counting names would hide a drop that spelled three bad
     windows behind one row. The pre-gate refusals are the harness's reading (the
     engine discards those silently), and every kept run is then put to the queue gate
-    when this build has one.
+    when this build has one. Every reason here is the strict name-shape answer: no tier
+    relaxation reaches the tally.
     """
     tally: Counter = Counter()
     for level in levels:
@@ -644,6 +650,17 @@ def explain_report(
     engine scored, read off the one map that was scored. A drop is an immediate child
     folder holding a registered model, or a registered managed archive sitting directly
     in the folder (`Mf-o55s`).
+
+    A `container` entry with NO surviving token run (`Mf-qfok`: a single-token or
+    short-trailing-number folder name) is admitted under its own whole name with a
+    SYNTHESIZED `best`, so stage (b) prints `(no 2-4 token window at all)` and stage
+    (c) prints `kept by the scan: 0` - and this renderer then prints one line saying
+    so, naming `proposal_engine.suggestion_refusal(..., tier='container')`, because the
+    admission is the reason the name is in (d) at all. The top-level `name-shape
+    verdict` is the engine's TIER-AWARE answer: `passes every gate` for a container the
+    relaxation admits, and the strict verdict for every name with no container evidence
+    behind it (a below-floor folder, a three-digit tail, two numeric tokens, or an
+    entry inside a project).
 
     A name that is absent from the queue because it is a DROP of a known maker
     (`Mf-qvn9`) is answered as that and not as "never admitted": `explain_suggestion()`
@@ -735,6 +752,16 @@ def explain_report(
             # above, with its own reason. Saying which stage is silent is the whole
             # point of an explanation.
             out.append("      (none at this stage; see (b) for the pre-gate verdicts)")
+        if entry["admission"] == "container" and not entry["kept"]:
+            # `Mf-qfok`: the container is admitted under its own whole name with a
+            # SYNTHESIZED best run, so an empty kept list is not a contradiction -
+            # without this line stage (b)/(c) would read as "nothing survived" beside
+            # an admission that says `container`.
+            out.append(
+                "      a container with no surviving run is admitted under its own name "
+                "by the container name gates "
+                "(proposal_engine.suggestion_refusal(..., tier='container'))"
+            )
         if not gate_available():
             out.append(
                 "      gate ledger unavailable in this build "
@@ -1337,7 +1364,10 @@ def main(argv: Sequence[str]) -> int:
                              "runs, why each was refused, the admission tier (documented, "
                              "container, sibling, tree, name) and its rank. A name absent "
                              "because it is a drop of a known maker is answered as that (the "
-                             "drop-of line), not as never admitted. Exits 0 either way")
+                             "drop-of line), not as never admitted. Exits 0 either way. A "
+                             "container of drops with no surviving run is admitted under its "
+                             "own name by the container name gates and the explanation prints "
+                             "that line.")
     parser.add_argument("--no-projects", action="store_true",
                         help="skip the placement report, so the engine sees a bare walk with "
                              "no project scopes")

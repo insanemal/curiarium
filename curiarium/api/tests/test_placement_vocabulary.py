@@ -1212,3 +1212,150 @@ def test_a_drop_shaped_container_is_not_proposed_while_the_makers_it_names_stay_
     assert "CA3d" in confirmed["drops"]["CA 3D Studios - 2023-12 - Beast Samurai"], (
         "the ledger's display is the operator's spelling of the maker, not the folder's"
     )
+
+
+# --- Mf-qfok: container-tier name relaxations, against the owner's folder shapes --
+#
+# The owner's own folder names live here as DATA, per the module's rule; every other
+# test file uses invented names only.
+
+
+def test_a_single_token_and_a_trailing_number_container_are_admitted_by_their_evidence(
+    tmp_path: Path,
+) -> None:
+    """The owner's real container shapes: three added, three still refused, floor kept.
+
+    `EmanG` and `BigMrTong` are single tokens (`no-token-window`) and `Arvalon 8` ends
+    in a one-digit tail (`numeric-token`); at `tier="container"` all three pass and in
+    a tree of five-drop containers each is proposed under its WHOLE folder name at the
+    `container` tier. `GameScape3d_STOB_2.0` is refused `numeric-token` at BOTH tiers
+    (its shape is `None` because `2` and `0` are two numeric tokens), yet it still has
+    a surviving token run (`GameScape3d STOB`), so the pre-existing container whole-name
+    rule proposes it. `Celius0-0 (4)` and `Dragon (1) (1)` have shape `None` and no
+    surviving run, so they stay absent; `BigMrTong` with one drop is below the floor
+    of five and is absent, while a five-drop `BigMrTong` in a second tree IS admitted.
+
+    Mutation: skip `numeric-token` for every container and Celius0-0/Dragon are
+    proposed; require a surviving run and EmanG/Arvalon 8 never appear; ignore the
+    floor and the one-drop BigMrTong is proposed.
+    """
+    assert proposal_engine.suggestion_refusal("EmanG") == "no-token-window"
+    assert proposal_engine.suggestion_refusal("EmanG", tier="container") is None
+    assert proposal_engine.suggestion_refusal("BigMrTong") == "no-token-window"
+    assert proposal_engine.suggestion_refusal("BigMrTong", tier="container") is None
+    assert proposal_engine.suggestion_refusal("Arvalon 8") == "numeric-token"
+    assert proposal_engine.suggestion_refusal("Arvalon 8", tier="container") is None
+    assert proposal_engine.suggestion_refusal("GameScape3d_STOB_2.0") == "numeric-token"
+    assert proposal_engine.suggestion_refusal(
+        "GameScape3d_STOB_2.0", tier="container"
+    ) == "numeric-token"
+    assert proposal_engine.suggestion_refusal("Celius0-0 (4)") == "numeric-token"
+    assert proposal_engine.suggestion_refusal(
+        "Celius0-0 (4)", tier="container"
+    ) == "numeric-token"
+    assert proposal_engine.suggestion_refusal("Dragon (1) (1)") == "numeric-token"
+    assert proposal_engine.suggestion_refusal(
+        "Dragon (1) (1)", tier="container"
+    ) == "numeric-token"
+
+    assert proposal_engine.maker_tokens("Arvalon 8") == []
+    assert proposal_engine.maker_tokens("Celius0-0 (4)") == []
+    assert proposal_engine.maker_tokens("Dragon (1) (1)") == []
+    assert [
+        run["display"] for run in proposal_engine.maker_tokens("GameScape3d_STOB_2.0")
+    ] == ["GameScape3d STOB"]
+
+    root = tmp_path / "library"
+    for name, count in (
+        ("EmanG", 5), ("Arvalon 8", 5), ("GameScape3d_STOB_2.0", 5),
+        ("Celius0-0 (4)", 5), ("Dragon (1) (1)", 5), ("BigMrTong", 1),
+    ):
+        _archive_container(root, name, count)
+    levels = proposal_engine.scan_levels(str(root))
+    containers = proposal_engine.container_counts(
+        proposal_engine.scan_model_paths(str(root))
+    )
+    assert containers["EmanG"] == 5, containers
+    assert containers["Arvalon 8"] == 5, containers
+    assert containers["GameScape3d_STOB_2.0"] == 5, containers
+    assert containers["Celius0-0 (4)"] == 5, containers
+    assert containers["Dragon (1) (1)"] == 5, containers
+    assert containers["BigMrTong"] == 1, containers
+
+    vocabulary = proposal_engine.maker_vocabulary(levels, containers=containers)
+    proposed = {record["canonical"]: record for record in vocabulary["suggestions"].values()}
+    for name in ("EmanG", "Arvalon 8", "GameScape3d_STOB_2.0"):
+        assert name in proposed, sorted(proposed)
+        record = proposed[name]
+        assert record["canonical"] == name, name
+        assert record["tier"] == "container", name
+        assert record["projects"] == 5, name
+    for absent in ("Celius0-0 (4)", "Dragon (1) (1)", "BigMrTong"):
+        assert absent not in proposed, sorted(proposed)
+
+    second = tmp_path / "second"
+    _archive_container(second, "BigMrTong", 5)
+    second_levels = proposal_engine.scan_levels(str(second))
+    second_containers = proposal_engine.container_counts(
+        proposal_engine.scan_model_paths(str(second))
+    )
+    assert second_containers["BigMrTong"] == 5, second_containers
+    second_proposed = {
+        record["canonical"]: record
+        for record in proposal_engine.maker_vocabulary(
+            second_levels, containers=second_containers
+        )["suggestions"].values()
+    }
+    assert "BigMrTong" in second_proposed, sorted(second_proposed)
+    assert second_proposed["BigMrTong"]["canonical"] == "BigMrTong"
+    assert second_proposed["BigMrTong"]["tier"] == "container"
+
+
+def test_the_seven_digit_tail_is_still_refused_and_is_a_project_root_under_scope(
+    tmp_path: Path,
+) -> None:
+    """A seven-digit tail is not a `trailing` shape, and a project root is `tree`.
+
+    `40MM_Grenade_Bookends_w__Secret_Stash_4159958` has surviving token runs, so it is
+    proposed, but its final token is a seven-digit number, not a short trailing one:
+    `suggestion_refusal()` says `numeric-token` both strictly and at `tier="container"`.
+    When it IS a project root (`projects=frozenset({name})`) the entry is admitted at
+    the `tree` tier - never `container` - and `maker_vocabulary()` still lists it at
+    `tree` (pinning the admission rather than asserting absence).
+
+    Mutation: read any digit tail as `trailing` and the refusal turns `None` at the
+    container tier; admit a project root as container evidence and the explanation
+    claims `admission container`.
+    """
+    name = "40MM_Grenade_Bookends_w__Secret_Stash_4159958"
+    assert proposal_engine.suggestion_refusal(name) == "numeric-token"
+    assert proposal_engine.suggestion_refusal(name, tier="container") == "numeric-token"
+
+    root = tmp_path / "library"
+    _archive_container(root, name, 5)
+    levels = proposal_engine.scan_levels(str(root))
+    containers = proposal_engine.container_counts(
+        proposal_engine.scan_model_paths(str(root))
+    )
+    assert containers[name] == 5, containers
+    projects = frozenset({name})
+
+    explained = proposal_engine.explain_suggestion(
+        name, levels, projects=projects, containers=containers
+    )
+    assert explained["refusal"] == "numeric-token"
+    assert [entry["admission"] for entry in explained["entries"]] == ["tree"], (
+        "a project root is tree tier, never container evidence"
+    )
+
+    vocabulary = proposal_engine.maker_vocabulary(
+        levels, projects=projects, containers=containers
+    )
+    suggestions = vocabulary["suggestions"]
+    assert suggestions, "the run survives at the tree tier; do not assert absence"
+    assert all(record["tier"] == "tree" for record in suggestions.values())
+    assert all(record["source"] == "tree" for record in suggestions.values())
+    assert all(record["canonical"] != name for record in suggestions.values()), (
+        "a tree-tier project keeps its run canonical, not the whole folder name"
+    )
+

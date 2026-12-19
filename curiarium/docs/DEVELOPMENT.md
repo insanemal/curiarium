@@ -591,6 +591,65 @@ suppressing its own container, the leet limitation, a stored or suggested-row al
 conferring no authority, a stored suggested drop row surviving a second suggest, and the
 stale shortened row conferring no authority — are labelled GREEN-BEFORE in that log).
 
+**The container-tier name relaxation (`Mf-qfok`) reads a NAME SHAPE off a CONTAINER, and
+nothing else.** `proposal_engine._container_name_shape(tokens)` is pure and takes
+`suggestion_refusal()`'s OWN token list (`[A-Za-z0-9']+` runs with the apostrophes
+stripped, so a second extraction can never answer a different question from the gate it
+relaxes): `"single"` iff `len(tokens) == 1` and the token carries a letter; `"trailing"`
+iff `len(tokens) >= 2`, `tokens[-1]` full-matches `\d{1,2}` and every earlier token
+carries a letter; `None` for everything else — a pure-numeric single token, a three-digit
+tail, two numeric tokens and an ordinary multi-token name. `suggestion_refusal(name,
+signposts=None, *, tier=None)` is byte-identical to 6.47.0 at the default `tier=None`
+(guarded by a test that also checks the signature); `tier="container"` skips exactly
+three gates — `no-token-window` when the shape is `"single"`, `numeric-token` when it is
+`"trailing"`, `no-vendor-prefix` whenever a shape was recognised — with every other gate
+and the ORDER of all of them unchanged, no new `SUGGESTION_GATES` reason and no new named
+constant. `_container_admitted()` is the `Mf-y6hs` folder-topology expression, UNCHANGED
+and in ONE copy (`kind == "dir"`, `child_count >= container_floor`, not a `SITE_FOLDERS`
+name, not the import area on the qualified path); `_container_scope(container_admitted,
+tier, entry_path, project_roots)` is the ONE shared container-evidence predicate —
+`container_admitted` and (`project_roots is None` or (`tier != "tree"` and not
+`_inside_project(...)`)) — read by BOTH `_suggested_entry()` (the admission) and
+`explain_suggestion()`'s tier-aware top-level refusal. `_suggested_entry()` hoists
+`child_count`/`container_admitted`/`_project_tier()` above the run gate and, when no
+token run survives while `container_scope` is true and
+`suggestion_refusal(name, signposts, tier="container")` is `None`, synthesizes `best =
+{"key": _vendor_key(name.strip()), "display": name.strip(), "position": "prefix"}` and
+falls through the UNCHANGED documents/scope/`_evidence_canonical` path — so a container
+beside a document still ends `documented` and is still explainable as container
+evidence, and the whole-name rule proposes the folder's trimmed name. The floor is still
+5 and the relaxation reaches no project root, no entry inside a project, no below-floor
+folder, no site-named folder and not the import area. `gate_verdict()`/`gate_tally()` and
+`suggest()`'s withdrawal pass keep the strict default: a run-mined or legacy single-token
+stored row IS still withdrawn (`vocabulary_service.py` changed one comment only). The CLI
+changed DOCSTRINGS, `--explain` help and ONE rendered line in stage (c) —
+`      a container with no surviving run is admitted under its own name by the container
+name gates (proposal_engine.suggestion_refusal(..., tier='container'))` — so an empty
+`kept` list beside `admission container` no longer reads as a contradiction; no rule was
+added to the harness. Queue-only isolation: `makers`, `candidates`, `groups` and
+`placement_rows()` decision tuples are byte-identical with and without the container map,
+`maker_vocabulary()`'s signature is unchanged, no constant joined `rule_set_tables()`,
+`placement_tables()`, `curator_surface()` or `doc_reader_surface()`, and NO stamp, pin,
+revision payload or schema moved (`CURATOR_VERSION` 8, `PLACEMENT_VERSION` "6",
+`DOC_READER_VERSION` 2, `RULE_SET_VERSION` "2", `RULE_SET_STAMP`,
+`PLACEMENT_RULE_SET_STAMP`, `CURATOR_SURFACE_PINS`, `DOC_READER_SURFACE_PINS`,
+`_revision_payload`, `maker_revision_number`, `impact_rule_stamp`, schema 24, no
+migration). Measured on a fresh read-only `.backup()` of the owner's fixture (source
+sha256 `c37d20bb…` unchanged, artefacts under `.plans/measurements/`): stored queue
+124 → 154 (+30, 0 removed; container 122 → 152, tree 2), post-drop 121 → 151, `drops`
+ledger 67 unchanged, Artisan Guild row 55/0/0 unchanged, second `suggest()` withdraws 0;
+all 30 new rows are named in `.plans/measurements/batch-136-fixture-summary-Mf-qfok.txt`.
+Owner scorecard on the EMPTY-library run against the 21 confirmed rows (a confirmed row
+is hidden from the stored queue by design, so recall is the rules' output with
+`library=EMPTY_VOCABULARY`): 19 hits (the same 19, five manual adds included — four hits,
+one miss), 2 named misses, 110 → 140 queue rows that are not confirmed (the operator's
+queue, not noise), all 8 rejected rows absent from the stored queue. No sibling-folder
+rule ships: `Mf-sxmi` stays deferred with its re-measurement (root-only 8 names / 5 new
+product families, whole-prefix 1 hit / 0 new; all-levels 106 names / 83 extra / 2
+suppressed / 81 after, whole-prefix 20 / 8 extra — all product lines). The red-before run
+on the unfixed tree is `.plans/batch-136/red-before-Mf-qfok.log` (11 failed, 0 passed; no
+green-before guards — every new test has a red assertion on HEAD).
+
 `--top N` bounds only what is PRINTED — the queue and the `--diff` lists — so the
 document evidence is measured over every project scope and a documented maker cannot
 vanish because someone asked for one screen of text. `--facts-limit N` is the only
@@ -1123,7 +1182,10 @@ per-library, not a shipped rule). `Mf-snso` is why both moved again:
 `66516da19dab675bf81d4fe7e1deeefac07ba4ece1b437e4e59eb091ef45b915`); `RULE_SET_STAMP`,
 `RULE_SET_VERSION` "2", `DOC_READER_VERSION` 2 and the signpost stamps were
 untouched because the detect rules and reader caps did not move, and
-`curator.import_area` was already in both revision payloads from `Mf-10ov`.
+`curator.import_area` was already in both revision payloads from `Mf-10ov`. `Mf-qfok` moved
+none of these literals: the container-tier name relaxation is queue-only, so
+`CURATOR_VERSION` 8, `PLACEMENT_VERSION` 6, `RULE_SET_VERSION` "2", `DOC_READER_VERSION`
+2, both rule-set stamps and both pin sets are unchanged and no new pin was added.
 
 **A change to a CODE path moves no table, so it has to move BOTH numbers.** The
 stamps above are built out of tables: `placement_rule_set_stamp()` hashes

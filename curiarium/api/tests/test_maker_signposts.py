@@ -1155,3 +1155,289 @@ def test_the_leet_spelling_is_not_part_of_the_prefix_authority(tmp_path: Path) -
     assert proposal_engine.fold_name("V3LLM00R Forge") != proposal_engine.fold_name(
         "Vellmoor Forge"
     ), "the fold that would have to equate them is not the one this rule uses"
+
+
+# --- Mf-qfok: the container-tier name relaxation ------------------------------
+#
+# A container folder whose own name has no surviving token run (`Kestrel`,
+# `Sablebridge 8`) is admitted under its whole folder name at the `container` tier.
+# The names here stay invented (`Kestrel`, `Sablebridge`, `Vexmoor`, `Grimhollow`).
+
+#: Distinct one-token child drop names, so no child folder itself mines a maker run.
+_DROP_FOLDER_NAMES = (
+    "Vault", "Loom", "Fen", "Kiln", "Mill", "Tarn", "Cairn", "Ridge", "Scree",
+    "Atlas", "Beacon", "Cinder", "Dusk", "Ember", "Falcon", "Glacier", "Harbor",
+    "Ivory", "Jasper", "Spire",
+)
+
+
+def _write_drop_folders(folder: Path, names: tuple[str, ...]) -> None:
+    """One model-bearing child folder per name: `container_counts()` scores each a drop."""
+    for name in names:
+        write_drop(folder / name)
+
+
+def test_a_container_name_shape_reads_a_single_token_or_a_short_trailing_number() -> None:
+    """The container relaxation is about a NAME SHAPE, not a guessed library.
+
+    `_container_name_shape()` recognises exactly two shapes: a lone token carrying a
+    letter (`single`), or a name whose last token is a one- or two-digit number and
+    whose earlier tokens all contain a letter (`trailing`). A bare `8`, a three-digit
+    tail (`123`), two numeric tokens (`8 9`), an ordinary two-token name and an empty
+    list are all `None`.
+
+    Mutation: accept any numeric tail or a letterless lone token and the relaxed tier
+    admits a numbering instead of a maker.
+    """
+    assert proposal_engine._container_name_shape(["Kestrel"]) == "single"
+    assert proposal_engine._container_name_shape(["Kestrel", "8"]) == "trailing"
+    assert proposal_engine._container_name_shape(["Kestrel", "Works", "12"]) == "trailing"
+    assert proposal_engine._container_name_shape(["8"]) is None
+    assert proposal_engine._container_name_shape(["Kestrel", "123"]) is None
+    assert proposal_engine._container_name_shape(["Kestrel", "8", "9"]) is None
+    assert proposal_engine._container_name_shape(["Kestrel", "Works"]) is None
+    assert proposal_engine._container_name_shape([]) is None
+
+
+def test_the_container_tier_relaxes_only_the_three_named_gates() -> None:
+    """Strict `suggestion_refusal()` is untouched; `tier="container"` skips THREE gates.
+
+    The default answer for every name below is byte-identical to HEAD. Under
+    `tier="container"` only `no-token-window` for `single`, `numeric-token` for
+    `trailing` and `no-vendor-prefix` whenever a shape is recognised are skipped;
+    packaging, category, single-letter and every other gate still answer as before,
+    and no tier but `"container"` relaxes anything.
+
+    Mutation: relax the gates whenever `tier` is truthy, or by NAME rather than
+    `_container_name_shape()`, and `Kestrel L` / `Kestrel of the Print` / a three-digit
+    tail stop being refused.
+    """
+    import inspect
+
+    parameters = inspect.signature(proposal_engine.suggestion_refusal).parameters
+    assert list(parameters) == ["name", "signposts", "tier"]
+    assert parameters["tier"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert parameters["tier"].default is None
+    strict = {
+        "Kestrel": "no-token-window",
+        "Kestrel 8": "numeric-token",
+        "Kestrel 123": "numeric-token",
+        "Kestrel 8 9": "numeric-token",
+        "Kestrel of the Print": "packaging-word",
+        "Kestrel Import": "category-word",
+        "Kestrel L": "single-letter",
+        "8": "no-token-window",
+        "O'Kestrel": "no-token-window",
+    }
+    for name, reason in strict.items():
+        assert proposal_engine.suggestion_refusal(name) == reason, name
+    assert proposal_engine.suggestion_refusal("Kestrel Works") is None
+
+    assert proposal_engine.suggestion_refusal("Kestrel", tier="container") is None
+    assert proposal_engine.suggestion_refusal("Kestrel 8", tier="container") is None
+    assert proposal_engine.suggestion_refusal("Kestrel 88", tier="container") is None
+    assert proposal_engine.suggestion_refusal("Kestrel Workshops", tier="container") is None
+    assert proposal_engine.suggestion_refusal("O'Kestrel", tier="container") is None
+    assert proposal_engine.suggestion_refusal("Kestrel Works", tier="container") is None
+    assert proposal_engine.suggestion_refusal(
+        "Kestrel_Hollow 8", tier="container"
+    ) is None, "no-vendor-prefix is skipped when a shape was recognised"
+    assert proposal_engine.suggestion_refusal("Kestrel_Hollow 8") == "numeric-token"
+
+    assert proposal_engine.suggestion_refusal("Kestrel", tier="tree") == "no-token-window"
+    assert proposal_engine.suggestion_refusal("8", tier="container") == "no-token-window"
+    assert proposal_engine.suggestion_refusal("Kestrel 123", tier="container") == "numeric-token"
+    assert proposal_engine.suggestion_refusal("Kestrel 8 9", tier="container") == "numeric-token"
+    assert proposal_engine.suggestion_refusal(
+        "Kestrel of the Print", tier="container"
+    ) == "packaging-word"
+    assert proposal_engine.suggestion_refusal(
+        "Kestrel Import", tier="container"
+    ) == "category-word"
+    assert proposal_engine.suggestion_refusal(
+        "Kestrel L", tier="container"
+    ) == "single-letter"
+    assert "container" not in proposal_engine.SUGGESTION_GATES
+
+
+def test_a_container_of_drops_is_admitted_under_its_own_name_when_no_run_survives(
+    tmp_path: Path,
+) -> None:
+    """Five drop folders under a name with no surviving token run still reach the queue.
+
+    `Kestrel` is one token and `Sablebridge 8` ends in a one-digit tail, so neither has
+    a 2-4 token window `maker_tokens()` can keep. With the container map both are
+    admitted under their WHOLE folder names at the `container` tier, with the drop
+    count as their witnesses and projects behind them. Without the container map no
+    run survives, so the queue is empty and the strict refusals still fire.
+
+    Mutation: keep the HEAD `best is None -> return None` and both containers vanish;
+    keep the run canonical and the queue proposes nothing or a fragment of the name.
+    """
+    root = tmp_path / "library"
+    _write_drop_folders(root / "Kestrel", _DROP_FOLDER_NAMES[:5])
+    _write_drop_folders(root / "Sablebridge 8", _DROP_FOLDER_NAMES[5:10])
+    levels = proposal_engine.scan_levels(str(root))
+    containers = proposal_engine.container_counts(
+        proposal_engine.scan_model_paths(str(root))
+    )
+    assert containers["Kestrel"] == 5, containers
+    assert containers["Sablebridge 8"] == 5, containers
+
+    vocabulary = proposal_engine.maker_vocabulary(levels, containers=containers)
+    proposed = {record["canonical"]: record for record in vocabulary["suggestions"].values()}
+    for name in ("Kestrel", "Sablebridge 8"):
+        assert name in proposed, sorted(proposed)
+        record = proposed[name]
+        assert record["tier"] == "container", name
+        assert record["source"] == "container", name
+        assert record["canonical"] == name, name
+        assert record["count"] == 1, f"{name}: one entry, the folder itself"
+        assert record["projects"] == 5, f"{name}: five drops stand behind it"
+
+    assert proposal_engine.maker_vocabulary(levels)["suggestions"] == {}, (
+        "without the container map neither name has a surviving run"
+    )
+    assert proposal_engine.suggestion_refusal("Kestrel") == "no-token-window"
+    assert proposal_engine.suggestion_refusal("Sablebridge 8") == "numeric-token"
+
+
+def test_the_relaxed_gates_stop_at_the_floor_a_project_a_site_folder_and_the_import_area(
+    tmp_path: Path,
+) -> None:
+    """The relaxation admits only real in-scope containers: four boundaries hold.
+
+    A positive control, `Sablebridge 8` with five drops, proves the relaxation IS live
+    in this tree. The four boundaries still refuse a single-token or trailing-number
+    container: four drops are below the floor; `printables` is a `SITE_FOLDERS` name;
+    `import` is the configured import area; `Vexmoor` is strictly inside the
+    `Wizard Tower` project; and in a second tree `Kestrel` IS the project root, so it
+    is `tree` tier and not container evidence. Each refusal is the STRICT verdict,
+    because no entry in the explanation is admitted as a container.
+
+    Mutation: apply the relaxation before the floor, the site/import exclusion or the
+    project scope and one of these four names is proposed.
+    """
+    main = tmp_path / "main"
+    _write_drop_folders(main / "Kestrel", _DROP_FOLDER_NAMES[:4])
+    _write_drop_folders(main / "printables", _DROP_FOLDER_NAMES[4:9])
+    _write_drop_folders(main / "import", _DROP_FOLDER_NAMES[9:14])
+    _write_drop_folders(main / "Wizard Tower" / "Vexmoor", _DROP_FOLDER_NAMES[:5])
+    _write_drop_folders(main / "Sablebridge 8", _DROP_FOLDER_NAMES[5:10])
+    levels = proposal_engine.scan_levels(str(main))
+    containers = proposal_engine.container_counts(
+        proposal_engine.scan_model_paths(str(main))
+    )
+    assert containers["Kestrel"] == 4, containers
+    assert containers["printables"] == 5, containers
+    assert containers["import"] == 5, containers
+    assert containers["Wizard Tower/Vexmoor"] == 5, containers
+    assert containers["Sablebridge 8"] == 5, containers
+    projects = frozenset({"Wizard Tower"})
+
+    vocabulary = proposal_engine.maker_vocabulary(
+        levels, projects=projects, containers=containers
+    )
+    proposed = {record["canonical"] for record in vocabulary["suggestions"].values()}
+    assert "Sablebridge 8" in proposed, "the positive control: the relaxation is live"
+    for name in ("Kestrel", "printables", "import", "Vexmoor"):
+        assert name not in proposed, name
+        explained = proposal_engine.explain_suggestion(
+            name, levels, projects=projects, containers=containers
+        )
+        assert explained["refusal"] == "no-token-window", (name, explained)
+        assert explained["proposed"] is False, name
+        assert explained["entries"], name
+        assert [entry["admission"] for entry in explained["entries"]] == [None], name
+
+    control = proposal_engine.explain_suggestion(
+        "Sablebridge 8", levels, projects=projects, containers=containers
+    )
+    assert control["refusal"] is None
+    assert control["proposed"] is True
+    assert [entry["admission"] for entry in control["entries"]] == ["container"]
+
+    project_root = tmp_path / "project_root"
+    _write_drop_folders(project_root / "Kestrel", _DROP_FOLDER_NAMES[:5])
+    root_levels = proposal_engine.scan_levels(str(project_root))
+    root_containers = proposal_engine.container_counts(
+        proposal_engine.scan_model_paths(str(project_root))
+    )
+    assert root_containers["Kestrel"] == 5, root_containers
+    root_projects = frozenset({"Kestrel"})
+    assert proposal_engine.maker_vocabulary(
+        root_levels, projects=root_projects, containers=root_containers
+    )["suggestions"] == {}, "a project root is not container scope and has no run"
+    explained = proposal_engine.explain_suggestion(
+        "Kestrel", root_levels, projects=root_projects, containers=root_containers
+    )
+    assert explained["refusal"] == "no-token-window"
+    assert explained["proposed"] is False
+    assert [entry["admission"] for entry in explained["entries"]] == ["tree"]
+
+
+def test_the_tier_aware_refusal_is_the_same_predicate_the_scan_uses(tmp_path: Path) -> None:
+    """`explain_suggestion()` and `maker_vocabulary()` agree name for name.
+
+    With the container map, `Kestrel` (single) and `Vexmoor Guild` (ordinary two-token
+    container) are admitted and their top-level refusal is the container tier's `None`;
+    `Sablebridge 8 9` (two numeric tokens, shape `None`) and `Sablebridge 123` (a
+    three-digit tail, shape `None`) are refused `numeric-token` and not proposed. The
+    scan proposes exactly the same two names. Without the container map `Kestrel`
+    falls back to the STRICT `no-token-window`.
+
+    Mutation: give `explain_suggestion()` the container tier unconditionally and the
+    two numeric containers stop reading refused; forget the tier there and `Kestrel`
+    is explained as refused while the scan proposes it.
+    """
+    root = tmp_path / "library"
+    _write_drop_folders(root / "Kestrel", _DROP_FOLDER_NAMES[:5])
+    _write_drop_folders(root / "Sablebridge 123", _DROP_FOLDER_NAMES[4:9])
+    _write_drop_folders(root / "Sablebridge 8 9", _DROP_FOLDER_NAMES[9:14])
+    _write_drop_folders(root / "Vexmoor Guild", _DROP_FOLDER_NAMES[:5])
+    levels = proposal_engine.scan_levels(str(root))
+    containers = proposal_engine.container_counts(
+        proposal_engine.scan_model_paths(str(root))
+    )
+    assert containers["Kestrel"] == 5, containers
+    assert containers["Sablebridge 123"] == 5, containers
+    assert containers["Sablebridge 8 9"] == 5, containers
+    assert containers["Vexmoor Guild"] == 5, containers
+    projects = frozenset()
+
+    def explain(name: str, **kwargs) -> dict:
+        return proposal_engine.explain_suggestion(
+            name, levels, projects=projects, containers=kwargs.get("containers"),
+        )
+
+    single = explain("Kestrel", containers=containers)
+    assert single["refusal"] is None
+    assert single["proposed"] is True
+    assert [entry["admission"] for entry in single["entries"]] == ["container"]
+
+    two_numeric = explain("Sablebridge 8 9", containers=containers)
+    assert two_numeric["refusal"] == "numeric-token"
+    assert two_numeric["proposed"] is False
+    assert [entry["admission"] for entry in two_numeric["entries"]] == [None]
+
+    long_tail = explain("Sablebridge 123", containers=containers)
+    assert long_tail["refusal"] == "numeric-token"
+    assert long_tail["proposed"] is False
+    assert all(entry["admission"] != "container" for entry in long_tail["entries"])
+
+    ordinary = explain("Vexmoor Guild", containers=containers)
+    assert ordinary["refusal"] is None
+    assert ordinary["proposed"] is True
+    assert [entry["admission"] for entry in ordinary["entries"]] == ["container"]
+
+    vocabulary = proposal_engine.maker_vocabulary(
+        levels, projects=projects, containers=containers
+    )
+    proposed = {record["canonical"] for record in vocabulary["suggestions"].values()}
+    assert proposed == {"Kestrel", "Vexmoor Guild"}, proposed
+
+    strict = explain("Kestrel")
+    assert strict["refusal"] == "no-token-window"
+    assert strict["proposed"] is False
+    assert [entry["admission"] for entry in strict["entries"]] == [None]
+

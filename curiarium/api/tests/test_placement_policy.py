@@ -3099,3 +3099,74 @@ def test_a_site_row_strictly_inside_the_import_area_is_still_harvested(
     assert row["rule"] == "document-maker"
     assert row["maker"] == "Rookspire Foundry"
     assert row["proposed"] == "Rookspire Foundry/Site Harvest"
+
+
+def test_the_container_name_relaxation_is_queue_only_and_byte_identical(
+    tmp_path: Path,
+) -> None:
+    """The container-tier name relaxation moves NO placement decision (Mf-qfok).
+
+    The tree starts with three ordinary top-level drops sharing the maker run
+    `Emberfall Works` (so `candidates` is non-vacuous), and two EMPTY top-level
+    container folders `Kestrel` and `Sablebridge 8`. The placement decisions are
+    recorded, then each container gains five model-bearing child folders. The
+    decision tuples are byte-identical before and after; the container map scores both
+    at 5; `makers`, `candidates` and `groups` are identical with and without it; and
+    ONLY the queue's `suggestions` gain the two new canonicals (`Kestrel` and
+    `Sablebridge 8`). The signature of `maker_vocabulary()` is also pinned, so no
+    keyword was smuggled in for the relaxation.
+
+    Mutation: read the container name relaxation inside `placement()` or
+    `maker_vocabulary_groups()` and the decision tuples or `groups` move; drop it from
+    the suggestion half and the two canonicals never appear.
+    """
+    for suffix in ("Vault", "Loom", "Fen"):
+        write_models(tmp_path / f"Emberfall Works - {suffix}")
+    for name in ("Kestrel", "Sablebridge 8"):
+        (tmp_path / name).mkdir()
+
+    before = _decision_tuples(
+        proposal_engine.placement_rows(str(tmp_path), read_documents=False)
+    )
+    assert before, "the ordinary family keeps the row list non-vacuous"
+    assert all(row[4] == 0 for row in before), "the tree is empty to placement decisions"
+
+    for name in ("Kestrel", "Sablebridge 8"):
+        for index in range(5):
+            write_models(tmp_path / name / f"drop{index}")
+
+    report = proposal_engine.placement_rows(str(tmp_path), read_documents=False)
+    after = _decision_tuples(report)
+    assert after == before, "a queue-only container name rule moved a placement decision"
+    assert all(row["moves"] == 0 for row in report["rows"])
+
+    levels = proposal_engine.scan_levels(str(tmp_path))
+    containers = proposal_engine.container_counts(
+        proposal_engine.scan_model_paths(str(tmp_path))
+    )
+    assert containers["Kestrel"] == 5, containers
+    assert containers["Sablebridge 8"] == 5, containers
+
+    contained = proposal_engine.maker_vocabulary(levels, containers=containers)
+    wide = proposal_engine.maker_vocabulary(levels)
+    assert contained["makers"] == wide["makers"]
+    assert contained["candidates"] == wide["candidates"]
+    assert proposal_engine.maker_vocabulary_groups(
+        levels, containers=containers
+    )["groups"] == proposal_engine.maker_vocabulary_groups(levels)["groups"]
+
+    contained_names = {
+        record["canonical"] for record in contained["suggestions"].values()
+    }
+    wide_names = {record["canonical"] for record in wide["suggestions"].values()}
+    assert "Kestrel" in contained_names, sorted(contained_names)
+    assert "Sablebridge 8" in contained_names, sorted(contained_names)
+    assert "Kestrel" not in wide_names, sorted(wide_names)
+    assert "Sablebridge 8" not in wide_names, sorted(wide_names)
+    assert wide["candidates"], "the ordinary family makes makers/candidates non-vacuous"
+
+    assert list(inspect.signature(proposal_engine.maker_vocabulary).parameters) == [
+        "levels", "documented", "projects", "statements", "containers", "scope",
+        "library", "tunables", "signposts",
+    ], "the container name relaxation adds NO keyword to maker_vocabulary()"
+

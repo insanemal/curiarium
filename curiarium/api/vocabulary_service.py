@@ -1784,6 +1784,12 @@ def suggest(
                 continue
             if proposal_engine.suggestion_refusal(row.canonical_name, hints) is None:
                 continue
+            # `Mf-qfok`: the refusal above is asked with its STRICT default
+            # (`tier=None`) on purpose. The container tier's name relaxation belongs to
+            # a name CONTAINER evidence admitted, and a stored row's own evidence
+            # already carries that (`source: "container"` / `"documented"`, the
+            # exemption below) - so a legacy or run-mined single-token row is still
+            # noise and is still withdrawn.
             # `Mf-tysi`: a row whose stored evidence says a CONTAINER or a DOCUMENT
             # admitted it carries a whole folder/document name, and a real name may
             # carry a packaging word (`of`, `the`, `print`). The refusal above is a

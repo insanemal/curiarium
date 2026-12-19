@@ -1515,3 +1515,95 @@ def test_an_invalid_import_area_exits_two_before_copying_the_source(
     root_err = capsys.readouterr().err
     assert "import area" in root_err
     assert "single folder name" in root_err
+
+
+# --- Mf-qfok: the container-tier name relaxation in the harness ------------
+
+
+def write_drop_folders(tree: Path, name: str, count: int) -> None:
+    """`count` one-token child drop folders, each holding one registered model."""
+    for index in range(count):
+        write_models(tree / name / f"drop{index}")
+
+
+def test_explain_shows_the_synthesized_container_admission_and_the_strict_negatives(
+    shim: ModuleType, tmp_path: Path, capsys
+) -> None:
+    """`--explain` shows the container admission and the strict boundaries.
+
+    `Kestrel` (single token) and `Vexmoor 8` (short trailing number) hold five drop
+    folders each, so with `--no-projects` the container map is the only rule that can
+    admit them: `--explain` prints `admission container` and, for `Kestrel` whose
+    `kept` run list is empty, the synthesized container line naming
+    `suggestion_refusal(..., tier='container')`. `Sablebridge 2 0` (two numeric
+    tokens) stays refused `numeric-token` and prints no container admission;
+    `Grimhollow` with only four drops stays strictly refused `no-token-window`.
+
+    Mutation: keep the HEAD refusal in `explain_report()` and `Kestrel` prints
+    `name-shape verdict no-token-window` beside its container admission; drop the
+    stage-(c) line and the empty-run admission has no explanation.
+    """
+    tree = tmp_path / "tree"
+    write_drop_folders(tree, "Kestrel", 5)
+    write_drop_folders(tree, "Vexmoor 8", 5)
+    write_drop_folders(tree, "Sablebridge 2 0", 5)
+    write_drop_folders(tree, "Grimhollow", 4)
+
+    code, explained = run(
+        shim, capsys, "--root", str(tree), "--no-projects", "--explain", "Kestrel"
+    )
+    assert code == 0, explained
+    assert "admission container" in explained, explained
+    assert "name-shape verdict passes every gate" in explained, explained
+    assert "no surviving run is admitted under its own name" in explained, explained
+    assert "suggestion_refusal" in explained and "tier='container'" in explained, explained
+
+    code, explained = run(
+        shim, capsys, "--root", str(tree), "--no-projects", "--explain",
+        "Sablebridge 2 0",
+    )
+    assert code == 0, explained
+    assert "name-shape verdict numeric-token" in explained, explained
+    assert "admission container" not in explained, explained
+
+    code, explained = run(
+        shim, capsys, "--root", str(tree), "--no-projects", "--explain", "Grimhollow"
+    )
+    assert code == 0, explained
+    assert "name-shape verdict no-token-window" in explained, explained
+
+    code, explained = run(
+        shim, capsys, "--root", str(tree), "--no-projects", "--explain", "Vexmoor 8"
+    )
+    assert code == 0, explained
+    assert "admission container" in explained, explained
+    assert "passes every gate" in explained, explained
+
+
+def test_gate_verdict_and_gate_tally_keep_the_strict_answer(
+    shim: ModuleType, tmp_path: Path
+) -> None:
+    """`gate_verdict()` and `gate_tally()` keep STRICT defaults after the relaxation.
+
+    The container-tier relaxation exists (`suggestion_refusal(..., tier="container")`
+    is `None` for `Kestrel` and `Vexmoor 8`), yet the harness's own gate answers stay
+    strict: `no-token-window`, `numeric-token`, and `None` for the ordinary
+    `Kestrel Works`. The tally over a tree holding the containers still counts the
+    `Vexmoor 8` window's PRE-gate `numeric-token`, because no tier relaxation reaches
+    the strict helpers.
+
+    Mutation: default these helpers to `tier="container"` and `gate_verdict("Kestrel")`
+    returns `None` while the tally silently loses its `numeric-token` refusal.
+    """
+    assert proposal_engine.suggestion_refusal("Kestrel", tier="container") is None
+    assert proposal_engine.suggestion_refusal("Vexmoor 8", tier="container") is None
+    assert shim.gate_verdict("Kestrel") == "no-token-window"
+    assert shim.gate_verdict("Vexmoor 8") == "numeric-token"
+    assert shim.gate_verdict("Kestrel Works") is None
+
+    tree = tmp_path / "tree"
+    write_drop_folders(tree, "Vexmoor 8", 5)
+    write_drop_folders(tree, "Kestrel", 5)
+    tally = shim.gate_tally(proposal_engine.scan_levels(str(tree)))
+    assert tally["numeric-token"] >= 1, tally
+

@@ -264,6 +264,30 @@ for a name the queue still proposes — the admission tier decides, not the name
 verdict. This is QUEUE-ONLY: placement, `makers`, `candidates` and every snapshot are
 untouched.
 
+**A container of drops is a maker whatever its name spells (`Mf-qfok`).** The name gates
+answer "is this a maker's NAME" for a run, and a container folder holding the floor's
+five drops (`container_counts()`, `placement_container_min_children`) is a maker
+whatever its token count — so exactly two name shapes are admitted for CONTAINER
+evidence and no other: ONE token carrying a letter (`single`), and two or more tokens
+whose last is a one- or two-digit number with every earlier token carrying a letter
+(`trailing`). `_container_name_shape()` reads those two off the same token extraction
+`suggestion_refusal()` uses, and `suggestion_refusal(name, ..., tier="container")` skips
+exactly three gates for them — `no-token-window`, `numeric-token` and `no-vendor-prefix`;
+`MAKER_STOPWORDS`, `MAKER_CATEGORY_TOKENS` and the negative lexicon are untouched, so a
+packaging word (`of`, `the`, `print`), a category word, a single-letter run, a
+pure-numeric name, a three-digit tail and two numeric tokens are refused as before. A
+container with no surviving run is proposed under its whole folder name with a
+synthesized best run, and the relaxation stops at the same boundaries the container tier
+always had: the floor of five, a `SITE_FOLDERS` name, the configured import area, a
+project root (`tree` tier) and an entry strictly inside a project. The harness's tally
+and `suggest()`'s withdrawal of refused stored rows keep the STRICT answer on purpose:
+the tier belongs to evidence, not to a name. The consequence is honest — a container
+folder whose name is a generic noun (a `Figure` folder holding 40 drops) or a nested
+product name is QUEUED as a row the operator can reject, not counted as a real maker
+hit; the ticket's measurement artefact names every new row. This is QUEUE-ONLY:
+placement, `makers`, `candidates` and every snapshot are untouched, and no stamp, pin or
+revision payload moved.
+
 **A folder that starts with a maker you already know is a DROP of that maker, not a new
 studio (`Mf-qvn9`).** Taking a container's whole folder name is what makes this
 necessary: a release folder that is itself deep enough to be a container used to
@@ -626,7 +650,10 @@ historical), `PLACEMENT_VERSION` "5" → "6", and `PLACEMENT_RULE_SET_STAMP` to
 `DOC_READER_VERSION` 2 + `DOC_READER_SURFACE_PINS[2]` and the signpost/rank stamps
 were untouched because the detect rules and reader caps did not move, and
 `curator.import_area` was already in both revision payloads (`Mf-10ov`), so no new
-revision key was added.
+revision key was added. `Mf-qfok` (6.48.0) moved NONE of them: its container-tier name
+relaxation is queue-only and changes no decision, so `CURATOR_VERSION` stays 8,
+`PLACEMENT_VERSION` "6", `RULE_SET_VERSION` "2", `DOC_READER_VERSION` 2 and all four
+stamps and both pin sets are unchanged.
 
 **These four stamps do not move when the queue's vocabulary widens, but the queue's
 own stamp does.** The signpost lexicon is out of the four for the reason above, and

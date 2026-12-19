@@ -4357,7 +4357,39 @@ def _entry_run_name(entry: dict) -> str:
     return name
 
 
-def suggestion_refusal(name: str, signposts=None) -> Optional[str]:
+def _container_name_shape(tokens: Sequence[str]) -> Optional[str]:
+    """The two NAME SHAPES the container tier may admit with no surviving run (`Mf-qfok`).
+
+    `tokens` is `suggestion_refusal()`'s own token list - `[A-Za-z0-9']+` runs with the
+    apostrophes stripped - because a second extraction here would answer a different
+    question from the gate it relaxes. `Mf-qfok` admits a container folder whose whole
+    name has no 2-4 token window `maker_tokens()` can keep, and such a name has exactly
+    two shapes:
+
+    * `"single"` - ONE token carrying a letter (`Kestrel`): a folder holding the floor's
+      drops is a maker whatever its token count;
+    * `"trailing"` - two or more tokens whose LAST is a one- or two-digit number and
+      whose earlier tokens all carry a letter (`Kestrel 8`, `Kestrel Works 12`): a short
+      trailing number is a name, a release number is not.
+
+    `None` for everything else, and the negatives are the point: a pure-numeric single
+    token (`8`), a three-digit tail (`Kestrel 123`), two numeric tokens (`Kestrel 8 9`)
+    and an ordinary multi-token name (`Kestrel Works`) are NOT shapes this rule relaxes.
+
+    Pure, and queue-only: it is read by `suggestion_refusal()` at `tier="container"`
+    and nowhere else.
+    """
+    if len(tokens) == 1:
+        return "single" if any(char.isalpha() for char in tokens[0]) else None
+    if len(tokens) >= 2:
+        if not re.fullmatch(r"\d{1,2}", tokens[-1]):
+            return None
+        if all(any(char.isalpha() for char in token) for token in tokens[:-1]):
+            return "trailing"
+    return None
+
+
+def suggestion_refusal(name: str, signposts=None, *, tier: Optional[str] = None) -> Optional[str]:
     """Why this NAME may not be proposed at all, or `None` when it may.
 
     A pure function of the name, and that is the point: it is the gate the scan
@@ -4377,12 +4409,24 @@ def suggestion_refusal(name: str, signposts=None) -> Optional[str]:
     scale can be written `28mm ...`, and no rule on the shape of the FIRST TOKEN tells
     the two apart, so the digit-leading family is left in the queue and recorded as a
     refused-by-decision residual instead of being guessed at.
+
+    `tier` (`Mf-qfok`) is the ONE relaxation: `tier="container"` is the answer for a
+    name a CONTAINER folder's drop count admitted, and there it skips exactly three
+    gates - `no-token-window` when `_container_name_shape()` reads `"single"`,
+    `numeric-token` when it reads `"trailing"`, and `no-vendor-prefix` whenever a shape
+    was recognised. Every other gate, and the ORDER of all of them, is unchanged, and
+    the default (`tier=None`) is byte-identical to the answer before this ticket: the
+    harness's `gate_verdict()`/`gate_tally()` and `suggest()`'s withdrawal pass keep
+    that default on purpose. A container folder with no surviving token run is admitted
+    under its whole name; a name with no container evidence behind it is refused
+    exactly as before.
     """
     resolved = maker_signposts.DEFAULT_SIGNPOSTS if signposts is None else signposts
     tokens = [token.replace("'", "") for token in re.findall(r"[A-Za-z0-9']+", name or "")]
-    if len(tokens) < 2:
+    shape = _container_name_shape(tokens) if tier == "container" else None
+    if len(tokens) < 2 and shape != "single":
         return "no-token-window"
-    if any(not any(char.isalpha() for char in token) for token in tokens):
+    if any(not any(char.isalpha() for char in token) for token in tokens) and shape != "trailing":
         return "numeric-token"
     if any(token.lower() in MAKER_STOPWORDS for token in tokens):
         return "packaging-word"
@@ -4398,7 +4442,7 @@ def suggestion_refusal(name: str, signposts=None) -> Optional[str]:
         return "category-word"
     if _category_phrase(folded):
         return "category-phrase"
-    if vendor_prefix(name) is None:
+    if vendor_prefix(name) is None and shape is None:
         return "no-vendor-prefix"
     return None
 
@@ -4912,6 +4956,58 @@ def _sibling_counts(project_roots: AbstractSet[str], signposts) -> Dict[str, int
     return counts
 
 
+def _container_admitted(
+    entry: dict,
+    name: str,
+    qualified: str,
+    child_count: int,
+    container_floor: int,
+    import_area: str,
+) -> bool:
+    """Whether ONE entry is a CONTAINER at all: the folder-topology half (`Mf-y6hs`).
+
+    The expression is `Mf-y6hs`'s, unchanged - a DIRECTORY holding at least
+    `container_floor` drops (`container_counts()`), whose name is not a `SITE_FOLDERS`
+    name and which is not the configured import area on its FULL library-relative path
+    (`qualified`) - and it lives here so `_suggested_entry()` and
+    `explain_suggestion()` read ONE copy of it. The floor is the caller's tunable, not
+    a literal here.
+    """
+    return (
+        entry.get("kind") == "dir"
+        and child_count >= container_floor
+        and name.casefold() not in SITE_FOLDERS
+        and not is_import_area(qualified, import_area)
+    )
+
+
+def _container_scope(
+    container_admitted: bool,
+    tier: Optional[str],
+    entry_path: str,
+    project_roots: Optional[AbstractSet[str]],
+) -> bool:
+    """Whether CONTAINER evidence is IN SCOPE for this entry: the ONE shared predicate.
+
+    `_suggested_entry()` asks it to admit a name and `explain_suggestion()` asks it for
+    the tier-aware name-shape verdict, so the scan and the explanation cannot disagree
+    about whether a name has container evidence behind it. It composes the two answers
+    the relaxation needs - `container_admitted` (the folder topology) and the SCOPE:
+
+    * a bare walk (`project_roots is None`) admits a container by its topology alone,
+      exactly as the `container` tier always has;
+    * with a topology, a project root is `tree` tier and an entry strictly inside a
+      project is a component, so NEITHER is container evidence: `Mf-qfok`'s relaxed name
+      gates must never reach a project root, a component, a below-floor folder, a
+      site-named folder or the configured import area.
+    """
+    if not container_admitted:
+        return False
+    if project_roots is None:
+        return True
+    return tier != "tree" and not _inside_project(entry_path, project_roots)
+
+
 def _project_tier(
     entry_path: str, project_roots: Optional[AbstractSet[str]]
 ) -> Tuple[Optional[str], int]:
@@ -5040,6 +5136,9 @@ def _suggested_entry(
         sitting directly in the folder - the container tier is a folder-TOPOLOGY
         admission, so a library
         that names no project must not lose its queue to the project-scope rule;
+        A container with no surviving token run is admitted at that same `container` tier
+        when `Mf-qfok`'s name-shape relaxation reads its name
+        (`_container_name_shape()`).
     (e) documents present -> the tier is `documented`.
 
     The canonical spelling is `_suggestion_prefix()` (which is `vendor_prefix()` plus
@@ -5047,6 +5146,17 @@ def _suggested_entry(
     called `Vendor Name Here` ranks `Vendor Name` as its best two-token run and
     `best_run` prefers the shorter one, so proposing that would queue half a company
     name.
+
+    `Mf-qfok` adds ONE relaxation for CONTAINER evidence: when no token run survives the
+    gates but the entry is a container in scope (`_container_scope()`), a name whose
+    shape `_container_name_shape()` reads as `"single"` or `"trailing"` is admitted with
+    a SYNTHESIZED `best` - the folder's own trimmed name, position `prefix` - and then
+    walks the SAME documents/scope/`_evidence_canonical` path as any other entry, so a
+    container beside a document still ends `documented` and is still explained as
+    container evidence. The tier-aware refusal
+    `suggestion_refusal(name, signposts, tier="container")` is the gate; every other
+    name keeps the strict answer, and the floor, the site/import exclusions and the
+    project scope are unchanged.
 
     The WHOLE-NAME rule (`Mf-tysi`) runs last because it needs the final tier: a
     `container` entry is proposed under the folder's own name and a `documented` entry
@@ -5065,6 +5175,23 @@ def _suggested_entry(
     if _maker_path_refused(entry_path, scope):
         return None
     name = _entry_run_name(entry)
+    # The CONTAINER evidence this entry carries, HOISTED above the run gate because
+    # `Mf-qfok` lets a container past it: a folder holding the floor's drops is a maker
+    # whatever its name spells. `container_admitted` is the `Mf-y6hs` folder-topology
+    # answer (the expression is unchanged, one copy shared with `explain_suggestion()`)
+    # and `container_scope` is the ONE predicate the scan and the explanation share. A
+    # container is admitted by its FOLDER TOPOLOGY, not by which projects the library
+    # names, so this is read in the bare walk too: a fresh install has no project rows
+    # at all, and losing its whole queue to a rule about project scopes would be the
+    # scope rule outranking the evidence.
+    child_count = int((containers or {}).get(entry_path, 0) or 0)
+    container_admitted = _container_admitted(
+        entry, name, qualified, child_count, container_floor, import_area
+    )
+    tier, projects_behind = _project_tier(entry_path, project_roots)
+    container_scope = _container_scope(
+        container_admitted, tier, entry_path, project_roots
+    )
     # (b) the token gates, the best run and the canonical spelling.
     kept, _refused = suggestion_gate(maker_tokens(name), signposts)
     prefix = _suggestion_prefix(name)
@@ -5081,26 +5208,25 @@ def _suggested_entry(
     ) if prefix_key else None
     best = chosen or signpost_best_run(kept, signposts)
     if best is None:
-        return None
+        # `Mf-qfok`: a CONTAINER with no surviving token run is still a maker - the
+        # folder holds the floor's drops - so it is admitted under its WHOLE name with a
+        # synthesized `best`, and the documents/scope/`_evidence_canonical` path below
+        # is the same one every other entry walks. The tier-aware refusal is the gate:
+        # only the shapes `_container_name_shape()` recognises pass it, and only in
+        # container scope.
+        if not container_scope or suggestion_refusal(name, signposts, tier="container") is not None:
+            return None
+        stripped = name.strip()
+        best = {"key": _vendor_key(stripped), "display": stripped, "position": "prefix"}
     canonical = prefix if chosen is not None else best["display"]
     # (c) the documents, BEFORE any scope refusal: a handle a PDF states ADMITS its
     # name outright, and that admission is checked before the scope can refuse it.
     documents = _documented_for(best["key"], statements) or _documented_for(canonical, statements)
     document_admits = any(item.get("admits") for item in documents)
-    # (d) the scope, and the container that replaced the retired `ancestor` tier.
-    tier, projects_behind = _project_tier(entry_path, project_roots)
-    child_count = int((containers or {}).get(entry_path, 0) or 0)
-    # A container is admitted by its FOLDER TOPOLOGY (N drops: immediate child folders
-    # holding a registered model, or registered managed archives sitting directly in
-    # the folder), not by which projects the library names, so this is read in the bare
-    # walk too: a fresh install has no project rows at all, and losing its whole queue
-    # to a rule about project scopes would be the scope rule outranking the evidence.
-    container_admitted = (
-        entry.get("kind") == "dir"
-        and child_count >= container_floor
-        and name.casefold() not in SITE_FOLDERS
-        and not is_import_area(qualified, import_area)
-    )
+    # (d) the scope, and the container that replaced the retired `ancestor` tier. The
+    # container facts were read above, before the run gate, because `Mf-qfok` needs
+    # them there; `tier` is `_project_tier()`'s answer for this entry and
+    # `container_admitted` is the topology answer that admits it at `container` here.
     behind = projects_behind
     if project_roots is None:
         if container_admitted:
@@ -5960,6 +6086,15 @@ def explain_suggestion(
     `maker_vocabulary()`: an explanation computed with a different container map
     than the scan would be a second opinion, not a diagnostic.
 
+    The name-shape verdict is TIER-AWARE (`Mf-qfok`): when at least one of the entries
+    whose windows mention this name carries container evidence in scope
+    (`_container_scope()`, the same predicate `_suggested_entry()` admits by), the
+    verdict is `suggestion_refusal(name, resolved, tier="container")`; otherwise it is
+    the strict default. That is what lets a single-token or short-trailing-number
+    container be explained as PASSING while a three-digit tail, two numeric tokens or a
+    below-floor folder is still refused `numeric-token` / `no-token-window`. The
+    returned keys are unchanged.
+
     Returned keys: `name`, `folded`, `refusal` (the name-shape verdict),
     `entries` (one block per entry whose windows mention this name, with each window's
     verdict, the admission tier and the gates' own verdicts), `proposed`, `record`
@@ -5985,6 +6120,7 @@ def explain_suggestion(
     project_roots = None if projects is None else frozenset(projects)
     sibling_counts = _sibling_counts(project_roots or frozenset(), resolved)
     entries: List[dict] = []
+    container_evidence = False
     for level in levels:
         for entry in level["entries"]:
             windows = _token_windows(_entry_run_name(entry))
@@ -5995,7 +6131,19 @@ def explain_suggestion(
                 entry["name"] if level["path"] in ("", ".") else f"{level['path']}/{entry['name']}"
             )
             tier, behind = _project_tier(entry_path, project_roots)
-            runs = maker_tokens(_entry_run_name(entry))
+            entry_name = _entry_run_name(entry)
+            scope_prefix = scope.strip("/")
+            qualified = f"{scope_prefix}/{entry_path}" if scope_prefix else entry_path
+            child_count = int(container_map.get(entry_path, 0) or 0)
+            if _container_scope(
+                _container_admitted(
+                    entry, entry_name, qualified, child_count,
+                    effective.container_min_children, effective.import_area,
+                ),
+                tier, entry_path, project_roots,
+            ):
+                container_evidence = True
+            runs = maker_tokens(entry_name)
             kept, refused = suggestion_gate(runs, resolved)
             admitted = _suggested_entry(
                 entry, level["path"], project_roots=project_roots,
@@ -6046,7 +6194,9 @@ def explain_suggestion(
     return {
         "name": name,
         "folded": folded,
-        "refusal": suggestion_refusal(name, resolved),
+        "refusal": suggestion_refusal(
+            name, resolved, tier="container" if container_evidence else None
+        ),
         "entries": entries,
         "proposed": record is not None,
         "record": record,
