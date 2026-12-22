@@ -69,7 +69,7 @@ from models import (
 )
 
 ADMIN_USERNAME = "root"
-ADMIN_PASSWORD = "root-password-1"
+ADMIN_PASSWORD = "kiln-lantern-42"
 EDITOR_USERNAME = "editor"
 EDITOR_PASSWORD = "editor-password-1"
 VIEWER_USERNAME = "viewer"

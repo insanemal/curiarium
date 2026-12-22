@@ -27,6 +27,25 @@ def test_startup_refuses_published_sample_credentials(monkeypatch):
     assert "AUTH_PASSWORD" in str(excinfo.value)
 
 
+@pytest.mark.parametrize("published", sorted(auth.PUBLISHED_PASSWORDS))
+def test_startup_refuses_every_password_the_docs_have_printed(monkeypatch, published):
+    monkeypatch.setattr(auth, "AUTH_ENABLED", True)
+    monkeypatch.setattr(auth, "AUTH_ALLOW_INSECURE_DEFAULTS", False)
+    monkeypatch.setattr(auth, "AUTH_PASSWORD", published)
+    monkeypatch.setattr(auth, "AUTH_SECRET", "a-properly-random-secret-at-least-32-bytes")
+    with pytest.raises(RuntimeError, match="AUTH_PASSWORD"):
+        auth.validate_auth_configuration()
+
+
+def test_startup_warns_about_a_weak_password_and_names_no_value(monkeypatch, caplog):
+    monkeypatch.setattr(auth, "AUTH_ENABLED", True)
+    monkeypatch.setattr(auth, "AUTH_PASSWORD", "dragon1")
+    with TestClient(main.app):
+        pass
+    assert "AUTH_PASSWORD is weak" in caplog.text
+    assert "dragon1" not in caplog.text
+
+
 def test_startup_refuses_default_jwt_secret(monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
     monkeypatch.setattr(auth, "AUTH_ALLOW_INSECURE_DEFAULTS", False)

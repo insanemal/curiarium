@@ -53,7 +53,7 @@ from migrations import run_migrations
 from models import Asset, AssetFile, AuditEvent, Folder, MfaRecoveryCode, Project, ProjectAsset, User, UserSession
 
 ADMIN_USERNAME = "root"
-ADMIN_PASSWORD = "root-password-1"
+ADMIN_PASSWORD = "kiln-lantern-42"
 VIEWER_USERNAME = "viewer"
 VIEWER_PASSWORD = "viewer-password-1"
 BREAK_GLASS = {"username": "admin", "password": "super-secret"}

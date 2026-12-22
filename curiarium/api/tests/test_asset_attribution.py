@@ -44,7 +44,7 @@ from models import Asset, AssetFile, AuditEvent, Folder, Project, ProjectAsset, 
 
 BREAK_GLASS = {"username": "admin", "password": "super-secret"}
 ADMIN_USERNAME = "root"
-ADMIN_PASSWORD = "root-password-1"
+ADMIN_PASSWORD = "kiln-lantern-42"
 CONTRIBUTOR_USERNAME = "ada"
 CONTRIBUTOR_PASSWORD = "ada-password-1"
 

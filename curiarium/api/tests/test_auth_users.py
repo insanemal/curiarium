@@ -25,7 +25,7 @@ from migrations import run_migrations
 from models import AuditEvent, MfaRecoveryCode, OidcIdentity, Project, User, UserSession
 
 ADMIN_USERNAME = "root"
-ADMIN_PASSWORD = "root-password-1"
+ADMIN_PASSWORD = "kiln-lantern-42"
 VIEWER_PASSWORD = "viewer-password-1"
 
 

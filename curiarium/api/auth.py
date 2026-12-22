@@ -15,6 +15,7 @@ never verifies as a session token and a session token never verifies as a grant.
 
 import hashlib
 import hmac
+import logging
 import os
 import time
 from dataclasses import dataclass
@@ -29,10 +30,13 @@ from sqlmodel import Session
 
 import accounts
 import config
+import password_policy
 import sessions
 from config import env_bool
 from db import engine
 from models import UserSession
+
+log = logging.getLogger(__name__)
 
 AUTH_USERNAME = os.getenv("AUTH_USERNAME", "admin")
 AUTH_PASSWORD = os.getenv("AUTH_PASSWORD", "super-secret")
@@ -104,6 +108,14 @@ AUTH_ALLOW_INSECURE_DEFAULTS = env_bool("AUTH_ALLOW_INSECURE_DEFAULTS", False)
 # decided by the current value of the flag and the current admin count together.
 AUTH_FIRST_RUN_SETUP = env_bool("AUTH_FIRST_RUN_SETUP", False)
 INSECURE_DEFAULT_PASSWORD = "super-secret"
+# Every password this project has printed in a manifest, an example or a guide.
+# Anyone can read them, so none may guard a real library.
+PUBLISHED_PASSWORDS = frozenset({
+  INSECURE_DEFAULT_PASSWORD,
+  "password",
+  "replace-with-a-strong-password",
+  "change-me-to-something-strong",
+})
 INSECURE_DEFAULT_SECRET = "changeme-secret"
 ACCESS_TOKEN_TYPE = "access"
 BREAK_GLASS_SUBJECT = "break-glass"
@@ -235,7 +247,7 @@ def validate_auth_configuration() -> None:
   if not AUTH_ENABLED:
     return
   if not AUTH_ALLOW_INSECURE_DEFAULTS:
-    if AUTH_PASSWORD == INSECURE_DEFAULT_PASSWORD:
+    if AUTH_PASSWORD in PUBLISHED_PASSWORDS:
       problems.append("AUTH_PASSWORD is the published sample value")
     if AUTH_SECRET in {"", INSECURE_DEFAULT_SECRET}:
       problems.append("AUTH_SECRET is the published sample value")
@@ -255,6 +267,11 @@ def validate_auth_configuration() -> None:
   )
   if secret_problems:
     raise RuntimeError("; ".join(secret_problems))
+  # A weak password is reported, not refused: refusing would lock out a server that
+  # already runs with one. The published ones are refused above.
+  weak = password_policy.check_password(AUTH_USERNAME, AUTH_PASSWORD, AUTH_PASSWORD)
+  if AUTH_PASSWORD and weak:
+    log.warning("AUTH_PASSWORD is weak: %s", "; ".join(rule.message for rule in weak))
 
 
 def create_access_token(session_row: UserSession, role: str) -> str:

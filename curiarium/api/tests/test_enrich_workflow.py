@@ -92,7 +92,7 @@ THINGIVERSE_FIXTURES = Path(__file__).parent / "fixtures" / "thingiverse"
 
 BREAK_GLASS = {"username": "admin", "password": "super-secret"}
 ADMIN_USERNAME = "root"
-ADMIN_PASSWORD = "root-password-1"
+ADMIN_PASSWORD = "kiln-lantern-42"
 CONTRIBUTOR_USERNAME = "contributor"
 CONTRIBUTOR_PASSWORD = "contributor-password-1"
 VIEWER_USERNAME = "viewer"

@@ -70,7 +70,7 @@ from models import (
 
 BREAK_GLASS = {"username": "admin", "password": "super-secret"}
 ADMIN_USERNAME = "root"
-ADMIN_PASSWORD = "root-password-1"
+ADMIN_PASSWORD = "kiln-lantern-42"
 CONTRIBUTOR_USERNAME = "contributor"
 CONTRIBUTOR_PASSWORD = "contributor-password-1"
 EDITOR_USERNAME = "editor"

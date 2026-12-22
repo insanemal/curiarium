@@ -45,7 +45,7 @@ JWKS_URI = f"{ISSUER}/jwks"
 KID = "test-signing-key-1"
 
 ADMIN_USERNAME = "root"
-ADMIN_PASSWORD = "root-password-1"
+ADMIN_PASSWORD = "kiln-lantern-42"
 BREAK_GLASS = {"username": "admin", "password": "super-secret"}
 
 PRIVATE_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)

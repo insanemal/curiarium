@@ -37,7 +37,7 @@ from migrations import run_migrations
 from models import User, UserSession
 
 ADMIN_USERNAME = "capability-admin"
-ADMIN_PASSWORD = "capability-admin-1"
+ADMIN_PASSWORD = "kiln-lantern-42"
 VIEWER_USERNAME = "capability-viewer"
 VIEWER_PASSWORD = "capability-viewer-1"
 BREAK_GLASS = {"username": "admin", "password": "super-secret"}
@@ -638,12 +638,12 @@ def test_the_real_mount_table_resolves_a_temporary_directory(tmp_path) -> None:
 
 
 def test_configuration_docs_describe_storage_snapshot_capabilities() -> None:
-    path = Path(__file__).resolve().parents[2] / "docs" / "architecture" / "CONFIGURATION.md"
-    # The API image build context is curiarium/api, so curiarium/docs is absent there.
+    path = Path(__file__).resolve().parents[2].parent / "docs" / "architecture" / "CONFIGURATION.md"
+    # The API image build context is curiarium/api, so docs is absent there.
     # This must be a function-level skip, not a module-level one: the other tests in
     # this module still have to run inside the image.
     if not path.exists():
-        pytest.skip("host-only: curiarium/docs is outside the API image build context")
+        pytest.skip("host-only: docs is outside the API image build context")
 
     text = path.read_text(encoding="utf-8")
     assert "## Storage snapshot capabilities" in text

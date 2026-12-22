@@ -52,7 +52,7 @@ from models import Asset, AssetFile, AuditEvent, Folder, MfaRecoveryCode, Projec
 from schemas.bundles import BundleDetectItemOut, BundleRefusalOut, BundleReportOut, BundleRuleSetOut
 
 ADMIN_USERNAME = "root"
-ADMIN_PASSWORD = "root-password-1"
+ADMIN_PASSWORD = "kiln-lantern-42"
 CONTRIBUTOR_USERNAME = "contributor"
 CONTRIBUTOR_PASSWORD = "contributor-password-1"
 VIEWER_USERNAME = "viewer"
@@ -1646,7 +1646,7 @@ def test_auto_creates_one_project_on_a_high_row(
     assert marker["operator"]["accepted"] == ["creator", "licence", "licence_url", "source_url"]
     # The create owns no audit action any more (ADR 0015): the history is the
     # operation's, one submit per click, naming the workflow that ran.
-    submits = [row for row in audit_rows_for(audit.OPERATION_SUBMIT) if row["target"] == VENDOR_KEY]
+    submits = [row for row in audit_rows_for(audit.OPERATION_SUBMIT) if row.get("target") == VENDOR_KEY]
     assert submits, "a create is recorded by its operation's submit, not by an action of its own"
     assert {row["workflow"] for row in submits} == {"create-project"}, (
         "and the record names the workflow that ran the click"

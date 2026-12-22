@@ -28,7 +28,8 @@ type Props = {
   username?: string | null;
 };
 
-/** The server's `accounts.MIN_PASSWORD_LENGTH`; refusing here saves a round trip. */
+/** The server's `accounts.MIN_PASSWORD_LENGTH`; refusing here saves a round trip.
+ *  An administrator needs more, and the server says exactly what. */
 const MIN_PASSWORD_LENGTH = 8;
 
 /** Ascending privilege, so the select reads like the role ladder. */

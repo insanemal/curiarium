@@ -43,6 +43,7 @@ import config
 import first_run
 import login_throttle as login_throttle_module
 import main
+import password_policy
 import sessions
 from db import engine
 from migrations import run_migrations
@@ -57,7 +58,7 @@ FIRST_ADMIN = "first-admin"
 # Twelve-plus characters, no username, not on the blocklist: what the policy wants.
 GOOD_PASSWORD = "correct horse battery staple"
 ANOTHER_GOOD_PASSWORD = "a much longer passphrase for the second admin"
-RULE_IDS = {rule.rule for rule in first_run.PASSWORD_RULES}
+RULE_IDS = {rule.rule for rule in password_policy.PASSWORD_RULES}
 
 
 def truncate_accounts() -> None:
@@ -212,7 +213,7 @@ def test_the_open_window_answers_with_the_policy_it_enforces(client, monkeypatch
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["available"] is True
-    assert body["min_password_length"] == first_run.MIN_PASSWORD_LENGTH == 12
+    assert body["min_password_length"] == password_policy.MIN_PASSWORD_LENGTH == 12
     assert {rule["rule"] for rule in body["rules"]} == RULE_IDS
     assert all(rule["message"] for rule in body["rules"])
     # A cached "available" would leave the form on screen against a shut window.

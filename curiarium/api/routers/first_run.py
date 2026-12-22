@@ -33,6 +33,7 @@ import auth
 import db_retry
 import first_run
 import login_throttle as login_throttle_module
+import password_policy
 import sessions
 from db import engine
 from schemas import FirstRunSetupRequest, FirstRunSetupResponse, FirstRunStatusResponse, RuleDoc
@@ -61,7 +62,7 @@ def _refuse(refusal: first_run.Refusal) -> HTTPException:
     return HTTPException(status_code=refusal.status_code, detail=refusal.detail)
 
 
-def _policy_detail(violations: list[first_run.Rule]) -> dict:
+def _policy_detail(violations: list[password_policy.Rule]) -> dict:
     """The 422 body: a dict `detail`, which is FastAPI's idiom for a structured error.
 
     The web client parses `detail.rules` to put each complaint next to the field
@@ -90,8 +91,8 @@ def first_run_status(response: Response):
     response.headers["Cache-Control"] = "no-store"
     return FirstRunStatusResponse(
         available=True,
-        min_password_length=first_run.MIN_PASSWORD_LENGTH,
-        rules=[RuleDoc(rule=rule.rule, message=rule.message) for rule in first_run.PASSWORD_RULES],
+        min_password_length=password_policy.MIN_PASSWORD_LENGTH,
+        rules=[RuleDoc(rule=rule.rule, message=rule.message) for rule in password_policy.PASSWORD_RULES],
     )
 
 
@@ -123,7 +124,7 @@ def first_run_setup(body: FirstRunSetupRequest, request: Request, response: Resp
         if retry_after:
             log.warning("First-run setup throttled from %s (retry after %ss)", client_ip, retry_after)
             raise HTTPException(status_code=429, detail=THROTTLED_DETAIL, headers={"Retry-After": str(retry_after)})
-        violations = first_run.check_password(body.username, body.password, body.confirm_password)
+        violations = password_policy.check_password(body.username, body.password, body.confirm_password)
         if violations:
             login_throttle_module.first_run_limiter.record_failure(first_run.FIRST_RUN_THROTTLE_KEY)
             # Usernames only: a rejected password is exactly the value that must not

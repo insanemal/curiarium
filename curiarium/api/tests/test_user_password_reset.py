@@ -30,7 +30,7 @@ from migrations import run_migrations
 from models import AuditEvent, OidcIdentity, User, UserSession
 
 ADMIN_USERNAME = "root"
-ADMIN_PASSWORD = "root-password-1"
+ADMIN_PASSWORD = "kiln-lantern-42"
 MEMBER_USERNAME = "member"
 MEMBER_PASSWORD = "member-password-1"
 NEW_PASSWORD = "member-password-2"
@@ -336,7 +336,7 @@ def test_the_reset_revokes_the_targets_other_sessions_but_not_the_callers_own(cl
     admin_id = client.get("/me", headers=bearer(admin["token"])).json()["id"]
     own_reset = client.post(
         f"/users/{admin_id}/password",
-        json={"password": "root-password-2"},
+        json={"password": "kiln-lantern-43"},
         headers=bearer(admin["token"]),
     )
     assert own_reset.status_code == 204, own_reset.text

@@ -43,7 +43,7 @@ from migrations import run_migrations
 from models import Asset, AssetFile, Folder, User, UserSession
 
 ADMIN_USERNAME = "root"
-ADMIN_PASSWORD = "root-password-1"
+ADMIN_PASSWORD = "kiln-lantern-42"
 EDITOR_USERNAME = "editor"
 EDITOR_PASSWORD = "editor-password-1"
 CONTRIBUTOR_USERNAME = "contributor"
@@ -339,8 +339,8 @@ def test_the_last_admin_cannot_disable_itself(client: TestClient) -> None:
 
 def test_a_second_enabled_admin_allows_self_demotion(client: TestClient) -> None:
     admin, admin_user = bootstrap_admin(client)
-    create_user(client, admin["token"], "second", "second-password-1", "admin")
-    second = login(client, "second", "second-password-1")
+    create_user(client, admin["token"], "second", "kiln-lantern-43", "admin")
+    second = login(client, "second", "kiln-lantern-43")
     assert client.get("/users", headers=bearer(second["token"])).status_code == 200
 
     demoted = patch_user(client, admin["token"], admin_user["id"], {"role": "viewer"})
@@ -356,9 +356,19 @@ def test_a_second_enabled_admin_allows_self_demotion(client: TestClient) -> None
     assert client.get("/users", headers=bearer(second["token"])).status_code == 200
 
 
+def test_an_administrators_password_must_be_strong_and_a_viewers_need_not(client: TestClient) -> None:
+    admin, _ = bootstrap_admin(client)
+    weak = {"username": "second", "password": "dragon-1", "role": "admin"}
+    refused = client.post("/users", json=weak, headers=bearer(admin["token"]))
+    assert refused.status_code == 422, refused.text
+    assert "at least 12 characters" in refused.json()["detail"]
+    assert "common or predictable" in refused.json()["detail"]
+    create_user(client, admin["token"], "second", "dragon-1", "viewer")
+
+
 def test_a_disabled_second_admin_does_not_count(client: TestClient) -> None:
     admin, admin_user = bootstrap_admin(client)
-    second_user = create_user(client, admin["token"], "second", "second-password-1", "admin")
+    second_user = create_user(client, admin["token"], "second", "kiln-lantern-43", "admin")
 
     disabled = patch_user(client, admin["token"], second_user["id"], {"disabled": True})
     assert disabled.status_code == 200, disabled.text
@@ -390,7 +400,7 @@ def test_a_combined_role_and_disable_patch_is_guarded_too(client: TestClient) ->
 def test_a_combined_promote_and_enable_patch_makes_a_viable_admin(client: TestClient) -> None:
     """The same request shape is allowed when the post-change state is viable."""
     admin, admin_user = bootstrap_admin(client)
-    second_user = create_user(client, admin["token"], "second", "second-password-1", "editor")
+    second_user = create_user(client, admin["token"], "second", "kiln-lantern-43", "editor")
     assert patch_user(client, admin["token"], second_user["id"], {"disabled": True}).status_code == 200
 
     promoted = patch_user(client, admin["token"], second_user["id"], {"role": "admin", "disabled": False})

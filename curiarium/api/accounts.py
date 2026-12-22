@@ -17,6 +17,7 @@ from argon2.exceptions import Argon2Error
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, delete, select
 
+import password_policy
 from models import MfaRecoveryCode, OidcIdentity, User, UserSession
 
 ADMIN_ROLE = "admin"
@@ -112,11 +113,16 @@ def _clean_username(username: str) -> str:
     return cleaned
 
 
-def _clean_password(password: str) -> str:
+def _clean_password(password: str, *, username: str, role: str) -> str:
+    """The password, or a refusal; an administrator's must also pass the shared policy."""
     if len(password or "") < MIN_PASSWORD_LENGTH:
         raise InvalidAccount(f"password must be at least {MIN_PASSWORD_LENGTH} characters")
     if len(password) > MAX_PASSWORD_LENGTH:
         raise InvalidAccount(f"password must be at most {MAX_PASSWORD_LENGTH} characters")
+    if role == ADMIN_ROLE:
+        broken = password_policy.check_password(username, password, password)
+        if broken:
+            raise InvalidAccount("; ".join(rule.message for rule in broken))
     return password
 
 
@@ -161,8 +167,8 @@ def create_user(
 ) -> User:
     """Insert a new account; the caller commits (see the module docstring)."""
     cleaned_username = _clean_username(username)
-    cleaned_password = _clean_password(password)
     cleaned_role = _clean_role(role)
+    cleaned_password = _clean_password(password, username=cleaned_username, role=cleaned_role)
     cleaned_email = _clean_email(email)
     now = _now_iso()
     user = User(
@@ -338,7 +344,7 @@ def set_password(session: Session, user: User, password: str) -> None:
     so the two write paths cannot drift. Callers own the transaction, the
     authorization and the session revocation: this only writes the credential.
     """
-    user.password_hash = hash_password(_clean_password(password))
+    user.password_hash = hash_password(_clean_password(password, username=user.username, role=user.role))
     user.updated_at = _now_iso()
     session.add(user)
     session.flush()

@@ -24,7 +24,7 @@ from migrations import run_migrations
 from models import AuditEvent, User, UserSession
 
 ADMIN_USERNAME = "root"
-ADMIN_PASSWORD = "root-password-1"
+ADMIN_PASSWORD = "kiln-lantern-42"
 BREAK_GLASS = {"username": "admin", "password": "super-secret"}
 
 

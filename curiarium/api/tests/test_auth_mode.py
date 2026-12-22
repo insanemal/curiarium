@@ -40,7 +40,7 @@ from models import Asset, AssetFile, AuditEvent, Folder, MfaRecoveryCode, OidcId
 BREAK_GLASS_USERNAME = "admin"
 BREAK_GLASS_PASSWORD = "super-secret"
 LOCAL_USERNAME = "root"
-LOCAL_PASSWORD = "root-password-1"
+LOCAL_PASSWORD = "kiln-lantern-42"
 NOT_CONFIGURED = "Authentication is not configured on the server"
 
 STL_BYTES = b"solid cube\nendsolid cube\n"
