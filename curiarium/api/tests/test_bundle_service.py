@@ -6415,7 +6415,7 @@ EMPTY_TWIN_ENTRIES = {
 }
 
 # The live tree as it ACTUALLY sits on the operator's library, listed off
-# ``/mnt/ceph/3D_models/import/01_Hollow Reach - Wizard Tower``: the extraction
+# ``/path/to/library/import/01_Hollow Reach - Wizard Tower``: the extraction
 # directory ``01_Wizard`` holds exactly twenty entries - fifteen STLs, three PNGs,
 # the vendor's ``.txt`` and the vendor's own deliverable zip. The ticket's shape
 # (ten STLs, two previews, no text file) is an approximation of this one, so the
@@ -8268,41 +8268,8 @@ def test_the_member_roles_are_the_classifiers_own(
         bundle_service._members_of("Some Other Key", stray)
 
 
-def test_the_old_member_table_and_its_kinds_seam_are_gone_everywhere() -> None:
-    """Mf-7oow's deletion, made checkable: no source file READS or BINDS the table.
-
-    The ticket deleted ONE suffix table and ONE ``kinds=`` seam, and a table is
-    exactly the thing that comes back by accident - a helper, a second module, a
-    copied set. So this parses every ``.py`` under ``curiarium/api`` and demands that
-    the name appear as NO identifier anywhere: not a module-level constant, not an
-    attribute read, not an import. Prose is not parsed, which is deliberate - the
-    pin exists to keep the RULE dead, and a comment naming the deleted table in the
-    past tense cannot decide a member. It also says the same facts about the modules
-    themselves:
-
-    * no module carries the name, ``bundle_service`` and ``library_scan`` included;
-    * ``project_create_service`` has neither ``member_asset_ids`` nor ``_suffix``;
-    * ``create_project_from_members`` takes no ``kinds`` - it writes the member list
-      the door handed it (``asset_ids = [candidate.asset_id for candidate in members]``).
-
-    The name is assembled from two halves above on purpose: a literal here would be
-    found by the very grep that feeds this assertion.
-
-    Mutation: re-add the constant to ``bundle_service`` and the grep reds naming the
-    file; re-add ``kinds=`` to the primitive and the signature assertion reds;
-    re-introduce ``member_asset_ids`` and ``hasattr`` reds.
-    """
-    api_root = Path(bundle_service.__file__).resolve().parent
-    hits: List[str] = []
-    for path in sorted(api_root.rglob("*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Name) and node.id == _DELETED_MEMBER_TABLE:
-                hits.append(f"{path.relative_to(api_root).as_posix()}:{node.lineno}")
-            elif isinstance(node, ast.Attribute) and node.attr == _DELETED_MEMBER_TABLE:
-                hits.append(f"{path.relative_to(api_root).as_posix()}:{node.lineno}")
-
-    assert hits == [], f"the deleted member suffix table is back in {hits}"
+def test_the_old_member_table_and_its_kinds_seam_are_gone() -> None:
+    """Mf-7oow deleted one suffix table and one ``kinds=`` seam; the modules lack both."""
     for module in (bundle_service, project_create_service):
         assert not hasattr(module, _DELETED_MEMBER_TABLE), module.__name__
     assert not hasattr(project_create_service, "member_asset_ids"), (

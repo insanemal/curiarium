@@ -12,7 +12,7 @@ GO ?= go
 # ports - is namespaced by MV_RUN_ID so two runs can share one host and one
 # Docker daemon. Default: this make process's pid plus the worktree directory,
 # which keeps concurrent runs apart with no setup. Set MV_RUN_ID to join a lane
-# (see curiarium/docs/DEVELOPMENT.md).
+# (see docs/DEVELOPMENT.md).
 ifeq ($(strip $(MV_RUN_ID)),)
 MV_RUN_ID := $(shell echo "$$PPID-$$(basename "$(CURDIR)")")
 endif
@@ -35,12 +35,12 @@ API_ZFS_IMAGE ?= curiarium-api-zfs:$(RUN_ID)
 # Dockerfiles, nginx.conf, compose manifests or dependency locks).
 verify: verify-lint verify-api verify-web verify-bridge verify-compose verify-smoke verify-zfs-image
 
-# Fast gate (~20s, no image builds, no container smoke). Run per ticket while
+# Fast gate (about a minute, tests in parallel, no image builds, no container smoke). Run per ticket while
 # iterating; the wave still ends on `make verify`.
 verify-fast: verify-version verify-fast-api verify-fast-web verify-fast-bridge
 
 verify-fast-api:
-	cd curiarium/api && $(RUFF) check . && $(PYTHON) -m pytest -q
+	cd curiarium/api && $(RUFF) check . && $(PYTHON) -m pytest -q -n auto --maxprocesses 8 --dist loadfile
 
 verify-fast-web:
 	cd curiarium/web && $(NPM) run lint && $(NPM) run typecheck && $(NPM) run test:run

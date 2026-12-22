@@ -1127,6 +1127,7 @@ def test_a_path_carrying_filename_becomes_folders_and_keeps_its_basename(isolate
     """A path in the received filename is honoured, never flattened or duplicated."""
     with TestClient(main.app, raise_server_exceptions=False) as client:
         headers = auth_header(client)
+        before = {folder.id for folder in folder_rows()}
         base = client.post("/folders", json={"name": "elecrow-files"}, headers=headers)
         assert base.status_code == 200, base.text
         base_id = base.json()["id"]
@@ -1142,7 +1143,7 @@ def test_a_path_carrying_filename_becomes_folders_and_keeps_its_basename(isolate
     assert out["folder_id"] == base_id
     # The base-path dedupe pin: a leading segment naming the folder we are
     # already in is that folder, not a child of itself.
-    assert [folder["name"] for folder in folders] == ["elecrow-files"]
+    assert [f["name"] for f in folders if f["id"] not in before] == ["elecrow-files"]
 
 
 def test_a_deeper_path_creates_child_folders(isolated_storage: Path) -> None:
@@ -1176,10 +1177,11 @@ def test_a_dot_dot_filename_is_refused_naming_the_entry(isolated_storage: Path) 
 def test_a_failed_upload_prunes_the_folders_it_created(isolated_storage: Path) -> None:
     """A failed request must not leave a directory the tree can show but nothing owns."""
     storage = isolated_storage
+    folders, assets = {folder.id for folder in folder_rows()}, asset_ids()
     with TestClient(main.app, raise_server_exceptions=False) as client:
         response = upload_with_filename(client, auth_header(client), "newdir/sub/no-extension")
     assert response.status_code == 400, response.text
     assert response.json()["detail"] == "Asset filename must include an extension"
-    assert folder_rows() == []
+    assert {folder.id for folder in folder_rows()} == folders
     assert not (storage / "newdir").exists()
-    assert asset_ids() == set()
+    assert asset_ids() == assets

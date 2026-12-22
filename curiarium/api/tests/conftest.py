@@ -29,6 +29,11 @@ def _run_id() -> str:
     concurrent runs apart, including two runs in the same worktree.
     """
     raw = os.environ.get("MV_RUN_ID") or f"{os.getpid()}-{_worktree_name()}"
+    # pytest-xdist workers are separate processes that inherit one MV_RUN_ID, so
+    # each adds its own id or they would share a database.
+    worker = os.environ.get("PYTEST_XDIST_WORKER")
+    if worker:
+        raw = f"{raw}-{worker}"
     # One path component and nothing else: no separators, and no dot, so a
     # caller-supplied "." or ".." cannot climb out of the run root and reach
     # another run's tree.
@@ -49,6 +54,16 @@ def _sqlite_file(db_url: str) -> Path | None:
 #
 # Paths are per run: the run root carries the run id, so a second pytest run
 # can never delete the first one's database mid-flight (Mf-ly4o).
+#
+# Under pytest-xdist the controller imports this file first, and its workers inherit
+# the paths it chose. They are dropped here so each worker makes its own; paths the
+# caller supplied are not marked and are left alone.
+if os.environ.get("PYTEST_XDIST_WORKER"):
+    for name in os.environ.pop("MV_TEST_DEFAULTED", "").split():
+        os.environ.pop(name, None)
+os.environ["MV_TEST_DEFAULTED"] = " ".join(
+    name for name in ("DB_URL", "FILE_STORAGE") if name not in os.environ
+)
 owns_database = "DB_URL" not in os.environ
 run_root = Path(tempfile.gettempdir()) / "curiarium-tests" / _run_id()
 run_root.mkdir(parents=True, exist_ok=True)

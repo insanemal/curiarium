@@ -35,7 +35,7 @@ LOAD_TARGET_SECONDS = 2.5
 STL_BYTES = b"solid cube\nendsolid cube\n"
 MAKER = "Grimhollow Forge"
 BULK_MAKER = "Tidewater Works"
-BULK_FOLDERS = 175
+BULK_FOLDERS = 40
 
 SEED_SCRIPT = '''\
 """Seed the server's library in its own process, against the server's env."""

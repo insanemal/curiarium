@@ -47,7 +47,7 @@ COPY . .
 RUN ruff check .
 
 FROM lint AS test
-CMD ["python", "-m", "pytest", "-q"]
+CMD ["python", "-m", "pytest", "-q", "-n", "auto", "--maxprocesses", "8", "--dist", "loadfile"]
 
 FROM base AS runtime
 
