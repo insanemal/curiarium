@@ -303,6 +303,8 @@ UNDO_SUPERSEDED = "superseded"
 NO_UNDO_WORKFLOWS = frozenset(
     {
         "mount-import",
+        # A scan records files that were already there; un-recording them is a delete.
+        "library-scan",
         "regenerate-thumbs",
         "curator-measure",
         "vocabulary-suggest",
@@ -338,8 +340,8 @@ SUPERSEDING_WORKFLOWS = frozenset(
 def undo_state_after(workflow: str, done_count: int) -> str:
     """The undo state a finished row gets: `available` only when it can be honoured.
 
-    `library-scan` keeps today's behaviour; a mount import's undo would be a
-    delete workflow nobody owns, so it is never advertised.
+    A scan's undo, like a mount import's, would be a delete workflow nobody owns, so
+    neither is ever advertised.
     """
     if done_count > 0 and workflow not in NO_UNDO_WORKFLOWS:
         return UNDO_AVAILABLE

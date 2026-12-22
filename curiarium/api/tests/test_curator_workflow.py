@@ -52,6 +52,8 @@ def test_the_workflow_is_contribute_and_has_no_undo() -> None:
     assert "curator-measure" in operations_service.WORKFLOWS
     assert operations_service.level_for_workflow("curator-measure") == permissions.CONTRIBUTE
     assert "curator-measure" in operations_service.NO_UNDO_WORKFLOWS
+    # Mf-lgfm: a finished scan offered an Undo that always answered 409.
+    assert operations_service.undo_state_after("library-scan", 1) == operations_service.UNDO_NONE
 
 
 def test_the_planner_refuses_unknown_params_and_a_missing_scope() -> None:
