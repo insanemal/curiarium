@@ -3200,3 +3200,109 @@ def test_a_run_mined_single_token_stored_row_is_still_withdrawn() -> None:
         "the withdrawal kept the strict default while the container tier exists"
     )
 
+
+
+# --- nothing inside a confirmed maker's folder is a new maker ----------------
+
+
+def test_a_folder_inside_a_confirmed_maker_is_not_proposed() -> None:
+    """A release that holds enough drops to look like a maker is still a release.
+
+    Mutation: drop step (f) of `_suggested_entry()` and `Vexmoor Guild` is proposed.
+    """
+    storage = Path(db.STORAGE)
+    _seed_managed_drops(
+        storage, [f"{GRIMHOLLOW}/Vexmoor Guild/{name}.zip" for name in _ARCHIVE_DROPS],
+    )
+    _suggest()
+    assert "Vexmoor Guild" in _maker_names(), "with nothing confirmed it is a container"
+
+    with Session(engine) as session:
+        for row in session.exec(select(models.VocabularyMaker)).all():
+            session.delete(row)
+        session.commit()
+    _decide({"action": "add", "kind": "maker", "canonical_name": GRIMHOLLOW})
+    _suggest()
+    assert "Vexmoor Guild" not in _maker_names()
+
+
+def test_the_inside_rule_reads_the_full_path_in_a_scoped_run() -> None:
+    """A run scoped to the maker's own folder still knows whose folder it is.
+
+    Mutation: test the walk-relative path instead and the scope hides the maker.
+    """
+    storage = Path(db.STORAGE)
+    _seed_managed_drops(
+        storage, [f"{GRIMHOLLOW}/Vexmoor Guild/{name}.zip" for name in _ARCHIVE_DROPS],
+    )
+    _decide({"action": "add", "kind": "maker", "canonical_name": GRIMHOLLOW})
+    with Session(engine) as session:
+        vocabulary_service.suggest(session, scope=GRIMHOLLOW)
+    assert "Vexmoor Guild" not in _maker_names()
+
+
+def test_only_the_whole_folder_name_of_a_confirmed_maker_counts() -> None:
+    """A folder that merely starts with a maker's name, or is only suggested, is not one.
+
+    Mutation: match a prefix and the name inside `Grimhollow Forge Fans` is lost.
+    """
+    storage = Path(db.STORAGE)
+    _seed_managed_drops(storage, [
+        f"{GRIMHOLLOW} Fans/Vexmoor Guild/{name}.zip" for name in _ARCHIVE_DROPS
+    ])
+    _decide({"action": "add", "kind": "maker", "canonical_name": GRIMHOLLOW})
+    _suggest()
+    assert "Vexmoor Guild" in _maker_names()
+
+
+def test_a_name_seen_outside_the_maker_too_is_still_proposed() -> None:
+    """The rule refuses a PLACE, not a name: evidence elsewhere still counts."""
+    storage = Path(db.STORAGE)
+    _seed_managed_drops(storage, [
+        *(f"{GRIMHOLLOW}/Vexmoor Guild/{name}.zip" for name in _ARCHIVE_DROPS),
+        *(f"import/Vexmoor Guild/{name}.zip" for name in _DROP_ARCHIVE_DROPS),
+    ])
+    _decide({"action": "add", "kind": "maker", "canonical_name": GRIMHOLLOW})
+    _suggest()
+    with Session(engine) as session:
+        rows = vocabulary_service.list_rows(session)["makers"]
+    row = next(row for row in rows if row["canonical_name"] == "Vexmoor Guild")
+    assert all(GRIMHOLLOW not in item["where"] for item in row["evidence"]), row["evidence"]
+
+
+def test_a_document_does_not_make_a_new_maker_inside_a_confirmed_one() -> None:
+    """Pinned choice: position outranks a document here; a nested maker is added by hand."""
+    levels = [{"path": GRIMHOLLOW, "entries": [{"name": "Vexmoor Guild", "kind": "dir"}]}]
+    statements = [
+        {"name": "Vexmoor Guild", "where": f"{GRIMHOLLOW}/readme.txt", "kind": "handle", "admits": True},
+    ]
+    confirmed = proposal_engine.LibraryVocabulary(makers={"grimhollow forge": GRIMHOLLOW})
+    documented = frozenset({"vexmoor guild"})
+
+    def names(library: proposal_engine.LibraryVocabulary) -> set:
+        found = proposal_engine.maker_vocabulary(
+            levels, documented=documented, statements=statements, library=library,
+        )
+        return {record["canonical"] for record in found["suggestions"].values()}
+
+    assert "Vexmoor Guild" in names(proposal_engine.EMPTY_VOCABULARY)
+    assert "Vexmoor Guild" not in names(confirmed)
+    explained = proposal_engine.explain_suggestion(
+        "Vexmoor Guild", levels, documented=documented, statements=statements, library=confirmed,
+    )
+    assert explained["entries"][0]["inside_maker"] == GRIMHOLLOW
+
+
+def test_the_rebuild_clears_a_stored_row_from_inside_a_confirmed_maker() -> None:
+    """`suggest()` never withdraws such a row, so the rebuild is what shrinks the queue."""
+    storage = Path(db.STORAGE)
+    _seed_managed_drops(
+        storage, [f"{GRIMHOLLOW}/Vexmoor Guild/{name}.zip" for name in _ARCHIVE_DROPS],
+    )
+    _suggest()
+    _decide({"action": "add", "kind": "maker", "canonical_name": GRIMHOLLOW})
+    _suggest()
+    assert "Vexmoor Guild" in _maker_names()
+    with Session(engine) as session:
+        vocabulary_service.rebuild(session, _ctx(), actor="operator")
+    assert "Vexmoor Guild" not in _maker_names()

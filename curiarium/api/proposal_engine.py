@@ -385,7 +385,7 @@ KEEP_TOKENS = {"LED", "USB", "PLA", "ABS", "PETG", "TPU", "ASA", "XL", "XXL", "X
 # Every fact below is read by a GET-shaped caller, so every read has a ceiling.
 # The numbers are chosen from the live library, not from optimism:
 #
-# * `PDF_MAX_BYTES` is 64 MiB. The largest manual measured in `/mnt/ceph/3D_models`
+# * `PDF_MAX_BYTES` is 64 MiB. The largest manual measured in `/path/to/library`
 #   is `Vault/Vault Archive_18.11.2026/Instructions Manual_14.11.26.pdf` at
 #   16.87 MB / 67 pages; a 64 MiB cap covers it with 3.8x headroom without letting
 #   one hostile file pin a request.
@@ -1771,7 +1771,7 @@ def _build_groups(facts: Facts) -> List[dict]:
     own root carries a product document (or its name carries a vendor id), and its
     name does not read as a part.
 
-    The measured Vault tree (`/mnt/ceph/3D_models/Vault/
+    The measured Vault tree (`/path/to/library/Vault/
     Vault Archive_18.11.2026/`) witnesses both flags:
 
       Instructions Manual_14.11.26.pdf      <- at the wrapper's own root
@@ -5092,6 +5092,25 @@ def _evidence_canonical(
     return run_canonical
 
 
+def _confirmed_maker_above(
+    qualified: str, library: LibraryVocabulary
+) -> Optional[str]:
+    """The CONFIRMED maker whose folder this path sits inside, or `None`.
+
+    `qualified` is the FULL library-relative path, so a run scoped to a maker's own
+    folder still sees that maker. Only the folders ABOVE the entry count: the maker's
+    own folder is not inside itself. A folder is the maker's when its WHOLE name is the
+    confirmed spelling or an alias of it, never when it merely starts with one, and
+    `maker_display()` answers for confirmed makers only, so a stored suggestion or a
+    rejected name confers nothing. The outermost maker is the one named.
+    """
+    for folder in qualified.split("/")[:-1]:
+        display = library.maker_display(_vendor_key(folder))
+        if display is not None:
+            return display
+    return None
+
+
 def _suggested_entry(
     entry: dict,
     level_path: str,
@@ -5104,6 +5123,7 @@ def _suggested_entry(
     scope: str = "",
     signposts,
     statements: Sequence[dict],
+    library: LibraryVocabulary = EMPTY_VOCABULARY,
 ) -> Optional[dict]:
     """What ONE entry is allowed to witness on the suggestion half, or `None`.
 
@@ -5140,6 +5160,11 @@ def _suggested_entry(
         when `Mf-qfok`'s name-shape relaxation reads its name
         (`_container_name_shape()`).
     (e) documents present -> the tier is `documented`.
+    (f) INSIDE A CONFIRMED MAKER (`_confirmed_maker_above()`): whatever sits in a
+        confirmed maker's folder is that maker's release or a part of one, so it never
+        names a NEW maker, not even with a document behind it. A name that is already
+        a confirmed maker is still a witness of itself. The operator can add a nested
+        maker by hand.
 
     The canonical spelling is `_suggestion_prefix()` (which is `vendor_prefix()` plus
     one leading numeric token stripped), NOT the best run's display: a container
@@ -5264,8 +5289,15 @@ def _suggested_entry(
     run_canonical = canonical
     canonical = _evidence_canonical(name, final_tier, documents, run_canonical)
     whole = canonical != run_canonical
+    key = _vendor_key(canonical) if whole else best["key"]
+    # (f) asked last because it needs the name this entry would propose.
+    if (
+        library.maker_display(key) is None
+        and _confirmed_maker_above(qualified, library) is not None
+    ):
+        return None
     return {
-        "key": _vendor_key(canonical) if whole else best["key"],
+        "key": key,
         "display": canonical if whole else best["display"],
         "canonical": canonical,
         "best": best,
@@ -5286,13 +5318,18 @@ def maker_vocabulary_groups(
     statements: Sequence[dict] = (),
     containers: Optional[Mapping[str, int]] = None,
     scope: str = "",
+    library: LibraryVocabulary = EMPTY_VOCABULARY,
     tunables: PlacementTunables = DEFAULT_TUNABLES,
     signposts: Optional[maker_signposts.Signposts] = None,
 ) -> Dict[str, object]:
     """The per-LEVEL half of `maker_vocabulary()`: everything that reads `levels`.
 
-    One `for level in levels:` pass, and nothing else - no library, no display
-    spelling, no rejection. It returns the ACCUMULATOR a later
+    One `for level in levels:` pass, and nothing else - no display spelling and no
+    rejection. `library` is read by the SUGGESTED half only, for one question: is this
+    entry inside a confirmed maker's folder (`_confirmed_maker_above()`). It has to be
+    asked here because the accumulator keeps at most five places per name. An
+    accumulator that will be re-resolved against several vocabularies must be built
+    without it, which is what `placement_service` does. It returns the ACCUMULATOR a later
     `maker_vocabulary_resolve()` reads, because the two halves can then run at
     different rates: a per-name preview re-RESOLVES against a preview library while
     the tree scan happens once per batch (the split exists so `placement_service`'s
@@ -5359,7 +5396,7 @@ def maker_vocabulary_groups(
                 container_floor=effective.container_min_children,
                 import_area=effective.import_area,
                 scope=scope,
-                signposts=resolved_signposts, statements=statements,
+                signposts=resolved_signposts, statements=statements, library=library,
             )
             if admitted is not None:
                 slot = suggested_here.setdefault(
@@ -5945,7 +5982,8 @@ def maker_vocabulary(
     return maker_vocabulary_resolve(
         maker_vocabulary_groups(
             levels, documented=documented, projects=projects, statements=statements,
-            containers=containers, scope=scope, tunables=tunables, signposts=signposts,
+            containers=containers, scope=scope, library=library, tunables=tunables,
+            signposts=signposts,
         ),
         documented=documented,
         library=library,
@@ -6097,7 +6135,8 @@ def explain_suggestion(
 
     Returned keys: `name`, `folded`, `refusal` (the name-shape verdict),
     `entries` (one block per entry whose windows mention this name, with each window's
-    verdict, the admission tier and the gates' own verdicts), `proposed`, `record`
+    verdict, the admission tier, the gates' own verdicts and `inside_maker`, the
+    confirmed maker whose folder holds the entry, or None), `proposed`, `record`
     (the final suggestion, or None), `rank` (its 1-based position in the ordered
     queue, or None) and `drop_of` (the maker display this name is a DROP of, from the
     `drops` ledger of the `Mf-qvn9` post-pass, or None).
@@ -6150,7 +6189,7 @@ def explain_suggestion(
                 sibling_counts=sibling_counts, containers=container_map,
                 container_floor=effective.container_min_children,
                 import_area=effective.import_area, scope=scope,
-                signposts=resolved, statements=statements,
+                signposts=resolved, statements=statements, library=library,
             )
             entries.append({
                 "entry": entry_path,
@@ -6166,6 +6205,7 @@ def explain_suggestion(
                 "kept": [run["display"] for run in kept],
                 "refused": refused,
                 "witnesses": admitted is not None,
+                "inside_maker": _confirmed_maker_above(qualified, library),
                 "tier": admitted["tier"] if admitted else None,
                 "documents": admitted["documents"] if admitted else [],
             })
