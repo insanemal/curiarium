@@ -9,7 +9,7 @@ python-multipart==0.0.32
 pillow==13.0.0
 # PDF text, document info and link annotations for the proposal engine's facts
 # (Mf-9h0v). Pure Python, no system libraries, so the arm64 image stays buildable.
-pypdf==7.1.1
+pypdf==7.2.0
 # The `.7z` FALLBACK when libarchive/`bsdtar` is absent (bare-metal hosts without
 # Debian's `libarchive-tools`). Primary `.7z`/`.rar` reading is libarchive/bsdtar;
 # py7zr reads 7z and NOT rar, so it never replaces the `.rar` path. LGPL-2.1-or-
