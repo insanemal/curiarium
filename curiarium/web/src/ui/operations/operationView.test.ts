@@ -1159,6 +1159,22 @@ describe("doneLine per workflow", () => {
     );
   });
 
+  it("says when a site withheld the files, instead of counting zero", () => {
+    const operation = makeOperation({
+      workflow: "import-link",
+      steps: [{ ...step("attach-project", "done"), result: { assets: [], gated: true } }],
+    });
+    expect(doneLine("import-link", operation, null)).toContain("did not hand over the files");
+  });
+
+  it("counts what an import stored, not what was asked for", () => {
+    const operation = makeOperation({
+      workflow: "import-zip",
+      steps: [{ ...step("fetch-zip", "done"), result: { assets: [{}, {}], failed: ["a.stl"] } }],
+    });
+    expect(doneLine("import-zip", operation, null)).toBe("Done: imported 2 files, 1 refused.");
+  });
+
   it("reads the import's count from the plan, and says nothing when it has none", () => {
     const plan: OperationPlan = {
       plan_id: "plan-1",

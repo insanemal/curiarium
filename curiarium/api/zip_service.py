@@ -147,6 +147,15 @@ def resolve_zip_folder_id(session: Session, base_folder_id: Optional[str], entry
     return target_id
 
 
+def nothing_imported_detail(failed: List[str]) -> str:
+    """Why a selection that stored no file is a failure, naming the first few."""
+    named = ", ".join(failed[:3]) + (f" and {len(failed) - 3} more" if len(failed) > 3 else "")
+    return (
+        f"Nothing was imported. Refused: {named}. A file is refused when its name is "
+        "already taken in the library, or when it is not a kind that can be imported."
+    )
+
+
 def extract_zip_entries_to_assets(
     zip_path: Path,
     selections: List[str],

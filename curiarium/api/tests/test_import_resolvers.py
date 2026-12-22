@@ -84,6 +84,18 @@ def test_an_obj_is_an_allowed_download_candidate() -> None:
         "and the door is still an allow-list, not a loosened one"
     )
 
+
+def test_a_picture_on_a_model_page_is_never_the_download() -> None:
+    page = (
+        '<img src="/img/part.stl.jpeg"><img src="/img/cover.png">'
+        '<a href="/files/part.stl">model</a>'
+    )
+    base = "https://example.test/thing/1"
+    assert import_resolvers.find_download_url(page, base) == "https://example.test/files/part.stl"
+    only_pictures = page.split("<a ")[0]
+    assert import_resolvers.find_download_url(only_pictures, base) is None
+
+
 def test_a_suffix_never_collects_the_term_of_a_suffix_it_contains() -> None:
     """The boundary, measured on all three prefix pairs (Mf-4yp4).
 

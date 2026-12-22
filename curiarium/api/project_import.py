@@ -346,6 +346,9 @@ def import_into_project(url: str, body: ImportProjectRequest, *, origin: Optiona
 
     if wants_zip:
         assets, failed = _zip_assets(attempt, body, origin)
+        if failed and not assets:
+            # Before the project is created, so a failed import leaves no empty one.
+            raise HTTPException(status_code=409, detail=zip_service.nothing_imported_detail(failed))
     elif attempt.asset is not None:
         assets, failed = [attempt.asset], []
     else:

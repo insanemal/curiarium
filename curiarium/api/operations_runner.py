@@ -1612,6 +1612,9 @@ def _fetch_zip(operation_id: str, step_index: int, args: dict) -> dict:
             except BadZipFile:
                 raise HTTPException(status_code=400, detail="Invalid zip file") from None
             created_folders = sorted(_folder_ids() - folders_before)
+            if failed and not assets:
+                operations_service._remove_created_import_folders(created_folders)
+                raise HTTPException(status_code=409, detail=zip_service.nothing_imported_detail(failed))
         finally:
             tmp_path.unlink(missing_ok=True)
     except HTTPException as error:

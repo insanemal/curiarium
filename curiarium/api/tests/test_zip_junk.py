@@ -309,10 +309,10 @@ def test_an_extensionless_payload_entry_is_reported_not_aborted(tmp_path: Path) 
 # --- AC-3: a junk-only selection is a 200 that writes nothing -------------
 
 
-def test_a_junk_only_selection_runs_and_writes_nothing(
+def test_a_junk_only_selection_fails_and_writes_nothing(
     client: TestClient, isolated_storage: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """The run succeeds and writes nothing: the false state is a failed step."""
+    """An import that stored nothing is not a success, and it says what it refused."""
     storage = isolated_storage
     install_zip_download(monkeypatch, tmp_path / "models.zip", NASTY_ENTRIES)
     headers = auth_header(client)
@@ -320,11 +320,8 @@ def test_a_junk_only_selection_runs_and_writes_nothing(
 
     operation = run_import_zip(client, headers, sorted(NASTY_JUNK))
 
-    assert operation["status"] == "done", operation
-    result = operation["steps"][0]["result"]
-    assert result["assets"] == []
-    assert result["created"] == []
-    assert sorted(result["failed"]) == sorted(NASTY_JUNK)
+    assert operation["status"] == "failed", operation
+    assert "Nothing was imported" in operation["steps"][0]["error"]
     assert state() == before
     assert files_under(storage) == files_before
 
@@ -335,7 +332,7 @@ def test_junk_does_not_count_toward_the_cumulative_cap(
     """The junk members declare 120 bytes; the cap is 60, and only payload counts.
 
     Without `junk` being excluded from `declared_total` the first request is a
-    413; with it, the junk-only request is a 200 while a payload selection over
+    413; with it, the junk-only request fails for storing nothing, while a payload selection over
     the same cap still 413s.
     """
     install_zip_download(monkeypatch, tmp_path / "models.zip", NASTY_ENTRIES)
@@ -343,8 +340,7 @@ def test_junk_does_not_count_toward_the_cumulative_cap(
     monkeypatch.setattr(entry_policy, "IMPORT_ZIP_MAX_BYTES", 60)
 
     junk_only = run_import_zip(client, headers, sorted(NASTY_JUNK))
-    assert junk_only["status"] == "done", junk_only
-    assert junk_only["steps"][0]["result"]["assets"] == []
+    assert "Nothing was imported" in junk_only["steps"][0]["error"]
 
     over_cap = run_import_zip(client, headers, ["part.stl"])
     assert over_cap["status"] == "failed", over_cap

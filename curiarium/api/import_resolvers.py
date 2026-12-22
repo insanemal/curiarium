@@ -18,6 +18,7 @@ from config import (
     IMPORT_TIMEOUT_SECONDS,
     IMPORT_USER_AGENT,
 )
+from extension_policy import IMAGE_SUFFIXES
 from file_utils import is_json_content_type
 from safe_http import safe_urlopen
 from schemas import ImportRequest
@@ -203,8 +204,16 @@ def contains_allowed_ext(url: str) -> bool:
 
 
 def is_allowed_download_candidate(url: str) -> bool:
+    """True when a link found on a page may be the model the page is about.
+
+    A picture never is: model pages are full of them, and taking one (even one named
+    `part.stl.jpeg`) stores the wrong file and reports success. A picture's own URL,
+    given by the user, does not come through here.
+    """
     lower = url.lower()
     ext = os.path.splitext(urlparse(url).path)[1].lower()
+    if ext in IMAGE_SUFFIXES:
+        return False
     if ext:
         if ext in IMPORT_ALLOWED_EXTS:
             return True

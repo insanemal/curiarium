@@ -1277,11 +1277,23 @@ export function doneLine(
       return "Done: the suggestion run finished without a report.";
     }
     case "import-link":
-    case "import-zip":
+    case "import-zip": {
+      // What was stored, from the step's own report. The plan only says what was
+      // asked for, and an import can store fewer files than that.
+      const report = stepResult(operation, "fetch-zip") ?? stepResult(operation, "attach-project");
+      if (report?.gated === true) {
+        return "The site did not hand over the files. The project holds only its details.";
+      }
+      if (report !== null && Array.isArray(report.assets)) {
+        const refused = Array.isArray(report.failed) ? report.failed.length : 0;
+        const tail = refused > 0 ? `, ${refused} refused` : "";
+        return `Done: imported ${fileCount(report.assets.length)}${tail}.`;
+      }
       if (plan !== null && plan.review.members > 0) {
         return `Done: imported ${fileCount(plan.review.members)}.`;
       }
       return "Done: the import finished.";
+    }
     case "enrich":
       return "Done: the source page was read.";
     case "vocabulary-rebuild": {

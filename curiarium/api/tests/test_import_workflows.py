@@ -34,6 +34,7 @@ root, the outbound fetch faked through the documented `main` patch points, auth
 off unless a test is about *who* may start an import.
 """
 
+import io
 import json
 import socket
 from pathlib import Path
@@ -44,6 +45,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 import pytest
 from argon2 import PasswordHasher
 from fastapi.testclient import TestClient
+from PIL import Image
 from sqlmodel import Session, delete, select
 from test_asset_attribution import FakeImportResponse
 
@@ -61,6 +63,7 @@ import main
 import operations_runner
 import operations_service
 import permissions
+import schemas
 import url_utils
 from db import engine
 from migrations import run_migrations
@@ -85,7 +88,7 @@ STL_BYTES = b"solid cube\nendsolid cube\n"
 
 BREAK_GLASS = {"username": "admin", "password": "super-secret"}
 ADMIN_USERNAME = "root"
-ADMIN_PASSWORD = "root-password-1"
+ADMIN_PASSWORD = "kiln-lantern-42"
 CONTRIBUTOR_USERNAME = "contributor"
 CONTRIBUTOR_PASSWORD = "contributor-password-1"
 VIEWER_USERNAME = "viewer"
@@ -251,6 +254,18 @@ def install_link_import_stub(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(main, "normalize_import_url", lambda url: url)
     monkeypatch.setattr(main, "import_asset_from_url", stub)
+
+
+def test_a_link_straight_to_a_picture_still_imports_it(storage: Path) -> None:
+    """Only a picture found ON a page is ignored; one the user links to is what they asked for."""
+    drawn = io.BytesIO()
+    Image.new("RGB", (4, 4)).save(drawn, "PNG")
+    url = "https://example.com/cover.png"
+    asset = import_service.persist_asset_from_response(
+        FakeImportResponse(drawn.getvalue(), "cover.png", "image/png"), url, schemas.ImportRequest(url=url)
+    )
+    assert asset.filename == "cover.png"
+    assert (storage / asset.storage_path).is_file()
 
 
 def write_zip(path: Path, entries: dict) -> Path:
@@ -570,6 +585,31 @@ def test_a_failed_entry_leaves_the_other_entries_attached(
     assert survivor.filename == "part.stl"
     assert survivor.size == len(STL_BYTES)
     assert (Path(storage) / (survivor.storage_path or "")).is_file()
+
+
+@pytest.mark.parametrize("params", [{}, {"project_name": "Sunken Abbey"}])
+def test_an_import_that_stores_nothing_fails_and_leaves_nothing_behind(
+    client: TestClient, storage: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, params: dict
+) -> None:
+    """It used to finish `done`, with an empty project when one was asked for (Mf-u0p6)."""
+    path = tmp_path / "models.zip"
+    install_zip_download(monkeypatch, path, {"LICENSE": b"CC0\n"})
+
+    def attempt(url: str, body) -> import_service.ZipAttempt:
+        write_zip(path, {"LICENSE": b"CC0\n"})
+        return import_service.ZipAttempt(path, "models.zip", "application/zip", None, None)
+
+    monkeypatch.setattr(main, "download_zip_attempt", attempt)
+    with Session(engine) as session:
+        before = set(session.exec(select(Project.id))), set(session.exec(select(Folder.id)))
+
+    row = run_workflow(client, "import-zip", ZIP_URL, entries=["LICENSE"], **params)
+
+    assert row["status"] == "failed", row
+    assert "Nothing was imported. Refused: LICENSE." in json.dumps(row)
+    assert assets_of() == []
+    with Session(engine) as session:
+        assert (set(session.exec(select(Project.id))), set(session.exec(select(Folder.id)))) == before
 
 
 # --- 7/8: the door's sentences survive as step errors ------------------------
