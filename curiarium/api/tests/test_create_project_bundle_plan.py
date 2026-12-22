@@ -42,6 +42,7 @@ import asset_service
 import audit
 import auth
 import bundle_service
+import curator_pass
 import db
 import library_scan
 import main
@@ -331,7 +332,7 @@ def test_an_auto_create_on_a_row_the_engine_would_move_is_refused_at_plan_time(
     assert projects() == []
 
 
-# --- (c) an excluded group stays a row of its own ---------------------------
+# --- (c) an excluded group comes back as a row of its own ---------------------------
 
 
 def test_an_excluded_group_is_named_with_a_reason_and_never_attached(
@@ -500,3 +501,36 @@ def test_a_confirmed_row_owns_no_route_and_no_audit_action_of_its_own(
     assert "create-project" in operations_service.WORKFLOWS
     with Session(engine) as session:
         assert session.exec(select(Operation)).all() == [], "a plan queues nothing"
+
+
+def test_a_left_out_group_returns_after_the_next_pass_and_becomes_a_project(
+    client: TestClient, kit: Path
+) -> None:
+    """Pass, create without the group, pass again, create the group (Mf-cmff).
+
+    The first pass caches the group as part of the bundle, so the second must measure
+    it afresh. Both projects can suggest one name; the review says so before any write.
+    """
+    curator_pass.run_scope()
+    assert bundle_service.bundle_lookup(f"{KEY}/{GROUP}") is None
+
+    bundle = {"shape": "one-project", "exclude_groups": [GROUP]}
+    first = run_plan(client, reviewed(client, {"bundle": bundle, "name": "grip"}))
+    assert create_step(first)["result"]["created"] is True
+    # The create files the folder too, and the group travels with it.
+    root = json.loads(projects()[0].metadata_json)["_bundle"]["key"]
+    group_key = f"{root}/{GROUP}"
+    curator_pass.run_scope()
+
+    rows = {row["key"]: row for row in bundle_service.build_report(limit=100)["bundles"]}
+    assert rows[root]["existing_project_match"] == "marker"
+    assert rows[group_key]["existing_project_id"] is None
+
+    group = {"bundle": {"shape": "one-project"}}
+    clash = plan_of(client, group, target=group_key)
+    assert clash.status_code == 409, clash.text
+    assert clash.json()["detail"] == "a project named 'grip' already exists; choose another name"
+
+    second = run_plan(client, reviewed(client, {**group, "name": "Spare grip"}, target=group_key))
+    assert create_step(second)["result"]["created"] is True
+    assert {project.name for project in projects()} == {"grip", "Spare grip"}

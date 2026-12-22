@@ -83,6 +83,7 @@ from typing import Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 from sqlmodel import Session, func, select
 
+import bundle_drift
 import project_service
 import url_utils
 from models import Asset, Project, ProjectAsset
@@ -515,6 +516,19 @@ def _indexed_marker_match(
     return ExistingProject(min(hits, key=lambda hit: (hit[0], hit[1]))[2], MATCH_MARKER)
 
 
+def _left_out(project: Project, key: Optional[str]) -> bool:
+    """Whether ``project`` was made with the group at ``key`` left out (Mf-cmff).
+
+    Such a project can share the group's source link or name, because its details were
+    read from the whole download, but it is never what the group became.
+    """
+    if not key:
+        return False
+    marker = project_service.bundle_marker_of(project.metadata_json)
+    root = marker.get("key")
+    return isinstance(root, str) and f"{key}/".startswith(bundle_drift.excluded_prefixes(root, marker))
+
+
 def find_existing_project(
     session: Session,
     *,
@@ -590,7 +604,7 @@ def find_existing_project(
         source_hit: Optional[Project] = None
         if source_url:
             source_hit = project_index.by_source_key.get(url_utils.source_key(source_url))
-        if source_hit is not None:
+        if source_hit is not None and not _left_out(source_hit, wanted_key):
             return ExistingProject(source_hit, MATCH_SOURCE_URL)
         by_name = project_index.by_name.get(wanted_name) if wanted_name else None
     else:
@@ -628,9 +642,9 @@ def find_existing_project(
             if by_name is None and wanted_name and project.name.strip().casefold() == wanted_name:
                 by_name = project
         existing = project_service.find_project_by_source(session, source_url)
-        if existing is not None:
+        if existing is not None and not _left_out(existing, wanted_key):
             return ExistingProject(existing, MATCH_SOURCE_URL)
-    if by_name is not None:
+    if by_name is not None and not _left_out(by_name, wanted_key):
         return ExistingProject(by_name, MATCH_NAME)
     wanted = tuple(dict.fromkeys(asset for asset in assets if asset))
     if not wanted:

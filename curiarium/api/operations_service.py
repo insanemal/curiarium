@@ -741,6 +741,7 @@ def _plan_create_project(session: Session, target: str, params: dict) -> Tuple[l
     # of that project.
     name = (params.get("name") or "").strip() or key.rsplit("/", 1)[-1]
     existing = project_create_service.find_existing_project(session, key=key, name=name)
+    _refuse_taken_name(session, existing, name)
 
     members, excluded = _excluded_members(session, key, entries, existing)
 
@@ -810,6 +811,20 @@ def _plan_create_project(session: Session, target: str, params: dict) -> Tuple[l
     return steps, review, [key]
 
 
+def _refuse_taken_name(
+    session: Session, existing: Optional[project_create_service.ExistingProject], name: str
+) -> None:
+    """Refuse at review time a name another project holds.
+
+    A group left out of a project can suggest that project's own name, because both
+    were read from one README. Left to the run, the clash fails after the folder moved.
+    """
+    if existing is None and project_create_service.find_existing_project(session, name=name) is not None:
+        raise HTTPException(
+            status_code=409, detail=f"a project named {name!r} already exists; choose another name"
+        )
+
+
 def _plan_create_project_from_bundle(session: Session, key: str, params: dict) -> Tuple[list, dict, List[str]]:
     """The confirmed-detection-row mode of `create-project`: the click, without its door.
 
@@ -864,6 +879,7 @@ def _plan_create_project_from_bundle(session: Session, key: str, params: dict) -
 
     name = resolution.name or ""
     existing = project_create_service.find_existing_project(session, key=key, name=name)
+    _refuse_taken_name(session, existing, name)
     # Scope B: a bundle create knows its destination before it writes anything, so
     # it MOVES at import time - the move step is part of the reviewed plan, not a
     # second operation the operator has to remember to run afterwards.
@@ -937,7 +953,7 @@ def _plan_create_project_from_bundle(session: Session, key: str, params: dict) -
     excluded = [
         {
             "path": f"{key}/{group_name}",
-            "reason": "excluded by the operator, so it stays a bundle row of its own",
+            "reason": "you left this out, so it comes back to Review as a row of its own",
         }
         for group_name in sorted(resolution.excluded_names)
     ]

@@ -414,6 +414,13 @@ class _Pass:
         self._archives.clear()
         self._load_cache(session)
 
+    @staticmethod
+    def _cached_reading(row: Optional[dict]) -> Optional[str]:
+        try:
+            return json.loads((row or {}).get("decision_json") or "{}").get("reading")
+        except (TypeError, ValueError):
+            return None
+
     # -- directory decisions ----------------------------------------------
     def _decide_directory(
         self, session: Session, *, rel: str, absolute: Path, stat: curator_cache.TreeStat
@@ -423,6 +430,9 @@ class _Pass:
         row = self._cache.get(storage_path)
         status = self._freshness(storage_path, fp)
         self.stats.paths_walked += 1
+        if rel in self._excluded.released and self._cached_reading(row) == bundle_service.REFUSAL_MEMBER_OF_BUNDLE:
+            # The cache still says "part of the project" for a group since left out.
+            status = curator_cache.Freshness.NEVER_MEASURED
 
         if status is curator_cache.Freshness.FRESH:
             self.stats.cache_hits += 1
@@ -460,7 +470,7 @@ class _Pass:
                 else:
                     options, _reasons, _repo = proposal_engine.propose(
                         facts,
-                        self._project_keys,
+                        bundle_service._keys_around(storage_path, self._project_keys),
                         git_timeout=bundle_service.GIT_PROBE_TIMEOUT,
                         tunables=self.tunables,
                     )
@@ -504,7 +514,8 @@ class _Pass:
             self._write_stub(session, storage_path, rel, fp, stat, facts=None, reading=bundle_service.REFUSAL_TRUNCATED, seconds=elapsed)
             return bundle_service.REFUSAL_TRUNCATED, None
         options, _reasons, _repo = proposal_engine.propose(
-            facts, self._project_keys, git_timeout=bundle_service.GIT_PROBE_TIMEOUT,
+            facts, bundle_service._keys_around(storage_path, self._project_keys),
+            git_timeout=bundle_service.GIT_PROBE_TIMEOUT,
             tunables=self.tunables,
         )
         reading = self._reading_of(options)
@@ -872,7 +883,8 @@ class _Pass:
         with Session(engine) as session:
             self._pass_session = session
             self._load_cache(session)
-            # Existing project keys own their subtree: nothing inside one is a
+            # Existing project keys own their subtree: except for a group the
+            # project left out, nothing inside one is a
             # row or a refusal. The KEY itself stays (its own row can report
             # `already-created`); only strict descendants are pruned. A scoped
             # pass INTO a project key has no exclusion, exactly like a scoped
@@ -928,12 +940,20 @@ class _Pass:
             # 1. the directory walk, top-down, exactly the engine's own rule:
             #    a claiming/split reading is a row and descent stops; a leave or
             #    archive-only reading descends.
-            stack: List[str] = [""]
+            #    A group a project left out is visited by name, because descent
+            #    stops at the project's own row.
+            seen: set = set()
+            stack: List[List[str]] = [
+                [rel for rel in self._excluded.released if rel in stat.fingerprints],
+                bundle_service._child_dirs("", stat.dirs),
+            ]
             while stack:
-                parent = stack.pop()
-                for name in sorted(stat.dirs.get(parent, ()), key=lambda item: (item.casefold(), item)):
+                for rel in sorted(stack.pop(), key=lambda item: (item.casefold(), item)):
+                    if rel in seen:
+                        continue
+                    seen.add(rel)
                     self._checkpoint(session)
-                    rel = f"{parent}/{name}" if parent else name
+                    name = bundle_service._basename(rel)
                     if name.startswith(".") or name in proposal_engine.APP_OWNED:
                         continue
                     if bundle_service._strictly_inside_any(rel, self._excluded):
@@ -942,7 +962,7 @@ class _Pass:
                         _qualify(self.scope, rel), self.tunables.import_area
                     ):
                         self._readings[rel] = bundle_service.REFUSAL_IMPORT_AREA
-                        stack.append(rel)
+                        stack.append(bundle_service._child_dirs(rel, stat.dirs))
                         continue
                     reading, candidate = self._decide_directory(
                         session, rel=rel, absolute=absolute_root / rel, stat=stat
@@ -951,7 +971,7 @@ class _Pass:
                         self.stats.exhausted = True
                         break
                     if reading in bundle_service.DESCEND_SHAPES:
-                        stack.append(rel)
+                        stack.append(bundle_service._child_dirs(rel, stat.dirs))
                         continue
                     if candidate is not None:
                         self._rows.append(candidate)

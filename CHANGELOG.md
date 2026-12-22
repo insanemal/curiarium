@@ -12,6 +12,8 @@ first.
 
 - **Makers & Systems stops suggesting things from inside a maker you have confirmed.** They
   are that maker's releases. Run **Rebuild suggestions** once to clear the old ones.
+- **A subfolder you leave out of a new project comes back to Review** (`Mf-cmff`) the next time
+  the Curator runs, and can become a project of its own.
 - A finished library scan no longer offers an Undo that always failed (`Mf-lgfm`).
 - An administrator's password must be at least 12 characters, not a common one, and not
   contain the username (`Mf-mvwf`). Existing passwords keep working. A weak `AUTH_PASSWORD`

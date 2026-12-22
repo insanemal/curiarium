@@ -135,7 +135,7 @@ import json
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path, PurePath
-from typing import AbstractSet, Collection, Dict, FrozenSet, List, Mapping, NamedTuple, Optional, Sequence, Tuple
+from typing import AbstractSet, Collection, Dict, FrozenSet, Iterable, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 from zipfile import BadZipFile
 
 from fastapi import HTTPException
@@ -514,6 +514,10 @@ def _measure_row(root: Path, rel_dir: str, *, scope: str) -> proposal_engine.Fac
     )
 
 
+def _child_dirs(parent: str, dirs_by_parent: Mapping[str, set]) -> List[str]:
+    return [f"{parent}/{name}" if parent else name for name in dirs_by_parent.get(parent, ())]
+
+
 def _directory_rows(
     root: Path,
     dirs_by_parent: Mapping[str, set],
@@ -538,14 +542,21 @@ def _directory_rows(
         import_area = settings_service.get_import_area()
     rows: List[BundleCandidate] = []
     truncated = False
-    stack: List[str] = [""]
+    # Descent stops at a project's own row, so a group it left out is visited by name.
+    released = [_unqualify(scope, key) for key in _released(project_keys)]
+    seen: set = set()
+    stack: List[List[str]] = [
+        [rel_dir for rel_dir in released if rel_dir and rel_dir in folded],
+        _child_dirs("", dirs_by_parent),
+    ]
     while stack:
-        parent = stack.pop()
-        for name in sorted(dirs_by_parent.get(parent, ()), key=lambda item: (item.casefold(), item)):
-            rel_dir = f"{parent}/{name}" if parent else name
+        for rel_dir in sorted(stack.pop(), key=lambda item: (item.casefold(), item)):
+            if rel_dir in seen:
+                continue
+            seen.add(rel_dir)
             if proposal_engine.is_import_area(_qualify(scope, rel_dir), import_area):
                 readings[rel_dir] = REFUSAL_IMPORT_AREA
-                stack.append(rel_dir)
+                stack.append(_child_dirs(rel_dir, dirs_by_parent))
                 continue
             facts = _measure_row(root, rel_dir, scope=scope)
             if facts.truncated:
@@ -557,12 +568,12 @@ def _directory_rows(
                 truncated = True
                 continue
             options, _reasons, _repo = proposal_engine.propose(
-                facts, project_keys, git_timeout=GIT_PROBE_TIMEOUT
+                facts, _keys_around(facts.rel, project_keys), git_timeout=GIT_PROBE_TIMEOUT
             )
             top = options[0] if options else None
             readings[rel_dir] = top.shape if top is not None else REFUSAL_LEAVE
             if top is None or top.shape in DESCEND_SHAPES:
-                stack.append(rel_dir)
+                stack.append(_child_dirs(rel_dir, dirs_by_parent))
                 continue
             rows.append(
                 BundleCandidate(
@@ -718,7 +729,8 @@ def scan_bundles(
     in walk-relative spelling. The walk is PRUNED of every such subtree before any
     pass runs, which is what makes "a path inside an existing project is not a
     detection row" structural rather than a filter applied afterwards: no candidate,
-    no refusal and no duplicate inside a project key can ever be produced. The
+    no refusal and no duplicate inside a project key can ever be produced - except in
+    a group the project left out (``ProjectKeys.released``), which is offered again. The
     project KEY ITSELF is never excluded - ``_strictly_inside_any`` is strict - so
     the row for the project's own directory survives and can still report
     ``already_created``.
@@ -765,13 +777,51 @@ def scan_bundles(
     )
 
 
+class ProjectKeys(frozenset):
+    """Project keys, plus the groups those projects left out (``released``).
+
+    A left-out group sits inside the project's folder but belongs to no project, so
+    it is offered in Review again (Mf-cmff). The nearest answer wins: a group that
+    later becomes a project of its own owns everything inside it.
+    """
+
+    released: FrozenSet[str]
+
+    def __new__(cls, keys: Iterable[str] = (), released: Iterable[str] = ()) -> "ProjectKeys":
+        self = super().__new__(cls, keys)
+        self.released = frozenset(released)
+        return self
+
+
+def _released(keys: AbstractSet[str]) -> FrozenSet[str]:
+    """The left-out groups ``keys`` carries; a plain set carries none."""
+    return getattr(keys, "released", frozenset())
+
+
+def _keys_around(path: str, keys: AbstractSet[str]) -> AbstractSet[str]:
+    """The project keys the engine should see when it reads ``path``.
+
+    Inside a left-out group the surrounding project is hidden, or the engine would
+    suggest adding the group back to the project it was just left out of.
+    """
+    if not _released(keys) or _strictly_inside_any(path, keys):
+        return keys
+    return frozenset(key for key in keys if not path.startswith(f"{key}/"))
+
+
 def _strictly_inside_any(rel_path: str, keys: AbstractSet[str]) -> bool:
-    """Whether ``rel_path`` sits below one of ``keys``, walking its ancestors."""
-    parent = _parent(rel_path)
-    while parent:
-        if parent in keys:
+    """Whether ``rel_path`` sits below one of ``keys``, walking its ancestors.
+
+    A left-out group met before any key ends the walk: nothing owns it.
+    """
+    released = _released(keys)
+    current = rel_path
+    while current:
+        if current in released:
+            return False
+        current = _parent(current)
+        if current and current in keys:
             return True
-        parent = _parent(parent)
     return False
 
 
@@ -1633,21 +1683,25 @@ def _unqualify(scope: str, key: str) -> Optional[str]:
     return None
 
 
-def known_project_keys(session: Session) -> FrozenSet[str]:
+def known_project_keys(session: Session) -> ProjectKeys:
     """Every storage-relative bundle key a Project's marker names.
 
     ``project_service.bundle_marker_of`` is the ONE marker reader - never a second
     JSON parse here - so a bad metadata column means the same thing to the create
     door, the create belt and this guard. This is what makes "a path inside an
     existing project is not a detection row" one predicate instead of a rule per
-    pass: a key with no marker simply contributes nothing.
+    pass: a key with no marker simply contributes nothing. The groups a create left
+    out travel with the keys (``ProjectKeys``), because they are the exception.
     """
     keys = set()
+    released = set()
     for project in session.exec(select(Project)):
-        key = project_service.bundle_marker_of(project.metadata_json).get("key")
+        marker = project_service.bundle_marker_of(project.metadata_json)
+        key = marker.get("key")
         if isinstance(key, str) and key:
             keys.add(key)
-    return frozenset(keys)
+            released.update(prefix.rstrip("/") for prefix in bundle_drift.excluded_prefixes(key, marker))
+    return ProjectKeys(keys, released)
 
 
 def project_walk_roots(
@@ -1693,7 +1747,7 @@ def project_walk_roots(
     return frozenset(roots)
 
 
-def _excluded_keys(scope: str, *, known: Optional[AbstractSet[str]] = None) -> FrozenSet[str]:
+def _excluded_keys(scope: str, *, known: Optional[AbstractSet[str]] = None) -> ProjectKeys:
     """The marker keys under ``scope``, expressed as WALK-relative subtrees.
 
     This is the ONE derivation both doors call - ``build_report`` for the report
@@ -1705,7 +1759,11 @@ def _excluded_keys(scope: str, *, known: Optional[AbstractSet[str]] = None) -> F
     if known is None:
         known = _marker_keys()
     relative = (_unqualify(scope, key) for key in known)
-    return frozenset(key for key in relative if key is not None)
+    released = (_unqualify(scope, key) for key in _released(known))
+    return ProjectKeys(
+        (key for key in relative if key is not None),
+        (key for key in released if key),
+    )
 
 
 def _owned_subtree(rel_dir: str, owned: AbstractSet[str]) -> bool:
@@ -1728,7 +1786,8 @@ def _without_owned_subtrees(
     an existing project is not a detection row" structural: no candidate, no
     refusal and no duplicate group can be produced from it. The project KEY ITSELF
     is never dropped (``_strictly_inside_any`` is strict), which is what keeps its
-    own ``already_created`` row on the report.
+    own ``already_created`` row on the report. A group the create left out is kept
+    too: it belongs to no project, so it is offered again.
 
     The key keeps its own subtree LISTING, folded into its entry, because a row is
     built from a directory's folded subtree (``_subtree``): dropping the children
@@ -1752,9 +1811,17 @@ def _without_owned_subtrees(
                 (rel_path, size)
                 for rel_path, size in folded.get(rel_dir, ())
                 if _suffix(rel_path) not in proposal_engine.ARCHIVE_EXTS
+                # A left-out group keeps its own entry, and `_subtree` folds that in.
+                and _owned_subtree(f"{rel_dir}/{rel_path}", owned)
             ]
             continue
         kept_files[rel_dir] = list(files)
+    for group in _released(owned):
+        # Folding climbs one directory at a time, so the way up must exist.
+        parent = _parent(group)
+        while group in kept_files and parent and parent not in kept_files:
+            kept_files[parent] = []
+            parent = _parent(parent)
     kept_parents: Dict[str, set] = {}
     for parent, children in dirs_by_parent.items():
         if _owned_subtree(parent, owned):
@@ -2430,7 +2497,7 @@ def _archive_twin_verified(root: Path, candidate: BundleCandidate) -> bool:
     return twin_verified(root / archive_path, candidate.files)
 
 
-def _marker_keys() -> FrozenSet[str]:
+def _marker_keys() -> ProjectKeys:
     """Every storage-relative bundle key a Project's marker names, one query.
 
     The ONE read both report doors start from: ``_excluded_keys`` turns it into
@@ -2521,7 +2588,7 @@ def _live_target_candidate(key: str, cached: BundleCandidate) -> BundleCandidate
             setattr(facts, attribute, getattr(cached_facts, attribute))
     _library, tunables = vocabulary_service.current()
     options, _reasons, _repo = proposal_engine.propose(
-        facts, frozenset(_marker_keys()), git_timeout=GIT_PROBE_TIMEOUT,
+        facts, _keys_around(key, _marker_keys()), git_timeout=GIT_PROBE_TIMEOUT,
         tunables=tunables,
     )
     return replace(cached, facts=facts, options=tuple(options), files=_folded_files(key))

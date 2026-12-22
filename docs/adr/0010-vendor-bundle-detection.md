@@ -74,6 +74,12 @@ every other pass; it mints no refusal vocabulary, no row any other rule offered
 is rewritten, and the low/name-derived rule absorbs only what its own shape
 generalises - the full reasoning and the measurement are Decision 23).
 
+**Amended:** 2026-12-23 - ticket `Mf-cmff` (owner's decision: a group left out of a create
+returns to Review as a row of its own, as Decision 24 first said and Decision 31 undid.
+Everything else inside a project's folder still never becomes a row. The project's
+`_bundle` marker is the one record of what was left out; `bundle_service.ProjectKeys`
+carries it to the live scan and the Curator pass. The rule-set stamp does not move.)
+
 **Extended:** 2026-11-05 - ticket `Mf-ao6r` (the create path of a compound row -
 an excluded group is an ATTACH decision, the group is re-offered from the created
 project's own marker, and the detection rule and its stamp are untouched).

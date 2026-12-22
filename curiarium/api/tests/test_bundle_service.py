@@ -5086,52 +5086,67 @@ def test_excluding_the_foreign_group_creates_one_project_of_its_own_27(
     after = row_for(detect(client, headers, limit=1000), f"import/{XBOX}")
     for field in ("model_count", "assets_total", "status"):
         assert after[field] == before[field], field
-    # The excluded group sits INSIDE the created project's key, so it is no longer
-    # a detection row (Mf-z643). The row itself is still the engine's reading of
+    # The excluded group has its own row again (Mf-cmff) and owns its models there, so
+    # this row's cover is now one of its own. The row itself is still the engine's reading of
     # the same disk, and the two shapes a create can choose are still offered.
     assert after["groups"] == before["groups"]
     assert after["detector"] == "engine:split-top-folders"
     assert "one-project" in [match["shape"] for match in after["matches"]]
-    assert after["cover"]["asset_id"] == before["cover"]["asset_id"]
+    assert after["cover"]["asset_id"] == marker["cover"]["asset_id"]
 
 
-def test_the_excluded_group_is_inside_the_project_key_and_is_not_a_row(
+def test_a_left_out_group_comes_back_as_a_row_and_can_become_a_project(
     client: TestClient, isolated_storage: Path
 ) -> None:
-    """A descendant of a created project is not a detection row, at either scope.
+    """A group unticked at create time returns to Review (Mf-cmff).
 
-    This used to be the C2 re-offer witness: the excluded group came back as a
-    row of its own. Mf-z643 makes the exclusion a CREATE-time decision only - once
-    `import/xbox360_shell` is a project key, everything inside it stops being a
-    row, and the marker is the one record of what was excluded. The report must
-    name the mount nowhere: not as a row, not in the ledger, at either scope.
+    Detection runs BEFORE the create too, so the cache already says the group is part
+    of the bundle: the next pass must not trust that answer.
     """
     write_xbox360(isolated_storage)
     insert_folder_row(XBOX, f"import/{XBOX}")
     insert_folder_row(XBOX_GROUP, mount_key())
     scan()
     headers = auth_header(client)
+    before = detect(client, headers, limit=1000)
+    assert {row["key"] for row in before["bundles"]} == {f"import/{XBOX}"}
     assert create_for_exclusion(client, headers, [XBOX_GROUP])["created"] == 1
 
     report = detect(client, headers, limit=1000)
 
-    keys = {row["key"] for row in report["bundles"]}
-    assert keys == {f"import/{XBOX}"}
-    row = row_for(report, f"import/{XBOX}")
-    assert row["detector"] == "engine:split-top-folders"
-    assert row["existing_project_match"] == "marker"
+    assert {row["key"] for row in report["bundles"]} == {f"import/{XBOX}", mount_key()}
+    parent = row_for(report, f"import/{XBOX}")
+    assert parent["existing_project_match"] == "marker"
+    assert parent["model_count"] == row_for(before, f"import/{XBOX}")["model_count"]
+    group = row_for(report, mount_key())
+    assert group["existing_project_id"] is None, group["existing_project_match"]
+    assert group["model_count"] == XBOX_GROUP_MODELS
+    assert group["matches"][0]["shape"] == "one-project", "never 'add it back to the project it left'"
     assert mount_key() not in refusal_ledger(report)
 
-    walked = bundle_service.scan_bundles(isolated_storage, excluded_keys={"import/xbox360_shell"})
-    assert [(item.rel_path, item.rule) for item in walked.refusals] == [("import", "container-rule")]
-    assert mount_key() not in {candidate.key for candidate in walked.candidates}
+    known = bundle_service._marker_keys()
+    live = bundle_service.scan_bundles(isolated_storage, excluded_keys=known, project_keys=known)
+    counts = {candidate.key: len(candidate.files) for candidate in live.candidates}
+    assert set(counts) == {f"import/{XBOX}", mount_key()}
+    unpruned = bundle_service.scan_bundles(isolated_storage).by_key[f"import/{XBOX}"]
+    assert counts[f"import/{XBOX}"] == len(unpruned.files), "the group is counted once"
 
-    assert report["counts"]["total"] == 1
-    scoped = detect(client, headers, path="import", limit=1000)
-    assert scoped["counts"]["total"] == 1
-    scoped_keys = {row["key"] for row in scoped["bundles"]}
-    assert scoped_keys == {f"import/{XBOX}"}
-    assert mount_key() not in {item["rel_path"] for item in scoped["refused"]}
+    made = create(client, headers, [{"key": mount_key(), "shape": "one-project", "name": "Tablet mount"}])
+    assert made["created"] == 1
+    again = detect(client, headers, limit=1000)
+    assert {row["key"] for row in again["bundles"]} == {f"import/{XBOX}", mount_key()}
+    assert all(row["existing_project_match"] == "marker" for row in again["bundles"])
+
+
+def test_only_the_left_out_group_is_released_and_the_nearest_answer_wins() -> None:
+    keys = bundle_service.ProjectKeys({"P", "P/Out/Own"}, {"P/Out", "P/Deep/Out"})
+    inside = bundle_service._strictly_inside_any
+    assert inside("P/Kept", keys) and inside("P/Kept/x", keys) and inside("P/Deep", keys)
+    assert not inside("P/Out", keys) and not inside("P/Out/x", keys) and not inside("P/Deep/Out/x", keys)
+    assert not inside("P/Out/Own", keys)
+    assert inside("P/Out/Own/x", keys), "a group made into a project owns its insides"
+    assert bundle_service._keys_around("P/Out", keys) == {"P/Out/Own"}
+    assert bundle_service._keys_around("P/Kept", keys) == keys
 
 
 def test_no_directory_is_both_a_row_and_a_refusal(client: TestClient, isolated_storage: Path) -> None:
@@ -5176,16 +5191,10 @@ def model_asset_ids(rel_dir: str) -> List[str]:
         ]
 
 
-def test_a_created_project_key_is_not_re_offered_as_a_descendant(
+def test_a_left_out_group_survives_a_missing_folder_record(
     client: TestClient, isolated_storage: Path
 ) -> None:
-    """Deleting the mount's Folder changes nothing: the mount is not a row at all.
-
-    The former C2 re-offer needed the marker to offer the group again, and the
-    folder check then decided whether it was creatable. Under Mf-z643 the group is
-    INSIDE the project key, so it is pruned before any pass and never a row - a
-    create of it answers ``unknown bundle`` whatever the folder table says.
-    """
+    """The project's own marker brings the group back, not the folder table."""
     write_xbox360(isolated_storage)
     insert_folder_row(XBOX, f"import/{XBOX}")
     scan()
@@ -5198,14 +5207,8 @@ def test_a_created_project_key_is_not_re_offered_as_a_descendant(
         session.commit()
 
     report = detect(client, headers, limit=1000)
-    assert [row["key"] for row in report["bundles"]] == [f"import/{XBOX}"]
+    assert {row["key"] for row in report["bundles"]} == {f"import/{XBOX}", mount_key()}
     assert row_for(report, f"import/{XBOX}")["existing_project_match"] == "marker"
-
-    blocked = create(client, headers, [{"key": mount_key()}])
-    assert blocked["blocked"] == 0
-    assert blocked["failed"] == 1
-    assert blocked["results"][0]["reason"] == "unknown bundle"
-    assert table_counts()["projects"] == 1
 
 
 def test_a_second_create_of_a_grouped_row_is_already_created(
@@ -5260,48 +5263,34 @@ def test_a_second_create_of_a_grouped_row_is_already_created(
     assert retry["results"][0]["reason"] == "already_created"
 
 
-def test_a_second_create_of_the_split_group_is_unknown_bundle(
+def test_a_second_create_of_the_left_out_group_is_already_created(
     client: TestClient, isolated_storage: Path
 ) -> None:
-    """A descendant of a project key is never a row, so it can never be created.
-
-    This used to witness the split row's idempotency. Since Mf-z643 the mount sits
-    inside the created project's key and is pruned before any pass, so both the
-    first and the second create answer ``unknown bundle`` and only the grouped
-    project exists.
-    """
     write_xbox360(isolated_storage)
     insert_folder_row(XBOX, f"import/{XBOX}")
     insert_folder_row(XBOX_GROUP, mount_key())
     scan()
     headers = auth_header(client)
     assert create_for_exclusion(client, headers, [XBOX_GROUP])["created"] == 1
-    split = create(client, headers, [{"key": mount_key()}])
-    assert split["failed"] == 1
-    assert split["results"][0]["reason"] == "unknown bundle"
 
-    second = create(client, headers, [{"key": mount_key()}])
+    clash = create(client, headers, [{"key": mount_key()}])
+    assert clash["results"][0]["reason"] == "project name already exists", "both read one README title"
+    first = create(client, headers, [{"key": mount_key(), "name": "Tablet mount"}])
+    second = create(client, headers, [{"key": mount_key(), "name": "Tablet mount"}])
 
-    assert second["failed"] == 1
-    assert second["results"][0]["reason"] == "unknown bundle"
-
-    report = detect(client, headers, limit=1000)
-    assert [row["key"] for row in report["bundles"]] == [f"import/{XBOX}"]
-    assert all(row["existing_project_id"] for row in report["bundles"])
-    assert report["counts"]["already_created"] == 1
-    assert table_counts()["projects"] == 1
+    assert (first["created"], first["failed"]) == (1, 0)
+    assert (second["created"], second["failed"]) == (0, 0)
+    assert second["results"][0]["reason"] == "already_created"
+    assert project_storage_paths(first["results"][0]["project_id"]) >= {
+        f"{mount_key()}/bracket-{index}.stl" for index in range(XBOX_GROUP_MODELS)
+    }
+    assert table_counts()["projects"] == 2
 
 
 def test_a_hand_made_project_over_the_mount_files_is_never_contradicted(
     client: TestClient, isolated_storage: Path
 ) -> None:
-    """A descendant of a project key has no row, so no identity question is asked.
-
-    The former witness reported the hand-made mount project as an ``assets`` hit on
-    the re-offered mount row. Mf-z643 prunes everything inside the created project
-    key, so the mount has no row to carry that identity - and the report never
-    contradicts the project it cannot see: it simply names the mount nowhere.
-    """
+    """A hand-made project over the left-out group's files is what that group became."""
     write_xbox360(isolated_storage)
     insert_folder_row(XBOX, f"import/{XBOX}")
     scan()
@@ -5314,8 +5303,9 @@ def test_a_hand_made_project_over_the_mount_files_is_never_contradicted(
 
     report = detect(client, headers, limit=1000)
 
-    assert [row["key"] for row in report["bundles"]] == [f"import/{XBOX}"]
-    assert mount_key() not in {row["key"] for row in report["bundles"]}
+    group = row_for(report, mount_key())
+    assert group["existing_project_id"] == hand_made.id
+    assert group["existing_project_match"] == "assets"
     assert project_storage_paths(hand_made.id) == {
         f"{mount_key()}/bracket-{index}.stl" for index in range(XBOX_GROUP_MODELS)
     }
@@ -5593,16 +5583,10 @@ def test_the_three_exclusion_refusals(client: TestClient, isolated_storage: Path
     }
 
 
-def test_a_split_sent_with_its_parent_in_one_request_fails_on_the_second_item(
+def test_a_split_sent_with_its_parent_creates_both(
     client: TestClient, isolated_storage: Path
 ) -> None:
-    """One request cannot both record an exclusion and create from it.
-
-    The report is recomputed once, before any item runs, so the mount is not a row
-    when the second item is looked up: ``unknown bundle``. The NEXT read does not
-    offer it either - it is inside the created project's key and descendant paths
-    are not detection rows (Mf-z643) - so the answer is stable rather than a race.
-    """
+    """Leaving a group out and making it a project of its own can follow each other."""
     write_xbox360(isolated_storage)
     insert_folder_row(XBOX, f"import/{XBOX}")
     insert_folder_row(XBOX_GROUP, mount_key())
@@ -5614,17 +5598,14 @@ def test_a_split_sent_with_its_parent_in_one_request_fails_on_the_second_item(
         headers,
         [
             {"key": f"import/{XBOX}", "shape": "one-project", "exclude_groups": [XBOX_GROUP]},
-            {"key": mount_key()},
+            {"key": mount_key(), "name": "Tablet mount"},
         ],
     )
 
-    assert created["created"] == 1
-    assert created["failed"] == 1
-    assert created["results"][0]["status"] == "created"
-    assert created["results"][1]["reason"] == "unknown bundle"
-
-    assert row_for(detect(client, headers, limit=1000), f"import/{XBOX}")["existing_project_match"] == "marker"
-    assert mount_key() not in {row["key"] for row in detect(client, headers, limit=1000)["bundles"]}
+    assert (created["created"], created["failed"]) == (2, 0)
+    rows = detect(client, headers, limit=1000)["bundles"]
+    assert {row["key"] for row in rows} == {f"import/{XBOX}", mount_key()}
+    assert {row["existing_project_match"] for row in rows} == {"marker"}
 
 
 def test_the_create_audit_records_the_excluded_groups(client: TestClient, isolated_storage: Path) -> None:
@@ -7026,14 +7007,7 @@ def test_a_zip_key_cannot_answer_the_creatable_predicate_from_disk(
 def test_an_excluded_group_row_and_its_compound_parent_are_mutually_inert(
     client: TestClient, isolated_storage: Path
 ) -> None:
-    """A row is not cancelled by the subtree of the group it excluded.
-
-    The former witness re-offered the excluded group as a row and proved the two rows
-    were inert to one another. Mf-z643 prunes everything inside the created project
-    key, so the group has no row at all - but the half that MATTERED is still
-    asserted: the row is not cancelled by the (pruned) group it excluded,
-    and no create can resurrect the group as a second project.
-    """
+    """The project's row and the row of the group it left out do not affect each other."""
     write_xbox360(isolated_storage)
     insert_folder_row(XBOX, f"import/{XBOX}")
     insert_folder_row(XBOX_GROUP, mount_key())
@@ -7049,14 +7023,12 @@ def test_an_excluded_group_row_and_its_compound_parent_are_mutually_inert(
     assert (compound["status"], compound["blocked_reason"]) == ("ready", None), (
         "the parent is not cancelled by the group it excluded"
     )
-    assert mount_key() not in {row["key"] for row in report["bundles"]}
+    group = row_for(report, mount_key())
+    assert (group["status"], group["existing_project_id"]) == ("ready", None)
 
     created = create(client, headers, [{"key": mount_key(), "name": "the excluded mount"}])
 
-    assert (created["created"], created["blocked"], created["failed"]) == (0, 0, 1), (
-        "the group is inside the project key, so it is not a row and not creatable"
-    )
-    assert created["results"][0]["reason"] == "unknown bundle"
+    assert (created["created"], created["blocked"], created["failed"]) == (1, 0, 0)
 
 
 def test_no_blocked_reason_outside_the_published_vocabulary(
