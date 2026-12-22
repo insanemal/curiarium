@@ -5,9 +5,9 @@ version-independent, but the two Cosmos behaviours this guide depends on most �
 `environment` — are **unverified** and labelled as such. The claims caveat below applies to every Cosmos version,
 which is why it is stated as a mechanism rather than a version note.
 
-The template this guide walks through is [`curiarium/deploy/cosmos/compose.json`](../../deploy/cosmos/compose.json).
+The template this guide walks through is [`curiarium/deploy/cosmos/compose.json`](../../curiarium/deploy/cosmos/compose.json).
 The contract it satisfies — placeholders only, the env table, the two persistent volumes, the one routed port, a
-verification that ends in something observable — is [`curiarium/deploy/README.md`](../../deploy/README.md).
+verification that ends in something observable — is [`curiarium/deploy/README.md`](../../curiarium/deploy/README.md).
 TrueNAS is the sibling example, and reads the same way: [truenas.md](truenas.md).
 
 ## Prerequisites
@@ -166,7 +166,7 @@ do not drift.
 
 Every value in the template is a JSON string: `"1"`, `"false"`, `"<PUBLIC_URL>"` and `""` are quoted, and a bare
 `true` or a bare `8000` is not valid here. Delete a row to take the image's built-in default — the shared table in
-[`../../deploy/README.md`](../../deploy/README.md) gives the default and the meaning for every key.
+[`../../deploy/README.md`](../../curiarium/deploy/README.md) gives the default and the meaning for every key.
 
 The rows that decide whether the deployment works at all:
 
@@ -178,7 +178,7 @@ The rows that decide whether the deployment works at all:
 | `<PUBLIC_URL>` | The origin you browse to: scheme and host, no path, no trailing slash, `https://curiarium.example.com`-style. The web container derives its API base URL from it, and the OIDC redirect URI is derived from it. |
 | `<AUTH_SECRET>` | A fresh 32-byte hex string, `openssl rand -hex 32`-generated. Never a phrase, never reused from another deployment. |
 | `<AUTH_MODE>` | `local` for password login only (SSO refused), `both` when SSO is on and local login must survive, `oidc` to refuse local passwords. `auto`, the default, is the legacy rule — auth is on iff the credential pair is set — and it does not refuse SSO: with `OIDC_ENABLED` on, SSO works under `auto`. |
-| `<AUTH_USERNAME>`, `<AUTH_PASSWORD>` | A break-glass local account. Delete `AUTH_PASSWORD` once a real administrator exists; the API refuses to boot while it is still the published sample value. |
+| `<AUTH_USERNAME>`, `<AUTH_PASSWORD>` | A break-glass local account. Choose a strong password and leave it set, even after a real administrator exists: a missing value falls back to the published sample, and the API refuses to start on that. |
 | `<AUTH_FIRST_RUN_SETUP>` | `1` for the first administrator (step 6), then `0` and restart. |
 | `<AUTH_ALLOW_INSECURE_DEFAULTS>` | `0`. |
 | `<AUTH_ACCESS_TOKEN_TTL>`, `<AUTH_REFRESH_TTL_SECONDS>` | `900` and `2592000`. |
@@ -239,8 +239,8 @@ locally, with a password.
 1. Set `AUTH_FIRST_RUN_SETUP` to `1`, save, and restart the application.
 2. Open `<PUBLIC_URL>` in a browser. The one-time setup is offered; pick a strong password there, because the
    server enforces its own policy.
-3. Set `AUTH_FIRST_RUN_SETUP` back to `0`, save, and restart. Delete `AUTH_PASSWORD` from the template at the same
-   time if the account is no longer needed as a break-glass login.
+3. Set `AUTH_FIRST_RUN_SETUP` back to `0`, save, and restart. Leave `AUTH_PASSWORD` set to
+   something strong: a missing value falls back to the published sample and the API will not start.
 
 While the window is open, anyone who can reach the API can create that administrator: there is no credential to
 present, because none exists yet. Finish in one session, on a trusted network. The window closes itself at the
@@ -250,7 +250,7 @@ log keeps telling you to unset it. Do not rely on the route gate from step 4 to 
 ## Verify
 
 Step 7, and the only step that ends in something you can read off the screen instead of "it should work". The
-generic pattern is in [`../../deploy/README.md`](../../deploy/README.md#verifying-a-deployment); the commands below
+generic pattern is in [`../../deploy/README.md`](../../curiarium/deploy/README.md#verifying-a-deployment); the commands below
 are that pattern with this target's addresses.
 
 Both services show as running in the application view, and neither is restarting.
@@ -258,7 +258,7 @@ Both services show as running in the application view, and neither is restarting
 The web container answers. Run this from another machine, not the host:
 
 ```bash
-curl -sI https://<PUBLIC_URL>/ | head -n 1
+curl -s -o /dev/null -w '%{http_code}\n' https://<PUBLIC_URL>/
 ```
 
 The first line is `HTTP/1.1 200 OK` (or `HTTP/2 200`). A `502` means the web container is up and its upstream is
@@ -267,7 +267,7 @@ not.
 The API is reachable **through** the web container:
 
 ```bash
-curl -sI https://<PUBLIC_URL>/api/storage/capabilities | head -n 1
+curl -s -o /dev/null -w '%{http_code}\n' https://<PUBLIC_URL>/api/storage/capabilities
 ```
 
 `HTTP/1.1 401 Unauthorized` is the expected answer with a Cosmos route that has authentication enabled, and it is

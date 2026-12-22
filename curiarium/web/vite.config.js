@@ -84,7 +84,7 @@ export default defineConfig({
     // build it replaced), so the limit is already exceeded and the warning is
     // expected until the entry is split. Three.js and the settings page are
     // dynamic imports, so they are not part of it. See
-    // curiarium/docs/DEVELOPMENT.md for the full list of accepted warnings.
+    // docs/DEVELOPMENT.md for the full list of accepted warnings.
     chunkSizeWarningLimit: 600,
     rolldownOptions: {
       onwarn(warning, defaultHandler) {

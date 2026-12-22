@@ -598,7 +598,7 @@ failing, and `GET /audit` answers 200 in that mode like every other route
 or hash reaches `actor`, `target` or `detail`: `login.succeeded` records the
 username, the login kind and the client IP, and nothing from the request body.
 The do-not-log list is
-`curiarium/docs/Curiarium_v5.1_Security_Analysis.md` section 9 ("Audit
+`docs/Curiarium_v5.1_Security_Analysis.md` section 9 ("Audit
 Logging"): passwords, JWTs, session cookies, MakerWorld cookies, Thingiverse
 cookies, MFA secrets, recovery codes.
 

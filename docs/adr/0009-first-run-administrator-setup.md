@@ -6,6 +6,11 @@
 
 **Implementation:** ticket `Mf-lyj2`.
 
+
+**Amended 2026-12-23:** the 12-character policy now covers every administrator password set
+in the app, not only the first one. It lives in `password_policy.py`. Making an existing
+user an administrator does not re-check their password, because only its hash is stored.
+
 ## Context
 
 A fresh Curiarium had no supported way to create its first administrator from the

@@ -43,7 +43,7 @@ per commit — it builds container images and takes minutes.
 Three rules that will otherwise bite you:
 
 - **Migrations are append-only and immutable.** Add a new numbered migration; never edit a
-  landed one (`curiarium/api/migrations.py`, ADR [0002](curiarium/docs/adr/0002-versioned-sqlite-migrations.md)).
+  landed one (`curiarium/api/migrations.py`, ADR [0002](docs/adr/0002-versioned-sqlite-migrations.md)).
 - **`main.py` stays wiring only.** New endpoints live in a router.
 - **Tests that touch destructive paths use temporary directories.** Never a real mount, never
   a real library.
@@ -61,18 +61,18 @@ Three rules that will otherwise bite you:
 
 ## Documentation
 
-Documentation has two roots, split by purpose. Put a document where it belongs rather than
-where it is convenient:
+All documentation lives in `docs/`:
 
 | Location | What belongs there |
 |---|---|
-| `docs/` | Contracts and process: `PERMISSIONS.md`, `AUDIT.md`, `TICKET_WORKFLOW.md` |
-| `curiarium/docs/` | The product: runbook, configuration, reverse proxy, development, `adr/` |
-| `curiarium/docs/archive/` | Historical writing from the pre-fork era — **never edited** |
+| `docs/` | What the product is and how it works now, starting with `DIRECTION.md` |
+| `docs/design/` | Designs that are proposed or being built. Each says which on its first line |
+| `docs/adr/` | Decisions and the reasons for them |
+| `docs/guides/` | Step-by-step installs |
+| `.plans/` | Working notes. **Not in git.** Finished ones go in `.plans/archive/` |
 
-Every product document must be listed in [curiarium/docs/README.md](curiarium/docs/README.md),
-in the correct table. That index is how a reader tells authoritative current documentation
-from archaeology.
+Every product document must be listed in [docs/README.md](docs/README.md),
+in the correct table.
 
 If behaviour changes, the document that claims the behaviour changes in the same commit.
 Facts that have historically drifted here: product version, schema version, route counts,
@@ -82,12 +82,12 @@ request.
 ### Architecture decision records
 
 An ADR is required for a decision someone would otherwise relitigate: storage layout,
-authentication, migration strategy, threat models. They live in `curiarium/docs/adr/` and
-are numbered sequentially (`0009-…` is next). Use the same four headings as the existing
+authentication, migration strategy, threat models. They live in `docs/adr/` and
+are numbered sequentially (`0021-…` is next). Use the same four headings as the existing
 ones, all of them:
 
 ```markdown
-# 0009. The decision in one line
+# 0021. The decision in one line
 
 ## Context
 ## Decision
@@ -115,11 +115,12 @@ hand-editing files in `docs/brand/`.
 |---|---|
 | [AGENTS.md](AGENTS.md) | Repository map, commands and the guardrails that have actually bitten us |
 | [docs/TICKET_WORKFLOW.md](docs/TICKET_WORKFLOW.md) | How work is planned, gated and landed |
-| [curiarium/docs/README.md](curiarium/docs/README.md) | The documentation index: what is current, what is historical |
-| [curiarium/docs/DEVELOPMENT.md](curiarium/docs/DEVELOPMENT.md) | Toolchains, local workflow, migration rules |
-| [curiarium/docs/ARCHITECTURE_RUNBOOK.md](curiarium/docs/ARCHITECTURE_RUNBOOK.md) | How the system fits together, failure modes, recovery |
-| [curiarium/docs/THE_CURATOR.md](curiarium/docs/THE_CURATOR.md) | The feature page: how a loose vault becomes a catalogue, and the evidence behind every proposal |
-| [curiarium/docs/STAFF.md](curiarium/docs/STAFF.md) | The six staff members, each mapped to the code that already does the job |
+| [docs/README.md](docs/README.md) | The documentation index |
+| [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Toolchains, local workflow, migration rules |
+| [docs/DIRECTION.md](docs/DIRECTION.md) | What the project is for: the page every change is judged against |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the system fits together |
+| [docs/THE_CURATOR.md](docs/THE_CURATOR.md) | The feature page: how a loose vault becomes a catalogue, and the evidence behind every proposal |
+| [docs/STAFF.md](docs/STAFF.md) | The six staff members, each mapped to the code that already does the job |
 | [docs/PERMISSIONS.md](docs/PERMISSIONS.md) · [docs/AUDIT.md](docs/AUDIT.md) | The role matrix and the audit ledger |
 
 ## Licence

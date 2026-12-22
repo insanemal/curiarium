@@ -200,7 +200,7 @@ that guarantee. `api/Dockerfile` runs uvicorn with `--no-access-log`, and
 through the live proxy, then stops the API and sends the same query shape again,
 failing if the canary, `?token=` or `?sig=` appears in any container log. The
 design, its residual risks and its rollback are in
-[ADR 0005](../curiarium/docs/adr/0005-file-grant-urls.md).
+[ADR 0005](adr/0005-file-grant-urls.md).
 
 ### OIDC / external identity (Mf-4c24)
 
@@ -255,7 +255,7 @@ becomes a permission:
 
 The flow, the claim policy, the threat model and the in-process-store limitation
 are in
-[ADR 0006](../curiarium/docs/adr/0006-oidc-sso-flow-and-role-policy.md).
+[ADR 0006](adr/0006-oidc-sso-flow-and-role-policy.md).
 
 ## The route matrix
 
@@ -815,7 +815,7 @@ mode, not of the `AUTH_USERNAME`/`AUTH_PASSWORD` pair.
   working immediately. The four file routes additionally accept a `?sig=` grant
   (see "File grants" above). Session lifecycle (rotation, the 60-second grace
   window and refresh replay) is described in
-  [ADR 0007](../curiarium/docs/adr/0007-session-lifecycle-and-refresh-replay.md).
+  [ADR 0007](adr/0007-session-lifecycle-and-refresh-replay.md).
 * **Break-glass admin**: the env credentials authenticate as the `admin` role -
   but only while the users table is **empty** and only when `AUTH_USERNAME` and
   `AUTH_PASSWORD` are genuinely set (a blank pair is never a login, in any
@@ -843,7 +843,7 @@ Two-factor is TOTP (RFC 6238: HMAC-SHA1, six digits, thirty-second steps) and it
 is self-service: every `/mfa*` route is READ, because it acts on the caller's own
 account exactly like `/me/sessions`, while the admin-wide policy is one ADMIN
 route. The design and its threat model are in
-[ADR 0008](../curiarium/docs/adr/0008-mfa-totp-enrolment.md).
+[ADR 0008](adr/0008-mfa-totp-enrolment.md).
 
 **The policy.** `mfa_require_admin` is an appconfig setting, `false` by default,
 and `POST /settings/mfa` (`{"require_admin": true|false}`) is the only way to
@@ -1164,4 +1164,4 @@ one nullable column to `sessions` (`mfa_verified_at`, the per-session proof the
 admin policy reads), and a `mfa_recovery_codes` table with a unique
 `(user_id, code_hmac)` index. Every object is `IF NOT EXISTS`/`_add_column`
 guarded, so re-applying 012 is harmless. The schema and the reasoning are in
-[ADR 0008](../curiarium/docs/adr/0008-mfa-totp-enrolment.md).
+[ADR 0008](adr/0008-mfa-totp-enrolment.md).

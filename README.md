@@ -15,23 +15,64 @@
 
 ---
 
-Curiarium is built as a place, and a place is staffed. A Registrar notices what is on
-the shelf and what has gone missing. A Porter brings things in without moving them. An
-Archivist keeps a restorable copy before anything is destroyed, a Conservator makes the
-previews, and an Auditor writes everything down. And **The Curator** reads the shelf,
-works out which files belong together, and asks before it changes a thing — so a folder
-of odd names becomes a library you can search.
+**Curiarium makes a huge library of STLs manageable by one person.**
 
-It is a private home for a 3D-printing library, built for one household — a few people
-sharing a printer or two — rather than for publishing.
+If you collect 3D-print files, you know how it ends: years of downloads, bundles and
+archives in a folder full of folders with odd names. You know you have the model. You
+can't find it, and nobody is going to type in metadata for tens of thousands of files.
+
+Curiarium does most of that work for you. Point it at the mess and it reads the names,
+the folder structure and the documents, works out what belongs together and who made it,
+and proposes a tidy-up. **You approve it, and only then does anything move.**
 
 ![The library grid in the default purple theme: a sidebar with the five destinations and a folder tree of maker drops, and a main area showing all 82 files as cards — rendered images and in-browser STL previews, each with name, kind and size.](docs/images/ui/library-grid.png)
 
-The grid above is the library's front door: every file in every folder, with the folder
-tree beside it. Every screenshot on this page is a throwaway instance over an
-invented fixture library — the makers, models and renders were made up for it. Looking
-for one particular document? Every one is listed in the
-[documentation map](#documentation-map).
+*Every screenshot here shows an invented library.*
+
+- **Find things again:** search your files and tags, and narrow projects by system,
+  licence or source.
+- **Sort the mess in big steps:** confirm one maker and all their releases can be filed.
+- **See before you print:** STL, OBJ, STEP and 3MF previews in the browser.
+- **Keep your files yours:** ordinary folders on your own disks, still tidy and readable
+  if you ever stop using the app.
+
+It is self-hosted, free and MIT-licensed. It is built for one person's library, with
+accounts if you want to share it with your household.
+
+[Quick start](#quick-start) · [What it does](#what-it-does) ·
+[Known gaps](#project-status--honestly) · [Documentation](#documentation-map)
+
+## How the mess gets sorted
+
+1. **Scan.** Copy files in however you like. Curiarium records them where they are.
+2. **Read.** **The Curator**, the part of the app that does the sorting, looks for
+   projects, makers and systems, and shows its evidence.
+3. **Decide.** You confirm, correct or reject. It writes nothing on its own.
+4. **Move.** Approved projects are filed under their makers, as a plan you see first and
+   can undo.
+5. **Repeat.** Each answer gives it more to go on for whatever is left.
+
+Work arrives in **Review**. Each folder or archive that looks like one download is a row;
+choosing one shows exactly what creating a project from it would do. Below, the review
+for "Grimhollow Forge - The Sunken Abbey" lists the project it will create from seven
+files, the two checks it runs afterwards, the four groups it found, the cover it chose —
+and what it will leave out.
+
+![The Review queue's bundle list: the selected row "Grimhollow Forge - The Sunken Abbey" (7 assets, Low confidence, Ready) and, beside it, a panel headed "7 of 22 · j/k to move" showing what creating it would do — a project from 7 files, two verify checks, four groups, the chosen cover, and "Nothing is excluded". Three rows above it, "DragonLock - Crypt of Embers", and two rows below it, "Kestrel Works - Cable Clips", show empty thumbnails and "Extract first".](docs/images/ui/review-bundles-what-will-happen.png)
+
+Makers and systems are the library's own vocabulary, and you confirm them. On **Review →
+Makers & Systems** each name the Curator proposes comes with its evidence and what
+confirming it would change. "V3LLM00R Forge" and "Vellmoor Forge" are folded into one
+name with two spellings; "Dice Tower" is only a run of repeated file names, not a
+maker — the row you reject. Nothing moves until you confirm, rename, merge, split or
+reject.
+
+![The Makers & Systems review with five suggested makers, ranked: name, evidence, impact and a Confirm button per row. The rows are Vellmoor Forge (two spellings), Kestrel Works, Grimhollow Forge, MOTH Studios and Dice Tower, whose impact reads "would change nothing".](docs/images/ui/review-vocabulary-suggestions.png)
+
+Once you confirm a maker, **Move projects under their makers** moves each project folder
+under it — one operation you review before it runs, with an undo, and the project page
+keeps its group tree either way. How the evidence is ranked, what the Curator refuses to
+do, and what a pass costs are described on [their own page](docs/THE_CURATOR.md).
 
 ## What it does
 
@@ -132,41 +173,10 @@ folder or a project as a ZIP with an `ATTRIBUTION.txt` naming source, creator an
 
 </details>
 
-## The Curator
-
-**Finding a model again is the pain, and you cannot find what has no metadata.** A
-collection has two shelves: the disk, where bytes live, and the catalogue, where meaning
-lives — maker, system, licence, source. Folder names are a terrible metadata store and
-nobody hand-types metadata for a hundred thousand files, so The Curator does that step:
-it reads names, structure and the documents inside archives, ranks the interpretations
-the evidence supports, and writes nothing until you approve a plan.
-
-Work arrives in **Review**. Each folder or archive that looks like one download is a row;
-choosing one shows exactly what creating a project from it would do. Below, the review
-for "Grimhollow Forge - The Sunken Abbey" lists the project it will create from seven
-files, the two checks it runs afterwards, the four groups it found, the cover it chose —
-and what it will leave out.
-
-![The Review queue's bundle list: the selected row "Grimhollow Forge - The Sunken Abbey" (7 assets, Low confidence, Ready) and, beside it, a panel headed "7 of 22 · j/k to move" showing what creating it would do — a project from 7 files, two verify checks, four groups, the chosen cover, and "Nothing is excluded". Three rows above it, "DragonLock - Crypt of Embers", and two rows below it, "Kestrel Works - Cable Clips", show empty thumbnails and "Extract first".](docs/images/ui/review-bundles-what-will-happen.png)
-
-Makers and systems are the library's own vocabulary, and you confirm them. On **Review →
-Makers & Systems** each name the Curator proposes comes with its evidence and what
-confirming it would change. "V3LLM00R Forge" and "Vellmoor Forge" are folded into one
-name with two spellings; "Dice Tower" is only a run of repeated file names, not a
-maker — the row you reject. Nothing moves until you confirm, rename, merge, split or
-reject.
-
-![The Makers & Systems review with five suggested makers, ranked: name, evidence, impact and a Confirm button per row. The rows are Vellmoor Forge (two spellings), Kestrel Works, Grimhollow Forge, MOTH Studios and Dice Tower, whose impact reads "would change nothing".](docs/images/ui/review-vocabulary-suggestions.png)
-
-Once you confirm a maker, **Move projects under their makers** moves each project folder
-under it — one operation you review before it runs, with an undo, and the project page
-keeps its group tree either way. How the evidence is ranked, what the Curator refuses to
-do, and what a pass costs are described on [their own page](curiarium/docs/THE_CURATOR.md).
-
 ## The staff
 
-Six members keep the place. Each has a job, code that does it, and exactly one thing it
-will not do. The roster, with the code each one lives in, is [STAFF.md](curiarium/docs/STAFF.md).
+Curiarium is written as a place, and a place is staffed. Six members keep it. Each has a job, code that does it, and exactly one thing it
+will not do. The roster, with the code each one lives in, is [STAFF.md](docs/STAFF.md).
 
 | Member | The job | Will not |
 |---|---|---|
@@ -263,7 +273,7 @@ IMPORT_MOUNT_ON_STARTUP=false
 empty there. The deploy manifest fixes the in-container storage and database paths
 (`/app/storage`, `sqlite:////app/data/curiarium.db`), so `FILE_STORAGE` and `DB_URL` in
 `.env` are not read by it. The full inventory, including OIDC and snapshot knobs, is in
-[CONFIGURATION.md](curiarium/docs/architecture/CONFIGURATION.md).
+[CONFIGURATION.md](docs/architecture/CONFIGURATION.md).
 
 **Image tags.** `edge` (tip of `main`), `sha-<short>` (pin this for reproducible
 deploys), and the tags that a `v*` git tag publishes (`<major>.<minor>.<patch>`,
@@ -276,7 +286,7 @@ Each API tag except `latest` has a `-zfs` twin (`edge-zfs`, `sha-<short>-zfs`,
 `<version>-zfs`, …): the same image with the `zfs` userspace baked in, for a deployment
 whose storage lives on a ZFS pool. The plain tags stay slim — the variant measured about
 43 MB larger — and the `-zfs` image still needs `/dev/zfs` passed through, as
-[CONFIGURATION.md](curiarium/docs/architecture/CONFIGURATION.md) describes.
+[CONFIGURATION.md](docs/architecture/CONFIGURATION.md) describes.
 
 **First login.** Four ways in, in priority order:
 
@@ -286,11 +296,11 @@ whose storage lives on a ZFS pool. The plain tags stay slim — the variant meas
    closes itself with the first **enabled administrator**, so a forgotten flag is not a
    hole — but while it is open *anyone who can reach the API* can create that
    administrator, so do it on a trusted network and finish in the same session. This is
-   ADR [0009](curiarium/docs/adr/0009-first-run-administrator-setup.md).
+   ADR [0009](docs/adr/0009-first-run-administrator-setup.md).
 2. **Local users** — create them in Settings → Users, which is also where an admin
    changes a role, disables an account or resets a password (that account's other
    sessions are signed out). Scripted deployments can use `POST /users` instead.
-3. **OIDC** — set `OIDC_ENABLED` and friends; see [CONFIGURATION.md](curiarium/docs/architecture/CONFIGURATION.md).
+3. **OIDC** — set `OIDC_ENABLED` and friends; see [CONFIGURATION.md](docs/architecture/CONFIGURATION.md).
    SSO can never mint the first administrator, so this is not a bootstrap path.
 4. **Break-glass** — `AUTH_USERNAME` / `AUTH_PASSWORD` from the environment work **only
    while both are genuinely set and the users table is empty**. Create the first account
@@ -341,7 +351,7 @@ Who may do what is [PERMISSIONS.md](docs/PERMISSIONS.md); what is recorded is
 ## Configuration
 
 Everything lives in `.env`; the full inventory with owners and defaults is in
-[CONFIGURATION.md](curiarium/docs/architecture/CONFIGURATION.md). The knobs people
+[CONFIGURATION.md](docs/architecture/CONFIGURATION.md). The knobs people
 actually touch:
 
 | Variable | Default | Meaning |
@@ -361,18 +371,19 @@ actually touch:
 ## Behind a reverse proxy
 
 One hostname is enough. Send **all paths** to the web container (port 5173); it serves
-the UI and proxies `/api/*` to the API container over the compose network. Set
+the UI and proxies `/api/*` and `/auth/*` to the API container over the compose network. Set
 `PUBLIC_URL` to the public origin and leave `VITE_API_URL` empty. TLS terminates at your
 proxy. Details, including the header and body-size requirements, are in
-[REVERSE_PROXY.md](curiarium/docs/architecture/REVERSE_PROXY.md).
+[REVERSE_PROXY.md](docs/architecture/REVERSE_PROXY.md).
 
 ## Backup, restore, upgrade
 
-Snapshots cover *files*. The database needs its own copy, and an upgrade is only safe
-with both. The procedure — snapshot, stop, back up DB + storage, upgrade, verify, roll
-back — is in [ARCHITECTURE_RUNBOOK.md](curiarium/docs/ARCHITECTURE_RUNBOOK.md). Short
-version: back up `curiarium.db` and the storage volume together, and never upgrade one
-without the other.
+Back up two things together: the database (`/app/data`) and your files (`/app/storage`).
+Keep a copy of `.env` as well. Library snapshots cover the files only, not the database.
+
+An older version will not open a database that a newer one has upgraded, so **always back up
+before you upgrade**. The commands, all of them tried, are in
+[BACKUP_AND_RESTORE.md](docs/BACKUP_AND_RESTORE.md).
 
 ## Architecture
 
@@ -384,7 +395,7 @@ browser ──► web container (nginx :5173) ──/api/*──► api containe
                                                       thumbs, supporting files)
 ```
 
-* `curiarium/api` — FastAPI, 19 routers, SQLModel, versioned migrations (currently
+* `curiarium/api` — FastAPI, SQLModel, versioned migrations (currently
   **24**), per-route permission matrix, append-only audit, snapshot providers, import
   resolvers, and the Curator's engine.
 * `curiarium/web` — React 18 + Vite + Tailwind + three.js: a virtualised grid, a
@@ -392,8 +403,8 @@ browser ──► web container (nginx :5173) ──/api/*──► api containe
 * `curiarium/slicer-bridge` — Go protocol handler for slicer handoff (per-machine install).
 * `curiarium/scripts` — verification scripts: container smoke, wave planner, version guard.
 
-The design decisions live as ADRs in [`curiarium/docs/adr/`](curiarium/docs/adr/); the
-operational detail is in the [architecture runbook](curiarium/docs/ARCHITECTURE_RUNBOOK.md).
+The design decisions live as ADRs in [`docs/adr/`](docs/adr/), and
+[ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how it all fits together.
 
 ## Development
 
@@ -403,7 +414,7 @@ make verify        # full gate: images, container smoke, compose validation
 ```
 
 `make verify-fast` needs a repo-local `.venv` (see
-[DEVELOPMENT.md](curiarium/docs/DEVELOPMENT.md)) and `npm ci` once. `make verify` is the
+[DEVELOPMENT.md](docs/DEVELOPMENT.md)) and `npm ci` once. `make verify` is the
 gate that certifies a batch; it must pass before anything is pushed as done.
 
 Start with [AGENTS.md](AGENTS.md) if you are an AI agent or a new contributor — it maps
@@ -429,92 +440,59 @@ Known gaps, so nobody is surprised:
   SSO account promoted to admin stays admin on later sign-ins.
 * **No per-user ownership** of assets; it is a shared household library.
 * **Slicer bridge binaries are not published** as releases; build from source with Go.
-* **The Makers & Systems queue has no "suggest" button yet.** New suggestions come from
-  `POST /curator/vocabulary/suggest`.
+* **Makers & Systems suggestions are still rough.** Expect some product names among the
+  makers, and no system suggestions until you have recorded a system yourself. The
+  [planned rework](docs/design/MAKERS_AND_SYSTEMS.md) covers both.
+* **Backup and restore has been rehearsed on a small library only,** not on terabytes.
 * Dependency majors (Tailwind 4, React 19) are deliberately deferred.
 
 ## Documentation map
 
-Where each document root lives, grouped by what it is for. Paths are relative to this
-file.
+**Start here**
 
-**Product documentation**
+- [Direction](docs/DIRECTION.md): what the project is for, and what decides an
+  argument.
+- [Documentation index](docs/README.md): everything, in one list.
+- [CHANGELOG](CHANGELOG.md): what changed in each release.
 
-- [CHANGELOG.md](CHANGELOG.md) — what each release changed, with the upgrade notes, so a
-  deployment that skipped a version can see what it is getting before it pulls.
-- [docs/THUMBNAILS.md](docs/THUMBNAILS.md) — how a generated model preview is stored and
-  served: PNG so the alpha survives, one read route for both suffixes, and the sweeps
-  that keep the files and their `thumb_version` in step.
-- [curiarium/docs/README.md](curiarium/docs/README.md) — the documentation index: what is
-  authoritative, what is historical, and what to read when.
-- [curiarium/docs/ARCHITECTURE_RUNBOOK.md](curiarium/docs/ARCHITECTURE_RUNBOOK.md) — how the
-  system fits together, its failure modes, and backup, restore and upgrade procedures.
-- [curiarium/docs/architecture/CONFIGURATION.md](curiarium/docs/architecture/CONFIGURATION.md)
-  — every environment variable: default, owner and effect.
-- [curiarium/docs/architecture/REVERSE_PROXY.md](curiarium/docs/architecture/REVERSE_PROXY.md)
-  — one public hostname in front, plus the header and body-size requirements.
-- [curiarium/docs/DEVELOPMENT.md](curiarium/docs/DEVELOPMENT.md) — local toolchains, the
-  verification gates and the migration rules.
-- [curiarium/docs/THE_CURATOR.md](curiarium/docs/THE_CURATOR.md) — the feature page: the two
-  shelves, the structure we aim for, the evidence it ranks, and what it refuses to do.
-- [curiarium/docs/STAFF.md](curiarium/docs/STAFF.md) — the roster: six staff members, each
-  mapped to the code that already does the job, with the one thing it will not do.
-- [curiarium/docs/adr/](curiarium/docs/adr/) — architecture decision records, one file per
-  decision, with the reasoning behind it.
-- [curiarium/docs/guides/truenas.md](curiarium/docs/guides/truenas.md) — installing on
-  TrueNAS as a Docker Compose custom app: datasets, permissions, `.env`, ZFS snapshots.
-- [curiarium/docs/guides/cosmos.md](curiarium/docs/guides/cosmos.md) — installing on
-  Cosmos Cloud: the template, the env placeholders, a route to `web:5173`, the OIDC client
-  and the claims caveat.
+**Running it**
 
-**Repository and process**
+- [Configuration](docs/architecture/CONFIGURATION.md) ·
+  [reverse proxy](docs/architecture/REVERSE_PROXY.md) ·
+  [`.env` example](curiarium/api/.env.example)
+- [Production compose file](curiarium/docker-compose.deploy.yml) ·
+  [the same file under its old name](curiarium/docker-deploy.yml) ·
+  [platform templates](curiarium/deploy/README.md)
+- [Backup, restore and upgrade](docs/BACKUP_AND_RESTORE.md)
+- Walkthroughs: [TrueNAS](docs/guides/truenas.md) ·
+  [Cosmos Cloud](docs/guides/cosmos.md)
+- [Slicer helper](curiarium/slicer-bridge/README.md) ·
+  [BTRFS snapshot helper](curiarium/snapshot-sidecar/README.md)
+- [Permissions](docs/PERMISSIONS.md) · [audit log](docs/AUDIT.md)
 
-- [AGENTS.md](AGENTS.md) — orientation for an agent or new contributor picking the
-  repository up cold.
-- [CONTRIBUTING.md](CONTRIBUTING.md) — how to contribute to this fork: the divergence
-  rule, the boot guards and the review path.
-- [docs/TICKET_WORKFLOW.md](docs/TICKET_WORKFLOW.md) — how a ticket is planned, verified
-  and landed, one commit per ticket.
-- [docs/PERMISSIONS.md](docs/PERMISSIONS.md) — the four roles and the per-route permission
-  matrix the API enforces.
-- [docs/AUDIT.md](docs/AUDIT.md) — the append-only audit table: what is recorded, where it
-  is emitted, and how coverage is guarded.
-- [docs/images/README.md](docs/images/README.md) — the screenshots and diagrams the
-  documentation embeds, organised by topic.
+**How it works**
 
-**Operations and components**
+- [The Curator](docs/THE_CURATOR.md) · [the staff](docs/STAFF.md) ·
+  [thumbnails](docs/THUMBNAILS.md)
+- [Imports design](docs/design/IMPORTS.md) (proposed) ·
+  [Interface design](docs/design/INTERFACE.md) ·
+  [Makers & Systems design](docs/design/MAKERS_AND_SYSTEMS.md) (being built)
+- [Architecture](docs/ARCHITECTURE.md) · [architecture decisions](docs/adr/)
 
-- [curiarium/docker-compose.deploy.yml](curiarium/docker-compose.deploy.yml) — the canonical
-  production manifest, running the published images.
-- [curiarium/deploy/README.md](curiarium/deploy/README.md) — the deployment-artefact
-  contract and the target index: placeholder-only templates, one per platform, each paired
-  with a walkthrough.
-- [curiarium/docker-deploy.yml](curiarium/docker-deploy.yml) — compatibility alias for
-  deployments that still use the historical filename.
-- [curiarium/api/.env.example](curiarium/api/.env.example) — the environment file to copy
-  and edit before the first start.
-- [curiarium/slicer-bridge/README.md](curiarium/slicer-bridge/README.md) — the Go helper
-  behind **Open in Slicer**: protocol handlers for Windows and Linux clients.
-- [curiarium/snapshot-sidecar/README.md](curiarium/snapshot-sidecar/README.md) — the opt-in
-  BTRFS snapshot sidecar, and why you probably do not need it.
+**Working on it**
 
-**History and archive**
-
-- [curiarium/docs/archive/](curiarium/docs/archive/) — superseded strategy, roadmap and
-  security documents, kept for provenance.
-- [curiarium/docs/archive/evidence/gate-0/BASELINE.md](curiarium/docs/archive/evidence/gate-0/BASELINE.md)
-  — the Gate 0 baseline record; historical, not a description of the current system.
-- [curiarium/docs/archive/evidence/gate-0/RESULTS.md](curiarium/docs/archive/evidence/gate-0/RESULTS.md)
-  — the Gate 0 evidence review, likewise kept for provenance.
+- [Contributing](CONTRIBUTING.md) · [development](docs/DEVELOPMENT.md) ·
+  [AGENTS.md](AGENTS.md) · [ticket workflow](docs/TICKET_WORKFLOW.md) ·
+  [documentation images](docs/images/README.md)
 
 ## Guides
 
 Step-by-step walkthroughs for specific platforms. More guides live in
-[curiarium/docs/guides/](curiarium/docs/guides/).
+[docs/guides/](docs/guides/).
 
-- [Installing on TrueNAS](curiarium/docs/guides/truenas.md) — Docker Compose custom app:
+- [Installing on TrueNAS](docs/guides/truenas.md) — Docker Compose custom app:
   datasets, permissions, `.env`, first-run setup and ZFS snapshots.
-- [Installing on Cosmos Cloud](curiarium/docs/guides/cosmos.md) — the Cosmos application
+- [Installing on Cosmos Cloud](docs/guides/cosmos.md) — the Cosmos application
   template, its env placeholders, a route to `web:5173`, the OIDC client and the claims
   caveat. The TrueNAS guide above is the sibling example.
 

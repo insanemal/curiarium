@@ -747,30 +747,21 @@ def _repo_path(*parts: str) -> Path:
     pytest.skip(f"{'/'.join(parts)} is outside the API image build context", allow_module_level=False)
 
 
-def test_ac5_the_runbook_documents_the_scheduler() -> None:
-    path = _repo_path("curiarium", "docs", "ARCHITECTURE_RUNBOOK.md")
+def test_ac5_the_architecture_page_documents_the_scheduler() -> None:
+    path = _repo_path("docs", "ARCHITECTURE.md")
 
     text = path.read_text(encoding="utf-8")
-    normalised = " ".join(text.split())
-    assert "#### 9.3.1 Scheduled library snapshots" in text
+    assert "### Scheduled library snapshots" in text
     assert "GET /snapshots/schedule" in text
     assert "snapshot.schedule.skipped" in text
     assert "snapshot.schedule.failed" in text
-    assert "Mf-ljld" in text
-    # The caveat is pinned whitespace-normalised: the prose is hard-wrapped.
-    assert "does not cover the SQLite database" in normalised
-    # The section must sit in the background-work chapter, not above it.
-    assert text.index("### 9.3 Background or expensive work") < text.index("#### 9.3.1 Scheduled library snapshots")
-    assert text.index("#### 9.3.1 Scheduled library snapshots") < text.index("### 9.4 API and client contract change")
-    # Anchors that must survive the edit, so the section is an addition and not a
-    # rewrite of the surrounding chapters.
-    assert "initial required ADR queue" in normalised
-    assert "### 5.3 Truth ledger" in text
-    assert "browser-to-bridge handoff grants" in normalised
+    assert "BACKUP_AND_RESTORE.md" in text
+    # Pinned whitespace-normalised: the prose is hard-wrapped.
+    assert "does not cover the SQLite database" in " ".join(text.split())
 
 
 def test_ac5_the_configuration_reference_documents_the_scheduler_keys() -> None:
-    path = _repo_path("curiarium", "docs", "architecture", "CONFIGURATION.md")
+    path = _repo_path("docs", "architecture", "CONFIGURATION.md")
 
     text = path.read_text(encoding="utf-8")
     for needle in (

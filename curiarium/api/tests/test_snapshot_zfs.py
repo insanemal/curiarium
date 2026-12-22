@@ -8,7 +8,7 @@ and records every argv, which is how the command *shape* is pinned: a list, a
 ``--`` before the first positional operand, and never ``-r``, ``-R`` or ``-d``.
 
 Real-pool verification is a documented manual procedure (see
-``curiarium/docs/architecture/CONFIGURATION.md``, "Snapshots (ZFS)"), not CI
+``docs/architecture/CONFIGURATION.md``, "Snapshots (ZFS)"), not CI
 evidence: delegation, ``/dev/zfs`` inside a container and ``snapdir``
 visibility cannot be proven without a pool, so they are checked by hand on a
 real deployment.

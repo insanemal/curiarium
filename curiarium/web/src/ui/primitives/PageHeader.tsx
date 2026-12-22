@@ -69,7 +69,7 @@ export type PageHeaderProps = {
  * The `h1` always carries `tabIndex={-1}` and `data-page-heading` and no inline
  * outline rule. A programmatic focus DOES match `:focus-visible` in Chromium -
  * measured: the title wears the accent ring in all 125 phase-4 captures
- * (`.plans/ui-redesign/evidence/phase4/phase4-narrow.md`, section 1) - so the
+ * (`.plans/archive/plans-before-2026-12-23/ui-redesign/evidence/phase4/phase4-narrow.md`, section 1) - so the
  * page gets a second ring on every route change, and it is the stylesheet, not
  * this component, that suppresses it: `h1[data-page-heading]:focus {
  * outline: none; }` in `index.css`'s `@layer base`, keyed on the marker above so

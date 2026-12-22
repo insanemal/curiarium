@@ -8,15 +8,15 @@ this, then the ticket store, then the docs index. Everything here is current as 
 
 Curiarium is a self-hosted, household-scale vault for 3D print files: a FastAPI + SQLite
 backend, a React + Vite frontend, and a small Go bridge for slicer handoff. MIT, forked
-from MakersVault. **It is not a SaaS and not multi-tenant** — one library, a few users,
-one or two printers.
+from MakersVault. **It is not a SaaS and not multi-tenant.** The goal is to make a
+huge library manageable by one person: judge every change against [docs/DIRECTION.md](docs/DIRECTION.md).
 
 ## Repository layout
 
 ```
-curiarium/api/            FastAPI backend (19 routers, SQLModel, versioned migrations)
+curiarium/api/            FastAPI backend (18 routers, SQLModel, versioned migrations)
   routers/                one module per feature surface; main.py is only app wiring
-  migrations.py           append-only schema ledger (currently 17) - see ADRs 0002
+  migrations.py           append-only schema ledger (currently 24) - see ADRs 0002
   move_service.py         one owner for relocation: bytes, rows and the move ledger (16)
   permissions.py          ROUTE_PERMISSIONS matrix; refuses to boot on an unclassified route
   audit.py                append-only audit actions; refuses to boot on uncovered mutations
@@ -25,7 +25,7 @@ curiarium/api/            FastAPI backend (19 routers, SQLModel, versioned migra
   safe_http.py            no-redirect, IP-pinned HTTP client for all outbound fetches
   multipart_stream.py     streams uploads straight to storage (no /tmp spool)
   entry_policy.py         one import policy: junk predicate, size budget, entry naming, failure class
-  tests/                  ~3268 tests; conftest pins the environment
+  tests/                  the suite; conftest pins the environment
 curiarium/web/            React 18 + Vite + Tailwind
   src/ui/asset-grid/      the virtualised grid, cards, preview queue
   src/ui/settings/        configuration sections (Settings; no work queues)
@@ -34,7 +34,7 @@ curiarium/web/            React 18 + Vite + Tailwind
   public/                 generated brand assets (icons, manifest, og-image)
 curiarium/slicer-bridge/  Go protocol handler (curiarium-slicer://, curiarium-engrave://)
 curiarium/scripts/        container-smoke.sh, wave_plan.py, check_version.py
-curiarium/docs/           ADRs, CONFIGURATION, ARCHITECTURE_RUNBOOK, DEVELOPMENT, archive/
+docs/           DIRECTION, ARCHITECTURE, BACKUP_AND_RESTORE, CONFIGURATION, DEVELOPMENT, adr/, design/
 docs/                     TICKET_WORKFLOW.md, PERMISSIONS.md, AUDIT.md, images/, brand/
 .tickets/                 local ticket store (gitignored, tk)
 ```
@@ -122,13 +122,15 @@ Artifacts the loop writes are gitignored: `.tickets/`, `.plans/`, `.lanes/`.
 | Question | Document |
 |---|---|
 | New here — where do docs and screenshots go? | [CONTRIBUTING.md](CONTRIBUTING.md) |
-| What does every setting do? | [curiarium/docs/architecture/CONFIGURATION.md](curiarium/docs/architecture/CONFIGURATION.md) |
-| How is it put together, and how do I recover it? | [curiarium/docs/ARCHITECTURE_RUNBOOK.md](curiarium/docs/ARCHITECTURE_RUNBOOK.md) |
-| Why is it like this? | [curiarium/docs/adr/](curiarium/docs/adr/) |
-| How does a folder of loose files become a library? | [curiarium/docs/THE_CURATOR.md](curiarium/docs/THE_CURATOR.md) |
-| Which part of the product does what? | [curiarium/docs/STAFF.md](curiarium/docs/STAFF.md) |
+| What is it for, and what decides an argument? | [docs/DIRECTION.md](docs/DIRECTION.md) |
+| What does every setting do? | [docs/architecture/CONFIGURATION.md](docs/architecture/CONFIGURATION.md) |
+| How do I back it up and get it back? | [docs/BACKUP_AND_RESTORE.md](docs/BACKUP_AND_RESTORE.md) |
+| How is it put together? | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| Why is it like this? | [docs/adr/](docs/adr/) |
+| How does a folder of loose files become a library? | [docs/THE_CURATOR.md](docs/THE_CURATOR.md) |
+| Which part of the product does what? | [docs/STAFF.md](docs/STAFF.md) |
 | Who may do what? | [docs/PERMISSIONS.md](docs/PERMISSIONS.md) |
 | What gets audited? | [docs/AUDIT.md](docs/AUDIT.md) |
 | How do batches run? | [docs/TICKET_WORKFLOW.md](docs/TICKET_WORKFLOW.md) |
 | Brand assets | [docs/brand/build.py](docs/brand/build.py) |
-| Everything else, and what is historical | [curiarium/docs/README.md](curiarium/docs/README.md) |
+| Everything else, and what is historical | [docs/README.md](docs/README.md) |

@@ -6,7 +6,7 @@ the engine ZERO times. So the tree is measured ONCE by a pass, and every wire ro
 must equal the cached decision field for field. The bypass mutation then disables
 the engine entirely and proves the report still answers.
 
-The trees below are SYNTHETIC on purpose (fake product names, no ``/mnt/ceph``), so
+The trees below are SYNTHETIC on purpose (fake product names, no ``/path/to/library``), so
 CI keeps the agreement test without the live mount.
 """
 

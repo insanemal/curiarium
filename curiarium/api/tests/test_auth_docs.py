@@ -18,13 +18,13 @@ REPO_ROOT = CURIARIUM_ROOT.parent
 
 README_PATH = REPO_ROOT / "README.md"
 ENV_EXAMPLE_PATH = API_ROOT / ".env.example"
-CONFIGURATION_PATH = CURIARIUM_ROOT / "docs" / "architecture" / "CONFIGURATION.md"
+CONFIGURATION_PATH = CURIARIUM_ROOT.parent / "docs" / "architecture" / "CONFIGURATION.md"
 AUTH_SOURCE_PATH = API_ROOT / "auth.py"
 
 DOC_PATHS = {
     "README.md": README_PATH,
     "curiarium/api/.env.example": ENV_EXAMPLE_PATH,
-    "curiarium/docs/architecture/CONFIGURATION.md": CONFIGURATION_PATH,
+    "docs/architecture/CONFIGURATION.md": CONFIGURATION_PATH,
 }
 
 # Every test below guards README.md and/or CONFIGURATION.md, so the whole module
@@ -34,7 +34,7 @@ DOC_PATHS = {
 if not README_PATH.exists() and not CONFIGURATION_PATH.exists():
     pytest.skip(
         "auth docs guard is host-only (the API image builds from curiarium/api, so "
-        "the repo README.md and curiarium/docs/ are absent)",
+        "the repo README.md and docs/ are absent)",
         allow_module_level=True,
     )
 

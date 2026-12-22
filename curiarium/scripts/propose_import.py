@@ -11,10 +11,10 @@ This module contains no write path at all - no rename, no link, no unlink, no
 mkdir, no write-file. It opens directories for reading and files only to parse a
 README. That is why it is safe to point at a live CephFS mount.
 
-    python3 curiarium/scripts/propose_import.py --root /mnt/ceph/3D_models --top 20
+    python3 curiarium/scripts/propose_import.py --root /path/to/library --top 20
     python3 curiarium/scripts/propose_import.py --only Vault --only import/Stagetop
     python3 curiarium/scripts/propose_import.py --json > /tmp/proposals.json
-    python3 curiarium/scripts/propose_import.py --root /mnt/ceph/3D_models --placement --split import
+    python3 curiarium/scripts/propose_import.py --root /path/to/library --placement --split import
 
 `--placement` is a read-only dry run that prints where each project's folder would
 live (maker folder, site folder, or the top level) and writes nothing - the engine
@@ -572,8 +572,7 @@ def load_vocabulary_file(path: Optional[str]) -> "proposal_engine.LibraryVocabul
 
 def main(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--root", default=os.environ.get("CURIARIUM_STORAGE",
-                                                         "/mnt/ceph/3D_models"))
+    parser.add_argument("--root", default=os.environ.get("CURIARIUM_STORAGE"))
     parser.add_argument("--only", action="append", default=[],
                         help="relative (or absolute) folder; repeatable")
     parser.add_argument("--top", type=int, default=0, help="limit how many folders print")
@@ -643,6 +642,9 @@ def main(argv: Sequence[str]) -> int:
         parser.error("--diff requires --placement (it compares a previous placement artefact "
                      "with this run)")
 
+    if not args.root:
+        print("give --root PATH, or set CURIARIUM_STORAGE", file=sys.stderr)
+        return 2
     if not os.path.isdir(args.root):
         print(f"root does not exist: {args.root}", file=sys.stderr)
         return 2

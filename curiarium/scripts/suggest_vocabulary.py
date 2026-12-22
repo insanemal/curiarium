@@ -14,10 +14,10 @@ in one `tempfile.TemporaryDirectory()` that is deleted on exit; `--db --rebuild`
 the product's own whole-library rebuild (and its undo proof) against that COPY, never
 the source, and proves the source bytes did not move by sha256.
 
-    python3 curiarium/scripts/suggest_vocabulary.py --root /mnt/ceph/3D_models --top 20
-    python3 curiarium/scripts/suggest_vocabulary.py --root /mnt/ceph/3D_models --top 20 --facts-limit 500
-    python3 curiarium/scripts/suggest_vocabulary.py --root /mnt/ceph/3D_models --explain "Some Maker"
-    python3 curiarium/scripts/suggest_vocabulary.py --root /mnt/ceph/3D_models --json > /tmp/sug.json
+    python3 curiarium/scripts/suggest_vocabulary.py --root /path/to/library --top 20
+    python3 curiarium/scripts/suggest_vocabulary.py --root /path/to/library --top 20 --facts-limit 500
+    python3 curiarium/scripts/suggest_vocabulary.py --root /path/to/library --explain "Some Maker"
+    python3 curiarium/scripts/suggest_vocabulary.py --root /path/to/library --json > /tmp/sug.json
     python3 curiarium/scripts/suggest_vocabulary.py --json --diff /tmp/sug-before.json
     python3 curiarium/scripts/suggest_vocabulary.py --db --source /srv/curiarium/app.db
     python3 curiarium/scripts/suggest_vocabulary.py --db --source /srv/curiarium/app.db --rebuild --json
@@ -28,7 +28,7 @@ document evidence beyond N project scopes is not seen.
 
 TWO MODES, and they answer the same question from two sides:
 
-* `--root PATH` (default: `$CURIARIUM_STORAGE`, else `/mnt/ceph/3D_models`) is
+* `--root PATH` (default: `$CURIARIUM_STORAGE`) is
   OFFLINE and app-free. It imports `proposal_engine` and nothing else, walks the tree
   with `scan_levels()`, derives the project scopes from the engine's own
   `placement_rows()` report, measures a live `Facts` bag per project (document
@@ -148,8 +148,6 @@ if str(ENGINE_DIR) not in sys.path:
 
 import curator_areas  # noqa: E402  (after the sys.path bootstrap, by construction)
 import proposal_engine  # noqa: E402  (after the sys.path bootstrap, by construction)
-
-DEFAULT_ROOT = "/mnt/ceph/3D_models"
 
 # `scan_levels()` calls the library root `"."`; a row written before that was true can
 # carry `""`. Neither is a place an operator has, so the root is labelled once.
@@ -1153,6 +1151,9 @@ def _under(rel: str, prefixes: Sequence[str]) -> bool:
 
 def run_root(args) -> int:
     """The offline half: one walk, one vocabulary, one queue. Nothing is written."""
+    if not args.root:
+        print("give --root PATH, or set CURIARIUM_STORAGE", file=sys.stderr)
+        return 2
     root = args.root
     if not os.path.isdir(root):
         print(f"root does not exist: {root}", file=sys.stderr)
@@ -1334,7 +1335,7 @@ def emit(args, source: str, lines: Sequence[str], all_rows: Sequence[dict],
 
 def main(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--root", default=os.environ.get("CURIARIUM_STORAGE", DEFAULT_ROOT),
+    parser.add_argument("--root", default=os.environ.get("CURIARIUM_STORAGE"),
                         help="storage root to walk (offline mode)")
     parser.add_argument("--only", action="append", default=[],
                         help="relative (or absolute) folder; repeatable")

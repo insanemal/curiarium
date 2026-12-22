@@ -104,13 +104,12 @@ Verified facts at the time of this decision:
   `api/import_resolvers.py:587-594,793-795`), on the importer path through
   `import_request_headers` (`api/import_service.py:63-82`), re-derived per hop
   (`:98,153-160`), and stripped on cross-origin redirect
-  (`api/safe_http.py:45,160-161`). They are never persisted server-side and
-  never logged, pinned by `api/tests/test_import_policy.py:230-248` and `:251`.
-- `curiarium/docs/archive/security/GATE_0_REVALIDATION.md` (historical) records MV-SEC-007 and
+  (`api/safe_http.py:45,160-161`). They are never logged, pinned by `api/tests/test_import_policy.py:230-248` and `:251`.
+- The Gate 0 security review (now only in git history) records MV-SEC-007 and
   MV-SEC-008 as `CONFIRMED`, but has no row at all for the import cookies, and
   the cookie machinery post-dates that review (Mf-vesa, landed `baf2b78`). This
   ADR adds MV-SEC-017 for them.
-- `curiarium/docs/ARCHITECTURE_RUNBOOK.md` truth-ledger row T-007 already
+- The pre-fork delivery runbook (now only in git history), truth-ledger row T-007,
   records the intended consequence, "Replace broad reusable bearer URLs with
   narrow, short-lived grants", and the ADR queue item 4 is "File-scoped
   browser-to-bridge handoff grants".
@@ -168,8 +167,12 @@ third credentialed caller is a reviewed edit at its own site, not merely a
    default, move into the persisted settings blob only on the explicit
    "remember cookies" opt-in, travel as JSON body fields, and are proxied only
    to the closed host registry above with per-hop re-derivation and cross-origin
-   redirect stripping. They are never logged and never persisted server-side,
-   and paid or gated content is refused before any request is built. The
+   redirect stripping. They are never logged. (This decision first said they are
+   never persisted server-side either. **Amended 2026-12-23: they may be stored in
+   the database.** An import is a queued operation, so its cookie waits in the
+   operation row; the runner removes it when the step starts, and one cancelled
+   while queued keeps it until old operations are pruned. The owner accepts that
+   for a self-hosted library.) Paid or gated content is refused before any request is built. The
    residual exposure this ADR accepts: a remembered cookie is readable by any
    JavaScript on the application origin, and it is a live third-party account
    credential — a bigger prize than the application's own JWT — while HttpOnly

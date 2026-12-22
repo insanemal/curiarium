@@ -203,7 +203,7 @@ function token(tokens: Map<string, string>, name: string, selector: string): str
  * One token colour as the browser paints it: a translucent wash is composited
  * over the surface beneath it, anything else resolves to its last hex token -
  * which also keeps a value that ever carries a gradient working. The TypeScript
- * twin of `color()` in `.plans/ui-redesign/tools/contrast.py`.
+ * twin of `color()` in `.plans/archive/plans-before-2026-12-23/ui-redesign/tools/contrast.py`.
  */
 function tokenColor(tokens: Map<string, string>, name: string, under: Rgb, selector: string): Rgb {
   const value = token(tokens, name, selector);
@@ -262,7 +262,7 @@ type ContrastCheck = {
   measure: (palette: Palette) => number;
 };
 
-// The 25 pairs in `.plans/ui-redesign/tools/contrast.py` all have a counterpart
+// The 25 pairs in `.plans/archive/plans-before-2026-12-23/ui-redesign/tools/contrast.py` all have a counterpart
 // below, plus the four the script does not check: accent-strong on
 // accent-contrast, accent on the background, accent on the accent-soft wash over
 // the composited panel, and the focus ring on the background. That is the 29

@@ -12,7 +12,7 @@ Until now a deployment had exactly two ways in, and both were local: a password
 account in `users`, or the `AUTH_USERNAME`/`AUTH_PASSWORD` environment admin,
 which is break-glass only and stops authenticating the moment a real account
 exists. The consequence is stated in
-[`docs/PERMISSIONS.md`](../../../docs/PERMISSIONS.md): the break-glass path is a
+[`docs/PERMISSIONS.md`](../PERMISSIONS.md): the break-glass path is a
 single account, `POST /login` is throttled per submitted username, and an
 operator who wants their identity provider to be the source of truth had no
 option at all. Multi-user accounts landed in `M3-*`; SSO was left as "owned by
@@ -132,8 +132,10 @@ Verified facts at the time of this decision:
 
 6. **The two allow-lists compose with AND, never OR.** `OIDC_ALLOWED_GROUPS` and
    `OIDC_ALLOWED_DOMAINS` are CSV allow-lists. When both are configured a
-   principal must satisfy **both** — a group match *and* a verified email
-   domain — to be let in. A security control composes restrictively: OR would
+   principal must satisfy **both** — a group match *and* an email address in an
+   allowed domain — to be let in. (Amended 2026-12-23: the address does **not** have
+   to be marked verified by the provider. The code never checked, and the owner
+   accepts that: use a provider where people cannot set their own address.) A security control composes restrictively: OR would
    mean that an operator who sets a domain list "as well" has silently widened
    the gate that the group list was narrowing, which is the fail-open direction.
    An empty list means "no restriction from this axis", and a boot with **both**
@@ -312,7 +314,7 @@ The route matrix grows by four, from 74 to **78 routes**: 8 public (the existing
 public because they run before a session exists), 25 read, 32 write and 13 admin
 (`permissions.ROUTE_PERMISSIONS`, pinned by
 `api/tests/test_permissions_matrix.py` and documented in
-[`docs/PERMISSIONS.md`](../../../docs/PERMISSIONS.md)). `audit.ACTIONS` grows
+[`docs/PERMISSIONS.md`](../PERMISSIONS.md)). `audit.ACTIONS` grows
 from 30 to **32**, with `login.oidc.succeeded` and `login.oidc.failed`, and
 `audit.ROUTE_ACTIONS` from 25 to **26** keys: `POST /auth/oidc/exchange` is
 audited, while the three `GET` routes are out of the coverage guard's scope by
@@ -320,7 +322,7 @@ construction (it only inspects non-`GET` routes) and `GET /auth/oidc/callback`
 writes its row with `audit.record`. `audit.EXEMPT_ROUTES` stays at 19 keys — the
 exchange route is audited, not exempt — so the arithmetic on the 78-route matrix
 is 33 `GET` routes and 45 mutating ones, split into 26 audited and 19 exempt
-([`docs/AUDIT.md`](../../../docs/AUDIT.md)).
+([`docs/AUDIT.md`](../AUDIT.md)).
 
 Costs paid deliberately:
 

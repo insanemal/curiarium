@@ -14,7 +14,7 @@ tests and the `.env.example` guard keep running in-image.
 
 The operator-facing docs are guarded too: every key this change adds must appear
 in `curiarium/api/.env.example` and have a row in
-`curiarium/docs/architecture/CONFIGURATION.md`, otherwise a key can be
+`docs/architecture/CONFIGURATION.md`, otherwise a key can be
 forwarded and defaulted correctly while remaining undiscoverable.
 """
 
@@ -27,7 +27,7 @@ import yaml
 API_ROOT = Path(__file__).resolve().parents[1]
 CURIARIUM_ROOT = API_ROOT.parent
 MANIFEST_PATH = CURIARIUM_ROOT / "docker-compose.deploy.yml"
-CONFIGURATION_PATH = CURIARIUM_ROOT / "docs" / "architecture" / "CONFIGURATION.md"
+CONFIGURATION_PATH = CURIARIUM_ROOT.parent / "docs" / "architecture" / "CONFIGURATION.md"
 
 requires_manifest = pytest.mark.skipif(
     not MANIFEST_PATH.exists(),

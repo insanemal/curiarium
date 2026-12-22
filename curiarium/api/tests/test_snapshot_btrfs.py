@@ -13,7 +13,7 @@ unreachable verdicts, and the three-clause docs/manifest invariant for the two
 opt-in keys.
 
 What is not covered here is host-only and documented as a manual procedure in
-``curiarium/docs/architecture/CONFIGURATION.md``, "Snapshots (BTRFS sidecar)":
+``docs/architecture/CONFIGURATION.md``, "Snapshots (BTRFS sidecar)":
 that a real sidecar with ``CAP_SYS_ADMIN`` takes a real subvolume snapshot of a
 real btrfs mount, that the read-only ``.snap/<name>`` view is browsable, and that
 a real deployment accepts the token. Those need a real btrfs filesystem, so they
@@ -491,10 +491,10 @@ def test_the_sidecar_keys_are_documented_and_not_forwarded() -> None:
         assert key in env_keys, f".env.example does not document {key}"
 
     curiarium_root = api_root.parent
-    configuration = curiarium_root / "docs" / "architecture" / "CONFIGURATION.md"
+    configuration = curiarium_root.parent / "docs" / "architecture" / "CONFIGURATION.md"
     manifest = curiarium_root / "docker-compose.deploy.yml"
     if not configuration.exists() or not manifest.exists():
-        pytest.skip("host-only: curiarium/docs and the deploy manifest are outside the API image build context")
+        pytest.skip("host-only: docs and the deploy manifest are outside the API image build context")
 
     rows = [line for line in configuration.read_text(encoding="utf-8").splitlines() if line.startswith("| `")]
     for key in SIDECAR_KEYS:

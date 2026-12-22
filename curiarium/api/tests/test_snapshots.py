@@ -1030,7 +1030,7 @@ def test_audit_docs_describe_the_snapshot_actions() -> None:
 
 
 def test_configuration_docs_describe_the_retention_settings() -> None:
-    path = _repo_path("curiarium", "docs", "architecture", "CONFIGURATION.md")
+    path = _repo_path("docs", "architecture", "CONFIGURATION.md")
 
     text = path.read_text(encoding="utf-8")
     for needle in (
@@ -1055,14 +1055,14 @@ def test_configuration_docs_describe_the_retention_settings() -> None:
 
 
 def test_development_docs_describe_the_snapshot_integration_opt_in() -> None:
-    path = _repo_path("curiarium", "docs", "DEVELOPMENT.md")
+    path = _repo_path("docs", "DEVELOPMENT.md")
 
     text = path.read_text(encoding="utf-8")
     assert "SNAPSHOT_INTEGRATION=1" in text
     assert "SNAPSHOT_INTEGRATION_ROOT" in text
-    # The recipe must create the scratch root: the module skips when it is absent,
-    # so a pasted block without ``mkdir -p`` produces a skip, not evidence.
-    assert 'mkdir -p "$scratch"' in text
+    # The recipe must create a root the module accepts: it skips one that is absent
+    # or lacks this prefix, so a wrong recipe produces a skip, not evidence.
+    assert 'mktemp -d "$HOME/curiarium-snapshot-scratch-' in text
     assert "at least three path components deep" in " ".join(text.split())
 
 

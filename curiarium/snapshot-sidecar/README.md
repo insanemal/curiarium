@@ -9,7 +9,7 @@ case only: `btrfs_subvol`.
 
 The full story — capability states, the compose override to copy, and the invariant that
 bites — is in
-[CONFIGURATION.md → Snapshots (BTRFS sidecar)](../docs/architecture/CONFIGURATION.md#snapshots-btrfs-sidecar).
+[CONFIGURATION.md → Snapshots (BTRFS sidecar)](../../docs/architecture/CONFIGURATION.md#snapshots-btrfs-sidecar).
 Read that before deploying this. What follows is the short version.
 
 ## Why a separate container

@@ -436,7 +436,7 @@ html, body, #root { height: 100%; }
      What this removes is the ring that focus paints for MOUSE users: Chromium
      matches `:focus-visible` for a programmatic focus, which is why the title
      carries an accent ring in all 125 phase-4 captures
-     (`.plans/ui-redesign/evidence/phase4/phase4-narrow.md`, section 1). The
+     (`.plans/archive/plans-before-2026-12-23/ui-redesign/evidence/phase4/phase4-narrow.md`, section 1). The
      ring is correct for a control and wrong for a landmark, so it is
      suppressed here and nowhere else.
 
@@ -2005,7 +2005,7 @@ html, body, #root { height: 100%; }
    only these classes; no screen writes its own control styling any more
    (`lib/noAdHocControlClasses.test.ts`, added by this ticket's guard step, is
    the ratchet). Every colour and every length is a `var(--mv-*)` token, ported
-   component for component from `.plans/ui-redesign/mockups/components.css`, so
+   component for component from `.plans/archive/plans-before-2026-12-23/ui-redesign/mockups/components.css`, so
    density and theme changes reach the controls without touching a component.
 
    Two rules carry the product decisions:
@@ -2496,7 +2496,7 @@ html, body, #root { height: 100%; }
      `tabindex="-1"` so a route change can land focus on it, and that focus DOES
      match `:focus-visible` in Chromium - measured, not inferred: all 125 phase-4
      captures show the ring around the title
-     (`.plans/ui-redesign/evidence/phase4/phase4-narrow.md`, section 1). The ring
+     (`.plans/archive/plans-before-2026-12-23/ui-redesign/evidence/phase4/phase4-narrow.md`, section 1). The ring
      is therefore painted and then suppressed by one rule in `@layer base`,
      `h1[data-page-heading]:focus { outline: none; }`. The suppression lives
      there, keyed on the marker, so it reaches this heading and no other

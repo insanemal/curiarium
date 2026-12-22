@@ -2154,7 +2154,7 @@ otherwise one unparseable README makes a perfectly good bundle unusable.
 
     **The measurement, quoted from the artifacts.** before/after on the owner's
     library, base `585f12917cd2b12c0c5f91f435a1fe8dffb55796`, root
-    `/mnt/ceph/3D_models`, `--limit 400`, rule set `2026-11-04.2` /
+    `/path/to/library`, `--limit 400`, rule set `2026-11-04.2` /
     `072a1505299394483222ec7cd103c9d85c9008345827b8ea21288857905f3e09` ->
     `2026-11-05.1` /
     `2dcd2b7064aee98a815fee6b8d1d6a26d9f11646571406f99ca35b0a7170b032`: rows
@@ -2551,7 +2551,7 @@ otherwise one unparseable README makes a perfectly good bundle unusable.
     say "counts not recorded" for an older artifact rather than inventing a delta.
 
     **The measurement, and what the diff can and cannot say.** before/after on
-    `/mnt/ceph/3D_models` (read-only), rule set `2026-11-05.1` -> `2026-11-05.2`:
+    `/path/to/library` (read-only), rule set `2026-11-05.1` -> `2026-11-05.2`:
     the Rocket row moves 96 -> 48 models and its eight group counts 12 -> 6;
     `import/Stagetop` is unchanged at 60 with 0 AppleDouble on disk; 0 rows added,
     0 removed, and no detector, confidence, status or refusal change. One row

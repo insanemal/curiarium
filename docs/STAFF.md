@@ -91,7 +91,7 @@ the mutation it records. Only named failure events are recorded — a failed log
 MFA verification or refresh replay, a failed operation, a failed snapshot
 schedule. A boot guard refuses to start the app when a mutating route is neither
 audited nor explicitly exempt. For which actions are audited, see
-[../../docs/AUDIT.md](../../docs/AUDIT.md).
+[../../docs/AUDIT.md](AUDIT.md).
 
 Other pages may refer to staff by name — "the Registrar's settings", "the
 Archivist's snapshots" — but this file is the canonical description. If a job or

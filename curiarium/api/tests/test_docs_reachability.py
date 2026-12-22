@@ -41,17 +41,17 @@ API_ROOT = Path(__file__).resolve().parents[1]
 CURIARIUM_ROOT = API_ROOT.parent
 REPO_ROOT = CURIARIUM_ROOT.parent
 README_PATH = REPO_ROOT / "README.md"
-DOCS_DIR = CURIARIUM_ROOT / "docs"
+DOCS_DIR = REPO_ROOT / "docs"
 
 # The whole module is host-only: it walks the repository's markdown from the root
 # README, and the API image builds from curiarium/api (which becomes /app), so
-# README.md and curiarium/docs/ are both absent there. Requiring BOTH to be
+# README.md and docs/ are both absent there. Requiring BOTH to be
 # missing keeps a half-deleted docs tree failing loudly on a real checkout
 # instead of skipping.
 if not README_PATH.exists() and not DOCS_DIR.is_dir():
     pytest.skip(
         "docs reachability guard is host-only (the API image builds from curiarium/api, so "
-        "the repo README.md and curiarium/docs/ are absent)",
+        "the repo README.md and docs/ are absent)",
         allow_module_level=True,
     )
 
@@ -84,16 +84,18 @@ EXPECTED_ALLOWLIST = {
 MINIMUM_REASON_LENGTH = 40
 
 # The document roots the root README's map has to name, one link each. A directory
-# entry (`curiarium/docs/adr`) is enough: the map points at a root, the root's own
+# entry (`docs/adr`) is enough: the map points at a root, the root's own
 # README lists its files.
 CANONICAL_DOC_ROOTS = (
-    "curiarium/docs/README.md",
-    "curiarium/docs/ARCHITECTURE_RUNBOOK.md",
-    "curiarium/docs/architecture/CONFIGURATION.md",
-    "curiarium/docs/architecture/REVERSE_PROXY.md",
-    "curiarium/docs/DEVELOPMENT.md",
-    "curiarium/docs/adr",
-    "curiarium/docs/guides/truenas.md",
+    "docs/README.md",
+    "docs/DIRECTION.md",
+    "docs/ARCHITECTURE.md",
+    "docs/BACKUP_AND_RESTORE.md",
+    "docs/architecture/CONFIGURATION.md",
+    "docs/architecture/REVERSE_PROXY.md",
+    "docs/DEVELOPMENT.md",
+    "docs/adr",
+    "docs/guides/truenas.md",
     "docs/PERMISSIONS.md",
     "docs/AUDIT.md",
     "docs/TICKET_WORKFLOW.md",
@@ -105,9 +107,6 @@ CANONICAL_DOC_ROOTS = (
     "curiarium/api/.env.example",
     "curiarium/slicer-bridge/README.md",
     "curiarium/snapshot-sidecar/README.md",
-    "curiarium/docs/archive",
-    "curiarium/docs/archive/evidence/gate-0/BASELINE.md",
-    "curiarium/docs/archive/evidence/gate-0/RESULTS.md",
 )
 
 DOCUMENTATION_MAP_HEADING = "## Documentation map"
@@ -244,7 +243,7 @@ def _link_targets(text: str) -> list[tuple[str, int]]:
     """Every `](target)` in `text`, with the 1-based line the target starts on.
 
     The scan counts parentheses instead of matching `\\(([^)]+)\\)`. A naive
-    regex truncates `archive/Curiarium_v5.1_Competitive_Strategy(1).md` to
+    regex truncates `notes/Strategy(1).md` to
     `..._Strategy(1`, which manufactures a false broken link *and* a false orphan
     for the file the truncated target was supposed to name - exactly how the
     audit behind this ticket miscounted.
@@ -343,8 +342,7 @@ def _reachable_documents() -> set[str]:
     """The `.md` files reachable from the root README by following links.
 
     `visited` is explicit and load-bearing: the repaired graph has cycles
-    (ARCHITECTURE_RUNBOOK.md <-> archive/ROADMAP.md, and <-> archive/Curiarium_v5.1
-    _Competitive_Strategy(1).md). Directory links and non-`.md` links are only
+    (README.md <-> docs/README.md, for one). Directory links and non-`.md` links are only
     existence-checked, never recursed - a directory link must not adopt every
     document beneath it, or the map could point at a folder and call it done.
     """
@@ -500,17 +498,17 @@ def test_file_scheme_is_rejected_even_when_the_path_exists() -> None:
 def test_balanced_parentheses_in_a_link_target_are_preserved() -> None:
     """A parenthesised filename is one target, not a truncated one plus junk.
 
-    `archive/Curiarium_v5.1_Competitive_Strategy(1).md` is a real filename. A
-    regex that stops at the first `)` reports `..._Strategy(1`, which is both a
+    A filename like `Strategy(1).md` is legal, and one was once in this repository. A
+    regex that stops at the first `)` reports `...Strategy(1`, which is both a
     broken link and an orphan for the real file - the audit error this guard
     exists to prevent.
     """
-    text = "see [strategy](archive/Curiarium_v5.1_Competitive_Strategy(1).md) and [x](../a.md)\n"
+    text = "see [strategy](notes/Strategy(1).md) and [x](../a.md)\n"
 
     targets = _link_targets(text)
 
     assert [target for target, _line in targets] == [
-        "archive/Curiarium_v5.1_Competitive_Strategy(1).md",
+        "notes/Strategy(1).md",
         "../a.md",
     ], f"the parenthesised target was truncated: {targets}"
     assert [line for _target, line in targets] == [1, 1], f"line numbers are wrong: {targets}"
@@ -552,36 +550,6 @@ def test_code_fences_and_inline_code_spans_are_ignored() -> None:
     assert "../missing-c.md" not in found, f"an inline code span leaked a link: {found}"
     assert found == ["../present.md"], f"the link after the closing fence was lost: {found}"
     assert [line for _target, line in targets] == [11], f"the positive control's line is wrong: {targets}"
-
-
-def test_the_parenthesised_strategy_document_is_reachable() -> None:
-    """The parenthesised strategy doc is reached by the link that names it.
-
-    Both directions are asserted, because reachability alone is not enough: the
-    file could be reachable through a directory link or another document that
-    happens to mention it. The carrier row is what proves the scanner kept the
-    `(1)` whole, and the truncated form is asserted absent everywhere so a
-    regex-style truncation cannot reappear in some other file.
-    """
-    relative = "curiarium/docs/archive/Curiarium_v5.1_Competitive_Strategy(1).md"
-    carrier = "curiarium/docs/README.md"
-
-    assert relative in _tracked_markdown(), f"{relative} is not a tracked file"
-    assert relative in _reachable_documents(), f"{relative} is tracked but unreachable from README.md"
-
-    carried = {_resolve(target, REPO_ROOT / carrier) for target, _line in _links_in(carrier)}
-    assert REPO_ROOT / relative in carried, f"{carrier} has no link that resolves to {relative}: {sorted(carried)}"
-
-    # A target that carries the stem but not the closing `)` of its `(1)` is a
-    # target truncated at the parenthesised filename.
-    stem = "Curiarium_v5.1_Competitive_Strategy(1"
-    offenders = [
-        f"{relative_path}:{line}  {target}"
-        for relative_path in _tracked_markdown()
-        for target, line in _links_in(relative_path)
-        if stem in target and stem + ")" not in target
-    ]
-    assert not offenders, "a link target is truncated at the parenthesised filename:\n  - " + _format_problems(offenders)
 
 
 def test_the_allowlist_is_minimal_and_justified() -> None:

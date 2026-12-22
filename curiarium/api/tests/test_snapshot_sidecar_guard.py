@@ -13,7 +13,7 @@ privileged operation and no socket. The mount is a ``tmp_path`` directory and
 every command goes to an injected runner that records the argv instead of
 running it, which is how the command shape, the containment rules and the
 status mapping are pinned. The operator docs
-(``curiarium/docs/architecture/CONFIGURATION.md``) are pinned here too, because
+(``docs/architecture/CONFIGURATION.md``) are pinned here too, because
 this module is the only host-only home for them.
 """
 
@@ -35,7 +35,7 @@ import snapshots
 SIDECAR_DIR = Path(__file__).resolve().parents[2] / "snapshot-sidecar"
 GUARD_PATH = SIDECAR_DIR / "guard.py"
 SERVER_PATH = SIDECAR_DIR / "server.py"
-CONFIGURATION_DOC = Path(__file__).resolve().parents[2] / "docs" / "architecture" / "CONFIGURATION.md"
+CONFIGURATION_DOC = Path(__file__).resolve().parents[2].parent / "docs" / "architecture" / "CONFIGURATION.md"
 
 # Host-only, and only when BOTH files are missing: a half-deleted helper tree on a
 # real checkout must fail loudly instead of skipping.
@@ -413,7 +413,7 @@ def test_health_reports_ready_and_never_the_token(tmp_path: Path) -> None:
 def configuration_doc() -> str:
     """The operator doc, or a skip when the host-only docs tree is absent."""
     if not CONFIGURATION_DOC.exists():
-        pytest.skip("host-only: curiarium/docs/architecture/CONFIGURATION.md is outside the API image build context")
+        pytest.skip("host-only: docs/architecture/CONFIGURATION.md is outside the API image build context")
     return CONFIGURATION_DOC.read_text(encoding="utf-8")
 
 

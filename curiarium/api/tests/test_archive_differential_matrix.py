@@ -1,6 +1,6 @@
 """The archive differential matrix, in executable form (Mf-cme8 scope 4).
 
-`.plans/batch-117/differential-matrix.md` states, format by format, what the archive
+`.plans/archive/plans-before-2026-12-23/batch-117/differential-matrix.md` states, format by format, what the archive
 path did BEFORE the door widened and what it does now. This module is that document
 executed: every test is one CELL of the matrix - a format x a candidate -> the door
 that is offered -> the plan -> the attempt - driven on REAL fixture archives through

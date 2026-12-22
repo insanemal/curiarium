@@ -10,7 +10,7 @@ destinations from [ADR 0011](0011-review-is-a-destination-for-work-queues.md).
 
 **Implements:** the owner's IA decision that Settings is a stable configuration
 destination with a local section index, and "Do not repeat identity on Settings
-home" (`.plans/ui-overhaul/IA-PROPOSAL.md`, decisions 13 and 15).
+home" (`.plans/archive/plans-before-2026-12-23/ui-overhaul/IA-PROPOSAL.md`, decisions 13 and 15).
 
 ## Context
 

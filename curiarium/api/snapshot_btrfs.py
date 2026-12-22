@@ -35,7 +35,7 @@ Real-btrfs verification -- that a real sidecar with ``CAP_SYS_ADMIN`` takes a
 real subvolume snapshot, that the ``.snap/<name>`` view is browsable, and that a
 real deployment accepts the token -- cannot be proven inside the API image. It
 is a documented manual procedure, not CI evidence: see
-``curiarium/docs/architecture/CONFIGURATION.md``, "Snapshots (BTRFS sidecar)".
+``docs/architecture/CONFIGURATION.md``, "Snapshots (BTRFS sidecar)".
 """
 
 from __future__ import annotations

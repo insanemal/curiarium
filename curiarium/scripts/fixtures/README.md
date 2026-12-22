@@ -9,7 +9,7 @@ command below still runs through the script and still scores the same rules.
 Keys are **root-relative**, so the same file works against any library root:
 
 ```
-.venv/bin/python curiarium/scripts/propose_import.py --root /mnt/ceph/3D_models \
+.venv/bin/python curiarium/scripts/propose_import.py --root /path/to/library \
     --projects /tmp/project-keys.json \
     --labels curiarium/scripts/fixtures/proposal-labels.json --validate
 ```
@@ -19,7 +19,7 @@ keys at all, only the tree it is pointed at. Reproduce the placement artefact (a
 local, gitignored file) with:
 
 ```
-.venv/bin/python curiarium/scripts/propose_import.py --root /mnt/ceph/3D_models --placement --split import --json > .plans/measurements/Mf-dkny/placement-$(git rev-parse --short HEAD).json
+.venv/bin/python curiarium/scripts/propose_import.py --root /path/to/library --placement --split import --json > .plans/measurements/Mf-dkny/placement-$(git rev-parse --short HEAD).json
 ```
 
 `--facts KEY` dumps the whole fact sheet (metadata, provenance, groups, twin,

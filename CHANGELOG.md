@@ -4,6 +4,29 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
+## Unreleased
+
+**Before you upgrade:** the API now refuses to start if `AUTH_PASSWORD` is one of the
+example passwords from this project's own files, including `password`. Choose another one
+first.
+
+- **Makers & Systems stops suggesting things from inside a maker you have confirmed.** They
+  are that maker's releases. Run **Rebuild suggestions** once to clear the old ones.
+- A finished library scan no longer offers an Undo that always failed (`Mf-lgfm`).
+- An administrator's password must be at least 12 characters, not a common one, and not
+  contain the username (`Mf-mvwf`). Existing passwords keep working. A weak `AUTH_PASSWORD`
+  is reported in the startup log.
+- **An import that stores nothing now fails**, says what it refused, and leaves no empty
+  project (`Mf-u0p6`). The finished message counts what was stored.
+- A link to a model page no longer takes a picture on that page as the model. A link straight
+  to a picture still imports it.
+- **One documentation folder.** `curiarium/docs/` has moved into `docs/`. New pages cover the
+  project's direction, the architecture, and backup and restore. Papers from before the fork
+  were removed; they are in git history.
+- The guides no longer tell you to delete `AUTH_PASSWORD`, which could stop the API starting.
+- The command-line tools need `--root` or `CURIARIUM_STORAGE`; they no longer guess a path.
+- API tests run in parallel, in about a minute.
+
 ## [6.48.0] — 2026-12-19
 
 `Mf-qfok` — **a `container` of drops is a maker whatever its name spells: the queue's

@@ -18,12 +18,12 @@ import yaml
 
 import snapshot_zfs
 
-CONFIGURATION_PATH = Path(__file__).resolve().parents[2] / "docs" / "architecture" / "CONFIGURATION.md"
+CONFIGURATION_PATH = Path(__file__).resolve().parents[2].parent / "docs" / "architecture" / "CONFIGURATION.md"
 
 if not CONFIGURATION_PATH.exists():
     pytest.skip(
         "the zfs snapshot docs guard is host-only (the API image builds from curiarium/api, so "
-        "curiarium/docs/ is absent)",
+        "docs/ is absent)",
         allow_module_level=True,
     )
 

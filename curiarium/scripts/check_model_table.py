@@ -30,7 +30,7 @@ curiarium/api/extension_policy.py - or regenerate the artifact with
 
 `proposal_engine.MODEL_EXTS` is NOT pinned here: it is derived from the same table,
 but the equality that matters lives in the test suite
-(`curiarium/docs/DEVELOPMENT.md` says so), and this script deliberately reads only
+(`docs/DEVELOPMENT.md` says so), and this script deliberately reads only
 what a build step can read without a Python runtime for the app.
 """
 

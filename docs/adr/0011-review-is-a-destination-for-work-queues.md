@@ -90,7 +90,7 @@ Three facts about the existing shell shaped the answer.
   a count in the sidebar. One fetch per badge, on its own timer, would put a
   whole-storage walk on a schedule.
 
-The approved design (`.plans/Mf-q7vs-ia.md`, designer pass 2026-11-01) fixed the
+The approved design (`.plans/archive/plans-before-2026-12-23/Mf-q7vs-ia.md`, designer pass 2026-11-01) fixed the
 navigation model: keep the Files/Projects mode switch for browsing, and add a
 shared REVIEW group beneath the active mode's contents for work. This ADR records
 the parts of that design a future reader would otherwise have to re-derive: the

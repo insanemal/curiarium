@@ -288,22 +288,27 @@ hit; the ticket's measurement artefact names every new row. This is QUEUE-ONLY:
 placement, `makers`, `candidates` and every snapshot are untouched, and no stamp, pin or
 revision payload moved.
 
+**Nothing inside a confirmed maker's folder is a new maker.** Whatever sits there is one of
+that maker's releases, or a part of one, so it is never suggested, not even when a document
+names it. The whole folder name has to be the maker's (or one of its other spellings). If
+one maker really does live inside another's folder, add the name by hand. Suggestions made
+before you confirmed the maker stay until you run **Rebuild suggestions**.
+
 **A folder that starts with a maker you already know is a DROP of that maker, not a new
 studio (`Mf-qvn9`).** Taking a container's whole folder name is what makes this
 necessary: a release folder that is itself deep enough to be a container used to
 collapse to its prefix, and now arrives beside its own maker —
-`CA 3D Studios - 2023-12 - Beast Samurai` beside `CA3d Studios`, the two spellings
-matched as one name (`_compact` reads `ca3dstudios` for both). One queue-only pass
+`Grimhollow Forge - 2026-01 - Sunken Abbey` beside `GrimhollowForge`, the two spellings
+matched as one name (`_compact` reads `grimhollowforge` for both). One queue-only pass
 now removes any `container`-tier suggestion whose name STARTS WITH a name the
 vocabulary already knows — a maker you confirmed, a name you rejected, or a name the
 same run is proposing — and records it as a drop of that maker rather than asking you
 whether it is a new company. The prefix is compared at WHOLE TOKEN boundaries and
 never enumerates a separator: `<Maker> - ...`, `<Maker>: ...`, `<Maker> ...` and
 `<Maker>_...` all count, and nothing ever looks for a dash or for a year. It is not a
-substring rule: `Loot Studio Stuff` is not a drop of `Loot Studios`, and a maker folder
-is never a drop of itself, so the makers you keep stay whole — `Lord of the Print`,
-`Loot Studios`, `Titan Forge`, `Cyber Forge`, `Arid Hills Gaming` and `Artisan Guild`
-are still proposed as the containers they are. A `documented` name is a document's own
+substring rule: `Kestrel Work Bits` is not a drop of `Kestrel Works`, and a maker folder
+is never a drop of itself, so the makers you keep stay whole and are still proposed as
+the containers they are. A `documented` name is a document's own
 statement and is never dropped this way, only a container. `--explain` answers a name
 removed for this reason honestly — `not proposed: it is a drop of <Maker>` — instead of
 saying no suggestion was ever this name. Stored `suggested` rows confer no authority
@@ -815,7 +820,7 @@ The API asks the same engine, so the CLI is not a second opinion.
 precisely what the review queue renders. The engine is app-free by rule — it cannot
 import `fastapi`, `sqlalchemy`, a database or a settings module — and that rule is
 what lets the API process and a host run share one implementation. The audit trail
-for the whole feature is in [../../docs/AUDIT.md](../../docs/AUDIT.md), the vendor
+for the whole feature is in [AUDIT.md](AUDIT.md), the vendor
 detection background is in
 [adr/0010-vendor-bundle-detection.md](adr/0010-vendor-bundle-detection.md), and the
-operational detail is in [ARCHITECTURE_RUNBOOK.md](ARCHITECTURE_RUNBOOK.md).
+wider system is described in [ARCHITECTURE.md](ARCHITECTURE.md).

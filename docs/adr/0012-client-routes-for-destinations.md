@@ -59,8 +59,8 @@ never changed, so:
   queue were three more, so "where am I" was four values that had to be kept in
   step by hand.
 
-The 6.0 information architecture (`.plans/ui-overhaul/IA-PROPOSAL.md` and
-`.plans/ui-overhaul/DECISIONS.md`) answers it directly: *"Use client
+The 6.0 information architecture (`.plans/archive/plans-before-2026-12-23/ui-overhaul/IA-PROPOSAL.md` and
+`.plans/archive/plans-before-2026-12-23/ui-overhaul/DECISIONS.md`) answers it directly: *"Use client
 routes/history (`/library`, `/library/folders/:id`, `/assets/:id`, `/projects`,
 `/projects/:id`, `/review/:queue`, `/settings/:section`, `/audit`) so
 Back/Forward and links follow the visible destination"*. This slice lands that
@@ -188,7 +188,7 @@ consumer - bundles to 46,106 B minified / 15,973 B gzip under the repo's own
 rolldown 1.2.16, against 4,276 B minified / 1,750 B gzip for the hand-rolled
 equivalent: 9.1x the gzip, or 3.8% of the then-current 416,403 B production JS
 bundle. Those numbers are the ones recorded by the approved plan
-(`.plans/batch-69/Mf-ice3.json`) at that base sha. Five smaller facts pointed the
+(`.plans/archive/plans-before-2026-12-23/batch-69/Mf-ice3.json`) at that base sha. Five smaller facts pointed the
 same way:
 
 * **Neither package was installed**, so either route was a fresh install. The

@@ -21,7 +21,7 @@ folder" door that could not plan, because the server shipped
 `endsWith(".zip")`. A cache row re-decided from scratch rendered the same way,
 which is what proved the defect was the wire mapping and not a stale cache.
 
-The registry review (`.plans/design-registry-and-handlers.md`, "Review outcome")
+The registry review (`.plans/archive/plans-before-2026-12-23/design-registry-and-handlers.md`, "Review outcome")
 rejected the obvious shape, "exactly one handler per suffix", on three measured
 grounds. `.7z` has two runtime backends, `bsdtar` first and `py7zr` second.
 `.tar`, `.tgz` and `.gz` are one reader, exactly as `.step` and `.stp` are one

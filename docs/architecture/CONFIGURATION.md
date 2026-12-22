@@ -41,7 +41,7 @@ that keeps these forwards and fallbacks honest is
 | `AUTH_FIRST_RUN_SETUP` | unset (false) | Opts into the first-run setup window (`GET`/`POST /auth/first-run/setup`), which creates the first administrator from the browser and closes itself with that row. Both routes 404 while it is off. See "First-run administrator setup" below and ADR 0009. |
 | `AUTH_MODE` | `auto` | Which login paths exist: `auto` (legacy: on iff the `AUTH_USERNAME`/`AUTH_PASSWORD` pair is set), `local` (password only, SSO refused), `both`, `oidc` (SSO required, local passwords refused), `off`. Empty means `auto`; an unknown value refuses the boot. |
 | `AUTH_USERNAME` | `admin` | Username of the break-glass admin, accepted only while the users table is empty, so a real user account always disables it. |
-| `AUTH_PASSWORD` | `super-secret` | Single-admin bootstrap secret; the API refuses to start while this published sample value is still active. |
+| `AUTH_PASSWORD` | `super-secret` | Break-glass administrator password. The API refuses to start on any password printed in this project's own files, and logs a warning for a weak one (under 12 characters, common, or containing the username). |
 | `AUTH_SECRET` | `changeme-secret` | JWT signing secret; the API refuses to start while this published sample value is still active. PyJWT only warns below 32 bytes, but the startup guard refuses a shorter secret unless `AUTH_ALLOW_INSECURE_DEFAULTS` is set, and refuses a PEM/SSH/JWK-shaped secret outright because it cannot sign. |
 | `AUTH_ALLOW_INSECURE_DEFAULTS` | unset (false) | Opts out of the startup guard that refuses the published sample credentials while auth is enabled. |
 | `AUTH_ACCESS_TOKEN_TTL` | `900` | Access-token (JWT) lifetime in seconds; the token also stops working as soon as its session row stops being live. |
@@ -165,8 +165,9 @@ To move a pair-only deployment to a mode, in order:
    password you just created the admin with, and break-glass is closed while that
    row exists. Reach `oidc` only after an SSO account has been promoted to `admin`
    (see the paragraph above).
-4. **Delete `AUTH_USERNAME` and `AUTH_PASSWORD`.** A real admin row now exists, so
-   break-glass was already closed.
+4. **Leave `AUTH_USERNAME` and a strong `AUTH_PASSWORD` in place.** Break-glass is
+   already closed, because an account exists. Do not delete the line: a missing
+   password falls back to the published sample, and the API refuses to start on it.
 5. **Confirm `/health` still reports `auth_required: true` and `/login` still
    answers** - with a user row's password in `both`/`local`, or a 401 in `oidc`.
 
@@ -777,7 +778,7 @@ transaction, even when the value is unchanged. Enabling it is refused with a 409
 unless the calling session has already proved a second factor and the account is
 enrolled, so the admin who flips the switch can still use the admin routes it
 gates; the policy, the 403 and the enrolment rules are in
-[`docs/PERMISSIONS.md`](../../../docs/PERMISSIONS.md).
+[`docs/PERMISSIONS.md`](../PERMISSIONS.md).
 
 One deployment consequence belongs here. The TOTP seed is stored as AES-256-GCM
 ciphertext under a subkey of `AUTH_SECRET` - it has to be recoverable, because
@@ -1018,7 +1019,7 @@ exactly as it ignores CephFS's `.snap` store.
 
 The helper is a separate build (`curiarium/snapshot-sidecar`) carrying only
 `btrfs-progs` and the two stdlib modules `guard.py` and `server.py`; it has its
-own [README](../../snapshot-sidecar/README.md) for the short version and the
+own [README](../../curiarium/snapshot-sidecar/README.md) for the short version and the
 security posture. A clearly marked example override, opt-in and not part of any
 shipped manifest:
 

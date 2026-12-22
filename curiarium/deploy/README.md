@@ -5,7 +5,7 @@ Placeholder-only templates for the platforms Curiarium is deployed on, each pair
 ## What this directory is
 
 Every supported target has a directory here, `curiarium/deploy/<target>/`, holding one template, and a
-walkthrough beside it at `curiarium/docs/guides/<target>.md` that turns that template into a running
+walkthrough beside it at `docs/guides/<target>.md` that turns that template into a running
 deployment. The pair is the contribution: a template without a guide is a file nobody can fill in, a guide
 without a template is prose nobody can paste. Landing one without the other leaves the target unfinished, and
 a reviewer should ask for the missing half.
@@ -14,8 +14,8 @@ The two existing pairs:
 
 | Target | Template | Walkthrough |
 |---|---|---|
-| Cosmos Cloud | [cosmos/compose.json](cosmos/compose.json) | [cosmos.md](../docs/guides/cosmos.md) |
-| TrueNAS SCALE | carried inline in the guide (predates this directory) | [truenas.md](../docs/guides/truenas.md) |
+| Cosmos Cloud | [cosmos/compose.json](cosmos/compose.json) | [cosmos.md](../../docs/guides/cosmos.md) |
+| TrueNAS SCALE | carried inline in the guide (predates this directory) | [truenas.md](../../docs/guides/truenas.md) |
 
 Templates are strict JSON. A JSON file has no comments, so nothing a comment would have said belongs in the
 template: every substitution, every trap and every "why" lives in the guide next to it.
@@ -25,7 +25,7 @@ template: every substitution, every trap and every "why" lives in the guide next
 Belongs:
 
 - One placeholder-only template per target, in `curiarium/deploy/<target>/`.
-- The matching walkthrough, in `curiarium/docs/guides/<target>.md`.
+- The matching walkthrough, in `docs/guides/<target>.md`.
 - Nothing else. No scripts, no helper files, no per-target `.env`.
 
 Does not belong:
@@ -84,10 +84,10 @@ the template and the image's built-in default applies.
 | `API_PORT` | The port the API listens on inside the compose network. | Pinned at `8000`: the web container proxies to `api:8000` by name. |
 | `PUBLIC_URL` | The absolute origin the browser uses. It is also the origin the OIDC redirect URI is derived from. | The origin you will actually browse to, `https://curiarium.example.com`-style: scheme and host, no path, no trailing slash. Empty only for a plain-HTTP deployment reached by address. |
 | `CORS_ORIGINS` | Comma-separated extra origins the API allows a browser to call it from. | Each origin the UI is loaded from, when it differs from `PUBLIC_URL`. Empty means same-origin only. |
-| `VITE_API_URL` | Absolute API base URL written into the web container's runtime config. | Leave empty: the web container derives it from `PUBLIC_URL`. Set it only for a split-origin deployment, and read the split-origin note in [cosmos.md](../docs/guides/cosmos.md) first. |
+| `VITE_API_URL` | Absolute API base URL written into the web container's runtime config. | Leave empty: the web container derives it from `PUBLIC_URL`. Set it only for a split-origin deployment, and read the split-origin note in [cosmos.md](../../docs/guides/cosmos.md) first. |
 | `VITE_ALLOWED_HOSTS` | Extra hostnames accepted by the Vite dev server and `vite preview` only. The shipped web container is nginx with `server_name _;`, which answers any `Host`. | Leave empty in this deployment: nothing in the container reads it, so it constrains nothing there. |
 | `AUTH_USERNAME` | The break-glass local account name. | Choose it. It is inert from the moment an enabled administrator exists. |
-| `AUTH_PASSWORD` | The break-glass local password. | Chosen by the operator, then deleted once a real administrator exists. Never the published sample: the API refuses to boot while it is. |
+| `AUTH_PASSWORD` | The break-glass local password. | Choose a strong one and leave it set. It stops working once an account exists. Do not delete it: a missing value falls back to the published sample, and the API refuses to start on that. |
 | `AUTH_SECRET` | Signs every access token. Rotating it logs every session out. | Generate it with `openssl rand -hex 32` (at least 32 bytes). Never rotate it silently — rotating it invalidates every session. |
 | `AUTH_MODE` | Which login paths exist: `auto`, `local`, `both`, `oidc`, `off`. | Choose it from the login paths you want. `both` when SSO is on and local login must survive. Empty means `auto`; an unknown value refuses the boot. |
 | `AUTH_ACCESS_TOKEN_TTL` | Access-token lifetime, in seconds. Access tokens are short-lived JWTs. | Leave the default of `900`. |
@@ -115,7 +115,7 @@ the template and the image's built-in default applies.
 | `OIDC_CLIENT_ID` | Client identifier registered with the provider. | Copy it from the provider's client registration. |
 | `OIDC_CLIENT_SECRET` | Client secret used for the code exchange. | Issued by the provider, pasted not invented. A confidential client is the only kind that has one; a public client is refused. |
 | `OIDC_SCOPES` | Scopes requested at sign-in. | Leave `openid profile email`. |
-| `OIDC_GROUPS_CLAIM` | The claim whose value is read as group membership. | The claim the provider actually emits. Providers differ: see the claims trap in [cosmos.md](../docs/guides/cosmos.md). |
+| `OIDC_GROUPS_CLAIM` | The claim whose value is read as group membership. | The claim the provider actually emits. Providers differ: see the claims trap in [cosmos.md](../../docs/guides/cosmos.md). |
 | `OIDC_ALLOWED_GROUPS` | Group allow-list: a principal must carry one of these. | The group values the claim carries. At least one of the two allow-lists must be populated, or the boot refuses a configuration that would admit every account the provider will authenticate. |
 | `OIDC_ALLOWED_DOMAINS` | Email-domain allow-list. | The domains you accept, comma-separated. **The two allow-lists compose with AND**: naming domains alongside groups narrows the gate, it does not widen it. |
 | `OIDC_EDITOR_GROUPS` | Groups that escalate a first sign-in to editor — the highest role a claim set can produce. | The group values that should get editor. Empty leaves everyone at `OIDC_DEFAULT_ROLE`. |
@@ -156,7 +156,7 @@ can read off the screen.
 2. Confirm the web port answers. From another machine, not the host itself:
 
    ```bash
-   curl -sI https://<PUBLIC_URL>/ | head -n 1
+   curl -s -o /dev/null -w '%{http_code}\n' https://<PUBLIC_URL>/
    ```
 
    The first line is `HTTP/1.1 200 OK` (or `HTTP/2 200`). A `502` here means the web container is up and its
@@ -165,7 +165,7 @@ can read off the screen.
 3. Confirm the API is reachable **through** the web container, not directly:
 
    ```bash
-   curl -sI https://<PUBLIC_URL>/api/storage/capabilities | head -n 1
+   curl -s -o /dev/null -w '%{http_code}\n' https://<PUBLIC_URL>/api/storage/capabilities
    ```
 
    Two legitimate outcomes. `HTTP/1.1 401 Unauthorized` is the expected answer when a front gate is on — the
@@ -196,7 +196,7 @@ can read off the screen.
 4. Write the guide, mirroring the shape of the existing ones: title, tested-version line, prerequisites,
    numbered steps, a `## Verify` section, and the failure modes actually seen — with the reason for each, not
    just the symptom.
-5. Add the row to the documentation map and the guides list in [../docs/README.md](../docs/README.md).
+5. Add the row to the documentation map and the guides list in [../docs/README.md](../../docs/README.md).
 6. Add the pair to the table at the top of this file.
 7. Run the placeholder grep. Nothing may match: no address literals, no host paths, no `root` logins, no
    secrets, and no registry path outside the three published ones.

@@ -306,7 +306,7 @@ describe("BundleQueueList cells", () => {
     // This pins the AUTHORING contract, not the cascade outcome: jsdom computes
     // no widths, so "the remainder really lands on Name" is proven by the
     // browser probe and its committed JSON under
-    // .plans/ui-redesign/evidence/phase4/column-budget/, never by this test.
+    // .plans/archive/plans-before-2026-12-23/ui-redesign/evidence/phase4/column-budget/, never by this test.
     // The 1024 slice is the negative control: Name still carries a colgroup
     // width there, and nothing gives it the remainder.
     const desktop = mediaBlock(indexCss, 1024);

@@ -61,8 +61,8 @@ Paths are relative to the document that embeds it, so count the directories:
 |---|---|
 | `README.md` (repo root) | `docs/images/ui/library-grid.png` |
 | `docs/PERMISSIONS.md` | `images/ui/library-grid.png` |
-| `curiarium/docs/ARCHITECTURE_RUNBOOK.md` | `../../docs/images/snapshots/browse-restore.png` |
-| `curiarium/docs/adr/0006-*.md` | `../../../docs/images/auth/sso-consent.png` |
+| `docs/ARCHITECTURE.md` | `images/snapshots/browse-restore.png` |
+| `docs/adr/0006-*.md` | `../images/auth/sso-consent.png` |
 
 Always write alt text that says what the figure shows, not "screenshot":
 
