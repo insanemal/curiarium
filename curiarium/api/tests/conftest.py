@@ -5,6 +5,8 @@ import shutil
 import tempfile
 from pathlib import Path
 
+import pytest
+
 _SQLITE_PREFIX = "sqlite:///"
 
 
@@ -123,3 +125,25 @@ operations_runner.BACKGROUND_ENABLED = False
 import readiness  # noqa: E402  (after the environment above)
 
 readiness.BOOT_INLINE = True
+
+
+import db  # noqa: E402  (after the environment above)
+from migrations import run_migrations  # noqa: E402
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _fresh_database_per_file():
+    """Every test file starts with an empty, migrated database.
+
+    Files share one database per worker and each cleans up only what it knows about, so
+    a leftover queued operation or setting used to decide whether a LATER file passed,
+    and which file is later depends on how the workers deal them out. A database the
+    caller supplied is never deleted.
+    """
+    if owns_database and database_file is not None:
+        operations_runner.wait_idle(timeout=15)
+        db.engine.dispose()
+        for suffix in ("", "-wal", "-shm"):
+            Path(f"{database_file}{suffix}").unlink(missing_ok=True)
+        run_migrations(db.engine)
+    yield
