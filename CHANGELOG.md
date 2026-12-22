@@ -4,7 +4,7 @@ Notable changes to Curiarium. The product version lives in `curiarium/api/versio
 and its mirrors are checked by `make verify-version`, so this file is a record rather
 than a source of truth.
 
-## Unreleased
+## [6.49.0] — 2026-12-23
 
 **Before you upgrade:** the API now refuses to start if `AUTH_PASSWORD` is one of the
 example passwords from this project's own files, including `password`. Choose another one

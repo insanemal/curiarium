@@ -5,4 +5,4 @@ README.md, and the copies are compared by curiarium/scripts/check_version.py (Mf
 Mf-8iq2).
 """
 
-__version__ = "6.48.0"
+__version__ = "6.49.0"
